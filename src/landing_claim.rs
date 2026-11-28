@@ -15,8 +15,9 @@
 //!
 //! The claim names its op and the workspace holding that op's record, which
 //! is written before the claim is taken and removed only after it is
-//! released. A claim whose workspace is here and records no such op is dead,
-//! with no process id consulted, and the next landing takes it over; a claim
+//! released. A claim whose workspace is here and records no such op, and whose
+//! lock is free, is dead, with no process id consulted, and the next landing
+//! takes it over once; a removal that leaves its name standing refuses. A claim
 //! whose op is recorded is never taken from it. A claim whose workspace is
 //! not here to read is never judged dead: a landing waits on it and refuses,
 //! and `rwv doctor --fix` releases it. Nor is a claim or takeover guard whose
@@ -211,6 +212,15 @@ enum Standing {
     },
 }
 
+/// How the claim at `path`, which read `seen`, stands: one whose lock is
+/// held runs, whatever its record says.
+fn claim_standing(path: &StatePath, seen: &[u8]) -> Standing {
+    match standing(seen) {
+        Standing::Dead(holder) if holder_runs(path) => Standing::Live(holder),
+        judged => judged,
+    }
+}
+
 fn standing(seen: &[u8]) -> Standing {
     match Holder::parse(seen) {
         None => Standing::Unread(String::from_utf8_lossy(seen).trim().to_owned()),
@@ -356,7 +366,7 @@ fn refuse_claimed_in(
                 && spelled.as_deref() == Some(&claim_dir_name(project, branch))
         });
         let judged = match read {
-            Ok(seen) => standing(&seen),
+            Ok(seen) => claim_standing(&path, &seen),
             Err(e) => Standing::Unopenable {
                 file: path.reported(),
                 why: format!("{e:#}"),
@@ -706,7 +716,7 @@ fn take_within(
         }
         let (seen, judged) = match path.read() {
             Ok(seen) => {
-                let judged = standing(&seen);
+                let judged = claim_standing(&path, &seen);
                 (seen, judged)
             }
             Err(e)
@@ -930,10 +940,14 @@ fn remove_dead(
         }
     }
     crate::test_pause::point("landing-claim-takeover");
-    if path.read().is_ok_and(|now| now == seen) {
+    let stands = path.read().is_ok_and(|now| now == seen) && {
         path.remove()?;
-    }
+        crate::durable_file::still_reads(&path.located(), seen)
+    };
     crate::durable_file::remove_named(&guard)?;
+    if stands {
+        return Err(crate::durable_file::left_standing(&path.located()));
+    }
     Ok(None)
 }
 
@@ -959,6 +973,13 @@ impl Removable<'_> {
                 removed => removed,
             },
             Self::Guard(path) => crate::durable_file::remove_named(path),
+        }
+    }
+
+    fn located(self) -> std::path::PathBuf {
+        match self {
+            Self::Claim(path) => path.reported(),
+            Self::Guard(path) => path.to_path_buf(),
         }
     }
 
@@ -1445,6 +1466,78 @@ mod tests {
         assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(5));
     }
 
+    const NEVER_SPUN: Duration = Duration::from_secs(60);
+
+    /// The outcome of taking `path` for op 2 on another thread and how long it
+    /// took, or a panic once [`NEVER_SPUN`] passes without one.
+    fn taken_within_bound(
+        path: StatePath,
+        owner: std::path::PathBuf,
+        budget: Duration,
+        while_taking: impl FnOnce(),
+    ) -> (anyhow::Result<LandingClaim>, Duration) {
+        let (done, outcome) = std::sync::mpsc::channel();
+        let started = Instant::now();
+        std::thread::spawn(move || {
+            let taken = take_within(path, &p(), "t", &op(2), &owner, budget);
+            let _ = done.send((taken, started.elapsed()));
+        });
+        while_taking();
+        outcome
+            .recv_timeout(NEVER_SPUN)
+            .expect("the take neither waited out nor refused: it spun")
+    }
+
+    #[test]
+    fn a_claim_whose_lock_is_held_is_waited_on_though_its_op_is_no_longer_recorded() {
+        let tmp = crate::tempdir().unwrap();
+        let gone = tmp.path().join("gone");
+        std::fs::create_dir_all(gone.join("projects")).unwrap();
+        let path = claim_in(tmp.path());
+        let held = take_within(path.clone(), &p(), "t", &op(1), &gone, Duration::ZERO).unwrap();
+        let next = tmp.path().join("next");
+        std::fs::create_dir_all(next.join("projects")).unwrap();
+        record(&next, &op(2));
+        let budget = Duration::from_millis(200);
+        let (taken, waited) = taken_within_bound(path.clone(), next, budget, || {
+            std::thread::sleep(budget * 5);
+            drop(held);
+        });
+        let taken = taken.unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(
+            waited >= budget * 5,
+            "a claim whose lock was held was taken over after {waited:?}"
+        );
+        assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(2));
+        taken.release().unwrap();
+    }
+
+    #[test]
+    fn a_dead_claim_another_handle_holds_open_is_taken_over_or_refused_by_name() {
+        let tmp = crate::tempdir().unwrap();
+        let (path, _, _) = dead_claim(tmp.path());
+        let open = std::fs::File::open(path.reported()).unwrap();
+        let next = tmp.path().join("next");
+        std::fs::create_dir_all(next.join("projects")).unwrap();
+        record(&next, &op(2));
+        let (taken, _) = taken_within_bound(path.clone(), next, Duration::from_millis(200), || {});
+        drop(open);
+        match taken {
+            Ok(taken) => {
+                assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(2));
+                taken.release().unwrap();
+            }
+            Err(e) => {
+                assert_eq!(
+                    crate::refusal::kind_of(&e),
+                    Some(RefusalKind::ClaimLeftStanding),
+                    "{e:#}"
+                );
+                assert!(format!("{e:#}").contains(&path.to_string()), "{e:#}");
+            }
+        }
+    }
+
     #[test]
     fn a_release_removes_only_its_own_claim() {
         let tmp = crate::tempdir().unwrap();
@@ -1800,6 +1893,7 @@ mod tests {
         std::fs::rename(&moved, &carrying).unwrap();
         drop(held);
         crate::op_state::clear_owner(&carrying);
+        drop(held);
         take_within(path.clone(), &p(), "t", &op(2), &next, Duration::ZERO).unwrap();
         assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(2));
     }

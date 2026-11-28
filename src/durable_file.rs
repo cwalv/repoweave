@@ -83,7 +83,8 @@ pub(crate) enum ClaimError {
     /// Carries what the claim file records about its holder.
     Held(String),
     Io(std::io::Error),
-    NoExclusivePublish(anyhow::Error),
+    /// A refusal that names its own condition and exits.
+    Refused(anyhow::Error),
 }
 
 /// What an operator does about a [`ClaimError::Held`] claim at `path`: wait,
@@ -130,9 +131,7 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
             Ok(()) => true,
             Err(CreateNewError::AlreadyExists) => false,
             Err(CreateNewError::Io(e)) => return Err(ClaimError::Io(e)),
-            Err(CreateNewError::NoExclusivePublish(e)) => {
-                return Err(ClaimError::NoExclusivePublish(e))
-            }
+            Err(CreateNewError::NoExclusivePublish(e)) => return Err(ClaimError::Refused(e)),
         };
         match std::fs::OpenOptions::new().write(true).open(path) {
             Ok(file) => {
@@ -159,12 +158,16 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                             lock: None,
                         });
                     }
-                    crate::liveness::Hold::Unavailable
-                        if std::fs::read_to_string(path)
-                            .is_ok_and(|body| crate::liveness::holder_is_gone(&body)) =>
-                    {
-                        let _ = std::fs::remove_file(path);
-                        continue;
+                    crate::liveness::Hold::Unavailable => {
+                        if let Some(body) = std::fs::read(path).ok().filter(|body| {
+                            crate::liveness::holder_is_gone(&String::from_utf8_lossy(body))
+                        }) {
+                            let _ = std::fs::remove_file(path);
+                            if still_reads(path, &body) {
+                                return Err(ClaimError::Refused(left_standing(path)));
+                            }
+                            continue;
+                        }
                     }
                     crate::liveness::Hold::Busy => {
                         deadline = std::time::Instant::now() + wait;
@@ -191,6 +194,30 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
         crate::test_pause::point("claim-held");
         std::thread::sleep(CLAIM_POLL);
     }
+}
+
+/// Whether the name `path` still stands as the file that read `seen`, or as
+/// one that cannot be read at all, after a removal of it.
+pub(crate) fn still_reads(path: &Path, seen: &[u8]) -> bool {
+    match std::fs::read(path) {
+        Ok(now) => now == seen,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+/// The refusal for a claim at `path` whose holder is gone, removed once, and
+/// whose name still stands.
+pub(crate) fn left_standing(path: &Path) -> anyhow::Error {
+    crate::refusal::refusal(
+        crate::refusal::RefusalKind::ClaimLeftStanding,
+        format!(
+            "the claim {path} names a holder that no longer runs, and removing it left its name \
+             standing: another handle holds the file open, and on Windows a removed file keeps \
+             its name until every handle to it closes. A scanner, an indexer or a backup tool \
+             holding it lets go in moments; close whatever holds it, then rerun.",
+            path = path.display()
+        ),
+    )
 }
 
 fn rewrite_holder(mut file: &std::fs::File, holder: &str) -> std::io::Result<()> {

@@ -212,6 +212,12 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   `rwv doctor` as `(<operation>; the VCS said: …)`, and a stop with every path
   merged and no conflict prints what the VCS said in its own output.
 - `rwv abort` takes `--json`.
+- A landing claim whose operation is no longer recorded is waited on while
+  its lock is held, not taken over. A claim, a landing's or a state file's,
+  whose holder is gone and whose removal leaves its name standing (another
+  handle holds it open, as a scanner may on Windows) is refused once as
+  `claim-left-standing`, naming the file, where the takeover tried again
+  without end.
 
 ### Restore points
 

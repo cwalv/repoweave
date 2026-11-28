@@ -406,7 +406,7 @@ impl IndexClaim {
                     advice = crate::durable_file::held_advice(&path.reported()),
                 );
             }
-            Err(crate::durable_file::ClaimError::NoExclusivePublish(e)) => Err(e),
+            Err(crate::durable_file::ClaimError::Refused(e)) => Err(e),
             Err(crate::durable_file::ClaimError::Io(e)) => Err(anyhow::Error::new(e)
                 .context(format!("failed to claim the workweave index at {path}"))),
         }

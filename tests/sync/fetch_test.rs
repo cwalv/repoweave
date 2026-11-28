@@ -601,10 +601,62 @@ mod claim {
         if no_locks {
             next.env("RWV_TEST_WITHHOLD", NO_LOCKS);
         }
-        let out = next.output().expect("rwv runs");
+        let out = output_within(next, NEVER_SPUN);
         let waited =
             std::fs::read_to_string(&trace).is_ok_and(|t| t.lines().any(|line| line == WAITING));
         (out, waited)
+    }
+
+    /// Far past any wait on a claim: a fetch still running then spins.
+    const NEVER_SPUN: std::time::Duration = std::time::Duration::from_secs(120);
+
+    fn output_within(
+        mut cmd: std::process::Command,
+        bound: std::time::Duration,
+    ) -> std::process::Output {
+        let mut child = cmd
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("rwv runs");
+        let deadline = std::time::Instant::now() + bound;
+        while child.try_wait().expect("the fetch's status").is_none() {
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let out = child.wait_with_output().expect("the killed fetch ends");
+                panic!(
+                    "{}",
+                    common::pause::describe("a fetch that neither waited out nor refused", &out)
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        child.wait_with_output().expect("the fetch ends")
+    }
+
+    /// Where the filesystem has no advisory locks, the claim of a fetch that
+    /// no longer runs, held open by another handle, is taken over, or where
+    /// removing it leaves its name standing, refused by name: never spun on.
+    #[test]
+    fn without_file_locks_a_dead_fetchs_claim_held_open_is_taken_over_or_refused_by_name() {
+        let weave = weave();
+        let held = fetch_under_claim(&weave, true);
+        let pid = held.pid();
+        held.kill();
+        common::wait_until_gone(pid);
+        let open = std::fs::File::open(claim_file(&weave)).expect("the kill leaves the claim");
+
+        let (out, _) = next_fetch(&weave, true);
+        drop(open);
+
+        let said = common::pause::describe("fetch", &out);
+        if !out.status.success() {
+            assert!(said.contains("left its name standing"), "{said}");
+            assert!(
+                said.contains(&claim_file(&weave).display().to_string()),
+                "{said}"
+            );
+        }
     }
 
     /// A fetch killed under the claim leaves its file, and the next fetch

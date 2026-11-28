@@ -225,7 +225,12 @@ lock is free (the holder stopped, or has not yet locked the claim it just
 published) or the filesystem has no advisory locks, the wait lasts while the
 holder's op record or the claim keeps changing and the shared claim budget
 past its last change, then refuses. Neither rule takes a claim over: only a
-claim whose op its workspace no longer records is dead. The claim is held for as long as the op stands, across every stop:
+claim whose op its workspace no longer records, and whose lock is free, is
+dead (`claim_standing`). A dead claim is removed once under its takeover
+guard; where the removal leaves its name standing, as Windows does while any
+handle to the file is open, the take refuses as `claim-left-standing` rather
+than removing it again. A state-file claim whose holder is gone is taken over
+by the same rule (`durable_file::still_reads`). The claim is held for as long as the op stands, across every stop:
 dropping the value releases nothing, so a stopped landing as refs, which
 leases no workspace, still keeps others off what it moved. It is given up when
 the record moves to `retire` and when an op with no retire ends

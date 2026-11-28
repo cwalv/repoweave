@@ -659,6 +659,21 @@ it is, untouched.
 **Exits.** Run the removal again: it judges the tree as it stands, and refuses
 or proceeds on what it finds there.
 
+### `claim-left-standing`
+
+**Condition.** A claim file whose holder no longer runs, a state-file claim or
+a landing's claim on its target, was removed for the takeover, and its name
+still stands: another handle holds the file open.
+
+**Why.** Windows keeps a removed file's name until every handle to it closes,
+and an antivirus scanner, an indexer or a backup tool may hold one. While the
+name stands no claim can be created there, so rwv removes it once and refuses
+rather than trying again without end. A claim whose lock is held is never
+removed: it is waited on as a running holder's.
+
+**Exits.** Close whatever holds the named file open, or wait the moment a
+scanner takes, then re-run.
+
 ### `claude-settings-missing`
 
 **Condition.** `rwv setup claude` was asked to edit a settings file that does
@@ -1644,7 +1659,8 @@ abort`; never delete its claim. While such a claim stands, `rwv switch`,
 delete`, `rwv push` and `rwv update --remote` refuse to move, delete, rename,
 re-point or publish the branch it is held on or a branch its operation lands
 into or carries, with the same two exits. A landing claim whose workspace is here and
-no longer records its operation is taken over by the next landing; one whose
+no longer records its operation, and whose lock no process holds, is taken over by
+the next landing; one whose
 workspace is not here to read is refused as
 [`claim-owner-unreachable`](doctor-findings.md#claim-owner-unreachable), and
 one that holds what this rwv does not read as

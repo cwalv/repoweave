@@ -121,6 +121,9 @@ pub enum RefusalKind {
     ClaimUnreadable,
     /// A landing claim, or a takeover guard beside one, cannot be read at all.
     ClaimUnopenable,
+    /// A claim whose holder is gone was removed, and its name still stands:
+    /// another handle holds the file open.
+    ClaimLeftStanding,
     /// The filesystem makes neither a hard link nor a no-replace rename, so
     /// rwv's records and claims cannot be published on it exclusively.
     FilesystemWithoutExclusivePublish,
