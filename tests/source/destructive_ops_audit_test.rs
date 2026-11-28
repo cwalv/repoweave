@@ -482,7 +482,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/restore_backup.rs",
         pattern: "\"update-ref\"",
-        count: 2,
+        count: 3,
         callers: &[],
         justification: "(1) A whole restore's W3: HEAD detached at the commit the restore point's \
             files stood on, by a compare-and-swap naming the tip the restore found \
@@ -492,7 +492,13 @@ const ALLOWLIST: &[Allowed] = &[
             operator asked for it by name with --whole. (2) anchor: a restore point ref \
             made again at the commit a marker or record names, with an empty old \
             value, so it is created only where no ref of that name stands and \
-            replaces nothing.",
+            replaces nothing. \
+            (3) rename_taken_back(): a set-aside's ref renamed taken back, its \
+            create and delete in one `update-ref --stdin` transaction, each \
+            naming the tip the backup holds, so the commit is never unnamed and \
+            a moved ref refuses. It runs only after the restore's writes took \
+            every edit the backup holds back into the checkout and left no path, \
+            and only where no checkout's marker or record names the backup.",
     },
     Allowed {
         file: "git/restore_backup.rs",

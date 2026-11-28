@@ -188,6 +188,7 @@ const RESTORE_BACKUP: &[Step] = &[
     at("M", "restorebackup-marked"),
     at("W1", "restorebackup-files"),
     at("W2", "restorebackup-index"),
+    at("N", "restorebackup-renamed"),
     at("W3", "restorebackup-head"),
     at("R", "restorebackup-recorded"),
     unpaused("U"),

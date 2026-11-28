@@ -39,10 +39,11 @@ const USAGE: &str = "usage:
                   [--mut-git-before-handshake] [--mut-other-host-gone] [--mut-group-members-count]
                   [--mut-own-read-lock-test] [--mut-close-without-unlock]
                   [COMMON]
-  rwv-model restore WHAT [--resolve] [--concurrent] [--edits N] [--moves N] [--kills N]
+  rwv-model restore WHAT [--resolve] [--set-aside] [--concurrent] [--edits N] [--moves N] [--kills N]
                   [--init0 I] [--init1 I] [--mut-files-unchecked] [--mut-index-unchecked]
                   [--mut-no-keep-first] [--mut-conflicted-unrefused] [--mut-writes-not-compared]
-                  [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
+                  [--mut-no-group-rule] [--mut-recover-ignores-moved] [--mut-rename-despite-left]
+                  [--mut-rename-first] [--mut-rename-unjournaled] [COMMON]
                   WHAT: working | next-commit | merge | merge-next-commit | whole | whole-detached
   rwv-model integrate OPERATION [--repos N] [--picks N] [--conflicts MASK] [--kills N]
                   [--hand N] [--moves N] [--concurrent] [--carry] [--held] [--mut-recover-continues]
@@ -326,6 +327,7 @@ fn restore_cfg(a: &Args) -> Result<restore::Cfg, String> {
     };
     Ok(restore::Cfg {
         what,
+        set_aside: a.has("--set-aside"),
         concurrent: a.has("--concurrent"),
         edits: small("--edits", 1)?,
         moves: small("--moves", 0)?,
@@ -339,6 +341,9 @@ fn restore_cfg(a: &Args) -> Result<restore::Cfg, String> {
             writes_not_compared: a.has("--mut-writes-not-compared"),
             no_group_rule: a.has("--mut-no-group-rule"),
             recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
+            rename_despite_left: a.has("--mut-rename-despite-left"),
+            rename_first: a.has("--mut-rename-first"),
+            rename_unjournaled: a.has("--mut-rename-unjournaled"),
         },
     })
 }
@@ -845,6 +850,17 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 0 --mut-restore-drops-tip --expect LOSS",
     "integrate copy --kills 1 --hand 0 --mut-cancel-unkept --expect LOSS",
     "restore working --edits 0 --mut-no-keep-first --expect LOSS",
+    "restore working --set-aside --edits 1 --moves 1 --kills 1",
+    "restore working --set-aside --edits 1 --kills 1 --concurrent",
+    "restore merge --set-aside --edits 1 --moves 1 --kills 1",
+    "restore merge --set-aside --edits 1 --kills 1 --concurrent",
+    "restore next-commit --set-aside --edits 1 --moves 1 --kills 1",
+    "restore next-commit --set-aside --edits 1 --kills 1 --concurrent",
+    "restore merge-next-commit --set-aside --edits 1 --moves 1 --kills 1",
+    "restore merge-next-commit --set-aside --edits 1 --kills 1 --concurrent",
+    "restore working --set-aside --edits 0 --kills 0 --mut-rename-first --expect WRONG-WRITE",
+    "restore working --set-aside --edits 0 --kills 0 --mut-rename-despite-left --expect WRONG-WRITE",
+    "restore working --set-aside --edits 0 --kills 1 --mut-rename-unjournaled --expect RECORD-UNTRUTHFUL",
     "recovers --calls 4",
     "recovers --calls 2 --mut-moved-dead-end --expect RECOVERY-FAILS",
     "recovers --calls 1 --mut-wrong-verb-recovers --expect WRONG-WRITE",

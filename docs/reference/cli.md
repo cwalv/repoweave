@@ -744,7 +744,9 @@ A path that changed after the restore kept what stood, by an edit or a version r
 
 `--whole` puts back every file and next-commit version, removes every next-commit entry the restore point lacks, and stands the checkout detached at the commit its files stood on. A restore point taken on a branch leaves the checkout set back from that branch, which `rwv status` reports; one taken detached leaves a plain detached checkout. `--whole` of the restore point a cut-short or stopped operation keeps is the way to walk away from it, in any of its states. While a stop that waits stands, `--whole` of another restore point is refused.
 
-A restore killed part-way reads as cut short, and the same `rwv restore-point restore` run again finishes it; meanwhile its restore points are not dropped.
+Taking back edits set aside (a `set-aside` restore point) without paths, where the restore leaves no path and the restore point holds nothing in the other version still to take back, renames it `set-aside-taken-back`, and the restore prints its new name. The restore point stays, and since its edits are back in the checkout it is no longer the only home of versions rwv kept for you: `rwv restore-point drop` takes it without `--dropping-kept-versions`. A take-back that leaves a path or names paths keeps the `set-aside` name.
+
+A restore killed part-way reads as cut short, and the same `rwv restore-point restore` run again finishes it, the rename included; meanwhile its restore points are not dropped.
 
 `--project <name>` acts on that project instead of the active one.
 

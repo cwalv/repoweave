@@ -187,14 +187,20 @@ fn the_models_explorers_run_every_step_of_their_tables() {
     let carry = rwv_model::carry::steps_run();
     for op in [Operation::Carry, Operation::RestoreBackup] {
         for st in tables::steps(op) {
+            let walk_away_renames = op == Operation::RestoreBackup && st.name == "N";
             assert_eq!(
                 carry.contains(&(op, st.name)),
-                st.name != "C5v",
+                st.name != "C5v" && !walk_away_renames,
                 "{op:?} {}",
                 st.name
             );
         }
     }
+    let restore_table: BTreeSet<&str> = tables::steps(Operation::RestoreBackup)
+        .iter()
+        .map(|s| s.name)
+        .collect();
+    assert_eq!(rwv_model::restore::steps_run(), restore_table);
     use rwv_model::integrate;
     for op in [
         integrate::Op::Replay,

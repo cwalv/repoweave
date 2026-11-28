@@ -69,6 +69,9 @@ pub struct RestoredBackup {
     pub wrote: Vec<String>,
     pub left: Vec<(String, LeftWhy)>,
     pub kept: BackupWitness,
+    /// The name the restored set-aside took, where the restore took back
+    /// every edit it holds.
+    pub taken_back: Option<BackupName>,
 }
 
 /// Why a restore left a path as it stands.

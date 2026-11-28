@@ -761,6 +761,12 @@ pub fn run_restore(
             ),
         }
     }
+    if let Some(renamed) = &restored.taken_back {
+        outln!(
+            "{operand}: every edit backup {name} set aside is back in the checkout; the backup \
+             stays, renamed {renamed}, and no longer counts as the only home of what it holds"
+        );
+    }
     if whole {
         if let Some(at) = restored.view.on.commit() {
             outln!(

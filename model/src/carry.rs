@@ -2033,7 +2033,8 @@ mod tests {
         let run = steps_run();
         for op in [Operation::Carry, Operation::RestoreBackup] {
             for st in tables::steps(op) {
-                let expected = st.name != "C5v";
+                let expected =
+                    st.name != "C5v" && !(op == Operation::RestoreBackup && st.name == "N");
                 assert_eq!(run.contains(&(op, st.name)), expected, "{op:?} {}", st.name);
             }
         }

@@ -11,7 +11,9 @@
 //! - `--whole` stands the checkout detached where the restore point was taken, with
 //!   a set-back record naming its branch;
 //! - a restore killed part-way is finished by the same command run again,
-//!   and while it stands interrupted, its restore points are not dropped.
+//!   and while it stands interrupted, its restore points are not dropped;
+//! - a restore that takes back every edit a set-aside holds renames it taken
+//!   back, after which it is no longer the only home of what it holds.
 
 use std::path::{Path, PathBuf};
 
@@ -136,6 +138,32 @@ impl Weave {
         self.git(&["update-ref", &format!("refs/rwv/backup/{tip}"), &head]);
         let out = succeed(&["restore-point", "restore", ALPHA, &tip], &self.ws);
         kept_name(&out)
+    }
+
+    /// A set-aside of `b.txt` edited, as a bring sets one aside: the edits
+    /// kept as a whole state, named with the set-aside mark. The checkout is
+    /// left clean.
+    fn set_aside(&self) -> String {
+        self.write("b.txt", "one edited\ntwo\nthree\nfour\nfive\n");
+        let head = self.git(&["rev-parse", "HEAD"]);
+        let tip = format!("main/{}", &head[..12]);
+        self.git(&["update-ref", &format!("refs/rwv/backup/{tip}"), &head]);
+        let kept = kept_name(&succeed(&["backup", "restore", ALPHA, &tip], &self.ws));
+        let state = self.git(&["rev-parse", &format!("refs/rwv/backup/{kept}")]);
+        let name = format!("main/set-aside-{}", &state[..12]);
+        self.git(&["update-ref", &format!("refs/rwv/backup/{name}"), &state]);
+        self.git(&["update-ref", "-d", &format!("refs/rwv/backup/{kept}")]);
+        self.git(&["update-ref", "-d", &format!("refs/rwv/backup/{tip}")]);
+        self.git(&["reset", "-q", "--hard"]);
+        name
+    }
+
+    fn backup_names(&self) -> Vec<String> {
+        self.git(&["for-each-ref", "--format=%(refname)", "refs/rwv/backup/"])
+            .lines()
+            .filter_map(|r| r.strip_prefix("refs/rwv/backup/"))
+            .map(str::to_owned)
+            .collect()
     }
 
     fn restore(&self, args: &[&str]) -> String {
@@ -673,4 +701,85 @@ fn a_killed_restore_names_its_backup_in_doctor_and_status_json() {
         .collect();
     assert_eq!(held.len(), 1, "{status:#}");
     assert_eq!(held[0]["restoring"], restoring, "{status:#}");
+
+fn taken_back(set_aside: &str) -> String {
+    set_aside.replace("/set-aside-", "/set-aside-taken-back-")
+}
+
+/// Taking back every edit of a set-aside renames it taken back: the backup
+/// stays, and `rwv backup drop` takes it with no consent to drop kept
+/// versions, which it needed before.
+///
+/// A restore that never renames reddens the drop at the end of this test.
+#[test]
+fn a_full_take_back_renames_the_set_aside_and_ends_its_only_home() {
+    let weave = Weave::new();
+    let name = weave.set_aside();
+    let refusal = refused(&["backup", "drop", ALPHA, &name], &weave.ws);
+    assert!(
+        refusal.contains("--dropping-kept-versions"),
+        "a set-aside not yet taken back is the only home of its edits: {refusal}"
+    );
+    let out = weave.restore(&[&name, "--merge"]);
+    assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
+    let renamed = taken_back(&name);
+    assert!(out.contains(&renamed), "{out}");
+    let names = weave.backup_names();
+    assert!(names.contains(&renamed), "{names:?}");
+    assert!(!names.contains(&name), "{names:?}");
+    succeed(&["backup", "drop", ALPHA, &renamed], &weave.ws);
+}
+
+/// A take-back of some of a set-aside's paths, or one that leaves a path,
+/// keeps its mark: what it holds is still held nowhere else.
+#[test]
+fn a_take_back_of_some_paths_keeps_the_set_aside_marked() {
+    let weave = Weave::new();
+    let name = weave.set_aside();
+    weave.restore(&[&name, "--merge", "--", "b.txt"]);
+    assert!(weave.backup_names().contains(&name));
+    let refusal = refused(&["backup", "drop", ALPHA, &name], &weave.ws);
+    assert!(refusal.contains("--dropping-kept-versions"), "{refusal}");
+}
+
+/// A restore killed between taking the edits back and renaming the
+/// set-aside, or after the rename, is finished by the same command run
+/// again: the rename happens once, and only after the edits are back.
+#[test]
+fn a_take_back_killed_before_or_after_its_rename_is_finished_by_running_it_again() {
+    for point in ["restorebackup-index", "restorebackup-renamed"] {
+        let weave = Weave::new();
+        let name = weave.set_aside();
+        let killed = weave.spawn_restore(&[&name, "--merge"], point).kill();
+        assert!(!killed.status.success());
+        let renamed = taken_back(&name);
+        let names = weave.backup_names();
+        match point {
+            "restorebackup-index" => {
+                assert!(
+                    names.contains(&name) && !names.contains(&renamed),
+                    "{point}: {names:?}"
+                )
+            }
+            _ => assert!(
+                names.contains(&renamed) && !names.contains(&name),
+                "{point}: {names:?}"
+            ),
+        }
+        weave.restore(&[&name, "--merge"]);
+        assert_eq!(
+            weave.read("b.txt"),
+            "one edited\ntwo\nthree\nfour\nfive\n",
+            "{point}"
+        );
+        let names = weave.backup_names();
+        assert!(
+            names.contains(&renamed) && !names.contains(&name),
+            "{point}: {names:?}"
+        );
+        assert!(
+            !weave.alpha().join(".git").join("rwv-marker").exists(),
+            "{point}"
+        );
+    }
 }

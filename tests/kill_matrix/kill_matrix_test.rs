@@ -3406,6 +3406,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "as restorebackup-files.",
     },
     Row {
+        point: "restorebackup-renamed",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "as restorebackup-files.",
+    },
+    Row {
         point: "restorebackup-recorded",
         cells: &[],
         same_as: &[],

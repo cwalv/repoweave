@@ -543,6 +543,42 @@ fn target(
     Ok(t)
 }
 
+/// The name set-aside backup `name` takes after this restore, where the
+/// restore takes back every edit it holds: every path of one version, with
+/// nothing in the other version still to take back, and no other checkout's
+/// marker or record naming the backup by its present name.
+fn takes_back_every_edit(
+    dir: &Path,
+    name: &BackupName,
+    what: &BackupRestore,
+    b: &State,
+    base: &BTreeMap<String, Blob>,
+    t: &State,
+) -> Result<Option<BackupName>, VcsError> {
+    let BackupRestore::Paths {
+        paths: None,
+        version,
+        ..
+    } = what
+    else {
+        return Ok(None);
+    };
+    let Some(renamed) = super::backup::taken_back_name(name) else {
+        return Ok(None);
+    };
+    let other = match version {
+        Version::Working => Version::NextCommit,
+        Version::NextCommit => Version::Working,
+    };
+    if !chosen_paths(None, other, b, base, t).is_empty() {
+        return Ok(None);
+    }
+    let held = guard_backups(dir, std::slice::from_ref(name))?
+        .into_iter()
+        .any(|g| g.held.is_some());
+    Ok((!held).then_some(renamed))
+}
+
 /// The paths standing conflicted that the restore would write where it may
 /// not: every `Paths` restore without `resolve`, and every `merge`.
 fn conflicted_refused(what: &BackupRestore, now: &State, t: &State) -> Vec<Held> {
@@ -574,11 +610,40 @@ fn not_compared(dir: &Path, paths: &BTreeSet<String>) -> Result<BTreeSet<String>
     Ok(u.assumed.into_iter().chain(u.skipped).collect())
 }
 
-/// What one restore's writes did: each path written, each left with why.
+/// What one restore's writes did: each path written, each left with why,
+/// and the restored backup's name before and after, where it took a new one.
 #[derive(Default)]
 struct Wrote {
     wrote: BTreeSet<String>,
     left: BTreeMap<String, LeftWhy>,
+    renamed: Option<(BackupName, BackupName)>,
+}
+
+/// The backup `from` renamed `to` in one ref transaction, from the tip it
+/// holds; a rename a kill cut short after its transaction stands as done.
+fn rename_taken_back(bracket: &mut Bracket, from: &str, to: &str) -> Result<(), VcsError> {
+    let dir = bracket.dir().to_path_buf();
+    let (old, new) = (
+        super::backup::backup_ref(&BackupName::new(from)),
+        super::backup::backup_ref(&BackupName::new(to)),
+    );
+    let Some(tip) = GitVcs::ref_tip(&dir, &old)? else {
+        return match GitVcs::ref_tip(&dir, &new)? {
+            Some(_) => Ok(()),
+            None => Err(bracket_failed(
+                bracket,
+                Vec::new(),
+                format!("backup {from} is gone, and {to} does not stand"),
+            )),
+        };
+    };
+    let tip = tip.id().as_str().to_owned();
+    let transaction = format!("start\ncreate {new} {tip}\ndelete {old} {tip}\ncommit\n");
+    let done = bracket.git_with_input(["update-ref", "--stdin"], transaction.as_bytes())?;
+    if let Err(said) = ran(&done) {
+        return Err(bracket_failed(bracket, Vec::new(), said));
+    }
+    Ok(())
 }
 
 fn differing<V: PartialEq>(a: &BTreeMap<String, V>, b: &BTreeMap<String, V>) -> BTreeSet<String> {
@@ -882,6 +947,7 @@ fn steps(at: At<'_>, mut bracket: Bracket, marker: &Marker) -> Result<Wrote, Vcs
         kept,
         target,
         whole,
+        taken_back,
         ..
     } = &marker.intent
     else {
@@ -897,6 +963,15 @@ fn steps(at: At<'_>, mut bracket: Bracket, marker: &Marker) -> Result<Wrote, Vcs
     write_records(&mut bracket, &kf, &t, &mut out)?;
     bracket.reached(2)?;
     crate::test_pause::point("restorebackup-index");
+    if let (Some(renamed), true) = (taken_back, out.left.is_empty()) {
+        rename_taken_back(&mut bracket, backup, renamed)?;
+        bracket.reached(3)?;
+        crate::test_pause::point("restorebackup-renamed");
+        out.renamed = Some((
+            BackupName::new(backup.as_str()),
+            BackupName::new(renamed.as_str()),
+        ));
+    }
     if let Some(end) = whole {
         detach(&mut bracket, &marker.start, &end.detach_at)?;
         bracket.reached(3)?;
@@ -966,19 +1041,34 @@ fn restored(
     kept: BackupWitness,
 ) -> Result<RestoredBackup, VcsError> {
     let view = at.view()?;
-    let effect = Effect::Many(vec![
+    let mut effects = vec![
         Effect::Backup {
             entry: kept.backup().clone(),
             kept: true,
         },
         effect_between(at.dir, seen, &view),
-    ]);
+    ];
+    let mut taken_back = None;
+    if let Some((was, renamed)) = &out.renamed {
+        let tip = backup_commit(at.dir, renamed)?;
+        effects.push(Effect::Backup {
+            entry: GitVcs::backup_named(was.as_str(), tip.clone()),
+            kept: false,
+        });
+        let entry = GitVcs::backup_named(renamed.as_str(), tip);
+        effects.push(Effect::Backup {
+            entry: entry.clone(),
+            kept: true,
+        });
+        taken_back = Some(entry.name);
+    }
     Ok(RestoredBackup {
         view,
-        effect,
+        effect: Effect::Many(effects),
         wrote: out.wrote.into_iter().collect(),
         left: out.left.into_iter().collect(),
         kept,
+        taken_back,
     })
 }
 
@@ -1054,6 +1144,7 @@ pub(super) fn restore_backup(
     let b = state_of_held(dir, &held)?;
     let base = base_files(dir, &held)?;
     let t = target(dir, &what, &held, &b, &base, &now)?;
+    let taken_back = takes_back_every_edit(dir, name, &what, &b, &base, &t)?;
     let unresolved = conflicted_refused(&what, &now, &t);
     if !unresolved.is_empty() {
         return Err(bracket.refuse(Why::EditsHeld(unresolved), now_view));
@@ -1107,6 +1198,7 @@ pub(super) fn restore_backup(
             kept: kf_kept.commit,
             target: t_commit,
             whole: end,
+            taken_back: taken_back.map(|n| n.as_str().to_owned()),
         },
     );
     bracket.mark(marker.clone())?;
@@ -1238,7 +1330,8 @@ fn sole_home_by_mark(mark: Option<RestorePointMark>) -> bool {
             | RestorePointMark::Superseded
             | RestorePointMark::Aborted
             | RestorePointMark::AbortedWorkingCopy
-            | RestorePointMark::KeptBeforeRestore,
+            | RestorePointMark::KeptBeforeRestore
+            | RestorePointMark::SetAsideTakenBack,
         )
         | None => false,
     }
@@ -1463,6 +1556,7 @@ mod tests {
                 kept: head.clone(),
                 target: head,
                 whole: None,
+                taken_back: None,
             },
         );
         std::fs::write(

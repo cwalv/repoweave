@@ -8,6 +8,12 @@
 //! The restore point B was taken at commit O; the checkout stands on its branch at
 //! N. Every write compares what stands with the keep-first restore point the
 //! marker names: a component that changed since is never written.
+//!
+//! With `--set-aside` B is a set-aside. A `Paths` restore of every path that
+//! leaves nothing of B's other version still to take back journals in its
+//! marker that it renames B taken back, and renames it after its writes, only
+//! where it left no path: a renamed B is no longer the only home of what it
+//! holds, so every version B holds must then stand in the checkout.
 
 use std::collections::BTreeSet;
 
@@ -66,11 +72,19 @@ pub struct Mutants {
     pub writes_not_compared: bool,
     pub no_group_rule: bool,
     pub recover_ignores_moved: bool,
+    /// The rename runs though the restore left a path.
+    pub rename_despite_left: bool,
+    /// The rename runs before the restore writes anything.
+    pub rename_first: bool,
+    /// Whether to rename is held by the call, not journaled in the marker.
+    pub rename_unjournaled: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cfg {
     pub what: What,
+    /// The backup is a set-aside.
+    pub set_aside: bool,
     pub concurrent: bool,
     pub edits: u8,
     pub moves: u8,
@@ -86,6 +100,7 @@ pub enum Pc {
     Mark,
     Files(u8),
     Index,
+    Rename,
     Head,
     Record,
     Unmark,
@@ -101,6 +116,7 @@ pub fn table_step(pc: Pc) -> Option<&'static str> {
         Pc::Mark => Some("M"),
         Pc::Files(_) => Some("W1"),
         Pc::Index => Some("W2"),
+        Pc::Rename => Some("N"),
         Pc::Head => Some("W3"),
         Pc::Record => Some("R"),
         Pc::Unmark => Some("U"),
@@ -119,8 +135,17 @@ type Snap = ([C; P], [Idx; P]);
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 struct Marker {
     keep_first: Snap,
+    renames: bool,
     recovering: bool,
     failed: bool,
+}
+
+/// What a backup's name says it is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+enum Mark {
+    Plain,
+    SetAside,
+    TakenBack,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -129,6 +154,8 @@ struct Proc {
     pc: Pc,
     keep_first: Option<Snap>,
     refused_moved: bool,
+    renames: bool,
+    left: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -142,9 +169,16 @@ pub struct S {
     lock: bool,
     child: Option<u8>,
     backup: Snap,
+    mark: Mark,
+    /// The restore under way takes back every version the set-aside holds.
+    full: bool,
+    /// The operator changed the checkout since the restore under way read it.
+    touched: bool,
     kept: BTreeSet<u8>,
     proc: Option<Proc>,
     wrong_write: bool,
+    renamed_early: bool,
+    untruthful: bool,
     markers_unseen: bool,
     obl: BTreeSet<u8>,
     next_id: u8,
@@ -265,6 +299,7 @@ fn write_file(s: &mut S, p: usize, cfg: &Cfg) -> String {
         return format!("file {p}: not named");
     };
     if s.not_compared[p] && !cfg.mutants.writes_not_compared {
+        left(s);
         return format!("file {p}: not compared by the VCS: left");
     }
     let as_the_vcs_reads_it = if s.not_compared[p] {
@@ -278,8 +313,50 @@ fn write_file(s: &mut S, p: usize, cfg: &Cfg) -> String {
         s.f[p] = t;
         format!("file {p} := the restore point's")
     } else {
+        left(s);
         format!("file {p} changed since the keep-first restore point: left")
     }
+}
+
+fn left(s: &mut S) {
+    if let Some(p) = s.proc.as_mut() {
+        p.left = true;
+    }
+}
+
+/// Whether a restore planned from `s` against keep-first `kf` takes back
+/// every version the set-aside holds: a `Paths` restore of every path, with
+/// the other version standing as the backup holds it once it has written.
+fn takes_back_all(s: &S, cfg: &Cfg, kf: &Snap) -> bool {
+    let What::Paths { version, .. } = cfg.what else {
+        return false;
+    };
+    cfg.set_aside
+        && s.mark == Mark::SetAside
+        && (0..P).all(|p| {
+            let (file, entry) = targets(cfg.what, &s.backup, kf, p);
+            match version {
+                Version::Working => entry.unwrap_or_else(|| s.ix[p].clone()) == s.backup.1[p],
+                Version::NextCommit => file.unwrap_or_else(|| s.f[p].clone()) == s.backup.0[p],
+            }
+        })
+}
+
+/// Every version the backup holds stands in the checkout.
+fn all_back(s: &S) -> bool {
+    let mut held = BTreeSet::new();
+    ids_of(&s.backup.0, &s.backup.1, &mut held);
+    let mut here = BTreeSet::new();
+    ids_of(&s.f, &s.ix, &mut here);
+    held.is_subset(&here)
+}
+
+fn rename_taken_back(s: &mut S) -> String {
+    if !s.touched && !all_back(s) {
+        s.renamed_early = true;
+    }
+    s.mark = Mark::TakenBack;
+    "backup renamed taken back, in one ref transaction".into()
 }
 
 fn after_files(i: u8) -> Pc {
@@ -335,6 +412,10 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             if !cfg.mutants.no_keep_first {
                 ids_of(&snap.0, &snap.1, &mut s.kept);
             }
+            let full = takes_back_all(s, cfg, &snap);
+            s.full = full;
+            s.touched = false;
+            proc(s).renames = full;
             proc(s).keep_first = Some(snap);
             goto(s, Pc::Mark);
             "keep-first restore point (KeptBeforeRestore)".into()
@@ -342,10 +423,14 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         Pc::Mark => {
             s.marker = Some(Marker {
                 keep_first: pr.keep_first.expect("K before M"),
+                renames: pr.renames && !cfg.mutants.rename_unjournaled,
                 recovering: false,
                 failed: false,
             });
             goto(s, Pc::Files(0));
+            if pr.renames && cfg.mutants.rename_first {
+                return format!("{label}: marker; {}", rename_taken_back(s));
+            }
             "marker".into()
         }
         Pc::Files(i) => {
@@ -382,13 +467,24 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                     s.ix[p] = t;
                     l.push(format!("entry {p} := target"));
                 } else {
+                    left(s);
                     l.push(format!(
                         "entry {p} changed since the keep-first restore point: left"
                     ));
                 }
             }
-            goto(s, if whole(cfg) { Pc::Head } else { Pc::Unmark });
+            goto(s, if whole(cfg) { Pc::Head } else { Pc::Rename });
             l.join("; ")
+        }
+        Pc::Rename => {
+            goto(s, Pc::Unmark);
+            let journaled = s.marker.as_ref().is_some_and(|m| m.renames) || pr.renames;
+            let renames = journaled && (!pr.left || cfg.mutants.rename_despite_left);
+            if !renames || s.mark == Mark::TakenBack {
+                "no rename".into()
+            } else {
+                rename_taken_back(s)
+            }
         }
         Pc::Head => match s.head {
             Commit::N => {
@@ -421,6 +517,10 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             }
         }
         Pc::Unmark => {
+            if s.full && !pr.left && s.mark == Mark::SetAside {
+                s.untruthful = true;
+            }
+            s.full = false;
             s.marker = None;
             end(s);
             "unmarked".into()
@@ -448,6 +548,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             }
         }
         Pc::Abandon => {
+            s.full = false;
             s.marker = None;
             end(s);
             "marker removed; checkout as it stands; the keep-first restore point listed".into()
@@ -650,6 +751,8 @@ impl RestoreModel {
                     pc: Pc::Start,
                     keep_first: None,
                     refused_moved: false,
+                    renames: false,
+                    left: false,
                 });
                 (t, format!("operator runs the restore again ({verb:?})"))
             };
@@ -743,14 +846,25 @@ impl Model for RestoreModel {
                     lock: false,
                     child: None,
                     backup,
+                    mark: if self.cfg.set_aside {
+                        Mark::SetAside
+                    } else {
+                        Mark::Plain
+                    },
+                    full: false,
+                    touched: false,
                     kept: BTreeSet::new(),
                     proc: Some(Proc {
                         verb: Verb::Run,
                         pc: Pc::Start,
                         keep_first: None,
                         refused_moved: false,
+                        renames: false,
+                        left: false,
                     }),
                     wrong_write: false,
+                    renamed_early: false,
+                    untruthful: false,
                     markers_unseen: false,
                     obl,
                     next_id: 8,
@@ -810,6 +924,8 @@ impl Model for RestoreModel {
                             pc: Pc::Start,
                             keep_first: None,
                             refused_moved: false,
+                            renames: false,
+                            left: false,
                         });
                         out.push((t, format!("operator runs the restore again ({verb:?})")));
                     }
@@ -824,6 +940,7 @@ impl Model for RestoreModel {
         if s.proc.is_none() || cfg.concurrent {
             for (mut t, l) in operator(s) {
                 release_own(s, &mut t);
+                t.touched |= s.proc.is_some() || s.marker.is_some();
                 out.push((t, l));
             }
         }
@@ -843,6 +960,24 @@ impl Model for RestoreModel {
             v.push(Violation {
                 kind: "WRONG-WRITE",
                 key: "recover moved HEAD it did not move".into(),
+                recovery: None,
+            });
+        }
+        if t.renamed_early {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "a set-aside renamed taken back while a version it holds is not in the \
+                      checkout"
+                    .into(),
+                recovery: None,
+            });
+        }
+        if t.untruthful {
+            v.push(Violation {
+                kind: "RECORD-UNTRUTHFUL",
+                key: "a restore that took back every version a set-aside holds left it marked \
+                      the only home of them"
+                    .into(),
                 recovery: None,
             });
         }
@@ -868,7 +1003,13 @@ impl Model for RestoreModel {
     }
 
     fn recovery(&self, t: &S) -> Option<Result<usize, Violation>> {
-        if t.proc.is_some() || loss(t) || t.wrong_write || t.markers_unseen {
+        if t.proc.is_some()
+            || loss(t)
+            || t.wrong_write
+            || t.markers_unseen
+            || t.renamed_early
+            || t.untruthful
+        {
             return None;
         }
         Some(self.drive(t).map_err(|(tr, why)| Violation {
@@ -920,6 +1061,7 @@ pub fn steps_run() -> BTreeSet<&'static str> {
         Pc::Mark,
         Pc::Files(0),
         Pc::Index,
+        Pc::Rename,
         Pc::Head,
         Pc::Record,
         Pc::Unmark,

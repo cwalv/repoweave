@@ -97,6 +97,9 @@ pub(super) enum Intent {
         /// restore point's third parent.
         target: CommitId,
         whole: Option<WholeEnd>,
+        /// The name `backup` takes once the restore has written, where the
+        /// restore takes back every edit a set-aside holds.
+        taken_back: Option<String>,
     },
     Replay {
         branch: Option<RawRefName>,

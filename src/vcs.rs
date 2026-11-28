@@ -1420,6 +1420,9 @@ pub enum RestorePointMark {
     KeptBeforeRestore,
     /// Edits a bring set aside, until taken back.
     SetAside,
+    /// Edits a bring set aside, every one of them since taken back into the
+    /// checkout: no longer the only home of what it holds.
+    SetAsideTakenBack,
     /// The whole state before a carry, naming its plan; or what a carry's
     /// finish replaced.
     Carry,

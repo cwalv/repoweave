@@ -18,6 +18,7 @@ const DETACHED_HEAD: &str = "HEAD";
 const REBASED_PREFIX: &str = "rebased-";
 const SUPERSEDED_PREFIX: &str = "superseded-";
 const SET_ASIDE_PREFIX: &str = "set-aside-";
+const SET_ASIDE_TAKEN_BACK_PREFIX: &str = "set-aside-taken-back-";
 const CARRY_PREFIX: &str = "carry-";
 const KEPT_BEFORE_RESTORE_PREFIX: &str = "kept-before-restore-";
 const ABORTED_SLOT: &str = "aborted";
@@ -36,6 +37,7 @@ fn id_text(mark: Option<RestorePointMark>, hex: &str) -> String {
         Some(RestorePointMark::Rebased) => format!("{REBASED_PREFIX}{hex}"),
         Some(RestorePointMark::Superseded) => format!("{SUPERSEDED_PREFIX}{hex}"),
         Some(RestorePointMark::SetAside) => format!("{SET_ASIDE_PREFIX}{hex}"),
+        Some(RestorePointMark::SetAsideTakenBack) => format!("{SET_ASIDE_TAKEN_BACK_PREFIX}{hex}"),
         Some(RestorePointMark::Carry) => format!("{CARRY_PREFIX}{hex}"),
         Some(RestorePointMark::KeptBeforeRestore) => format!("{KEPT_BEFORE_RESTORE_PREFIX}{hex}"),
         Some(RestorePointMark::Aborted) => ABORTED_SLOT.to_owned(),
@@ -68,6 +70,8 @@ fn mark_of(id: &str) -> Option<RestorePointMark> {
         Some(RestorePointMark::Rebased)
     } else if id.starts_with(SUPERSEDED_PREFIX) {
         Some(RestorePointMark::Superseded)
+    } else if id.starts_with(SET_ASIDE_TAKEN_BACK_PREFIX) {
+        Some(RestorePointMark::SetAsideTakenBack)
     } else if id.starts_with(SET_ASIDE_PREFIX) {
         Some(RestorePointMark::SetAside)
     } else if id.starts_with(CARRY_PREFIX) {
@@ -77,6 +81,20 @@ fn mark_of(id: &str) -> Option<RestorePointMark> {
     } else {
         None
     }
+}
+
+/// The name a set-aside backup `name` takes once every edit it holds is
+/// taken back; `None` for a backup that is no set-aside.
+pub(super) fn taken_back_name(name: &BackupName) -> Option<BackupName> {
+    if mark_of_name(name) != Some(RestorePointMark::SetAside) {
+        return None;
+    }
+    let (source, id) = name.as_str().rsplit_once('/')?;
+    let hex = id.strip_prefix(SET_ASIDE_PREFIX)?;
+    Some(BackupName::new(format!(
+        "{source}/{}",
+        id_text(Some(RestorePointMark::SetAsideTakenBack), hex)
+    )))
 }
 
 pub(super) fn backup_ref(name: &BackupName) -> String {
