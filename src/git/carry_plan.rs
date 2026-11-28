@@ -123,6 +123,9 @@ pub(super) struct Plan {
     pub(super) work_snapshot: CommitId,
     pub(super) index_snapshot: CommitId,
     pub(super) paths: Vec<PlannedPath>,
+    /// What the VCS said as it merged, beyond the merge's own record: a
+    /// merge driver's error, for one.
+    pub(super) vcs_said: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +273,7 @@ pub(super) fn plan(
     }
 
     let held = held(checkout, &paths, &index)?;
+    let vcs_said = said_by_either(&work_merge.said, &index_merge.said);
     let id = record_plan(
         checkout,
         &private,
@@ -283,6 +287,7 @@ pub(super) fn plan(
         &snapshots.index_tree,
         &work_merge.tree,
         &paths,
+        vcs_said.as_deref(),
         identity,
     )?;
     let intent_entries: Vec<&IndexEntry> = index
@@ -317,6 +322,7 @@ pub(super) fn plan(
             work_snapshot,
             index_snapshot,
             paths,
+            vcs_said,
         },
         held,
         whole: super::whole_state::Snapshot {
@@ -368,6 +374,11 @@ pub(super) fn read_plan(checkout: &Path, id: &CommitId) -> Result<Plan, VcsError
         planned.before_index = before_index.get(&planned.path).cloned();
         planned.file_target = merged_work.get(&planned.path).cloned();
     }
+    let said_at = format!("{}:{SAID_FILE}", id.as_str());
+    let vcs_said = match run_status(checkout, &["cat-file", "blob", &said_at], &[], None)? {
+        (Some(0), said, _) => Some(String::from_utf8_lossy(&said).into_owned()),
+        _ => None,
+    };
     Ok(Plan {
         id: id.clone(),
         from,
@@ -376,7 +387,21 @@ pub(super) fn read_plan(checkout: &Path, id: &CommitId) -> Result<Plan, VcsError
         work_snapshot: parse_commit(work_snapshot, id)?,
         index_snapshot: parse_commit(index_snapshot, id)?,
         paths,
+        vcs_said,
     })
+}
+
+/// The entry of a plan commit's tree holding what the VCS said as it merged.
+const SAID_FILE: &str = "said";
+
+fn said_by_either(work: &str, index: &str) -> Option<String> {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in work.lines().chain(index.lines()) {
+        if !line.trim().is_empty() && !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// Each planned path of `plan` as the checkout stands now, and what the write
@@ -1016,6 +1041,7 @@ pub(super) struct Merged {
     pub(super) tree: String,
     pub(super) stages: BTreeMap<String, Vec<Staged>>,
     conflict_types: BTreeMap<String, Vec<String>>,
+    said: String,
 }
 
 /// `edits` merged onto `onto`, `from` the base: the branch is the first side,
@@ -1117,6 +1143,7 @@ pub(super) fn merge(
         tree,
         stages,
         conflict_types,
+        said: super::vcs_words(&stderr),
     })
 }
 
@@ -1460,6 +1487,7 @@ fn record_plan(
     index_tree: &str,
     merged_work: &str,
     paths: &[PlannedPath],
+    vcs_said: Option<&str>,
     identity: &[(&str, &str)],
 ) -> Result<CommitId, VcsError> {
     let index = private.fresh("carry-plan-index");
@@ -1479,7 +1507,17 @@ fn record_plan(
         private.run(&index, &["update-index", "-z", "--index-info"], Some(&info))?;
     }
     let planned_index = private.write_tree(&index)?;
-    let listing = format!("040000 tree {planned_index}\tindex\n040000 tree {merged_work}\twork\n");
+    let mut listing =
+        format!("040000 tree {planned_index}\tindex\n040000 tree {merged_work}\twork\n");
+    if let Some(said) = vcs_said {
+        let blob = run(
+            checkout,
+            &["hash-object", "-w", "--stdin"],
+            &[],
+            Some(said.as_bytes()),
+        )?;
+        listing.push_str(&format!("100644 blob {}\t{SAID_FILE}\n", blob.trim()));
+    }
     let tree = run(checkout, &["mktree"], &[], Some(listing.as_bytes()))?;
     let mut message = format!(
         "{PLAN_SUBJECT}\n\nfrom {}\nbranch {}\nonto {}\n",

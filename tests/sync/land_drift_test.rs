@@ -2510,13 +2510,9 @@ fn a_carry_under_explicit_bare_repository_discovery_runs_and_walks_back() {
     );
 }
 
-/// The project repo's `rwv.lock`, edited in the seat on a line its branch
-/// changed elsewhere, is carried through the merge driver `.gitattributes`
-/// assigns it: the two sides conflict as text and agree as a lock, so the
-/// carry merges it with no conflict to resolve.
-#[test]
-fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
-    let f = fixture();
+/// The seat's `rwv.lock` and its branch's, each given a whitespace edit on
+/// the same line: text that conflicts, and locks that agree.
+fn a_lock_edited_on_one_line_by_both_sides(f: &Fixture) -> PathBuf {
     let ww_project = f.ww.join("projects").join(PROJECT);
     let carried_lock = ww_project.join("rwv.lock");
     let had = std::fs::read_to_string(&carried_lock).unwrap();
@@ -2550,6 +2546,17 @@ fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
         &["worktree", "remove", elsewhere.to_str().unwrap()],
     );
 
+    carried_lock
+}
+
+/// The project repo's `rwv.lock`, edited in the seat on a line its branch
+/// changed elsewhere, is carried through the merge driver `.gitattributes`
+/// assigns it: the two sides conflict as text and agree as a lock, so the
+/// carry merges it with no conflict to resolve.
+#[test]
+fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
+    let f = fixture();
+    let carried_lock = a_lock_edited_on_one_line_by_both_sides(&f);
     let out = common::cli::run(&MERGE, &f.ww);
 
     let said = common::cli::describe(&out);
@@ -2562,6 +2569,38 @@ fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
     assert!(!merged.contains("<<<<<<<"), "{merged}\n{said}");
     repoweave::manifest::LockFile::from_json_str(&merged)
         .unwrap_or_else(|e| panic!("the carried lock does not parse ({e}):\n{merged}"));
+}
+
+/// A lock merge driver that fails says why, and the carry passes on what it
+/// said beside the conflict it leaves.
+#[test]
+fn a_carried_lock_whose_merge_driver_fails_says_what_the_driver_said() {
+    let f = fixture();
+    a_lock_edited_on_one_line_by_both_sides(&f);
+    let drivers = f.scratch.join("broken-driver");
+    std::fs::create_dir_all(&drivers).unwrap();
+    common::write_executable(
+        &drivers.join("rwv"),
+        "#!/bin/sh\necho 'the broken driver could not read its sides' >&2\nexit 2\n",
+    );
+    let mut path = vec![drivers];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+
+    let out = common::rwv()
+        .args(MERGE)
+        .current_dir(&f.ww)
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .output()
+        .unwrap();
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("rwv.lock did not merge"), "{said}");
+    assert!(
+        said.contains("what the merge said: the broken driver could not read its sides"),
+        "{said}"
+    );
 }
 
 /// A carry that conflicts writes nothing to the stash list every worktree

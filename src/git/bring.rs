@@ -2818,6 +2818,7 @@ fn seam_carried(c: write::Carried) -> Carried {
             .collect(),
         backup: BackupName::new(c.backup),
         finish_backup: c.finish_backup.map(BackupName::new),
+        vcs_said: c.vcs_said,
     }
 }
 

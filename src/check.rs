@@ -10819,6 +10819,16 @@ impl EditedDriftMerge {
                 };
                 said.push(format!("{line}; resolve it, then mark it resolved"));
             }
+            if let Some(words) = carry
+                .vcs_said
+                .as_ref()
+                .filter(|_| !carry.conflicts.is_empty())
+            {
+                said.push(format!(
+                    "what the merge said: {}",
+                    words.replace('\n', "\n    ")
+                ));
+            }
             for kept in &carry.kept_in_backup {
                 let (version, flag) = match kept.version {
                     crate::vcs::Version::Working => ("working", ""),

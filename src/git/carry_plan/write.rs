@@ -259,6 +259,7 @@ pub(in crate::git) struct Carried {
     pub(in crate::git) kept_in_backup: Vec<Kept>,
     pub(in crate::git) backup: String,
     pub(in crate::git) finish_backup: Option<String>,
+    pub(in crate::git) vcs_said: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1546,6 +1547,7 @@ pub(in crate::git) fn report(
             kept_in_backup: kept,
             backup: done.backup.name.clone(),
             finish_backup: done.finish_backup.as_ref().map(|k2| k2.name.clone()),
+            vcs_said: plan.vcs_said.clone(),
         });
     }
     Ok(out)

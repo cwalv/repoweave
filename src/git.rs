@@ -77,6 +77,48 @@ impl From<NotUtf8> for VcsError {
     }
 }
 
+/// The lines of git's stderr that git did not write itself: what a merge
+/// driver, filter or hook it ran said. git's own account of a merge (which
+/// paths it merged, which conflicted, its hints) is left out.
+pub(crate) fn vcs_words(stderr: &str) -> String {
+    const GITS_OWN: &[&str] = &[
+        "Auto-merging ",
+        "CONFLICT ",
+        "error: could not apply ",
+        "Could not apply ",
+        "hint:",
+        "Rebasing (",
+        "Successfully rebased",
+        "Recorded preimage ",
+        "Resolved ",
+        "Staged ",
+        "Automatic merge failed",
+        "Performing inexact rename",
+        "Removing ",
+        "Adding as ",
+        "Merge made by",
+        "warning: ",
+        "error: Failed to merge in the changes",
+        "Applying: ",
+        "Patch failed at ",
+        "Executing: ",
+        "Fast-forward",
+        "Updating ",
+        "Already up to date",
+    ];
+    stderr
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .filter(|line| {
+            !GITS_OWN
+                .iter()
+                .any(|own| line.trim_start().starts_with(own))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Run as the carry's test-only smudge filter when the environment names
 /// one, so a test can pause the carry's file writes at the k-th file.
 #[cfg(feature = "test-pause")]
