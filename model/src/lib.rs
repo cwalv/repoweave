@@ -8,6 +8,7 @@ pub mod birth;
 pub mod bracket;
 pub mod carry;
 pub mod checkouts;
+pub mod claim;
 pub mod clear;
 pub mod content;
 pub mod explore;

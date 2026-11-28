@@ -9,7 +9,7 @@
 
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
-    adopt, birth, bracket, carry, checkouts, clear, hold, housekeep, integrate, linked,
+    adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
     member_move, partial_abort, restore, seats, threaded, update,
 };
 
@@ -61,6 +61,9 @@ const USAGE: &str = "usage:
   rwv-model clear [--kills N] [--edits N] [--mut-clear-unchecked] [--mut-clear-unrecorded] [COMMON]
   rwv-model partial-abort [--targets N] [--kills N] [--interrupted] [--holds N] [--mut-busy-blocks-all]
                           [--mut-drop-after-partial] [COMMON]
+  rwv-model claim [--waiters N] [--budget N] [--progress N] [--kills N] [--no-locks] [--dead-claim]
+                  [--mut-progress-budget] [--mut-takeover-with-record] [--mut-dead-waited-on]
+                  [--mut-blind-takeover] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -514,6 +517,24 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("partial-abort {cfg:?}");
             explore(&partial_abort::PartialAbortModel { cfg }, &limits)
         }
+        Some("claim") => {
+            let cfg = claim::Cfg {
+                waiters: a.num("--waiters", 1)? as u8,
+                budget: a.num("--budget", 2)? as u8,
+                progress: a.num("--progress", 2)? as u8,
+                kills: a.num("--kills", 1)? as u8,
+                no_locks: a.has("--no-locks"),
+                dead_claim: a.has("--dead-claim"),
+                mutants: claim::Mutants {
+                    progress_budget: a.has("--mut-progress-budget"),
+                    takeover_with_record: a.has("--mut-takeover-with-record"),
+                    dead_waited_on: a.has("--mut-dead-waited-on"),
+                    blind_takeover: a.has("--mut-blind-takeover"),
+                },
+            };
+            println!("claim {cfg:?}");
+            explore(&claim::ClaimModel { cfg }, &limits)
+        }
         Some("adopt") => {
             let cfg = adopt::Cfg {
                 members: a.num("--members", 2)? as u8,
@@ -835,6 +856,9 @@ const RELEASE: &[&str] = &[
     "partial-abort --targets 3 --kills 6 --holds 3",
     "partial-abort --targets 3 --kills 6 --holds 3 --interrupted",
     "partial-abort --targets 3 --kills 2 --holds 2 --check-reduction",
+    "claim --waiters 2 --budget 4 --progress 4 --kills 2",
+    "claim --waiters 2 --budget 4 --progress 4 --kills 2 --no-locks",
+    "claim --waiters 2 --budget 2 --dead-claim",
     "member-move --kills 8",
     "clear --kills 8 --edits 4",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
@@ -886,6 +910,10 @@ const RELEASE: &[&str] = &[
     "carry --init0 0 --init1 0 --edits 0 --kills 1 --unanchors 1 --mut-recover-skips-reanchor --expect WRONG-WRITE",
     "carry --init0 0 --init1 0 --edits 1 --kills 2 --walkaways 1 --unanchors 1 --mut-restore-names-k-only --expect WRONG-WRITE",
     "bracket set-aside --edits 0 --moves 0 --kills 1 --unanchors 1 --mut-recover-skips-reanchor --expect WRONG-WRITE",
+    "claim --waiters 1 --budget 1 --progress 0 --kills 0 --mut-progress-budget --expect SPURIOUS-REFUSAL",
+    "claim --waiters 1 --budget 1 --kills 1 --mut-takeover-with-record --expect WRONG-WRITE",
+    "claim --waiters 1 --budget 1 --dead-claim --mut-dead-waited-on --expect SPURIOUS-REFUSAL",
+    "claim --waiters 2 --budget 1 --dead-claim --mut-blind-takeover --expect WRONG-WRITE",
     "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
     "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
     "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",

@@ -182,6 +182,26 @@ A violation prints the shortest trace from an initial state, and for
   `RACE`. Mutants: a held checkout refusing the whole abort, the rule before
   (`--mut-busy-blocks-all`), and the record dropped after a partial abort
   (`--mut-drop-after-partial`).
+- `claim.rs`: the landing claim on one target. A holder writes its op
+  record, takes the claim by an exclusive create, and locks the claim file
+  for as long as its process runs; it works, its record changing or
+  stalling for as long as the scheduler likes, then releases the claim and
+  drops its record. It is killed at any step or stops on a conflict, its
+  record and claim left and its lock released. One or two waiters try the
+  create and judge a standing claim: a claim whose op is recorded is never
+  taken from it, and is waited on however long while its lock is held,
+  otherwise while its record changes and up to the budget past the last
+  change, then refused naming its exits; a claim whose op is recorded
+  nowhere is taken over by a removal that compares the claim with the one
+  read. Two landings holding the target, or a claim taken from an op whose
+  record stands, is `WRONG-WRITE`; refusing a holder whose process runs, or a
+  claim no op is recorded for, is `SPURIOUS-REFUSAL`. `--no-locks` judges by
+  the record alone, where refusing a stalled running holder is the
+  fallback's cost. Mutants: the progress budget alone, the rule before the
+  lock (`--mut-progress-budget`); a recorded op's claim taken over once its
+  process is gone (`--mut-takeover-with-record`); a dead claim waited on
+  (`--mut-dead-waited-on`); and a takeover that removes without comparing
+  (`--mut-blind-takeover`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -526,6 +546,7 @@ The bounds each explorer reaches there:
 | `birth` | 6 kills, pinned and unpinned | |
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
 | `partial-abort` | 3 targets, 6 kills, 3 holds, held or interrupted | |
+| `claim` | 2 waiters, budget 4, 4 record changes, 2 kills, with and without locks | |
 | `member-move` | 8 kills | |
 | `clear` | 8 kills, 4 edits | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
