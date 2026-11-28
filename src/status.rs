@@ -82,7 +82,7 @@ pub struct CheckoutHold {
     /// What it reads as, naming the verb that ends it.
     pub says: String,
     /// The backup an interrupted backup restore was putting back, which
-    /// `rwv backup restore <repo> <backup>` finishes.
+    /// `rwv backup restore <path> <backup>` finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restoring: Option<crate::check::RestoringBackup>,
 }

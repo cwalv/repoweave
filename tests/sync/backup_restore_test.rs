@@ -629,7 +629,7 @@ fn a_killed_restore_names_its_backup_in_doctor_and_status_json() {
         .spawn_restore(&[&kept, "--whole"], "restorebackup-files")
         .kill();
     assert!(!killed.status.success());
-    let restoring = serde_json::json!({ "repo": ALPHA, "backup": kept });
+    let restoring = serde_json::json!({ "path": ALPHA, "backup": kept });
 
     let doctor = common::rwv()
         .args(["doctor", "--json"])

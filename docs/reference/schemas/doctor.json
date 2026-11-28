@@ -1201,15 +1201,15 @@
       "type": "object",
       "required": [
         "backup",
-        "repo"
+        "path"
       ],
       "properties": {
         "backup": {
           "description": "The backup, as `rwv backup list` names it.",
           "type": "string"
         },
-        "repo": {
-          "description": "The repo, as `rwv backup restore` takes it.",
+        "path": {
+          "description": "The repo, by its workspace-relative path, as `rwv backup restore` takes it.",
           "type": "string"
         }
       }
@@ -2755,7 +2755,7 @@
               "type": "string"
             },
             "restoring": {
-              "description": "The backup an interrupted backup restore was putting back, which `rwv backup restore <repo> <backup>` finishes.",
+              "description": "The backup an interrupted backup restore was putting back, which `rwv backup restore <path> <backup>` finishes.",
               "anyOf": [
                 {
                   "$ref": "#/definitions/RestoringBackup"

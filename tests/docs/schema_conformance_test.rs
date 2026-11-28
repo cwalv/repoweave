@@ -1568,7 +1568,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                     state: "interrupted".into(),
                     says: "a restore-backup write was cut short there".into(),
                     restoring: Some(repoweave::check::RestoringBackup {
-                        repo: "github/owner/repo".into(),
+                        path: "github/owner/repo".into(),
                         backup: "main/kept-before-restore-0123".into(),
                     }),
                 }],

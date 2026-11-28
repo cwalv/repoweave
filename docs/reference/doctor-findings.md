@@ -1931,7 +1931,7 @@ owns. The verb that makes writes of its kind finishes it:
 | a commit | `rwv lock --commit` |
 | carrying edits over a move | `rwv doctor --fix --merge-edited-drift` |
 | setting edits aside | `rwv doctor --fix --set-aside-edited-drift` |
-| restoring a backup | `rwv backup restore <repo> <backup>` of the backup it was restoring, which the finding names and `--json` carries as `restoring` (`repo`, `backup`); a restore of any other backup refuses while it stands |
+| restoring a backup | `rwv backup restore <repo> <backup>` of the backup it was restoring, which the finding names and `--json` carries as `restoring` (`path`, `backup`); a restore of any other backup refuses while it stands |
 
 **What to do:** run the verb the finding names. Where it cannot finish the
 write, because the checkout has moved on since, `rwv doctor --fix

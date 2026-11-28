@@ -1811,8 +1811,9 @@ fn busy_parts(
 /// `rwv backup restore` that finishes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
 pub struct RestoringBackup {
-    /// The repo, as `rwv backup restore` takes it.
-    pub repo: String,
+    /// The repo, by its workspace-relative path, as `rwv backup restore`
+    /// takes it.
+    pub path: String,
     /// The backup, as `rwv backup list` names it.
     pub backup: String,
 }
@@ -1873,7 +1874,7 @@ impl Hold {
                 restoring: Some(name),
                 ..
             } => Some(RestoringBackup {
-                repo: repo.to_owned(),
+                path: repo.to_owned(),
                 backup: name.to_string(),
             }),
             _ => None,
@@ -3044,7 +3045,7 @@ pub enum ViolationOutput {
         #[serde(skip_serializing_if = "Option::is_none")]
         failed: Option<String>,
         /// The backup an interrupted backup restore was putting back, which
-        /// `rwv backup restore <repo> <backup>` finishes.
+        /// `rwv backup restore <path> <backup>` finishes.
         #[serde(skip_serializing_if = "Option::is_none")]
         restoring: Option<RestoringBackup>,
     },
@@ -3627,7 +3628,7 @@ impl ViolationOutput {
                 op,
                 failed,
                 restoring: restoring.map(|name| RestoringBackup {
-                    repo: repo.to_string(),
+                    path: repo.to_string(),
                     backup: name.to_string(),
                 }),
             },
