@@ -1,0 +1,356 @@
+//! `scripts/windows-wine.sh` starts a persistent wineserver on each prefix it
+//! runs tests in. A wineserver daemonizes out of the run's process group, so
+//! these pin what the script does about one: it stops its servers however its
+//! run ends short of SIGKILL, it stops a server an ended run left before
+//! starting its own, it refuses naming the command when one will not stop, and
+//! it refuses a second run on the cache while the first holds it, leaving the
+//! first's servers alone.
+//!
+//! The script runs for real against a cache it finds already provisioned, with
+//! stubs on `PATH` for the tools that would build or download. The stub
+//! `wineserver` is a detached process per prefix, recorded in the prefix, so it
+//! outlives its run's process group as the real one does.
+
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use crate::common;
+
+const JOBS: usize = 2;
+
+const STUB_WINESERVER: &str = r#"#!/bin/sh
+state="$WINEPREFIX/.stub-server"
+alive() { [ -f "$state" ] && kill -0 "$(cat "$state")" 2>/dev/null; }
+printf '%s %s\n' "$WINEPREFIX" "$*" >> "$WW_LOG"
+case "$1" in
+    -p)
+        alive && exit 2
+        setsid sh -c 'exec sleep 600' </dev/null >/dev/null 2>&1 &
+        echo $! > "$state"
+        ;;
+    -k)
+        alive || { rm -f "$state"; exit 1; }
+        [ -n "${WW_STUCK:-}" ] && exit 0
+        kill "$(cat "$state")"
+        while alive; do sleep 0.02; done
+        rm -f "$state"
+        ;;
+esac
+exit 0
+"#;
+
+const STUB_WINE: &str = r#"#!/bin/sh
+if [ -n "${WW_HOLD:-}" ]; then
+    : > "$WW_HOLD.started"
+    while [ -e "$WW_HOLD" ]; do sleep 0.05; done
+fi
+printf 'test result: ok. 0 passed; 0 failed\n'
+"#;
+
+const STUB_CARGO: &str = r#"#!/bin/sh
+if [ "$1" = metadata ]; then
+    printf '{"target_directory":"%s"}\n' "$WW_TARGET"
+    exit 0
+fi
+printf '{"reason":"compiler-artifact","executable":"%s/fake-0.exe","profile":{"test":true},"target":{"name":"fake","kind":["test"],"src_path":"%s/src/fake.rs"}}\n' "$WW_TARGET" "$WW_TARGET"
+"#;
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    package: PathBuf,
+    target: PathBuf,
+    bin: PathBuf,
+    log: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = common::tempdir().expect("tempdir");
+        let package = root.path().join("package");
+        let target = root.path().join("target");
+        let bin = root.path().join("bin");
+        let store = root.path().join("store");
+        let cache = target.join("windows-wine");
+        for dir in [
+            package.clone(),
+            bin.clone(),
+            store.join("bin"),
+            target.join("src"),
+            cache.join("mingit/cmd"),
+            cache.join("mingit/etc"),
+            cache.join("binutils"),
+            cache.join("rustup/toolchains/1.0.0-x86_64-pc-windows-gnu/bin"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for slot in 0..JOBS {
+            std::fs::create_dir_all(cache.join(format!("prefix-{slot}/drive_c"))).unwrap();
+        }
+        for file in [
+            "mingit/cmd/git.exe",
+            "mingit/etc/fstab.dist",
+            "binutils/dlltool.exe",
+            "rustup/toolchains/1.0.0-x86_64-pc-windows-gnu/bin/cargo.exe",
+        ] {
+            std::fs::write(cache.join(file), "").unwrap();
+        }
+        std::fs::write(
+            package.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.0.0\"\n",
+        )
+        .unwrap();
+        common::write_executable(&bin.join("cargo"), STUB_CARGO);
+        common::write_executable(
+            &bin.join("rustup"),
+            "#!/bin/sh\n[ \"$*\" = \"target list --installed\" ] && echo x86_64-pc-windows-gnu\nexit 0\n",
+        );
+        common::write_executable(
+            &bin.join("nix"),
+            format!("#!/bin/sh\necho '{}'\n", store.display()),
+        );
+        for tool in ["curl", "unzip", "zstd"] {
+            common::write_executable(&bin.join(tool), "#!/bin/sh\nexit 127\n");
+        }
+        common::write_executable(&store.join("bin/wineserver"), STUB_WINESERVER);
+        common::write_executable(&store.join("bin/wine"), STUB_WINE);
+        common::write_executable(&store.join("bin/wineboot"), "#!/bin/sh\nexit 127\n");
+        let log = root.path().join("wineserver.log");
+        Fixture {
+            _root: root,
+            package,
+            target,
+            bin,
+            log,
+        }
+    }
+
+    fn prefix(&self, slot: usize) -> PathBuf {
+        self.target.join(format!("windows-wine/prefix-{slot}"))
+    }
+
+    fn server(&self, slot: usize) -> Option<u32> {
+        let pid: u32 = std::fs::read_to_string(self.prefix(slot).join(".stub-server"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()?;
+        Path::new(&format!("/proc/{pid}")).exists().then_some(pid)
+    }
+
+    fn live_servers(&self) -> Vec<usize> {
+        (0..JOBS)
+            .filter(|slot| self.server(*slot).is_some())
+            .collect()
+    }
+
+    fn leave_a_server_on(&self, slot: usize) {
+        let out = self.wineserver(slot, "-p");
+        assert!(out.status.success(), "{out:?}");
+        assert!(self.server(slot).is_some());
+    }
+
+    fn wineserver(&self, slot: usize, flag: &str) -> Output {
+        Command::new(self.target.parent().unwrap().join("store/bin/wineserver"))
+            .arg(flag)
+            .env("WINEPREFIX", self.prefix(slot))
+            .env("WW_LOG", &self.log)
+            .output()
+            .unwrap()
+    }
+
+    fn command(&self, env: &[(&str, &str)]) -> Command {
+        let path = format!(
+            "{}:{}",
+            self.bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut cmd = Command::new(repo_root().join("scripts/windows-wine.sh"));
+        cmd.arg("--lib")
+            .current_dir(&self.package)
+            .env("PATH", path)
+            .env("WINE_JOBS", JOBS.to_string())
+            .env("WW_TARGET", &self.target)
+            .env("WW_LOG", &self.log)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        cmd
+    }
+
+    fn run(&self, env: &[(&str, &str)]) -> Output {
+        self.command(env).output().unwrap()
+    }
+
+    fn start_held(&self, hold: &Path) -> Child {
+        use std::os::unix::process::CommandExt;
+        let child = self
+            .command(&[("WW_HOLD", hold.to_str().unwrap())])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let started = hold.with_extension("started");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !started.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the run never reached its stub wine"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for slot in 0..JOBS {
+            if let Some(pid) = self.server(slot) {
+                let _ = Command::new("kill").arg(pid.to_string()).status();
+            }
+        }
+    }
+}
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn stderr_of(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn signal_group(child: &Child, signal: &str) {
+    let status = Command::new("kill")
+        .args([signal, "--", &format!("-{}", child.id())])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn hold_in(fixture: &Fixture) -> PathBuf {
+    let hold = fixture.target.join("hold");
+    std::fs::write(&hold, "").unwrap();
+    hold
+}
+
+#[test]
+fn a_run_that_ends_stops_every_wineserver_it_started() {
+    let fixture = Fixture::new();
+    let out = fixture.run(&[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert_eq!(fixture.live_servers(), Vec::<usize>::new());
+}
+
+#[test]
+fn a_run_stopped_by_its_process_group_leaves_no_wineserver() {
+    for signal in ["-TERM", "-INT"] {
+        let fixture = Fixture::new();
+        let hold = hold_in(&fixture);
+        let run = fixture.start_held(&hold);
+        assert_eq!(fixture.live_servers(), vec![0, 1]);
+        signal_group(&run, signal);
+        let out = run.wait_with_output().unwrap();
+        assert!(!out.status.success(), "{signal}: {}", stderr_of(&out));
+        assert_eq!(
+            fixture.live_servers(),
+            Vec::<usize>::new(),
+            "{signal} left a wineserver: {}",
+            stderr_of(&out)
+        );
+    }
+}
+
+#[test]
+fn a_wineserver_an_ended_run_left_is_stopped_before_the_run_starts_its_own() {
+    let fixture = Fixture::new();
+    fixture.leave_a_server_on(1);
+    let out = fixture.run(&[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains(&format!(
+            "windows-wine: stopped the wineserver an ended run left on {}",
+            fixture.prefix(1).display()
+        )),
+        "{}",
+        stderr_of(&out)
+    );
+    assert_eq!(fixture.live_servers(), Vec::<usize>::new());
+}
+
+#[test]
+fn a_run_killed_outright_leaves_servers_the_next_run_stops() {
+    let fixture = Fixture::new();
+    let hold = hold_in(&fixture);
+    let mut run = fixture.start_held(&hold);
+    signal_group(&run, "-KILL");
+    run.wait().unwrap();
+    std::fs::remove_file(&hold).unwrap();
+    assert_eq!(fixture.live_servers(), vec![0, 1]);
+    let out = fixture.run(&[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    for slot in 0..JOBS {
+        assert!(
+            stderr_of(&out).contains(&format!(
+                "stopped the wineserver an ended run left on {}",
+                fixture.prefix(slot).display()
+            )),
+            "{}",
+            stderr_of(&out)
+        );
+    }
+    assert_eq!(fixture.live_servers(), Vec::<usize>::new());
+}
+
+#[test]
+fn a_wineserver_that_will_not_stop_is_refused_naming_the_command_that_stops_it() {
+    let fixture = Fixture::new();
+    fixture.leave_a_server_on(0);
+    let out = fixture.run(&[("WW_STUCK", "1")]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr_of(&out));
+    let prefix = fixture.prefix(0);
+    assert!(
+        stderr_of(&out).contains(&format!(
+            "windows-wine: wineserver -p failed on {p}; stop the server there with WINEPREFIX={p} wineserver -k",
+            p = prefix.display()
+        )),
+        "{}",
+        stderr_of(&out)
+    );
+}
+
+#[test]
+fn a_second_run_on_the_cache_is_refused_and_leaves_the_first_runs_servers() {
+    let fixture = Fixture::new();
+    let hold = hold_in(&fixture);
+    let first = fixture.start_held(&hold);
+    let servers: Vec<_> = (0..JOBS).map(|slot| fixture.server(slot)).collect();
+
+    let second = fixture.run(&[]);
+
+    assert_eq!(second.status.code(), Some(1), "{}", stderr_of(&second));
+    assert!(
+        stderr_of(&second).contains(&format!(
+            "windows-wine: another run holds {} (pid {},",
+            fixture.target.join("windows-wine").display(),
+            first.id()
+        )),
+        "{}",
+        stderr_of(&second)
+    );
+    assert_eq!(
+        (0..JOBS)
+            .map(|slot| fixture.server(slot))
+            .collect::<Vec<_>>(),
+        servers
+    );
+    std::fs::remove_file(&hold).unwrap();
+    let out = first.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert_eq!(fixture.live_servers(), Vec::<usize>::new());
+}

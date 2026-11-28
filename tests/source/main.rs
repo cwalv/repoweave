@@ -95,6 +95,7 @@ mod weave_layout_has_one_spelling_test;
 mod weave_root_dotfiles_have_one_spelling_test;
 mod weave_separator_one_owner_test;
 mod windows_job_is_not_a_release_gate_test;
+mod windows_wine_servers_test;
 mod wire_case_test;
 mod wire_path_seal_test;
 mod wire_path_spelling_test;

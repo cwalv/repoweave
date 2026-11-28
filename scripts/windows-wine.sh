@@ -18,7 +18,7 @@
 # Any other failure fails the run, and so does an entry whose test passes here
 # or did not run where the run should have reached it.
 #
-# Needs nix, rustup, curl, unzip, zstd, jq, perl and the x86_64-pc-windows-gnu
+# Needs nix, rustup, curl, unzip, zstd, jq, perl, flock and the x86_64-pc-windows-gnu
 # target. The first run downloads Wine, a mingw-w64 linker, MinGit, a Windows
 # build of binutils' dlltool and assembler, and a Windows-hosted Rust toolchain
 # into <target-dir>/windows-wine, about 5 GB with the prefixes.
@@ -123,7 +123,7 @@ if ! grep -qx "$TARGET" <<<"$installed"; then
     exit 1
 fi
 missing=()
-for tool in nix curl unzip zstd jq perl sha256sum; do
+for tool in nix curl unzip zstd jq perl sha256sum flock; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
@@ -147,6 +147,34 @@ mingw_bin="$(nix_out pkgsCross.mingwW64.buildPackages.gcc)/bin"
 pthreads_lib="$(nix_out pkgsCross.mingwW64.windows.pthreads)/lib"
 mingw_lib="$(nix_out pkgsCross.mingwW64.windows.mingw_w64)/lib"
 export PATH="$wine_bin:$mingw_bin:$PATH" WINEDEBUG=-all
+
+# A wineserver daemonizes out of the run's process group, so stopping the run
+# by its group leaves it holding its prefix, and the next `wineserver -p` there
+# exits 2 without a word. The run holds the cache for its whole length, so a
+# server it finds on one of these prefixes was left by a run that ended. No
+# command that can start a wineserver inherits the lock's descriptor.
+run_lock="$cache/.run-lock"
+exec 201>>"$run_lock"
+if ! flock -n 201; then
+    printf 'windows-wine: another run holds %s (%s); wait for it, or stop it by its process group\n' \
+        "$cache" "$(cat "$run_lock" 2>/dev/null || true)" >&2
+    exit 1
+fi
+printf 'pid %s, started %s' "$$" "$(date '+%Y-%m-%d %H:%M:%S')" > "$run_lock"
+stop_wineservers() {
+    local prefix
+    for prefix in "$cache"/prefix-*/; do
+        [ -d "$prefix" ] || continue
+        WINEPREFIX="${prefix%/}" wineserver -k >/dev/null 2>&1 || true
+    done
+}
+for prefix in "$cache"/prefix-*/; do
+    [ -d "$prefix" ] || continue
+    if WINEPREFIX="${prefix%/}" wineserver -k >/dev/null 2>&1; then
+        printf 'windows-wine: stopped the wineserver an ended run left on %s\n' "${prefix%/}" >&2
+    fi
+done
+trap stop_wineservers EXIT
 
 mingit="$cache/mingit"
 if [ ! -f "$mingit/cmd/git.exe" ]; then
@@ -218,8 +246,8 @@ for ((slot = 0; slot < jobs; slot++)); do
         if [ -d "$cache/prefix-0/drive_c" ]; then
             cp -a "$cache/prefix-0" "$prefix"
         else
-            WINEPREFIX="$prefix" wineboot -i >/dev/null 2>&1
-            WINEPREFIX="$prefix" wineserver -w
+            WINEPREFIX="$prefix" wineboot -i >/dev/null 2>&1 201>&-
+            WINEPREFIX="$prefix" wineserver -w 201>&-
             printf '[user]\n\temail = ci@example.com\n\tname = CI\n' \
                 > "$prefix/drive_c/users/$(id -un)/.gitconfig"
         fi
@@ -256,7 +284,7 @@ run_wine() {
     # the others a dependency names on LIBRARY_PATH.
     env -u CARGO_HOME -u RUSTUP_HOME -u RUSTUP_TOOLCHAIN -u RUST_RECURSION_COUNT -u LC_ALL \
         LANG=C.UTF-8 WINEPREFIX="$WINE_CACHE/prefix-$slot" WINEPATH="$WINE_WINDOWS_PATH" \
-        LIBRARY_PATH="$WINE_LIBRARY_PATH" CARGO="$WINE_WINDOWS_CARGO" RUSTC_WRAPPER= "$@"
+        LIBRARY_PATH="$WINE_LIBRARY_PATH" CARGO="$WINE_WINDOWS_CARGO" RUSTC_WRAPPER= "$@" 201>&-
 }
 run_one() {
     local exe=$1
@@ -299,16 +327,23 @@ if [ "${#probe_targets[@]}" -gt 0 ]; then
         | jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test)
                  | [.target.name, (.executable | ltrimstr("Z:") | gsub("\\\\"; "/"))] | @tsv' \
         > "$run_dir/rebuilt"
-    WINEPREFIX="$cache/prefix-0" wineserver -w
+    WINEPREFIX="$cache/prefix-0" wineserver -w 201>&-
 fi
 awk -F'\t' 'FILENAME == ARGV[1] { rebuilt[$1] = $2; next }
             { print ($1 in rebuilt) ? rebuilt[$1] : $4 }' \
     "$run_dir/rebuilt" "$run_dir/built" > "$run_dir/binaries"
 
-for ((slot = 0; slot < jobs; slot++)); do WINEPREFIX="$cache/prefix-$slot" wineserver -p; done
+for ((slot = 0; slot < jobs; slot++)); do
+    prefix="$cache/prefix-$slot"
+    if ! WINEPREFIX="$prefix" wineserver -p 201>&-; then
+        printf 'windows-wine: wineserver -p failed on %s; stop the server there with WINEPREFIX=%s wineserver -k\n' \
+            "$prefix" "$prefix" >&2
+        exit 1
+    fi
+done
 xargs -a "$run_dir/binaries" -d '\n' -n 1 -P "$jobs" --process-slot-var=SLOT \
-    bash -c 'run_one "${@: -1}" "${@:1:$#-1}"' _ "${test_args[@]}" || true
-for ((slot = 0; slot < jobs; slot++)); do WINEPREFIX="$cache/prefix-$slot" wineserver -k || true; done
+    bash -c 'run_one "${@: -1}" "${@:1:$#-1}"' _ "${test_args[@]}" 201>&- || true
+stop_wineservers
 
 while read -r exe; do
     printf '     Running %s\n' "$exe"
