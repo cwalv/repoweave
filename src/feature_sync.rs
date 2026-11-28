@@ -2032,7 +2032,6 @@ fn conflict_refusal(
     dir: &Path,
     vcs: &dyn Vcs,
     op: ConflictOp,
-    vcs_said: Option<&str>,
 ) -> anyhow::Error {
     let views = sync.views;
     let paths = views
@@ -2049,7 +2048,7 @@ fn conflict_refusal(
     crate::refusal::refusal(
         RefusalKind::OpParked,
         format!(
-            "rwv sync: the {} of {repo} onto {} stopped on a conflict ({}) at {}.\n{}{}{}then run \
+            "rwv sync: the {} of {repo} onto {} stopped on a conflict ({}) at {}.\n{}{}then run \
              `{resume}`, or `{}` to put everything back as it was, keeping first as a \
              restore point each edit and commit it would discard",
             match op {
@@ -2059,9 +2058,6 @@ fn conflict_refusal(
             sync.source_name(),
             paths.join(", "),
             dir.display(),
-            vcs_said
-                .map(|said| format!("the merge said: {said}\n"))
-                .unwrap_or_default(),
             crate::manifest_conflict::resolution_hint(vcs, dir, op, &paths, &entries),
             entries
                 .iter()
@@ -2080,15 +2076,8 @@ fn rebase_refusal(
     error: crate::cause::Cause,
 ) -> anyhow::Error {
     let views = sync.views;
-    if let crate::cause::Cause::Conflicted { vcs_said, .. } = &error {
-        return conflict_refusal(
-            sync,
-            repo,
-            dir,
-            vcs,
-            ConflictOp::Rebase,
-            vcs_said.as_deref(),
-        );
+    if matches!(error, crate::cause::Cause::Conflicted { .. }) {
+        return conflict_refusal(sync, repo, dir, vcs, ConflictOp::Rebase);
     }
     let gone = views
         .checkout(vcs, dir)

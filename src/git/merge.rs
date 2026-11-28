@@ -58,12 +58,13 @@ impl GitVcs {
             Vec::new()
         };
         conflicts.dedup();
-        let words = super::vcs_words(&String::from_utf8_lossy(&output.stderr));
-        Ok(Merged {
+        let mut merged = Merged {
             tree: TreeId::from_object_name(&tree),
             conflicts,
-            vcs_said: (!words.is_empty()).then_some(words),
-        })
+            vcs_said: String::new(),
+        };
+        merged.vcs_said = String::from_utf8_lossy(&output.stderr).into_owned();
+        Ok(merged)
     }
 
     pub(super) fn merge_head(checkout: &Path) -> Result<Option<CommitId>, VcsError> {

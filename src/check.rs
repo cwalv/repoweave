@@ -10819,10 +10819,8 @@ impl EditedDriftMerge {
                 };
                 said.push(format!("{line}; resolve it, then mark it resolved"));
             }
-            if let Some(words) = carry
-                .vcs_said
-                .as_ref()
-                .filter(|_| !carry.conflicts.is_empty())
+            if let Some(words) =
+                crate::vcs::said_beside(&carry.vcs_said).filter(|_| !carry.conflicts.is_empty())
             {
                 said.push(format!(
                     "what the merge said: {}",

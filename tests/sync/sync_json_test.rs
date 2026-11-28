@@ -427,7 +427,6 @@ fn outcome_failed_rebase_failed_serializes() {
 #[test]
 fn outcome_failed_with_rebase_conflict_cause_surfaces() {
     let cause = Cause::Conflicted {
-        vcs_said: None,
         repo: PathBuf::from("/abs/foo"),
         op: ConflictOp::Rebase,
     };
@@ -548,6 +547,7 @@ fn stopped_in_a_search() -> repoweave::vcs::Now {
             hold: None,
             cut_short: false,
             at: None,
+            vcs_said: String::new(),
         }),
         interrupted: None,
         busy: None,
@@ -571,7 +571,6 @@ fn every_cause() -> Vec<Cause> {
         }
         .into(),
         Cause::Conflicted {
-            vcs_said: None,
             repo: repo(),
             op: ConflictOp::Merge,
         },
@@ -903,7 +902,6 @@ fn sync_failure_output_uses_message_not_error() {
 #[test]
 fn sync_failure_cause_is_structured_not_stringly() {
     let cause = Cause::Conflicted {
-        vcs_said: None,
         repo: PathBuf::from("/abs/foo"),
         op: ConflictOp::Rebase,
     };

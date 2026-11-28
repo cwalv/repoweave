@@ -156,6 +156,9 @@ pub struct Stopped {
     /// The commit the operation stopped while taking in, where the VCS
     /// names one.
     pub at: Option<CommitId>,
+    /// What the VCS wrote, verbatim, as rwv's integration last stopped
+    /// there: a merge driver's or hook's error beside its own account.
+    pub vcs_said: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

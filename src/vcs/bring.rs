@@ -126,9 +126,10 @@ pub struct Carried {
     pub backup: BackupName,
     /// What a finish replaced.
     pub finish_backup: Option<BackupName>,
-    /// What the VCS said as it merged the edits, beyond which paths
-    /// conflicted: a merge driver's error, for one.
-    pub vcs_said: Option<String>,
+    /// What the VCS wrote as it merged the edits, beside its own record of
+    /// the merge, verbatim: a merge driver's error, for one. Empty where it
+    /// wrote nothing.
+    pub vcs_said: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

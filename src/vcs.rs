@@ -72,6 +72,19 @@ pub use view::{
 
 /// The key the operation `op` writes the checkout at `dir` under: one key
 /// per checkout and operation.
+/// What a VCS wrote beside its own record of a merge, as an operator reads
+/// it: each line once, in the order written, or nothing where it wrote
+/// nothing but space.
+pub fn said_beside(written: &str) -> Option<String> {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in written.split(['\n', '\r']).map(str::trim_end) {
+        if !line.trim().is_empty() && !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 pub fn op_step_key(op: &crate::op_state::OpId, dir: &Path) -> RecordKey {
     let spelled = crate::path_spelling::CanonicalPath::of(dir);
     let n = spelled

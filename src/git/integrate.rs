@@ -38,6 +38,8 @@ pub(super) struct State {
     pub(super) cut_short: bool,
     /// The commit the checkout stood on when the integration last stopped.
     pub(super) stood: Option<CommitId>,
+    /// What the VCS wrote, verbatim, as the integration last stopped.
+    pub(super) vcs_said: String,
 }
 
 pub(super) fn read_state(private_dir: &Path) -> Result<Option<State>, VcsError> {
@@ -198,6 +200,7 @@ pub(super) fn integrate(
         order: None,
         message: None,
         cut_short: false,
+        vcs_said: String::new(),
         stood: None,
     };
     let intent = match &how {
@@ -483,18 +486,19 @@ fn conclude_step(
         }
         state.cut_short = false;
         state.stood = now.on.commit().cloned();
-        write_state(at.private_dir, &state)?;
+        let mut recorded = state.clone();
+        recorded.vcs_said = said;
+        write_state(at.private_dir, &recorded)?;
         super::bring::write_stop(dir, &state.key, stopped.kind, false, &state.start, false)?;
         crate::test_pause::point("integrate-recorded");
         bracket.unmark()?;
         let view = at.view()?;
         let effect = effect_of(before, &state, tip_of(dir, state.branch.as_ref())?);
-        let words = super::vcs_words(&said);
         return Ok(Integrated::Stopped {
             view,
             effect,
             conflicts,
-            vcs_said: (!words.is_empty()).then_some(words),
+            vcs_said: recorded.vcs_said,
         });
     }
     let tip = tip_of(dir, state.branch.as_ref())?;
@@ -884,7 +888,7 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
             view: seen.clone(),
             effect: Effect::Many(Vec::new()),
             conflicts,
-            vcs_said: None,
+            vcs_said: state.vcs_said.clone(),
         }));
     }
     if state.conclude == Conclude::ByCore {
@@ -1227,6 +1231,7 @@ fn state_from(marker: &Marker, key: &RecordKey) -> State {
         order: None,
         message: None,
         cut_short: false,
+        vcs_said: String::new(),
         stood: None,
     };
     match &marker.intent {

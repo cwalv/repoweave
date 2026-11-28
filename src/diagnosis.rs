@@ -5255,7 +5255,17 @@ fn judge_edits_settling(
     settle: bool,
 ) -> Option<Judged> {
     let mut judging = match views.mid_operation(vcs, dir) {
-        Some(op) => State::EditsMidOperation.of(repo).subject(op.operation()),
+        Some(op) => {
+            let said = views.checkout(vcs, dir).ok().and_then(|view| {
+                view.stopped
+                    .as_ref()
+                    .and_then(|s| crate::vcs::said_beside(&s.vcs_said))
+            });
+            State::EditsMidOperation.of(repo).subject(match said {
+                Some(said) => format!("{}; the VCS said: {said}", op.operation()),
+                None => op.operation().to_string(),
+            })
+        }
         None if crate::vcs::carry_interrupted(vcs, views, dir) => {
             interrupted_carry(vcs, views, repo, dir)
         }

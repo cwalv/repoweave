@@ -14,9 +14,6 @@ pub enum Cause {
     Conflicted {
         repo: PathBuf,
         op: ConflictOp,
-        /// What the VCS said as it stopped, beyond its own account of the
-        /// conflicts.
-        vcs_said: Option<String>,
     },
     /// The checkout holds no record of where it last stood, so a move of its
     /// branch cannot be told from edits. `turn_on` is the backend's line that
@@ -72,7 +69,7 @@ impl From<&Cause> for VcsErrorOutput {
     fn from(c: &Cause) -> Self {
         match c {
             Cause::Vcs(e) => e.into(),
-            Cause::Conflicted { repo, op, .. } => Self::RebaseConflict {
+            Cause::Conflicted { repo, op } => Self::RebaseConflict {
                 repo: WirePath::of(repo),
                 op: *op,
             },
@@ -101,14 +98,10 @@ impl fmt::Display for Cause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Vcs(e) => e.fmt(f),
-            Self::Conflicted { repo, op, vcs_said } => write!(
+            Self::Conflicted { repo, op } => write!(
                 f,
-                "{op:?} in {} hit a conflict{}; resolve and continue, or abort to roll back",
-                repo.display(),
-                vcs_said
-                    .as_ref()
-                    .map(|said| format!(" (the merge said: {said})"))
-                    .unwrap_or_default()
+                "{op:?} in {} hit a conflict; resolve and continue, or abort to roll back",
+                repo.display()
             ),
             Self::Unrecorded {
                 repo,

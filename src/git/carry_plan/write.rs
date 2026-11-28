@@ -259,7 +259,7 @@ pub(in crate::git) struct Carried {
     pub(in crate::git) kept_in_backup: Vec<Kept>,
     pub(in crate::git) backup: String,
     pub(in crate::git) finish_backup: Option<String>,
-    pub(in crate::git) vcs_said: Option<String>,
+    pub(in crate::git) vcs_said: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -273,8 +273,8 @@ fn sync_two_workweaves_lock_only_rebase_converges() {
 /// of them landed, syncs primary (which now has two prior lock-bump commits)
 /// with `--history=linear`. Both of WC's lock-only project commits should
 /// drop silently.
-/// A member's own merge driver that fails says why, and the sync that stops
-/// on the conflict it leaves passes on what it said.
+/// A member's own merge driver that fails says why, and the checkout the
+/// sync leaves stopped on its conflict reads with what it said.
 #[test]
 fn a_sync_stopped_by_a_failing_merge_driver_says_what_the_driver_said() {
     let tmp = common::tempdir().unwrap();
@@ -315,12 +315,15 @@ fn a_sync_stopped_by_a_failing_merge_driver_says_what_the_driver_said() {
         .output()
         .unwrap();
 
-    let said = common::cli::describe(&out);
-    assert!(!out.status.success(), "{said}");
-    assert!(
-        said.contains("the merge said: the failing notes driver gave up"),
-        "{said}"
-    );
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    let status = rwv()
+        .args(["status"])
+        .current_dir(&wb.root)
+        .output()
+        .unwrap();
+    let said = common::cli::describe(&status);
+    assert!(said.contains("(rebase; the VCS said: "), "{said}");
+    assert!(said.contains("the failing notes driver gave up"), "{said}");
 }
 
 #[test]

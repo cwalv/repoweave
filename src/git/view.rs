@@ -439,8 +439,9 @@ fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
         moves_when_done,
         record: ours.as_ref().map(|s| s.key.clone()),
         hold: None,
-        cut_short: ours.is_some_and(|s| s.cut_short),
+        cut_short: ours.as_ref().is_some_and(|s| s.cut_short),
         at: at_commit,
+        vcs_said: ours.map(|s| s.vcs_said).unwrap_or_default(),
     }))
 }
 
@@ -488,6 +489,7 @@ fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
         hold: Some(stop.hold()),
         cut_short: false,
         at: None,
+        vcs_said: String::new(),
     }))
 }
 

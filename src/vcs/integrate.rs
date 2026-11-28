@@ -85,9 +85,9 @@ pub enum Integrated {
         view: CheckoutView,
         effect: Effect,
         conflicts: Vec<Conflict>,
-        /// What the VCS said as it stopped, beyond its own account of the
-        /// conflicts: a merge driver's error, for one.
-        vcs_said: Option<String>,
+        /// What the VCS wrote as it stopped, verbatim: a merge driver's or a
+        /// hook's error beside its own account of the stop.
+        vcs_said: String,
     },
     /// A [`Conclude::ByCore`] integration that applied clean: nothing is
     /// committed yet.
@@ -184,6 +184,7 @@ pub struct Merged {
     pub tree: super::TreeId,
     /// The paths left conflicted; empty for a clean merge.
     pub conflicts: Vec<String>,
-    /// What the VCS said as it merged, beyond its own account of the merge.
-    pub vcs_said: Option<String>,
+    /// What the VCS wrote as it merged, beside its own record of the merge,
+    /// verbatim. Empty where it wrote nothing.
+    pub vcs_said: String,
 }
