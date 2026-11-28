@@ -98,7 +98,7 @@ fn make_fixture(parent: &Path, name: &str) -> Fixture {
     let server_dir = root.join(SERVER_PATH);
     let server_sha = init_repo(&server_dir);
 
-    let project_dir = root.join("projects/web-app");
+    let project_dir = root.join("projects").join("web-app");
     init_repo(&project_dir);
     common::set_up_lock_driver(&project_dir);
     write_manifest(&project_dir, &[(SERVER_PATH, SERVER_URL)]);

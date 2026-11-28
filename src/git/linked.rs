@@ -341,6 +341,7 @@ pub(super) fn remove(
     step: Option<&RecordKey>,
 ) -> Result<Removed, VcsError> {
     let dir = c.dir().to_path_buf();
+    let run_in = outside_of(&dir, run_in, common_dir);
     let key = key_dir(common_dir, &dir)?;
     let (mut bracket, now) = Bracket::open(
         &dir,
@@ -416,12 +417,24 @@ pub(super) fn remove(
     })
 }
 
+/// Where git runs to remove `dir`: never inside it, since Windows deletes no
+/// directory a process stands in.
+fn outside_of<'a>(dir: &Path, run_in: &'a Path, common_dir: &'a Path) -> &'a Path {
+    let resolved =
+        |path: &Path| crate::path_spelling::resolve(path).unwrap_or_else(|_| path.to_path_buf());
+    match resolved(run_in).starts_with(resolved(dir)) {
+        true => common_dir,
+        false => run_in,
+    }
+}
+
 pub(super) fn recover(
     run_in: &Path,
     common_dir: &Path,
     dir: &Path,
     how: RecoverHow,
 ) -> Result<LinkedRecovered, VcsError> {
+    let run_in = outside_of(dir, run_in, common_dir);
     let key = key_dir(common_dir, dir)?;
     if read_marker(&key)?.is_none() {
         return Ok(LinkedRecovered::NothingInterrupted);
@@ -689,4 +702,26 @@ fn register_in_place(
     )?;
     GitVcs::run(["reset", "--quiet"], checkout)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod outside_of_tests {
+    use super::outside_of;
+
+    #[test]
+    fn a_removal_runs_outside_the_checkout_it_removes() {
+        let tmp = crate::tempdir().unwrap();
+        let store = tmp.path().join("store");
+        let checkout = tmp.path().join("checkout");
+        let inner = checkout.join("sub");
+        for dir in [&store, &inner] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        assert_eq!(outside_of(&checkout, &checkout, &store), store);
+        assert_eq!(outside_of(&checkout, &inner, &store), store);
+        assert_eq!(
+            outside_of(&checkout, &store, &tmp.path().join("other")),
+            store
+        );
+    }
 }
