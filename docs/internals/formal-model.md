@@ -47,7 +47,7 @@ how many reached states violate:
 | `VIEW-DRIFT` | (threaded) with nothing moved by anyone else since the verb's last wait, the store or checkout view the verb holds differs from what stands: a write's effect or view-after went unapplied |
 | `SPURIOUS-REFUSAL` | (threaded) a write refused with nothing moved by anyone else since the verb's last wait: the verb planned from a view read before the wait, or from one its own writes left stale |
 | `RECOVERY-FAILS` | from a state no rwv call holds, following the advice (finish, walk away, abandon after `Moved`, remove the VCS's own mark, recreate or free the branch, resolve conflicts) does not reach a checkout with no marker, record or mark: it loses a version, cycles, or finds no advised step |
-| `LIVENESS` | (claim) a takeover tried again after a removal that left the claim's name standing, spending none of its wait budget and with nothing else changed since: the loop spins |
+| `LIVENESS` | (claim) a takeover tried again after a removal that left the claim's name standing, spending none of its retry budget and with nothing else changed since: the loop spins |
 | `VERB-FAILED` | (housekeep) a verb's housekeeping that could not write its record failed the verb, where it must leave the checkout as it was and let the verb go on |
 
 `PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write
@@ -211,9 +211,12 @@ A violation prints the shortest trace from an initial state, and for
   waited on. With `--pins N` another handle holds the claim file open, and
   while it does a removal leaves the name standing (Windows'
   delete-pending, usually brief), the holder's own release included; a
-  takeover whose removal left the name backs off and tries the removal
-  again, each try spending the claim's wait budget, so the handle closing
-  before the budget is spent lets the take go through, and once it is spent
+  takeover whose removal left the name reading as the dead claim backs off
+  and removes again while it still reads so, each try spending a retry
+  budget of the removal's own (`CLAIM_WAIT` from its first try, the backoff
+  doubling from 5ms to 250ms), so the handle closing before the budget is
+  spent lets the take go through, a name reading as something else ends
+  the retries and the take tries again, and once the budget is spent it
   refuses `claim-left-standing`, naming the file. Two landings holding the
   target, or a claim taken from an op whose record stands or from a process
   holding its lock, is `WRONG-WRITE`; a takeover that tries again spending
