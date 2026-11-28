@@ -79,7 +79,9 @@ impl From<NotUtf8> for VcsError {
 
 /// The lines of git's stderr that git did not write itself: what a merge
 /// driver, filter or hook it ran said. git's own account of a merge (which
-/// paths it merged, which conflicted, its hints) is left out.
+/// paths it merged, which conflicted, its hints) is left out, and so is its
+/// progress, which ends in a carriage return and shares a line with whatever
+/// is printed next.
 pub(crate) fn vcs_words(stderr: &str) -> String {
     const GITS_OWN: &[&str] = &[
         "Auto-merging ",
@@ -107,7 +109,7 @@ pub(crate) fn vcs_words(stderr: &str) -> String {
         "Already up to date",
     ];
     stderr
-        .lines()
+        .split(['\n', '\r'])
         .map(str::trim_end)
         .filter(|line| !line.trim().is_empty())
         .filter(|line| {

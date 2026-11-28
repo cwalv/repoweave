@@ -273,6 +273,56 @@ fn sync_two_workweaves_lock_only_rebase_converges() {
 /// of them landed, syncs primary (which now has two prior lock-bump commits)
 /// with `--history=linear`. Both of WC's lock-only project commits should
 /// drop silently.
+/// A member's own merge driver that fails says why, and the sync that stops
+/// on the conflict it leaves passes on what it said.
+#[test]
+fn a_sync_stopped_by_a_failing_merge_driver_says_what_the_driver_said() {
+    let tmp = common::tempdir().unwrap();
+    let weaveroot = tmp.path().join(".workweaves");
+    std::fs::create_dir_all(&weaveroot).unwrap();
+    let primary = make_primary(tmp.path());
+    std::fs::write(
+        primary.manifest_repo.join(".gitattributes"),
+        "notes.txt merge=failing\n",
+    )
+    .unwrap();
+    common::git_in(&primary.manifest_repo, &["add", ".gitattributes"]);
+    commit_file(&primary.manifest_repo, "notes.txt", "base\n", "notes");
+    common::git_in(
+        &primary.manifest_repo,
+        &[
+            "config",
+            "merge.failing.driver",
+            "echo the failing notes driver gave up >&2; exit 2",
+        ],
+    );
+    rwv_lock_commit(&primary.root);
+    let wa = create_workweave(&primary, &weaveroot, "wa");
+    let wb = create_workweave(&primary, &weaveroot, "wb");
+    commit_file(&wa.manifest_repo, "notes.txt", "from wa\n", "wa: notes");
+    rwv_lock_commit(&wa.root);
+    commit_file(&wb.manifest_repo, "notes.txt", "from wb\n", "wb: notes");
+    rwv_lock_commit(&wb.root);
+    rwv()
+        .args(["land", "--history", "ff-only"])
+        .current_dir(&wa.root)
+        .assert()
+        .success();
+
+    let out = rwv()
+        .args(["sync", "--history", "linear"])
+        .current_dir(&wb.root)
+        .output()
+        .unwrap();
+
+    let said = common::cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("the merge said: the failing notes driver gave up"),
+        "{said}"
+    );
+}
+
 #[test]
 fn sync_three_workweaves_lock_only_rebase_converges() {
     let tmp = common::tempdir().unwrap();
