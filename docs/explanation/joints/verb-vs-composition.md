@@ -324,6 +324,23 @@ back (keeping what stands first), drop one, prune the redundant ones.
 Pass. The VCS can show a ref, but not which backup an operation needs, and
 `restore` keeps what stands before writing.
 
+### `rwv adopt`
+
+Moves projects of another weave, with their clones, into this one, and
+re-points their workweaves at it.
+
+- *Per-repo policy from role?* Yes — a member this weave already holds a
+  clone of keeps that clone, and the incoming one is removed only when it
+  holds nothing the kept one lacks.
+- *Cross-repo ordering?* Yes — the clones, then the project repo, then the
+  workweaves' pointers and both weaves' roots, put back in the reverse order
+  by `rwv abort`.
+- *rwv-owned state?* The markers, the workweave index, the branch records
+  and both weaves' selections are rewritten.
+
+Strong pass. `mv` of the directories leaves every workweave's checkouts
+linked to clones that are gone.
+
 ### `rwv doctor`
 
 Reports what departs from the conventions and the records across the weave;
