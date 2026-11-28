@@ -2298,6 +2298,53 @@ fn work_saved_after_a_walk_away_is_kept_by_the_next_run() {
     );
 }
 
+/// A carry walked away from, then the checkout moved on with git: the stop
+/// its record holds no longer stands. `rwv doctor` names the record, only
+/// `rwv doctor --fix` in the checkout's own workspace releases it, and what
+/// the carry kept stays listed.
+#[test]
+fn a_stop_the_operator_moved_off_with_git_is_named_and_released_from_its_own_workspace() {
+    let f = fixture();
+    set_back_by_a_walk_away(&f);
+    let record = repoweave::path_spelling::printed_path(common::git_in(
+        &f.ww_lib,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "rwv-record",
+        ],
+    ));
+    let backups = common::git_in(&f.ww_lib, &["for-each-ref", "refs/rwv/backup/"]);
+    assert!(record.exists());
+    common::git_in(&f.ww_lib, &["add", "-A"]);
+    common::git_in(&f.ww_lib, &["commit", "-q", "-m", "moved on with git"]);
+
+    let said = common::cli::describe(&common::cli::run(&["doctor"], &f.ww));
+    assert!(said.contains("ended-outside-record"), "{said}");
+
+    let from_elsewhere = common::cli::describe(&common::cli::run(&["doctor", "--fix"], &f.primary));
+    assert!(
+        !from_elsewhere.contains("[fixed] core: ended-outside-record"),
+        "{from_elsewhere}"
+    );
+    assert!(record.exists(), "another workspace releases nothing of it");
+
+    let fixed = common::cli::describe(&common::cli::run(&["doctor", "--fix"], &f.ww));
+    assert!(
+        fixed.contains("[fixed] core: ended-outside-record"),
+        "{fixed}"
+    );
+    assert!(!record.exists(), "{fixed}");
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["for-each-ref", "refs/rwv/backup/"]),
+        backups,
+        "what the carry kept stays listed"
+    );
+    let after = common::cli::describe(&common::cli::run(&["doctor"], &f.ww));
+    assert!(!after.contains("ended-outside-record"), "{after}");
+}
+
 /// With the record that marks the checkout set back deleted by hand, the
 /// checkout reads as an ordinary detached one holding its edits: no verb
 /// names it set back, and nothing is lost, the carry's restore point still listed.

@@ -302,6 +302,7 @@ pub fn case_token(v: &CheckViolation) -> String {
             OrphanedStartingStateKind::Live => "orphaned-starting-state/live".into(),
         },
         CheckViolation::OrphanedRecord { .. } => "orphaned-record".into(),
+        CheckViolation::EndedOutsideRecord { .. } => "ended-outside-record".into(),
         CheckViolation::UnrecognizedStartingStateRef { .. } => {
             "unrecognized-starting-state-ref".into()
         }
@@ -979,6 +980,14 @@ pub fn corpus() -> Vec<CheckViolation> {
             repo: repo(),
             op: "op-1".parse().unwrap(),
             steps: vec![1, 2],
+        },
+        CheckViolation::EndedOutsideRecord {
+            workweave: Some(workweave()),
+            repo: repo(),
+            key: repoweave::vcs::RecordKey::Checkout {
+                dir: path("/ws/.workweaves/p--w/github/acme/repo"),
+                id: repoweave::vcs::RecordId(1),
+            },
         },
         CheckViolation::UnanchoredRestorePoint {
             workweave: Some(workweave()),

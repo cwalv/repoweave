@@ -118,6 +118,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`orphaned-starting-state`](#orphaned-starting-state) / `redundant` | Warning | Auto-fixable |
 | [`orphaned-starting-state`](#orphaned-starting-state) / `live` | Warning | Auto-fixable |
 | [`orphaned-record`](#orphaned-record) | Warning | Auto-fixable |
+| [`ended-outside-record`](#ended-outside-record) | Warning | Auto-fixable |
 | [`unrecognized-starting-state-ref`](#unrecognized-starting-state-ref) | Warning | Auto-fixable |
 | [`unanchored-restore-point`](#unanchored-restore-point) | Warning | Auto-fixable |
 | [`op-stopped`](#op-stopped) | Warning | Report-only |
@@ -1698,6 +1699,19 @@ record is judged. A step record keeps each commit the step wrote reachable.
 **What to do:** `rwv doctor --fix` keeps as a restore point each commit the records
 hold that no branch reaches, then releases them: `rwv restore-point list` shows what
 it kept. No commit is lost.
+
+### `ended-outside-record`
+
+**Warning. Auto-fixable.** A checkout's record of a stopped operation, such as a
+carry set back by a walk-away, stands in the checkout's private state, and the
+checkout no longer stands where the stop left it: the operator moved HEAD with
+git while the stop waited. No verb continues a stop that does not stand, so the
+record would stay. The finding is reported by the doctor of the workspace the
+checkout belongs to, and carries the checkout's path.
+
+**What to do:** `rwv doctor --fix` in that workspace releases the record. The
+files are as git left them, and what the operation kept stays listed in
+`rwv backup list`: nothing is lost.
 
 ### `unrecognized-starting-state-ref`
 

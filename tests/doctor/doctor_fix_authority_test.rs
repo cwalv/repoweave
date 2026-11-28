@@ -1524,6 +1524,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         ),
         ("orphaned-record for", Findings(&["orphaned-record"])),
         (
+            "ended-outside-record for",
+            Findings(&["ended-outside-record"]),
+        ),
+        (
             "claim-owner-unreachable at",
             Findings(&["claim-owner-unreachable"]),
         ),

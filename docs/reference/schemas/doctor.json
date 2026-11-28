@@ -2864,6 +2864,36 @@
           }
         },
         {
+          "description": "See `CheckViolation::EndedOutsideRecord`.",
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "kind",
+            "path"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ended-outside-record"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "workweave": {
+              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        {
           "description": "A ref under the starting state namespace that no op id names. `--fix` keeps what it points at as a restore point and removes the ref.",
           "type": "object",
           "required": [

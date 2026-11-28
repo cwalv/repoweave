@@ -670,6 +670,17 @@ pub enum CheckViolation {
         steps: Vec<u32>,
     },
 
+    /// A stop a checkout's record holds, which the checkout no longer stands
+    /// at: the operator moved HEAD with git while the stop waited, so no verb
+    /// continues it. `--fix` run in the checkout's own workspace releases the
+    /// record; what the operation kept stays in `rwv backup list`.
+    EndedOutsideRecord {
+        /// The workweave the checkout lives in; `None` for the primary.
+        workweave: Option<WorkweaveId>,
+        /// The checkout's manifest-relative path.
+        repo: RepoPath,
+        key: crate::vcs::RecordKey,
+    },
     /// A carry's stop or interrupted write in a checkout names a restore point
     /// whose name the store no longer holds, while what it kept is still in
     /// the store, where nothing keeps it from being pruned. `--fix` names it
@@ -926,6 +937,7 @@ impl CheckViolation {
                 OrphanedStartingStateKind::Redundant | OrphanedStartingStateKind::Live => Auto,
             },
             CheckViolation::OrphanedRecord { .. } => Auto,
+            CheckViolation::EndedOutsideRecord { .. } => Auto,
             CheckViolation::UnrecognizedStartingStateRef { .. } => Auto,
             CheckViolation::UnanchoredRestorePoint { .. } => Auto,
             CheckViolation::ConfusableSiblings { .. } => ReportOnly,
@@ -983,6 +995,7 @@ impl CheckViolation {
             | CheckViolation::CheckoutUnrecordedClean { .. }
             | CheckViolation::OrphanedStartingState { .. }
             | CheckViolation::OrphanedRecord { .. }
+            | CheckViolation::EndedOutsideRecord { .. }
             | CheckViolation::UnrecognizedStartingStateRef { .. }
             | CheckViolation::UnanchoredRestorePoint { .. }
             | CheckViolation::ConfusableSiblings { .. }
@@ -1081,6 +1094,7 @@ impl CheckViolation {
             CheckViolation::CheckoutInterrupted { .. } => ViolationKind::CheckoutInterrupted,
             CheckViolation::OrphanedStartingState { .. } => ViolationKind::OrphanedStartingState,
             CheckViolation::OrphanedRecord { .. } => ViolationKind::OrphanedRecord,
+            CheckViolation::EndedOutsideRecord { .. } => ViolationKind::EndedOutsideRecord,
             CheckViolation::UnrecognizedStartingStateRef { .. } => {
                 ViolationKind::UnrecognizedStartingStateRef
             }
@@ -1145,6 +1159,7 @@ pub enum ViolationKind {
     CheckoutInterrupted,
     OrphanedStartingState,
     OrphanedRecord,
+    EndedOutsideRecord,
     UnrecognizedStartingStateRef,
     UnanchoredRestorePoint,
     ConfusableSiblings,
@@ -1156,7 +1171,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1202,6 +1217,7 @@ impl ViolationKind {
         Self::CheckoutInterrupted,
         Self::OrphanedStartingState,
         Self::OrphanedRecord,
+        Self::EndedOutsideRecord,
         Self::UnrecognizedStartingStateRef,
         Self::UnanchoredRestorePoint,
         Self::ConfusableSiblings,
@@ -3086,6 +3102,13 @@ pub enum ViolationOutput {
         op_id: String,
         steps: Vec<u32>,
     },
+    /// See [`CheckViolation::EndedOutsideRecord`].
+    EndedOutsideRecord {
+        path: String,
+        absolute_path: WirePath,
+        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        workweave: Option<WorkweaveId>,
+    },
     /// A ref under the starting state namespace that no op id names. `--fix`
     /// keeps what it points at as a restore point and removes the ref.
     UnrecognizedStartingStateRef {
@@ -3681,6 +3704,13 @@ impl ViolationOutput {
                 workweave: workweave.clone(),
                 op_id: op.to_string(),
                 steps,
+            },
+            CheckViolation::EndedOutsideRecord {
+                workweave, repo, ..
+            } => Self::EndedOutsideRecord {
+                absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
+                path: repo.to_string(),
+                workweave: workweave.clone(),
             },
             CheckViolation::UnrecognizedStartingStateRef {
                 workweave,
@@ -7464,6 +7494,13 @@ fn scan_state_hygiene(
                     recorded.push((repo, op, steps));
                 }
             }
+            if let Some(key) = ended_outside_record(vcs, views, &repo.abs) {
+                violations.push(CheckViolation::EndedOutsideRecord {
+                    workweave: repo.workweave.clone(),
+                    repo: repo.repo.clone(),
+                    key,
+                });
+            }
         }
     }
 
@@ -8229,6 +8266,17 @@ pub fn fix_state_hygiene(
                 .with_context(|| {
                     format!(
                         "could not keep the starting state {key} as a restore point and drop it in {}",
+                        repo_abs.display()
+                    )
+                })?;
+            Ok(true)
+        }
+        CheckViolation::EndedOutsideRecord { key, .. } => {
+            views
+                .release(vcs, repo_abs, key, crate::vcs::RecordRelease::KeepUnreached)
+                .with_context(|| {
+                    format!(
+                        "could not release the record of the stop {} left",
                         repo_abs.display()
                     )
                 })?;
@@ -9750,6 +9798,19 @@ impl CheckViolation {
                          --fix` names it again, as finishing the carry or walking away from it \
                          does.",
                     names.join(", ")
+                )
+            }
+            CheckViolation::EndedOutsideRecord {
+                workweave, repo, ..
+            } => {
+                let location = match workweave {
+                    Some(ww) => format!("{ww}/{repo}"),
+                    None => format!("{repo}"),
+                };
+                format!(
+                    "{location}: ended-outside-record — a stopped operation's record, its checkout \
+                         moved on with git; run `rwv doctor --fix` in that checkout's workspace to \
+                         release it (what the operation kept stays in `rwv backup list`)"
                 )
             }
             CheckViolation::UnrecognizedStartingStateRef {
@@ -11900,6 +11961,30 @@ fn record_unrecorded(
     recorded
 }
 
+/// The record of a stop the checkout at `dir` holds and no longer stands at:
+/// the checkout's view reads no stop while its record names one.
+fn ended_outside_record(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> Option<crate::vcs::RecordKey> {
+    let here = crate::path_spelling::CanonicalPath::of(dir);
+    let key = views
+        .store(vcs, dir)
+        .ok()?
+        .kept
+        .records
+        .iter()
+        .find(|key| {
+            matches!(key, crate::vcs::RecordKey::Checkout { dir, .. } if here.same_directory(dir))
+        })?
+        .clone();
+    let view = views.checkout(vcs, dir).ok()?;
+    if view.interrupted.is_some() || view.stopped.is_some() {
+        return None;
+    }
+    views.record(vcs, dir, &key).ok()??.stop.map(|_| key)
+}
 /// A carry's outcome its checkout's record holds and no verb has printed:
 /// the call ended, and the process died before its report.
 fn unprinted_carry(
@@ -12671,6 +12756,33 @@ fn apply_finding_repairs(
                                 "[fixed] core: orphaned-record for {}: what its records held \
                                  that no branch reaches kept as a restore point (`rwv restore-point list`), \
                                  and the records released op_id={op}",
+                                location_of(workweave, repo)
+                            );
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(e) => {
+                            fix_errors.push(crate::integration::IssueMessage::failed(
+                                "state-hygiene --fix failed",
+                                &e,
+                            ));
+                            true
+                        }
+                    }
+                }
+                None => false,
+            },
+
+            CheckViolation::EndedOutsideRecord {
+                workweave, repo, ..
+            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+                Some(repo_abs) => {
+                    match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
+                        Ok(true) => {
+                            outln!(
+                                "[fixed] core: ended-outside-record for {}: the record of \
+                                     the stop its checkout moved on from released (what the \
+                                     operation kept stays in `rwv backup list`)",
                                 location_of(workweave, repo)
                             );
                             true

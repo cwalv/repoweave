@@ -1504,6 +1504,11 @@ mod doctor_json {
             op_id: String,
             steps: Vec<u32>,
         },
+        EndedOutsideRecord {
+            path: String,
+            absolute_path: String,
+            workweave: Option<String>,
+        },
         UnrecognizedStartingStateRef {
             path: String,
             absolute_path: String,
