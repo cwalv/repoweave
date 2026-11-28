@@ -4849,12 +4849,12 @@ link = ["target/"]
 
     /// An integration that reads no settings accepts only the framework keys.
     #[test]
-    fn an_integration_without_settings_refuses_any_key_but_the_framework_keys() {
+    fn an_integration_without_settings_or_an_install_hook_refuses_any_key_but_enabled() {
         let text = "[repositories]\n\n[integrations.gita]\nenabled = true\ngroups = \"role\"\n";
         let err = Manifest::from_toml_str(text).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("unknown key `groups` in `[integrations.gita]`, expected one of `enabled`, `install`"),
+            msg.contains("unknown key `groups` in `[integrations.gita]`, expected `enabled`"),
             "got: {msg}"
         );
     }

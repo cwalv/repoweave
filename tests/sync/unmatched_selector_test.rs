@@ -10,6 +10,8 @@ use crate::common::cli::{refused, run};
 
 const MEMBER: &str = "local/org/a";
 
+const ACTS_ON_A_NEW_DIRECTORY: &str = "clone";
+
 fn selector_verbs() -> Vec<String> {
     Cli::command()
         .get_subcommands()
@@ -17,6 +19,7 @@ fn selector_verbs() -> Vec<String> {
             verb.get_arguments()
                 .any(|arg| arg.get_long() == Some("repo"))
         })
+        .filter(|verb| verb.get_name() != ACTS_ON_A_NEW_DIRECTORY)
         .map(|verb| verb.get_name().to_owned())
         .collect()
 }

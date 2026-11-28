@@ -885,21 +885,25 @@ fn clone_refuses_a_selector_naming_no_member_and_leaves_nothing_on_disk() {
         Lock::AtRemoteTips,
     );
 
-    let out = rwv()
-        .args(["clone", &source.url, "--repo", "local/team/nothing-here"])
-        .current_dir(&workspace)
-        .output()
-        .unwrap();
+    for selector in [["--repo", "local/team/nothing-here"], ["--role", "fork"]] {
+        let out = rwv()
+            .args(["clone", &source.url])
+            .args(selector)
+            .current_dir(&workspace)
+            .output()
+            .unwrap();
 
-    common::cli::refused(
-        &out,
-        repoweave::refusal::RefusalKind::SelectorMatchedNothing,
-    );
-    assert_eq!(
-        std::fs::read_dir(&workspace).unwrap().count(),
-        0,
-        "a clone refused before any member leaves nothing"
-    );
+        let stderr = common::cli::refused(
+            &out,
+            repoweave::refusal::RefusalKind::SelectorMatchedNothing,
+        );
+        assert!(stderr.contains(&selector.join(" ")), "{stderr}");
+        assert_eq!(
+            std::fs::read_dir(&workspace).unwrap().count(),
+            0,
+            "a clone refused before any member leaves nothing"
+        );
+    }
 }
 
 // ============================================================================
