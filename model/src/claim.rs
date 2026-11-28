@@ -8,7 +8,9 @@
 //! long it takes, and otherwise it waits while the record changes and up to
 //! its budget past the last change, then refuses naming the op's exits. A
 //! claim whose op is recorded nowhere is dead, and a waiter takes it over by
-//! a removal that names the bytes it read. H is killed at any step, or stops
+//! a removal that names the bytes it read. A holder that does not get its
+//! lock within the budget runs unlocked, judged by its record alone. H is
+//! killed at any step, or stops
 //! on a conflict, either way leaving its record and claim with its lock
 //! released by the kernel.
 
@@ -285,6 +287,14 @@ impl Model for ClaimModel {
         let mut t = s.clone();
         if let Some(l) = h_step(cfg, &mut t) {
             out.push((t, l));
+        }
+        if s.h_alive && s.h == Hpc::Lock && !cfg.no_locks {
+            let mut t = s.clone();
+            t.h = Hpc::Work;
+            out.push((
+                t,
+                "H: the lock not had within the budget: it runs unlocked".into(),
+            ));
         }
         if s.h_alive && s.h == Hpc::Work && s.progress_left > 0 {
             let mut t = s.clone();
