@@ -12,8 +12,10 @@
 //! file's lock: the lock is the stronger evidence, and a locked claim is
 //! waited on whatever its record says. Another handle may hold the claim
 //! file open at any time, and while it does a removal leaves the name
-//! standing (Windows' delete-pending): a takeover whose removal left the
-//! name refuses once, naming the file. A holder that does not get its
+//! standing (Windows' delete-pending, usually brief): a takeover whose
+//! removal left the name backs off and tries again, each try spending its
+//! wait budget, and once the budget is spent refuses claim-left-standing,
+//! naming the file. A holder that does not get its
 //! lock within the budget runs unlocked, judged by its record alone. H is
 //! killed at any step, or stops
 //! on a conflict, either way leaving its record and claim with its lock
@@ -33,9 +35,15 @@ pub struct Mutants {
     pub dead_waited_on: bool,
     /// The takeover removes the claim without comparing it with the one read.
     pub blind_takeover: bool,
-    /// A takeover whose removal left the name standing tries again, with no
-    /// bound.
+    /// A takeover whose removal left the name standing tries again at once,
+    /// spending none of its wait budget.
     pub unbounded_retry: bool,
+    /// A takeover whose removal left the name standing refuses at once,
+    /// its wait budget unspent.
+    pub refuse_first: bool,
+    /// A retried removal goes on reading the name as standing after the
+    /// handle holding it open has closed.
+    pub retry_stale: bool,
     /// A claim whose op is recorded nowhere is dead though a process holds
     /// its lock.
     pub record_over_lock: bool,
@@ -96,7 +104,9 @@ struct Waiter {
     left: u8,
     /// This waiter's removal left the name standing, and nothing has moved
     /// since: the pin and the claim are as they were.
-    fruitless: Option<(bool, u8, Option<u8>)>,
+    fruitless: Option<(bool, u8, Option<u8>, u8)>,
+    /// This waiter backed off from a removal that left the name standing.
+    retried: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -118,7 +128,7 @@ pub struct S {
     pins_left: u8,
     record_lost: bool,
     /// A waiter tried again after a removal that left the name standing,
-    /// nothing else having changed since.
+    /// spending nothing and nothing else having changed since.
     spun: bool,
 }
 
@@ -241,18 +251,33 @@ fn w_step(cfg: &Cfg, s: &mut S, i: usize) -> Option<String> {
             format!("W{i}: refused, naming the holder's exits")
         }
         Wpc::TakeOver(c) => {
-            if (s.claim == Some(c) || cfg.mutants.blind_takeover) && s.pinned && s.claim.is_some() {
-                let now = (s.pinned, s.pins_left, s.claim);
+            let stands = s.pinned || cfg.mutants.retry_stale && s.waiters[i].retried;
+            if (s.claim == Some(c) || cfg.mutants.blind_takeover) && stands && s.claim.is_some() {
+                let now = (s.pinned, s.pins_left, s.claim, s.waiters[i].left);
                 if s.waiters[i].fruitless == Some(now) {
                     s.spun = true;
                 }
                 s.waiters[i].fruitless = Some(now);
+                let w = &mut s.waiters[i];
                 if cfg.mutants.unbounded_retry {
-                    s.waiters[i].pc = Wpc::Try;
-                    format!("W{i}: the removal left the name standing: try again")
+                    format!("W{i}: the removal left the name standing: try again at once")
+                } else if w.left > 0 && !cfg.mutants.refuse_first {
+                    w.left -= 1;
+                    w.retried = true;
+                    format!("W{i}: the removal left the name standing: back off, spending the wait budget")
                 } else {
+                    if w.left > 0 {
+                        s.spurious = Some(
+                            "a takeover refused claim-left-standing with its wait budget unspent",
+                        );
+                    }
+                    if !s.pinned {
+                        s.spurious = Some(
+                            "a takeover refused claim-left-standing though no handle holds the file open",
+                        );
+                    }
                     s.waiters[i].pc = Wpc::RefusedStanding;
-                    format!("W{i}: the removal left the name standing: refused, naming the file")
+                    format!("W{i}: the removal left the name standing past the budget: refused claim-left-standing")
                 }
             } else if s.claim == Some(c) || cfg.mutants.blind_takeover {
                 s.claim = None;
@@ -301,6 +326,7 @@ impl Model for ClaimModel {
                     seen: None,
                     left: cfg.budget,
                     fruitless: None,
+                    retried: false,
                 };
                 n
             ],
