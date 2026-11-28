@@ -341,8 +341,14 @@ the stop state after its last commit), so a kill falls between or
   unmerged index; a resolution staged at a stop, the operator's or a
   recorded resolution's (`--rerere`: a merge's or copy's conflict resolved
   by rerere stops with nothing unmerged, `MERGE_MSG` listing its
-  conflicts); and the operator's `break` or `edit` line last in a replay's
-  done list (`--breaks MASK`, a break after each pick the mask names). A
+  conflicts); and a line of the operator's last in a replay's done list
+  (`--breaks MASK`, after each pick the mask names): a `break`, an
+  `edit`, or an `exec` of the operator's that failed or whose run a kill
+  cut short. These are one transition in the model: git stops after a
+  pick it committed whole, with nothing unmerged, and a continue goes on to
+  the next line without running that one again. An `exec` of rwv's own
+  (the replay's pair append) is not a stop mark; a kill of git inside it
+  is the cut-short kill above. A
   standing operation with none is cut short. Reading that exit as a stop
   (`--mut-kill-read-as-stop`) records an ordinary stop that a continue then
   commits, partial write and all, for a replay, a merge and a copy alike:
