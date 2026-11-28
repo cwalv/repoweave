@@ -730,11 +730,13 @@ List each repo's restore points, one line each: the name, the commit it holds, i
 
 `--project <name>` acts on that project instead of the active one.
 
-### `rwv restore-point show <repo> <name>...`
+### `rwv restore-point show <repo> <name>... [--history]`
 
 ### `rwv restore-point show <repo> <name> [--next-commit | --carried] -- <path>`
 
 Without a path, list the paths restore point `<name>` holds that differ from what stands in this workspace's checkout of `<repo>`, each with how: the file differs, the next-commit version differs, both, absent here, or absent in the restore point; then the commits it holds that no branch reaches, newest first, each by its short id and summary. Several names are shown one after another, each under its name. With a path, of one restore point only, (relative to the repo's top), print one version of it as this checkout would write it: the file, the version recorded for the next commit with `--next-commit`, or a carry's planned result with `--carried` (a carry's restore point only). A restore point holding the path as absent says so and prints nothing. Writes nothing.
+
+With `--history`, list instead each value the restore point's slot has held, newest first: its commit, when the store took it, and the verb that wrote it. A slot such as an abort's `<branch>/aborted` holds one value and the next abort replaces it; the history is how an earlier one is found, for as long as the VCS keeps it. With `--json`, the values are the `history` of each restore point, and `paths` and `held` are empty. `--history` takes no path, `--next-commit` or `--carried`.
 
 ### `rwv restore-point restore <repo> <name> [--next-commit] [--merge] [--resolve] [-- <paths>...]`
 

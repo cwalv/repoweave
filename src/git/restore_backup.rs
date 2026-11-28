@@ -14,10 +14,10 @@ use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
 use super::whole_state::{self, Snapshot};
 use super::{GitVcs, Scratch};
 use crate::vcs::{
-    BackupGuard, BackupHeld, BackupName, BackupPath, BackupRead, BackupReading, BackupRestore,
-    BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict, ConflictKind,
-    DestroyProof, Differs, Effect, Held, HeldState, HeldWhy, LeftWhy, Operation, Recovered,
-    Refusal, RestorePointMark, RestoredBackup, StoreId, VcsError, Version, Why,
+    BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead, BackupReading,
+    BackupRestore, BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict,
+    ConflictKind, DestroyProof, Differs, Effect, Held, HeldState, HeldWhy, LeftWhy, Operation,
+    Recovered, Refusal, RestorePointMark, RestoredBackup, StoreId, VcsError, Version, Why,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -288,6 +288,34 @@ pub(super) fn conflicts(at: At<'_>, seen: &CheckoutView) -> Result<Vec<Conflict>
         .collect()
 }
 
+fn history(dir: &Path, name: &BackupName) -> Result<BackupReading, VcsError> {
+    backup_commit(dir, name)?;
+    let log = GitVcs::run(
+        [
+            "reflog",
+            "show",
+            "--date=iso-strict",
+            "--format=%H%x1f%gD%x1f%gs",
+            &super::backup::backup_ref(name),
+        ],
+        dir,
+    )?;
+    let entries = log
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split('\u{1f}');
+            let (tip, selector, wrote) = (fields.next()?, fields.next()?, fields.next()?);
+            let at = selector.split_once("@{")?.1.trim_end_matches('}');
+            Some(BackupHistoryEntry {
+                tip: CommitId::parse(tip).ok()?,
+                at: at.to_owned(),
+                wrote: wrote.to_owned(),
+            })
+        })
+        .collect();
+    Ok(BackupReading::History(entries))
+}
+
 pub(super) fn read_backup(
     at: At<'_>,
     seen: &CheckoutView,
@@ -296,9 +324,13 @@ pub(super) fn read_backup(
 ) -> Result<BackupReading, VcsError> {
     let _ = seen;
     let dir = at.dir;
+    if matches!(read, BackupRead::History) {
+        return history(dir, name);
+    }
     let held = whole_state::read(dir, &backup_commit(dir, name)?)?;
     let b = state_of_held(dir, &held)?;
     match read {
+        BackupRead::History => unreachable!("a history is read before the state"),
         BackupRead::List => {
             let base = base_files(dir, &held)?;
             let now = state_now(dir)?;

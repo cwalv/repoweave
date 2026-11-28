@@ -69,10 +69,10 @@ use repoweave::adopt::{
     AdoptJsonOutput, AdoptedMemberOutput, AdoptedProjectOutput, MemberClone, ADOPT_SCHEMA_URL,
 };
 use repoweave::backup::{
-    DiffersOutput, HeldCommitOutput, LeftPathOutput, LeftWhyOutput, RepoRestorePointsOutput,
-    RestorePointJsonOutput, RestorePointOutput, RestorePointRestoreJsonOutput,
-    RestorePointShowJsonOutput, ShownPathOutput, ShownRestorePointOutput,
-    BACKUP_RESTORE_SCHEMA_URL, BACKUP_SCHEMA_URL, BACKUP_SHOW_SCHEMA_URL,
+    DiffersOutput, HeldCommitOutput, HistoryEntryOutput, LeftPathOutput, LeftWhyOutput,
+    RepoRestorePointsOutput, RestorePointJsonOutput, RestorePointOutput,
+    RestorePointRestoreJsonOutput, RestorePointShowJsonOutput, ShownPathOutput,
+    ShownRestorePointOutput, BACKUP_RESTORE_SCHEMA_URL, BACKUP_SCHEMA_URL, BACKUP_SHOW_SCHEMA_URL,
 };
 use repoweave::branch::{
     BranchCreateJsonOutput, BranchDeleteJsonOutput, BranchListJsonOutput, BranchRenameJsonOutput,
@@ -330,11 +330,18 @@ fn backup_show_corpus() -> Vec<(&'static str, Value)> {
                             path("e.txt", DiffersOutput::AbsentThere, false),
                         ],
                         held: vec![held('f', "work only this restore point holds")],
+                        history: Vec::new(),
                     },
                     ShownRestorePointOutput {
                         name: "proj--old/dddddddddddd".to_owned(),
                         paths: Vec::new(),
                         held: Vec::new(),
+                        history: vec![HistoryEntryOutput {
+                            sha: "d".repeat(40),
+                            short: "d".repeat(12),
+                            at: "2026-11-28T10:00:00-05:00".to_owned(),
+                            wrote: "rwv abort".to_owned(),
+                        }],
                     },
                 ],
             }),
@@ -348,6 +355,7 @@ fn backup_show_corpus() -> Vec<(&'static str, Value)> {
                     name: "HEAD/cccccccccccc".to_owned(),
                     paths: vec![path("a.txt", DiffersOutput::Working, false)],
                     held: Vec::new(),
+                    history: Vec::new(),
                 }],
             }),
         ),

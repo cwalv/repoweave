@@ -8,6 +8,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupRead {
     List,
+    /// Each value the restore point's slot has held, newest first.
+    History,
     Version {
         path: String,
         version: BackupVersion,
@@ -25,9 +27,21 @@ pub enum BackupVersion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupReading {
     Paths(Vec<BackupPath>),
+    History(Vec<BackupHistoryEntry>),
     /// The version as the checkout would write it; `None` where the restore point
     /// holds the path as absent.
     Bytes(Option<Vec<u8>>),
+}
+
+/// A value a restore point's slot held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupHistoryEntry {
+    /// The restore point's commit while the slot held it.
+    pub tip: super::CommitId,
+    /// When the slot took it, as the store records.
+    pub at: String,
+    /// What wrote it, as the store records: the verb.
+    pub wrote: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

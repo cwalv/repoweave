@@ -76,6 +76,23 @@ pub struct ShownRestorePointOutput {
     pub paths: Vec<ShownPathOutput>,
     /// The commits it holds that no branch reaches, newest first.
     pub held: Vec<HeldCommitOutput>,
+    /// With `--history`, each value the slot has held, newest first, and `paths` and `held` are
+    /// empty; absent otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<HistoryEntryOutput>,
+}
+
+/// A value a restore point's slot held.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct HistoryEntryOutput {
+    /// The restore point's commit while the slot held it.
+    pub sha: String,
+    /// The first twelve characters of `sha`.
+    pub short: String,
+    /// When the slot took it, as the store records.
+    pub at: String,
+    /// What wrote it: the verb the store recorded.
+    pub wrote: String,
 }
 
 /// The envelope `rwv restore-point show --json` prints.
@@ -547,6 +564,7 @@ pub fn run_show(
     operand: &RepoOperand,
     names: &[String],
     version: Option<(String, crate::vcs::BackupVersion)>,
+    history: bool,
     output: OutputMode,
 ) -> anyhow::Result<()> {
     if let ([_, _, ..], Some((path, _))) = (names, &version) {
@@ -566,7 +584,11 @@ pub fn run_show(
     }
     let mut shown = Vec::new();
     for name in names {
-        shown.push(read_shown(&views, ctx, operand, name)?);
+        shown.push(if history {
+            read_history(&views, ctx, operand, name)?
+        } else {
+            read_shown(&views, ctx, operand, name)?
+        });
     }
     if output.is_json() {
         let envelope = RestorePointShowJsonOutput {
@@ -590,6 +612,13 @@ pub fn run_show(
 }
 
 fn print_shown(backup: &ShownRestorePointOutput) {
+    if !backup.history.is_empty() {
+        outln!("restore point {} has held, newest first:", backup.name);
+        for entry in &backup.history {
+            outln!("  {}  {}  {}", entry.short, entry.at, entry.wrote);
+        }
+        return;
+    }
     if backup.paths.is_empty() {
         outln!(
             "restore point {} holds nothing that differs from what stands",
@@ -613,6 +642,36 @@ fn print_shown(backup: &ShownRestorePointOutput) {
             outln!("  {} {}", commit.short, commit.subject);
         }
     }
+}
+
+fn read_history(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    operand: &RepoOperand,
+    name: &str,
+) -> anyhow::Result<ShownRestorePointOutput> {
+    use crate::vcs::{BackupRead, BackupReading};
+    let (checkout, seen) = checkout_here(views, ctx, operand)?;
+    let backup = crate::vcs::BackupName::new(name);
+    let BackupReading::History(entries) =
+        checkout.read_backup(&seen, &backup, BackupRead::History)?
+    else {
+        unreachable!("a history reads entries")
+    };
+    Ok(ShownRestorePointOutput {
+        name: name.to_owned(),
+        paths: Vec::new(),
+        held: Vec::new(),
+        history: entries
+            .into_iter()
+            .map(|entry| HistoryEntryOutput {
+                sha: entry.tip.as_str().to_owned(),
+                short: entry.tip.short().to_owned(),
+                at: entry.at,
+                wrote: entry.wrote,
+            })
+            .collect(),
+    })
 }
 
 fn read_shown(
@@ -658,6 +717,7 @@ fn read_shown(
                 subject: c.subject.clone(),
             })
             .collect(),
+        history: Vec::new(),
     })
 }
 
@@ -684,7 +744,9 @@ fn show_version(
                 "restore point {name} holds {path} as absent"
             ));
         }
-        BackupReading::Paths(_) => unreachable!("a version reads bytes"),
+        BackupReading::Paths(_) | BackupReading::History(_) => {
+            unreachable!("a version reads bytes")
+        }
     }
     Ok(())
 }

@@ -52,11 +52,13 @@ A branch the landing moved without a checkout is put back once every checkout is
 
 The printed command shows what the slots hold that neither the starting state nor any branch or remote-tracking branch reaches.
 
-A slot is one deep: the next abort that keeps something in it overwrites it. What it held before stays in the VCS's own history of that slot until that expires, as a branch's earlier tips do after any single-repository reset. This shows each value a slot has held, newest first, with `<name>` the slot's restore point name (`<branch>/aborted` or `<branch>/aborted-working-copy`):
+A slot is one deep: the next abort that keeps something in it overwrites it. What it held before stays in the VCS's own history of that slot until that expires, as a branch's earlier tips do after any single-repository reset. This lists each value a slot has held, newest first, each with when the store took it and the verb that wrote it, with `<name>` the slot's restore point name (`<branch>/aborted` or `<branch>/aborted-working-copy`):
 
 ```bash
-git -C <checkout> log -g -p --diff-merges=first-parent refs/rwv/backup/<name>
+rwv restore-point show <repo> <name> --history
 ```
+
+The VCS supplies the history, so the listing is as deep as the VCS keeps it.
 
 `rwv restore-point list` shows the slots, and `rwv restore-point drop <repo> <name>` drops one with its history. `rwv restore-point prune` takes a slot only once a branch reaches what it holds; until then the slot stays until the next abort overwrites it or you drop it, the slots of a retired workweave's branch included. A tip another branch or remote-tracking branch reaches is reset without a slot, since nothing would be lost.
 

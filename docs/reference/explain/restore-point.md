@@ -68,7 +68,7 @@ rwv restore-point list [--json] [--project <name>]
 rwv restore-point drop <repo> <name>... [--project <name>]
 rwv restore-point drop <repo> --all [--project <name>]
 rwv restore-point prune [--project <name>]
-rwv restore-point show <repo> <name>... [--json] [--project <name>]
+rwv restore-point show <repo> <name>... [--json | --history] [--project <name>]
 rwv restore-point show <repo> <name> [--next-commit | --carried] [--project <name>] -- <path>
 rwv restore-point restore <repo> <name> [--next-commit] [--merge] [--resolve] [--json] [--project <name>] [-- <paths>...]
 rwv restore-point restore <repo> <name> --whole [--json] [--project <name>]
@@ -103,6 +103,8 @@ that hold a restore point:
 Schema:
 
 https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/restore-point.json (`rwv explain restore-point --schema` prints it in full)
+
+`rwv restore-point show --history` lists, instead of what each restore point holds, every value its slot has held, newest first: the commit, when the store took it, and the verb that wrote it. An abort's slot keeps one value and the next abort replaces it; this is how an earlier one is found. With `--json` the entries are the `history` of each restore point, and `paths` and `held` are empty.
 
 `rwv restore-point show --json` emits one envelope per run: each restore point named, the
 paths it holds that differ from what stands, each with how it differs, and the

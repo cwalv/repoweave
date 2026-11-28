@@ -2091,6 +2091,7 @@ pub fn run() -> anyhow::Result<()> {
                 carried,
                 path,
                 json,
+                history,
                 project,
             } => {
                 let project_override =
@@ -2108,6 +2109,7 @@ pub fn run() -> anyhow::Result<()> {
                     &repo,
                     &names,
                     path.map(|p| (p, version)),
+                    history,
                     OutputMode::from_flag(json),
                 )?;
             }

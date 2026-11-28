@@ -88,6 +88,34 @@
         }
       }
     },
+    "HistoryEntryOutput": {
+      "description": "A value a restore point's slot held.",
+      "type": "object",
+      "required": [
+        "at",
+        "sha",
+        "short",
+        "wrote"
+      ],
+      "properties": {
+        "at": {
+          "description": "When the slot took it, as the store records.",
+          "type": "string"
+        },
+        "sha": {
+          "description": "The restore point's commit while the slot held it.",
+          "type": "string"
+        },
+        "short": {
+          "description": "The first twelve characters of `sha`.",
+          "type": "string"
+        },
+        "wrote": {
+          "description": "What wrote it: the verb the store recorded.",
+          "type": "string"
+        }
+      }
+    },
     "ShownPathOutput": {
       "description": "One path a restore point holds that differs from what stands.",
       "type": "object",
@@ -123,6 +151,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/HeldCommitOutput"
+          }
+        },
+        "history": {
+          "description": "With `--history`, each value the slot has held, newest first, and `paths` and `held` are empty; absent otherwise.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HistoryEntryOutput"
           }
         },
         "name": {

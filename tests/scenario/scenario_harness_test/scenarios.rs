@@ -25282,6 +25282,21 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
             "refs/rwv/backup/proj--w/aborted-working-copy",
             "+resolved-by-hand",
         ),
+        Step::rwv(
+            &at,
+            &[
+                "restore-point",
+                "show",
+                "local/remotes/app",
+                "proj--w/aborted-working-copy",
+                "--history",
+            ],
+        )
+        .expect(Exit::Succeeds)
+        .claim(Claim::OutputContains(
+            "restore point proj--w/aborted-working-copy has held, newest first:",
+        ))
+        .claim(Claim::OutputContains("rwv abort")),
     ];
     scenario(
         "a second abort leaves the first one's keep in each slot's history",

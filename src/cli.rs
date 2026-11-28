@@ -966,7 +966,7 @@ pub enum BackupAction {
     },
     /// Show the paths a restore point holds, each with how it differs from what stands in this workspace's checkout, and the commits it holds that no branch reaches; or, with a path, one version of it as the checkout would write it
     #[command(
-        override_usage = "rwv restore-point show <REPO> <NAME>...\n       rwv restore-point show <REPO> <NAME> [--next-commit | --carried] -- <PATH>"
+        override_usage = "rwv restore-point show <REPO> <NAME>... [--history]\n       rwv restore-point show <REPO> <NAME> [--next-commit | --carried] -- <PATH>"
     )]
     Show {
         /// The repo: its workspace-relative path, or `projects/<name>` for the project repo
@@ -986,6 +986,9 @@ pub enum BackupAction {
         /// Emit one `{ "$schema": ..., "path": ..., "restore_points": [...] }` JSON envelope of what each restore point holds. Not with a path, whose version is printed as it stands. See `rwv explain restore-point`.
         #[arg(long, conflicts_with = "path")]
         json: bool,
+        /// List each value the restore point's slot has held, newest first, each with when the store took it and the verb that wrote it, instead of what it holds now. A slot such as an abort's `<branch>/aborted` keeps one value, and the next abort replaces it; this shows the ones it replaced, for as long as the store keeps them
+        #[arg(long, conflicts_with_all = ["path", "next_commit", "carried"])]
+        history: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,

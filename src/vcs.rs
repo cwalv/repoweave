@@ -30,8 +30,8 @@ mod view;
 
 pub use advice::{resolving, spelled, spelled_in, Action, Arg, Args, Including, Spelling, Unseen};
 pub use backup_read::{
-    BackupGuard, BackupHeld, BackupPath, BackupRead, BackupReading, BackupRestore, BackupVersion,
-    Differs, HeldState, LeftWhy, RestoredBackup,
+    BackupGuard, BackupHeld, BackupHistoryEntry, BackupPath, BackupRead, BackupReading,
+    BackupRestore, BackupVersion, Differs, HeldState, LeftWhy, RestoredBackup,
 };
 pub use bring::{
     BringPlan, BringTo, Brought, Carried, CommitWhat, Committed, Conflict, EditsOutcome,

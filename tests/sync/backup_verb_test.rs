@@ -822,3 +822,91 @@ fn drop_needs_names_or_all_and_drops_only_what_it_was_told() {
     succeed(&["restore-point", "drop", ALPHA, "--all"], &weave.ws);
     assert_eq!(weave.backups_of(ALPHA), vec![]);
 }
+
+/// `show --history` lists each value a slot has held, newest first, with when
+/// and the verb that wrote it, as the store records them.
+#[test]
+fn show_history_lists_the_values_a_slot_has_held_newest_first() {
+    let weave = Weave::new();
+    let alpha = weave.alpha();
+    common::git_in(&alpha, &["config", "user.email", "test@test.com"]);
+    common::git_in(&alpha, &["config", "user.name", "Test"]);
+    let first = common::git_in(&alpha, &["rev-parse", "HEAD"]);
+    std::fs::write(alpha.join("later.txt"), "later\n").unwrap();
+    common::git_in(&alpha, &["add", "later.txt"]);
+    common::git_in(&alpha, &["commit", "-qm", "later"]);
+    let second = common::git_in(&alpha, &["rev-parse", "HEAD"]);
+    let slot = "refs/rwv/backup/main/aborted";
+    for (tip, by) in [(&first, "rwv abort"), (&second, "rwv abort")] {
+        common::git_in(
+            &alpha,
+            &["update-ref", "--create-reflog", "-m", by, slot, tip],
+        );
+    }
+
+    let shown = String::from_utf8_lossy(
+        &succeed(
+            &["restore-point", "show", ALPHA, "main/aborted", "--history"],
+            &weave.ws,
+        )
+        .stdout,
+    )
+    .into_owned();
+    let lines: Vec<&str> = shown.lines().collect();
+
+    assert_eq!(
+        lines[0], "restore point main/aborted has held, newest first:",
+        "{shown}"
+    );
+    assert!(
+        lines[1].starts_with(&format!("  {}  ", &second[..12]))
+            && lines[1].ends_with("  rwv abort"),
+        "{shown}"
+    );
+    assert!(
+        lines[2].starts_with(&format!("  {}  ", &first[..12])),
+        "{shown}"
+    );
+    assert_eq!(lines.len(), 3, "{shown}");
+
+    let json: serde_json::Value = serde_json::from_slice(
+        &succeed(
+            &[
+                "restore-point",
+                "show",
+                ALPHA,
+                "main/aborted",
+                "--history",
+                "--json",
+            ],
+            &weave.ws,
+        )
+        .stdout,
+    )
+    .unwrap();
+    let history = &json["restore_points"][0]["history"];
+    assert_eq!(history[0]["sha"], second.as_str(), "{json:#}");
+    assert_eq!(history[1]["sha"], first.as_str(), "{json:#}");
+    assert_eq!(history[0]["wrote"], "rwv abort");
+    assert_eq!(json["restore_points"][0]["paths"], serde_json::json!([]));
+
+    let missing = refused(
+        &["restore-point", "show", ALPHA, "main/nope", "--history"],
+        &weave.ws,
+    );
+    assert!(missing.contains("no such restore point"), "{missing}");
+    let both = run(
+        &[
+            "restore-point",
+            "show",
+            ALPHA,
+            "main/aborted",
+            "--history",
+            "--next-commit",
+            "--",
+            "x",
+        ],
+        &weave.ws,
+    );
+    assert_eq!(both.status.code(), Some(2), "{}", describe(&both));
+}
