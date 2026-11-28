@@ -53,7 +53,7 @@ const USAGE: &str = "usage:
                   [--mut-abort-moves-foreign] [--mut-starting-state-unfiled]
                   [--mut-align-after-drop] [--mut-relock-no-skip] [--mut-relock-write-first]
                   [--mut-remap-unless-written] [--mut-held-claims-start]
-                  [COMMON]
+                  [--mut-kill-read-as-stop] [COMMON]
                   OPERATION: replay | merge | copy
   rwv-model update [--repos N] [--kills N] [--mut-recompute] [--mut-reset-over-relock] [COMMON]
   rwv-model member-move [--kills N] [--mut-journal-after-commit] [--mut-progress-from-disk] [COMMON]
@@ -383,6 +383,7 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
         mutants: integrate::Mutants {
             recover_continues: a.has("--mut-recover-continues"),
             continue_past_cut_short: a.has("--mut-continue-past-cut-short"),
+            kill_read_as_stop: a.has("--mut-kill-read-as-stop"),
             no_group_rule: a.has("--mut-no-group-rule"),
             restore_drops_tip: a.has("--mut-restore-drops-tip"),
             cancel_unkept: a.has("--mut-cancel-unkept"),
@@ -1007,6 +1008,8 @@ const RELEASE: &[&str] = &[
     "integrate merge --repos 2 --picks 1 --kills 1 --hand 1 --moves 1 --check-reduction",
     "integrate replay --kills 1 --hand 0 --mut-recover-continues --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-continue-past-cut-short --expect WRONG-WRITE",
+    "integrate replay --kills 1 --hand 0 --mut-kill-read-as-stop --expect WRONG-WRITE",
+    "integrate merge --kills 1 --hand 0 --mut-kill-read-as-stop --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-no-group-rule --expect RACE",
     "integrate replay --kills 0 --hand 1 --mut-relock-incomplete --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 1 --hand 0 --moves 1 --mut-abort-moves-foreign --expect WRONG-WRITE",

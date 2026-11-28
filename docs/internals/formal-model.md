@@ -333,7 +333,15 @@ A violation prints the shortest trace from an initial state, and for
 the stop state after its last commit), so a kill falls between or
   inside its steps: rwv and its group, rwv alone with git running on, inside
   a pick's write (a partial result), while git holds `index.lock`, or git
-  between a replay's branch move and the removal of its state. The
+  between a replay's branch move and the removal of its state. git is also
+  killed alone while rwv lives and waits on it, between its steps or inside
+  a pick's write: where the platform reports no signal (a killed `git.exe`
+  exits with a code), the exit alone cannot tell this from a stop, so the
+  call reads the end from the state git leaves, a conflict being the only
+  stop mark the model holds, and a standing operation with none is cut
+  short. Reading that exit as a stop (`--mut-kill-read-as-stop`) records
+  an ordinary stop that a continue then commits, partial write and all, for
+  a replay and a merge alike: `WRONG-WRITE`. The
   operator resolves conflicts, retypes a resolution while rwv runs
   (`--concurrent`), and with the `--hand` budget continues, cancels or
   skips by hand, adds a commit to the replay's plan (a result holding a
@@ -543,7 +551,8 @@ a call finishing a write whatever key it holds; an operation finishing a
 keyless write; a verb finishing a keyless write of another row; the moving
 verbs, or `rwv lock --commit`, leaving one of their own row;
 `recover` continuing a VCS operation cut short; a verb continuing a
-cut-short stop in the run that found it; abort moving back without keeping
+cut-short stop in the run that found it; a killed VCS process's exit read
+as a stop; abort moving back without keeping
 the tip left, canceling without its whole-state backup, or moving a tip it
 did not write; a fold that reads a missing pick pair as dropped; a relock
 of a result the record does not account for; a relock that commits again

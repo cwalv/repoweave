@@ -53,6 +53,10 @@ pub struct Mutants {
     /// The verb whose `recover` found a cut-short stop continues it in the
     /// same run instead of ending and naming what to check.
     pub continue_past_cut_short: bool,
+    /// A VCS process killed while rwv lives is read by its exit as a stop,
+    /// not by the state it leaves: a kill between picks, with no conflict
+    /// and no stop state, is recorded as an ordinary stop.
+    pub kill_read_as_stop: bool,
     pub no_group_rule: bool,
     /// Abort's restore line moves the branch back without keeping the tip
     /// it leaves.
@@ -264,6 +268,9 @@ struct Repo {
     /// A verb has ended naming this repo's cut-short stop and what to
     /// check before continuing it.
     told_cut: bool,
+    /// The VCS process was killed while rwv waited on it: it exited
+    /// non-zero, by a code where the platform gives no signal.
+    exited_by_kill: bool,
     /// Where the checkout alignment brings to the lock stands.
     aligned: Tip,
     /// Files of that checkout part written by a bring a kill cut short.
@@ -787,10 +794,10 @@ fn vcs_abort(r: &mut Repo) {
     r.work = Work::Clean;
 }
 
-fn ret_of(r: &Repo) -> Ret {
+fn ret_of(cfg: &Cfg, r: &Repo) -> Ret {
     if r.git.is_none() {
         Ret::Done
-    } else if r.conflicted() {
+    } else if r.conflicted() || cfg.mutants.kill_read_as_stop && r.exited_by_kill {
         Ret::Stopped
     } else {
         Ret::CutShort
@@ -831,7 +838,7 @@ fn record_result(cfg: &Cfg, s: &mut S, ri: usize) {
         }
         return;
     }
-    r.rec = match ret_of(r) {
+    r.rec = match ret_of(cfg, r) {
         Ret::Done if r.at_start() => Rec::Cancelled,
         Ret::Done => Rec::Done {
             tip: r.branch.clone(),
@@ -1027,12 +1034,13 @@ fn call_step(cfg: &Cfg, s: &mut S) -> String {
                         if r.at_start() && matches!(r.rec, Rec::None | Rec::Cancelled) {
                             Ret::NothingWritten
                         } else {
-                            ret_of(r)
+                            ret_of(cfg, r)
                         }
                     }
                     CallOp::Restore(_) => Ret::Done,
                 }
             };
+            s.repos[ri].exited_by_kill = false;
             ret(s, v);
             "unmarked".into()
         }
@@ -2019,6 +2027,7 @@ impl IntegrateModel {
                 intent: false,
                 accepted: false,
                 told_cut: false,
+                exited_by_kill: false,
                 aligned: Tip::start(),
                 aligned_torn: false,
                 align_marker: None,
@@ -2158,6 +2167,30 @@ impl Model for IntegrateModel {
                         a.proc = None;
                         a.repos[ri].child = true;
                         out.push((a, "KILL rwv alone; its git runs on".into()));
+                        let mut g = s.clone();
+                        g.repos[ri].exited_by_kill = true;
+                        if let Some(Call { pc, .. }) = g.proc.as_mut().and_then(|p| p.call.as_mut())
+                        {
+                            *pc = CallPc::Ran;
+                        }
+                        if s.repos[ri].git.is_some_and(|x| x.ph == Ph::Apply) {
+                            g.repos[ri].work = Work::Debris;
+                            g.repos[ri].git = s.repos[ri].git.map(|x| Git {
+                                ph: Ph::Commit,
+                                ..x
+                            });
+                            out.push((
+                                g,
+                                "KILL git alone inside a pick's write; rwv lives and reads its exit"
+                                    .into(),
+                            ));
+                        } else {
+                            out.push((
+                                g,
+                                "KILL git alone between its steps; rwv lives and reads its exit"
+                                    .into(),
+                            ));
+                        }
                         if s.repos[ri].git.is_some_and(|g| g.ph == Ph::Apply) {
                             let mut d = s.clone();
                             d.proc = None;
