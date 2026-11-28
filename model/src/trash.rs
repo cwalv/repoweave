@@ -1,24 +1,13 @@
-//! A tree removed through the trash: `rwv member remove --delete` (the
-//! manifest's removal committed, then the clone judged again and renamed
-//! into a `.rwv-trash` slot beside it, then deleted) and `rwv workweave
-//! delete` (its checkouts gone, every entry of the workweave's directory
-//! but its marker moved into the trash and deleted, the directory removed
-//! in place, then its index entry forgotten). No operation record:
-//! a kill anywhere is finished by running the verb again, which deletes a
-//! standing trash slot unjudged and judges afresh whatever still stands at
-//! its path, or by `rwv doctor --fix`, which deletes abandoned trash. The
-//! operator commits in a member's clone, and pushes, at any time before the
-//! verb's last read of it. A workweave's directory holds no commits of its
-//! own once its checkouts are gone (their removal is `linked.rs`'s and
-//! `checkouts.rs`'s), so it is trashed without a second read.
+//! `rwv member remove --delete`: the manifest's removal committed, then the
+//! clone judged again and renamed into a `.rwv-trash` slot beside it, then
+//! the slot deleted. No operation record: a kill anywhere is finished by
+//! running the verb again, which deletes a standing trash slot unjudged and
+//! judges afresh whatever still stands at its path, or by `rwv doctor
+//! --fix`, which deletes abandoned trash. The operator commits in the
+//! clone, and pushes, at any time before the verb's last read of it.
+//! `rwv workweave delete` is `workweave_delete.rs`'s.
 
 use crate::explore::{Budget, Model, Violation};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Shape {
-    MemberRemove,
-    WorkweaveDelete,
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mutants {
@@ -27,13 +16,10 @@ pub struct Mutants {
     pub no_recheck: bool,
     /// A member's clone goes before the manifest's removal is committed.
     pub trash_before_commit: bool,
-    /// A workweave's index entry is forgotten before its directory goes.
-    pub forget_first: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cfg {
-    pub shape: Shape,
     pub kills: u8,
     pub edits: u8,
     pub mutants: Mutants,
@@ -52,7 +38,6 @@ enum Pc {
     Recheck,
     Trash,
     Delete,
-    Forget,
     Done,
 }
 
@@ -62,8 +47,7 @@ pub struct S {
     at_path: Option<Tree>,
     /// The tree in a trash slot.
     trashed: Option<Tree>,
-    /// The weave names the tree: the committed manifest lists the member,
-    /// or the index holds the workweave.
+    /// The committed manifest lists the member.
     named: bool,
     /// The tree as this run judged it.
     judged: Option<Tree>,
@@ -75,19 +59,18 @@ pub struct S {
 }
 
 fn first(cfg: &Cfg) -> Pc {
-    match cfg.shape {
-        Shape::MemberRemove if cfg.mutants.trash_before_commit => Pc::Recheck,
-        Shape::MemberRemove => Pc::Commit,
-        Shape::WorkweaveDelete if cfg.mutants.forget_first => Pc::Forget,
-        Shape::WorkweaveDelete => Pc::Recheck,
+    if cfg.mutants.trash_before_commit {
+        Pc::Recheck
+    } else {
+        Pc::Commit
     }
 }
 
 fn after_delete(cfg: &Cfg) -> Pc {
-    match cfg.shape {
-        Shape::MemberRemove if cfg.mutants.trash_before_commit => Pc::Commit,
-        Shape::WorkweaveDelete if !cfg.mutants.forget_first => Pc::Forget,
-        _ => Pc::Done,
+    if cfg.mutants.trash_before_commit {
+        Pc::Commit
+    } else {
+        Pc::Done
     }
 }
 
@@ -95,10 +78,6 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
     let pc = s.proc.expect("a live run");
     match pc {
         Pc::Judge => {
-            if cfg.shape == Shape::WorkweaveDelete && !s.named {
-                s.proc = None;
-                return "no workweave by that name: refused".into();
-            }
             if s.trashed.is_some() {
                 s.trashed = None;
                 return "a trash slot this verb left: deleted unjudged".into();
@@ -121,18 +100,14 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                 }
             }
         }
-        Pc::Commit | Pc::Forget => {
+        Pc::Commit => {
             s.named = false;
-            s.proc = Some(match pc {
-                Pc::Commit if cfg.mutants.trash_before_commit => Pc::Done,
-                Pc::Commit => Pc::Recheck,
-                _ if cfg.mutants.forget_first => Pc::Recheck,
-                _ => Pc::Done,
+            s.proc = Some(if cfg.mutants.trash_before_commit {
+                Pc::Done
+            } else {
+                Pc::Recheck
             });
-            match cfg.shape {
-                Shape::MemberRemove => "the manifest's removal committed".into(),
-                Shape::WorkweaveDelete => "the index entry forgotten".into(),
-            }
+            "the manifest's removal committed".into()
         }
         Pc::Recheck => {
             if s.at_path.is_none() {
@@ -166,11 +141,9 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
     }
 }
 
-/// The project's committed manifest names a member whose clone is gone. A
-/// workweave's index entry outliving its directory is not this: it is how a
-/// rerun finds the workweave to finish deleting it.
-fn names_missing(cfg: &Cfg, s: &S) -> bool {
-    cfg.shape == Shape::MemberRemove && s.proc.is_none() && s.named && s.at_path.is_none()
+/// The committed manifest names a member whose clone is gone.
+fn names_missing(s: &S) -> bool {
+    s.proc.is_none() && s.named && s.at_path.is_none()
 }
 
 fn goal(s: &S) -> bool {
@@ -197,7 +170,7 @@ impl Model for TrashModel {
                 edits_left: self.cfg.edits,
                 kills: 0,
             },
-            format!("{:?}: the tree holds nothing unpublished", self.cfg.shape),
+            "the clone holds nothing unpublished".into(),
         )]
     }
 
@@ -233,8 +206,7 @@ impl Model for TrashModel {
             None => {}
         }
         let before_recheck = !matches!(s.proc, Some(Pc::Trash));
-        let holds_work = self.cfg.shape == Shape::MemberRemove;
-        if s.edits_left > 0 && before_recheck && holds_work {
+        if s.edits_left > 0 && before_recheck {
             if let Some(tree) = s.at_path {
                 let mut t = s.clone();
                 t.at_path = Some(match tree.unpublished {
@@ -266,7 +238,7 @@ impl Model for TrashModel {
                 recovery: None,
             });
         }
-        if names_missing(&self.cfg, t) {
+        if names_missing(t) {
             v.push(Violation {
                 kind: "WRONG-WRITE",
                 key: "the weave names a tree that is gone".into(),
@@ -281,7 +253,7 @@ impl Model for TrashModel {
     }
 
     fn recovery(&self, t: &S) -> Option<Result<usize, Violation>> {
-        if t.proc.is_some() || t.lost || names_missing(&self.cfg, t) {
+        if t.proc.is_some() || t.lost || names_missing(t) {
             return None;
         }
         let mut s = t.clone();

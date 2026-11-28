@@ -10,7 +10,7 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
-    member_move, partial_abort, restore, seats, threaded, trash, update,
+    member_move, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
 };
 
 const USAGE: &str = "usage:
@@ -64,8 +64,9 @@ const USAGE: &str = "usage:
   rwv-model claim [--waiters N] [--budget N] [--progress N] [--kills N] [--no-locks] [--dead-claim]
                   [--mut-progress-budget] [--mut-takeover-with-record] [--mut-dead-waited-on]
                   [--mut-blind-takeover] [COMMON]
-  rwv-model trash member-remove|workweave-delete [--kills N] [--edits N] [--mut-no-recheck]
-                  [--mut-trash-before-commit] [--mut-forget-first] [COMMON]
+  rwv-model trash [--kills N] [--edits N] [--mut-no-recheck] [--mut-trash-before-commit] [COMMON]
+  rwv-model workweave-delete [--retiring-landing] [--kills N] [--edits N] [--mut-journal-late]
+                             [--mut-rule-unchecked] [--mut-forget-first] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -539,21 +540,33 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
         }
         Some("trash") => {
             let cfg = trash::Cfg {
-                shape: match a.0.get(1).map(String::as_str) {
-                    Some("member-remove") => trash::Shape::MemberRemove,
-                    Some("workweave-delete") => trash::Shape::WorkweaveDelete,
-                    _ => return Err("trash wants member-remove or workweave-delete".into()),
-                },
                 kills: a.num("--kills", 2)? as u8,
                 edits: a.num("--edits", 1)? as u8,
                 mutants: trash::Mutants {
                     no_recheck: a.has("--mut-no-recheck"),
                     trash_before_commit: a.has("--mut-trash-before-commit"),
-                    forget_first: a.has("--mut-forget-first"),
                 },
             };
             println!("trash {cfg:?}");
             explore(&trash::TrashModel { cfg }, &limits)
+        }
+        Some("workweave-delete") => {
+            let cfg = workweave_delete::Cfg {
+                shape: if a.has("--retiring-landing") {
+                    workweave_delete::Shape::RetiringLanding
+                } else {
+                    workweave_delete::Shape::Delete
+                },
+                kills: a.num("--kills", 2)? as u8,
+                edits: a.num("--edits", 1)? as u8,
+                mutants: workweave_delete::Mutants {
+                    journal_late: a.has("--mut-journal-late"),
+                    rule_unchecked: a.has("--mut-rule-unchecked"),
+                    forget_first: a.has("--mut-forget-first"),
+                },
+            };
+            println!("workweave-delete {cfg:?}");
+            explore(&workweave_delete::WorkweaveDeleteModel { cfg }, &limits)
         }
         Some("adopt") => {
             let cfg = adopt::Cfg {
@@ -879,8 +892,9 @@ const RELEASE: &[&str] = &[
     "claim --waiters 2 --budget 4 --progress 4 --kills 2",
     "claim --waiters 2 --budget 4 --progress 4 --kills 2 --no-locks",
     "claim --waiters 2 --budget 2 --dead-claim",
-    "trash member-remove --kills 8 --edits 4",
-    "trash workweave-delete --kills 8",
+    "trash --kills 8 --edits 4",
+    "workweave-delete --kills 10 --edits 3",
+    "workweave-delete --retiring-landing --kills 10 --edits 3",
     "member-move --kills 8",
     "clear --kills 8 --edits 4",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
@@ -936,9 +950,11 @@ const RELEASE: &[&str] = &[
     "claim --waiters 1 --budget 1 --kills 1 --mut-takeover-with-record --expect WRONG-WRITE",
     "claim --waiters 1 --budget 1 --dead-claim --mut-dead-waited-on --expect SPURIOUS-REFUSAL",
     "claim --waiters 2 --budget 1 --dead-claim --mut-blind-takeover --expect WRONG-WRITE",
-    "trash member-remove --kills 0 --edits 1 --mut-no-recheck --expect LOSS",
-    "trash member-remove --kills 1 --edits 0 --mut-trash-before-commit --expect WRONG-WRITE",
-    "trash workweave-delete --kills 1 --mut-forget-first --expect RECOVERY-FAILS",
+    "trash --kills 0 --edits 1 --mut-no-recheck --expect LOSS",
+    "trash --kills 1 --edits 0 --mut-trash-before-commit --expect WRONG-WRITE",
+    "workweave-delete --kills 1 --edits 0 --mut-journal-late --expect WRONG-WRITE",
+    "workweave-delete --kills 0 --edits 1 --mut-rule-unchecked --expect LOSS",
+    "workweave-delete --kills 1 --edits 0 --mut-forget-first --expect RECOVERY-FAILS",
     "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
     "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
     "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",

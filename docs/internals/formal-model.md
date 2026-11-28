@@ -202,23 +202,38 @@ A violation prints the shortest trace from an initial state, and for
   process is gone (`--mut-takeover-with-record`); a dead claim waited on
   (`--mut-dead-waited-on`); and a takeover that removes without comparing
   (`--mut-blind-takeover`).
-- `trash.rs`: a tree removed through the trash, with no operation record.
-  `rwv member remove --delete` commits the manifest's removal, judges the
-  clone again against the first judgment, renames it into a `.rwv-trash`
-  slot beside it and deletes the slot; `rwv workweave delete`, its
-  checkouts already gone, moves every entry of the workweave's directory
-  but its marker into the trash, deletes the slot, removes the directory in
-  place, and forgets the index entry last, which with the marker is how a
-  rerun finds it. rwv is killed between any two steps; running the verb again deletes a
-  standing slot unjudged and judges afresh what still stands at its path,
-  and `rwv doctor --fix` deletes abandoned trash. The operator commits in a
-  member's clone, and pushes, at any time before the verb's last read. A
-  commit no remote has deleted is `LOSS`; a committed manifest naming a
-  member whose clone is gone is `WRONG-WRITE`. Mutants: no second read
-  before the rename (`--mut-no-recheck`), the clone trashed before the
-  manifest's removal is committed (`--mut-trash-before-commit`), and the
-  index entry forgotten before the directory goes, leaving a directory no
-  rerun can name (`--mut-forget-first`).
+- `trash.rs`: `rwv member remove --delete`, with no operation record. It
+  commits the manifest's removal, judges the clone again against the first
+  judgment, renames it into a `.rwv-trash` slot beside it and deletes the
+  slot. rwv is killed between any two steps; running the verb again deletes
+  a standing slot unjudged and judges afresh what still stands at its path,
+  and `rwv doctor --fix` deletes abandoned trash. The operator commits in
+  the clone, and pushes, at any time before the verb's last read. A commit
+  no remote has deleted is `LOSS`; a committed manifest naming a member
+  whose clone is gone is `WRONG-WRITE`. Mutants: no second read before the
+  rename (`--mut-no-recheck`), and the clone trashed before the manifest's
+  removal is committed (`--mut-trash-before-commit`).
+- `workweave_delete.rs`: `rwv workweave delete`, and the same steps run by
+  a landing retiring its seat (`--retiring-landing`). It judges the
+  workweave and opens the deletion rule for its feature onto the target,
+  writes `.rwv-deleting` naming both, removes the checkouts and the project
+  worktree, moves every entry but the marker and the journal into a trash
+  slot (a retiring landing's op record with them, which ends that
+  operation), applies the rule (the feature branch deleted where the target
+  holds all of it, then its branch record dropped), removes the directory,
+  and forgets the index entry. rwv is killed between any two steps. A rerun
+  of `rwv workweave delete`, or `rwv doctor --fix`, finishes a workweave
+  whose project checkout is gone and that holds no op record, reading the
+  feature from the journal; one whose op record stands is finished by
+  `rwv land --continue`. While a checkout stands the operator commits on
+  the feature, and the commit may land. A feature branch deleted holding
+  work the target lacks is `LOSS`; a workweave gone from the index and disk
+  with its delete unfinished (a landed feature's branch kept) is
+  `WRONG-WRITE`; a rerun that cannot finish it is `RECOVERY-FAILS`.
+  Mutants: the journal written after the checkouts are removed
+  (`--mut-journal-late`), the rule applied on the judgment opened at the
+  start (`--mut-rule-unchecked`), and the index entry forgotten before the
+  directory goes (`--mut-forget-first`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -564,7 +579,8 @@ The bounds each explorer reaches there:
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
 | `partial-abort` | 3 targets, 6 kills, 3 holds, held or interrupted | |
 | `claim` | 2 waiters, budget 4, 4 record changes, 2 kills, with and without locks | |
-| `trash` | member remove at 8 kills, 4 edits; workweave delete at 8 kills | |
+| `trash` | 8 kills, 4 edits | |
+| `workweave-delete` | 10 kills, 3 edits, deleted or retired by a landing | |
 | `member-move` | 8 kills | |
 | `clear` | 8 kills, 4 edits | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
