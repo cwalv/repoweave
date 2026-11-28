@@ -14580,7 +14580,7 @@ impl DoctorFindings {
                         checkout.said.push_str(&format!(
                             "; the checkout is in another workspace, where `rwv -C {} doctor --fix \
                              --take-files-as-edits` records its files as edits",
-                            shell_word(&home.display().to_string())
+                            crate::workspace::quoted(home)
                         ));
                     }
                     checkout.issue()
