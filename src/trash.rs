@@ -50,17 +50,19 @@ pub fn move_out_and_delete(tree: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Remove the directory `dir` while keeping its path until the end: move its
-/// entries into the trash beside it, then remove the entries named in `last`,
-/// then `dir` itself. A shell standing in `dir` can still step out of it by a
-/// relative path, as it can after an in-place delete, and a kill before the
-/// end leaves `dir` holding `last`, which tells a rerun what it was.
-pub fn empty_out_and_delete(dir: &Path, last: &[&str]) -> std::io::Result<()> {
+/// Empty the directory `dir` while keeping its path: move its entries, all
+/// but those named in `last`, into the trash beside it and delete them there.
+/// The caller removes `dir` itself, with `last`, once nothing else needs it.
+/// A shell standing in `dir` can still step out of it by a relative path, as
+/// it can after an in-place delete, and a kill leaves `dir` holding `last`,
+/// which tells a rerun what it was.
+pub fn move_entries_out(dir: &Path, last: &[&str]) -> std::io::Result<()> {
     if dir.symlink_metadata().is_err() {
         return Ok(());
     }
+    let keeps = |name: &std::ffi::OsStr| last.iter().any(|kept| name == std::ffi::OsStr::new(kept));
     let Some(trash) = beside(dir) else {
-        return crate::workweave::remove_tree_outlasting_child_handles(dir);
+        return delete_entries_in_place(dir, &keeps);
     };
     empty(&trash)?;
     let slot = trash.join(slot_name(dir));
@@ -69,23 +71,35 @@ pub fn empty_out_and_delete(dir: &Path, last: &[&str]) -> std::io::Result<()> {
     if let Err(e) = made {
         let _ = empty(&trash);
         eprintln!(
-            "rwv: {} could not be made ({e:#}), so {} is deleted where it stands; a kill \
-             during that delete leaves part of it there",
+            "rwv: {} could not be made ({e:#}), so what {} holds is deleted where it stands; a \
+             kill during that delete leaves part of it there",
             trash.display(),
             dir.display()
         );
-        return crate::workweave::remove_tree_outlasting_child_handles(dir);
+        return delete_entries_in_place(dir, &keeps);
     }
     for entry in std::fs::read_dir(dir)?.flatten() {
         let name = entry.file_name();
-        if last.iter().any(|kept| name == std::ffi::OsStr::new(kept)) {
+        if keeps(&name) {
             continue;
         }
         std::fs::rename(entry.path(), slot.join(TREE).join(&name))?;
     }
     crate::test_pause::point("tree-trashed");
     empty(&trash)?;
-    crate::workweave::remove_tree_outlasting_child_handles(dir)
+    Ok(())
+}
+
+fn delete_entries_in_place(
+    dir: &Path,
+    keeps: &dyn Fn(&std::ffi::OsStr) -> bool,
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        if !keeps(&entry.file_name()) {
+            delete(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// The trees a killed removal left in `trash`, each by the path it was moved

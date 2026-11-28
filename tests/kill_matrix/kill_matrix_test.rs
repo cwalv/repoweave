@@ -1542,17 +1542,22 @@ fn ends_clean(shape: &Shape, seat_gone: bool) -> Vec<Step> {
     steps
 }
 
-/// A retiring landing killed with its seat's entries moved into the trash
-/// beside it: the landing is over, its seat holds only its marker, and
-/// `rwv workweave delete` ends the deletion, emptying the trash too.
-fn seat_delete_finished() -> Vec<Step> {
+/// A retiring landing killed once its seat's entries, its operation record
+/// among them, went into the trash beside it: the landing is over, its seat
+/// holds only its marker and the delete's journal, doctor names it, and
+/// `rwv workweave delete` ends the deletion from the journal, emptying the
+/// trash too.
+fn seat_delete_finished(point: &str) -> Vec<Step> {
+    let mut doctor = Step::rwv(&a(), &["doctor", "--all"])
+        .claim(Claim::OutputContains("unfinished-delete"))
+        .claim(Claim::OutputContains(
+            "rwv workweave delete w1 --project proj",
+        ));
+    if point == "tree-trashed" {
+        doctor = doctor.claim(Claim::OutputContains("abandoned-trash"));
+    }
     vec![
-        Step::rwv(&a(), &["doctor", "--all"])
-            .claim(Claim::OutputContains("abandoned-trash"))
-            .claim(Claim::OutputContains("unfinished-delete"))
-            .claim(Claim::OutputContains(
-                "rwv workweave delete w1 --project proj",
-            )),
+        doctor,
         Step::rwv(&a(), &["workweave", "delete", "w1", "--project", "proj"]).expect(Exit::Succeeds),
     ]
 }
@@ -2161,8 +2166,8 @@ fn steps_of(shape: &Shape, phase: Phase, point: &'static str, ending: Ending) ->
         _ => steps.extend(until_stopped(shape, phase, point)),
     }
     if already_ended(shape, point) {
-        if point == "tree-trashed" {
-            steps.extend(seat_delete_finished());
+        if matches!(point, "tree-trashed" | "records-write") {
+            steps.extend(seat_delete_finished(point));
         }
         steps.extend(savepoints_outlive(shape));
         return steps;

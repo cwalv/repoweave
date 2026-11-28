@@ -445,3 +445,50 @@ fn a_create_killed_after_its_files_are_written_is_finished_as_its_record() {
         );
     }
 }
+
+/// A workweave delete killed once the workweave held only its marker and
+/// the delete's journal is named by `rwv doctor`, and `rwv doctor --fix`
+/// finishes it from the journal: the directory, its index entry and its
+/// branch go, and nothing is left in the trash.
+#[test]
+fn doctor_fix_finishes_a_delete_killed_with_only_its_journal_left() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let created = common::rwv_std()
+        .args(["workweave", "create", "--project", "web-app", "w"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let seat = tmp.path().join(".workweaves/web-app--w");
+    killed_at(
+        &ws,
+        tmp.path(),
+        &["workweave", "delete", "--project", "web-app", "w"],
+        "tree-trashed",
+    );
+    assert!(seat.join(".rwv-deleting").exists());
+
+    let (_, said) = run(&ws, &["doctor"]);
+    assert!(said.contains("unfinished-delete"), "{said}");
+    assert!(
+        said.contains("rwv workweave delete w --project web-app"),
+        "{said}"
+    );
+
+    let fixed = doctor_fix(&ws);
+    assert!(fixed.contains("finished deleting workweave `w`"), "{fixed}");
+    assert!(!seat.exists(), "{fixed}");
+    assert!(
+        !tmp.path().join(".workweaves/.rwv-trash").exists(),
+        "{fixed}"
+    );
+    let branches = common::git_in(
+        ws.join("projects/web-app"),
+        &["branch", "--list", "web-app--w"],
+    );
+    assert!(
+        branches.trim().is_empty(),
+        "the seat's branch goes too: {branches}"
+    );
+}

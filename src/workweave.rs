@@ -4935,6 +4935,24 @@ fn judge_detached_commits(
 /// into: the branch its project checkout is aligned for, or, where the
 /// checkout no longer stands, the branch its registration has checked out,
 /// when its record is a feature's. A detached or declared workspace has none.
+/// The file a workweave delete writes in the workweave before it removes
+/// anything: the feature branch and its target, which a rerun reads once the
+/// project checkout that named them is gone. It goes with the marker, last.
+const DELETING_FILE: &str = ".rwv-deleting";
+
+/// The feature branch and target a cut-short delete journaled in
+/// `workweave_dir`.
+fn journaled_feature(
+    vcs: &dyn crate::vcs::Vcs,
+    workweave_dir: &Path,
+) -> Option<(crate::records::BranchName, crate::records::BranchName)> {
+    let journal = std::fs::read_to_string(workweave_dir.join(DELETING_FILE)).ok()?;
+    let mut lines = journal.lines();
+    let branch = crate::records::BranchName::parse(vcs, lines.next()?).ok()?;
+    let target = crate::records::BranchName::parse(vcs, lines.next()?).ok()?;
+    Some((branch, target))
+}
+
 fn feature_of(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -4951,7 +4969,7 @@ fn feature_of(
             .and_then(|registration| registration.holds.clone())
         {
             Some(branch) => branch.as_str().to_owned(),
-            None => return Ok(None),
+            None => return Ok(journaled_feature(vcs.as_ref(), workweave_dir)),
         }
     } else {
         if !views.handle(vcs.as_ref(), &checkout).is_ok() {
@@ -5392,7 +5410,22 @@ fn delete_workweave_inner_at(
         discard_unpublished,
     )?;
 
-    let rule = match feature_of(views, ws_root, project, &workweave_dir)? {
+    let feature = feature_of(views, ws_root, project, &workweave_dir)?.filter(|(branch, _)| {
+        views
+            .store(project_vcs.as_ref(), &project_dir(ws_root, project))
+            .is_ok_and(|store| {
+                store
+                    .tip(&crate::vcs::RawRefName::new(branch.as_str().to_owned()))
+                    .is_some()
+            })
+    });
+    if let (Some((branch, target)), true) = (&feature, workweave_dir.exists()) {
+        crate::durable_file::replace(
+            &workweave_dir.join(DELETING_FILE),
+            format!("{}\n{}\n", branch.as_str(), target.as_str()).as_bytes(),
+        )?;
+    }
+    let rule = match feature {
         Some((branch, recorded)) => Some(crate::deletion::Rule::open(
             views,
             crate::deletion::Request {
@@ -5618,8 +5651,6 @@ fn delete_workweave_inner_at(
         ));
     }
 
-    let rule = rule.map(|rule| rule.apply(views)).transpose()?;
-
     // Remove the workweave directory itself. A process's working directory
     // is an open handle on Windows, and `land --retire` drives this
     // delete standing inside the workweave — the removal then fails with a
@@ -5645,10 +5676,16 @@ fn delete_workweave_inner_at(
                 let _ = std::env::set_current_dir(parent);
             }
         }
-        crate::trash::empty_out_and_delete(
+        crate::trash::move_entries_out(
             &workweave_dir,
-            &[crate::workspace::WORKWEAVE_MARKER_FILE],
+            &[crate::workspace::WORKWEAVE_MARKER_FILE, DELETING_FILE],
         )?;
+    }
+
+    let rule = rule.map(|rule| rule.apply(views)).transpose()?;
+
+    if workweave_dir.exists() {
+        remove_tree_outlasting_child_handles(&workweave_dir)?;
     }
 
     // Retire the registry entry. Best-effort: a delete that removes the
