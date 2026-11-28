@@ -420,9 +420,8 @@ pub(super) fn remove(
 /// Where git runs to remove `dir`: never inside it, since Windows deletes no
 /// directory a process stands in.
 fn outside_of<'a>(dir: &Path, run_in: &'a Path, common_dir: &'a Path) -> &'a Path {
-    let resolved =
-        |path: &Path| crate::path_spelling::resolve(path).unwrap_or_else(|_| path.to_path_buf());
-    match resolved(run_in).starts_with(resolved(dir)) {
+    use crate::path_spelling::CanonicalPath;
+    match CanonicalPath::of(dir).contains(&CanonicalPath::of(run_in)) {
         true => common_dir,
         false => run_in,
     }

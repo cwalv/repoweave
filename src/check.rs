@@ -1734,7 +1734,7 @@ pub(crate) fn finishing_verbs(
     if let Some(op) = op {
         return match &op.held_in {
             Some(workspace) => {
-                let workspace = Path::new(workspace.as_str());
+                let workspace = &crate::path_spelling::printed_path(workspace.as_str());
                 format!(
                     "a step of operation {}, held in {}: its `{}` or `{}` finishes it",
                     op.id,
@@ -9786,7 +9786,7 @@ impl CheckViolation {
                         verb,
                         held_in: Some(workspace),
                     }) => {
-                        let workspace = Path::new(workspace.as_str());
+                        let workspace = &crate::path_spelling::printed_path(workspace.as_str());
                         format!(
                             "a step of operation {id}, held in {}: its `{}` or `{}` finishes \
                              it, and `rwv doctor --fix` leaves it",
