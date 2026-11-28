@@ -1485,79 +1485,80 @@ fn status_backups() -> Vec<repoweave::backup::RepoBackupsOutput> {
 }
 
 fn status_corpus() -> Vec<(&'static str, Value)> {
-    let mut docs = vec![
-        (
-            "every-relation-no-op",
-            value(StatusJsonOutput {
-                schema_url: STATUS_SCHEMA_URL.to_owned(),
-                repos: status_repos(),
-                unreadable_projects: Vec::new(),
-                records: status_records(),
-                aligned: status_aligned(),
-                judged: Vec::new(),
-                operator_branches: status_operator_branches(),
-                backups: status_backups(),
-                resolution: Some(resolution()),
-                op: None,
-                unreadable_op: None,
-                holds: Vec::new(),
-                unread: Vec::new(),
-            }),
-        ),
-        (
-            "judged-on-every-axis",
-            value(StatusJsonOutput {
-                schema_url: STATUS_SCHEMA_URL.to_owned(),
-                repos: status_repos(),
-                unreadable_projects: Vec::new(),
-                records: Vec::new(),
-                aligned: Vec::new(),
-                judged: judged_on_every_axis(),
-                operator_branches: Vec::new(),
-                backups: Vec::new(),
-                resolution: Some(resolution()),
-                op: None,
-                unreadable_op: None,
-                holds: Vec::new(),
-                unread: Vec::new(),
-            }),
-        ),
-        (
-            "unresolved-workspace",
-            value(StatusJsonOutput {
-                schema_url: STATUS_SCHEMA_URL.to_owned(),
-                repos: Vec::new(),
-                unreadable_projects: Vec::new(),
-                records: Vec::new(),
-                aligned: Vec::new(),
-                judged: Vec::new(),
-                operator_branches: Vec::new(),
-                backups: Vec::new(),
-                resolution: None,
-                op: None,
-                unreadable_op: None,
-                holds: Vec::new(),
-                unread: Vec::new(),
-            }),
-        ),
-        (
-            "unreadable-project",
-            value(StatusJsonOutput {
-                schema_url: STATUS_SCHEMA_URL.to_owned(),
-                repos: Vec::new(),
-                unreadable_projects: vec![repoweave::status::UnreadableProject {
-                    project: repoweave::manifest::ProjectName::new("app").unwrap(),
-                    error: "failed to parse rwv.toml".to_owned(),
-                }],
-                records: Vec::new(),
-                aligned: Vec::new(),
-                judged: Vec::new(),
-                operator_branches: Vec::new(),
-                backups: Vec::new(),
-                resolution: Some(resolution()),
-                op: None,
-                unreadable_op: Some("the operation record at /w/.rwv-op cannot be read".into()),
-                holds: vec![repoweave::status::CheckoutHold {
+    let mut docs =
+        vec![
+            (
+                "every-relation-no-op",
+                value(StatusJsonOutput {
+                    schema_url: STATUS_SCHEMA_URL.to_owned(),
+                    repos: status_repos(),
+                    unreadable_projects: Vec::new(),
+                    records: status_records(),
+                    aligned: status_aligned(),
+                    judged: Vec::new(),
+                    operator_branches: status_operator_branches(),
+                    backups: status_backups(),
+                    resolution: Some(resolution()),
+                    op: None,
+                    unreadable_op: None,
+                    holds: Vec::new(),
+                    unread: Vec::new(),
+                }),
+            ),
+            (
+                "judged-on-every-axis",
+                value(StatusJsonOutput {
+                    schema_url: STATUS_SCHEMA_URL.to_owned(),
+                    repos: status_repos(),
+                    unreadable_projects: Vec::new(),
+                    records: Vec::new(),
+                    aligned: Vec::new(),
+                    judged: judged_on_every_axis(),
+                    operator_branches: Vec::new(),
+                    backups: Vec::new(),
+                    resolution: Some(resolution()),
+                    op: None,
+                    unreadable_op: None,
+                    holds: Vec::new(),
+                    unread: Vec::new(),
+                }),
+            ),
+            (
+                "unresolved-workspace",
+                value(StatusJsonOutput {
+                    schema_url: STATUS_SCHEMA_URL.to_owned(),
+                    repos: Vec::new(),
+                    unreadable_projects: Vec::new(),
+                    records: Vec::new(),
+                    aligned: Vec::new(),
+                    judged: Vec::new(),
+                    operator_branches: Vec::new(),
+                    backups: Vec::new(),
+                    resolution: None,
+                    op: None,
+                    unreadable_op: None,
+                    holds: Vec::new(),
+                    unread: Vec::new(),
+                }),
+            ),
+            (
+                "unreadable-project",
+                value(StatusJsonOutput {
+                    schema_url: STATUS_SCHEMA_URL.to_owned(),
+                    repos: Vec::new(),
+                    unreadable_projects: vec![repoweave::status::UnreadableProject {
+                        project: repoweave::manifest::ProjectName::new("app").unwrap(),
+                        error: "failed to parse rwv.toml".to_owned(),
+                    }],
+                    records: Vec::new(),
+                    aligned: Vec::new(),
+                    judged: Vec::new(),
+                    operator_branches: Vec::new(),
+                    backups: Vec::new(),
+                    resolution: Some(resolution()),
+                    op: None,
+                    unreadable_op: Some("the operation record at /w/.rwv-op cannot be read".into()),
+                    holds: vec![repoweave::status::CheckoutHold {
                     absolute_path: WirePath::of(Path::new("/w/github/owner/repo")),
                     state: "busy".into(),
                     says: "a commit write by process 4242 is running in /w/github/owner/repo; \
@@ -1574,24 +1575,24 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                         backup: "main/kept-before-restore-0123".into(),
                     }),
                 }],
-                unread: [
-                    repoweave::status::Reading::BranchRecords,
-                    repoweave::status::Reading::WorkspaceAlignment,
-                    repoweave::status::Reading::RecordChange,
-                    repoweave::status::Reading::MemberAlignment,
-                    repoweave::status::Reading::MemberBranches,
-                    repoweave::status::Reading::MemberPin,
-                ]
-                .into_iter()
-                .map(|reading| repoweave::status::UnreadReading {
-                    subject: "github/owner/repo".into(),
-                    reading,
-                    error: "not a git repository".into(),
-                })
-                .collect(),
-            }),
-        ),
-    ];
+                    unread: [
+                        repoweave::status::Reading::BranchRecords,
+                        repoweave::status::Reading::WorkspaceAlignment,
+                        repoweave::status::Reading::RecordChange,
+                        repoweave::status::Reading::MemberAlignment,
+                        repoweave::status::Reading::MemberBranches,
+                        repoweave::status::Reading::MemberPin,
+                    ]
+                    .into_iter()
+                    .map(|reading| repoweave::status::UnreadReading {
+                        subject: "github/owner/repo".into(),
+                        reading,
+                        error: "not a git repository".into(),
+                    })
+                    .collect(),
+                }),
+            ),
+        ];
     // Every phase, and both verbs, since `op` is the one place those
     // vocabularies reach `rwv status --json`.
     for (label, verb, phase) in [
