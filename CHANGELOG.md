@@ -205,6 +205,12 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   killed under a running rwv is told from a stop on Windows, where a killed
   process exits with a code; a merge a `pre-merge-commit` hook refuses reads
   the same way.
+- What the VCS wrote beside a merge is passed on verbatim. A file a merge
+  driver (the lock's included) could not merge is reported as `did not merge`
+  with `what the merge said: …`, in a carry's report and where a `sync` or
+  `land` stops on it. A stopped checkout reads in `rwv status` and
+  `rwv doctor` as `(<operation>; the VCS said: …)`, and a stop with every path
+  merged and no conflict prints what the VCS said in its own output.
 - `rwv abort` takes `--json`.
 
 ### Restore points
