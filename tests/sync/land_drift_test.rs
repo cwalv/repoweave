@@ -5302,7 +5302,7 @@ fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
     let out = common::cli::run(&["doctor"], &f.ww);
     let said = common::cli::describe(&out);
     assert!(
-        said.contains("unanchored-backup") && said.contains(&name),
+        said.contains("unanchored-restore-point") && said.contains(&name),
         "{said}"
     );
     assert_eq!(backup_tip(&f, &name), "", "status and doctor only report");
@@ -5338,7 +5338,7 @@ fn doctor_fix_names_a_set_back_carrys_backup_again() {
     let out = common::cli::run(&["doctor", "--fix"], &f.ww);
     let said = common::cli::describe(&out);
     assert!(
-        said.contains("[fixed] core: unanchored-backup") && said.contains(&name),
+        said.contains("[fixed] core: unanchored-restore-point") && said.contains(&name),
         "{said}"
     );
     assert_eq!(backup_tip(&f, &name), commit, "{said}");

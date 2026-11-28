@@ -213,3 +213,70 @@ fn no_published_page_or_generated_reference_says_rwv_backup_or_savepoint() {
         found.join("\n")
     );
 }
+
+/// Every property name and every `enum` or `const` token in `value`, with
+/// the path that reaches it.
+fn wire_words(value: &serde_json::Value, at: &str, out: &mut Vec<(String, String)>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map {
+                let here = format!("{at}/{key}");
+                if key == "properties" {
+                    if let serde_json::Value::Object(props) = inner {
+                        out.extend(props.keys().map(|name| (here.clone(), name.clone())));
+                    }
+                }
+                if key == "enum" || key == "const" {
+                    let tokens = match inner {
+                        serde_json::Value::Array(items) => items.iter().collect(),
+                        one => vec![one],
+                    };
+                    out.extend(
+                        tokens
+                            .into_iter()
+                            .filter_map(|t| t.as_str())
+                            .map(|t| (here.clone(), t.to_owned())),
+                    );
+                }
+                wire_words(inner, &here, out);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (n, item) in items.iter().enumerate() {
+                wire_words(item, &format!("{at}/{n}"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A `--json` field or token names a restore point as one: no schema key,
+/// finding kind or other wire token says `backup`.
+#[test]
+fn no_json_key_or_token_says_backup() {
+    let mut files = Vec::new();
+    files_under(&crate_root().join("docs/reference/schemas"), &mut files);
+    let mut found = Vec::new();
+    for file in files
+        .iter()
+        .filter(|f| f.extension().is_some_and(|e| e == "json"))
+    {
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let mut words = Vec::new();
+        wire_words(&schema, "", &mut words);
+        for (at, word) in words {
+            if word.to_lowercase().contains("backup") {
+                found.push(format!(
+                    "{}{at}: `{word}`",
+                    file.strip_prefix(crate_root()).unwrap().display()
+                ));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "wire words name a restore point as a backup:\n{}",
+        found.join("\n")
+    );
+}

@@ -674,12 +674,12 @@ pub enum CheckViolation {
     /// whose name the store no longer holds, while what it kept is still in
     /// the store, where nothing keeps it from being pruned. `--fix` names it
     /// again at the commit the carry recorded.
-    UnanchoredBackup {
+    UnanchoredRestorePoint {
         /// The workweave the checkout lives in; `None` for the primary.
         workweave: Option<WorkweaveId>,
         /// The checkout's manifest-relative path.
         repo: RepoPath,
-        backups: Vec<crate::vcs::BackupName>,
+        restore_points: Vec<crate::vcs::BackupName>,
     },
 
     /// A ref under the starting state namespace that no op id names. rwv filed
@@ -927,7 +927,7 @@ impl CheckViolation {
             },
             CheckViolation::OrphanedRecord { .. } => Auto,
             CheckViolation::UnrecognizedStartingStateRef { .. } => Auto,
-            CheckViolation::UnanchoredBackup { .. } => Auto,
+            CheckViolation::UnanchoredRestorePoint { .. } => Auto,
             CheckViolation::ConfusableSiblings { .. } => ReportOnly,
         }
     }
@@ -984,7 +984,7 @@ impl CheckViolation {
             | CheckViolation::OrphanedStartingState { .. }
             | CheckViolation::OrphanedRecord { .. }
             | CheckViolation::UnrecognizedStartingStateRef { .. }
-            | CheckViolation::UnanchoredBackup { .. }
+            | CheckViolation::UnanchoredRestorePoint { .. }
             | CheckViolation::ConfusableSiblings { .. }
             | CheckViolation::CargoVersionSkew { .. }
             | CheckViolation::CargoPatchShadowing { .. }
@@ -1084,7 +1084,7 @@ impl CheckViolation {
             CheckViolation::UnrecognizedStartingStateRef { .. } => {
                 ViolationKind::UnrecognizedStartingStateRef
             }
-            CheckViolation::UnanchoredBackup { .. } => ViolationKind::UnanchoredBackup,
+            CheckViolation::UnanchoredRestorePoint { .. } => ViolationKind::UnanchoredRestorePoint,
             CheckViolation::ConfusableSiblings { .. } => ViolationKind::ConfusableSiblings,
             CheckViolation::CargoVersionSkew { .. } => ViolationKind::CargoVersionSkew,
             CheckViolation::CargoPatchShadowing { .. } => ViolationKind::CargoPatchShadowing,
@@ -1146,7 +1146,7 @@ pub enum ViolationKind {
     OrphanedStartingState,
     OrphanedRecord,
     UnrecognizedStartingStateRef,
-    UnanchoredBackup,
+    UnanchoredRestorePoint,
     ConfusableSiblings,
     CargoVersionSkew,
     CargoPatchShadowing,
@@ -1203,7 +1203,7 @@ impl ViolationKind {
         Self::OrphanedStartingState,
         Self::OrphanedRecord,
         Self::UnrecognizedStartingStateRef,
-        Self::UnanchoredBackup,
+        Self::UnanchoredRestorePoint,
         Self::ConfusableSiblings,
         Self::CargoVersionSkew,
         Self::CargoPatchShadowing,
@@ -3098,12 +3098,12 @@ pub enum ViolationOutput {
     },
     /// A carry's stop or interrupted write names these restore points, whose names
     /// the store no longer holds. `--fix` names them again.
-    UnanchoredBackup {
+    UnanchoredRestorePoint {
         path: String,
         absolute_path: WirePath,
         /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
         workweave: Option<WorkweaveId>,
-        backups: Vec<String>,
+        restore_points: Vec<String>,
     },
     /// See [`CheckViolation::ConfusableSiblings`].
     ConfusableSiblings {
@@ -3693,15 +3693,18 @@ impl ViolationOutput {
                 workweave: workweave.clone(),
                 ref_name,
             },
-            CheckViolation::UnanchoredBackup {
+            CheckViolation::UnanchoredRestorePoint {
                 workweave,
                 repo,
-                backups,
-            } => Self::UnanchoredBackup {
+                restore_points,
+            } => Self::UnanchoredRestorePoint {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
                 workweave: workweave.clone(),
-                backups: backups.iter().map(|b| b.as_str().to_owned()).collect(),
+                restore_points: restore_points
+                    .iter()
+                    .map(|b| b.as_str().to_owned())
+                    .collect(),
             },
             CheckViolation::CargoVersionSkew {
                 crate_name,
@@ -7418,10 +7421,10 @@ fn scan_state_hygiene(
         ));
         if let Ok(view) = views.checkout(vcs, &repo.abs) {
             if !view.unanchored.is_empty() {
-                violations.push(CheckViolation::UnanchoredBackup {
+                violations.push(CheckViolation::UnanchoredRestorePoint {
                     workweave: repo.workweave.clone(),
                     repo: repo.repo.clone(),
-                    backups: view.unanchored.clone(),
+                    restore_points: view.unanchored.clone(),
                 });
             }
         }
@@ -8231,7 +8234,7 @@ pub fn fix_state_hygiene(
                 })?;
             Ok(true)
         }
-        CheckViolation::UnanchoredBackup { .. } => Ok(!views
+        CheckViolation::UnanchoredRestorePoint { .. } => Ok(!views
             .anchor_backups(vcs, repo_abs)
             .with_context(|| {
                 format!(
@@ -9730,18 +9733,18 @@ impl CheckViolation {
                     steps.len()
                 )
             }
-            CheckViolation::UnanchoredBackup {
+            CheckViolation::UnanchoredRestorePoint {
                 workweave,
                 repo,
-                backups,
+                restore_points,
             } => {
                 let location = match workweave {
                     Some(ww) => format!("{ww}/{repo}"),
                     None => format!("{repo}"),
                 };
-                let names: Vec<&str> = backups.iter().map(|b| b.as_str()).collect();
+                let names: Vec<&str> = restore_points.iter().map(|b| b.as_str()).collect();
                 format!(
-                    "{location}: unanchored-backup {} — a carry's stop or interrupted write \
+                    "{location}: unanchored-restore-point {} — a carry's stop or interrupted write \
                          names it and the store no longer holds its name, though what it kept is \
                          still there, where nothing keeps it from being pruned. `rwv doctor \
                          --fix` names it again, as finishing the carry or walking away from it \
@@ -12709,17 +12712,18 @@ fn apply_finding_repairs(
                 }
             },
 
-            CheckViolation::UnanchoredBackup {
+            CheckViolation::UnanchoredRestorePoint {
                 workweave,
                 repo,
-                backups,
+                restore_points,
             } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
                 Some(repo_abs) => {
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
                         Ok(true) => {
-                            let names: Vec<&str> = backups.iter().map(|b| b.as_str()).collect();
+                            let names: Vec<&str> =
+                                restore_points.iter().map(|b| b.as_str()).collect();
                             outln!(
-                                "[fixed] core: unanchored-backup for {}: named {} again",
+                                "[fixed] core: unanchored-restore-point for {}: named {} again",
                                 location_of(workweave, repo),
                                 names.join(", ")
                             );

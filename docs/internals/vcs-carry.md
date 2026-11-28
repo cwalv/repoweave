@@ -67,7 +67,7 @@ store each backup's commit beside its name (`BackupRef`), as every marker and re
 a backup does. A backup so named whose ref is gone while its commit is readable is
 **unanchored**, listed in the view's `unanchored`: core makes it again (`anchor_backups`) before
 `recover`, `resume`, a carry `bring` and the walk-away, `rwv doctor --fix` makes it again as
-`unanchored-backup`, and status and doctor report it.
+`unanchored-restore-point`, and status and doctor report it.
 
 ## Steps of a first run
 

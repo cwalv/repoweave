@@ -305,7 +305,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::UnrecognizedStartingStateRef { .. } => {
             "unrecognized-starting-state-ref".into()
         }
-        CheckViolation::UnanchoredBackup { .. } => "unanchored-backup".into(),
+        CheckViolation::UnanchoredRestorePoint { .. } => "unanchored-restore-point".into(),
         CheckViolation::CargoVersionSkew { .. } => "cargo-version-skew".into(),
         CheckViolation::CargoPatchShadowing { .. } => "cargo-patch-shadowing".into(),
         CheckViolation::MissingCanonicalClone { .. } => "missing-canonical-clone".into(),
@@ -980,10 +980,10 @@ pub fn corpus() -> Vec<CheckViolation> {
             op: "op-1".parse().unwrap(),
             steps: vec![1, 2],
         },
-        CheckViolation::UnanchoredBackup {
+        CheckViolation::UnanchoredRestorePoint {
             workweave: Some(workweave()),
             repo: repo(),
-            backups: vec![repoweave::vcs::BackupName::new("main/carry-1")],
+            restore_points: vec![repoweave::vcs::BackupName::new("main/carry-1")],
         },
         CheckViolation::UnrecognizedStartingStateRef {
             workweave: Some(workweave()),

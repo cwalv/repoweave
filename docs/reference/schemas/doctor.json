@@ -2903,28 +2903,28 @@
           "type": "object",
           "required": [
             "absolute_path",
-            "backups",
             "kind",
-            "path"
+            "path",
+            "restore_points"
           ],
           "properties": {
             "absolute_path": {
               "$ref": "#/definitions/WirePath"
             },
-            "backups": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
             "kind": {
               "type": "string",
               "enum": [
-                "unanchored-backup"
+                "unanchored-restore-point"
               ]
             },
             "path": {
               "type": "string"
+            },
+            "restore_points": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "workweave": {
               "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",

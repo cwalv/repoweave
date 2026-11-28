@@ -119,7 +119,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`orphaned-starting-state`](#orphaned-starting-state) / `live` | Warning | Auto-fixable |
 | [`orphaned-record`](#orphaned-record) | Warning | Auto-fixable |
 | [`unrecognized-starting-state-ref`](#unrecognized-starting-state-ref) | Warning | Auto-fixable |
-| [`unanchored-backup`](#unanchored-backup) | Warning | Auto-fixable |
+| [`unanchored-restore-point`](#unanchored-restore-point) | Warning | Auto-fixable |
 | [`op-stopped`](#op-stopped) | Warning | Report-only |
 | [`unreadable-op-record`](#unreadable-op-record) | Warning | Report-only |
 | [`dead-op-lease`](#dead-op-lease) (`owner-record-absent`, `owner-op-id-mismatch`) | Warning | Auto-fixable |
@@ -1713,7 +1713,7 @@ restore point where no branch reaches it (`rwv restore-point list` shows it, `rw
 discards it), then removes the ref. A ref that points at no commit is left and
 reported.
 
-### `unanchored-backup`
+### `unanchored-restore-point`
 
 **Warning. Auto-fixable.** A checkout's stopped or interrupted write names a
 restore point (a carry's, a set-aside's, or a restore's) whose name the store no
