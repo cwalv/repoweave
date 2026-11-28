@@ -26,6 +26,12 @@ fn todo_name(old: &CommitId, onto: &CommitId) -> String {
     format!("{}.todo", record_name(old, onto))
 }
 
+/// `text` as one word of a POSIX shell command: in single quotes, each
+/// single quote it holds closed, escaped and reopened.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
 /// The commits a todo git built schedules, each as the id it names them by,
 /// abbreviated where git abbreviated it.
 fn scheduled(todo: &str) -> Vec<String> {
@@ -137,10 +143,32 @@ impl GitVcs {
         .map(printed_path)
     }
 
+    /// Whether the repository keeps its refs as files, where a detached
+    /// HEAD's commit is the text of the checkout's HEAD file: every store but
+    /// reftable. A git too old to know the option echoes it, and keeps files.
+    fn refs_are_files(repo: &Path) -> bool {
+        Self::run_trimmed(["rev-parse", "--show-ref-format"], repo)
+            .map_or(true, |format| format != "reftable")
+    }
+
+    /// Where git keeps `name` for the checkout at `repo`, as git spells it:
+    /// the spelling the checkout's shell opens.
+    fn git_path_spelled(repo: &Path, name: &str) -> Result<String, VcsError> {
+        Self::run_trimmed(
+            ["rev-parse", "--path-format=absolute", "--git-path", name],
+            repo,
+        )
+    }
+
     /// Start the record of a replay of `old` onto `onto`, empty, and return
     /// the command the replay runs after each pick to add to it the commit of
     /// the last pick among the steps git has done, and where HEAD stands; and
     /// the sequence editor that keeps the todo git hands it, unchanged.
+    ///
+    /// Both run in the shell git starts and use its builtins alone, reading
+    /// and writing files at paths spelled here: a shell that cannot start a
+    /// program, or fork for a substitution, still records every pick. Under
+    /// a ref store that is not files, HEAD is read through git.
     pub(super) fn start_replay_record(
         repo: &Path,
         old: &CommitId,
@@ -154,18 +182,26 @@ impl GitVcs {
         std::fs::write(&todo, b"").map_err(|source| {
             VcsError::io(format!("failed to start {}", todo.display()), source)
         })?;
+        let record = quoted(&Self::git_path_spelled(repo, &record_name(old, onto))?);
+        let done = quoted(&Self::git_path_spelled(repo, "rebase-merge/done")?);
+        let head = quoted(&Self::git_path_spelled(repo, "HEAD")?);
+        let todo = quoted(&Self::git_path_spelled(repo, &todo_name(old, onto))?);
+        let read_head = if Self::refs_are_files(repo) {
+            format!("h=; IFS= read -r h < {head}; case $h in ref:*) h=;; esac")
+        } else {
+            "h=$(git rev-parse --verify -q HEAD)".to_owned()
+        };
         Ok((
             format!(
                 "f() {{ p=; while IFS= read -r l || [ -n \"$l\" ]; do \
                  case $l in pick\\ *|p\\ *|reword\\ *|r\\ *|edit\\ *|e\\ *|squash\\ *|s\\ *|fixup\\ *|f\\ *) p=$l;; esac; \
-                 done < \"$(git rev-parse --git-path rebase-merge/done)\"; set -f; set -- $p; \
-                 printf '%s %s\\n' \"$(git rev-parse --verify -q \"$2^{{commit}}\")\" \
-                 \"$(git rev-parse --verify -q HEAD)\" >> \"$(git rev-parse --git-path {})\"; }} 2>/dev/null; f || :",
-                record_name(old, onto)
+                 done < {done}; set -f; set -- $p; case $2 in -[cC]) shift;; esac; \
+                 {read_head}; \
+                 printf '%s %s\\n' \"$2\" \"$h\" >> {record}; }} 2>/dev/null; f || :"
             ),
             format!(
-                "f() {{ cp -f \"$1\" \"$(git rev-parse --git-path {})\"; }}; f",
-                todo_name(old, onto)
+                "f() {{ while IFS= read -r l || [ -n \"$l\" ]; do printf '%s\\n' \"$l\"; \
+                 done < \"$1\" > {todo}; }}; f"
             ),
         ))
     }
@@ -341,6 +377,109 @@ mod tests {
 
     fn pairs(of: &[(u8, u8)]) -> Vec<(CommitId, CommitId)> {
         of.iter().map(|(o, n)| (commit(*o), commit(*n))).collect()
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn head(dir: &Path, rev: &str) -> CommitId {
+        CommitId::parse(&git(dir, &["rev-parse", rev])).unwrap()
+    }
+
+    /// The git on this process's PATH, by its full path, so it can run with
+    /// PATH emptied.
+    fn git_binary() -> PathBuf {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(if cfg!(windows) { "git.exe" } else { "git" }))
+            .find(|candidate| candidate.is_file())
+            .expect("git on PATH")
+    }
+
+    #[test]
+    fn the_record_and_the_todo_copy_are_written_by_a_shell_that_can_start_no_program() {
+        replays_and_records(&["init", "-q", "-b", "main"], true);
+    }
+
+    #[test]
+    fn a_replay_in_a_reftable_store_records_where_head_stands() {
+        let probe = crate::tempdir().unwrap();
+        let supported = std::process::Command::new("git")
+            .args(["init", "-q", "--ref-format=reftable"])
+            .current_dir(probe.path())
+            .status()
+            .unwrap()
+            .success();
+        if supported {
+            replays_and_records(
+                &["init", "-q", "-b", "main", "--ref-format=reftable"],
+                false,
+            );
+        }
+    }
+
+    fn replays_and_records(init: &[&str], no_program: bool) {
+        let t = crate::tempdir().unwrap();
+        let d = t.path();
+        git(d, init);
+        git(d, &["config", "user.name", "t"]);
+        git(d, &["config", "user.email", "t@t"]);
+        let commit_file = |name: &str| {
+            std::fs::write(d.join(name), name).unwrap();
+            git(d, &["add", name]);
+            git(d, &["commit", "-q", "-m", name]);
+        };
+        commit_file("base");
+        let base = head(d, "HEAD");
+        commit_file("main");
+        let onto = head(d, "HEAD");
+        git(d, &["switch", "-q", "-c", "topic", base.as_str()]);
+        commit_file("t1");
+        commit_file("t2");
+        let start = head(d, "HEAD");
+        let olds = vec![head(d, "HEAD~1"), start.clone()];
+
+        let (record, todo) = GitVcs::start_replay_record(d, &start, &onto).unwrap();
+        let mut rebase = std::process::Command::new(git_binary());
+        rebase
+            .args([
+                "rebase",
+                "--interactive",
+                "--force-rebase",
+                "--exec",
+                &record,
+            ])
+            .args(["--onto", onto.as_str(), base.as_str()])
+            .current_dir(d)
+            .env("GIT_SEQUENCE_EDITOR", &todo);
+        if no_program {
+            rebase.env("PATH", "");
+        }
+        let out = rebase.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        let tip = head(d, "HEAD");
+        let replayed = GitVcs::recorded_replay(d, &base, &start, &onto, &tip)
+            .unwrap()
+            .expect("every pick recorded");
+        assert_eq!(replayed.image(&olds[1]), Some(&tip));
+        assert_eq!(replayed.image(&olds[0]), Some(&head(d, "HEAD~1")));
+        let copied = std::fs::read_to_string(GitVcs::todo_path(d, &start, &onto).unwrap()).unwrap();
+        assert_eq!(scheduled(&copied).len(), 2, "{copied}");
     }
 
     #[test]
