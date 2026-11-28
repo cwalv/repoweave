@@ -293,7 +293,8 @@ pub(crate) fn holder_is_gone(_body: &str) -> bool {
 }
 
 /// Whether the process `pid` on this host no longer runs, read the way a
-/// holder file naming it is read.
+/// holder file naming it is read: a test-only hook.
+#[cfg(feature = "test-pause")]
 pub fn pid_reads_gone(pid: u32) -> bool {
     holder_is_gone(&format!("pid {pid} host {}\n", host()))
 }

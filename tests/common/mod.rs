@@ -1554,6 +1554,7 @@ pub fn envelope_shape(
 /// reads a holder: at once where a waited child is reaped, later on a host
 /// such as Wine that reports an exited process active for a while. A process
 /// still reading live after `GONE_WITHIN` fails the test rather than hang it.
+#[cfg(feature = "test-pause")]
 #[allow(dead_code)]
 pub fn wait_until_gone(pid: u32) {
     const GONE_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
@@ -1567,6 +1568,12 @@ pub fn wait_until_gone(pid: u32) {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+/// Without the hooks the test-pause feature builds, there is no liveness read
+/// to wait on; the tests that need it run with that feature.
+#[cfg(not(feature = "test-pause"))]
+#[allow(dead_code)]
+pub fn wait_until_gone(_pid: u32) {}
 
 /// [`rwv`] as a `std::process::Command`, for a test that spawns the binary
 /// and acts on it while it runs, which `assert_cmd` cannot.
