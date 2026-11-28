@@ -108,6 +108,7 @@ fn expectation(kind: Option<&str>) -> Result<Option<&'static str>, String> {
         "WRONG-WRITE",
         "MARKERS-UNSEEN",
         "WRONG-READ",
+        "VERB-FAILED",
     ];
     match kind {
         None => Ok(None),

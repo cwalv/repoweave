@@ -47,6 +47,7 @@ how many reached states violate:
 | `VIEW-DRIFT` | (threaded) with nothing moved by anyone else since the verb's last wait, the store or checkout view the verb holds differs from what stands: a write's effect or view-after went unapplied |
 | `SPURIOUS-REFUSAL` | (threaded) a write refused with nothing moved by anyone else since the verb's last wait: the verb planned from a view read before the wait, or from one its own writes left stale |
 | `RECOVERY-FAILS` | from a state no rwv call holds, following the advice (finish, walk away, abandon after `Moved`, remove the VCS's own mark, recreate or free the branch, resolve conflicts) does not reach a checkout with no marker, record or mark: it loses a version, cycles, or finds no advised step |
+| `VERB-FAILED` | (housekeep) a verb's housekeeping that could not write its record failed the verb, where it must leave the checkout as it was and let the verb go on |
 
 `PARITY-GUARD-WINDOW` is counted and does not fail a run: a seat's VCS write
 acting on a state that changed after its last compare, which two git
