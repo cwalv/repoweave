@@ -66,6 +66,12 @@ integrations e2e_ecosystem_constraints_test::uv_workspace_silently_allows_versio
     reason: it measures npm, go or uv itself and fails rather than skips
         where that tool is missing. None of them is installed under Wine,
         where each would measure only the tool and nothing of rwv.
+scenario scenario_harness_test::a_carry_replay_that_fails_without_a_conflict_leaves_the_checkout_on_its_branch
+    windows: passed on windows-tests.yml at 0aa892d
+    reason: its fixture plants a pre-rebase hook through a git alias that
+        runs git inside a command substitution, and the msys shell git runs
+        an alias in cannot start a program from one under Wine, so the hook
+        is never planted.
 '
 
 cargo_args=()
