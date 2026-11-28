@@ -28,7 +28,7 @@ fn todo_name(old: &CommitId, onto: &CommitId) -> String {
 
 /// `text` as one word of a POSIX shell command: in single quotes, each
 /// single quote it holds closed, escaped and reopened.
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
@@ -153,7 +153,7 @@ impl GitVcs {
 
     /// Where git keeps `name` for the checkout at `repo`, as git spells it:
     /// the spelling the checkout's shell opens.
-    fn git_path_spelled(repo: &Path, name: &str) -> Result<String, VcsError> {
+    pub(super) fn git_path_spelled(repo: &Path, name: &str) -> Result<String, VcsError> {
         Self::run_trimmed(
             ["rev-parse", "--path-format=absolute", "--git-path", name],
             repo,
