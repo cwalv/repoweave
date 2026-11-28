@@ -58,7 +58,7 @@ fn a_parked_land_survives_the_weave_and_its_container_moving() {
         &primary,
         &["workweave", "create", "--project", "app", "feat"],
     );
-    let seat = sandbox.join(".workweaves/app--feat");
+    let seat = sandbox.join(".workweaves").join("app--feat");
     commit(&seat.join(MEMBER), "s.txt", "seat\n");
     must(&seat, &["lock", "--commit"]);
     commit(&primary.join(MEMBER), "s.txt", "main\n");
@@ -75,7 +75,7 @@ fn a_parked_land_survives_the_weave_and_its_container_moving() {
     std::fs::rename(&primary, whole.join("renamed")).unwrap();
     std::fs::rename(sandbox.join(".workweaves"), whole.join(".workweaves")).unwrap();
     let primary = whole.join("renamed");
-    let seat = whole.join(".workweaves/app--feat");
+    let seat = whole.join(".workweaves").join("app--feat");
 
     let fixed = must(&primary, &["doctor", "--fix"]);
     assert!(fixed.contains("the weave root moved from"), "{fixed}");
@@ -116,7 +116,7 @@ fn a_workweave_forked_from_another_existing_weave_is_not_carried() {
         &primary,
         &["workweave", "create", "--project", "app", "feat"],
     );
-    let seat = sandbox.join(".workweaves/app--feat");
+    let seat = sandbox.join(".workweaves").join("app--feat");
     let project = ProjectName::new("app").unwrap();
     let name = WorkweaveName::new("feat").unwrap();
     workweave_index::record_workweave(
