@@ -109,17 +109,19 @@ fn every_verb_that_reads_the_manifest_refuses_naming_the_key_and_line() {
 }
 
 #[test]
-fn status_and_prime_skip_the_project_with_a_warning_in_either_checkout() {
+fn status_and_prime_skip_the_project_with_a_warning_in_either_checkout_and_status_says_it_is_short()
+{
     let weave = Weave::broken();
     for dir in [&weave.ws, &weave.workweave] {
         for args in [&["status"][..], &["status", "--json"], &["prime"]] {
             let out = run(args, dir);
             let stderr = String::from_utf8_lossy(&out.stderr);
+            let expected = if args[0] == "status" { 3 } else { 0 };
             assert!(
-                out.status.success()
+                out.status.code() == Some(expected)
                     && stderr.contains("warning: skipping project app: manifest unreadable")
                     && names_the_line(&stderr),
-                "`rwv {}` in {} must warn and exit 0: {}",
+                "`rwv {}` in {} must warn and exit {expected}: {}",
                 args.join(" "),
                 dir.display(),
                 text(&out)

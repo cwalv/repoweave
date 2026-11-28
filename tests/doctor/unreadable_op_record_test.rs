@@ -67,6 +67,20 @@ fn succeed(dir: &Path, args: &[&str]) -> Output {
     out
 }
 
+/// `rwv status` where the operation record does not read: it reports what
+/// it read and exits 3, since the record is part of what it reports.
+fn status_short_of_the_record(dir: &Path) -> Output {
+    let out = rwv(dir, &["status"]);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "rwv status in {}:\n{}",
+        dir.display(),
+        transcript(&out)
+    );
+    out
+}
+
 fn assert_routes_to(stderr: &str, token: &str) {
     let routed: Vec<&str> = stderr
         .lines()
@@ -328,7 +342,7 @@ fn a_record_that_names_no_op_is_ended_by_the_verb_its_error_names() {
         );
     }
     for dir in [&parked.seat.root, &target] {
-        let out = succeed(dir, &["status"]);
+        let out = status_short_of_the_record(dir);
         assert!(
             String::from_utf8_lossy(&out.stdout).contains(&discard),
             "{}",

@@ -28,6 +28,7 @@ choices:
 rwv explain alignment
 target: project app (.rwv-active)
 rwv status: could not read the branch records of project app: <sandbox>/.workweaves/app--feat/projects/app is meant to be a checkout and its records do not read: VCS action (git: `git -C <sandbox>/.workweaves/app--feat/projects/app rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir`) failed: fatal: not a git repository: <sandbox>/ws/projects/app/.git/worktrees/app
+[exit 3]
 $ rwv workweave list
 target: project app (.rwv-active)
 $ rwv status

@@ -424,7 +424,7 @@ recipe_stops() {
   sed 's/"schema": [0-9]*/"schema": 999/' .rwv-op > .rwv-op.edited && mv .rwv-op.edited .rwv-op
   stops "a record rwv cannot read refuses abort" rwv abort
   grep -qF 'rwv explain unreadable-op-record' <<<"$OUT" || fail "claim not met: abort refuses as unreadable-op-record (got: $OUT)"
-  expect "status still runs and reports it" rwv status
+  rwv status >/dev/null 2>&1; [ $? -eq 3 ] || fail "claim not met: status still runs, reports it, and exits 3"
   sub "$resume" 'rwv -C <workspace> abort --discard-unreadable-record' "$(printed 'abort --discard-unreadable-record')"
   expect "the record is gone" test ! -e .rwv-op
   expect "nothing was moved back" test -d github/chatly/web/.git -o -f github/chatly/web/.git
