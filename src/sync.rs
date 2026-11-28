@@ -2080,7 +2080,7 @@ fn checkout_judging(
             .of(repo)
             .listing([checkout.display()])
             .checkout(store)
-            .bind("<worktree>", checkout.display()),
+            .bind_path("<worktree>", checkout),
     }
 }
 
@@ -3511,7 +3511,7 @@ impl OpContext<'_> {
             };
             judging
                 .checkout(dir)
-                .bind("<records>", self.cwd_project_dir.display())
+                .bind_path("<records>", &self.cwd_project_dir)
                 .bind("<T>", &target)
                 .by_verb("land")
         };

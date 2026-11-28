@@ -1045,7 +1045,7 @@ pub fn judge(
             .of(&label)
             .project_repo()
             .checkout(&dir)
-            .bind("<records>", dir.display())
+            .bind_path("<records>", &dir)
             .bind("<T>", &landing.target)
             .by_verb("land")
     };

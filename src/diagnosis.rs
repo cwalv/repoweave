@@ -4410,7 +4410,7 @@ impl Judging {
 
     /// `dir` as `placeholder`: natively spelled in a phrase, and in a command
     /// as every shell reads it back.
-    fn bind_path(self, placeholder: &'static str, dir: &Path) -> Self {
+    pub fn bind_path(self, placeholder: &'static str, dir: &Path) -> Self {
         let mut judging = self.bind(placeholder, dir.display());
         judging
             .command_paths

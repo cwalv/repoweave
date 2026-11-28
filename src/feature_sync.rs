@@ -774,7 +774,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                     .project_repo()
                     .subject(sync.source_name())
                     .bind("<W>", &sync.branch)
-                    .bind("<records>", sync.dir.display())
+                    .bind_path("<records>", &sync.dir)
                     .bind("<T>", sync.source_name())
                     .checkout(dir),
             };
@@ -953,7 +953,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             .of(&label)
             .project_repo()
             .checkout(dir)
-            .bind("<records>", sync.dir.display())
+            .bind_path("<records>", &sync.dir)
             .bind("<T>", sync.source_name())
             .by_verb("sync")
     };
@@ -992,7 +992,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 .of(&label)
                 .project_repo()
                 .checkout(dir)
-                .bind("<records>", sync.dir.display())
+                .bind_path("<records>", &sync.dir)
                 .bind("<T>", sync.source_name())
                 .by_verb("sync")
         };
@@ -1453,7 +1453,7 @@ fn plan_member(
             .member()
             .checkout(&mdir)
             .bind("<m>", path)
-            .bind("<records>", sync.dir.display())
+            .bind_path("<records>", &sync.dir)
             .bind("<T>", sync.source_name())
             .by_verb("sync")
     };
@@ -1519,7 +1519,7 @@ fn plan_member(
                 .member()
                 .checkout(&mdir)
                 .bind("<m>", path)
-                .bind("<records>", sync.dir.display())
+                .bind_path("<records>", &sync.dir)
                 .bind("<T>", sync.source_name())
                 .by_verb("sync")
         };
@@ -2533,7 +2533,7 @@ fn integration_now(
         };
         judging
             .checkout(dir)
-            .bind("<records>", sync.dir.display())
+            .bind_path("<records>", &sync.dir)
             .bind("<T>", sync.source_name())
             .by_verb("sync")
     };
