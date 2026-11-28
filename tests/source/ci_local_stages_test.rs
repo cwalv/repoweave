@@ -1419,8 +1419,8 @@ fn a_cache_a_cargo_config_names_is_started_under_the_handed_tmpdir() {
     assert!(
         seen.iter()
             .filter(|line| line.starts_with("--start-server"))
-            .all(|line| !line.contains("rwv-gate-tmp.")),
-        "no server may start under a run's own TMPDIR: {seen:?}"
+            .all(|line| *line == format!("--start-server | {outer}")),
+        "no server may start under the run's own TMPDIR: {seen:?}"
     );
 }
 
