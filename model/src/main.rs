@@ -148,6 +148,7 @@ fn carry_cfg(a: &Args) -> Result<carry::Cfg, String> {
         carries: small("--carries", 2)?,
         walkaways: small("--walkaways", 1)?,
         kills: small("--kills", 2)?,
+        unanchors: small("--unanchors", 0)?,
         shape: match a.value("--shape") {
             None => carry::Shape::Edits,
             Some(v) => carry::Shape::parse(v).ok_or_else(|| format!("--shape: {v}"))?,
@@ -163,6 +164,7 @@ fn carry_cfg(a: &Args) -> Result<carry::Cfg, String> {
             c5_unchecked: a.has("--mut-c5-unchecked"),
             head_lock_unadvised: a.has("--mut-head-lock-unadvised"),
             k_always_new: a.has("--mut-k-always-new"),
+            recover_skips_reanchor: a.has("--mut-recover-skips-reanchor"),
         },
     })
 }
@@ -734,6 +736,7 @@ fn set(name: &str) -> Option<&'static [&'static str]> {
 }
 
 const RELEASE: &[&str] = &[
+    "carry --each-init --edits 1 --kills 1 --unanchors 1 --max-states 8000000 --jobs 8",
     "carry --each-init --edits 1 --concurrent --kills 1 --max-states 8000000 --jobs 4",
     "carry --each-init --init0 0 --edits 1 --seat 1 --concurrent --kills 1 --max-states 16000000 --jobs 2",
     "integrate replay --repos 2 --kills 3 --hand 2 --moves 1 --max-states 300000000 --memory-max 16G",
@@ -860,6 +863,7 @@ const RELEASE: &[&str] = &[
     "adopt --cross-fs --kills 1 --edits 1 --mut-both-unchecked --expect LOSS",
     "partial-abort --targets 3 --kills 0 --holds 0 --mut-busy-blocks-all --expect WRONG-WRITE",
     "partial-abort --targets 3 --kills 0 --holds 0 --mut-drop-after-partial --expect WRONG-WRITE",
+    "carry --init0 0 --init1 0 --edits 0 --kills 1 --unanchors 1 --mut-recover-skips-reanchor --expect WRONG-WRITE",
     "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
     "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
     "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",

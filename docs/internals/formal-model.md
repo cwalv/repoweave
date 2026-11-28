@@ -77,7 +77,11 @@ A violation prints the shortest trace from an initial state, and for
   the same call, the checkout record and its stops, the walk-away
   `restore_backup(Whole)` under one marker with its keep-first backup and its
   per-path compares, `--abandon-interrupted`, plain `rwv doctor --fix`, and
-  the git process a kill of rwv alone leaves writing files.
+  the git process a kill of rwv alone leaves writing files. With `--unanchors`, the operator deletes the backup ref of the K a
+  carry's marker or record names while no verb runs, leaving K readable and
+  kept from a gc by nothing; every verb that meets the marker or record
+  re-creates the ref before anything else, and one that ends with K still
+  unanchored is `WRONG-WRITE` (`--mut-recover-skips-reanchor`).
 - `bracket.rs`: `BringUp`, `Advance`, `Rewritten` (whose step has `Advance`'s shape: one VCS process moving the branch and the files by compare-and-swap), `Switch`, `Detach`, `SetAside` and
   `Commit`, each with its steps, the per-path finish
   rule (at the start write the target, at the target done, otherwise leave it

@@ -33,6 +33,9 @@ pub struct Mutants {
     /// C1 writes a new K even where the state it keeps matches a K a
     /// killed run of the carry wrote.
     pub k_always_new: bool,
+    /// A verb meeting a marker or record whose K's backup ref is gone goes
+    /// on without re-creating it.
+    pub recover_skips_reanchor: bool,
 }
 
 /// What the branch's move does to path 1: path 0 is always edited by it.
@@ -85,6 +88,9 @@ pub struct Cfg {
     pub carries: u8,
     pub walkaways: u8,
     pub kills: u8,
+    /// How often the operator deletes the backup ref of the K a carry's
+    /// marker or record names.
+    pub unanchors: u8,
     pub shape: Shape,
     pub deletes: bool,
     pub init: (Option<usize>, Option<usize>),
@@ -281,6 +287,12 @@ pub struct S {
     k_written: BTreeSet<Backup>,
     /// C1 wrote a K the store already held.
     k_twice: bool,
+    /// The K whose backup ref the operator deleted while a marker or record
+    /// named it: still readable, and kept from a gc by nothing.
+    unanchored: BTreeSet<u8>,
+    unanchors_left: u8,
+    /// A verb has run since the last delete.
+    verb_since_unanchor: bool,
 }
 
 /// A file standing where the index has no entry: untracked, so not in
@@ -556,6 +568,10 @@ fn decide_detached(s: &mut S, pl: &Plan) -> String {
 
 fn start(s: &mut S, cfg: &Cfg) -> String {
     let verb = proc(s).verb;
+    s.verb_since_unanchor = true;
+    if !cfg.mutants.recover_skips_reanchor {
+        s.unanchored.clear();
+    }
     if s.child.is_some() && !cfg.mutants.no_group_rule {
         end(s);
         return "busy LeftRunning (the git a killed rwv started still runs)".into();
@@ -1323,6 +1339,23 @@ fn writes_head(s: &S, pr: &Proc) -> bool {
 
 fn operator(s: &S, cfg: &Cfg, advised: bool) -> Vec<(S, String)> {
     let mut out = Vec::new();
+    if s.unanchors_left > 0 && s.proc.is_none() {
+        let named = s
+            .marker
+            .filter(|m| m.op == Operation::Carry)
+            .map(|m| m.k)
+            .into_iter()
+            .chain(s.record.map(|r| r.k));
+        for k in named {
+            if !s.unanchored.contains(&k) {
+                let mut t = s.clone();
+                t.unanchored.insert(k);
+                t.unanchors_left -= 1;
+                t.verb_since_unanchor = false;
+                out.push((t, format!("operator deletes the backup ref of K{k}")));
+            }
+        }
+    }
     if s.edits_left > 0 && cfg.deletes {
         for p in 0..P {
             if s.f[p] != C::Abs {
@@ -1694,7 +1727,7 @@ impl Model for CarryModel {
             s.edits_left,
             s.seat_left,
             s.resets_left,
-            0,
+            s.unanchors_left,
             0,
         ]
     }
@@ -1707,6 +1740,7 @@ impl Model for CarryModel {
         s.edits_left = b[3];
         s.seat_left = b[4];
         s.resets_left = b[5];
+        s.unanchors_left = b[6];
     }
 
     fn canonical(&self, s: &mut S) {
@@ -1817,6 +1851,9 @@ impl Model for CarryModel {
                     edits_left: self.cfg.edits,
                     seat_left: self.cfg.seat,
                     resets_left: self.cfg.resets,
+                    unanchored: BTreeSet::new(),
+                    unanchors_left: self.cfg.unanchors,
+                    verb_since_unanchor: false,
                     k_written: BTreeSet::new(),
                     k_twice: false,
                 };
@@ -1832,6 +1869,13 @@ impl Model for CarryModel {
 
     fn check(&self, t: &S, label: &str) -> Vec<Violation> {
         let mut v = Vec::new();
+        if t.proc.is_none() && t.verb_since_unanchor && !t.unanchored.is_empty() {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "a verb met a K whose backup ref was gone and left it unanchored".into(),
+                recovery: None,
+            });
+        }
         if t.k_twice {
             v.push(Violation {
                 kind: "DUPLICATE-K",
@@ -1967,6 +2011,7 @@ mod tests {
             carries: 2,
             walkaways: 1,
             kills: 2,
+            unanchors: 0,
             shape: Shape::Edits,
             deletes: false,
             init: (Some(0), Some(0)),
