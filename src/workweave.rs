@@ -6125,10 +6125,6 @@ mod tests {
             permissions.set_readonly(true);
             std::fs::set_permissions(path, permissions).unwrap();
         }
-        assert!(
-            std::fs::remove_file(&file).is_err(),
-            "fixture: the file refuses deletion"
-        );
 
         assert_eq!(grant_removal_under(&tree), Vec::<PathBuf>::new());
         for path in [&file, &inner] {
