@@ -730,7 +730,7 @@ impl Carrier<'_> {
         .map_err(|e| self.failed(&carrying.repo, &carrying.branch, &dir, &e))?;
         match taken {
             crate::take_in::Taken::Done(_) | crate::take_in::Taken::Composed(_) => Ok(()),
-            crate::take_in::Taken::Stopped(_) => {
+            crate::take_in::Taken::Stopped { .. } => {
                 Err(self.stopped(&carrying.repo, &carrying.branch, &dir, vcs.as_ref(), views))
             }
         }

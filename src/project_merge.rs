@@ -144,6 +144,9 @@ pub(crate) struct Conflicted {
     pub(crate) checkout: PathBuf,
     pub(crate) paths: Vec<String>,
     pub(crate) for_check: bool,
+    /// What the VCS said as it stopped, beyond its own account of the
+    /// conflicts.
+    pub(crate) vcs_said: Option<String>,
 }
 
 /// What a member merge came to.
@@ -331,12 +334,13 @@ fn merge_in_checkout(
             key: key.clone(),
         },
     )?;
-    if let crate::take_in::Taken::Stopped(paths) = taken {
+    if let crate::take_in::Taken::Stopped { paths, vcs_said } = taken {
         return Err(MemberStop::Conflict(Conflicted {
             repo: repo.to_string(),
             checkout: dir.to_path_buf(),
             paths,
             for_check: false,
+            vcs_said,
         }));
     }
     let tip = crate::take_in::integrated(vcs, views, dir, &key)?
@@ -459,7 +463,7 @@ pub(crate) fn conflict_stop(
     setters: &[String],
 ) -> anyhow::Error {
     let mut text = format!(
-        "rwv {verb}: {} in {} ({}) at {}.\n{}",
+        "rwv {verb}: {} in {} ({}) at {}.\n{}{}",
         if conflicted.for_check {
             "merge stopped for a check"
         } else {
@@ -468,6 +472,11 @@ pub(crate) fn conflict_stop(
         conflicted.repo,
         conflicted.paths.join(", "),
         conflicted.checkout.display(),
+        conflicted
+            .vcs_said
+            .as_ref()
+            .map(|said| format!("the merge said: {said}\n"))
+            .unwrap_or_default(),
         crate::manifest_conflict::resolution_hint(
             vcs,
             &conflicted.checkout,
@@ -688,7 +697,7 @@ impl ProjectMerge<'_> {
         }
 
         if matches!(merged, Merged::Tree(_)) {
-            let paths = self.start(vcs, views, &dir, sides)?.unwrap_or_default();
+            let (paths, _) = self.start(vcs, views, &dir, sides)?.unwrap_or_default();
             if !paths.iter().all(|path| path == LockFile::FILE_NAME) {
                 return Err(crate::untokened!(
                     InternalInvariant,
@@ -776,7 +785,7 @@ impl ProjectMerge<'_> {
         views: &crate::views::Views,
         dir: &Path,
         sides: &Sides,
-    ) -> anyhow::Result<Option<Vec<String>>> {
+    ) -> anyhow::Result<Option<(Vec<String>, Option<String>)>> {
         let incoming = sides.incoming(self.head);
         let key = op_state::journal_merging(
             self.ctx.active_path(),
@@ -801,9 +810,11 @@ impl ProjectMerge<'_> {
             },
         )?;
         Ok(match taken {
-            crate::take_in::Taken::Stopped(paths) if paths.is_empty() => None,
-            crate::take_in::Taken::Stopped(paths) => Some(paths),
-            crate::take_in::Taken::Done(_) | crate::take_in::Taken::Composed(_) => Some(Vec::new()),
+            crate::take_in::Taken::Stopped { paths, .. } if paths.is_empty() => None,
+            crate::take_in::Taken::Stopped { paths, vcs_said } => Some((paths, vcs_said)),
+            crate::take_in::Taken::Done(_) | crate::take_in::Taken::Composed(_) => {
+                Some((Vec::new(), None))
+            }
         })
     }
 
@@ -815,7 +826,7 @@ impl ProjectMerge<'_> {
         sides: &Sides,
         repo: &str,
     ) -> anyhow::Result<Merged> {
-        let stop = |paths: Vec<String>, for_check: bool| {
+        let stop = |paths: Vec<String>, for_check: bool, vcs_said: Option<String>| {
             let setters = crate::manifest_conflict::enter_stop(
                 vcs,
                 views,
@@ -832,6 +843,7 @@ impl ProjectMerge<'_> {
                     checkout: dir.to_path_buf(),
                     paths,
                     for_check,
+                    vcs_said,
                 },
                 vcs,
                 &setters,
@@ -852,7 +864,7 @@ impl ProjectMerge<'_> {
             if unmerged.is_empty() {
                 return Ok(Merged::Index);
             }
-            return Err(stop(unmerged, false));
+            return Err(stop(unmerged, false, None));
         }
         let tracked = views.checkout(vcs, dir).map(|view| view.tracked_paths())?;
         if let Some(edits) = crate::diagnosis::judge_edits(vcs, views, repo, dir, tracked, None) {
@@ -887,9 +899,11 @@ impl ProjectMerge<'_> {
                 return Ok(merged);
             }
         }
-        let mut paths: Vec<String> = self
+        let (started, vcs_said) = self
             .start(vcs, views, dir, sides)?
-            .unwrap_or(tree.conflicts)
+            .map(|(paths, said)| (paths, said.or(tree.vcs_said.clone())))
+            .unwrap_or((tree.conflicts, tree.vcs_said));
+        let mut paths: Vec<String> = started
             .into_iter()
             .filter(|path| path != LockFile::FILE_NAME)
             .collect();
@@ -908,7 +922,7 @@ impl ProjectMerge<'_> {
         if paths.is_empty() {
             Ok(Merged::Index)
         } else {
-            Err(stop(paths, for_check))
+            Err(stop(paths, for_check, vcs_said))
         }
     }
 

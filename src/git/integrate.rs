@@ -489,10 +489,12 @@ fn conclude_step(
         bracket.unmark()?;
         let view = at.view()?;
         let effect = effect_of(before, &state, tip_of(dir, state.branch.as_ref())?);
+        let words = super::vcs_words(&said);
         return Ok(Integrated::Stopped {
             view,
             effect,
             conflicts,
+            vcs_said: (!words.is_empty()).then_some(words),
         });
     }
     let tip = tip_of(dir, state.branch.as_ref())?;
@@ -882,6 +884,7 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
             view: seen.clone(),
             effect: Effect::Many(Vec::new()),
             conflicts,
+            vcs_said: None,
         }));
     }
     if state.conclude == Conclude::ByCore {

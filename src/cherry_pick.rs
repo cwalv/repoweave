@@ -1974,7 +1974,7 @@ fn copy_members(
         )
         .map_err(|e| held(path.as_str(), &what, &e))?;
         crate::test_pause::point("cherry-pick-member-copied");
-        if let crate::take_in::Taken::Stopped(paths) = taken {
+        if let crate::take_in::Taken::Stopped { paths, .. } = taken {
             return Err(conflict_stop(path.as_str(), &dir, &paths, &what, "", vcs));
         }
         let rewrites = crate::take_in::rewrites(vcs, views, &dir, &key)?.unwrap_or_default();
@@ -2080,7 +2080,7 @@ fn start_project_copy(
     )
     .map_err(|e| held(&label, commit.short(), &e))?;
     Ok(ProjectCopy::Applied(match taken {
-        crate::take_in::Taken::Stopped(paths) => paths,
+        crate::take_in::Taken::Stopped { paths, .. } => paths,
         crate::take_in::Taken::Done(_) | crate::take_in::Taken::Composed(_) => Vec::new(),
     }))
 }

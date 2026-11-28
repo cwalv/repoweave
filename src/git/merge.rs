@@ -58,9 +58,11 @@ impl GitVcs {
             Vec::new()
         };
         conflicts.dedup();
+        let words = super::vcs_words(&String::from_utf8_lossy(&output.stderr));
         Ok(Merged {
             tree: TreeId::from_object_name(&tree),
             conflicts,
+            vcs_said: (!words.is_empty()).then_some(words),
         })
     }
 

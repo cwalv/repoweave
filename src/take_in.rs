@@ -11,8 +11,12 @@ use std::path::Path;
 #[derive(Debug)]
 pub(crate) enum Taken {
     Done(CheckoutView),
-    /// Stopped on a conflict at each of these paths.
-    Stopped(Vec<String>),
+    /// Stopped on a conflict at each of these paths, with what the VCS said
+    /// beyond that.
+    Stopped {
+        paths: Vec<String>,
+        vcs_said: Option<String>,
+    },
     /// Applied clean, left for core to compose and commit.
     Composed(CheckoutView),
 }
@@ -43,9 +47,14 @@ pub(crate) fn integrate(
     Ok(match integrated {
         Integrated::Done { view, .. } => Taken::Done(view),
         Integrated::Composed { view, .. } => Taken::Composed(view),
-        Integrated::Stopped { conflicts, .. } => {
-            Taken::Stopped(conflicts.into_iter().map(|c| c.path).collect())
-        }
+        Integrated::Stopped {
+            conflicts,
+            vcs_said,
+            ..
+        } => Taken::Stopped {
+            paths: conflicts.into_iter().map(|c| c.path).collect(),
+            vcs_said,
+        },
     })
 }
 
@@ -65,15 +74,16 @@ pub(crate) fn integrate_or_conflict(
     };
     match integrate(vcs, views, dir, how)? {
         Taken::Done(view) | Taken::Composed(view) => Ok(view),
-        Taken::Stopped(paths) if paths.is_empty() => Err(VcsError::command_failed(
+        Taken::Stopped { paths, .. } if paths.is_empty() => Err(VcsError::command_failed(
             vec![op.to_string()],
             dir,
             format!("the {op} stopped with every path merged"),
         )
         .into()),
-        Taken::Stopped(_) => Err(crate::cause::Cause::Conflicted {
+        Taken::Stopped { vcs_said, .. } => Err(crate::cause::Cause::Conflicted {
             repo: dir.to_path_buf(),
             op,
+            vcs_said,
         }),
     }
 }

@@ -9945,10 +9945,14 @@ fn apply_project_strategy(
     verb: OpVerb,
     owner: &Path,
 ) -> anyhow::Result<()> {
-    let conflict = |repo: &Path, op: ConflictOp| -> anyhow::Error {
+    let conflict = |repo: &Path, op: ConflictOp, vcs_said: Option<&str>| -> anyhow::Error {
         let detail = match op {
             ConflictOp::Rebase => stopped_at_detail(vcs, views, repo),
             _ => format!("merging {}", source_tip.id().short()),
+        };
+        let detail = match vcs_said {
+            Some(said) => format!("{detail}; the merge said: {said}"),
+            None => detail,
         };
         crate::refusal::refusal(
             RefusalKind::OpParked,
@@ -10010,9 +10014,11 @@ fn apply_project_strategy(
             },
         );
         return match taken {
-            Ok(crate::take_in::Taken::Stopped(_)) => {
-                Err(conflict(cwd_project_dir, ConflictOp::Merge))
-            }
+            Ok(crate::take_in::Taken::Stopped { vcs_said, .. }) => Err(conflict(
+                cwd_project_dir,
+                ConflictOp::Merge,
+                vcs_said.as_deref(),
+            )),
             Ok(_)
                 if fresh
                     && crate::manifest_conflict::check_merge_in_flight(
@@ -10023,7 +10029,7 @@ fn apply_project_strategy(
                         owner,
                     )? =>
             {
-                Err(conflict(cwd_project_dir, ConflictOp::Merge))
+                Err(conflict(cwd_project_dir, ConflictOp::Merge, None))
             }
             Ok(_) => Ok(()),
             Err(e) if is_interrupted_write(&e) => {
@@ -10050,7 +10056,9 @@ fn apply_project_strategy(
         },
     ) {
         Ok(_) => Ok(()),
-        Err(crate::cause::Cause::Conflicted { repo, op }) => Err(conflict(&repo, op)),
+        Err(crate::cause::Cause::Conflicted { repo, op, vcs_said }) => {
+            Err(conflict(&repo, op, vcs_said.as_deref()))
+        }
         Err(e) if is_interrupted(&e) => Err(interrupted_project(verb, owner, cwd_project_dir)),
         Err(e) => Err(crate::untokened!(
             EnvironmentPassthrough,
