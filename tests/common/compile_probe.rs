@@ -38,6 +38,10 @@ pub(crate) fn build_dir_lock() -> PathBuf {
 /// what it reads to rustc's last read.
 pub(crate) struct BuildDirHold(std::fs::File);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the lock is cargo's own build-directory lock, not one rwv takes"
+)]
 pub(crate) fn hold_build_dir() -> BuildDirHold {
     let path = build_dir_lock();
     let file = std::fs::OpenOptions::new()

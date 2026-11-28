@@ -27,6 +27,10 @@ struct Rebuilding {
 
 impl Rebuilding {
     /// `None` where the lock is held elsewhere, as cargo finds it held.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test acting as the cargo build that takes its own build-directory lock"
+    )]
     fn start() -> Option<Self> {
         let lock = std::fs::OpenOptions::new()
             .read(true)
