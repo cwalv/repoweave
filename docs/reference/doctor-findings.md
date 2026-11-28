@@ -95,6 +95,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `dangling-parent`, `unregistered-workweave`, `stale-registry-entry` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Auto-fixable |
+| [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete` | Warning | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing`, `symlink`, `dangling-link` | Error | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing-unfetched`, `symlink-unfetched` | Error | Report-only |
 | [`workweave-drift`](#workweave-drift) / `dangling-link-unfetched` | Error | Report-only by default (`--abandon-lost-pins`) |
@@ -964,6 +965,17 @@ also restores their worktree back-pointers). When no record pins the intended
 name, rename it to the `<project>--<name>` you intend, or remove the
 directory. Never auto-fixed: a directory rename under live checkouts is not
 rwv's to perform, and in the unrecoverable case the target is not derivable.
+
+#### `unfinished-delete`
+
+**Warning. Auto-fixable.** A registered workweave whose project checkout is
+gone: a `rwv workweave delete`, or a landing run with `--retire`, was cut short
+after it removed the workweave's checkouts and before the workweave itself was
+gone. Its marker and its index entry still name it.
+
+**What to do:** `rwv workweave delete <name> --project <project>` finishes it,
+and `rwv doctor --fix` runs that delete. The delete refuses, as it always does,
+where anything unlanded is at stake, and its refusal names what to do.
 
 #### `duplicate-name`
 

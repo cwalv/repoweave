@@ -1547,7 +1547,12 @@ fn ends_clean(shape: &Shape, seat_gone: bool) -> Vec<Step> {
 /// `rwv workweave delete` ends the deletion, emptying the trash too.
 fn seat_delete_finished() -> Vec<Step> {
     vec![
-        Step::rwv(&a(), &["doctor", "--all"]).claim(Claim::OutputContains("abandoned-trash")),
+        Step::rwv(&a(), &["doctor", "--all"])
+            .claim(Claim::OutputContains("abandoned-trash"))
+            .claim(Claim::OutputContains("unfinished-delete"))
+            .claim(Claim::OutputContains(
+                "rwv workweave delete w1 --project proj",
+            )),
         Step::rwv(&a(), &["workweave", "delete", "w1", "--project", "proj"]).expect(Exit::Succeeds),
     ]
 }

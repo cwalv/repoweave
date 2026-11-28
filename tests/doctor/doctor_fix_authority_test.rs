@@ -1417,6 +1417,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["workweave-tree-integrity/duplicate-name"]),
         ),
         (
+            "finished deleting workweave",
+            Findings(&["workweave-tree-integrity/unfinished-delete"]),
+        ),
+        (
             "projectless-dir: removed the empty directory",
             Findings(&["projectless-dir"]),
         ),

@@ -922,7 +922,8 @@ impl CheckViolation {
                 | WorkweaveTreeIntegrityKind::UnreadableMarker { .. }
                 | WorkweaveTreeIntegrityKind::NestedWorkweaveDir { .. }
                 | WorkweaveTreeIntegrityKind::MisnamedDir { .. } => ReportOnly,
-                WorkweaveTreeIntegrityKind::DuplicateName { .. } => Auto,
+                WorkweaveTreeIntegrityKind::DuplicateName { .. }
+                | WorkweaveTreeIntegrityKind::UnfinishedDelete { .. } => Auto,
             },
             CheckViolation::Provenance { sub_kind, .. } => match sub_kind {
                 ProvenanceKind::OriginUrlMismatch { .. }
@@ -2467,6 +2468,14 @@ pub enum WorkweaveTreeIntegrityKind<P> {
         /// these and no others.
         removable: Vec<P>,
     },
+    /// A registered workweave whose project checkout is gone, as a
+    /// `rwv workweave delete` or retiring landing cut short after removing
+    /// its checkouts leaves it. `--fix` runs the delete, which refuses where
+    /// anything unlanded is at stake.
+    UnfinishedDelete {
+        project: ProjectName,
+        workweave_name: WorkweaveName,
+    },
 }
 
 impl WorkweaveTreeIntegrityKind<PathBuf> {
@@ -2533,6 +2542,13 @@ impl WorkweaveTreeIntegrityKind<PathBuf> {
                 claimants: claimants.iter().map(|dir| WirePath::of(dir)).collect(),
                 settle,
                 removable: removable.iter().map(|dir| WirePath::of(dir)).collect(),
+            },
+            Self::UnfinishedDelete {
+                project,
+                workweave_name,
+            } => Wire::UnfinishedDelete {
+                project,
+                workweave_name,
             },
         }
     }
@@ -4491,6 +4507,19 @@ fn scan_registry_reconciliation(
             match validation {
                 crate::workweave::RegistryEntryValidation::Valid => {
                     recorded_valid_paths.insert((project.as_str().to_string(), path.clone()));
+                    if project_dir(path.as_path(), &project)
+                        .symlink_metadata()
+                        .is_err()
+                    {
+                        violations.push(CheckViolation::WorkweaveTreeIntegrity {
+                            workweave_dir: path.as_path().to_path_buf(),
+                            sub_kind: WorkweaveTreeIntegrityKind::UnfinishedDelete {
+                                project: project.clone(),
+                                workweave_name: name.clone(),
+                            },
+                        });
+                        continue;
+                    }
                     if let Ok(Some(disagreement)) =
                         crate::workspace::disagreement_at(views, path.as_path())
                     {
@@ -9308,6 +9337,16 @@ impl CheckViolation {
                             workweave_dir.display(),
                         ),
                     },
+                    WorkweaveTreeIntegrityKind::UnfinishedDelete {
+                        project,
+                        workweave_name,
+                    } => format!(
+                        "{}: workweave `{workweave_name}` of project `{project}` has lost its \
+                         project checkout, as a delete cut short after removing its checkouts \
+                         leaves it; `rwv workweave delete {workweave_name} --project {project}` \
+                         finishes it, and `rwv doctor --fix` runs that",
+                        workweave_dir.display(),
+                    ),
                     WorkweaveTreeIntegrityKind::DuplicateName {
                         project,
                         workweave_name,
@@ -12618,6 +12657,42 @@ fn apply_finding_repairs(
                 }
                 removed
             }
+
+            CheckViolation::WorkweaveTreeIntegrity {
+                sub_kind:
+                    WorkweaveTreeIntegrityKind::UnfinishedDelete {
+                        project,
+                        workweave_name,
+                    },
+                ..
+            } => match crate::workweave::delete_workweave(
+                ctx.primary_path(),
+                project,
+                workweave_name,
+                None,
+                None,
+                None,
+                None,
+                &crate::deletion::RemoteDeletes::default(),
+            ) {
+                Ok(_) => {
+                    outln!(
+                        "[fixed] core: finished deleting workweave `{workweave_name}` of project \
+                         `{project}`"
+                    );
+                    true
+                }
+                Err(e) => {
+                    fix_errors.push(crate::integration::IssueMessage::failed(
+                        format!(
+                            "workweave-tree-integrity --fix could not finish deleting workweave \
+                             `{workweave_name}`"
+                        ),
+                        &e,
+                    ));
+                    false
+                }
+            },
 
             CheckViolation::WorkweaveTreeIntegrity {
                 workweave_dir,
