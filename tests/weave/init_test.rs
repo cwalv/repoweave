@@ -1389,7 +1389,10 @@ fn init_below_an_ancestor_weave_refuses_and_both_printed_spellings_work() {
     assert_eq!(tree(&home), before);
 
     let existing = common::advised_command(&stderr, "rwv -C");
-    assert!(existing.contains(&home.display().to_string()), "{existing}");
+    assert!(
+        existing.contains(&repoweave::path_spelling::command_word(&home)),
+        "{existing}"
+    );
     let out = common::run_advised(&existing, &cwd);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert!(home.join("projects/tooling/rwv.toml").is_file());
@@ -1440,7 +1443,10 @@ fn init_inside_a_workweave_refuses_and_the_primary_spelling_adds_the_project() {
         );
         assert!(stderr.contains("workweave"), "{stderr}");
         let advised = common::advised_command(&stderr, "rwv -C");
-        assert!(advised.contains(&ws.display().to_string()), "{advised}");
+        assert!(
+            advised.contains(&repoweave::path_spelling::command_word(&ws)),
+            "{advised}"
+        );
     }
 
     let out = common::cli::run(&["init", "kitproj", "--history", "linear"], &scratch);
