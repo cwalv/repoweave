@@ -233,16 +233,17 @@ or proceeds on what it finds there.
 
 **Condition.** A claim file whose holder no longer runs, a state-file claim or
 a landing's claim on its target, was removed for the takeover, and its name
-still stands: another handle holds the file open.
+still stood when the claim budget ran out: something holds the file open.
 
 **Why.** Windows keeps a removed file's name until every handle to it closes,
-and an antivirus scanner, an indexer or a backup tool may hold one. While the
-name stands no claim can be created there, so rwv removes it once and refuses
-rather than trying again without end. A claim whose lock is held is never
-removed: it is waited on as a running holder's.
+and an antivirus scanner, an indexer or a backup tool may hold one for a
+moment. While the name stands no claim can be created there, so rwv tries the
+removal again, backing off, for the ten-second claim budget, and then refuses
+rather than trying without end. A claim whose lock is held is never removed:
+it is waited on as a running holder's.
 
-**Exits.** Close whatever holds the named file open, or wait the moment a
-scanner takes, then re-run.
+**Exits.** Close whatever holds the named file open, or wait for it to let
+go, then re-run: the rerun removes the claim again.
 
 ### `claude-settings-missing`
 

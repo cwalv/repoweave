@@ -17,7 +17,8 @@
 //! is written before the claim is taken and removed only after it is
 //! released. A claim whose workspace is here and records no such op, and whose
 //! lock is free, is dead, with no process id consulted, and the next landing
-//! takes it over once; a removal that leaves its name standing refuses. A claim
+//! takes it over; a removal that leaves its name standing is retried within the
+//! claim budget, then refused. A claim
 //! whose op is recorded is never taken from it. A claim whose workspace is
 //! not here to read is never judged dead: a landing waits on it and refuses,
 //! and `rwv doctor --fix` releases it. Nor is a claim or takeover guard whose
@@ -940,14 +941,13 @@ fn remove_dead(
         }
     }
     crate::test_pause::point("landing-claim-takeover");
-    let stands = path.read().is_ok_and(|now| now == seen) && {
-        path.remove()?;
-        crate::durable_file::still_reads(&path.located(), seen)
+    let removed = if path.read().is_ok_and(|now| now == seen) {
+        crate::durable_file::remove_abandoned_claim(&path.located(), seen, || path.remove())
+    } else {
+        Ok(())
     };
     crate::durable_file::remove_named(&guard)?;
-    if stands {
-        return Err(crate::durable_file::left_standing(&path.located()));
-    }
+    removed?;
     Ok(None)
 }
 
@@ -1893,7 +1893,6 @@ mod tests {
         std::fs::rename(&moved, &carrying).unwrap();
         drop(held);
         crate::op_state::clear_owner(&carrying);
-        drop(held);
         take_within(path.clone(), &p(), "t", &op(2), &next, Duration::ZERO).unwrap();
         assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(2));
     }

@@ -162,9 +162,10 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                         if let Some(body) = std::fs::read(path).ok().filter(|body| {
                             crate::liveness::holder_is_gone(&String::from_utf8_lossy(body))
                         }) {
-                            let _ = std::fs::remove_file(path);
-                            if still_reads(path, &body) {
-                                return Err(ClaimError::Refused(left_standing(path)));
+                            if let Err(e) =
+                                remove_abandoned_claim(path, &body, || std::fs::remove_file(path))
+                            {
+                                return Err(ClaimError::Refused(e));
                             }
                             continue;
                         }
@@ -196,26 +197,52 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
     }
 }
 
+/// Remove the claim at `path`, which read `seen` naming a holder that no
+/// longer runs, by `remove`. A removal that leaves the name standing, as
+/// Windows does while any handle to the file is open, is tried again, backing
+/// off, for up to [`CLAIM_WAIT`], and then refused naming the file.
+pub(crate) fn remove_abandoned_claim(
+    path: &Path,
+    seen: &[u8],
+    remove: impl Fn() -> std::io::Result<()>,
+) -> anyhow::Result<()> {
+    const MOST_BETWEEN: std::time::Duration = std::time::Duration::from_millis(250);
+    let deadline = std::time::Instant::now() + CLAIM_WAIT;
+    let mut between = CLAIM_POLL;
+    loop {
+        let removed = remove();
+        if !still_reads(path, seen) {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(left_standing(path, removed.err()));
+        }
+        std::thread::sleep(between);
+        between = (between * 2).min(MOST_BETWEEN);
+    }
+}
+
 /// Whether the name `path` still stands as the file that read `seen`, or as
-/// one that cannot be read at all, after a removal of it.
-pub(crate) fn still_reads(path: &Path, seen: &[u8]) -> bool {
+/// one that cannot be read at all.
+fn still_reads(path: &Path, seen: &[u8]) -> bool {
     match std::fs::read(path) {
         Ok(now) => now == seen,
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
     }
 }
 
-/// The refusal for a claim at `path` whose holder is gone, removed once, and
-/// whose name still stands.
-pub(crate) fn left_standing(path: &Path) -> anyhow::Error {
+fn left_standing(path: &Path, removal: Option<std::io::Error>) -> anyhow::Error {
+    let said = removal.map_or_else(String::new, |e| format!(" The last removal said: {e}."));
     crate::refusal::refusal(
         crate::refusal::RefusalKind::ClaimLeftStanding,
         format!(
             "the claim {path} names a holder that no longer runs, and removing it left its name \
-             standing: another handle holds the file open, and on Windows a removed file keeps \
-             its name until every handle to it closes. A scanner, an indexer or a backup tool \
-             holding it lets go in moments; close whatever holds it, then rerun.",
-            path = path.display()
+             standing for {secs}s: something holds the file open, and on Windows a removed \
+             file keeps its name until every handle to it closes. An antivirus scanner, an \
+             indexer or a backup tool may hold it, or a process that opened it.{said} Close \
+             what holds it, or wait for it to let go; a rerun removes the claim again.",
+            path = path.display(),
+            secs = CLAIM_WAIT.as_secs(),
         ),
     )
 }
@@ -1030,6 +1057,42 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removal_that_leaves_the_name_standing_is_tried_again_until_it_takes() {
+        let dir = crate::tempdir().unwrap();
+        let path = dir.path().join("claim");
+        std::fs::write(&path, b"pid 1 host h\n").unwrap();
+        let tries = std::cell::Cell::new(0);
+        remove_abandoned_claim(&path, b"pid 1 host h\n", || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 4 {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            }
+            std::fs::remove_file(&path)
+        })
+        .unwrap();
+        assert_eq!(tries.get(), 4);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_name_that_stands_through_the_budget_is_refused_by_name_never_spun_on() {
+        let dir = crate::tempdir().unwrap();
+        let path = dir.path().join("claim");
+        std::fs::write(&path, b"pid 1 host h\n").unwrap();
+        let started = std::time::Instant::now();
+        let refused = remove_abandoned_claim(&path, b"pid 1 host h\n", || Ok(())).unwrap_err();
+        assert!(started.elapsed() >= CLAIM_WAIT);
+        assert!(started.elapsed() < CLAIM_WAIT * 3, "{:?}", started.elapsed());
+        assert_eq!(
+            crate::refusal::kind_of(&refused),
+            Some(crate::refusal::RefusalKind::ClaimLeftStanding)
+        );
+        let said = format!("{refused:#}");
+        assert!(said.contains(&path.display().to_string()), "{said}");
+        assert!(said.contains("a rerun removes the claim again"), "{said}");
+    }
 
     #[test]
     fn replace_overwrites_and_leaves_no_temp() {
