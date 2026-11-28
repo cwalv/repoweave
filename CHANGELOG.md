@@ -59,22 +59,6 @@ started it before upgrading. Left in progress, it is refused as
   them.
 - Every `$schema` names the schema at the release's own tag.
 
-### `rwv retire` reduces a project to a pointer
-
-`rwv retire <project> (--to-project <name> | --to-url <url>)... |
---no-successor` ends a project's life in the weave. One commit of the project
-repo turns `rwv.toml` into a `[retired]` table naming the successors and the
-members it had, and `README.md` into a note saying where the work continues;
-each member clone no other project names is removed. Everything is judged
-before anything moves: a recorded workweave of the project
-(`project-has-workweaves`), an operation in progress, edits in the project
-repo, files the VCS ignores in the project directory or in a clone it would
-remove (`ignored-files-held`, with `--keep-ignored` and `--discard-ignored`),
-and anything in a clone no remote is confirmed to hold
-(`dropped-repo-has-unique-commits`, with `--discard-unpublished`). Run again,
-it finishes a retirement a kill cut short. Every verb that acts on a retired
-project refuses as `project-retired`, naming the successors.
-
 ### Members change projects, and move to where their url places them
 
 - `rwv member move <repo>... --to <project>` moves members from the project it
@@ -235,11 +219,11 @@ guess.
 
 ### Refusals
 
-New: `branch-not-splittable`, `conflict-markers-left`, `ignored-files-held`, `init-inside-weave`,
+New: `branch-not-splittable`, `conflict-markers-left`, `init-inside-weave`,
 `integration-swap-unavailable`, `interrupted-write-moved`,
-`project-has-workweaves`, `project-retired`, `repo-already-in-project`,
-`revision-not-found`, `rival-integrations-enabled`,
-`selector-matched-nothing` and `unremovable-entries`. Removed:
+`repo-already-in-project`, `revision-not-found`,
+`rival-integrations-enabled`, `selector-matched-nothing` and
+`unremovable-entries`. Removed:
 `ambiguous-workweave-address`, which nothing could reach.
 
 ## 0.26.1

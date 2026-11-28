@@ -4299,7 +4299,7 @@ const NON_TOKEN_WORDS: &[(&str, &str)] = &[
 ];
 
 /// Verbs an operator page names to say rwv does not have them.
-const ABSENT_VERBS: &[&str] = &["commit", "exec", "publish", "run"];
+const ABSENT_VERBS: &[&str] = &["commit", "exec", "fmt", "grep", "revert", "run"];
 
 /// What a backticked token on an operator page may name.
 ///

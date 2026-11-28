@@ -49,4 +49,5 @@ mod scenarios_test;
 mod schema_conformance_test;
 mod schema_conformance_wire_test;
 mod vcs_error_entry_test;
+mod verb_gate_coverage_test;
 mod verb_shape_test;

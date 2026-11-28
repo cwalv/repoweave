@@ -9,8 +9,7 @@ verbs make common workflows shorter, but they also turn rwv into a
 least-common-denominator wrapper around git, where every cross-repo
 gesture is encoded twice (once in rwv and once in the shell people
 already know). This page states the principle that decides,
-and walks it through every verb that exists and a few candidate verbs
-that don't.
+and walks it through every verb that exists and the verbs that fail it.
 
 The sibling joint [verb-vs-vocabulary](./verb-vs-vocabulary.md) covers
 what to *name* a verb once the gate is cleared.
@@ -211,34 +210,185 @@ projects.
 
 Pass.
 
-## Candidate verbs
+### `rwv init`
 
-### `rwv publish`
+Creates a project: the project repo at `projects/<name>/`, its skeleton
+`rwv.toml` recording `history`, the lock merge driver's attribute line, and
+its first commit; `--adopt-project-repo` makes an existing repository there
+the project.
 
-Proposed periodically. Intent: "release this project — bump versions,
-push tags, upload to registries, update dependents."
+- *rwv-owned state?* `rwv.toml`, `rwv.lock`, `.rwv-active` and the
+  weave-root links are written.
 
-- *Per-repo policy from role?* Possibly — different roles might
-  trigger different release behaviors.
-- *Cross-repo ordering?* Yes — dependencies before dependents in the
-  cross-repo dependency graph.
-- *rwv-owned state?* Some — version bumps in manifests, possibly the
-  lock.
+Pass. `git init` makes the repository; nothing in the VCS knows the manifest
+shape, the driver line or the record of the branch.
 
-The first two criteria would pass. The third is shaky: rwv doesn't
-own the version-bump or registry-upload mechanics; those are
-ecosystem-specific (cargo, npm, uv, ...) and already have well-developed
-release tooling per ecosystem.
+### `rwv status` and `rwv log`
 
-The likely right shape is *not* a single `rwv publish` verb but a
-how-to that composes existing ecosystem release commands with
-manifest-aware ordering. The exception that earns the verb would be
-the cross-repo coordination piece — but that piece is small enough to
-live as a how-to recipe rather than a verb.
+`rwv status` shows each repo's branch, tip and relation to its pin, with what
+stands apart below the table; `rwv log` shows each repo's log, or with
+`--against <W>` the commits beyond what a weave branch pins.
 
-**Verdict:** does not pass the gate as proposed. Document the
-composition; revisit the verb if the composition turns out to share
-non-trivial coordination logic.
+- *Per-repo policy from role?* Yes — the push and pin judgments differ by
+  role, and `--role` narrows.
+- *rwv-owned state?* The lock, the branch records and the workspace state are
+  read; each line is judged against them.
+
+Pass. `git status` per repo reports each checkout; it cannot say where a
+member stands against the pin the lock records, or what a weave branch lacks.
+
+### `rwv workweave create`, `rwv workweave delete` and `rwv workweave list`
+
+Create a workweave: a second workspace of the project, each member a linked
+checkout of the primary's clone, on a weave branch, with a record of where it
+lands; delete one, keeping what has not landed; list them.
+
+- *Per-repo policy from role?* Yes — `reference` members share files
+  read-only, and which branch each member takes comes from its entry.
+- *Cross-repo ordering?* Yes — the project repo's branch and record before
+  the members it aligns.
+- *rwv-owned state?* The workweave index, the marker and the record of the
+  branch are written.
+
+Pass. `git worktree add` in every repo makes the checkouts and nothing that
+ties them together.
+
+### `rwv workweave set-default-create-basedir`, `rwv workweave set-link` and `rwv workweave set-copy`
+
+Write where new workweaves go, and the `[workweave]` lists of gitignored
+paths a new workweave links or copies from its source.
+
+- *rwv-owned state?* The workweave index and `rwv.toml` are written.
+
+Pass: every change to `rwv.toml` has a verb, so a hand edit is never the
+only way to reach a state.
+
+### `rwv branch create`, `rwv branch set-mode`, `rwv branch set-history`, `rwv branch list`, `rwv branch rename` and `rwv branch delete`
+
+Weave branches: the project branch and the members' branches of the same
+name, with a record of how the branch is used (`feature` onto a target, or
+`declared`) and how it takes in work (`history`).
+
+- *Cross-repo ordering?* Yes — a rename or a delete acts on every repo
+  holding the branch, judged before anything moves.
+- *rwv-owned state?* The branch record is rwv's; `delete` judges what has
+  landed against it.
+
+Pass. `git branch` per repo cannot keep the members' branches and the record
+one unit.
+
+### `rwv switch`
+
+Puts the project repo on a weave branch, or detaches it at a revision, and
+aligns every member to it.
+
+- *Cross-repo ordering?* Yes — the project branch first, since its lock and
+  manifest decide where each member goes.
+- *rwv-owned state?* The record and the workspace state are read and written.
+
+Pass.
+
+### `rwv cherry-pick`
+
+Ports one project commit onto the checked-out feature, in each repo it
+moves, and relocks.
+
+- *Cross-repo ordering?* Yes — the members the commit moved, then the
+  project commit with the relock.
+- *rwv-owned state?* The lock is written; the operation is resumable and
+  abortable through its record.
+
+Pass. `git cherry-pick` of the project commit carries a lock that pins
+commits the members do not hold.
+
+### `rwv abort`
+
+Rolls the operation in progress back in every workspace it touched, keeping
+what it discards as backups.
+
+- *Cross-repo ordering?* Yes — every repo the operation moved, from its
+  savepoints.
+- *rwv-owned state?* The operation record and the savepoints are rwv's.
+
+Strong pass: no composition knows which repos an rwv operation moved.
+
+### `rwv backup list`, `rwv backup show`, `rwv backup restore`, `rwv backup drop` and `rwv backup prune`
+
+The backups rwv keeps before any step that would leave a commit or an edit
+unpreserved: list, show what one holds against the checkout, put versions
+back (keeping what stands first), drop one, prune the redundant ones.
+
+- *rwv-owned state?* The backups are rwv's refs and records; a drop is
+  refused while a stopped operation names the backup.
+
+Pass. The VCS can show a ref, but not which backup an operation needs, and
+`restore` keeps what stands before writing.
+
+### `rwv doctor`
+
+Reports what departs from the conventions and the records across the weave;
+`--fix` repairs what it can without losing work.
+
+- *Per-repo policy from role?* Yes — role decides which findings apply.
+- *rwv-owned state?* Every record, marker, ledger and generated file is read;
+  `--fix` writes them.
+
+Pass.
+
+### `rwv member add`, `rwv member remove`, `rwv member move`, `rwv member place`, `rwv member set-role`, `rwv member set-branch`, `rwv member split-branch`, `rwv member set-url`, `rwv member set-recurse-submodules` and `rwv member pin`
+
+Change which repos the project lists, or how it lists one, and commit the
+change with what it regenerates.
+
+- *Per-repo policy from role?* Yes — role decides placement, sharing and the
+  push scope these entries feed.
+- *Cross-repo ordering?* Yes — `member move` changes two project repos as
+  one operation, the destination's first.
+- *rwv-owned state?* `rwv.toml`, `rwv.lock` and the integrations' generated
+  files are written.
+
+Pass: these are the verbs for every change to a member's entry.
+`rwv member split-branch` passes on the second criterion as much as the
+third: where the shared branch goes back to is read from every live weave
+branch's lock, which no single repo's VCS knows.
+
+### `rwv integration set-enabled`, `rwv integration set` and `rwv integration swap`
+
+Write an integration's table in `rwv.toml` and commit it with the files the
+integration authors or strips.
+
+- *rwv-owned state?* `rwv.toml` and the generated files.
+
+Pass. `rwv integration swap <from> <to>` composes from `set-enabled <from>
+false` then `set-enabled <to> true`, and earns its place by being one commit.
+Two commits would leave one between them with neither rival on: its strip
+deletes the lock and the files the first authored, which the next commit
+regenerates. A landing or a cherry-pick can carry that commit alone, and a
+reviewer reads the delete as a real change. The swap carries both sides at
+once.
+
+### `rwv prime`, `rwv explain`, `rwv resolve` and `rwv completions`
+
+Read-only helpers: workspace context for an agent's prompt, a verb's or a
+token's reference bundle, the weave root's path, and shell completions.
+
+- *rwv-owned state?* `prime` and `resolve` read the markers and records;
+  `explain` serves the bundles built from rwv's own tables; `completions`
+  renders the command tree.
+
+Pass. None is a wrapper: each reads what only rwv knows.
+
+### `rwv setup claude`
+
+Installs, or with `--uninstall` removes, the agent hooks that run
+`rwv prime` and `rwv workweave --hook-mode`.
+
+- *rwv-owned state?* The hook entries it owns in the agent's settings.
+
+Pass, narrowly: the entries call rwv's own verbs, and their shape is
+rwv's to keep in step with those verbs.
+
+## Verbs that fail the gate
 
 ### "Run this command across repos"
 
@@ -272,6 +422,12 @@ how it is delivered, not where the operation lives. This is where packaged
 compositions have a home. "Run a command across repos" still firmly fails the
 gate; the refusal points somewhere: the plugin space, and the
 how-to at [run-a-command-across-repos](../../how-to/run-a-command-across-repos.md).
+
+### Rejected
+
+Each of these fails the gate and is answered in plugin space or by
+composition, never by a core verb: `rwv each` (the bundled plugin),
+`rwv run`, `rwv exec`, `rwv revert`, `rwv fmt` and `rwv grep`.
 
 ## Composition is not a downgrade
 
