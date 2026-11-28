@@ -4938,7 +4938,7 @@ fn judge_detached_commits(
 /// The file a workweave delete writes in the workweave before it removes
 /// anything: the feature branch and its target, which a rerun reads once the
 /// project checkout that named them is gone. It goes with the marker, last.
-const DELETING_FILE: &str = ".rwv-deleting";
+pub(crate) const DELETING_FILE: &str = ".rwv-deleting";
 
 /// The feature branch and target a cut-short delete journaled in
 /// `workweave_dir`.
@@ -4946,7 +4946,10 @@ fn journaled_feature(
     vcs: &dyn crate::vcs::Vcs,
     workweave_dir: &Path,
 ) -> Option<(crate::records::BranchName, crate::records::BranchName)> {
-    let journal = std::fs::read_to_string(workweave_dir.join(DELETING_FILE)).ok()?;
+    let journal = crate::state_file::StateFile::DeleteJournal
+        .in_dir(workweave_dir)
+        .read_to_string()
+        .ok()?;
     let mut lines = journal.lines();
     let branch = crate::records::BranchName::parse(vcs, lines.next()?).ok()?;
     let target = crate::records::BranchName::parse(vcs, lines.next()?).ok()?;
@@ -5420,10 +5423,9 @@ fn delete_workweave_inner_at(
             })
     });
     if let (Some((branch, target)), true) = (&feature, workweave_dir.exists()) {
-        crate::durable_file::replace(
-            &workweave_dir.join(DELETING_FILE),
-            format!("{}\n{}\n", branch.as_str(), target.as_str()).as_bytes(),
-        )?;
+        crate::state_file::StateFile::DeleteJournal
+            .in_dir(&workweave_dir)
+            .publish(format!("{}\n{}\n", branch.as_str(), target.as_str()).as_bytes())?;
     }
     let rule = match feature {
         Some((branch, recorded)) => Some(crate::deletion::Rule::open(

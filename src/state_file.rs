@@ -28,6 +28,9 @@ pub enum StateFile {
     ActiveProject,
     /// Replaced.
     WorkweaveMarker,
+    /// Written once by a workweave delete before it removes anything, and
+    /// removed with the workweave.
+    DeleteJournal,
     /// Replaced.
     ProjectLock,
     /// Replaced, by a writer holding [`StateFile::IndexClaim`].
@@ -74,10 +77,11 @@ pub const OPERATOR_AUTHORED: [&str; 2] = [
 ];
 
 impl StateFile {
-    pub const ALL: [StateFile; 17] = [
+    pub const ALL: [StateFile; 18] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
+        StateFile::DeleteJournal,
         StateFile::ProjectLock,
         StateFile::WorkweaveIndex,
         StateFile::OldPathWorkweaveIndex,
@@ -99,6 +103,7 @@ impl StateFile {
             StateFile::OwnedDigests => crate::owned_state::OWNED_DIGESTS_FILE,
             StateFile::ActiveProject => crate::workspace::ACTIVE_PROJECT_FILE,
             StateFile::WorkweaveMarker => crate::workspace::WORKWEAVE_MARKER_FILE,
+            StateFile::DeleteJournal => crate::workweave::DELETING_FILE,
             StateFile::ProjectLock => crate::manifest::LockFile::FILE_NAME,
             StateFile::WorkweaveIndex => crate::workweave_index::INDEX_FILENAME,
             StateFile::OldPathWorkweaveIndex => crate::workweave_index::OLD_PATH_INDEX_FILENAME,
