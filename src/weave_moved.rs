@@ -348,11 +348,7 @@ pub fn carry(primary_root: &Path) -> anyhow::Result<Carry> {
 }
 
 fn url_path(url: &str) -> Option<CanonicalPath> {
-    let rest = url.trim().strip_prefix("file://")?;
-    let decoded = crate::registry::percent_decode(rest);
-    decoded
-        .starts_with('/')
-        .then(|| CanonicalPath::of(Path::new(&decoded)))
+    crate::path_spelling::file_url_path(url).map(|path| CanonicalPath::of(&path))
 }
 
 fn url_under(

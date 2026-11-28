@@ -421,6 +421,17 @@ pub fn native_join(root: &Path, relative: &str) -> String {
     }
 }
 
+/// The path a `file://` URL with no host names, as [`mint_file_url`] spelled
+/// it: `file:///C:/a` is the drive path `C:/a`, `file:///a` is `/a`.
+pub fn file_url_path(url: &str) -> Option<PathBuf> {
+    let decoded = crate::registry::percent_decode(url.trim().strip_prefix("file://")?);
+    let path = decoded.strip_prefix('/')?;
+    match starts_with_drive_letter(path) {
+        true => Some(PathBuf::from(path)),
+        false => Some(PathBuf::from(format!("/{path}"))),
+    }
+}
+
 fn starts_with_drive_letter(path: &str) -> bool {
     let bytes = path.as_bytes();
     bytes.first().is_some_and(u8::is_ascii_alphabetic)
@@ -461,6 +472,19 @@ fn encode_url_path(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_file_url_reads_back_as_the_path_it_was_minted_from() {
+        for path in ["C:/Users/a b/x.git", "/home/a b/x.git"] {
+            assert_eq!(
+                file_url_path(&mint_file_url(path)),
+                Some(PathBuf::from(path)),
+                "{path}"
+            );
+        }
+        assert_eq!(file_url_path("file://host/share/x"), None);
+        assert_eq!(file_url_path("https://h/x"), None);
+    }
     use super::*;
 
     #[test]

@@ -90,7 +90,10 @@ fn a_parked_land_survives_the_weave_and_its_container_moving() {
     common::git_in(seat.join(MEMBER), &["status", "--short"]);
     common::git_in(seat.join("projects/app"), &["status", "--short"]);
     let marker = std::fs::read_to_string(seat.join(".rwv-workweave")).unwrap();
-    assert!(marker.contains(primary.to_str().unwrap()), "{marker}");
+    assert!(
+        marker.contains(&serde_json::to_string(&primary).unwrap()),
+        "{marker}"
+    );
     let listed = must(&primary, &["workweave", "list"]);
     assert!(listed.contains(seat.to_str().unwrap()), "{listed}");
 
