@@ -13,7 +13,7 @@ use crate::vcs::{
     Why,
 };
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The checkout's own note, kept beside the VCS's state while an
 /// integration rwv started stands there: which key it records under, and
@@ -342,7 +342,7 @@ pub(super) fn integrate(
     let out = bracket.run(command, None)?;
     crate::test_pause::point("integrate-ran");
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
-    if out.status.code().is_none() {
+    if ended_cut_short(at, &out)? {
         return Err(bracket.failed(Vec::new(), said));
     }
     if let (Integration::Copy { commits, .. }, Conclude::ByCore) = (&how, state.conclude) {
@@ -365,11 +365,28 @@ fn merge_held_args(
     })
 }
 
+/// The file a test build's kill line writes, under the checkout's git dir,
+/// to have the VCS process running it killed.
+const TEST_KILL_MARKER: &str = "rwv-test-kill";
+
+/// Test builds only: where the kill line of `RWV_TEST_KILL_VCS` asks for the
+/// VCS process running in `dir` to be killed, when that variable is set.
+pub(super) fn test_kill_marker(dir: &Path) -> Option<PathBuf> {
+    if !cfg!(feature = "test-pause") || std::env::var_os("RWV_TEST_KILL_VCS").is_none() {
+        return None;
+    }
+    GitVcs::git_path_spelled(dir, TEST_KILL_MARKER)
+        .ok()
+        .map(crate::path_spelling::printed_path)
+}
+
 /// Test builds only: the `--exec` line `RWV_TEST_KILL_VCS=<op>:between:<k>`
 /// names, which kills the rebase after its k-th pick; `<op>:window:<k>`
 /// leaves the k-th pick's record line in git's done list with its pair
 /// unwritten, as a kill after git moved that line and before it ran does.
-/// Shell builtins alone, as the record line is.
+/// Shell builtins alone, as the record line is: the line writes the kill
+/// marker and waits, and the bracket running git kills it from outside, as
+/// anything else that kills the VCS process would.
 fn test_kill_lines(dir: &Path, operation: Operation) -> Result<Vec<String>, VcsError> {
     if !cfg!(feature = "test-pause") || operation != Operation::Replay {
         return Ok(Vec::new());
@@ -385,14 +402,17 @@ fn test_kill_lines(dir: &Path, operation: Operation) -> Result<Vec<String>, VcsE
         return Ok(Vec::new());
     }
     let done = super::replay::quoted(&GitVcs::git_path_spelled(dir, "rebase-merge/done")?);
+    let marker = super::replay::quoted(&GitVcs::git_path_spelled(dir, TEST_KILL_MARKER)?);
+    let own = super::replay::OWN_EXEC;
     let picks_done = format!(
-        "n=0; while IFS= read -r l || [ -n \"$l\" ]; do case $l in exec*) n=$((n + 1));; esac; \
-         done < {done}"
+        "{own} n=0; while IFS= read -r l || [ -n \"$l\" ]; do case $l in exec*) n=$((n + 1));; \
+         esac; done < {done}"
     );
+    let killed = format!("printf k > {marker}; while [ -e {marker} ]; do :; done");
     Ok(match mode {
         "between" => vec![
             "--exec".to_owned(),
-            format!("{picks_done}; [ $((n / 2)) -eq {k} ] && kill -9 $PPID; :"),
+            format!("{picks_done}; if [ $((n / 2)) -eq {k} ]; then {killed}; fi; :"),
         ],
         "window" => {
             let git_dir = super::replay::quoted(&GitVcs::run_trimmed(
@@ -407,7 +427,7 @@ fn test_kill_lines(dir: &Path, operation: Operation) -> Result<Vec<String>, VcsE
                      set --; while IFS= read -r l || [ -n \"$l\" ]; do set -- \"$@\" \"$l\"; \
                      done < \"$f\"; c=$#; i=0; for x; do i=$((i + 1)); \
                      [ $i -lt $c ] && printf '%s\\n' \"$x\"; done > \"$f\";; esac; done; \
-                     kill -9 $PPID; fi; :",
+                     {killed}; fi; :",
                     prefix = super::replay::RECORD_PREFIX,
                 ),
             ]
@@ -682,6 +702,100 @@ fn copied_from(dir: &Path, c: &CommitId) -> Result<Option<CommitId>, VcsError> {
     }))
 }
 
+/// Whether the VCS process ended inside a step rather than at a stop: killed
+/// by a signal, or ended unsuccessfully with its operation standing and none
+/// of the marks a stop leaves (a conflict; for a replay, a stop its plan
+/// makes; for a copy, a commit with nothing left to copy). An exit status alone cannot tell a stop from a
+/// kill where a killed process exits with a code, as on Windows.
+fn ended_cut_short(at: At<'_>, out: &std::process::Output) -> Result<bool, VcsError> {
+    if out.status.code().is_none() {
+        return Ok(true);
+    }
+    if out.status.success() {
+        return Ok(false);
+    }
+    let now = at.view()?;
+    let Some(stopped) = &now.stopped else {
+        return Ok(false);
+    };
+    if !conflicts_of(at.dir, &now)?.is_empty() {
+        return Ok(false);
+    }
+    Ok(match stopped.kind {
+        StoppedKind::Replay => !replay_stopped_by_its_plan(at.dir)?,
+        StoppedKind::Copy => !copy_stopped_empty(at.dir)?,
+        _ => true,
+    })
+}
+
+/// Whether the copy standing at `dir` stopped at a commit whose changes the
+/// tip already holds: nothing is marked for the next commit.
+fn copy_stopped_empty(dir: &Path) -> Result<bool, VcsError> {
+    let mut command = super::git_command();
+    command
+        .args(["diff", "--cached", "--quiet", "HEAD", "--"])
+        .current_dir(dir);
+    let out = command
+        .output()
+        .map_err(|source| VcsError::io(format!("failed to read {}", dir.display()), source))?;
+    Ok(out.status.success())
+}
+
+/// Whether the rebase standing at `dir` stopped where its plan stops: at a
+/// commit it was told to edit or could not apply (`stopped-sha`), at a step
+/// it put back to run again, at a `break`, or at an `exec` of the operator's
+/// that failed. A step rwv's own `exec` lines took is none of these.
+fn replay_stopped_by_its_plan(dir: &Path) -> Result<bool, VcsError> {
+    let state = |name: &str| -> Result<PathBuf, VcsError> {
+        GitVcs::run_trimmed(
+            [
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                &format!("rebase-merge/{name}"),
+            ],
+            dir,
+        )
+        .map(crate::path_spelling::printed_path)
+    };
+    if state("stopped-sha")?.exists() {
+        return Ok(true);
+    }
+    let step = |text: String, last: bool| {
+        let mut steps = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if last {
+            steps.pop()
+        } else {
+            steps.into_iter().next()
+        }
+    };
+    let done = step(
+        std::fs::read_to_string(state("done")?).unwrap_or_default(),
+        true,
+    );
+    let next = step(
+        std::fs::read_to_string(state("git-rebase-todo")?).unwrap_or_default(),
+        false,
+    );
+    let Some(done) = done else {
+        return Ok(false);
+    };
+    if next.as_deref() == Some(done.as_str()) {
+        return Ok(true);
+    }
+    let (word, rest) = done.split_once(' ').unwrap_or((done.as_str(), ""));
+    Ok(match word {
+        "break" | "b" => true,
+        "exec" | "x" => !rest.trim_start().starts_with(super::replay::OWN_EXEC),
+        _ => false,
+    })
+}
+
 /// The conflicts standing in `now`, sides in rwv's terms: `yours` the
 /// branch's, `incoming` what is taken in. A rebase's stages are the other
 /// way round, and are turned.
@@ -785,7 +899,7 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
     let out = bracket.run(continue_command(at, &state)?, None)?;
     crate::test_pause::point("resume-ran");
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
-    if out.status.code().is_none() {
+    if ended_cut_short(at, &out)? {
         return Err(bracket.failed(Vec::new(), said));
     }
     let before = at.view()?;
@@ -1355,6 +1469,80 @@ mod tests {
             Some(Outcome::Integrated { tip, rewrites, .. }) => (tip, rewrites),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The rebase of `topic` onto `main` in a fixture, its plan running
+    /// `exec` after each pick, and how the process ended.
+    fn rebase_ending(clash: bool, exec: &str) -> (tempfile::TempDir, std::process::Output) {
+        let (t, base) = fixture(clash);
+        let d = t.path();
+        let out = std::process::Command::new("git")
+            .args(["rebase", "--interactive", "--exec", exec])
+            .args(["--onto", "main", base.as_str()])
+            .env("GIT_SEQUENCE_EDITOR", "true")
+            .current_dir(d)
+            .output()
+            .unwrap();
+        (t, out)
+    }
+
+    fn cut_short(d: &Path, out: &std::process::Output) -> bool {
+        let private = PathBuf::from(git(d, &["rev-parse", "--absolute-git-dir"]));
+        let common = d.join(git(d, &["rev-parse", "--git-common-dir"]));
+        let at = At {
+            dir: d,
+            private_dir: &private,
+            common_dir: &common,
+        };
+        ended_cut_short(at, out).unwrap()
+    }
+
+    #[test]
+    fn a_merge_that_ends_by_a_code_with_no_conflict_reads_cut_short() {
+        for clash in [false, true] {
+            let (t, _) = fixture(clash);
+            let d = t.path();
+            if !clash {
+                let hooks = d.join(".git/hooks");
+                std::fs::create_dir_all(&hooks).unwrap();
+                std::fs::write(hooks.join("pre-merge-commit"), "#!/bin/sh\nexit 1\n").unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(
+                        hooks.join("pre-merge-commit"),
+                        std::fs::Permissions::from_mode(0o755),
+                    )
+                    .unwrap();
+                }
+            }
+            let out = std::process::Command::new("git")
+                .args(["merge", "--no-ff", "--no-edit", "main"])
+                .current_dir(d)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{clash}");
+            assert!(d.join(".git/MERGE_HEAD").exists(), "{clash}");
+            assert_eq!(cut_short(d, &out), !clash, "conflicted: {clash}");
+        }
+    }
+
+    #[test]
+    fn a_replay_that_ends_by_a_code_leaving_no_mark_of_a_stop_reads_cut_short() {
+        let own = format!("{} exit 1", super::super::replay::OWN_EXEC);
+        let (t, out) = rebase_ending(false, &own);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(cut_short(t.path(), &out), "a kill that exits by a code");
+
+        let (t, out) = rebase_ending(false, "exit 1");
+        assert!(
+            !cut_short(t.path(), &out),
+            "the operator's exec failed: a stop"
+        );
+
+        let (t, out) = rebase_ending(true, ": rec");
+        assert_eq!(out.status.code(), Some(1));
+        assert!(!cut_short(t.path(), &out), "a conflict: a stop");
     }
 
     #[test]

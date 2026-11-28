@@ -704,7 +704,10 @@ impl Bracket {
     ) -> Result<Output, VcsError> {
         let words = command.words();
         let dir = self.dir.clone();
+        let kill_marker = super::integrate::test_kill_marker(&dir);
+        let mut killer = None;
         let out = led::run(command, input, |group| {
+            killer = kill_marker.map(|marker| test_kill::watch(marker, group));
             self.update(|m| m.group = Some(group))
         })
         .map_err(|e| match e {
@@ -714,6 +717,9 @@ impl Bracket {
             ),
             led::Failed::Vcs(e) => e,
         })?;
+        if let Some(killer) = killer {
+            killer.stop();
+        }
         self.update(|m| m.group = None)?;
         Ok(out)
     }
@@ -1175,5 +1181,63 @@ mod tests {
         )
         .unwrap_or_else(|_| panic!("the run reports the child, not the pipe"));
         assert!(!out.status.success(), "{out:?}");
+    }
+}
+
+/// Test builds only: kills the VCS process a bracket runs once its kill line
+/// writes the marker, then removes the marker so the line ends.
+mod test_kill {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    pub(super) struct Watch {
+        stop: Arc<AtomicBool>,
+        thread: std::thread::JoinHandle<()>,
+    }
+
+    impl Watch {
+        pub(super) fn stop(self) {
+            self.stop.store(true, Ordering::SeqCst);
+            let _ = self.thread.join();
+        }
+    }
+
+    pub(super) fn watch(marker: PathBuf, process: u32) -> Watch {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            while !stopping.load(Ordering::SeqCst) {
+                if marker.exists() {
+                    kill(process);
+                    let _ = std::fs::remove_file(&marker);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+        Watch { stop, thread }
+    }
+
+    #[cfg(unix)]
+    fn kill(process: u32) {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(process as i32),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+
+    #[cfg(windows)]
+    fn kill(process: u32) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+        // SAFETY: the handle is closed before it goes out of scope, and no
+        // other code holds it.
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, process) {
+                let _ = TerminateProcess(handle, 1);
+                let _ = CloseHandle(handle);
+            }
+        }
     }
 }

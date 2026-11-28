@@ -92,6 +92,16 @@ step means leaving it stopped: `recover` never cancels a stop. A VCS stop with
 conflicts recorded is a stop whichever step the marker names, and `recover`
 records it as one and leaves it.
 
+How the VCS process ended does not tell a stop from a kill: on Windows a
+killed process exits with a code, as a stopped one does. An integration or a
+resume whose process ended unsuccessfully with its operation standing is a
+stop only by the marks a stop leaves: a conflict; for a rebase, a commit it
+stopped at (`stopped-sha`), a step it put back to run again, a `break`, or a
+failed `exec` that is not one of rwv's own (those open with `: rwv;`); for a
+cherry-pick, a commit with nothing left to copy. With none of these it was
+cut short inside a step, and the bracket records `failed`, as for a process
+killed by a signal (`ended_cut_short` in `src/git/integrate.rs`).
+
 ### While a write is interrupted
 
 Every write on that checkout except `recover` (and `restore_backup(Whole)` of

@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 /// `old` onto `onto` keeps.
 pub(super) const RECORD_PREFIX: &str = "rwv-replayed-";
 
+/// The no-op every `exec` line rwv adds to a replay opens with, so that a
+/// stop at one is told from a stop at the operator's.
+pub(super) const OWN_EXEC: &str = ": rwv;";
+
 fn record_name(old: &CommitId, onto: &CommitId) -> String {
     format!("{RECORD_PREFIX}{}-{}", old.as_str(), onto.as_str())
 }
@@ -193,7 +197,7 @@ impl GitVcs {
         };
         Ok((
             format!(
-                "f() {{ p=; while IFS= read -r l || [ -n \"$l\" ]; do \
+                "{OWN_EXEC} f() {{ p=; while IFS= read -r l || [ -n \"$l\" ]; do \
                  case $l in pick\\ *|p\\ *|reword\\ *|r\\ *|edit\\ *|e\\ *|squash\\ *|s\\ *|fixup\\ *|f\\ *) p=$l;; esac; \
                  done < {done}; set -f; set -- $p; case $2 in -[cC]) shift;; esac; \
                  {read_head}; \
