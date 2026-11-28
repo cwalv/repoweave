@@ -12,6 +12,7 @@
     "operator_branches",
     "records",
     "repos",
+    "unread",
     "unreadable_projects"
   ],
   "properties": {
@@ -87,6 +88,13 @@
           "type": "null"
         }
       ]
+    },
+    "unread": {
+      "description": "Each thing status set out to read and could not, with why. Empty, not absent, when every read succeeded. Status exits 3 when this, or `unreadable_projects`, holds anything, or `unreadable_op` or an `aligned` entry's `unreadable` is present: what it printed is not the whole of what it reports on.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/UnreadReading"
+      }
     },
     "unreadable_op": {
       "description": "Why the operation record this workspace holds, or the one its lease names, cannot be read, as the refusal every other verb prints says it, naming the verb that ends the operation. Absent when there is no such record or it reads.",
@@ -939,6 +947,53 @@
         }
       }
     },
+    "Reading": {
+      "description": "What a read `UnreadReading` names was for.",
+      "oneOf": [
+        {
+          "description": "A project's branch records.",
+          "type": "string",
+          "enum": [
+            "branch-records"
+          ]
+        },
+        {
+          "description": "What a project's workspace is aligned for.",
+          "type": "string",
+          "enum": [
+            "workspace-alignment"
+          ]
+        },
+        {
+          "description": "A project's branch record against the one its workspace last saw.",
+          "type": "string",
+          "enum": [
+            "record-change"
+          ]
+        },
+        {
+          "description": "Where a member stands against what its project expects.",
+          "type": "string",
+          "enum": [
+            "member-alignment"
+          ]
+        },
+        {
+          "description": "A member's local branches.",
+          "type": "string",
+          "enum": [
+            "member-branches"
+          ]
+        },
+        {
+          "description": "A member's pin against its checkout.",
+          "type": "string",
+          "enum": [
+            "member-pin"
+          ]
+        }
+      ]
+    },
     "RecordOutput": {
       "description": "One weave branch's record, as `rwv branch list --json` carries it.",
       "oneOf": [
@@ -1248,6 +1303,27 @@
           ]
         }
       ]
+    },
+    "UnreadReading": {
+      "description": "A read `rwv status` could not make.",
+      "type": "object",
+      "required": [
+        "error",
+        "reading",
+        "subject"
+      ],
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "reading": {
+          "$ref": "#/definitions/Reading"
+        },
+        "subject": {
+          "description": "The project, or the member's path, it was reading.",
+          "type": "string"
+        }
+      }
     },
     "UnreadableProject": {
       "type": "object",
