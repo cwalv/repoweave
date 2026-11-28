@@ -119,18 +119,38 @@ impl Transcript {
     }
 
     fn normalized(&self, text: &str) -> String {
-        let mut text = text.to_owned();
-        let mut roots: Vec<&(PathBuf, &'static str)> = self.roots.iter().collect();
-        roots.sort_by_key(|(path, _)| std::cmp::Reverse(path.as_os_str().len()));
-        for (root, name) in roots {
-            text = text.replace(&root.display().to_string(), name);
-        }
         let tmp = std::env::temp_dir();
-        for form in [repoweave::path_spelling::resolve(&tmp).ok(), Some(tmp)]
-            .into_iter()
+        let tmp_forms = [repoweave::path_spelling::resolve(&tmp).ok(), Some(tmp)];
+        let mut spellings: Vec<(String, &'static str)> = self
+            .roots
+            .iter()
+            .map(|(root, name)| (root.as_path(), *name))
+            .chain(
+                tmp_forms
+                    .iter()
+                    .flatten()
+                    .map(|form| (form.as_path(), "<tmp>")),
+            )
+            .flat_map(|(path, name)| {
+                let wire = repoweave::path_spelling::wire_path(path);
+                let in_a_url = (!wire.starts_with('/')).then(|| (format!("/{wire}"), name));
+                [
+                    Some((path.display().to_string(), name)),
+                    in_a_url,
+                    Some((wire, name)),
+                ]
+            })
             .flatten()
-        {
-            text = text.replace(&form.display().to_string(), "<tmp>");
+            .collect();
+        spellings.sort_by_key(|(spelling, _)| std::cmp::Reverse(spelling.len()));
+        let mut text = text.to_owned();
+        for (spelling, name) in &spellings {
+            text = text.replace(spelling.as_str(), name);
+        }
+        if cfg!(windows) {
+            let mut names: Vec<&str> = spellings.iter().map(|(_, name)| *name).collect();
+            names.dedup();
+            text = separators_after(&text, &names);
         }
         placement_counts_hidden(&ages_hidden(&shas_hidden(&scratch_names_hidden(&text))))
     }
@@ -291,5 +311,27 @@ fn ages_hidden(text: &str) -> String {
         out.push(chars[i]);
         i += 1;
     }
+    out
+}
+
+/// `text` with each `\` in a path that begins at one of `names` read as `/`,
+/// the separator the transcripts are recorded with.
+fn separators_after(text: &str, names: &[&str]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((at, name)) = names
+        .iter()
+        .filter_map(|name| rest.find(name).map(|at| (at, *name)))
+        .min_by_key(|(at, _)| *at)
+    {
+        out.push_str(&rest[..at + name.len()]);
+        rest = &rest[at + name.len()..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || "'\"`)".contains(c))
+            .unwrap_or(rest.len());
+        out.push_str(&rest[..end].replace('\\', "/"));
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
     out
 }
