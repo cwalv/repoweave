@@ -1779,6 +1779,32 @@
           "type": "object",
           "required": [
             "absolute_path",
+            "kind",
+            "trees"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "abandoned-trash"
+              ]
+            },
+            "trees": {
+              "description": "The trees left in it, each an absolute path.",
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/WirePath"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "absolute_path",
             "derived",
             "error",
             "kind"
@@ -3608,6 +3634,31 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "workweave_name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "description": "A registered workweave whose project checkout is gone, as a `rwv workweave delete` or retiring landing cut short after removing its checkouts leaves it. `--fix` runs the delete, which refuses where anything unlanded is at stake.",
+          "type": "object",
+          "required": [
+            "unfinished-delete"
+          ],
+          "properties": {
+            "unfinished-delete": {
+              "type": "object",
+              "required": [
+                "project",
+                "workweave_name"
+              ],
+              "properties": {
+                "project": {
+                  "type": "string"
                 },
                 "workweave_name": {
                   "type": "string"
