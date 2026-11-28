@@ -621,23 +621,23 @@ struct Wrote {
 
 /// The backup `from` renamed `to` in one ref transaction, from the tip it
 /// holds; a rename a kill cut short after its transaction stands as done.
-fn rename_taken_back(bracket: &mut Bracket, from: &str, to: &str) -> Result<(), VcsError> {
+fn rename_taken_back(bracket: &mut Bracket, from: &BackupRef, to: &str) -> Result<(), VcsError> {
     let dir = bracket.dir().to_path_buf();
     let (old, new) = (
-        super::backup::backup_ref(&BackupName::new(from)),
+        super::backup::backup_ref(&BackupName::new(from.name.as_str())),
         super::backup::backup_ref(&BackupName::new(to)),
     );
-    let Some(tip) = GitVcs::ref_tip(&dir, &old)? else {
+    if GitVcs::ref_tip(&dir, &old)?.is_none() {
         return match GitVcs::ref_tip(&dir, &new)? {
             Some(_) => Ok(()),
             None => Err(bracket_failed(
                 bracket,
                 Vec::new(),
-                format!("backup {from} is gone, and {to} does not stand"),
+                format!("backup {} is gone, and {to} does not stand", from.name),
             )),
         };
-    };
-    let tip = tip.id().as_str().to_owned();
+    }
+    let tip = &from.commit;
     let transaction = format!("start\ncreate {new} {tip}\ndelete {old} {tip}\ncommit\n");
     let done = bracket.git_with_input(["update-ref", "--stdin"], transaction.as_bytes())?;
     if let Err(said) = ran(&done) {
@@ -968,7 +968,7 @@ fn steps(at: At<'_>, mut bracket: Bracket, marker: &Marker) -> Result<Wrote, Vcs
         bracket.reached(3)?;
         crate::test_pause::point("restorebackup-renamed");
         out.renamed = Some((
-            BackupName::new(backup.as_str()),
+            BackupName::new(backup.name.as_str()),
             BackupName::new(renamed.as_str()),
         ));
     }
@@ -1215,14 +1215,18 @@ fn named_by_intent(intent: &Intent) -> Vec<BackupRef> {
             backup,
             keep_first,
             kept,
+            taken_back,
             ..
-        } => vec![
-            backup.clone(),
-            BackupRef {
+        } => std::iter::once(backup.clone())
+            .chain(taken_back.iter().map(|name| BackupRef {
+                name: name.clone(),
+                commit: backup.commit.clone(),
+            }))
+            .chain(std::iter::once(BackupRef {
                 name: keep_first.clone(),
                 commit: kept.as_str().to_owned(),
-            },
-        ],
+            }))
+            .collect(),
         Intent::Carry(carry) => std::iter::once(carry.backup.clone())
             .chain(carry.finish_backup.clone())
             .collect(),
@@ -1258,17 +1262,38 @@ fn named_by_record(body: &RecordBody) -> Vec<BackupRef> {
 /// ref is gone while the commit it held is still in the store.
 pub(super) fn unanchored(dir: &Path, private_dir: &Path) -> Result<Vec<BackupRef>, VcsError> {
     let mut named = Vec::new();
+    let mut renaming = None;
     if let Ok(Some(marker)) = super::bracket::read_marker(private_dir) {
         named.extend(named_by_intent(&marker.intent));
+        if let Intent::RestoreBackup {
+            backup,
+            taken_back: Some(renamed),
+            ..
+        } = &marker.intent
+        {
+            renaming = Some((backup.name.clone(), renamed.clone()));
+        }
     }
     if let Some(record) = checkout_record::read(private_dir)? {
         named.extend(named_by_record(&record.body));
     }
+    let stands = |name: &str| {
+        GitVcs::ref_tip(
+            dir,
+            &format!("{}/{name}", super::RwvRef::Backup.namespace()),
+        )
+        .map(|tip| tip.is_some())
+    };
     let mut gone: Vec<BackupRef> = Vec::new();
     for backup in named {
-        let refname = format!("{}/{}", super::RwvRef::Backup.namespace(), backup.name);
-        if gone.contains(&backup) || GitVcs::ref_tip(dir, &refname)?.is_some() {
+        if gone.contains(&backup) || stands(&backup.name)? {
             continue;
+        }
+        if let Some((from, to)) = &renaming {
+            let made_only_by_the_rename = backup.name == *to;
+            if made_only_by_the_rename || backup.name == *from && stands(to)? {
+                continue;
+            }
         }
         let commit = format!("{}^{{commit}}", backup.commit);
         if GitVcs::run(["cat-file", "-e", commit.as_str()], dir).is_ok() {

@@ -701,6 +701,7 @@ fn a_killed_restore_names_its_backup_in_doctor_and_status_json() {
         .collect();
     assert_eq!(held.len(), 1, "{status:#}");
     assert_eq!(held[0]["restoring"], restoring, "{status:#}");
+}
 
 fn taken_back(set_aside: &str) -> String {
     set_aside.replace("/set-aside-", "/set-aside-taken-back-")
@@ -761,11 +762,17 @@ fn a_take_back_killed_before_or_after_its_rename_is_finished_by_running_it_again
                     "{point}: {names:?}"
                 )
             }
-            _ => assert!(
-                names.contains(&renamed) && !names.contains(&name),
-                "{point}: {names:?}"
-            ),
+            _ => {
+                assert!(
+                    names.contains(&renamed) && !names.contains(&name),
+                    "{point}: {names:?}"
+                );
+                let refusal = refused(&["backup", "drop", ALPHA, &renamed], &weave.ws);
+                assert!(refusal.contains("cut short"), "{point}: {refusal}");
+            }
         }
+        let doctor = describe(&run(&["doctor"], &weave.ws));
+        assert!(!doctor.contains("unanchored-backup"), "{point}: {doctor}");
         weave.restore(&[&name, "--merge"]);
         assert_eq!(
             weave.read("b.txt"),
