@@ -1710,8 +1710,8 @@ record would stay. The finding is reported by the doctor of the workspace the
 checkout belongs to, and carries the checkout's path.
 
 **What to do:** `rwv doctor --fix` in that workspace releases the record. The
-files are as git left them, and what the operation kept stays listed in
-`rwv backup list`: nothing is lost.
+files are as git left them, and the restore points the operation kept stay
+listed in `rwv restore-point list`: nothing is lost.
 
 ### `unrecognized-starting-state-ref`
 

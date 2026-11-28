@@ -673,7 +673,7 @@ pub enum CheckViolation {
     /// A stop a checkout's record holds, which the checkout no longer stands
     /// at: the operator moved HEAD with git while the stop waited, so no verb
     /// continues it. `--fix` run in the checkout's own workspace releases the
-    /// record; what the operation kept stays in `rwv backup list`.
+    /// record; the restore points the operation kept stay in `rwv restore-point list`.
     EndedOutsideRecord {
         /// The workweave the checkout lives in; `None` for the primary.
         workweave: Option<WorkweaveId>,
@@ -9810,7 +9810,7 @@ impl CheckViolation {
                 format!(
                     "{location}: ended-outside-record — a stopped operation's record, its checkout \
                          moved on with git; run `rwv doctor --fix` in that checkout's workspace to \
-                         release it (what the operation kept stays in `rwv backup list`)"
+                         release it (the restore points the operation kept stay in `rwv restore-point list`)"
                 )
             }
             CheckViolation::UnrecognizedStartingStateRef {
@@ -12781,8 +12781,8 @@ fn apply_finding_repairs(
                         Ok(true) => {
                             outln!(
                                 "[fixed] core: ended-outside-record for {}: the record of \
-                                     the stop its checkout moved on from released (what the \
-                                     operation kept stays in `rwv backup list`)",
+                                     the stop its checkout moved on from released (the restore \
+                                     points the operation kept stay in `rwv restore-point list`)",
                                 location_of(workweave, repo)
                             );
                             true
