@@ -202,6 +202,22 @@ A violation prints the shortest trace from an initial state, and for
   process is gone (`--mut-takeover-with-record`); a dead claim waited on
   (`--mut-dead-waited-on`); and a takeover that removes without comparing
   (`--mut-blind-takeover`).
+- `trash.rs`: a tree removed through the trash, with no operation record.
+  `rwv member remove --delete` commits the manifest's removal, judges the
+  clone again against the first judgment, renames it into a `.rwv-trash`
+  slot beside it and deletes the slot; `rwv workweave delete`, its
+  checkouts already gone, renames the workweave's directory into the trash,
+  deletes it, and forgets the index entry last, which is how a rerun finds
+  it. rwv is killed between any two steps; running the verb again deletes a
+  standing slot unjudged and judges afresh what still stands at its path,
+  and `rwv doctor --fix` deletes abandoned trash. The operator commits in a
+  member's clone, and pushes, at any time before the verb's last read. A
+  commit no remote has deleted is `LOSS`; a committed manifest naming a
+  member whose clone is gone is `WRONG-WRITE`. Mutants: no second read
+  before the rename (`--mut-no-recheck`), the clone trashed before the
+  manifest's removal is committed (`--mut-trash-before-commit`), and the
+  index entry forgotten before the directory goes, leaving a directory no
+  rerun can name (`--mut-forget-first`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -547,6 +563,7 @@ The bounds each explorer reaches there:
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
 | `partial-abort` | 3 targets, 6 kills, 3 holds, held or interrupted | |
 | `claim` | 2 waiters, budget 4, 4 record changes, 2 kills, with and without locks | |
+| `trash` | member remove at 8 kills, 4 edits; workweave delete at 8 kills | |
 | `member-move` | 8 kills | |
 | `clear` | 8 kills, 4 edits | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
