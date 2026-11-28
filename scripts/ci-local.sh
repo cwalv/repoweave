@@ -148,6 +148,12 @@
 
 set -euo pipefail
 
+# The tripwire `rwv` comes first on PATH for every stage, so a test spawn that
+# inherits this PATH, rather than getting the build under test first from the
+# harness, fails naming the tripwire instead of finding an installed rwv.
+PATH="$(cd "$(dirname "$0")" && pwd)/path-tripwire:$PATH"
+export PATH
+
 # The temp root every stage makes its fixtures under. A runner's TMPDIR is
 # used as given. With none, the root is under the user's cache directory, on
 # the disk the home directory is on, not /tmp, which some hosts mount as

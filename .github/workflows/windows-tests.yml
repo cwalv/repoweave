@@ -258,6 +258,7 @@ jobs:
         env:
           TESTS: ${{ github.event.inputs.tests }}
         run: |
+          export PATH="$PWD/scripts/path-tripwire:$PATH"
           args=()
           if [ -z "${TESTS:-}" ]; then
             echo "Full suite but the scenario binary, which the scenario job runs."
@@ -328,5 +329,6 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
+          export PATH="$PWD/scripts/path-tripwire:$PATH"
           echo "Shard $SHARD of the scenario binary alone; the suite job runs every other target."
           bash scripts/test-shard.sh --only-test scenario "$SHARD" --locked --no-fail-fast --features test-pause

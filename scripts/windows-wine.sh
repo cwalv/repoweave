@@ -309,7 +309,7 @@ run_one() {
 export -f run_wine run_one
 export WINE_CACHE="$cache" WINE_RUN_DIR="$run_dir" WINE_PACKAGE_DIR="$package_dir"
 export WINE_WINDOWS_CARGO="$(winpath "$windows_toolchain/bin/cargo.exe")"
-export WINE_WINDOWS_PATH="$(winpath "$mingit/cmd");$(winpath "$mingit/usr/bin");$(winpath "$windows_toolchain/bin");$(winpath "$binutils")"
+export WINE_WINDOWS_PATH="$(winpath "$package_dir/scripts/path-tripwire");$(winpath "$mingit/cmd");$(winpath "$mingit/usr/bin");$(winpath "$windows_toolchain/bin");$(winpath "$binutils")"
 export WINE_LIBRARY_PATH="$(winpath "$mingw_lib")"
 
 cargo test --no-run --target "$TARGET" --features test-pause \

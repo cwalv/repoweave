@@ -1,0 +1,6 @@
+#!/bin/sh
+# First on the test suite's PATH. A test runs this build's rwv, and anything
+# that looks rwv up by name gets it, through a harness helper that puts the
+# build first; whatever finds this instead inherited the suite's PATH.
+echo "rwv path tripwire: \`rwv $*\` in $PWD found rwv on the PATH the test suite inherited, not the build under test; spawn it through a helper that puts the build first on PATH" >&2
+exit 1
