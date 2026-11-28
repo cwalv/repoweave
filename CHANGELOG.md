@@ -196,7 +196,8 @@ beyond that base onto <tip>`. A sync that merges still refuses.
 - `rwv restore-point show <repo> <name>...` shows the paths a restore point
   holds, each with how it differs from the checkout, and the commits it holds
   that no branch reaches; with `-- <path>`, one version of a path
-  (`--next-commit`, `--carried`).
+  (`--next-commit`, `--carried`). `--history` lists the values an abort's
+  slot has held, newest first, with when and the verb that wrote each.
 - `rwv restore-point restore <repo> <name> [-- <paths>...]` puts versions back
   in the checkout, first keeping what stands as a new restore point; a path
   changed since is left and named. `--whole` puts the whole checkout back as it
@@ -209,7 +210,7 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   operation names is never dropped.
 - A restore point a stopped or interrupted write names whose ref was deleted
   outside rwv is named again at the commit the write recorded: by
-  `rwv doctor --fix` (finding `unanchored-backup`; `rwv status` reports the
+  `rwv doctor --fix` (finding `unanchored-restore-point`; `rwv status` reports the
   checkout as `unanchored`), and by every verb that finishes, continues or
   walks away from that write, before anything else.
 
@@ -222,6 +223,15 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   a restore point, then releases them), and `checkout-unrecorded-clean` (a
   clean checkout whose record of its moves was cleared; `--fix`, or the next
   verb that leases its workspace, records it at its tip).
+- `ended-outside-record`: a checkout's record of a stopped operation stands,
+  but the checkout was moved with the VCS while the stop waited, so no verb
+  would continue it; `--fix` in its workspace releases the record, and the
+  restore points the operation kept stay listed.
+- `abandoned-trash`: a removal cut short left trees in a `.rwv-trash`
+  directory; `--fix` deletes them, as does the removal run again.
+- `workweave-tree-integrity` `unfinished-delete`: a workweave delete, or a
+  landing's `--retire`, was cut short after the checkouts went; `--fix` runs
+  `rwv workweave delete <name>` to finish it.
 - `rwv doctor --fix --take-files-as-edits` records, for each checkout on a
   branch that differs from its HEAD and whose VCS holds no record of where it
   last stood (`edits` `drift left in place`), that its files stand on the
@@ -258,6 +268,13 @@ guess.
   another user owns that denies the access emptying it needs. On Windows the
   same check runs before anything is removed, and the read-only attribute is
   cleared on what the user may delete.
+- A member clone or a workweave that a verb removes is first moved out of its
+  path into a `.rwv-trash` directory beside it, then deleted there, so a kill
+  during the delete leaves it gone rather than half there; the removal run
+  again finishes it. Just before the move the tree is read again, and one that
+  changed since it was judged (a commit, a branch or an edit made meanwhile)
+  is left untouched (`changed-since-judged`). Where no trash can be made, the
+  tree is deleted where it stands, and the verb says so.
 
 ### Waiting on another rwv
 
@@ -278,18 +295,34 @@ released at once, not when the operating system next closes the file.
   commit, unresolved, untracked) on its row, and as `edits` under `--json`, and
   names the verb that restores a missing checkout or weave-root link.
 - `--json` on `rwv branch create`, `rename`, `set-history` and `set-mode`,
-  `rwv workweave create`, `rwv member move`, `rwv restore-point show` and
-  `rwv restore-point restore`.
+  `rwv workweave create`, `rwv member move`, `rwv adopt`,
+  `rwv restore-point show` and `rwv restore-point restore`.
 - `rwv explain <verb>` prints the schema URLs its bundle names, and
   `--schema` prints each schema in full.
 - `rwv prime` lists the working verbs of where it runs.
 - `rwv each -V` prints its version.
+- On Windows, every path in a command rwv prints for you to run is spelled
+  with `/` (`C:/work/weave`), which every shell and git read back as the path,
+  and paths in a message's prose are spelled as Windows spells them.
 
+### Windows
+
+- A replay records every pick through a shell that cannot start a program:
+  the line git runs after each pick, and the sequence editor that keeps git's
+  plan, use the shell's own builtins alone, so a landing or sync never reads a
+  replay as unrecorded for want of a program the shell could start.
+- Writing the index leaves no handle open on it, so git and the next writer
+  can replace it.
+- Removing a linked checkout runs git from outside it, since Windows deletes
+  no directory a process stands in.
+- `rwv doctor --fix` on a moved weave carries a `file://` url under the old
+  root, a drive path included.
 ### Refusals
 
 New: `adopt-pool-differs`, `adopt-pool-occupied`, `adopt-shared-member`,
 `adopt-source-not-a-project`, `adopt-workweave-unverified`,
-`branch-not-splittable`, `conflict-markers-left`, `init-inside-weave`,
+`branch-not-splittable`, `changed-since-judged`, `conflict-markers-left`,
+`init-inside-weave`,
 `integration-swap-unavailable`, `interrupted-write-moved`,
 `repo-already-in-project`, `revision-not-found`,
 `rival-integrations-enabled`, `selector-matched-nothing` and
