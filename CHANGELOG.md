@@ -118,8 +118,8 @@ or any of the project's workweaves.
   `unparseable-project` `unknown-key`, naming the repair and, where the key is
   nearest one a verb writes, that verb with the value written under it.
   `rwv doctor --fix` removes such keys, and a retired `[lock]` table, keeping
-  the checkout as a backup first and committing only the removal; it never
-  renames a key.
+  the checkout as a restore point first and committing only the removal; it
+  never renames a key.
 - A project whose only manifest is an earlier release's `rwv.yaml` migrates by
   verbs: `rwv init <name> --history <h> --adopt-project-repo` makes the
   repository at `projects/<name>/` the project, and `rwv member add --adopt
@@ -171,7 +171,7 @@ beyond that base onto <tip>`. A sync that merges still refuses.
 - `--continue --take-as-finished` on `rwv sync` and `rwv land` takes a rebased
   branch that no record the rebase kept describes (`replay-unrecorded`) as it
   stands: the relock pins it, no other pin moves by a guess, and the rebased
-  backup is kept after the operation ends.
+  restore point is kept after the operation ends.
 - `--continue` of `sync`, `land`, `pull`, `update --remote` or `cherry-pick`
   refuses while a file marked resolved still holds conflict-marker lines
   (`conflict-markers-left`), naming each repo, path and line;
@@ -180,22 +180,38 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   checkout the operator moved since, refuses the continue as
   `interrupted-write-moved`. `--abandon-interrupted` on the operation's
   `--continue` or on `rwv abort` ends it where the checkout stands, keeping
-  what it held as a backup; on `rwv doctor --fix` it does the same for a write
-  of rwv's own that no operation owns.
+  what it held as a restore point; on `rwv doctor --fix` it does the same for
+  a write of rwv's own that no operation owns.
+- An abort that meets a checkout another process holds, or one an rwv write
+  was cut short in, restores every other checkout, keeps the operation's
+  record and names what ends it: the wait, or `--abandon-interrupted`. Run
+  again once it clears, `rwv abort` ends the operation.
+- Where the target tracks, byte for byte, a generated file the workspace holds
+  untracked, `rwv sync` and `rwv land` take that file out of the move's way as
+  a step of the operation, which `rwv abort` puts back.
 - `rwv abort` takes `--json`.
 
-### Backups
+### Restore points
 
-- `rwv backup show <repo> <name>...` shows the paths a backup holds, each with
-  how it differs from the checkout, and the commits it holds that no branch
-  reaches; with `-- <path>`, one version of a path (`--next-commit`,
-  `--carried`).
-- `rwv backup restore <repo> <name> [-- <paths>...]` puts versions back in the
-  checkout, first keeping what stands as a new backup; a path changed since is
-  left and named. `--whole` puts the whole checkout back as it stood.
-- `rwv backup drop --dropping-kept-versions` drops a backup that is the only
-  home of versions rwv kept, such as set-aside edits; a backup a stopped
+- `rwv restore-point show <repo> <name>...` shows the paths a restore point
+  holds, each with how it differs from the checkout, and the commits it holds
+  that no branch reaches; with `-- <path>`, one version of a path
+  (`--next-commit`, `--carried`).
+- `rwv restore-point restore <repo> <name> [-- <paths>...]` puts versions back
+  in the checkout, first keeping what stands as a new restore point; a path
+  changed since is left and named. `--whole` puts the whole checkout back as it
+  stood.
+- Taking back every edit a `set-aside` restore point holds renames it
+  `set-aside-taken-back`, and the restore prints the new name: it is no longer
+  the only home of those versions, so `rwv restore-point prune` can take it.
+- `rwv restore-point drop --dropping-kept-versions` drops a restore point that
+  is the only home of versions rwv kept, such as set-aside edits; one a stopped
   operation names is never dropped.
+- A restore point a stopped or interrupted write names whose ref was deleted
+  outside rwv is named again at the commit the write recorded: by
+  `rwv doctor --fix` (finding `unanchored-backup`; `rwv status` reports the
+  checkout as `unanchored`), and by every verb that finishes, continues or
+  walks away from that write, before anything else.
 
 ### `rwv doctor`
 
@@ -203,9 +219,14 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   `checkout-interrupted` and `interrupted-checkout-write` (a write cut short,
   with the verb that finishes it), and `orphaned-record` (an operation's step
   records that no operation record claims; `--fix` keeps what only they hold as
-  a backup, then releases them), and `checkout-unrecorded-clean` (a clean
-  checkout whose record of its moves was cleared; `--fix`, or the next verb
-  that leases its workspace, records it at its tip).
+  a restore point, then releases them), and `checkout-unrecorded-clean` (a
+  clean checkout whose record of its moves was cleared; `--fix`, or the next
+  verb that leases its workspace, records it at its tip).
+- `rwv doctor --fix --take-files-as-edits` records, for each checkout on a
+  branch that differs from its HEAD and whose VCS holds no record of where it
+  last stood (`edits` `drift left in place`), that its files stand on the
+  branch's tip, so every difference reads as an edit from then on; nothing is
+  written to the files.
 - `rwv doctor --fix` commits what its regeneration rewrote, one commit per
   project repo naming the findings it repaired; a rewritten file that also held
   uncommitted edits keeps the rewrite uncommitted, and the fix says so.
@@ -234,7 +255,19 @@ guess.
 - `rwv init --no-activate` creates a project beside the active one.
 - `rwv workweave delete` and `rwv land --retire` remove a read-only directory
   the user owns, and refuse up front, as `unremovable-entries`, a directory
-  another user owns that denies the access emptying it needs.
+  another user owns that denies the access emptying it needs. On Windows the
+  same check runs before anything is removed, and the read-only attribute is
+  cleared on what the user may delete.
+
+### Waiting on another rwv
+
+A verb that finds another rwv holding the state claim, or the landing claim
+on its target, waits for as long as that process runs, however slowly a
+loaded host lets it, instead of refusing once a fixed budget passes. It still
+refuses (`state-claim-held`, naming the holder) where nothing shows the
+holder running: its lock is free, or the filesystem has no locks, and the
+claim has not changed within the budget. On Windows, a hold rwv lets go of is
+released at once, not when the operating system next closes the file.
 
 ### Output
 
@@ -245,8 +278,8 @@ guess.
   commit, unresolved, untracked) on its row, and as `edits` under `--json`, and
   names the verb that restores a missing checkout or weave-root link.
 - `--json` on `rwv branch create`, `rename`, `set-history` and `set-mode`,
-  `rwv workweave create`, `rwv member move`, `rwv backup show` and
-  `rwv backup restore`.
+  `rwv workweave create`, `rwv member move`, `rwv restore-point show` and
+  `rwv restore-point restore`.
 - `rwv explain <verb>` prints the schema URLs its bundle names, and
   `--schema` prints each schema in full.
 - `rwv prime` lists the working verbs of where it runs.
