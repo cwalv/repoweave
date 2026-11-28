@@ -771,22 +771,15 @@ fn abort_never_resolves_a_tag_name_in_an_owner_records_tip_slot() {
 }
 
 // ---------------------------------------------------------------------------
-// Case: a checkout held by another process — abort refuses before anything
-// moves, op-state retained, retry succeeds once the hold is gone
+// Case: a checkout held by another process — abort restores every other
+// repo, leaves the held one, keeps the op, and the rerun ends it once the
+// hold is gone
 // ---------------------------------------------------------------------------
 
-/// A checkout held by another process (its `.git/index.lock` stands) is read
-/// as busy when abort plans: abort restores every repo of the operation or
-/// none, so it refuses before anything moves, naming the held checkout and
-/// the wait that clears it, and keeps the op and its savepoints for the
-/// rerun, which ends the op once the hold is gone.
-#[test]
-fn abort_refuses_a_held_checkout_before_anything_moves_and_retries() {
-    let tmp = common::tempdir().unwrap();
-    let ws = make_fixture(tmp.path(), "primary");
-
-    let op_id = "20991231T000099Z";
-
+/// An operation whose server moved, with the project checkout held by
+/// another process (its `.git/index.lock` stands) when abort plans.
+fn held_project_fixture(parent: &Path, op_id: &str) -> (Fixture, String, PathBuf) {
+    let ws = make_fixture(parent, "primary");
     let server_savepoint = common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]);
     let server_converged = make_commit(
         &ws.server_dir,
@@ -795,7 +788,6 @@ fn abort_refuses_a_held_checkout_before_anything_moves_and_retries() {
         "server: converged",
     );
     let project_savepoint = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
-
     plant_savepoint(&ws.server_dir, op_id, &server_savepoint);
     plant_savepoint(&ws.project_dir, op_id, &project_savepoint);
     plant_owner_record(
@@ -804,9 +796,19 @@ fn abort_refuses_a_held_checkout_before_anything_moves_and_retries() {
         "relock",
         &[(SERVER_PATH, &server_converged)],
     );
-
-    let index_lock = ws.server_dir.join(".git/index.lock");
+    let index_lock = ws.project_dir.join(".git/index.lock");
     std::fs::write(&index_lock, b"").unwrap();
+    (ws, server_savepoint, index_lock)
+}
+
+/// Abort meeting a checkout another process holds restores every other repo
+/// of the operation, leaves the held one as it is, keeps the op and names
+/// the wait; the rerun, once the hold is gone, ends the op.
+#[test]
+fn abort_restores_around_a_held_checkout_keeps_the_op_and_the_rerun_ends_it() {
+    let tmp = common::tempdir().unwrap();
+    let op_id = "20991231T000099Z";
+    let (ws, server_savepoint, index_lock) = held_project_fixture(tmp.path(), op_id);
     let project_before = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
 
     let output = rwv()
@@ -814,34 +816,34 @@ fn abort_refuses_a_held_checkout_before_anything_moves_and_retries() {
         .current_dir(&ws.root)
         .output()
         .expect("rwv abort");
-    let stderr = common::cli::refused(&output, RefusalKind::ForeignTip);
+    let stderr = common::cli::refused(&output, RefusalKind::CheckoutBusy);
+    assert!(stderr.contains("is held by"), "{stderr}");
     assert!(
-        stderr.contains(&format!("{SERVER_PATH}: is held by")),
+        stderr.contains("abort restored everything else")
+            && stderr.contains("the operation's record is kept"),
         "{stderr}"
     );
     assert!(
-        stderr.contains("nothing is restored: abort restores every repo of the operation or none"),
-        "{stderr}"
+        stderr.contains(&format!(
+            "wait for what holds {} to end",
+            ws.project_dir.display()
+        )) && stderr.contains("rerun:\n\trwv abort"),
+        "the choice names the wait and the rerun:\n{stderr}"
     );
-    assert!(stderr.contains("then rerun `rwv abort`"), "{stderr}");
 
     assert_eq!(
         common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
-        server_converged,
-        "the held repo is left exactly where it was"
+        server_savepoint,
+        "the repo no one holds is restored"
     );
     assert_eq!(
         common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]),
-        project_before
+        project_before,
+        "the held repo is left exactly where it was"
     );
-    assert!(refs_under(&ws.server_dir, "refs/rwv/backup/").is_empty());
     assert!(
         ws.root.join(".rwv-op").exists(),
-        "a refused abort keeps the op"
-    );
-    assert_eq!(
-        savepoint_sha(&ws.server_dir, op_id).as_deref(),
-        Some(server_savepoint.as_str()),
+        "the op is kept for the rerun"
     );
 
     std::fs::remove_file(&index_lock).unwrap();
@@ -850,4 +852,40 @@ fn abort_refuses_a_held_checkout_before_anything_moves_and_retries() {
         !ws.root.join(".rwv-op").exists(),
         "the rerun ends the op once the hold is gone"
     );
+    assert_eq!(
+        common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
+        server_savepoint
+    );
+}
+
+/// The rerun of an abort that left a held checkout, killed at each point an
+/// abort passes, is ended by the abort run again.
+#[cfg(feature = "test-pause")]
+#[test]
+fn the_rerun_after_a_held_checkout_killed_anywhere_is_ended_by_abort_again() {
+    for point in ["abort-begun", "abort-executed"] {
+        let tmp = common::tempdir().unwrap();
+        let op_id = "20991231T000099Z";
+        let (ws, server_savepoint, index_lock) = held_project_fixture(tmp.path(), op_id);
+        let partial = rwv()
+            .arg("abort")
+            .current_dir(&ws.root)
+            .output()
+            .expect("rwv abort");
+        common::cli::refused(&partial, RefusalKind::CheckoutBusy);
+        std::fs::remove_file(&index_lock).unwrap();
+
+        let mut rerun = common::rwv_std();
+        rerun.arg("abort").current_dir(&ws.root);
+        common::pause::Paused::spawn(rerun, point, &tmp.path().join("pause"))
+            .unwrap_or_else(|e| panic!("the rerun reaches {point}: {e}"))
+            .kill();
+        rwv().arg("abort").current_dir(&ws.root).assert().success();
+        assert!(!ws.root.join(".rwv-op").exists(), "{point}");
+        assert_eq!(
+            common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]),
+            server_savepoint,
+            "{point}"
+        );
+    }
 }

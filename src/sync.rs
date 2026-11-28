@@ -10043,6 +10043,9 @@ struct AbortTally {
     /// A checkout an rwv write was cut short in: left as it is, while every
     /// other step goes on.
     interrupted: bool,
+    /// A checkout another process held: left as it is, while every other
+    /// step goes on.
+    busy: bool,
     /// The operation the abort ends, whose own cut-short writes it names
     /// apart from another's.
     op: Option<op_state::OpId>,
@@ -10055,7 +10058,7 @@ struct AbortTally {
 
 impl AbortTally {
     fn clean(&self) -> bool {
-        !self.any_foreign && !self.any_failure && !self.interrupted
+        !self.any_foreign && !self.any_failure && !self.interrupted && !self.busy
     }
 
     /// Whether a step's result stops the steps after it.
@@ -10805,7 +10808,7 @@ fn abort_op(
     // refused (foreign-tip violation). The per-repo block above shows the
     // evidence (savepoint, tip, blocking commits); this block tells the
     // operator what to do about it.
-    if tally.any_foreign || tally.interrupted {
+    if tally.any_foreign || tally.interrupted || tally.busy {
         print_abort_recovery_options(&tally, "rwv abort");
     }
 
@@ -10826,7 +10829,7 @@ fn abort_op(
         name_unreached_rebased_backups(views, record, owner_workspace.as_path(), side);
         op_state::clear_owner_of(owner_workspace.as_path(), &op_id);
         views.leave_operation();
-    } else if tally.any_foreign || tally.interrupted {
+    } else if tally.any_foreign || tally.interrupted || tally.busy {
         eprintln!(
             "\nabort could not restore at least one repo; op-state retained at {} so \
              `rwv abort` reruns once each fix above is made.",
@@ -10845,6 +10848,13 @@ fn abort_op(
             RefusalKind::InterruptedWriteMoved,
             "abort restored everything else: an rwv write cut short in a checkout named above \
              stands, so that checkout is left as it is and the operation's record is kept"
+        );
+    }
+    if tally.busy && !tally.any_failure {
+        crate::refuse!(
+            RefusalKind::CheckoutBusy,
+            "abort restored everything else: a checkout named above is held by another \
+             process, so it is left as it is and the operation's record is kept for the rerun"
         );
     }
     if tally.any_failure {
@@ -12010,7 +12020,7 @@ impl StoreRestore {
 fn line_blocks(line: &crate::vcs::RestoreLine) -> bool {
     use crate::vcs::RestoreLine as L;
     match line {
-        L::Busy(_) | L::CannotSwitchBack { .. } | L::StoppedInTheWay { .. } => true,
+        L::CannotSwitchBack { .. } | L::StoppedInTheWay { .. } => true,
         L::SwitchBack { then, .. } | L::Cancel { then, .. } => line_blocks(then),
         _ => false,
     }
@@ -13103,7 +13113,7 @@ fn abort_leaving_target(
         }
     }
     print_abort_noise_summary(&tally.noise);
-    if tally.any_foreign {
+    if tally.any_foreign || tally.busy {
         print_abort_recovery_options(&tally, "rwv abort --leave-target");
     }
     if tally.clean() {
@@ -13116,15 +13126,23 @@ fn abort_leaving_target(
         }
         op_state::clear_lease_owned_by(owner.as_path(), owner.as_path());
         op_state::clear_owner_of(owner.as_path(), &record.id);
-    } else if tally.any_foreign {
+    } else if tally.any_foreign || tally.busy {
         eprintln!(
             "\nabort could not restore at least one repo of the source; op-state retained at {} \
              so `rwv abort --leave-target` reruns once each fix above is made.",
             owner.as_path().display()
         );
+        if tally.any_foreign {
+            crate::refuse!(
+                RefusalKind::ForeignTip,
+                "abort refused: a repo stands where abort cannot restore it"
+            );
+        }
         crate::refuse!(
-            RefusalKind::ForeignTip,
-            "abort refused: a repo stands where abort cannot restore it"
+            RefusalKind::CheckoutBusy,
+            "abort restored everything else of the source: a checkout named above is held by \
+             another process, so it is left as it is and the operation's record is kept for \
+             the rerun"
         );
     }
     if tally.any_failure {
@@ -14081,11 +14099,14 @@ fn report_line(
             None
         }
         L::Busy(by) => {
-            tally.any_foreign = true;
+            tally.busy = true;
             eprintln!("  {label}: is held by {by:?}; it is left as it is");
             tally.blocked.push((
                 named.clone(),
-                "wait for it to end, then rerun `rwv abort`".to_owned(),
+                format!(
+                    "wait for what holds {} to end; the rerun restores it",
+                    dir.display()
+                ),
             ));
             None
         }

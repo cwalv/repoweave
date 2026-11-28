@@ -270,8 +270,10 @@ that decide each target's line (`RestoreLine`):
   that another operation or no operation owns, gets the line
   `RestoreLine::Interrupted`: abort restores every other target, keeps the
   operation record, and names the choice for that target, which
-  `--abandon-interrupted` ends. A `Busy` line blocks the whole abort
-  (`line_blocks`, `src/sync.rs`): nothing is written.
+  `--abandon-interrupted` ends. A `Busy` line, a checkout another process
+  holds, and a branch every holder of which is busy, is treated the same way:
+  the others are restored, the record is kept, and the choice is the wait,
+  after which `rwv abort` run again ends the operation.
 - **A moved branch is put back from the tip the operation wrote.** A target at
   one of `RestoreTarget.wrote` (every tip the operation's journaled intents and
   records name, collected by `op_wrote` in `src/sync.rs` and matched literally) is

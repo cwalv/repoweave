@@ -404,7 +404,10 @@ is the restore: the restore executes those steps and decides nothing the plan
 did not. Any blocked step, or a landing's target judged moved as a unit,
 refuses the whole abort with one report naming each obstacle and the one
 command that ends the operation; nothing is written, `abort_begun` stays
-unset, and `--continue` stays open. The plan is made again under the retaken
+unset, and `--continue` stays open. A checkout another process holds, or one an rwv
+write was cut short in, is no blocked step: the abort restores every other
+target, keeps the record, and names what ends it (the rules are in
+[`vcs-checkout-writes.md`](./vcs-checkout-writes.md)). The plan is made again under the retaken
 claim and lease, judged again, and only then executed. The target's
 project-branch write runs first: a later write that loses a race leaves the
 target's lock behind its members, every commit on a branch, never a lock

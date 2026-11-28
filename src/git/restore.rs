@@ -108,6 +108,7 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
     let mut lines = Vec::new();
     let mut steps = Vec::new();
     let mut freed: Vec<std::path::PathBuf> = Vec::new();
+    let mut busy: Vec<(std::path::PathBuf, crate::vcs::BusyBy)> = Vec::new();
     let view = super::handle::open_store(run_in)?.view()?;
     let (checkouts, branches): (Vec<_>, Vec<_>) = targets
         .into_iter()
@@ -123,8 +124,9 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                 let dir = checkout.dir();
                 if !dir.exists() {
                     (RestoreLine::CheckoutGone, RestoreStep::Nothing)
-                } else if let Some(busy) = &seen.busy {
-                    (RestoreLine::Busy(busy.by.clone()), RestoreStep::Nothing)
+                } else if let Some(held) = &seen.busy {
+                    busy.push((dir.to_path_buf(), held.by.clone()));
+                    (RestoreLine::Busy(held.by.clone()), RestoreStep::Nothing)
                 } else if let Some(i) = seen
                     .interrupted
                     .as_ref()
@@ -234,9 +236,12 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
                             RefRestorePlan::Blocked { observed, held_at }
                                 if observed.as_ref().is_none_or(|o| target.wrote.contains(o)) =>
                             {
-                                RestoreLine::CannotSwitchBack {
-                                    branch: branch.clone(),
-                                    held_at: held_at.clone(),
+                                match held_by_busy(&busy, held_at) {
+                                    Some(by) => RestoreLine::Busy(by),
+                                    None => RestoreLine::CannotSwitchBack {
+                                        branch: branch.clone(),
+                                        held_at: held_at.clone(),
+                                    },
                                 }
                             }
                             RefRestorePlan::Blocked { observed, .. } => RestoreLine::Foreign {
@@ -257,6 +262,21 @@ pub(super) fn plan(run_in: &Path, targets: Vec<RestoreTarget>) -> Result<Restore
         steps.push(step);
     }
     Ok(RestorePlan { lines, steps })
+}
+
+/// What holds the first of `held_at`, where every one of them is a checkout
+/// this plan found busy.
+fn held_by_busy(
+    busy: &[(std::path::PathBuf, crate::vcs::BusyBy)],
+    held_at: &[std::path::PathBuf],
+) -> Option<crate::vcs::BusyBy> {
+    let by = |dir: &std::path::PathBuf| {
+        busy.iter()
+            .find(|(at, _)| super::same_location(at, dir))
+            .map(|(_, by)| by.clone())
+    };
+    let first = by(held_at.first()?)?;
+    held_at.iter().all(|dir| by(dir).is_some()).then_some(first)
 }
 
 /// Whether the checkout is attached as the operation left it: as at its
