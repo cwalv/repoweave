@@ -299,16 +299,18 @@ fn a_taker_whose_dead_claim_went_with_its_directory_takes_the_claim() {
     let dead_op: OpId = "1".parse().expect("op id");
     record(&gone, &dead_op);
     let vcs = repoweave::git::git_vcs();
-    let _dead = LandingClaim::take(
-        vcs.as_ref(),
-        &repoweave::views::Views::new(),
-        &project_dir,
-        &project(),
-        TARGET,
-        &dead_op,
-        &gone,
-    )
-    .expect("the dead op's claim");
+    drop(
+        LandingClaim::take(
+            vcs.as_ref(),
+            &repoweave::views::Views::new(),
+            &project_dir,
+            &project(),
+            TARGET,
+            &dead_op,
+            &gone,
+        )
+        .expect("the dead op's claim"),
+    );
     op_state::clear_owner(&gone);
     let [claim] = claim_files(&project_dir).try_into().expect("one claim");
 

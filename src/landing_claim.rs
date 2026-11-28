@@ -1432,7 +1432,7 @@ mod tests {
         let gone = tmp.path().join("gone");
         std::fs::create_dir_all(gone.join("projects")).unwrap();
         let path = claim_in(tmp.path());
-        let _orphan = take_within(path.clone(), &p(), "t", &op(1), &gone, Duration::ZERO).unwrap();
+        drop(take_within(path.clone(), &p(), "t", &op(1), &gone, Duration::ZERO).unwrap());
         take_within(path.clone(), &p(), "t", &op(2), tmp.path(), Duration::ZERO).unwrap();
         assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(2));
 
@@ -1474,7 +1474,7 @@ mod tests {
         let gone = tmp.join("gone");
         std::fs::create_dir_all(gone.join("projects")).unwrap();
         let path = claim_in(tmp);
-        let _dead = take_within(path.clone(), &p(), "t", &op(1), &gone, Duration::ZERO).unwrap();
+        drop(take_within(path.clone(), &p(), "t", &op(1), &gone, Duration::ZERO).unwrap());
         (path.clone(), path.read().unwrap(), holder(op(1), &gone))
     }
 
@@ -1784,8 +1784,7 @@ mod tests {
         );
         crate::op_state::write_owner(&carrying, &sync).unwrap();
         let path = claim_in(tmp.path());
-        let _held =
-            take_within(path.clone(), &p(), "t", &op(1), &carrying, Duration::ZERO).unwrap();
+        let held = take_within(path.clone(), &p(), "t", &op(1), &carrying, Duration::ZERO).unwrap();
         let next = tmp.path().join("next");
         std::fs::create_dir_all(next.join("projects")).unwrap();
         record(&next, &op(2));
@@ -1801,6 +1800,7 @@ mod tests {
         assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(1));
 
         std::fs::rename(&moved, &carrying).unwrap();
+        drop(held);
         crate::op_state::clear_owner(&carrying);
         take_within(path.clone(), &p(), "t", &op(2), &next, Duration::ZERO).unwrap();
         assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(2));
