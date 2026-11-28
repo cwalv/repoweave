@@ -9,7 +9,7 @@
 //! N. Every write compares what stands with the keep-first restore point the
 //! marker names: a component that changed since is never written.
 //!
-//! With `--set-aside` B is a set-aside. A `Paths` restore of every path that
+//! With `--set-aside` B is a set-aside restore point. A `Paths` restore of every path that
 //! leaves nothing of B's other version still to take back journals in its
 //! marker that it renames B taken back, and renames it after its writes, only
 //! where it left no path: a renamed B is no longer the only home of what it
@@ -83,7 +83,7 @@ pub struct Mutants {
 #[derive(Clone, Copy, Debug)]
 pub struct Cfg {
     pub what: What,
-    /// The backup is a set-aside.
+    /// The restore point is a set-aside.
     pub set_aside: bool,
     pub concurrent: bool,
     pub edits: u8,
@@ -140,7 +140,7 @@ struct Marker {
     failed: bool,
 }
 
-/// What a backup's name says it is.
+/// What a restore point's name says it is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 enum Mark {
     Plain,
@@ -326,7 +326,8 @@ fn left(s: &mut S) {
 
 /// Whether a restore planned from `s` against keep-first `kf` takes back
 /// every version the set-aside holds: a `Paths` restore of every path, with
-/// the other version standing as the backup holds it once it has written.
+/// the other version standing as the restore point holds it once it has
+/// written.
 fn takes_back_all(s: &S, cfg: &Cfg, kf: &Snap) -> bool {
     let What::Paths { version, .. } = cfg.what else {
         return false;
@@ -342,7 +343,7 @@ fn takes_back_all(s: &S, cfg: &Cfg, kf: &Snap) -> bool {
         })
 }
 
-/// Every version the backup holds stands in the checkout.
+/// Every version the restore point holds stands in the checkout.
 fn all_back(s: &S) -> bool {
     let mut held = BTreeSet::new();
     ids_of(&s.backup.0, &s.backup.1, &mut held);
@@ -356,7 +357,7 @@ fn rename_taken_back(s: &mut S) -> String {
         s.renamed_early = true;
     }
     s.mark = Mark::TakenBack;
-    "backup renamed taken back, in one ref transaction".into()
+    "restore point renamed taken back, in one ref transaction".into()
 }
 
 fn after_files(i: u8) -> Pc {

@@ -109,6 +109,13 @@
           ]
         },
         {
+          "description": "Edits a bring set aside, every one of them since taken back into the checkout: no longer the only home of what it holds.",
+          "type": "string",
+          "enum": [
+            "set-aside-taken-back"
+          ]
+        },
+        {
           "description": "The whole state before a carry, naming its plan; or what a carry's finish replaced.",
           "type": "string",
           "enum": [

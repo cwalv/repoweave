@@ -633,7 +633,10 @@ fn rename_taken_back(bracket: &mut Bracket, from: &BackupRef, to: &str) -> Resul
             None => Err(bracket_failed(
                 bracket,
                 Vec::new(),
-                format!("backup {} is gone, and {to} does not stand", from.name),
+                format!(
+                    "restore point {} is gone, and {to} does not stand",
+                    from.name
+                ),
             )),
         };
     }

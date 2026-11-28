@@ -210,13 +210,13 @@ A violation prints the shortest trace from an initial state, and for
   compare-and-swap, the set-back record last, and the same restore run
   again as the recovery. `MARKERS-UNSEEN` is its own kind: a conflicted
   path's next-commit entry replaced by stage 0 without `--resolve`. With
-  `--set-aside` the backup is a set-aside: a `Paths` restore of every path
-  that leaves nothing of the backup's other version to take back journals
-  in its marker that it renames the backup taken back, and does so after
+  `--set-aside` the restore point is a set-aside: a `Paths` restore of every path
+  that leaves nothing of its other version to take back journals
+  in its marker that it renames it taken back, and does so after
   its writes (step `N`) only where it left no path. A rename while a
-  version the backup holds is not in the checkout, the operator having
+  version it holds is not in the checkout, the operator having
   changed nothing since the restore read it, is `WRONG-WRITE`; such a
-  restore ending with the backup still marked a set-aside is
+  restore ending with the restore point still marked a set-aside is
   `RECORD-UNTRUTHFUL`. Mutants: the rename before the writes
   (`--mut-rename-first`), the rename despite a path left
   (`--mut-rename-despite-left`), and the decision held by the call and not

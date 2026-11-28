@@ -148,7 +148,10 @@ impl Weave {
         let head = self.git(&["rev-parse", "HEAD"]);
         let tip = format!("main/{}", &head[..12]);
         self.git(&["update-ref", &format!("refs/rwv/backup/{tip}"), &head]);
-        let kept = kept_name(&succeed(&["backup", "restore", ALPHA, &tip], &self.ws));
+        let kept = kept_name(&succeed(
+            &["restore-point", "restore", ALPHA, &tip],
+            &self.ws,
+        ));
         let state = self.git(&["rev-parse", &format!("refs/rwv/backup/{kept}")]);
         let name = format!("main/set-aside-{}", &state[..12]);
         self.git(&["update-ref", &format!("refs/rwv/backup/{name}"), &state]);
@@ -707,8 +710,8 @@ fn taken_back(set_aside: &str) -> String {
     set_aside.replace("/set-aside-", "/set-aside-taken-back-")
 }
 
-/// Taking back every edit of a set-aside renames it taken back: the backup
-/// stays, and `rwv backup drop` takes it with no consent to drop kept
+/// Taking back every edit of a set-aside renames it taken back: the restore
+/// point stays, and `rwv restore-point drop` takes it with no consent to drop kept
 /// versions, which it needed before.
 ///
 /// A restore that never renames reddens the drop at the end of this test.
@@ -716,7 +719,7 @@ fn taken_back(set_aside: &str) -> String {
 fn a_full_take_back_renames_the_set_aside_and_ends_its_only_home() {
     let weave = Weave::new();
     let name = weave.set_aside();
-    let refusal = refused(&["backup", "drop", ALPHA, &name], &weave.ws);
+    let refusal = refused(&["restore-point", "drop", ALPHA, &name], &weave.ws);
     assert!(
         refusal.contains("--dropping-kept-versions"),
         "a set-aside not yet taken back is the only home of its edits: {refusal}"
@@ -728,7 +731,7 @@ fn a_full_take_back_renames_the_set_aside_and_ends_its_only_home() {
     let names = weave.backup_names();
     assert!(names.contains(&renamed), "{names:?}");
     assert!(!names.contains(&name), "{names:?}");
-    succeed(&["backup", "drop", ALPHA, &renamed], &weave.ws);
+    succeed(&["restore-point", "drop", ALPHA, &renamed], &weave.ws);
 }
 
 /// A take-back of some of a set-aside's paths, or one that leaves a path,
@@ -739,7 +742,7 @@ fn a_take_back_of_some_paths_keeps_the_set_aside_marked() {
     let name = weave.set_aside();
     weave.restore(&[&name, "--merge", "--", "b.txt"]);
     assert!(weave.backup_names().contains(&name));
-    let refusal = refused(&["backup", "drop", ALPHA, &name], &weave.ws);
+    let refusal = refused(&["restore-point", "drop", ALPHA, &name], &weave.ws);
     assert!(refusal.contains("--dropping-kept-versions"), "{refusal}");
 }
 
@@ -767,7 +770,7 @@ fn a_take_back_killed_before_or_after_its_rename_is_finished_by_running_it_again
                     names.contains(&renamed) && !names.contains(&name),
                     "{point}: {names:?}"
                 );
-                let refusal = refused(&["backup", "drop", ALPHA, &renamed], &weave.ws);
+                let refusal = refused(&["restore-point", "drop", ALPHA, &renamed], &weave.ws);
                 assert!(refusal.contains("cut short"), "{point}: {refusal}");
             }
         }
