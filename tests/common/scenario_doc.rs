@@ -303,8 +303,8 @@ fn ages_hidden(text: &str) -> String {
                 .iter()
                 .collect();
             if matches!(unit, Some('s' | 'm' | 'h')) && tail.starts_with(" ago") {
-                out.push_str("<n>");
-                i = j;
+                out.push_str("<age>");
+                i = j + 1;
                 continue;
             }
         }

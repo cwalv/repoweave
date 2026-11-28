@@ -66,6 +66,31 @@ integrations e2e_ecosystem_constraints_test::uv_workspace_silently_allows_versio
     reason: it measures npm, go or uv itself and fails rather than skips
         where that tool is missing. None of them is installed under Wine,
         where each would measure only the tool and nothing of rwv.
+repoweave git::integrate::tests::a_clean_replay_moves_the_branch_and_records_each_picks_image
+repoweave git::integrate::tests::a_replay_finished_with_git_directly_reads_as_finished_from_its_record
+repoweave git::integrate::tests::a_rewrite_core_drops_leaves_the_records_images_and_written_commits
+repoweave git::integrate::tests::a_replay_that_conflicts_stops_under_its_key_and_resume_finishes_it
+doctor benign_staleness_test::relation_ahead_land_target_named_remedy_converges_and_delivers
+doctor benign_staleness_test::relation_ahead_land_workweave_target_refuses_then_remedy_delivers
+docs scenarios_test::a_parent_rewritten_under_a_seat
+scenario scenario_harness_test::a_backward_pin_landed_by_name_is_reported_in_the_json_envelope
+scenario scenario_harness_test::a_carried_pin_containing_the_targets_but_off_the_receiving_branch_is_refused
+scenario scenario_harness_test::a_branch_moved_inside_the_fast_forward_is_target_moved
+scenario scenario_harness_test::a_carry_reports_the_pins_it_re_mapped_in_a_landing
+kill_matrix kill_matrix_test::a_wrong_verbs_continue_leaves_the_operations_writes
+kill_matrix kill_matrix_test::a_landing_beside_a_held_checkout_on_a_filesystem_without_locks_refuses_it_as_busy
+kill_matrix kill_matrix_test::a_landing_beside_a_checkout_another_process_writes_refuses_it_as_busy
+kill_matrix kill_matrix_test::a_replay_killed_between_its_picks_is_finished_by_its_continue
+kill_matrix kill_matrix_test::a_replay_killed_between_its_picks_is_put_back_by_abort
+    windows: not run there yet; the replay record they read, unchanged
+        since, passed vcs_test's four rebase-map tests on windows-tests.yml
+        at 0aa892d, and those four fail under Wine at 0aa892d with the record
+        empty
+    reason: a replay records each pick with an --exec line that reads git
+        through command substitution, and the msys shell git runs it in
+        cannot start a program under Wine ("Bad address"), so each
+        substitution is empty and the record stays empty. The replay then
+        reads as unrecorded: replay-unrecorded, or a map marked incomplete.
 '
 
 cargo_args=()

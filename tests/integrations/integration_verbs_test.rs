@@ -306,7 +306,12 @@ fn gita_repos_csv_is_generated_per_weave_and_never_tracked() {
         &["workweave", "create", "--project", "proj", "seat"],
     ));
     assert!(!said.contains("drift"), "{said}");
-    let seat = w.workspace.parent().unwrap().join(".workweaves/proj--seat");
+    let seat = w
+        .workspace
+        .parent()
+        .unwrap()
+        .join(".workweaves")
+        .join("proj--seat");
     let seat_project = seat.join("projects").join(&w.project_name);
     let csv = std::fs::read_to_string(seat_project.join("gita/repos.csv")).unwrap();
     assert!(csv.contains(&*seat.to_string_lossy()), "{csv}");
@@ -565,7 +570,12 @@ fn gita_groups_csv_checked_out_with_crlf_is_not_drift() {
     ));
 
     assert!(!said.contains("drift"), "{said}");
-    let seat = w.workspace.parent().unwrap().join(".workweaves/proj--seat");
+    let seat = w
+        .workspace
+        .parent()
+        .unwrap()
+        .join(".workweaves")
+        .join("proj--seat");
     let groups = std::fs::read(
         seat.join("projects")
             .join(&w.project_name)

@@ -1658,7 +1658,7 @@ fn off_branch(
     found: Option<&str>,
 ) -> anyhow::Error {
     let switch = crate::vcs::spelled(vcs, crate::vcs::Action::SwitchTo("<E>"))
-        .replace("<checkout>", &dir.display().to_string())
+        .replace("<checkout>", &crate::workspace::quoted(dir))
         .replace("<E>", branch);
     let found = found.map_or_else(|| "no branch".to_owned(), |b| format!("'{b}'"));
     crate::refusal::refusal(

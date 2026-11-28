@@ -1011,7 +1011,7 @@ impl VcsError {
         Self::Failed {
             what: format!(
                 "VCS action (git: `git -C {} {}`) failed",
-                crate::check::shell_word(&repo.as_ref().display().to_string()),
+                crate::workspace::quoted(repo.as_ref()),
                 args.iter()
                     .map(|arg| crate::check::shell_word(arg))
                     .collect::<Vec<_>>()

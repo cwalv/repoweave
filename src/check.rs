@@ -10210,7 +10210,7 @@ pub fn read_drift(
                         "VCS action ({}: `{}`)",
                         vcs.identity().name,
                         crate::vcs::spelled(vcs, crate::vcs::Action::TurnOnRecording)
-                            .replace("<checkout>", &repo.display().to_string())
+                            .replace("<checkout>", &crate::workspace::quoted(repo))
                     )
                 }),
             });
@@ -10382,7 +10382,7 @@ impl DriftRefresh {
             LeftWhy::Unresolved => format!(
                 "resolve the conflicted paths `{}` lists, then run `{again}`",
                 crate::vcs::spelled(vcs, crate::vcs::Action::ShowEdits)
-                    .replace("<checkout>", &dir.display().to_string())
+                    .replace("<checkout>", &crate::workspace::quoted(dir))
             ),
             _ => format!("run `{again}`, which reads them afresh"),
         };
@@ -10733,7 +10733,7 @@ impl EditedDriftMerge {
                 "; these did not merge and are left conflicted, holding both versions: \
                  resolve each, then `{}`: {}",
                 crate::vcs::spelled(vcs, crate::vcs::Action::MarkResolved(&["<paths>"]))
-                    .replace("<checkout>", &dir.display().to_string())
+                    .replace("<checkout>", &crate::workspace::quoted(dir))
                     .replace("<paths>", &conflicted.join(" ")),
                 conflicted.join(", ")
             ));
@@ -14963,7 +14963,7 @@ fn collect_doctor_violations(
             Err(e) => {
                 let at = |action| {
                     crate::vcs::spelled(vcs, action)
-                        .replace("<checkout>", &repo_abs.display().to_string())
+                        .replace("<checkout>", &crate::workspace::quoted(repo_abs))
                 };
                 let marked = crate::diagnosis::marked_to_add(vcs, views, repo_abs);
                 let unmark = match marked.is_empty() {

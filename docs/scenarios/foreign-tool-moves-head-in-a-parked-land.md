@@ -49,7 +49,7 @@ $ git rebase --quit
 $ git add s2.txt
 $ git commit -q -m 'resolved elsewhere'
 $ rwv status
-land in progress (taking in the work, started <n>s ago) at <sandbox>/.workweaves/app--feat
+land in progress (taking in the work, started <age> ago) at <sandbox>/.workweaves/app--feat
   resume with `rwv land --continue`; or `rwv abort` rolls it back whole, or names what stops it before anything moves
 github/acme/lib  -       <sha>  lock: <sha>  [ahead]
 

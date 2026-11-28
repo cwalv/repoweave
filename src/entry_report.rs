@@ -294,7 +294,7 @@ pub(crate) fn render(
         bindings.insert("<rev>", "<rev>".to_owned());
         bindings.insert(
             "<checkout>",
-            member_dir(ctx, &change.path).display().to_string(),
+            crate::path_spelling::wire_path(&member_dir(ctx, &change.path)),
         );
         bindings.insert(
             "<ids>",

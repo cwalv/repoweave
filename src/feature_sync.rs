@@ -605,7 +605,7 @@ impl Member {
         }
         if let (Act::Reset(_), Some(was)) = (&self.act, &self.was) {
             if !self.dropped.is_empty() {
-                let checkout = self.dir.display().to_string();
+                let checkout = crate::workspace::quoted(&self.dir);
                 let merge = crate::vcs::spelled(
                     self.vcs.as_ref(),
                     crate::vcs::Action::MergeRecorded("<pin>"),

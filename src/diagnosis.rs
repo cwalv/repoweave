@@ -2062,6 +2062,7 @@ impl State {
             only_forms: None,
             without: Vec::new(),
             bindings: BTreeMap::new(),
+            command_paths: BTreeMap::new(),
             places: BTreeMap::new(),
         }
     }
@@ -4266,6 +4267,7 @@ pub struct Judging {
     only_forms: Option<Vec<Form>>,
     without: Vec<ChoiceId>,
     bindings: BTreeMap<&'static str, String>,
+    command_paths: BTreeMap<&'static str, String>,
     places: BTreeMap<&'static str, PathBuf>,
 }
 
@@ -4363,6 +4365,7 @@ impl Judging {
 
     /// The value `placeholder` takes in this repo's choices.
     pub fn bind(mut self, placeholder: &'static str, value: impl fmt::Display) -> Self {
+        self.command_paths.remove(placeholder);
         self.bindings.insert(placeholder, value.to_string());
         self
     }
@@ -4379,6 +4382,7 @@ impl Judging {
             .map(|v| v.to_string())
             .collect::<Vec<_>>()
             .join(EACH);
+        self.command_paths.remove(placeholder);
         self.bindings.insert(placeholder, joined);
         self
     }
@@ -4395,19 +4399,36 @@ impl Judging {
             .map(|v| v.to_string())
             .collect::<Vec<_>>()
             .join(LIST);
+        self.command_paths.remove(placeholder);
         self.bindings.insert(placeholder, joined);
         self
     }
 
     pub fn checkout(self, dir: &Path) -> Self {
-        self.bind("<checkout>", dir.display())
+        self.bind_path("<checkout>", dir)
+    }
+
+    /// `dir` as `placeholder`: natively spelled in a phrase, and in a command
+    /// as every shell reads it back.
+    fn bind_path(self, placeholder: &'static str, dir: &Path) -> Self {
+        let mut judging = self.bind(placeholder, dir.display());
+        judging
+            .command_paths
+            .insert(placeholder, crate::path_spelling::wire_path(dir));
+        judging
+    }
+
+    fn command_bindings(&self) -> BTreeMap<&'static str, String> {
+        let mut bindings = self.bindings.clone();
+        bindings.extend(self.command_paths.iter().map(|(k, v)| (*k, v.clone())));
+        bindings
     }
 
     /// The directory `placeholder` names, where a choice that runs there is
     /// printed as running.
     pub fn bind_place(mut self, placeholder: &'static str, dir: &Path) -> Self {
         self.places.insert(placeholder, dir.to_path_buf());
-        self.bind(placeholder, dir.display())
+        self.bind_path(placeholder, dir)
     }
 
     /// The workspace on the branch `<T>` names, where the choices that belong
@@ -4607,7 +4628,7 @@ impl Judging {
                     self.chain_lines.clone()
                 }
                 .iter()
-                .map(|line| for_spelled_project(fill(line, &self.bindings)))
+                .map(|line| for_spelled_project(fill(line, &self.command_bindings())))
                 .map(|line| match self.addressed_to(*form) {
                     Some(workspace) => in_workspace(&line, workspace),
                     None => line,

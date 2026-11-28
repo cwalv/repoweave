@@ -634,7 +634,7 @@ fn abort_refuses_a_journaled_replay_whose_stop_carries_no_key() {
     assert!(
         stderr.contains(&format!(
             "{SERVER_PATH}: finish or cancel the rebase in progress at {}",
-            ws.server_dir.display()
+            ws.server_dir.components().collect::<PathBuf>().display()
         )),
         "{stderr}"
     );
