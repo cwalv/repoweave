@@ -59,13 +59,6 @@ weave case_equivalence_test::case_drift_between_the_record_and_the_disk_is_repor
     windows: passed on windows-tests.yml at b847d11
     reason: Wine reports a rename that changes only case as done and leaves
         the name on disk as it was, so the drift the test makes never happens.
-repoweave workweave_index::tests::concurrent_writers_lose_nothing
-process workweave_index_concurrency_test::concurrent_recorders_keep_every_entry
-    windows: passed on windows-tests.yml at 0aa892d94
-    reason: each write runs git, and a git process under Wine starts
-        through msys and takes seconds, so eight writers queued on one claim
-        outlast its ten-second wait and the last ones are refused as held.
-        With the wait raised to 300 s both pass under Wine.
 integrations e2e_ecosystem_constraints_test::npm_workspace_checks_version_mismatch
 integrations e2e_ecosystem_constraints_test::go_work_catches_version_mismatch
 integrations e2e_ecosystem_constraints_test::uv_workspace_silently_allows_version_mismatch
