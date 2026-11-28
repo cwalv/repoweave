@@ -704,8 +704,9 @@ fn copied_from(dir: &Path, c: &CommitId) -> Result<Option<CommitId>, VcsError> {
 
 /// Whether the VCS process ended inside a step rather than at a stop: killed
 /// by a signal, or ended unsuccessfully with its operation standing and none
-/// of the marks a stop leaves (a conflict; for a replay, a stop its plan
-/// makes; for a copy, a commit with nothing left to copy). An exit status alone cannot tell a stop from a
+/// of the marks a stop leaves (a conflict, standing or resolved by a recorded
+/// resolution; for a replay, a stop its plan makes; for a copy, a commit with
+/// nothing left to copy). An exit status alone cannot tell a stop from a
 /// kill where a killed process exits with a code, as on Windows.
 fn ended_cut_short(at: At<'_>, out: &std::process::Output) -> Result<bool, VcsError> {
     if out.status.code().is_none() {
@@ -718,7 +719,7 @@ fn ended_cut_short(at: At<'_>, out: &std::process::Output) -> Result<bool, VcsEr
     let Some(stopped) = &now.stopped else {
         return Ok(false);
     };
-    if !conflicts_of(at.dir, &now)?.is_empty() {
+    if !conflicts_of(at.dir, &now)?.is_empty() || conflicts_resolved_by_rerere(at.dir)? {
         return Ok(false);
     }
     Ok(match stopped.kind {
@@ -726,6 +727,28 @@ fn ended_cut_short(at: At<'_>, out: &std::process::Output) -> Result<bool, VcsEr
         StoppedKind::Copy => !copy_stopped_empty(at.dir)?,
         _ => true,
     })
+}
+
+/// Whether the merge or copy standing at `dir` met conflicts that a recorded
+/// resolution then resolved, leaving nothing unmerged: git lists them under
+/// a `Conflicts:` comment in the message it prepared.
+fn conflicts_resolved_by_rerere(dir: &Path) -> Result<bool, VcsError> {
+    let message = GitVcs::run_trimmed(
+        [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "MERGE_MSG",
+        ],
+        dir,
+    )
+    .map(crate::path_spelling::printed_path)?;
+    Ok(std::fs::read_to_string(message).is_ok_and(|text| {
+        text.lines().any(|line| {
+            let mut chars = line.chars();
+            chars.next().is_some_and(|c| !c.is_alphanumeric()) && chars.as_str() == " Conflicts:"
+        })
+    }))
 }
 
 /// Whether the copy standing at `dir` stopped at a commit whose changes the
@@ -1498,6 +1521,30 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_whose_conflict_a_recorded_resolution_resolved_reads_as_a_stop() {
+        let (t, _) = fixture(true);
+        let d = t.path();
+        git(d, &["config", "rerere.enabled", "true"]);
+        git(d, &["config", "rerere.autoupdate", "true"]);
+        let merge = || {
+            std::process::Command::new("git")
+                .args(["merge", "--no-ff", "--no-edit", "main"])
+                .current_dir(d)
+                .output()
+                .unwrap()
+        };
+        assert!(!merge().status.success());
+        git(d, &["checkout", "--ours", "f"]);
+        git(d, &["add", "f"]);
+        git(d, &["commit", "-q", "--no-edit"]);
+        git(d, &["reset", "-q", "--hard", "HEAD~1"]);
+        let out = merge();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(git(d, &["ls-files", "-u"]).is_empty(), "rerere resolved it");
+        assert!(!cut_short(d, &out));
+    }
+
+    #[test]
     fn a_merge_that_ends_by_a_code_with_no_conflict_reads_cut_short() {
         for clash in [false, true] {
             let (t, _) = fixture(clash);
@@ -1521,6 +1568,7 @@ mod tests {
                 .current_dir(d)
                 .output()
                 .unwrap();
+            assert!(!out.status.success(), "the hook refused the merge: {clash}");
             assert_eq!(out.status.code(), Some(1), "{clash}");
             assert!(d.join(".git/MERGE_HEAD").exists(), "{clash}");
             assert_eq!(cut_short(d, &out), !clash, "conflicted: {clash}");

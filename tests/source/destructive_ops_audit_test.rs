@@ -118,12 +118,15 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/bracket.rs",
         pattern: "remove_file",
-        count: 1,
+        count: 2,
         callers: &[],
         justification: "unnamed_file: removes the name of the file it has \
             just created with create_new, a name minted from this process's \
             id and a counter in the temporary directory, so it holds nothing \
-            but the empty file whose open handle the caller keeps.",
+            but the empty file whose open handle the caller keeps. \
+            test_kill::watch, in test builds only: removes the one-byte kill \
+            marker a test's kill line wrote under the git dir, which holds no \
+            work and whose removal lets that line end.",
     },
     Allowed {
         file: "git/restore.rs",

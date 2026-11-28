@@ -95,7 +95,9 @@ records it as one and leaves it.
 How the VCS process ended does not tell a stop from a kill: on Windows a
 killed process exits with a code, as a stopped one does. An integration or a
 resume whose process ended unsuccessfully with its operation standing is a
-stop only by the marks a stop leaves: a conflict; for a rebase, a commit it
+stop only by the marks a stop leaves: a conflict, standing or resolved by a
+recorded resolution (git lists it under `Conflicts:` in `MERGE_MSG`); for a
+rebase, a commit it
 stopped at (`stopped-sha`), a step it put back to run again, a `break`, or a
 failed `exec` that is not one of rwv's own (those open with `: rwv;`); for a
 cherry-pick, a commit with nothing left to copy. With none of these it was
