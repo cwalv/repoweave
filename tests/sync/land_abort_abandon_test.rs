@@ -4,12 +4,12 @@
 //! `abort_hardening_test.rs` pins the rule for a sync-shaped op in one
 //! workspace. A land op adds a second workspace whose repos are worktree
 //! pairs of the first, sharing one refdb. The shared refdb is exactly where
-//! a misrouted backup would let one side's kept tip stand in for the
-//! other's, so the test here asserts that each side's backup is named for
+//! a misrouted restore point would let one side's kept tip stand in for the
+//! other's, so the test here asserts that each side's restore point is named for
 //! its own branch and holds its own tip.
 //!
 //! Fixture shape mirrors `phase_reentry_test.rs` / `crash_matrix_test.rs`:
-//! the op-state file, lease, and savepoints are planted by hand so the unit
+//! the op-state file, lease, and starting states are planted by hand so the unit
 //! under test is the abort path itself.
 
 use assert_cmd::Command as AssertCommand;
@@ -189,7 +189,7 @@ fn plant_savepoint(repo: &Path, restore_id: &str) -> String {
     common::git_in(repo, &["rev-parse", "HEAD"])
 }
 
-/// The target side's restore id: savepoints for repos in the op's target
+/// The target side's restore id: starting states for repos in the op's target
 /// workspace are keyed `<op-id>-target` so worktree pairs sharing one refdb
 /// do not collide on ref names.
 fn target_restore_id(op_id: &str) -> String {
@@ -212,15 +212,15 @@ fn refs_under(repo: &Path, prefix: &str) -> Vec<(String, String)> {
 }
 
 /// Plant the state of a land stopped after it fast-forwarded the target:
-/// owner record at ww, lease at primary, savepoints on both sides under
+/// owner record at ww, lease at primary, starting states on both sides under
 /// their side-specific restore ids, and one commit on the target's server
 /// and project repo standing for what the landing moved them to, so a
 /// commit on top of either is a tip the landing moved and someone moved
 /// again. The two sides' server branches are first advanced to
-/// DISTINCT commits so their savepoints are distinguishable SHAs — a
-/// restore that lands on the other side's savepoint fails the assertion
+/// DISTINCT commits so their starting states are distinguishable SHAs — a
+/// restore that lands on the other side's starting state fails the assertion
 /// rather than passing by coincidence of shared history.
-/// Returns (ww server savepoint, primary server savepoint).
+/// Returns (ww server starting state, primary server starting state).
 fn plant_crashed_land(primary: &Workspace, ww: &Workspace, op_id: &str) -> (String, String) {
     make_commit(&ww.server_dir, "owner-base.txt", "owner\n", "base: owner");
     make_commit(
@@ -246,7 +246,7 @@ fn plant_crashed_land(primary: &Workspace, ww: &Workspace, op_id: &str) -> (Stri
     );
     assert_ne!(
         ww_server_sp, primary_server_sp,
-        "fixture invariant: the two sides' savepoints must be distinct commits"
+        "fixture invariant: the two sides' starting states must be distinct commits"
     );
     (ww_server_sp, primary_server_sp)
 }

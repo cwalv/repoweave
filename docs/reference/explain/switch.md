@@ -56,7 +56,7 @@ interrupted write there refuses, naming the verb that finishes it.
   at it without a weave branch
 
 From a detached project repo, the commits its HEAD holds that no branch reaches
-are kept as a backup (`rwv backup list`) before it moves. The project repo is
+are kept as a restore point (`rwv restore-point list`) before it moves. The project repo is
 never left detached by a branch switch: only `--detach` does that.
 
 ## `--detach <rev>`

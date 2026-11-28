@@ -1,12 +1,12 @@
 //! `restore_backup` on its own (`RestoreBackup`): a `Paths` restore of the
 //! working or the next-commit versions, with or without `merge` and
-//! `resolve`, and a `Whole` restore of a backup no carry names, taken on a
+//! `resolve`, and a `Whole` restore of a restore point no carry names, taken on a
 //! branch or detached. Killed between and inside its steps, with the
 //! operator editing, staging and moving HEAD before, during and after the
 //! call, and finished by running the same restore again.
 //!
-//! The backup B was taken at commit O; the checkout stands on its branch at
-//! N. Every write compares what stands with the keep-first backup the
+//! The restore point B was taken at commit O; the checkout stands on its branch at
+//! N. Every write compares what stands with the keep-first restore point the
 //! marker names: a component that changed since is never written.
 
 use std::collections::BTreeSet;
@@ -164,7 +164,7 @@ fn stage0(i: &Idx) -> C {
     }
 }
 
-/// What the keep-first backup records: for a path the VCS does not compare,
+/// What the keep-first restore point records: for a path the VCS does not compare,
 /// the next-commit version stands in for the file, since the VCS reads the
 /// file as unchanged.
 fn snapshot(s: &S) -> Snap {
@@ -273,12 +273,12 @@ fn write_file(s: &mut S, p: usize, cfg: &Cfg) -> String {
         s.f[p].clone()
     };
     if s.f[p] == t {
-        format!("file {p} at the backup's")
+        format!("file {p} at the restore point's")
     } else if as_the_vcs_reads_it == kf.0[p] || cfg.mutants.files_unchecked {
         s.f[p] = t;
-        format!("file {p} := the backup's")
+        format!("file {p} := the restore point's")
     } else {
-        format!("file {p} changed since the keep-first backup: left")
+        format!("file {p} changed since the keep-first restore point: left")
     }
 }
 
@@ -337,7 +337,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             }
             proc(s).keep_first = Some(snap);
             goto(s, Pc::Mark);
-            "keep-first backup (KeptBeforeRestore)".into()
+            "keep-first restore point (KeptBeforeRestore)".into()
         }
         Pc::Mark => {
             s.marker = Some(Marker {
@@ -383,7 +383,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                     l.push(format!("entry {p} := target"));
                 } else {
                     l.push(format!(
-                        "entry {p} changed since the keep-first backup: left"
+                        "entry {p} changed since the keep-first restore point: left"
                     ));
                 }
             }
@@ -444,13 +444,13 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                     s.head = Commit::N;
                 }
                 goto(s, Pc::Files(0));
-                "finish per path against the marker's keep-first backup".into()
+                "finish per path against the marker's keep-first restore point".into()
             }
         }
         Pc::Abandon => {
             s.marker = None;
             end(s);
-            "marker removed; checkout as it stands; the keep-first backup listed".into()
+            "marker removed; checkout as it stands; the keep-first restore point listed".into()
         }
     };
     format!("{label}: {what}")
@@ -525,7 +525,7 @@ fn goal(s: &S) -> bool {
     s.proc.is_none() && s.marker.is_none() && s.child.is_none() && !s.lock
 }
 
-/// One path's backup and what stands there: the backup's versions are the
+/// One path's restore point and what stands there: the restore point's versions are the
 /// operator's from before (ids `2p`, `2p+1`), what stands holds later ones
 /// (ids `4+2p`, `5+2p`).
 #[derive(Clone)]
@@ -544,10 +544,10 @@ fn path_starts(p: usize) -> Vec<PathStart> {
             let (w, i) = e((p * 2) as u8);
             let w = if w == C::Abs { o.clone() } else { w };
             let i = if i == C::Abs { o.clone() } else { i };
-            (format!("backup {n}"), w, Idx::Stage0(i))
+            (format!("restore point {n}"), w, Idx::Stage0(i))
         })
         .collect();
-    backups.push(("backup deleted".into(), C::Abs, Idx::Stage0(C::Abs)));
+    backups.push(("restore point deleted".into(), C::Abs, Idx::Stage0(C::Abs)));
     let a = (4 + 2 * p) as u8;
     let nows: Vec<(&str, C, Idx, bool)> = vec![
         ("at O", o.clone(), Idx::Stage0(o.clone()), false),
@@ -607,7 +607,7 @@ impl RestoreModel {
         total
     }
 
-    /// The advised recovery: run the same `rwv backup restore` again, and
+    /// The advised recovery: run the same `rwv restore-point restore` again, and
     /// after it refuses `Moved`, again under `--abandon-interrupted`;
     /// remove the VCS's own mark once no VCS command runs.
     fn drive(&self, start: &S) -> Result<usize, (Vec<String>, String)> {
@@ -783,7 +783,7 @@ impl Model for RestoreModel {
                     c.child = Some(i);
                     out.push((c, "KILL rwv alone; its git runs on".into()));
                     let mut w = s.clone();
-                    let wrote = write_file(&mut w, p, cfg).ends_with(":= the backup's");
+                    let wrote = write_file(&mut w, p, cfg).ends_with(":= the restore point's");
                     if wrote {
                         let mut d = s.clone();
                         d.f[p] = C::Debris;
@@ -884,7 +884,7 @@ impl Model for RestoreModel {
 
     fn show(&self, s: &S) -> String {
         format!(
-            "files {:?} index {:?} not-compared {:?} head {:?}{} marker {}{}{} backup {:?} kept {:?} obl {:?}",
+            "files {:?} index {:?} not-compared {:?} head {:?}{} marker {}{}{} restore point {:?} kept {:?} obl {:?}",
             s.f,
             s.ix,
             s.not_compared,

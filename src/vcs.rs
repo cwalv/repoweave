@@ -123,7 +123,7 @@ pub fn recovering_verb(interrupted: &Interrupted) -> String {
         interrupted.operation,
         &interrupted.restoring,
     ) {
-        return format!("the `rwv backup restore` of backup {name}, run again,");
+        return format!("the `rwv restore-point restore` of restore point {name}, run again,");
     }
     match (&interrupted.key, interrupted.operation) {
         (Some(_), _) => "the operation's own `--continue` or `rwv abort`",
@@ -295,8 +295,8 @@ impl ResolvedRevisionId {
     ///
     /// Returns `None` when `s` is not a canonical commit id, so a value
     /// obtained this way is canonical by construction rather than by
-    /// assertion. Callers resolving a fully-qualified ref (a savepoint, a
-    /// backup) use this instead of resolving the value again: it costs no
+    /// assertion. Callers resolving a fully-qualified ref (a starting state, a
+    /// restore point) use this instead of resolving the value again: it costs no
     /// extra VCS invocation, and it runs the check.
     ///
     /// No display form is preserved: the input is a ref name that resolved
@@ -1195,7 +1195,7 @@ pub struct Attribution<'a> {
     pub own_steps: &'a [OwnStep],
 }
 
-/// How a restore of one checkout to its savepoint went.
+/// How a restore of one checkout to its starting state went.
 ///
 /// Encodes the classification of the repo's current tip *before* any
 /// restore happened, plus what (if anything) was restored. A foreign tip is
@@ -1203,12 +1203,12 @@ pub struct Attribution<'a> {
 /// action and surface recovery hints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerifiedRestoreOutcome {
-    /// No savepoint exists for the key in this repo. Nothing to do.
+    /// No starting state exists for the key in this repo. Nothing to do.
     NoSavepoint,
-    /// The current tip equals the savepoint — the op never moved this
+    /// The current tip equals the starting state — the op never moved this
     /// repo. Restore is a no-op; HEAD was not touched.
     Untouched,
-    /// The checkout was reset to its savepoint.
+    /// The checkout was reset to its starting state.
     Restored,
     /// The checkout was stopped in an operation the op started, or one the
     /// operator gave up by name: it was canceled, and `then` is the outcome
@@ -1218,14 +1218,14 @@ pub enum VerifiedRestoreOutcome {
         then: Box<VerifiedRestoreOutcome>,
     },
     /// The checkout is stopped in an operation the op never starts there,
-    /// begun at the savepoint: it is left as it is and the savepoint dropped.
+    /// begun at the starting state: it is left as it is and the starting state dropped.
     LeftStopped { stopped: ConflictOp },
     /// The checkout is stopped in an operation abort would cancel, and the
     /// VCS refused to cancel it, saying `why`. Its edits, where any were kept
-    /// first, are in the backup the restore reports.
+    /// first, are in the restore point the restore reports.
     CancelRefused { stopped: ConflictOp, why: String },
     /// The checkout, at a tip abort may restore, is off the branch its
-    /// savepoint names, and that branch cannot be checked out here: it is
+    /// starting state names, and that branch cannot be checked out here: it is
     /// gone, or another checkout holds it. Nothing was touched.
     CannotSwitchBack {
         branch: RawRefName,
@@ -1233,7 +1233,7 @@ pub enum VerifiedRestoreOutcome {
         /// The checkouts holding the branch; empty where it is gone.
         held_at: Vec<PathBuf>,
     },
-    /// What the restore discarded was kept first, in the backup slots of the
+    /// What the restore discarded was kept first, in the restore point slots of the
     /// checkout and of the branch it reset; `then` is what the restore did.
     Kept {
         kept: Vec<BackupWitness>,
@@ -1244,15 +1244,15 @@ pub enum VerifiedRestoreOutcome {
     ForeignTip {
         /// The repo's current tip at the moment of classification.
         observed_tip: CommitId,
-        /// The savepoint the op recorded at start.
+        /// The starting state the op recorded at start.
         savepoint: CommitId,
         /// The converged tip recorded for this repo by the owner record,
         /// if any. `None` when the op crashed before relock recorded any
         /// converged tips, or when no entry exists for this repo.
         recorded_converged_tip: Option<CommitId>,
     },
-    /// The checkout was on another branch than the one its savepoint names,
-    /// or detached where it was not; it was put back where the savepoint was
+    /// The checkout was on another branch than the one its starting state names,
+    /// or detached where it was not; it was put back where the starting state was
     /// taken, leaving the branch it was on where it stands, and `then` is
     /// that restored checkout's own outcome.
     SwitchedBack {
@@ -1269,28 +1269,28 @@ pub struct RefSavepoint {
     pub at: CommitId,
 }
 
-/// What a backend's restore of one branch filed as a savepoint did.
+/// What a backend's restore of one branch filed as a starting state did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefRestoreOutcome {
-    /// The branch was still at its savepoint.
+    /// The branch was still at its starting state.
     Untouched,
     /// The branch was at the tip the op wrote and was put back.
     Restored,
     /// The branch is somewhere the op did not put it, or gone, or checked
-    /// out: it is left as it is and the savepoint kept.
+    /// out: it is left as it is and the starting state kept.
     Foreign {
         observed: Option<CommitId>,
         why: String,
     },
     /// The branch held a commit nothing else reaches: its tip was kept in
-    /// the branch's backup slot and the branch put back.
+    /// the branch's restore point slot and the branch put back.
     Kept {
         tip: CommitId,
         backup: BackupWitness,
     },
 }
 
-/// What restoring a checkout to its savepoint would do, judged from what
+/// What restoring a checkout to its starting state would do, judged from what
 /// the checkout holds before anything moves. Each step names the state it
 /// expects, and executing it writes nothing where the checkout no longer
 /// holds that state.
@@ -1298,15 +1298,15 @@ pub enum RefRestoreOutcome {
 pub enum CheckoutRestorePlan {
     NoSavepoint,
     /// Stopped in an operation the op never starts there: left as it is,
-    /// its savepoint dropped.
+    /// its starting state dropped.
     LeaveStopped {
         stopped: ConflictOp,
     },
-    /// At its savepoint: the savepoint is dropped.
+    /// At its starting state: the starting state is dropped.
     Untouched {
         at: CommitId,
     },
-    /// Move the checkout hard from `from` to its savepoint, `from` kept
+    /// Move the checkout hard from `from` to its starting state, `from` kept
     /// first where it holds a commit nothing else reaches.
     Reset {
         from: CommitId,
@@ -1314,7 +1314,7 @@ pub enum CheckoutRestorePlan {
     },
     /// Cancel the operation the checkout is stopped in, its working copy,
     /// or the commits its HEAD holds that no branch reaches, kept in the
-    /// checkout's backup slot first. Where the VCS would refuse the cancel,
+    /// checkout's restore point slot first. Where the VCS would refuse the cancel,
     /// `clear_first` names the untracked paths in its way, removed with the
     /// working copy's edits once it is kept.
     Cancel {
@@ -1322,8 +1322,8 @@ pub enum CheckoutRestorePlan {
         clear_first: Option<Vec<String>>,
         then: Box<CheckoutRestorePlan>,
     },
-    /// Put the checkout back where its savepoint was taken: onto `onto`, or
-    /// detached at the savepoint where `onto` is `None`.
+    /// Put the checkout back where its starting state was taken: onto `onto`, or
+    /// detached at the starting state where `onto` is `None`.
     SwitchBack {
         off: Option<RawRefName>,
         from: CommitId,
@@ -1373,13 +1373,13 @@ impl CheckoutRestorePlan {
     }
 }
 
-/// What restoring a branch moved as a ref to its savepoint would do.
+/// What restoring a branch moved as a ref to its starting state would do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefRestorePlan {
-    /// At its savepoint: the savepoint is dropped.
+    /// At its starting state: the starting state is dropped.
     Untouched,
-    /// Move the branch from `from` to its savepoint by compare-and-swap,
-    /// keeping `from` in the branch's backup slot first where it holds a
+    /// Move the branch from `from` to its starting state by compare-and-swap,
+    /// keeping `from` in the branch's restore point slot first where it holds a
     /// commit nothing else reaches.
     Restore { from: CommitId },
     /// Left as it is: gone where `held_at` is empty, else checked out
@@ -1401,11 +1401,11 @@ pub enum RefRestorePlan {
 // backend spells one is its own business: core holds [`BackupName`]s it was
 // handed and never composes one.
 
-/// What a backup says about the step that made it. An ordinary backup says
+/// What a restore point says about the step that made it. An ordinary restore point says
 /// nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
-pub enum BackupMark {
+pub enum RestorePointMark {
     /// Made before a rebase rewrote the branch.
     Rebased,
     /// The tip of a remote-tracking branch a fetch found rewritten.
@@ -1416,7 +1416,7 @@ pub enum BackupMark {
     /// The checkout's one slot for the working copy `rwv abort` last
     /// discarded on it; the next abort that discards one there overwrites it.
     AbortedWorkingCopy,
-    /// What stood in a checkout before `rwv backup restore` wrote over it.
+    /// What stood in a checkout before `rwv restore-point restore` wrote over it.
     KeptBeforeRestore,
     /// Edits a bring set aside, until taken back.
     SetAside,
@@ -1425,7 +1425,7 @@ pub enum BackupMark {
     Carry,
 }
 
-/// What a backup backs up.
+/// What a restore point backs up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupSource {
     /// A branch's tip, or the edits made on it.
@@ -1434,7 +1434,7 @@ pub enum BackupSource {
     DetachedHead,
 }
 
-/// The name a backup is listed and dropped by: the branch it backs up and an
+/// The name a restore point is listed and dropped by: the branch it backs up and an
 /// id, in the backend's spelling.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BackupName(String);
@@ -1455,16 +1455,16 @@ impl fmt::Display for BackupName {
     }
 }
 
-/// A backup a repo holds.
+/// A restore point a repo holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Backup {
     pub name: BackupName,
     pub tip: ResolvedRevisionId,
-    pub mark: Option<BackupMark>,
+    pub mark: Option<RestorePointMark>,
     pub source: BackupSource,
 }
 
-/// A backup and the commits it keeps that nothing else does.
+/// A restore point and the commits it keeps that nothing else does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedBackup {
     pub backup: Backup,
@@ -1473,7 +1473,7 @@ pub struct ListedBackup {
 }
 
 impl ListedBackup {
-    /// A branch reaches everything the backup holds, so dropping it loses
+    /// A branch reaches everything the restore point holds, so dropping it loses
     /// nothing.
     pub fn redundant(&self) -> bool {
         self.held.is_empty()
@@ -1498,11 +1498,11 @@ pub enum HeldKind {
     Backup,
     /// Uncommitted edits the VCS keeps aside from the working copy.
     SetAsideEdits,
-    /// A savepoint an operation keeps until it ends.
+    /// A starting state an operation keeps until it ends.
     Savepoint,
     /// The commit a checkout stands on, on no branch.
     CheckedOut,
-    /// A ref in rwv's namespace that no key or backup names.
+    /// A ref in rwv's namespace that no key or restore point names.
     Unclaimed,
     Other,
 }
@@ -1514,9 +1514,9 @@ impl fmt::Display for HeldAlone {
             HeldKind::Branch => write!(f, "branch {name}"),
             HeldKind::RemoteCopy => write!(f, "remote branch {name}"),
             HeldKind::Tag => write!(f, "tag {name}"),
-            HeldKind::Backup => write!(f, "backup {name}"),
+            HeldKind::Backup => write!(f, "restore point {name}"),
             HeldKind::SetAsideEdits => f.write_str("edits set aside"),
-            HeldKind::Savepoint => write!(f, "an operation's savepoint {name}"),
+            HeldKind::Savepoint => write!(f, "an operation's starting state {name}"),
             HeldKind::CheckedOut => write!(f, "the checked-out commit {name}"),
             HeldKind::Unclaimed | HeldKind::Other => f.write_str(name),
         }
@@ -1750,12 +1750,12 @@ pub struct NamedBranch {
     pub local: bool,
 }
 
-/// Proof that a backup has been written.
+/// Proof that a restore point has been written.
 ///
-/// Minted only by a store's [`StoreOps::keep`] once the backup is written — so
-/// a value of this type is proof the backup exists, not a claim that one will
+/// Minted only by a store's [`StoreOps::keep`] once the restore point is written — so
+/// a value of this type is proof the restore point exists, not a claim that one will
 /// be written. [`DestroyProof::backed_up`] takes the proof by running the
-/// backup itself, which is what makes a discard without one unrepresentable.
+/// restore point itself, which is what makes a discard without one unrepresentable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupWitness {
     store: StoreId,
@@ -1767,12 +1767,12 @@ impl BackupWitness {
         Self { store, backup }
     }
 
-    /// A backup a listing of `store` read just now.
+    /// A restore point a listing of `store` read just now.
     pub(crate) fn listed(store: StoreId, backup: Backup) -> Self {
         Self { store, backup }
     }
 
-    /// The store holding the backup.
+    /// The store holding the restore point.
     pub fn store(&self) -> &StoreId {
         &self.store
     }
@@ -2421,7 +2421,7 @@ fn carry_cut_short(view: &CheckoutView) -> bool {
         .is_some_and(|i| i.operation == Operation::Carry)
 }
 
-/// The backup an interrupted carry in the checkout at `dir` names.
+/// The restore point an interrupted carry in the checkout at `dir` names.
 pub fn carry_backup_in(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -2542,10 +2542,10 @@ pub enum Replace {
     Leased(Lease),
 }
 
-/// What a repo's savepoint namespace holds.
+/// What a repo's starting state namespace holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavepointListing {
-    /// The savepoints rwv filed.
+    /// The starting states rwv filed.
     pub keys: Vec<SavepointKey>,
     /// Refs under the namespace that no key names, spelled as the backend
     /// spells a reference. rwv filed none of them.
@@ -2559,12 +2559,12 @@ pub enum Site {
     Remote(RemoteHandle),
 }
 
-/// Why a branch or a backup may be destroyed now. A branch: every commit on
-/// it is reached by a ref that outlives it (**landed**), or a backup of it
-/// was made first. A backup: no checkout's marker or record names it, and it
+/// Why a branch or a restore point may be destroyed now. A branch: every commit on
+/// it is reached by a ref that outlives it (**landed**), or a restore point of it
+/// was made first. A restore point: no checkout's marker or record names it, and it
 /// is redundant, or named by the operator (with their consent where it is
 /// the only home of a version rwv kept for them), or one of rwv's own
-/// rebased backups whose use is over.
+/// rebased restore points whose use is over.
 ///
 /// The proof names what it is about, the store it lives in and the tip it
 /// was proved about, and a deletion ([`BranchMove::Gone`], [`Publish::Gone`],
@@ -2616,7 +2616,7 @@ pub(crate) struct BranchSubject<'a> {
     pub(crate) tip: &'a ResolvedRevisionId,
 }
 
-/// Why a backup was not proved droppable.
+/// Why a restore point was not proved droppable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupKept {
     /// A checkout's marker or record names it.
@@ -2625,9 +2625,9 @@ pub enum BackupKept {
     SoleHome,
     /// It holds a commit no branch or remote-tracking branch reaches.
     NotRedundant,
-    /// It is not one of rwv's own rebased backups.
+    /// It is not one of rwv's own rebased restore points.
     NotRebased,
-    /// No backup of that name holds that tip any more.
+    /// No restore point of that name holds that tip any more.
     Gone,
 }
 
@@ -2717,8 +2717,8 @@ impl DestroyProof {
         Self::landed(vcs, store, site, branch, &others)
     }
 
-    /// The branch's tip is kept as a backup, and the proof rests on that
-    /// backup. `consent` is not otherwise inspected: its field is private to
+    /// The branch's tip is kept as a restore point, and the proof rests on that
+    /// restore point. `consent` is not otherwise inspected: its field is private to
     /// `cli::consent`, so holding one is the operator's say-so.
     pub fn backed_up(
         vcs: &dyn Vcs,
@@ -2779,7 +2779,7 @@ impl DestroyProof {
     }
 
     /// A branch or remote-tracking branch (as `counted` says) reaches
-    /// everything the backup holds, nothing names it, and it is the only
+    /// everything the restore point holds, nothing names it, and it is the only
     /// home of no kept version.
     pub fn redundant_backup(
         vcs: &dyn Vcs,
@@ -2808,7 +2808,7 @@ impl DestroyProof {
         Ok(Ok(Self::of_backup(store, backup, BackupGround::Redundant)))
     }
 
-    /// The operator named the backup. Nothing may name it, and where it is
+    /// The operator named the restore point. Nothing may name it, and where it is
     /// the only home of a kept version the operator consented to that.
     pub fn named_backup(
         vcs: &dyn Vcs,
@@ -2826,14 +2826,14 @@ impl DestroyProof {
         Ok(Ok(Self::of_backup(store, backup, BackupGround::Named)))
     }
 
-    /// One of rwv's own rebased backups whose use, by the caller's account,
+    /// One of rwv's own rebased restore points whose use, by the caller's account,
     /// is over. Nothing may name it.
     pub fn spent_rebased_backup(
         vcs: &dyn Vcs,
         store: &Path,
         backup: BackupWitness,
     ) -> Result<Result<Self, BackupKept>, VcsError> {
-        if backup.backup().mark != Some(BackupMark::Rebased) {
+        if backup.backup().mark != Some(RestorePointMark::Rebased) {
             return Ok(Err(BackupKept::NotRebased));
         }
         let guard = match Self::backup_guarded(vcs, store, &backup)? {
@@ -2854,7 +2854,7 @@ impl DestroyProof {
         &self.store
     }
 
-    /// The branch the proof is about, `None` for a backup's proof.
+    /// The branch the proof is about, `None` for a restore point's proof.
     pub(crate) fn branch_subject(&self) -> Option<BranchSubject<'_>> {
         match &self.subject {
             Subject::Branch {
@@ -2864,7 +2864,7 @@ impl DestroyProof {
         }
     }
 
-    /// The backup the proof is about, `None` for a branch's proof.
+    /// The restore point the proof is about, `None` for a branch's proof.
     pub(crate) fn backup_subject(&self) -> Option<&BackupWitness> {
         match &self.subject {
             Subject::Backup { backup, .. } => Some(backup),
@@ -2872,7 +2872,7 @@ impl DestroyProof {
         }
     }
 
-    /// The backup a branch's proof rests on, when it rests on one.
+    /// The restore point a branch's proof rests on, when it rests on one.
     pub fn backup(&self) -> Option<&BackupWitness> {
         match &self.subject {
             Subject::Branch {
@@ -2888,16 +2888,16 @@ impl DestroyProof {
             Subject::Branch { ground, .. } => match ground {
                 Ground::Landed { onto } => format!("landed on {}", onto.display_str()),
                 Ground::BackedUp { backup } => {
-                    format!("kept as backup {}", backup.backup().name)
+                    format!("kept as restore point {}", backup.backup().name)
                 }
             },
             Subject::Backup { backup, ground } => format!(
-                "backup {}, {}",
+                "restore point {}, {}",
                 backup.backup().name,
                 match ground {
                     BackupGround::Redundant => "redundant",
                     BackupGround::Named => "named by the operator",
-                    BackupGround::SpentRebased => "a rebased backup no longer used",
+                    BackupGround::SpentRebased => "a rebased restore point no longer used",
                 }
             ),
         }
@@ -3384,7 +3384,9 @@ mod tests {
         let said = recovering_verb(&interrupted);
 
         assert!(
-            said.contains("`rwv backup restore` of backup main/kept-before-restore-0123"),
+            said.contains(
+                "`rwv restore-point restore` of restore point main/kept-before-restore-0123"
+            ),
             "{said}"
         );
         assert!(!said.contains("abandon"), "{said}");

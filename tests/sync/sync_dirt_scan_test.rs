@@ -3,14 +3,14 @@
 //! Covers four adversarial scenarios:
 //!
 //! 1. Dirty tracked file in the destination CWD manifest repo → eager refusal
-//!    BEFORE any mutation (no op-state, no savepoints, tips untouched).
+//!    BEFORE any mutation (no op-state, no starting states, tips untouched).
 //! 2. Dirty tracked file in the destination project repo → same.
 //! 3. Untracked-only file in the destination repos → sync proceeds (untracked
 //!    files survive rebase/ff untouched; refusing would block normal work).
 //! 4. Clean workweave → sync proceeds normally.
 //!
 //! Each scenario additionally verifies the no-trace postcondition: no `.rwv-op`
-//! file is left behind, no `refs/rwv/pre-op/*` savepoints are created, and the
+//! file is left behind, no `refs/rwv/pre-op/*` starting states are created, and the
 //! repos' HEADs are unchanged from before the refused invocation.
 //!
 //! ## Fixture topology
@@ -209,7 +209,7 @@ fn advance_primary(f: &Fixture) -> String {
 
 /// CWD (destination) has a tracked modification in a manifest repo.
 /// Sync must refuse immediately, name the dirty repo, and leave no op-state
-/// or savepoint refs behind.
+/// or starting state refs behind.
 #[test]
 fn sync_dirty_tracked_manifest_repo_refuses_before_mutation() {
     let f = fixture();
@@ -269,7 +269,7 @@ fn sync_dirty_tracked_manifest_repo_refuses_before_mutation() {
     );
     assert!(
         proj_savepoints.is_empty(),
-        "refusal must not create savepoint refs in the project repo; got:\n{proj_savepoints}"
+        "refusal must not create starting state refs in the project repo; got:\n{proj_savepoints}"
     );
     // No savepoint refs created in the manifest repo.
     let repo_savepoints = common::git_in(
@@ -278,7 +278,7 @@ fn sync_dirty_tracked_manifest_repo_refuses_before_mutation() {
     );
     assert!(
         repo_savepoints.is_empty(),
-        "refusal must not create savepoint refs in the manifest repo; got:\n{repo_savepoints}"
+        "refusal must not create starting state refs in the manifest repo; got:\n{repo_savepoints}"
     );
 
     // HEADs untouched.

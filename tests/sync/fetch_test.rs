@@ -287,21 +287,22 @@ fn fetch_keeps_the_old_tip_of_a_rewritten_branch_and_says_it_was_rewritten() {
             "refs/rwv/backup/origin/feat/superseded-{} {old}",
             &old[..12]
         ),
-        "the old tip is kept as a backup marked superseded"
+        "the old tip is kept as a restore point marked superseded"
     );
 
-    let listed = String::from_utf8_lossy(&weave.rwv(&["backup", "list"]).stdout).into_owned();
+    let listed =
+        String::from_utf8_lossy(&weave.rwv(&["restore-point", "list"]).stdout).into_owned();
     assert!(
         listed.contains(&format!("origin/feat/superseded-{}", &old[..12]))
             && listed.contains("[superseded]"),
         "{listed}"
     );
     let name = format!("origin/feat/superseded-{}", &old[..12]);
-    let dropped = weave.rwv(&["backup", "drop", MEMBER, &name]);
+    let dropped = weave.rwv(&["restore-point", "drop", MEMBER, &name]);
     assert!(
         dropped.status.success(),
         "{}",
-        common::pause::describe("backup drop", &dropped)
+        common::pause::describe("restore-point drop", &dropped)
     );
     assert_eq!(weave.superseded(), "", "the listed name drops it");
     assert_eq!(
@@ -497,7 +498,7 @@ mod claim {
         assert!(status.success(), "the second fetch proceeds once released");
     }
 
-    /// The pruning fetch of `rwv backup prune` is the same fetch: it waits
+    /// The pruning fetch of `rwv restore-point prune` is the same fetch: it waits
     /// for one holding the store.
     #[test]
     fn a_backup_prune_waits_for_a_fetch_holding_the_store() {
@@ -513,7 +514,7 @@ mod claim {
         let trace = weave.parent.join("prune.trace");
         let mut prune = common::rwv_std();
         prune
-            .args(["backup", "prune"])
+            .args(["restore-point", "prune"])
             .current_dir(&weave.primary)
             .env("RWV_TEST_PAUSE_TRACE", &trace)
             .stdout(std::process::Stdio::null())

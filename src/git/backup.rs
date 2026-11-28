@@ -1,4 +1,4 @@
-//! Backups, as git keeps them: one ref per backup under [`RwvRef::Backup`],
+//! Restore points, as git keeps them: one ref per restore point under [`RwvRef::Restore point`],
 //! named for the branch it backs up and an id.
 //!
 //! The id is the abbreviated id of the backed-up tip, behind the mark when
@@ -7,8 +7,8 @@
 
 use super::{GitVcs, RwvRef};
 use crate::vcs::{
-    Backup, BackupMark, BackupName, BackupSource, CommitId, CommitSummary, RemoteTracking,
-    ResolvedRevisionId, VcsError,
+    Backup, BackupName, BackupSource, CommitId, CommitSummary, RemoteTracking, ResolvedRevisionId,
+    RestorePointMark, VcsError,
 };
 use std::path::Path;
 
@@ -30,28 +30,28 @@ fn source_component(source: &BackupSource) -> &str {
     }
 }
 
-fn id_text(mark: Option<BackupMark>, hex: &str) -> String {
+fn id_text(mark: Option<RestorePointMark>, hex: &str) -> String {
     match mark {
         None => hex.to_owned(),
-        Some(BackupMark::Rebased) => format!("{REBASED_PREFIX}{hex}"),
-        Some(BackupMark::Superseded) => format!("{SUPERSEDED_PREFIX}{hex}"),
-        Some(BackupMark::SetAside) => format!("{SET_ASIDE_PREFIX}{hex}"),
-        Some(BackupMark::Carry) => format!("{CARRY_PREFIX}{hex}"),
-        Some(BackupMark::KeptBeforeRestore) => format!("{KEPT_BEFORE_RESTORE_PREFIX}{hex}"),
-        Some(BackupMark::Aborted) => ABORTED_SLOT.to_owned(),
-        Some(BackupMark::AbortedWorkingCopy) => ABORTED_WORKING_COPY_SLOT.to_owned(),
+        Some(RestorePointMark::Rebased) => format!("{REBASED_PREFIX}{hex}"),
+        Some(RestorePointMark::Superseded) => format!("{SUPERSEDED_PREFIX}{hex}"),
+        Some(RestorePointMark::SetAside) => format!("{SET_ASIDE_PREFIX}{hex}"),
+        Some(RestorePointMark::Carry) => format!("{CARRY_PREFIX}{hex}"),
+        Some(RestorePointMark::KeptBeforeRestore) => format!("{KEPT_BEFORE_RESTORE_PREFIX}{hex}"),
+        Some(RestorePointMark::Aborted) => ABORTED_SLOT.to_owned(),
+        Some(RestorePointMark::AbortedWorkingCopy) => ABORTED_WORKING_COPY_SLOT.to_owned(),
     }
 }
 
-fn slot(mark: Option<BackupMark>) -> bool {
+fn slot(mark: Option<RestorePointMark>) -> bool {
     matches!(
         mark,
-        Some(BackupMark::Aborted | BackupMark::AbortedWorkingCopy)
+        Some(RestorePointMark::Aborted | RestorePointMark::AbortedWorkingCopy)
     )
 }
 
-/// The mark a backup's name carries.
-pub(super) fn mark_of_name(name: &BackupName) -> Option<BackupMark> {
+/// The mark a restore point's name carries.
+pub(super) fn mark_of_name(name: &BackupName) -> Option<RestorePointMark> {
     let (_, id) = name
         .as_str()
         .rsplit_once('/')
@@ -59,21 +59,21 @@ pub(super) fn mark_of_name(name: &BackupName) -> Option<BackupMark> {
     mark_of(id)
 }
 
-fn mark_of(id: &str) -> Option<BackupMark> {
+fn mark_of(id: &str) -> Option<RestorePointMark> {
     if id == ABORTED_SLOT {
-        Some(BackupMark::Aborted)
+        Some(RestorePointMark::Aborted)
     } else if id == ABORTED_WORKING_COPY_SLOT {
-        Some(BackupMark::AbortedWorkingCopy)
+        Some(RestorePointMark::AbortedWorkingCopy)
     } else if id.starts_with(REBASED_PREFIX) {
-        Some(BackupMark::Rebased)
+        Some(RestorePointMark::Rebased)
     } else if id.starts_with(SUPERSEDED_PREFIX) {
-        Some(BackupMark::Superseded)
+        Some(RestorePointMark::Superseded)
     } else if id.starts_with(SET_ASIDE_PREFIX) {
-        Some(BackupMark::SetAside)
+        Some(RestorePointMark::SetAside)
     } else if id.starts_with(CARRY_PREFIX) {
-        Some(BackupMark::Carry)
+        Some(RestorePointMark::Carry)
     } else if id.starts_with(KEPT_BEFORE_RESTORE_PREFIX) {
-        Some(BackupMark::KeptBeforeRestore)
+        Some(RestorePointMark::KeptBeforeRestore)
     } else {
         None
     }
@@ -87,7 +87,7 @@ fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
     VcsError::command_failed(args.iter().map(|a| (*a).to_owned()).collect(), repo, stderr)
 }
 
-/// A backup a marker or checkout record names: its name, and the commit
+/// A restore point a marker or checkout record names: its name, and the commit
 /// its ref held when it was taken, so a lost ref can be made again.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,7 +122,7 @@ impl GitVcs {
         repo: &Path,
         source: &BackupSource,
         tip: &ResolvedRevisionId,
-        mark: Option<BackupMark>,
+        mark: Option<RestorePointMark>,
     ) -> Result<Backup, VcsError> {
         let repo = Self::work_dir_for_store(repo);
         let full = tip.id().as_str();
@@ -182,7 +182,7 @@ impl GitVcs {
         Err(failed(
             &["backup"],
             &repo,
-            format!("no unused backup name for {full}"),
+            format!("no unused restore point name for {full}"),
         ))
     }
 
@@ -455,19 +455,19 @@ mod tests {
     fn a_mark_is_part_of_the_name_and_is_read_back() {
         let p = repo();
         let tip = commit(p.path(), "work");
-        let every = [None, Some(BackupMark::Rebased)];
+        let every = [None, Some(RestorePointMark::Rebased)];
         for mark in every {
             GitVcs::write_backup_ref(p.path(), &feature("b"), &tip, mark).unwrap();
         }
 
-        let marks: Vec<Option<BackupMark>> = listed(p.path())
+        let marks: Vec<Option<RestorePointMark>> = listed(p.path())
             .into_iter()
             .map(|l| l.backup.mark)
             .collect();
         assert_eq!(
             marks.len(),
             every.len(),
-            "one tip backed up under each mark is one backup each: {marks:?}"
+            "one tip backed up under each mark is one restore point each: {marks:?}"
         );
         for expected in every {
             assert!(
@@ -508,7 +508,7 @@ mod tests {
         let still_on_a_branch = listed(p.path());
         assert!(
             still_on_a_branch[0].redundant(),
-            "a branch reaches the tip, so the backup holds nothing of its own"
+            "a branch reaches the tip, so the restore point holds nothing of its own"
         );
 
         git(p.path(), &["checkout", "main"]);
@@ -747,12 +747,12 @@ mod tests {
         let [backup] = kept.as_slice() else {
             panic!("expected one kept tip, got {outcome:?}");
         };
-        assert_eq!(backup.backup().mark, Some(BackupMark::Aborted));
+        assert_eq!(backup.backup().mark, Some(RestorePointMark::Aborted));
         assert_eq!(backup.backup().name.as_str(), "main/aborted");
         assert_eq!(
             head(p.path()),
             savepoint,
-            "the repo is back at the savepoint"
+            "the repo is back at the starting state"
         );
         assert_eq!(backup.backup().tip, foreign);
         let held = listed(p.path());

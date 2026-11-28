@@ -97,23 +97,23 @@
         "site"
       ],
       "properties": {
-        "backup": {
-          "description": "The backup kept first, when the branch had not landed.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "because": {
-          "description": "What licensed it: the branch it landed on, or the backup kept first.",
+          "description": "What licensed it: the branch it landed on, or the restore point kept first.",
           "type": "string"
         },
         "branch": {
           "type": "string"
         },
         "path": {
-          "description": "The repo, as `rwv backup drop` names it.",
+          "description": "The repo, as `rwv restore-point drop` names it.",
           "type": "string"
+        },
+        "restore_point": {
+          "description": "The restore point kept first, when the branch had not landed.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "site": {
           "description": "`local`, or `remote <name>` for a push branch.",
@@ -143,7 +143,7 @@
           }
         },
         "unlanded_branches": {
-          "description": "Branches that had not landed, each deleted after the backup named.",
+          "description": "Branches that had not landed, each deleted after the restore point named.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/UnlandedBranch"
@@ -154,15 +154,15 @@
     "KeptWork": {
       "type": "object",
       "required": [
-        "backup",
-        "path"
+        "path",
+        "restore_point"
       ],
       "properties": {
-        "backup": {
-          "description": "The name `rwv backup drop` takes.",
+        "path": {
           "type": "string"
         },
-        "path": {
+        "restore_point": {
+          "description": "The name `rwv restore-point drop` takes.",
           "type": "string"
         }
       }
@@ -207,7 +207,7 @@
           ]
         },
         {
-          "description": "That branch carries every change it holds, as other commits: deleting it takes `--discard-unlanded`, which keeps it as a backup.",
+          "description": "That branch carries every change it holds, as other commits: deleting it takes `--discard-unlanded`, which keeps it as a restore point.",
           "type": "string",
           "enum": [
             "equivalent"
@@ -301,18 +301,18 @@
     "UnlandedBranch": {
       "type": "object",
       "required": [
-        "backup",
         "branch",
-        "path"
+        "path",
+        "restore_point"
       ],
       "properties": {
-        "backup": {
-          "type": "string"
-        },
         "branch": {
           "type": "string"
         },
         "path": {
+          "type": "string"
+        },
+        "restore_point": {
           "type": "string"
         }
       }

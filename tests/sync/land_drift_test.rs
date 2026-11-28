@@ -1006,8 +1006,8 @@ fn landing_and_fix_keep(
     for flag in ["--merge-edited-drift", "--set-aside-edited-drift"] {
         let out = common::cli::run(&["doctor", "--fix", flag], workspace);
         let stderr = common::cli::refused(&out, State::EditsMovedAndEdited);
-        assert!(!stderr.contains("kept as backup"), "{stderr}");
-        assert!(stderr.contains("a backup keeps it"), "{stderr}");
+        assert!(!stderr.contains("kept as restore point"), "{stderr}");
+        assert!(stderr.contains("a restore point keeps it"), "{stderr}");
         assert_eq!(
             path_state(&checkout, kept),
             before,
@@ -1028,8 +1028,8 @@ fn landing_and_fix_keep(
     }
     let out = common::cli::run(&["doctor", "--fix", "--merge-edited-drift"], workspace);
     let said = common::cli::describe(&out);
-    assert!(said.contains("kept as backup"), "{said}");
-    assert!(!said.contains("a backup keeps it"), "{said}");
+    assert!(said.contains("kept as restore point"), "{said}");
+    assert!(!said.contains("a restore point keeps it"), "{said}");
 }
 
 /// An untracked file stands where the move puts a directory: git would
@@ -2183,7 +2183,10 @@ fn set_back_by_a_walk_away(f: &Fixture) {
             "rwv-marker",
         ],
     ));
-    let out = common::cli::run(&["backup", "restore", LIB, &backup, "--whole"], &f.ww);
+    let out = common::cli::run(
+        &["restore-point", "restore", LIB, &backup, "--whole"],
+        &f.ww,
+    );
     assert!(
         out.status.success(),
         "{}\nmarker: {:?}\nafter the carry:\n{said}",
@@ -2201,16 +2204,19 @@ fn set_back_by_a_walk_away(f: &Fixture) {
 fn walk_away_from_a_carry(f: &Fixture) {
     let out = common::cli::run(&MERGE, &f.ww);
     let backup = carry_backup_named(&common::cli::describe(&out));
-    let out = common::cli::run(&["backup", "restore", LIB, &backup, "--whole"], &f.ww);
+    let out = common::cli::run(
+        &["restore-point", "restore", LIB, &backup, "--whole"],
+        &f.ww,
+    );
     assert!(out.status.success(), "{}", common::cli::describe(&out));
 }
 
-/// The backup a carry's report names, as `rwv backup list` names it.
+/// The restore point a carry's report names, as `rwv restore-point list` names it.
 fn carry_backup_named(said: &str) -> String {
     let at = said
-        .find("kept as backup ")
-        .unwrap_or_else(|| panic!("no carry backup named:\n{said}"));
-    said[at + "kept as backup ".len()..]
+        .find("kept as restore point ")
+        .unwrap_or_else(|| panic!("no carry restore point named:\n{said}"));
+    said[at + "kept as restore point ".len()..]
         .split_whitespace()
         .next()
         .unwrap()
@@ -2248,7 +2254,7 @@ fn a_carry_walked_away_from_is_carried_again_by_the_flag() {
 }
 
 /// Work saved in a set-back checkout before the merge is run again is in
-/// the backup that run takes and in the result: nothing is put back over it.
+/// the restore point that run takes and in the result: nothing is put back over it.
 #[test]
 fn work_saved_after_a_walk_away_is_kept_by_the_next_run() {
     let f = fixture();
@@ -2263,7 +2269,7 @@ fn work_saved_after_a_walk_away_is_kept_by_the_next_run() {
     let out = common::cli::run(&MERGE, &f.ww);
 
     let said = common::cli::describe(&out);
-    assert!(said.contains("kept as backup"), "{said}");
+    assert!(said.contains("kept as restore point"), "{said}");
     assert!(
         read(&f.ww_lib.join("notes.txt"))
             .unwrap()
@@ -2288,13 +2294,13 @@ fn work_saved_after_a_walk_away_is_kept_by_the_next_run() {
     assert!(
         common::git_in(&f.ww_lib, &["show", &format!("{backup}:notes.txt")])
             .contains("an hour of new work"),
-        "the run's backup holds the work: {backup}\n{said}"
+        "the run's restore point holds the work: {backup}\n{said}"
     );
 }
 
 /// With the record that marks the checkout set back deleted by hand, the
 /// checkout reads as an ordinary detached one holding its edits: no verb
-/// names it set back, and nothing is lost, the carry's backup still listed.
+/// names it set back, and nothing is lost, the carry's restore point still listed.
 #[test]
 fn a_set_back_checkout_whose_record_is_deleted_reads_as_detached_with_its_edits() {
     let f = fixture();
@@ -2317,7 +2323,7 @@ fn a_set_back_checkout_whose_record_is_deleted_reads_as_detached_with_its_edits(
     assert_eq!(read(&f.ww_lib.join("notes.txt")).as_deref(), Some("mine\n"));
     assert!(
         common::git_in(&f.ww_lib, &["for-each-ref", "refs/rwv/backup/"]).contains("/carry-"),
-        "the carry's backup stays listed"
+        "the carry's restore point stays listed"
     );
 }
 
@@ -2384,7 +2390,7 @@ fn edited_against_a_move(f: &Fixture) {
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
 }
 
-/// A carry left conflicted names the backup taken first, with the verbs that
+/// A carry left conflicted names the restore point taken first, with the verbs that
 /// show it and put the whole checkout back; run, the walk-away puts the
 /// edits back over the conflict.
 #[test]
@@ -2398,12 +2404,15 @@ fn a_conflicted_carry_names_the_backup_that_puts_the_edits_back() {
     assert!(said.contains("notes.txt did not merge"), "{said}");
     let backup = carry_backup_named(&said);
     assert!(
-        said.contains(&format!("rwv backup show {LIB} {backup}")),
+        said.contains(&format!("rwv restore-point show {LIB} {backup}")),
         "{said}"
     );
-    let shown = common::cli::run(&["backup", "show", LIB, &backup], &f.ww);
+    let shown = common::cli::run(&["restore-point", "show", LIB, &backup], &f.ww);
     assert!(shown.status.success(), "{}", common::cli::describe(&shown));
-    let restored = common::cli::run(&["backup", "restore", LIB, &backup, "--whole"], &f.ww);
+    let restored = common::cli::run(
+        &["restore-point", "restore", LIB, &backup, "--whole"],
+        &f.ww,
+    );
     assert!(
         restored.status.success(),
         "{}",
@@ -2438,7 +2447,7 @@ fn a_carry_under_explicit_bare_repository_discovery_runs_and_walks_back() {
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
     let backup = carry_backup_named(&said);
-    let restored = run(&["backup", "restore", LIB, &backup, "--whole"]);
+    let restored = run(&["restore-point", "restore", LIB, &backup, "--whole"]);
     assert!(
         restored.status.success(),
         "{}",
@@ -2553,7 +2562,7 @@ fn a_merge_keeps_an_assume_unchanged_file_the_move_does_not_touch() {
 
 /// An untracked directory standing where an edit removed a tracked file: git
 /// before 2.55 refuses the merge, git from 2.55 replaces the directory with
-/// the file. Either way the backup taken first holds what the directory
+/// the file. Either way the restore point taken first holds what the directory
 /// held, and the printed line puts it back.
 #[test]
 fn an_untracked_directory_where_an_edit_removed_a_file_is_held_by_the_backup() {
@@ -2725,7 +2734,7 @@ fn a_file_moved_and_edited_below_a_link_is_offered_the_move_aside_first() {
     );
 }
 
-/// The newest backup the set-aside kept in `repo`, by its ref.
+/// The newest restore point the set-aside kept in `repo`, by its ref.
 fn set_aside_backup(repo: &Path) -> String {
     common::git_in(
         repo,
@@ -2740,7 +2749,7 @@ fn set_aside_backup(repo: &Path) -> String {
 }
 
 /// A link both moved and edited stays a link under the set-aside: the
-/// moved tip's link stands, and the set-aside backup keeps the operator's.
+/// moved tip's link stands, and the set-aside restore point keeps the operator's.
 #[cfg(unix)]
 #[test]
 fn a_link_moved_and_edited_stays_a_link_when_set_aside() {
@@ -3420,7 +3429,13 @@ fn a_set_back_project_repo_is_named_set_back_alone() {
     let out = common::cli::run(&MERGE, &f.ww);
     let backup = carry_backup_named(&common::cli::describe(&out));
     let out = common::cli::run(
-        &["backup", "restore", "projects/app", &backup, "--whole"],
+        &[
+            "restore-point",
+            "restore",
+            "projects/app",
+            &backup,
+            "--whole",
+        ],
         &f.ww,
     );
     assert!(out.status.success(), "{}", common::cli::describe(&out));
@@ -3532,15 +3547,21 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ("status", &[&["status"]]),
     ("log", &[&["log"]]),
     ("abort", &[&["abort"]]),
-    ("backup list", &[&["backup", "list"]]),
-    ("backup drop", &[&["backup", "drop", LIB, "--all"]]),
-    ("backup prune", &[&["backup", "prune"]]),
-    ("backup show", &[&["backup", "show", LIB, "main/none"]]),
+    ("restore-point list", &[&["restore-point", "list"]]),
     (
-        "backup restore",
+        "restore-point drop",
+        &[&["restore-point", "drop", LIB, "--all"]],
+    ),
+    ("restore-point prune", &[&["restore-point", "prune"]]),
+    (
+        "restore-point show",
+        &[&["restore-point", "show", LIB, "main/none"]],
+    ),
+    (
+        "restore-point restore",
         &[
-            &["backup", "restore", LIB, "main/none"],
-            &["backup", "restore", LIB, "main/none", "--whole"],
+            &["restore-point", "restore", LIB, "main/none"],
+            &["restore-point", "restore", LIB, "main/none", "--whole"],
         ],
     ),
     ("sync", &[&["sync"]]),
@@ -3974,9 +3995,9 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
         "{abandoned}"
     );
     let backup = abandoned
-        .split("kept as backup ")
+        .split("kept as restore point ")
         .nth(1)
-        .unwrap_or_else(|| panic!("no backup named: {abandoned}"))
+        .unwrap_or_else(|| panic!("no restore point named: {abandoned}"))
         .trim()
         .to_owned();
     assert_eq!(common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]), second);
@@ -3991,7 +4012,13 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
     let out = common::cli::run(&["lock"], &f.ww);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     let out = common::cli::run(
-        &["backup", "restore", "github/acme/lib", &backup, "--whole"],
+        &[
+            "restore-point",
+            "restore",
+            "github/acme/lib",
+            &backup,
+            "--whole",
+        ],
         &f.ww,
     );
     assert!(out.status.success(), "{}", common::cli::describe(&out));
@@ -4031,7 +4058,7 @@ fn a_file_the_second_move_puts_back_after_a_killed_refresh_is_left_as_it_stands(
 }
 
 /// The same unfinishable refresh, ended by `--abandon-interrupted`: the
-/// checkout is left as it stands and kept as a backup, the next reading takes
+/// checkout is left as it stands and kept as a restore point, the next reading takes
 /// it from there, and every version stands: the file the second move put back
 /// reads as an edit holding the first move's content, and the rest is
 /// refreshed.
@@ -4056,7 +4083,7 @@ fn an_unfinishable_refresh_is_ended_by_abandon_interrupted_with_no_version_lost(
 
     let said = common::cli::describe(&out);
     assert!(said.contains("abandoned"), "{said}");
-    assert!(said.contains("kept as backup"), "{said}");
+    assert!(said.contains("kept as restore point"), "{said}");
     assert_eq!(read(&f.ww_lib.join("z.txt")).as_deref(), Some("z2\n"));
     assert_eq!(
         read(&f.ww_lib.join("notes.txt")).as_deref(),
@@ -4078,7 +4105,7 @@ fn an_unfinishable_refresh_is_ended_by_abandon_interrupted_with_no_version_lost(
 
 const SET_ASIDE: [&str; 3] = ["doctor", "--fix", "--set-aside-edited-drift"];
 
-/// The set-aside backups `repo` holds, each as its name and the id it
+/// The set-aside restore points `repo` holds, each as its name and the id it
 /// keeps.
 fn set_asides(repo: &Path) -> Vec<(String, String)> {
     common::git_in(
@@ -4111,9 +4138,9 @@ fn stashes(repo: &Path) -> Vec<String> {
 }
 
 /// The seat and the primary stand at one tip on different branches. A
-/// set-aside finished in the seat leaves a backup based on that tip; the
+/// set-aside finished in the seat leaves a restore point based on that tip; the
 /// primary, carried and then set back over the same tip by walking away,
-/// names that backup in neither report.
+/// names that restore point in neither report.
 #[test]
 fn a_set_back_checkout_never_names_another_workspaces_set_aside() {
     let f = fixture();
@@ -4132,7 +4159,10 @@ fn a_set_back_checkout_never_names_another_workspaces_set_aside() {
     let said = common::cli::describe(&out);
     names_none_of(&said, &seats);
     let backup = carry_backup_named(&said);
-    let out = common::cli::run(&["backup", "restore", LIB, &backup, "--whole"], &f.primary);
+    let out = common::cli::run(
+        &["restore-point", "restore", LIB, &backup, "--whole"],
+        &f.primary,
+    );
     assert!(out.status.success(), "{}", common::cli::describe(&out));
 
     let out = common::cli::run(&["lock"], &f.primary);
@@ -4142,8 +4172,8 @@ fn a_set_back_checkout_never_names_another_workspaces_set_aside() {
 }
 
 /// The seat and the primary stand at one tip on different branches, and a
-/// set-aside finished in the seat leaves a backup based on that tip. A carry
-/// in the primary that conflicts names no backup the seat made, and no stash.
+/// set-aside finished in the seat leaves a restore point based on that tip. A carry
+/// in the primary that conflicts names no restore point the seat made, and no stash.
 #[test]
 fn a_conflicted_merge_never_names_another_workspaces_set_aside() {
     let f = fixture();
@@ -4186,7 +4216,7 @@ fn a_stash_another_workspace_makes_during_the_carry_is_never_named() {
     assert!(!said.contains("stash"), "{said}");
 }
 
-/// A finished set-aside's backup, kept, and a later carry in the same
+/// A finished set-aside's restore point, kept, and a later carry in the same
 /// workspace walked away from, set back over a newer tip of the same branch:
 /// neither report names the set-aside, made against another tip.
 #[test]
@@ -4203,7 +4233,10 @@ fn a_set_back_checkout_never_names_a_set_aside_made_against_another_tip() {
     let said = common::cli::describe(&out);
     names_none_of(&said, &first);
     let backup = carry_backup_named(&said);
-    let out = common::cli::run(&["backup", "restore", LIB, &backup, "--whole"], &f.ww);
+    let out = common::cli::run(
+        &["restore-point", "restore", LIB, &backup, "--whole"],
+        &f.ww,
+    );
     assert!(out.status.success(), "{}", common::cli::describe(&out));
 
     let out = common::cli::run(&["lock"], &f.ww);
@@ -4214,7 +4247,7 @@ fn a_set_back_checkout_never_names_a_set_aside_made_against_another_tip() {
 }
 
 /// The set-aside takes the listed files out alone: an edit to a file the
-/// move did not change stays in the working tree, and the whole-state backup
+/// move did not change stays in the working tree, and the whole-state restore point
 /// holds the listed file's edit.
 #[test]
 fn a_set_aside_keeps_an_unrelated_edit_in_place() {
@@ -4245,7 +4278,7 @@ fn a_set_aside_keeps_an_unrelated_edit_in_place() {
 }
 
 /// A set-back checkout's edits set aside onto its branch's tip: the
-/// set-aside is a backup, its take-back line is `rwv backup restore
+/// set-aside is a restore point, its take-back line is `rwv restore-point restore
 /// --merge`, and run as printed it brings the edit back over the moved tip.
 #[test]
 fn a_set_aside_from_a_set_back_prints_the_line_that_takes_it_back() {
@@ -4267,7 +4300,7 @@ fn a_set_aside_from_a_set_back_prints_the_line_that_takes_it_back() {
     let kept = set_asides(&f.ww_lib);
     assert_eq!(kept.len(), 1, "{said}");
     assert!(!said.contains("stash"), "{said}");
-    let line = format!("rwv backup restore {LIB} {} --merge", kept[0].0);
+    let line = format!("rwv restore-point restore {LIB} {} --merge", kept[0].0);
     assert!(said.contains(&line), "{said}");
     let out = run_printed(&said, &line, &f.ww);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
@@ -4316,7 +4349,7 @@ fn an_intent_to_add_entry_beside_a_staged_change_is_carried_and_named_by_no_line
 /// An entry only intended for adding beside a both-file: the stash refuses
 /// it, and the set-back judgment prints the unstage that clears it before
 /// An entry only intended for adding beside an edit the move conflicts
-/// with: the set-aside keeps the edit in its backup and brings the checkout
+/// with: the set-aside keeps the edit in its restore point and brings the checkout
 /// to the tip, and the entry stays intended for adding with its file as it
 /// was; nothing printed names a stash.
 #[test]
@@ -4496,7 +4529,10 @@ fn a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun() {
     let said = run_with_ignored_listing_failing(&f, &MERGE, &f.ww);
 
     assert!(said.contains("edits moved and edited"), "{said}");
-    assert!(said.contains("could not be listed, so no backup"), "{said}");
+    assert!(
+        said.contains("could not be listed, so no restore point"),
+        "{said}"
+    );
     assert!(
         said.contains("clear what the VCS says stopped it"),
         "{said}"
@@ -4511,7 +4547,10 @@ fn a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun() {
     let said = run_with_ignored_listing_failing(&f, &MERGE, &f.ww);
 
     assert!(said.contains("edits set back"), "{said}");
-    assert!(said.contains("could not be listed, so no backup"), "{said}");
+    assert!(
+        said.contains("could not be listed, so no restore point"),
+        "{said}"
+    );
     assert!(
         said.contains("clear what the VCS says stopped it"),
         "{said}"
@@ -5208,7 +5247,7 @@ fn a_word_naming_a_place_is_not_text_an_absence_is_asserted_of() {
     );
 }
 
-/// The carry backup the marker or record in `lib` names, its ref deleted by
+/// The carry restore point the marker or record in `lib` names, its ref deleted by
 /// hand: the name and the commit the ref held.
 fn backup_unanchored(f: &Fixture) -> (String, String) {
     let listed = common::git_in(
@@ -5223,7 +5262,7 @@ fn backup_unanchored(f: &Fixture) -> (String, String) {
         .lines()
         .find(|l| l.contains("/carry-"))
         .and_then(|l| l.split_once(' '))
-        .unwrap_or_else(|| panic!("no carry backup stands:\n{listed}"));
+        .unwrap_or_else(|| panic!("no carry restore point stands:\n{listed}"));
     let (refname, commit) = (refname.to_owned(), commit.to_owned());
     common::git_in(&f.ww_lib, &["update-ref", "-d", &refname]);
     let name = refname.trim_start_matches("refs/rwv/backup/").to_owned();
@@ -5244,8 +5283,8 @@ fn backup_tip(f: &Fixture, name: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-/// A carry killed with its marker standing, its backup's ref then deleted:
-/// status and doctor name the backup and leave it, and finishing the carry
+/// A carry killed with its marker standing, its restore point's ref then deleted:
+/// status and doctor name the restore point and leave it, and finishing the carry
 /// names it again before anything else, then finishes onto the branch.
 #[test]
 fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
@@ -5274,7 +5313,7 @@ fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
     assert_eq!(backup_tip(&f, &name), commit, "{said}");
 }
 
-/// The same carry, the ref deleted: walking away names the backup again
+/// The same carry, the ref deleted: walking away names the restore point again
 /// first, then puts the checkout back as it holds it.
 #[test]
 fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
@@ -5283,13 +5322,13 @@ fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
     killed_at(&f, &MERGE, "carry-written");
     let (name, commit) = backup_unanchored(&f);
 
-    let out = common::cli::run(&["backup", "restore", LIB, &name, "--whole"], &f.ww);
+    let out = common::cli::run(&["restore-point", "restore", LIB, &name, "--whole"], &f.ww);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert_eq!(backup_tip(&f, &name), commit);
 }
 
 /// A carry walked away from leaves the checkout set back, its record naming
-/// the backup; the ref deleted, `rwv doctor --fix` names it again.
+/// the restore point; the ref deleted, `rwv doctor --fix` names it again.
 #[test]
 fn doctor_fix_names_a_set_back_carrys_backup_again() {
     let f = fixture();
@@ -5441,7 +5480,7 @@ fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
 
 /// A carry whose git is killed with it inside its file writes is finished
 /// by the flag run again: the file it was writing reads as changed after
-/// the stop, a conflict whose edited version the backup keeps.
+/// the stop, a conflict whose edited version the restore point keeps.
 #[cfg(unix)]
 #[test]
 fn a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag() {
@@ -5468,8 +5507,8 @@ fn a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag() {
     );
 }
 
-/// A carry killed at each step after its backup exists is walked away from
-/// by restoring that backup whole: the edits stand as they did before the
+/// A carry killed at each step after its restore point exists is walked away from
+/// by restoring that restore point whole: the edits stand as they did before the
 /// carry, the checkout set back off its branch, and no marker left.
 #[test]
 fn a_carry_killed_at_each_step_is_walked_away_from_by_its_backup() {
@@ -5487,10 +5526,13 @@ fn a_carry_killed_at_each_step_is_walked_away_from_by_its_backup() {
         )
         .lines()
         .find(|l| l.contains("/carry-"))
-        .unwrap_or_else(|| panic!("{point}: no carry backup"))
+        .unwrap_or_else(|| panic!("{point}: no carry restore point"))
         .to_owned();
 
-        let out = common::cli::run(&["backup", "restore", LIB, &backup, "--whole"], &f.ww);
+        let out = common::cli::run(
+            &["restore-point", "restore", LIB, &backup, "--whole"],
+            &f.ww,
+        );
 
         let said = format!("{point}:\n{}", common::cli::describe(&out));
         assert!(out.status.success(), "{said}");
@@ -5509,8 +5551,8 @@ fn a_carry_killed_at_each_step_is_walked_away_from_by_its_backup() {
     }
 }
 
-/// A carry killed once its backup is kept and before its marker is
-/// published: the flag run again keeps no second backup of the same edits.
+/// A carry killed once its restore point is kept and before its marker is
+/// published: the flag run again keeps no second restore point of the same edits.
 #[test]
 fn a_carry_killed_once_its_backup_is_kept_keeps_one_backup_when_run_again() {
     let f = fixture();
@@ -5533,7 +5575,7 @@ fn a_carry_killed_once_its_backup_is_kept_keeps_one_backup_when_run_again() {
 }
 /// A set-aside killed at `point`, then run again: every version stands, the
 /// moved file holds the moved tip's content, the edit is in the set-aside
-/// backup the run names, and the checkout is clean and on its branch.
+/// restore point the run names, and the checkout is clean and on its branch.
 fn a_set_aside_killed_at(point: &str) {
     let f = fixture();
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
@@ -5572,7 +5614,7 @@ fn a_set_aside_killed_at(point: &str) {
     assert_eq!(
         set_asides(&f.ww_lib).len(),
         1,
-        "one backup of one state across the kill and the run again: {said}"
+        "one restore point of one state across the kill and the run again: {said}"
     );
 }
 

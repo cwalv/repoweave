@@ -439,7 +439,7 @@ named by counts whole) or in `[workweave]`, and would load without them. Every v
 the manifest refuses, listing each key and, where it is nearest to a key a verb writes, that verb \
 filled with the value written under it.
 
-`--fix` keeps the checkout as a backup, then removes the keys from the working file and from \
+`--fix` keeps the checkout as a restore point, then removes the keys from the working file and from \
 HEAD's, committing only that removal; it renames nothing. Where the file also holds what an \
 earlier release wrote, the same run rewrites that first, in a commit of its own. Run the verb each \
 key's line names to write what was meant.";
@@ -847,10 +847,10 @@ impl State {
                 name: "carry interrupted",
                 means: "a carry of the checkout's edits onto its branch's moved tip was cut \
                         short, by a kill or by a step that failed, its reason quoted; the \
-                        backup named in the subject holds the files and the next-commit \
+                        restore point named in the subject holds the files and the next-commit \
                         versions as they stood before it. Finishing the carry writes only what \
                         still stands as the carry left it, and turns any path changed since into \
-                        a conflict; walking away puts the checkout back as the backup holds it",
+                        a conflict; walking away puts the checkout back as the restore point holds it",
                 refused_by: "every verb that judges a checkout's edits, `rwv doctor --fix` \
                              included",
                 offers: &[Form::MergeEditedDrift, Form::WalkAwayFromCarry],
@@ -1095,7 +1095,7 @@ impl State {
                         its url remote would take, with another url",
                 refused_by: "`rwv workweave create`; for a url remote, `rwv fetch`, \
                              `rwv pull`, `rwv update`, `rwv update --remote`, \
-                             `rwv backup prune`, `rwv init`, `rwv member add` and \
+                             `rwv restore-point prune`, `rwv init`, `rwv member add` and \
                              `rwv member set-url`",
                 offers: &[],
                 verb_offers: &[
@@ -1105,7 +1105,7 @@ impl State {
                     ("member set-url", Form::AddRemote),
                     ("fetch", Form::AddRemote),
                     ("pull", Form::AddRemote),
-                    ("backup prune", Form::AddRemote),
+                    ("restore-point prune", Form::AddRemote),
                     ("member add", Form::AddRemote),
                     ("update", Form::AddRemote),
                     ("init", Form::AddRemote),
@@ -1421,9 +1421,9 @@ impl State {
             Self::PinWouldBeUnreachable => &StateRow {
                 axis: Axis::Pin,
                 name: "would be unreachable",
-                means: "a live lock pins a commit that only the backups being dropped reach, \
+                means: "a live lock pins a commit that only the restore points being dropped reach, \
                         listed with the locks that pin it",
-                refused_by: "`rwv backup drop` and `rwv backup prune`",
+                refused_by: "`rwv restore-point drop` and `rwv restore-point prune`",
                 offers: &[Form::C7Push, Form::C27],
                 verb_offers: &[],
             },
@@ -1432,8 +1432,8 @@ impl State {
                 name: "held by no branch",
                 means: "a project commit of the range being pushed pins the commit named, which \
                         no branch or remote-tracking branch reaches, listed with the project \
-                        commits pinning it, the backups holding it, and the pushed tip's pin \
-                        where that records a copy of it. A pin no backup holds is not listed \
+                        commits pinning it, the restore points holding it, and the pushed tip's pin \
+                        where that records a copy of it. A pin no restore point holds is not listed \
                         where a commit of the range re-pinned the member by name off it or off \
                         a commit containing it. Only the pushed tip's pins must be reached, so \
                         the push publishes the range",
@@ -1523,7 +1523,7 @@ impl State {
                 axis: Axis::Alignment,
                 name: "on branch",
                 means: "the checkout is on a branch other than the expected one, and no \
-                        commit it holds would be left on no other branch or backup if it \
+                        commit it holds would be left on no other branch or restore point if it \
                         moved off",
                 refused_by: "`rwv update` reports it for a checkout it did not move, one with \
                              uncommitted changes or an operation in progress; `rwv status` \
@@ -1541,7 +1541,7 @@ impl State {
                 means: "the checkout is on a branch other than the expected one, which is \
                         neither a declared branch nor named after a recorded weave branch, and \
                         holds the commits listed that no other branch, remote-tracking branch \
-                        or backup reaches",
+                        or restore point reaches",
                 refused_by: "`rwv update` reports it and leaves the checkout; `rwv status` \
                              reports it; `rwv activate`, `rwv update`, `rwv update --remote` \
                              and `rwv pull` refuse it as `on branch` is refused",
@@ -2194,8 +2194,8 @@ impl ChoiceId {
             },
             Self::C3 => &ChoiceRow {
                 id: Some("C3"),
-                phrase: "take the incoming; yours is kept in a backup",
-                keeps_work: "backup first",
+                phrase: "take the incoming; yours is kept in a restore point",
+                keeps_work: "restore point first",
             },
             Self::C5 => &ChoiceRow {
                 id: Some("C5"),
@@ -2225,19 +2225,19 @@ impl ChoiceId {
             Self::C11 => &ChoiceRow {
                 id: Some("C11"),
                 phrase: "declare a branch for it, or keep, restore or port the entry's value",
-                keeps_work: "re-pins by name, backup kept",
+                keeps_work: "re-pins by name, restore point kept",
             },
             Self::GiveUpUnlanded => &ChoiceRow {
                 id: None,
-                phrase: "give up what has not landed: delete the branch, a backup keeping what it \
+                phrase: "give up what has not landed: delete the branch, a restore point keeping what it \
                          held",
-                keeps_work: "backup kept",
+                keeps_work: "restore point kept",
             },
             Self::RetireDeclared => &ChoiceRow {
                 id: None,
                 phrase: "give the line up unlanded: record it as a feature onto `<T>`, then \
-                         delete it and its published copy, a backup keeping what it held, then publish the dropped record",
-                keeps_work: "backup kept",
+                         delete it and its published copy, a restore point keeping what it held, then publish the dropped record",
+                keeps_work: "restore point kept",
             },
             Self::C12 => &ChoiceRow {
                 id: Some("C12"),
@@ -2313,7 +2313,7 @@ impl ChoiceId {
                 id: Some("C22"),
                 phrase: "squashed, rebase-merged or on another lineage: reset yours to the \
                          target's here",
-                keeps_work: "backup kept; local only",
+                keeps_work: "restore point kept; local only",
             },
             Self::C23 => &ChoiceRow {
                 id: Some("C23"),
@@ -2349,7 +2349,7 @@ impl ChoiceId {
             Self::C25 => &ChoiceRow {
                 id: Some("C25"),
                 phrase: "pin it at a commit you choose on its declared branch",
-                keeps_work: "re-pins by name; backup for a checkout on no branch",
+                keeps_work: "re-pins by name; restore point for a checkout on no branch",
             },
             Self::C26 => &ChoiceRow {
                 id: Some("C26"),
@@ -2447,7 +2447,7 @@ impl ChoiceId {
             Self::RemoveUnknownKeys => &ChoiceRow {
                 id: None,
                 phrase: "remove the keys it does not take, committing only that",
-                keeps_work: "keeps the checkout as a backup first; other edits stay uncommitted",
+                keeps_work: "keeps the checkout as a restore point first; other edits stay uncommitted",
             },
             Self::RecordCommitted => &ChoiceRow {
                 id: None,
@@ -2478,7 +2478,7 @@ impl ChoiceId {
                 id: None,
                 phrase: "end the landing, putting back the source and leaving the target as it \
                          stands, the landing's tips in it included",
-                keeps_work: "each tip the landing wrote in the target is kept as a backup first \
+                keeps_work: "each tip the landing wrote in the target is kept as a restore point first \
                              where no branch reaches it",
             },
             Self::MarkResolved => &ChoiceRow {
@@ -2532,7 +2532,7 @@ impl ChoiceId {
                 id: None,
                 phrase: "merge each listed file's edit onto the moved tip, refreshing the \
                          move's other files",
-                keeps_work: "the working copy and the VCS's record of it are kept as a backup before anything \
+                keeps_work: "the working copy and the VCS's record of it are kept as a restore point before anything \
                              is written; the VCS merges the edits as it merges local changes on \
                              a checkout, leaving a file it does not resolve conflicted",
             },
@@ -2552,14 +2552,14 @@ impl ChoiceId {
             Self::CompareMarked => &ChoiceRow {
                 id: None,
                 phrase: "clear the mark that tells the VCS to treat each file listed in the command \
-                         as unchanged, so the VCS compares it and a backup keeps it, then merge or set aside \
+                         as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside \
                          again; the mark stays cleared",
                 keeps_work: "nothing is written but the VCS's mark on each file",
             },
             Self::CompareSkipped => &ChoiceRow {
                 id: None,
                 phrase: "clear the mark that tells the VCS to treat each file listed in the command \
-                         as outside the working copy, so the VCS compares it and a backup keeps it, then merge or set aside \
+                         as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside \
                          again; the mark stays cleared",
                 keeps_work: "nothing is written but the VCS's mark on each file",
             },
@@ -2569,14 +2569,14 @@ impl ChoiceId {
                          path: a link or file where its directory goes, a directory or an \
                          untracked file, ignored or not, where its file goes; then merge each \
                          edit onto the moved tip",
-                keeps_work: "the working copy and the VCS's record of it are kept as a backup before the \
+                keeps_work: "the working copy and the VCS's record of it are kept as a restore point before the \
                              merge writes anything",
             },
             Self::UnstageThenMerge => &ChoiceRow {
                 id: None,
                 phrase: "drop what the VCS records for each listed path, each staying in the \
                          working copy, then merge again",
-                keeps_work: "the backup taken before the merge holds each recorded version; \
+                keeps_work: "the restore point taken before the merge holds each recorded version; \
                              dropping the record writes nothing to the working copy",
             },
             Self::TakeBackSetAside => &ChoiceRow {
@@ -2589,10 +2589,10 @@ impl ChoiceId {
             },
             Self::WalkAwayFromCarry => &ChoiceRow {
                 id: None,
-                phrase: "put the checkout back as the carry's backup, named in the subject, \
+                phrase: "put the checkout back as the carry's restore point, named in the subject, \
                          holds it: set back, off its branch, with the edits it held before the \
                          carry",
-                keeps_work: "what stands is kept as a new backup before anything is put back",
+                keeps_work: "what stands is kept as a new restore point before anything is put back",
             },
             Self::NameLandedOn => &ChoiceRow {
                 id: None,
@@ -2618,19 +2618,19 @@ impl ChoiceId {
                 id: None,
                 phrase: "check the branch it left, named in the subject, out of the other \
                          checkout the subject names, then merge again",
-                keeps_work: "nothing here is written until the merge, which keeps a backup first",
+                keeps_work: "nothing here is written until the merge, which keeps a restore point first",
             },
             Self::RecreateBranchThenMerge => &ChoiceRow {
                 id: None,
                 phrase: "create the branch it left, named in the subject, again at the tip it \
                          should hold, then merge again",
-                keeps_work: "nothing here is written until the merge, which keeps a backup first",
+                keeps_work: "nothing here is written until the merge, which keeps a restore point first",
             },
             Self::ClearRefusalThenMerge => &ChoiceRow {
                 id: None,
                 phrase: "clear what the VCS says stopped it, quoted in the subject, then merge \
                          again",
-                keeps_work: "the working copy and the VCS's record of it are kept as a backup before the merge \
+                keeps_work: "the working copy and the VCS's record of it are kept as a restore point before the merge \
                              writes anything",
             },
             Self::StashUnreadDrift => &ChoiceRow {
@@ -2662,7 +2662,7 @@ impl ChoiceId {
                 id: None,
                 phrase: "once no VCS process is running in the checkout, remove the lock on the VCS's record of the checkout \
                          a killed one left, named in the subject, then merge again",
-                keeps_work: "the lock holds no work; the backup taken before the merge holds \
+                keeps_work: "the lock holds no work; the restore point taken before the merge holds \
                              every edit",
             },
             Self::LandAgain => &ChoiceRow {
@@ -2680,8 +2680,8 @@ impl ChoiceId {
             Self::Republish => &ChoiceRow {
                 id: None,
                 phrase: "republish rwv's own rebase over the push branch it rewrote",
-                keeps_work: "leased to the push branch's tip, which the `rebased` backup holds; \
-                             the backup goes once the push lands",
+                keeps_work: "leased to the push branch's tip, which the `rebased` restore point holds; \
+                             the restore point goes once the push lands",
             },
             Self::MigrateLockDriver => &ChoiceRow {
                 id: None,
@@ -2692,7 +2692,7 @@ impl ChoiceId {
             Self::FinishCheckoutWrite => &ChoiceRow {
                 id: None,
                 phrase: "finish the interrupted create or remove as its marker records",
-                keeps_work: "writes no file over one that stands and keeps first as a backup \
+                keeps_work: "writes no file over one that stands and keeps first as a restore point \
                              what was written there since; a checkout whose HEAD moved is left",
             },
         }
@@ -3858,13 +3858,13 @@ impl Form {
             },
             Self::TakeBackSetAside => &FormRow {
                 choice: C::TakeBackSetAside,
-                steps: &[Rwv("rwv backup restore <m> <set-aside> --merge")],
+                steps: &[Rwv("rwv restore-point restore <m> <set-aside> --merge")],
                 at: W::Checkout,
                 shipped: true,
             },
             Self::WalkAwayFromCarry => &FormRow {
                 choice: C::WalkAwayFromCarry,
-                steps: &[Rwv("rwv backup restore <m> <backup> --whole")],
+                steps: &[Rwv("rwv restore-point restore <m> <restore-point> --whole")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
@@ -4164,7 +4164,7 @@ impl Form {
             Self::C3HeldByDeclared => Some("; `<b>` already holds each commit only yours has"),
             Self::C15ThenReset => Some(
                 ", then take the incoming: `<b>` keeps a recorded copy of each, the originals only a \
-                 backup",
+                 restore point",
             ),
             Self::C27ThenReset => Some(
                 ", then take the incoming: the remote keeps each original under that name, so every \
@@ -5552,7 +5552,7 @@ pub fn moved_and_edited(repo: impl fmt::Display) -> Judging {
 }
 
 /// `dir`'s files both moved and edited, as `reading` found them, judged.
-/// Where the VCS does not compare some of them, so no backup would keep
+/// Where the VCS does not compare some of them, so no restore point would keep
 /// them, the choices are those that have it compare them.
 pub fn held(
     vcs: &dyn Vcs,
@@ -5575,7 +5575,7 @@ pub fn held(
             return judging
                 .subject(format!(
                     "{}; the files the VCS does not compare could not be listed, so no \
-                     backup is known to keep them: {e:#}",
+                     restore point is known to keep them: {e:#}",
                     reading.moved()
                 ))
                 .only_forms(&[Form::ClearRefusalThenMerge])
@@ -5593,7 +5593,7 @@ pub fn held(
     let mut judging = judging;
     if !uncompared.ignored.is_empty() {
         judging = judging.subject(format!(
-            "{}; ignored files no backup keeps stand where the moved tip puts its own: {}",
+            "{}; ignored files no restore point keeps stand where the moved tip puts its own: {}",
             reading.moved(),
             uncompared.ignored.join(", ")
         ));
@@ -5611,7 +5611,7 @@ pub fn held(
         .only_forms(&forms)
 }
 
-/// A backup kept before a merge of edits, and its tip.
+/// A restore point kept before a merge of edits, and its tip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptBackup {
     pub name: String,
@@ -5621,7 +5621,7 @@ pub struct KeptBackup {
 /// A checkout the merge or set-aside of edits left set back, judged: its
 /// edits listed, and the choices that carry them on from what stands there.
 /// `refused` is the VCS's own account of the step it refused.
-/// An interrupted carry in `dir`, named by its backup and the step that
+/// An interrupted carry in `dir`, named by its restore point and the step that
 /// failed, if one did.
 pub fn interrupted_carry(
     vcs: &dyn Vcs,
@@ -5639,7 +5639,7 @@ pub fn interrupted_carry(
         .ok()
         .and_then(|view| view.interrupted.clone())
         .and_then(|i| i.failed);
-    let mut subject = format!("the carry's backup is {backup}");
+    let mut subject = format!("the carry's restore point is {backup}");
     if let Some(failed) = failed {
         let said: Vec<&str> = failed
             .vcs_said
@@ -5657,7 +5657,7 @@ pub fn interrupted_carry(
         .of(&repo)
         .subject(subject)
         .bind("<m>", &repo)
-        .bind("<backup>", &backup)
+        .bind("<restore-point>", &backup)
 }
 
 pub fn set_back(
@@ -5754,14 +5754,14 @@ pub fn set_back(
     if let Ok(uncompared) = &carried {
         if !uncompared.ignored.is_empty() {
             subject.push_str(&format!(
-                "; ignored files no backup keeps stand where the branch's tip puts its own: {}",
+                "; ignored files no restore point keeps stand where the branch's tip puts its own: {}",
                 uncompared.ignored.join(", ")
             ));
         }
     }
     if let Err(e) = &carried {
         subject.push_str(&format!(
-            "; the files the VCS does not compare could not be listed, so no backup is known \
+            "; the files the VCS does not compare could not be listed, so no restore point is known \
              to keep them: {e:#}"
         ));
     }
@@ -5819,7 +5819,7 @@ pub fn set_back(
     }
 }
 
-/// The set-aside backups of `back`'s branch made against the tip its files
+/// The set-aside restore points of `back`'s branch made against the tip its files
 /// hold, oldest first.
 fn set_asides_against(
     vcs: &dyn Vcs,
@@ -5831,7 +5831,7 @@ fn set_asides_against(
     let history = store.history();
     let mut kept = Vec::new();
     for backup in views.store(vcs, dir)?.kept.backups.iter().cloned() {
-        let ours = backup.mark == Some(crate::vcs::BackupMark::SetAside)
+        let ours = backup.mark == Some(crate::vcs::RestorePointMark::SetAside)
             && backup.source
                 == crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new(
                     back.branch.clone(),
@@ -5850,7 +5850,7 @@ fn set_asides_against(
 }
 
 /// Of the paths a rerun from `back` writes, those the VCS does not compare
-/// with what it records, so no backup would keep them: each the branch's
+/// with what it records, so no restore point would keep them: each the branch's
 /// tip changes from the tip the files hold, and each edit standing there.
 pub fn carried_over(
     vcs: &dyn Vcs,

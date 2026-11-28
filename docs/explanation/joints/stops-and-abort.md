@@ -17,24 +17,24 @@ given: `--allow-member-change`, `--reset-to-target`, `--history`, and for
 `cherry-pick` its `<rev>`, `-m` and `--except`) and how far it got. A workspace the
 operation also changes holds a lease pointing back at the record, which keeps a second
 operation out. During an operation only `--continue`, `rwv abort` and the verbs that read
-(`rwv status`, `rwv backup list`, `rwv doctor`) run; every verb that writes,
+(`rwv status`, `rwv restore-point list`, `rwv doctor`) run; every verb that writes,
 the setters included, refuses until the operation ends.
 
 Every refusal a verb can judge up front is reported, all together, before the record is
 written and before anything changes; a refusal there leaves no trace. Every other verb
 that acts on several repos or refs (`rwv branch create`, `rename`, `delete`,
-`set-mode`, `set-history`, the `member` verbs, `rwv lock --commit`, `rwv backup drop`,
+`set-mode`, `set-history`, the `member` verbs, `rwv lock --commit`, `rwv restore-point drop`,
 `rwv workweave create` and `delete`, `rwv activate --update`) orders its writes so that
 every crash point is a state the same verb, run again, completes, accepting its own
 partial result. Those verbs need no record; they converge.
 
-## Savepoints
+## Starting states
 
-Before an operation moves a ref it takes a **savepoint** of it: one per ref the
+Before an operation moves a ref it takes a **starting state** of it: one per ref the
 operation may move, each checkout's HEAD (naming the branch it was on), each branch it
-moves as a ref, each dependent it carries. A landing's target's savepoints are filed
+moves as a ref, each dependent it carries. A landing's target's starting states are filed
 apart from its source's, since the checkouts of one repo in both workspaces share its
-refs. Savepoints last one operation and exist for `rwv abort`. Each tip the operation
+refs. Starting states last one operation and exist for `rwv abort`. Each tip the operation
 writes is recorded, so abort can tell, by compare-and-swap, whether a ref is still where
 the operation left it.
 
@@ -73,7 +73,7 @@ idempotent.
 
 ## Abort
 
-`rwv abort` puts every ref the operation moved back at its savepoint, in every
+`rwv abort` puts every ref the operation moved back at its starting state, in every
 workspace the operation touched, from either one; the verdict for each repo is the
 same. A checkout goes back onto the branch it was on before anything is reset, a
 branch a landing moved without a checkout is restored once no checkout is left on it,
@@ -81,7 +81,7 @@ and a branch the operation created is deleted where it still sits where it was c
 
 **What it keeps.** Abort never discards a commit or an edit without keeping it first,
 and it does not ask whose it is. Before it resets a branch, the tip it resets from is
-kept, where that tip holds a commit that neither the savepoint nor another branch or
+kept, where that tip holds a commit that neither the starting state nor another branch or
 remote-tracking branch reaches, in that branch's one slot (`<branch>/aborted`). The
 working copy of a checkout it cancels a stopped rebase, merge or copy in, or discards
 edits in, is kept in that checkout's one slot (`<branch>/aborted-working-copy`), from
@@ -90,8 +90,8 @@ overwrites it, and what it held stays in the VCS's own history of that slot unti
 expires. This is the bar a single-repository reset sets: the VCS keeps the last tip a
 reset moved off, one deep. An operation's own commits and a commit made at a stop are
 kept alike, so nothing has to decide whose a tip is. Abort prints one line per repo it
-keeps something for, with the command that shows it; `rwv backup list` shows the slots
-and `rwv backup drop` drops one.
+keeps something for, with the command that shows it; `rwv restore-point list` shows the slots
+and `rwv restore-point drop` drops one.
 
 **Planned whole.** Abort plans every write on both sides before making any. One blocked
 step (a branch gone or checked out elsewhere, a branch the landing moved in its
@@ -103,29 +103,29 @@ the rest.
 
 **Giving up a target.** `rwv abort --leave-target` ends a landing whose target something
 else has moved since: the source is restored first, the whole target is left as it stands
-with each tip the landing wrote there kept as a backup where no branch reaches it, and
-the target's savepoints are dropped only after every step on the source side ran.
+with each tip the landing wrote there kept as a restore point where no branch reaches it, and
+the target's starting states are dropped only after every step on the source side ran.
 
 **A record rwv cannot read.** A record another release wrote, or one that was edited, is
 refused by every verb that reads it as `unreadable-op-record`, and reported by
 `rwv status` and `rwv doctor`. `rwv abort --discard-unreadable-record`
 ends the operation: it removes the record, its leases and claims, and moves nothing back,
 since only the record says which tips are the operation's. It lists each repo left stopped
-and each savepoint and backup the repos hold.
+and each starting state and restore point the repos hold.
 
 ## What survives an operation
 
-Savepoints last one operation. A **backup** (`refs/rwv/backup/...` for git) outlives it:
+Starting states last one operation. A **restore point** (`refs/rwv/backup/...` for git) outlives it:
 rwv makes one before any step that would leave a commit or an uncommitted edit
-unpreserved, and only `rwv backup drop` or, when a branch reaches everything it holds,
-`rwv backup prune` removes it. A `rebased` backup is the exception that goes with its
-operation or its republish. A savepoint an operation left behind after it ended is
-converted to a backup by `rwv doctor --fix`.
+unpreserved, and only `rwv restore-point drop` or, when a branch reaches everything it holds,
+`rwv restore-point prune` removes it. A `rebased` restore point is the exception that goes with its
+operation or its republish. A starting state an operation left behind after it ended is
+converted to a restore point by `rwv doctor --fix`.
 
 ## Related
 
 - [Resume or abort a mid-op sync](../../how-to/resume-or-abort-mid-op-sync.md) and [Recover from a sync conflict](../../how-to/recover-from-sync-conflict.md): the operator recipes.
-- [Destructive operations](../destructive-operations.md): the policy behind named consents and kept backups.
+- [Destructive operations](../destructive-operations.md): the policy behind named consents and kept restore points.
 - [Landing](./landing.md) and [Sync semantics](./sync-semantics.md): the operations that stop.
 - [Formats: `.rwv-op`](../../reference/formats.md#rwv-op--owner-op-record).
 - `op-parked`, `foreign-tip`, `unreadable-op-record` in [Refusals](../../reference/refusals.md).

@@ -146,13 +146,13 @@ rwv land --retire
 
 ## If `--retire` leaves a branch behind
 
-A branch of the workweave that has not landed on the branch the workweave's record lands into survives the retire. The workweave is gone, `land` exits with status `3`, and the output lists each branch and why (`unlanded`, `pinned`, `open-head`, `members`, `unconfirmed`). Land it, or delete it with `rwv branch delete <branch> --discard-unlanded`, which keeps its tip as a backup first.
+A branch of the workweave that has not landed on the branch the workweave's record lands into survives the retire. The workweave is gone, `land` exits with status `3`, and the output lists each branch and why (`unlanded`, `pinned`, `open-head`, `members`, `unconfirmed`). Land it, or delete it with `rwv branch delete <branch> --discard-unlanded`, which keeps its tip as a restore point first.
 
 ## Related
 
 - [Recover from a sync conflict](./recover-from-sync-conflict.md) — resolving project or member-repo conflicts during `sync` or `land`
 - [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md) — inspecting the op record, `--continue` rules, and `rwv abort` recovery
 - [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md) — creation, landing, and deletion contracts
-- [Sync semantics](../explanation/joints/sync-semantics.md) — branch to branch, the target's history setting, phases and savepoints
+- [Sync semantics](../explanation/joints/sync-semantics.md) — branch to branch, the target's history setting, phases and starting states
 - [Workweave hierarchy](../explanation/joints/workweave-hierarchy.md) — the record that says where a branch lands, and the workweave a branch was created from as provenance
 - [Lock as derived](../explanation/joints/lock-as-derived.md) — how `rwv.lock` is written from member HEADs and computed across a merge

@@ -77,9 +77,9 @@ pub enum RefusalKind {
     ForeignTip,
     /// No record of a rebase the op ran says which commit became which.
     ReplayUnrecorded,
-    /// A savepoint the operation needs could not be written, so it did not
+    /// A starting state the operation needs could not be written, so it did not
     /// start.
-    SavepointUnfiled,
+    StartingStateUnfiled,
 
     /// The canonical clone a checkout is derived from is missing.
     MissingCanonicalClone,
@@ -220,7 +220,7 @@ pub enum RefusalKind {
     AdoptPoolOccupied,
     /// This weave's clone of a member lacks something the incoming clone of
     /// it holds: the commit the incoming lock pins, a commit a ref there
-    /// names, an edit or a backup.
+    /// names, an edit or a restore point.
     AdoptPoolDiffers,
     /// A workweave the incoming project's index lists does not verify as it.
     AdoptWorkweaveUnverified,

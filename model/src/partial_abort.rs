@@ -2,7 +2,7 @@
 //! process holds a target's checkout (Busy), or an rwv write of the
 //! operation's own was cut short there and cannot be finished
 //! (Interrupted). Abort restores every other target, leaves that one as it
-//! stands, keeps the record and the savepoints, and names the wait or the
+//! stands, keeps the record and the starting states, and names the wait or the
 //! choice; run again once the hold is gone, or with `--abandon-interrupted`,
 //! it ends the operation. rwv is killed between any two steps; the other
 //! process lets go of its hold at any time.
@@ -14,7 +14,7 @@ pub struct Mutants {
     /// The rule before: a held checkout refuses the whole abort before any
     /// target is restored.
     pub busy_blocks_all: bool,
-    /// A partial abort drops the record and savepoints though a target is
+    /// A partial abort drops the record and starting states though a target is
     /// left unrestored.
     pub drop_after_partial: bool,
 }
@@ -100,7 +100,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             };
             s.proc = Some(next);
             if s.targets[ri] == T::Restored {
-                return format!("target {ri}: at its savepoint already");
+                return format!("target {ri}: at its starting state already");
             }
             if blocked(s, i) {
                 s.left = true;
@@ -113,18 +113,18 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                 s.interrupted = None;
             }
             s.targets[ri] = T::Restored;
-            format!("target {ri}: restored to its savepoint")
+            format!("target {ri}: restored to its starting state")
         }
         Pc::End => {
             s.proc = None;
             if s.left && !cfg.mutants.drop_after_partial {
-                return "the record and savepoints kept; the wait or the choice named".into();
+                return "the record and starting states kept; the wait or the choice named".into();
             }
             if s.targets.iter().any(|t| *t != T::Restored) {
-                s.wrong = Some("the operation ended with a target off its savepoint");
+                s.wrong = Some("the operation ended with a target off its starting state");
             }
             s.record = false;
-            "every target restored: the record and savepoints dropped".into()
+            "every target restored: the record and starting states dropped".into()
         }
     }
 }
@@ -267,7 +267,7 @@ impl Model for PartialAbortModel {
             if s.wrong.is_some() {
                 return Some(Err(Violation {
                     kind: "RECOVERY-FAILS",
-                    key: "the rerun ends with a target off its savepoint".into(),
+                    key: "the rerun ends with a target off its starting state".into(),
                     recovery: None,
                 }));
             }

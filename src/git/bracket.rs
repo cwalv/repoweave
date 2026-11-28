@@ -83,18 +83,18 @@ pub(super) enum Intent {
     },
     RemoveCheckout {
         dir: PathBuf,
-        /// The keep-first backup of what the checkout held, where it held
+        /// The keep-first restore point of what the checkout held, where it held
         /// anything no branch does.
         kept: Option<CommitId>,
     },
     RestoreBackup {
         backup: super::backup::BackupRef,
         keep_first: String,
-        /// The keep-first backup's commit: what stood, the compare of every
+        /// The keep-first restore point's commit: what stood, the compare of every
         /// write.
         kept: CommitId,
         /// What the restore writes, as a whole state; the keep-first
-        /// backup's third parent.
+        /// restore point's third parent.
         target: CommitId,
         whole: Option<WholeEnd>,
     },
@@ -121,7 +121,7 @@ pub(super) enum Intent {
         start: CommitId,
         kind: Operation,
     },
-    /// Abort's write of one checkout back to its savepoint `to`; with
+    /// Abort's write of one checkout back to its starting state `to`; with
     /// `cancel`, by the VCS's own cancel of the operation stopped there.
     Restore {
         branch: Option<RawRefName>,
@@ -133,7 +133,7 @@ pub(super) enum Intent {
 }
 
 /// Where a `Whole` restore leaves HEAD, and the branch its set-back record
-/// names (none for a backup taken detached).
+/// names (none for a restore point taken detached).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct WholeEnd {

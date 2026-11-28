@@ -29,7 +29,7 @@ nothing could be landed into. Then, under an op record:
    A member whose work that branch
    lacks lands as the target's `history` setting says, read from the target's
    own `rwv.toml` (the member's entry, else the top level): under `linear` its
-   work is rebased onto the branch's tip after a `rebased` backup; under
+   work is rebased onto the branch's tip after a `rebased` restore point; under
    `merge` a merge commit joins them, the receiving branch's tip as first
    parent; under `ff-only` it refuses as `history` `not fast-forward`, naming
    `rwv sync`, where the rebase happens. A member whose branch already holds
@@ -84,7 +84,7 @@ nothing could be landed into. Then, under an op record:
    each receiving branch move as refs instead, each by compare-and-swap
    against the tip the landing read; one another verb moved since stops the
    landing as `target` `moved mid-operation` with the refs already moved left
-   as moved, and `rwv abort` puts each back from its savepoint. The target
+   as moved, and `rwv abort` puts each back from its starting state. The target
    is then reported `push-branch` `ahead` where its push branch lacks the
    landing, naming `rwv push --branch <T>`; under `--json` it is in
    `reports` as `push-branch-ahead`. A resumed landing repeats every report.
@@ -151,7 +151,7 @@ single-repo git. `rwv sync` first catches either case wherever a branch or tag
 of the member's remotes still holds the pin.
 
 **The source's lock.** A member whose checkout is beyond its pin is relocked
-forward at op start, after the savepoints, so `rwv abort` rolls the relock back
+forward at op start, after the starting states, so `rwv abort` rolls the relock back
 with the rest; one line per member names the pin it took. A member whose relock
 would move its pin backward refuses as `pin` `backwards`; one with no pin as
 `pin` `none`.
@@ -212,7 +212,7 @@ branch no checkout holds, the commits the target's pin reaches that it lacks
 are listed with the copy that ports them, and the target's workspace switches
 to it. Such a member holding no new work takes the new branch's tip as its pin,
 merging nothing; its branch here moves there, the tip it leaves kept in a
-backup. `rwv abort` deletes a branch the landing created where it still sits
+restore point. `rwv abort` deletes a branch the landing created where it still sits
 where it was created and another branch reaches it.
 
 Another weave branch that lands into this one refuses as
@@ -261,7 +261,7 @@ the project repo's lock merge driver is absent or was set up by an earlier
 release, in this workspace or in the target's;
 run `rwv doctor --fix` where the refusal names. A conflict while composing stops the landing
 with its op record kept (`op-parked`): resolve it in the checkout named, then
-`rwv land --continue`, or `rwv abort` to put every repo back at its savepoint.
+`rwv land --continue`, or `rwv abort` to put every repo back at its starting state.
 
 ## Op record
 

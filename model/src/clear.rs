@@ -88,7 +88,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             Verb::Run => {
                 s.record = true;
                 goto(s, Pc::Judge);
-                "the operation's record and savepoint".into()
+                "the operation's record and starting state".into()
             }
             Verb::Continue | Verb::Abort if !s.record => {
                 s.proc = None;
@@ -157,7 +157,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                 s.file = Some(F::Generated);
             }
             goto(s, Pc::Drop);
-            "back at the savepoint, the cleared file put back".into()
+            "back at the starting state, the cleared file put back".into()
         }
         Pc::Drop => {
             if verb == Verb::Abort && s.file.is_none() {

@@ -503,7 +503,7 @@ fn a_switch_back_here_keeps_the_ignored_file_it_overwrites() {
             ]
         )
         .is_empty(),
-        "the ignored file's content is kept as a backup: {outcome:?}"
+        "the ignored file's content is kept as a restore point: {outcome:?}"
     );
 }
 
@@ -782,7 +782,7 @@ fn edits_that_collide_with_the_switch_back_are_kept_and_it_runs() {
             ]
         )
         .is_empty(),
-        "the edit is kept as a backup: {outcome:?}"
+        "the edit is kept as a restore point: {outcome:?}"
     );
 }
 
@@ -857,7 +857,7 @@ fn an_untracked_file_in_a_cancels_way_is_kept_before_it_is_cleared() {
     };
     let Some(edits) = kept
         .iter()
-        .find(|k| k.backup().mark == Some(BackupMark::AbortedWorkingCopy))
+        .find(|k| k.backup().mark == Some(RestorePointMark::AbortedWorkingCopy))
     else {
         panic!("expected the working copy kept, got {outcome:?}");
     };

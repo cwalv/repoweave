@@ -1379,7 +1379,7 @@ fn a_branch_that_moves_while_the_push_runs_publishes_the_commit_it_judged() {
     );
 }
 
-/// `--overwrite projects/<p>` keeps the remote tip it replaces as a backup,
+/// `--overwrite projects/<p>` keeps the remote tip it replaces as a restore point,
 /// as a member's overwrite does.
 #[test]
 fn a_project_overwrite_keeps_the_replaced_remote_tip_as_a_backup() {
@@ -1431,7 +1431,7 @@ fn a_project_overwrite_keeps_the_replaced_remote_tip_as_a_backup() {
         common::git_in(&project_dir, &["rev-parse", "HEAD"]),
     );
     let listed = rwv()
-        .args(["backup", "list", "--json"])
+        .args(["restore-point", "list", "--json"])
         .current_dir(&ws.workspace)
         .output()
         .unwrap();
@@ -1441,7 +1441,7 @@ fn a_project_overwrite_keeps_the_replaced_remote_tip_as_a_backup() {
         .unwrap()
         .iter()
         .filter(|r| r["path"] == "projects/alpha")
-        .flat_map(|r| r["backups"].as_array().unwrap().iter())
+        .flat_map(|r| r["restore_points"].as_array().unwrap().iter())
         .map(|b| b["tip"].as_str().unwrap())
         .collect();
     assert_eq!(tips, vec![replaced.as_str()], "{doc}");

@@ -4,12 +4,12 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
-    AbsentRemote, Action, Annotation, Arg, BackupMark, BackupSource, BackupWitness, CommitId,
-    ConflictOp, ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiscardOutcome,
-    Holds, InTheWay, LocalRefName, LockDriverPart, MidOperation, On, PathStanding, PruningFetch,
+    AbsentRemote, Action, Annotation, Arg, BackupSource, BackupWitness, CommitId, ConflictOp,
+    ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiscardOutcome, Holds,
+    InTheWay, LocalRefName, LockDriverPart, MidOperation, On, PathStanding, PruningFetch,
     RawRefName, RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope,
-    RefreshWrite, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, Spelling, StoppedKind,
-    SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
+    RefreshWrite, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, RestorePointMark, Spelling,
+    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
     TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
@@ -2098,7 +2098,7 @@ impl GitVcs {
         ))
     }
 
-    /// Keep `tip`, which `branch` no longer reaches, as a backup marked
+    /// Keep `tip`, which `branch` no longer reaches, as a restore point marked
     /// superseded: the commits a rewrite dropped from the remote.
     fn record_superseded_tip(
         repo: &Path,
@@ -2116,7 +2116,7 @@ impl GitVcs {
             repo,
             &BackupSource::Branch(RawRefName::new(branch)),
             &tip,
-            Some(BackupMark::Superseded),
+            Some(RestorePointMark::Superseded),
         )
     }
 }
@@ -2763,7 +2763,7 @@ impl GitVcs {
         }))
     }
 
-    /// What a backup of `repo`'s HEAD is a backup of: the branch it stands
+    /// What a restore point of `repo`'s HEAD is a restore point of: the branch it stands
     /// on, or the one a stopped rebase moves.
     pub(super) fn head_backup_source(
         &self,
@@ -3019,7 +3019,7 @@ impl GitVcs {
     }
 }
 
-/// The ref directory every savepoint filed under `key` lives below: the
+/// The ref directory every starting state filed under `key` lives below: the
 /// checkout's (`checkout/<branch>` or `detached`) and each branch's moved as
 /// a ref (`ref/<branch>`).
 ///
@@ -3028,7 +3028,7 @@ impl GitVcs {
 /// Centralizing the format here means create / resolve / drop / restore all
 /// agree on the layout.
 impl GitVcs {
-    /// Keep `tip` in the one backup slot of `source`, overwriting what the
+    /// Keep `tip` in the one restore point slot of `source`, overwriting what the
     /// slot held, where it holds a commit that neither `beside` nor any other
     /// branch reaches; `None` where it holds none.
     pub(crate) fn keep_in_slot(
@@ -3045,9 +3045,9 @@ impl GitVcs {
         if !Self::holds_unreached(&Self::work_dir_for_store(repo), tip, branch, beside)? {
             return Ok(None);
         }
-        let (kept, _) = self
-            .open_store(repo)?
-            .keep(source, tip, Some(BackupMark::Aborted))?;
+        let (kept, _) =
+            self.open_store(repo)?
+                .keep(source, tip, Some(RestorePointMark::Aborted))?;
         Ok(Some(kept))
     }
 }
@@ -3076,7 +3076,7 @@ fn savepoint_ref(key: &SavepointKey) -> String {
 
 impl GitVcs {
     /// Keep `repo`'s whole state, HEAD and the ignored paths `forced` names
-    /// included, in the checkout's one backup slot, once per restore: named
+    /// included, in the checkout's one restore point slot, once per restore: named
     /// for the branch the checkout is on, or that the rebase stopped there
     /// moves.
     fn keep_working_copy(
@@ -3087,7 +3087,7 @@ impl GitVcs {
     ) -> Result<(), VcsError> {
         if kept
             .iter()
-            .any(|k| k.backup().mark == Some(BackupMark::AbortedWorkingCopy))
+            .any(|k| k.backup().mark == Some(RestorePointMark::AbortedWorkingCopy))
         {
             return Ok(());
         }
@@ -3099,7 +3099,7 @@ impl GitVcs {
         let (backup, _) = whole_state::keep_whole_state_now(
             repo,
             &source,
-            Some(BackupMark::AbortedWorkingCopy),
+            Some(RestorePointMark::AbortedWorkingCopy),
             head.as_ref(),
             forced,
         )?;
@@ -3307,8 +3307,8 @@ impl GitVcs {
         Ok((discarded || tracked_dirt).then_some(forced))
     }
 
-    /// Whether `savepoint` reaches `tip`, so moving a ref from `tip` back to
-    /// `savepoint` leaves no commit behind.
+    /// Whether `starting state` reaches `tip`, so moving a ref from `tip` back to
+    /// `starting state` leaves no commit behind.
     fn reached_from(
         &self,
         repo: &Path,
@@ -3318,7 +3318,7 @@ impl GitVcs {
         Ok(Self::descends(repo, tip.as_str(), savepoint.as_str()).unwrap_or(false))
     }
 
-    /// Plan the restore of `repo` to `savepoint` from what `held` says the
+    /// Plan the restore of `repo` to `starting state` from what `held` says the
     /// checkout holds once the steps planned before have run.
     fn plan_from(
         &self,
@@ -3626,7 +3626,7 @@ impl GitVcs {
         })
     }
 
-    /// Every savepoint filed under `key` in `repo`'s store.
+    /// Every starting state filed under `key` in `repo`'s store.
     fn savepoints_under(repo: &Path, key: &SavepointKey) -> Result<Vec<FiledSavepoint>, VcsError> {
         let base = savepoint_ref(key);
         let listing = Self::run_trimmed(
@@ -3647,7 +3647,7 @@ impl GitVcs {
             .collect())
     }
 
-    /// The checkout savepoint filed under `key`: where the checkout was, and
+    /// The checkout starting state filed under `key`: where the checkout was, and
     /// its tip.
     fn checkout_savepoint(
         &self,
@@ -3683,7 +3683,7 @@ fn checked_out_at(held: &[PathBuf]) -> String {
     )
 }
 
-/// Where a checkout was when its savepoint was taken.
+/// Where a checkout was when its starting state was taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SavedCheckout {
     On(RawRefName),
@@ -3699,7 +3699,7 @@ impl SavedCheckout {
     }
 }
 
-/// What one savepoint ref under a key saves.
+/// What one starting state ref under a key saves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Saved {
     Checkout(SavedCheckout),
@@ -3707,7 +3707,7 @@ enum Saved {
 }
 
 impl Saved {
-    /// Read the part of a savepoint ref's name below its key.
+    /// Read the part of a starting state ref's name below its key.
     fn parse(below_key: &str) -> Option<Self> {
         if below_key == "detached" {
             return Some(Self::Checkout(SavedCheckout::Detached));
@@ -5585,7 +5585,11 @@ mod branch_model_tests {
             DiscardUnlandedConsent::granted(),
         )
         .unwrap();
-        let kept = proof.backup().expect("rests on a backup").backup().clone();
+        let kept = proof
+            .backup()
+            .expect("rests on a restore point")
+            .backup()
+            .clone();
         crate::vcs::destroy(&GitVcs, proof).unwrap();
         assert!(GitVcs
             .local_branch_tip(store.path(), &ww())
@@ -5599,7 +5603,7 @@ mod branch_model_tests {
         assert_eq!(
             listed.iter().map(|l| &l.backup).collect::<Vec<_>>(),
             vec![&kept],
-            "the discarded tip stays reachable through the backup the proof rests on"
+            "the discarded tip stays reachable through the restore point the proof rests on"
         );
         assert_eq!(
             listed[0]
@@ -5628,7 +5632,7 @@ mod branch_model_tests {
         assert_eq!(
             backed_up.describe(),
             format!(
-                "kept as backup {}",
+                "kept as restore point {}",
                 backed_up.backup().unwrap().backup().name
             )
         );
@@ -6047,7 +6051,7 @@ mod branch_model_tests {
         assert_eq!(
             listing.unrecognized,
             vec!["refs/rwv/pre-op/not.a.key".to_owned()],
-            "a ref no key names is not a savepoint rwv filed, and is listed apart"
+            "a ref no key names is not a starting state rwv filed, and is listed apart"
         );
     }
 

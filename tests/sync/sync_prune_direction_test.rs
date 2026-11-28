@@ -958,8 +958,8 @@ fn abort_after_a_landing_pruned_a_dropped_member_in_the_target_names_the_checkou
     assert!(common::under(&weave.root, EXTRA).is_dir());
 }
 
-/// A ref at the savepoint namespace's own name in `lib`'s store, below which
-/// git files no ref: the landing cannot file its savepoints, so it stops
+/// A ref at the starting state namespace's own name in `lib`'s store, below which
+/// git files no ref: the landing cannot file its starting states, so it stops
 /// before anything moves, drops the ones it filed, and leaves no op in either
 /// workspace. With the ref gone it lands.
 #[test]
@@ -976,9 +976,9 @@ fn a_landing_that_cannot_file_a_savepoint_does_not_start() {
     common::git_in(&primary_lib, &["update-ref", "refs/rwv/pre-op", "HEAD"]);
 
     let out = run(&s1, &["land", "--history", "linear"]);
-    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::SavepointUnfiled);
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::StartingStateUnfiled);
     assert!(
-        stderr.contains("could not file its savepoints, so it did not start"),
+        stderr.contains("could not file its starting states, so it did not start"),
         "{stderr}"
     );
     assert_eq!(common::git_in(&primary_lib, &["rev-parse", "main"]), before);

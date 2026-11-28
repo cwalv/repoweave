@@ -100,7 +100,7 @@ impl GitVcs {
     /// Have `placer` place what it can of the files `dir` records (of `only`,
     /// where given, those holding the record), write the rest where `placing`
     /// is into an empty checkout, then verify every placed path: each that
-    /// does not hold the record is kept first, in one backup, and written
+    /// does not hold the record is kept first, in one restore point, and written
     /// again.
     pub(super) fn populate(
         dir: &Path,

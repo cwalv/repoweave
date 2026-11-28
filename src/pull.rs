@@ -3,7 +3,7 @@
 //! A branch that is behind its upstream takes it in, one that is even or ahead
 //! has nothing to take, and one that has diverged is refused with nothing
 //! changed, unless `--merge-upstream` merges it or `--reset-to-upstream` moves
-//! it to the upstream, keeping a backup. The members are then aligned to the
+//! it to the upstream, keeping a restore point. The members are then aligned to the
 //! lock the pulled commit brought.
 
 use crate::activate::ActivateOptions;
@@ -48,7 +48,7 @@ pub enum TakeIn {
     Detached,
     /// The branch had diverged and was merged with its upstream.
     Merged,
-    /// The branch was moved to its upstream, its own tip kept in a backup.
+    /// The branch was moved to its upstream, its own tip kept in a restore point.
     Reset,
 }
 
@@ -94,8 +94,9 @@ pub struct ProjectTakeInOutput {
     /// The branch's tip after. Present for `advanced`, `merged` and `reset`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
-    /// The backup holding the tip a `reset` left.
+    /// The restore point holding the tip a `reset` left.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "restore_point")]
     pub backup: Option<String>,
     /// Members the pulled lock re-pinned backward.
     pub re_pinned: Vec<RePinnedOutput>,
@@ -686,7 +687,7 @@ fn reset_project(
     taken.to = Some(upstream.id().as_str().to_owned());
     taken.backup = Some(backup.clone());
     say(format!(
-        "{path}: reset '{attached}' from {} to its upstream {}, keeping {} in backup {backup}",
+        "{path}: reset '{attached}' from {} to its upstream {}, keeping {} in restore point {backup}",
         head.id().short(),
         upstream.id().short(),
         head.id().short()

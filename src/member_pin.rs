@@ -58,7 +58,7 @@ pub(crate) fn pin_refusals(
 /// The pin is written by name, so it may move backward. Where the member
 /// follows a declared branch, the commit must be one that branch or its
 /// upstream reaches. A member left detached with commits no branch holds is
-/// backed up before it moves. Every refusal is reported before the backup is
+/// backed up before it moves. Every refusal is reported before the restore point is
 /// taken, the lock is written or the member moves.
 ///
 /// `ctx` is the already-resolved invocation context (with `--project` baked

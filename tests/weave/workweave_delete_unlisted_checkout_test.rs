@@ -263,7 +263,7 @@ fn delete_keeps_the_branch_of_a_member_only_the_workweave_names() {
 }
 
 /// A clone placed in the workweave by hand, with a commit of its own: it is its
-/// own store and no remote has the commit, so no backup written there could
+/// own store and no remote has the commit, so no restore point written there could
 /// keep it, and no waiver consents to losing it.
 #[test]
 fn delete_refuses_over_a_commit_in_a_clone_no_baseline_holds() {

@@ -164,7 +164,7 @@ pub(crate) struct Subject<'a> {
     pub(crate) declared: Option<&'a TrackingRef>,
     pub(crate) member: bool,
     /// The divergence is rwv's own rebase of what was published: a `rebased`
-    /// backup holds the push branch's tip.
+    /// restore point holds the push branch's tip.
     pub(crate) republish: bool,
     /// Why this branch is judged, where it is not the one checked out; its
     /// choices then name it as `<repo>:<branch>`.

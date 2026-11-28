@@ -37,7 +37,7 @@ choices:
     rwv member split-branch github/acme/lib
   pin it at a commit you choose on its declared branch
     rwv member pin github/acme/lib <sha> --commit
-  take the incoming; yours is kept in a backup
+  take the incoming; yours is kept in a restore point
     rwv update --remote --reset-to-upstream github/acme/lib --commit
 
 rwv explain pin

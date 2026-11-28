@@ -98,23 +98,23 @@
         "site"
       ],
       "properties": {
-        "backup": {
-          "description": "The backup kept first, when the branch had not landed.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "because": {
-          "description": "What licensed it: the branch it landed on, or the backup kept first.",
+          "description": "What licensed it: the branch it landed on, or the restore point kept first.",
           "type": "string"
         },
         "branch": {
           "type": "string"
         },
         "path": {
-          "description": "The repo, as `rwv backup drop` names it.",
+          "description": "The repo, as `rwv restore-point drop` names it.",
           "type": "string"
+        },
+        "restore_point": {
+          "description": "The restore point kept first, when the branch had not landed.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "site": {
           "description": "`local`, or `remote <name>` for a push branch.",
@@ -162,7 +162,7 @@
           ]
         },
         {
-          "description": "That branch carries every change it holds, as other commits: deleting it takes `--discard-unlanded`, which keeps it as a backup.",
+          "description": "That branch carries every change it holds, as other commits: deleting it takes `--discard-unlanded`, which keeps it as a restore point.",
           "type": "string",
           "enum": [
             "equivalent"

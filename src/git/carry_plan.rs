@@ -145,7 +145,7 @@ pub(super) struct Held {
 pub(super) struct Planned {
     pub(super) plan: Plan,
     pub(super) held: Vec<Held>,
-    /// The whole state the plan was made from, for the backup K to keep.
+    /// The whole state the plan was made from, for the restore point K to keep.
     pub(super) whole: super::whole_state::Snapshot,
 }
 

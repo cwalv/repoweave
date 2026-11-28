@@ -24,7 +24,7 @@ project repo and in each member, as a rebase onto the upstream would; any other
 path both sides changed conflicts. A conflict stops with the backend's hint up
 to marking it resolved;
 `rwv pull --continue` resumes and `rwv abort` restores everything the operation
-moved. `--reset-to-upstream` keeps the tip it leaves in a backup (`rwv backup
+moved. `--reset-to-upstream` keeps the tip it leaves in a restore point (`rwv restore-point
 list`) and refuses where the upstream is gone, a record lands into the branch, or
 the checkout has edits.
 

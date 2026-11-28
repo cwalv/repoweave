@@ -25,13 +25,13 @@
 //!   - sync: `src/update.rs`'s alignment items filtered with
 //!     `entry.role != Role::Reference`, beside `selection.covers`;
 //!   - land past a reference member: skipped in the loop over the manifest
-//!     that takes each project's savepoint (`src/sync.rs`, `take_project`),
+//!     that takes each project's starting state (`src/sync.rs`, `take_project`),
 //!     and in the landing's member walk of `src/op_state.rs`;
 //!   - land refusing a reference member with commits of its own: skipped in
 //!     the member loop of `src/land.rs` that judges each member;
 //!   - land with `--retire`: skipped in the preconditions' member loop of
 //!     `src/sync.rs` that judges what retiring would lose;
-//!   - abort: skipped in the savepoint loop of `take_project`.
+//!   - abort: skipped in the starting state loop of `take_project`.
 
 use assert_cmd::Command as AssertCommand;
 use std::path::{Path, PathBuf};
@@ -449,7 +449,7 @@ fn land_retire_with_a_reference_member_retires_the_workweave() {
     let after = fingerprint(&primary.ref_canonical);
     assert_eq!(
         before.refs, after.refs,
-        "the retired workweave's reference branch and every savepoint must be gone"
+        "the retired workweave's reference branch and every starting state must be gone"
     );
     assert_eq!(
         before, after,
@@ -493,7 +493,7 @@ fn abort_restores_a_reference_member_like_any_other() {
     assert_eq!(
         common::git_in(&ww.ref_checkout, &["rev-parse", "HEAD"]),
         start,
-        "abort must restore the reference worktree to its savepoint"
+        "abort must restore the reference worktree to its starting state"
     );
     assert_eq!(
         common::git_in(&primary.ref_canonical, &["rev-parse", "main"]),

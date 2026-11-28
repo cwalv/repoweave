@@ -119,7 +119,7 @@ landing (`push-branch` `ahead`), naming `rwv push --branch <T>`, which publishes
 from any workspace: landing publishes nothing. A forge that squashes or rebases a
 pull request produces commits that do not descend from the feature's, so the
 feature then shows `pin` `diverged` or `off remote`; `rwv sync --reset-to-target
-<repo>` for each member re-pins it to the target's, keeping backups, then
+<repo>` for each member re-pins it to the target's, keeping restore points, then
 `rwv push`, and `rwv workweave delete <name> --discard-unlanded` or `rwv branch
 delete <W> --discard-unlanded` once the operator confirms the work merged. The fact
 `patch-equivalent` names commits on the target that carry the same changes, as

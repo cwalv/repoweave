@@ -1772,7 +1772,7 @@ fn recheck(
 /// on and the branch it copies onto.
 type Moved<'a> = (String, PathBuf, Box<dyn Vcs>, &'a CommitId, Option<&'a str>);
 
-/// Every repo the port moves has its savepoint before it moves: one an
+/// Every repo the port moves has its starting state before it moves: one an
 /// interrupted start did not take is taken where the repo still sits at the
 /// tip the port was planned on.
 fn ensure_savepoints(
@@ -1824,7 +1824,7 @@ fn ensure_savepoints(
         if head != *start || off_branch || views.mid_operation(vcs.as_ref(), &dir).is_some() {
             return Err(crate::untokened!(
                 Owed,
-                "{repo}: the op's savepoint of it is gone and it has moved since the port began, so \
+                "{repo}: the op's starting state of it is gone and it has moved since the port began, so \
                  nothing would put it back; run `rwv abort` and port again"
             ));
         }
@@ -1836,8 +1836,8 @@ fn ensure_savepoints(
             Ok(((), store.file_savepoints(&key, &filing)?))
         }) {
             crate::refuse!(
-                RefusalKind::SavepointUnfiled,
-                "{repo}: its savepoint could not be filed again, so the port does not go on: {e:#}"
+                RefusalKind::StartingStateUnfiled,
+                "{repo}: its starting state could not be filed again, so the port does not go on: {e:#}"
             );
         }
     }

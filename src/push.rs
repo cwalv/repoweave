@@ -1017,7 +1017,7 @@ fn judge_into(
 
 /// Each commit an `owned` or `fork` member is pinned at by a project commit
 /// of the declared branch's pushed range that no branch or remote-tracking
-/// branch reaches, with the project commits pinning it, the backups holding
+/// branch reaches, with the project commits pinning it, the restore points holding
 /// it, and whether the pushed tip's pin holds a recorded copy of it.
 fn report_pins_held_by_no_branch(
     pushed: &Pushed,
@@ -1134,8 +1134,8 @@ fn report_pins_held_by_no_branch(
                 continue;
             }
             listing.push(match holding.as_slice() {
-                [] => "held by no backup".to_owned(),
-                names => format!("held by backup {}", names.join(", ")),
+                [] => "held by no restore point".to_owned(),
+                names => format!("held by restore point {}", names.join(", ")),
             });
             if let Some(tip_pin) = &tip_pin {
                 let copies = views
@@ -1183,7 +1183,7 @@ fn report_pins_held_by_no_branch(
     Ok(())
 }
 
-/// Which of `pins`, pins of `member` no branch or backup holds, a record of
+/// Which of `pins`, pins of `member` no branch or restore point holds, a record of
 /// `records` re-pinned the member off by name, or off a commit containing
 /// it.
 fn moved_off_by_name(
@@ -1681,7 +1681,7 @@ fn plan_declared_branches(
 }
 
 /// The pin rule for each member overwrite the plan holds: the replaced tip is
-/// kept as a backup, so what counts is a live pin a remote-tracking lock holds
+/// kept as a restore point, so what counts is a live pin a remote-tracking lock holds
 /// that no remote-tracking branch of the member would reach. The lock of the
 /// project branch this run publishes, fast-forward, is exempt where the lock
 /// it publishes pins a commit the new member tip reaches.
@@ -2570,14 +2570,17 @@ enum PublishFailure {
 impl std::fmt::Display for PublishFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Backup(e) => write!(f, "could not keep the remote tip as a backup first: {e:#}"),
+            Self::Backup(e) => write!(
+                f,
+                "could not keep the remote tip as a restore point first: {e:#}"
+            ),
             Self::Push(e) => write!(f, "the push failed: {e:#}"),
         }
     }
 }
 
 /// Whether the republish recovery applies to `branch`: it has diverged from
-/// its push branch holding unpushed commits, and a `rebased` backup holds the
+/// its push branch holding unpushed commits, and a `rebased` restore point holds the
 /// push branch's tip, so the divergence is rwv's own rebase of it.
 fn republishable(
     vcs: &dyn Vcs,
@@ -2602,7 +2605,7 @@ fn republishable(
 }
 
 /// Publish `r` to `target`. A leased replace keeps the tip it replaces as a
-/// backup of the branch first, so the remote's commits stay reachable here.
+/// restore point of the branch first, so the remote's commits stay reachable here.
 fn publish_ref(
     vcs: &dyn Vcs,
     views: &crate::views::Views,

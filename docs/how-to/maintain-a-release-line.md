@@ -109,7 +109,7 @@ From `main`, a line that has shipped its last fix is deleted by the deletion rul
 rwv branch delete stable --target main
 ```
 
-The line is kept and listed (`open-head`, exit status `3`), and the listing prints the next step. To give the line up unlanded, record it as a feature, which makes it an ordinary branch, then delete it with its published copy. The delete keeps its tip as a backup first (`rwv backup list`), and a last push publishes the dropped record:
+The line is kept and listed (`open-head`, exit status `3`), and the listing prints the next step. To give the line up unlanded, record it as a feature, which makes it an ordinary branch, then delete it with its published copy. The delete keeps its tip as a restore point first (`rwv restore-point list`), and a last push publishes the dropped record:
 
 ```bash
 rwv branch set-mode stable feature --target main

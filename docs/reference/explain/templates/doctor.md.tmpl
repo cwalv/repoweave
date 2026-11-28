@@ -69,7 +69,7 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch
   moved after it. It abandons only the interruption: the checkout is left as
-  it stands, everything it holds is kept as a backup first (`rwv backup
+  it stands, everything it holds is kept as a restore point first (`rwv restore-point
   list`), and the next reading takes it from there. Nothing is lost. Without
   it, `--fix` finishes what it can and names the rest with this flag.
 - `--set-aside-edited-drift` (refused without `--fix`) is the other choice for the same checkouts. It
@@ -97,19 +97,19 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   edited`). Without it `--fix` writes nothing to such a checkout and
   refuses, naming it, as plain `rwv doctor` does and as every verb judging
   the checkout's edits does. With it, the checkout's working copy and its record
-  are kept as a backup (`rwv backup list`), its HEAD is pointed at the tip
+  are kept as a restore point (`rwv restore-point list`), its HEAD is pointed at the tip
   its files hold, and the VCS merges every edit onto the branch (for git,
   `git checkout -m <branch>`), refreshing the move's other files. A change
   recorded for the next commit refuses the flag first, writing nothing. A
   file the merge does not resolve is left conflicted and refused as `edits`
   `unresolved` until it is resolved and marked resolved. Any end short of a
-  clean merge names the backup with the commands that show the edits as
+  clean merge names the restore point with the commands that show the edits as
   they stood and put them back. Where the VCS kept the edits in a record of
   its own that every checkout of the clone shares (for git from 2.55, a
   stash entry, on a conflict), the report names it and prints the command
   that drops it. A file declared
   derived takes the moved tip's content, the report naming it apart with the
-  command that shows the edit in the backup. Each flag acts only on
+  command that shows the edit in the restore point. Each flag acts only on
   checkouts of the workspace it runs in; another workspace's is refused with
   its `rwv -C <workspace>` line. Neither acts on a checkout holding a file
   the VCS does not compare with what it records (ignored; for git,

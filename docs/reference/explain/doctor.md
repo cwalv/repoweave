@@ -69,7 +69,7 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch
   moved after it. It abandons only the interruption: the checkout is left as
-  it stands, everything it holds is kept as a backup first (`rwv backup
+  it stands, everything it holds is kept as a restore point first (`rwv restore-point
   list`), and the next reading takes it from there. Nothing is lost. Without
   it, `--fix` finishes what it can and names the rest with this flag.
 - `--set-aside-edited-drift` (refused without `--fix`) is the other choice for the same checkouts. It
@@ -97,19 +97,19 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   edited`). Without it `--fix` writes nothing to such a checkout and
   refuses, naming it, as plain `rwv doctor` does and as every verb judging
   the checkout's edits does. With it, the checkout's working copy and its record
-  are kept as a backup (`rwv backup list`), its HEAD is pointed at the tip
+  are kept as a restore point (`rwv restore-point list`), its HEAD is pointed at the tip
   its files hold, and the VCS merges every edit onto the branch (for git,
   `git checkout -m <branch>`), refreshing the move's other files. A change
   recorded for the next commit refuses the flag first, writing nothing. A
   file the merge does not resolve is left conflicted and refused as `edits`
   `unresolved` until it is resolved and marked resolved. Any end short of a
-  clean merge names the backup with the commands that show the edits as
+  clean merge names the restore point with the commands that show the edits as
   they stood and put them back. Where the VCS kept the edits in a record of
   its own that every checkout of the clone shares (for git from 2.55, a
   stash entry, on a conflict), the report names it and prints the command
   that drops it. A file declared
   derived takes the moved tip's content, the report naming it apart with the
-  command that shows the edit in the backup. Each flag acts only on
+  command that shows the edit in the restore point. Each flag acts only on
   checkouts of the workspace it runs in; another workspace's is refused with
   its `rwv -C <workspace>` line. Neither acts on a checkout holding a file
   the VCS does not compare with what it records (ignored; for git,
@@ -236,10 +236,10 @@ run with no finding to show says so on stderr: `doctor: no findings`. Under `--j
 ```
 
 The `$schema` URL points to the committed schema artifact. Variants are
-discriminated by the `kind` tag — `alignment`, `cargo-patch-shadowing`, `cargo-version-skew`, `checkout-busy`, `checkout-interrupted`, `checkout-unrecorded-clean`, `claim-holder-unreachable`, `claim-owner-unreachable`, `claim-unopenable`, `claim-unreadable`, `clone-topology`, `confusable-siblings`, `dangling-active-project`, `dangling-reference`, `dead-op-lease`, `head-unreadable`, `history-disagreement`, `interrupted-checkout-write`, `legacy-manifest-format`, `legacy-workweave-marker`, `lock-merge-driver-unreadable`, `lock-pinned-by-name`, `member-permissions`, `missing-canonical-clone`, `missing-lock-merge-driver`, `op-stopped`, `orphaned-clone`, `orphaned-record`, `orphaned-savepoint`, `phantom-merge-driver`, `pin`, `projectless-dir`, `projects-dir-unreadable`, `provenance`, `record-drift`, `role-disagreement`, `stale-checkout-registration`, `unanchored-backup`, `uninitialized-submodule`, `unknown-segment-clone`, `unmigrated-workweave`, `unnameable-project`, `unparseable-project`, `unreadable-active-project`, `unreadable-holder`, `unreadable-op-record`, `unreadable-owned-state`, `unreadable-workweave-index`, `unrecognized-savepoint-ref`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`.
+discriminated by the `kind` tag — `alignment`, `cargo-patch-shadowing`, `cargo-version-skew`, `checkout-busy`, `checkout-interrupted`, `checkout-unrecorded-clean`, `claim-holder-unreachable`, `claim-owner-unreachable`, `claim-unopenable`, `claim-unreadable`, `clone-topology`, `confusable-siblings`, `dangling-active-project`, `dangling-reference`, `dead-op-lease`, `head-unreadable`, `history-disagreement`, `interrupted-checkout-write`, `legacy-manifest-format`, `legacy-workweave-marker`, `lock-merge-driver-unreadable`, `lock-pinned-by-name`, `member-permissions`, `missing-canonical-clone`, `missing-lock-merge-driver`, `op-stopped`, `orphaned-clone`, `orphaned-record`, `orphaned-starting-state`, `phantom-merge-driver`, `pin`, `projectless-dir`, `projects-dir-unreadable`, `provenance`, `record-drift`, `role-disagreement`, `stale-checkout-registration`, `unanchored-backup`, `uninitialized-submodule`, `unknown-segment-clone`, `unmigrated-workweave`, `unnameable-project`, `unparseable-project`, `unreadable-active-project`, `unreadable-holder`, `unreadable-op-record`, `unreadable-owned-state`, `unreadable-workweave-index`, `unrecognized-starting-state-ref`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`.
 Every per-repo variant carries `path` (manifest-relative) and
 `absolute_path` (fully resolved). Variants with subkinds
-(`alignment`, `checkout-busy`, `checkout-interrupted`, `clone-topology`, `dead-op-lease`, `interrupted-checkout-write`, `member-permissions`, `missing-lock-merge-driver`, `orphaned-savepoint`, `pin`, `provenance`, `record-drift`, `stale-checkout-registration`, `uninitialized-submodule`, `unparseable-project`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`) carry an additional `sub_kind` field.
+(`alignment`, `checkout-busy`, `checkout-interrupted`, `clone-topology`, `dead-op-lease`, `interrupted-checkout-write`, `member-permissions`, `missing-lock-merge-driver`, `orphaned-starting-state`, `pin`, `provenance`, `record-drift`, `stale-checkout-registration`, `uninitialized-submodule`, `unparseable-project`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`) carry an additional `sub_kind` field.
 `workweave-tree-integrity` carries `workweave_dir` and a `sub_kind`
 (`dangling-parent`, `duplicate-name`, `foreign-primary`, `foreign-primary-other-workspace`, `misnamed-dir`, `nested-workweave-dir`, `parent-chain-anomaly`, `stale-registry-entry`, `unreadable-marker`, `unregistered-dir`, `unregistered-workweave`).
 

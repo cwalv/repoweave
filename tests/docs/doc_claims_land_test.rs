@@ -10,7 +10,7 @@
 //!     sync. A target-side untracked file that collides with a path the
 //!     fast-forward writes still refuses, but at step 3 rather than up front,
 //!     naming the path and leaving the op resumable via `land --continue`.
-//!   - A successful land leaves no pre-op savepoint on either side.
+//!   - A successful land leaves no pre-op starting state on either side.
 //!
 //! Pinned elsewhere, and deliberately not duplicated here: the envelope under
 //! `-j N` with `N > 1` is driven in `tests/docs/schema_conformance_wire_test.rs`,
@@ -225,8 +225,8 @@ fn explain_land_returns_the_land_bundle() {
     );
 }
 
-/// List savepoints under `refs/rwv/pre-op/` in `repo`, without needing the
-/// op-id: enough to tell "a savepoint exists" from "none does", and a red
+/// List starting states under `refs/rwv/pre-op/` in `repo`, without needing the
+/// op-id: enough to tell "a starting state exists" from "none does", and a red
 /// assertion prints which refs survived.
 fn savepoint_refs(repo: &Path) -> Vec<String> {
     let out = common::git()
@@ -282,7 +282,7 @@ fn land_target_non_colliding_untracked_file_syncs_clean() {
 /// A target-side untracked file that DOES collide with a path the incoming
 /// fast-forward writes still refuses — git itself cannot resolve that
 /// collision — but the refusal happens at step 3, names the path, and
-/// leaves op-state and savepoints intact so `rwv land --continue`
+/// leaves op-state and starting states intact so `rwv land --continue`
 /// completes once the file is moved or removed.
 #[test]
 fn land_target_colliding_untracked_file_parks_recoverably_then_continues() {
@@ -361,17 +361,17 @@ fn land_target_colliding_untracked_file_parks_recoverably_then_continues() {
     );
     assert!(
         savepoint_count(&ww.server_dir) > 0,
-        "CWD savepoint must remain after the collision refusal"
+        "CWD starting state must remain after the collision refusal"
     );
     assert!(
         savepoint_count(&primary.server_dir) > 0,
-        "target savepoint must remain after the collision refusal"
+        "target starting state must remain after the collision refusal"
     );
     assert!(
         savepoint_refs(&primary.server_dir)
             .iter()
             .any(|r| r.contains("-target/")),
-        "the parked op must hold a target-side (-target) savepoint; refs: {:?}",
+        "the parked op must hold a target-side (-target) starting state; refs: {:?}",
         savepoint_refs(&primary.server_dir)
     );
 
@@ -405,7 +405,7 @@ fn land_target_colliding_untracked_file_parks_recoverably_then_continues() {
 }
 
 /// A completed land leaves zero `refs/rwv/pre-op/*` on either side: the
-/// cleanup phase drops the owner-side savepoints AND the `<op-id>-target`
+/// cleanup phase drops the owner-side starting states AND the `<op-id>-target`
 /// refs it minted for the target's repos. The worktree pairs share one refdb
 /// per repo, so each count below covers both sides of that repo at once.
 #[test]
@@ -438,11 +438,11 @@ fn land_success_drops_every_pre_op_ref_on_both_sides() {
 
 /// Same claim as above, with the target's `.rwv-active` naming a DIFFERENT
 /// project than the one being synced. The pointer is ambient state the op
-/// never consults for its landing — savepoint creation and advance-target
+/// never consults for its landing — starting state creation and advance-target
 /// both resolve the target under CWD's project — so cleanup must find the
 /// `<op-id>-target` refs where creation minted them, not where the target's
 /// pointer happens to aim. Resolving by pointer deletes refs in the wrong
-/// project's repos, and since dropping a savepoint swallows misses, every
+/// project's repos, and since dropping a starting state swallows misses, every
 /// successful land then leaks one `-target` ref per touched repo.
 #[test]
 fn land_success_drops_target_refs_when_target_active_project_differs() {

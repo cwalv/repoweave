@@ -2,7 +2,7 @@
 //! `pull` and `update --remote` that change a branch that has diverged from
 //! its upstream.
 //!
-//! Both run under the op record: its savepoints, the tips it wrote, and the
+//! Both run under the op record: its starting states, the tips it wrote, and the
 //! flags it was given, which `--continue` re-applies.
 
 use crate::diagnosis::{Report, State};
@@ -73,7 +73,7 @@ pub(crate) struct Op {
 }
 
 impl Op {
-    /// Acquire the op for `workspace` and savepoint every repo it may move.
+    /// Acquire the op for `workspace` and starting state every repo it may move.
     pub(crate) fn begin(
         views: &crate::views::Views,
         workspace: &Path,
@@ -110,8 +110,8 @@ impl Op {
                 }
                 op_state::release_acquired(&held);
                 crate::refuse!(
-                    RefusalKind::SavepointUnfiled,
-                    "could not file a savepoint in {}, so the operation did not start: {e:#}",
+                    RefusalKind::StartingStateUnfiled,
+                    "could not file a starting state in {}, so the operation did not start: {e:#}",
                     dir.display()
                 );
             }
@@ -153,7 +153,7 @@ impl Op {
         ))
     }
 
-    /// File a savepoint under the op's key in each of `repos` that holds
+    /// File a starting state under the op's key in each of `repos` that holds
     /// none. [`Op::begin`] files every one before the op moves any repo, so
     /// one it holds none in is one a kill stopped it filing, and unmoved.
     pub(crate) fn refile(
@@ -179,8 +179,8 @@ impl Op {
                 Ok(((), store.file_savepoints(&key, &filing)?))
             }) {
                 crate::refuse!(
-                    RefusalKind::SavepointUnfiled,
-                    "could not file the savepoint of {} the operation began filing, so it does \
+                    RefusalKind::StartingStateUnfiled,
+                    "could not file the starting state of {} the operation began filing, so it does \
                      not go on: {e:#}",
                     dir.display()
                 );
@@ -197,7 +197,7 @@ impl Op {
         }
     }
 
-    /// The op is done: clear its record and drop its savepoints.
+    /// The op is done: clear its record and drop its starting states.
     pub(crate) fn finish(&self, views: &crate::views::Views, repos: &[(PathBuf, Box<dyn Vcs>)]) {
         if let Ok(Some(owner)) = op_state::read_owner(&self.workspace) {
             crate::sync::release_records_in(views, &self.workspace, &owner);
@@ -305,8 +305,8 @@ pub(crate) fn judge_dependents(
 }
 
 /// Move `branch`, which the checkout at `dir` holds where `checked_out` and
-/// nothing holds otherwise, to `upstream`, after a backup of the tip it
-/// leaves. Returns the backup's name.
+/// nothing holds otherwise, to `upstream`, after a restore point of the tip it
+/// leaves. Returns the restore point's name.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reset_to_upstream(
     workspace: &Path,

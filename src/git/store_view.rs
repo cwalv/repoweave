@@ -31,7 +31,7 @@ struct Settings {
     url_remote: Option<String>,
 }
 
-/// Which of a key's savepoints a drop takes: every one, as the seam asks, or,
+/// Which of a key's starting states a drop takes: every one, as the seam asks, or,
 /// inside the backend's own restore, the one entry it has just put back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Dropped {
@@ -635,8 +635,8 @@ impl GitVcs {
                         };
                         if nested(&name, &before.ref_name) || nested(&before.ref_name, &name) {
                             return Err(refused(format!(
-                                "the checkout's savepoint {} would replace {}, and one name \
-                                 nests inside the other; drop the savepoints under {key} first",
+                                "the checkout's starting state {} would replace {}, and one name \
+                                 nests inside the other; drop the starting states under {key} first",
                                 name, before.ref_name
                             )));
                         }
@@ -765,7 +765,7 @@ impl GitVcs {
         }
         let Some(tip) = &unclaimed.tip else {
             return Err(refused(format!(
-                "{} names no commit, so no backup can keep what it holds",
+                "{} names no commit, so no restore point can keep what it holds",
                 unclaimed.spelled
             )));
         };
@@ -997,7 +997,9 @@ fn unreadable(repo: &Path, line: &str) -> VcsError {
 mod tests {
     use super::*;
     use crate::path_spelling::CanonicalPath;
-    use crate::vcs::{BackupMark, BackupSource, SavepointDrop, SavepointEntry, SavepointFiling};
+    use crate::vcs::{
+        BackupSource, RestorePointMark, SavepointDrop, SavepointEntry, SavepointFiling,
+    };
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -1302,7 +1304,7 @@ mod tests {
         );
         assert_eq!(view.kept.backups.len(), 1);
         let backup = &view.kept.backups[0];
-        assert_eq!(backup.mark, Some(BackupMark::Rebased));
+        assert_eq!(backup.mark, Some(RestorePointMark::Rebased));
         assert_eq!(backup.source, BackupSource::Branch(name("main")));
         assert_eq!(backup.name.as_str(), "main/rebased-0123");
         assert_eq!(
@@ -1437,7 +1439,7 @@ mod tests {
     fn a_keep_and_a_drop_say_what_they_made_true_and_a_drop_compares_the_tip() {
         let (_tmp, main, a, b) = store_with(&[]);
         let slot = crate::vcs::BackupSource::Branch(name("main"));
-        let aborted = Some(BackupMark::Aborted);
+        let aborted = Some(RestorePointMark::Aborted);
         let (kept, effect) = store(&main).keep(&slot, &a, aborted).unwrap();
         assert_eq!(
             effect,
@@ -1650,7 +1652,7 @@ mod tests {
         std::fs::remove_file(&blocker).unwrap();
         let refusal = match failed.unwrap_err().downcast::<VcsError>() {
             Ok(VcsError::Refused { refusal, .. }) => refusal,
-            other => panic!("the backup's failure is reported: {other:?}"),
+            other => panic!("the restore point's failure is reported: {other:?}"),
         };
         assert!(
             matches!(refusal.why, crate::vcs::Why::Unfinished(_)),
@@ -1840,7 +1842,7 @@ mod tests {
         assert_eq!(
             GitVcs::store_view(&main).unwrap().saved_checkout(&key),
             Some((Some(&name("main")), &c)),
-            "a re-file on the same branch replaces the savepoint in place"
+            "a re-file on the same branch replaces the starting state in place"
         );
         git(&main, &["switch", "-q", "-c", "x"]);
         store(&main).file_savepoints(&key, &[checkout()]).unwrap();
@@ -1997,7 +1999,7 @@ mod tests {
                 .map(|k| k.tip.id())
                 .collect::<Vec<_>>(),
             [&c],
-            "only c is reached by nothing but the savepoint"
+            "only c is reached by nothing but the starting state"
         );
         assert!(store(&main)
             .drop_savepoints(&key, SavepointDrop::All)

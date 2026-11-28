@@ -67,7 +67,7 @@ fn leaves_nothing_of_the_op(w: &Weave) {
             .unwrap();
         let report = String::from_utf8_lossy(&out.stdout);
         assert!(
-            !report.contains("orphaned-record") && !report.contains("savepoint"),
+            !report.contains("orphaned-record") && !report.contains("starting state"),
             "{project}: {report}"
         );
     }

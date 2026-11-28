@@ -13,7 +13,7 @@
 //! Written at the **initiating workspace** (the owner). Holds all op parameters
 //! plus the current phase. It is the sole copy of mutable op state.
 //!
-//! `id` is the op id, shared with savepoint refs. `project` is the project
+//! `id` is the op id, shared with starting state refs. `project` is the project
 //! both `source` and `target` are resolved under. `verb` names the verb;
 //! `history` is the one-run `--history` (`linear`, `merge`,
 //! `ff-only`), or `null`; `phase` is `replay`, `relock`,
@@ -96,14 +96,14 @@ pub(crate) const OP_LEASE_FILE: &str = ".rwv-op-lease";
 
 /// A nanosecond-resolution identifier for one in-flight sync operation.
 ///
-/// Used to namespace pre-op savepoint refs so concurrent or interleaved
+/// Used to namespace pre-op starting state refs so concurrent or interleaved
 /// sync attempts don't collide.
 ///
 /// Minted by [`OpId::new_now`] or parsed from text by [`FromStr`], which
 /// refuses what no op id can be: empty text, a character a ref name cannot
 /// carry, and anything ending in `-target`. The last is what keeps a
 /// [`SavepointKey`] injective: the target side of an op `x` is spelled
-/// `x-target`, so an op id `x-target` would file its own savepoints where
+/// `x-target`, so an op id `x-target` would file its own starting states where
 /// another op's target side lives.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -130,7 +130,7 @@ impl fmt::Display for OpIdError {
             f,
             "{:?} is not an op id: an op id is one or more ASCII letters, digits, `-` or `_`, \
              and does not end in `{TARGET_SUFFIX}` or `{IN_PLACE_SUFFIX}`, which name the other \
-             sides of a savepoint",
+             sides of a starting state",
             self.text
         )
     }
@@ -143,7 +143,7 @@ impl OpId {
     ///
     /// Panics if the system clock is before UNIX_EPOCH. The previous
     /// fallback to a literal "0" sentinel masked a clock invariant: every
-    /// pre-epoch run would collide on a single `OpId`, and the savepoint
+    /// pre-epoch run would collide on a single `OpId`, and the starting state
     /// ref scheme this id keys depends on uniqueness. Per FP-in-Rust:
     /// don't silently default away an invariant.
     pub fn new_now() -> Self {
@@ -195,9 +195,9 @@ impl fmt::Display for OpId {
     }
 }
 
-/// The name an op's savepoint is filed under.
+/// The name an op's starting state is filed under.
 ///
-/// A `land` savepoints two workspaces, and the target's repos may share a
+/// A `land` starting states two workspaces, and the target's repos may share a
 /// ref store with the owner's when both are worktrees of one clone. Filed
 /// under the same name, the first restore of `rwv abort` would drop the ref
 /// the second needs, so the target side has a namespace of its own. Each
@@ -218,7 +218,7 @@ pub enum SavepointKey {
 }
 
 impl SavepointKey {
-    /// The op this savepoint belongs to, on either side.
+    /// The op this starting state belongs to, on either side.
     pub fn op(&self) -> &OpId {
         match self {
             Self::Op(op) | Self::LandTarget(op) | Self::LandInPlace(op) => op,
@@ -345,7 +345,7 @@ impl std::fmt::Display for OpVerb {
 /// Phases are listed in execution order.
 ///
 /// ```text
-/// guard → mark → savepoint → replay → relock → advance-target → retire → cleanup
+/// guard → mark → starting state → replay → relock → advance-target → retire → cleanup
 ///                                               (land only)   (--retire only)
 /// ```
 ///
@@ -885,7 +885,7 @@ pub enum LandingReport {
         at: CommitId,
     },
     /// A member holding no new work moved to its receiving branch's tip `to`,
-    /// the tip `was` it left kept in `backup`.
+    /// the tip `was` it left kept in `restore_point`.
     Followed {
         repo: RepoKey,
         to: CommitId,
@@ -895,15 +895,15 @@ pub enum LandingReport {
     /// A range holding the merge `merge` that a rebasing setting integrated
     /// by a merge commit instead.
     Merged { repo: RepoKey, merge: CommitId },
-    /// A branch a rebase rewrote, its tip `was` kept in the `rebased` backup
-    /// `backup`.
+    /// A branch a rebase rewrote, its tip `was` kept in the `rebased` restore point
+    /// `restore_point`.
     Rebased {
         repo: RepoKey,
         was: CommitId,
         backup: String,
     },
     /// A dependent's branch carried along the rebase, from `was` to `now`,
-    /// the tip it left kept in the `rebased` backup `backup`, which stays once
+    /// the tip it left kept in the `rebased` restore point `restore_point`, which stays once
     /// the op ends where `outlives_op`.
     Carried {
         repo: RepoKey,
@@ -1144,12 +1144,12 @@ pub struct MemberPick {
     pub start: CommitId,
 }
 
-/// A backup an op made, by the repo holding it and the name it is dropped by.
+/// A restore point an op made, by the repo holding it and the name it is dropped by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptBackup {
     pub repo: RepoKey,
     pub name: String,
-    /// The backup outlives the op's completion, and goes only with an abort,
+    /// The restore point outlives the op's completion, and goes only with an abort,
     /// which puts the branch back at its tip: the branch was published when
     /// it was kept (until the republish replaces the push branch), or the
     /// replay dropped a commit of it, which no rebased commit holds.
@@ -1251,7 +1251,7 @@ pub struct RefMove {
 #[serde(from = "WireOwnerRecord", into = "WireOwnerRecord")]
 pub struct OwnerRecord {
     /// Unique operation identifier (nanosecond wall-clock string). Shared
-    /// with savepoint refs and lease files.
+    /// with starting state refs and lease files.
     pub id: OpId,
     /// Which verb started this op.
     pub verb: OpVerb,
@@ -1620,7 +1620,7 @@ impl OwnerRecord {
 
 /// The fields of an owner record that name its op and the workspaces the op
 /// touched. They parse on their own, so a record whose other fields do not
-/// still tells `rwv abort` which savepoints to restore from.
+/// still tells `rwv abort` which starting states to restore from.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct OwnerHeader {
     pub id: OpId,
@@ -1632,8 +1632,8 @@ pub struct OwnerHeader {
 }
 
 impl OwnerHeader {
-    /// The keys this op files savepoints under: its own, and for a `land`
-    /// the target side's. A savepoint under any of them belongs to the op for
+    /// The keys this op files starting states under: its own, and for a `land`
+    /// the target side's. A starting state under any of them belongs to the op for
     /// as long as its record exists.
     pub fn savepoint_keys(&self) -> Vec<SavepointKey> {
         match self.verb {
@@ -1999,7 +1999,7 @@ pub fn read_owner_header(workspace_dir: &Path) -> anyhow::Result<Option<OwnerHea
 
 /// The header of the `.rwv-op` file in `workspace_dir` as it reads, whatever
 /// the record's schema: a record another release wrote still owns the
-/// savepoints that release would abort with.
+/// starting states that release would abort with.
 pub fn read_owner_header_of_any_schema(workspace_dir: &Path) -> Option<OwnerHeader> {
     let json = OwnerRecord::path_in(workspace_dir).read_to_string().ok()?;
     serde_json::from_str::<OwnerHeader>(&json).ok()
@@ -2150,8 +2150,8 @@ pub fn mark_retire_stopped(workspace_dir: &Path, stopped: bool) -> anyhow::Resul
 
 /// Move `moved.branch`, checked out nowhere, from `from` to `moved.to` as a
 /// step of the op at `workspace_dir`: journaled, then its tip filed as a
-/// savepoint under the op's key, then moved by compare-and-swap. Abort
-/// restores it from that savepoint.
+/// starting state under the op's key, then moved by compare-and-swap. Abort
+/// restores it from that starting state.
 pub fn move_ref(
     workspace_dir: &Path,
     vcs: &dyn crate::vcs::Vcs,
@@ -2761,8 +2761,8 @@ pub fn acquire_lease(
 ///   exits). This preserves the cleanup-table row that says a refusal leaves
 ///   no trace.
 /// - A crash between successful acquisition and the caller's next persistent
-///   write (savepoints) leaves records with no
-///   savepoints. That partial state is what the dead-lease doctor check
+///   write (starting states) leaves records with no
+///   starting states. That partial state is what the dead-lease doctor check
 ///   diagnoses (a lease whose recorded owner workspace has no matching
 ///   `.rwv-op` with the same op id is structurally dead).
 ///

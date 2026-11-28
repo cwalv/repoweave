@@ -7,13 +7,13 @@
 //!      the only state dropped is a pointer to an already-missing dir).
 //!   2. `op-stopped` — a `.rwv-op` file is present at a workspace
 //!      root. **Report-only forever** — never auto-fixed.
-//!   3. `orphaned-savepoint` — a `refs/rwv/pre-op/<op-id>` ref whose
+//!   3. `orphaned-starting-state` — a `refs/rwv/pre-op/<op-id>` ref whose
 //!      op-id is not present in any live `.rwv-op` file. Classified
 //!      into:
-//!        - `redundant` (savepoint tip reachable from current HEAD) →
+//!        - `redundant` (starting state tip reachable from current HEAD) →
 //!          `--fix` may drop.
-//!        - `live` (savepoint tip not reachable) → `--fix` keeps the
-//!          commits as a backup, then drops the savepoint; the ref is the
+//!        - `live` (starting state tip not reachable) → `--fix` keeps the
+//!          commits as a restore point, then drops the starting state; the ref is the
 //!          last anchor for unreachable commits, and a tombstone an
 //!          earlier release left is one.
 //!
@@ -104,12 +104,12 @@ fn write_manifest(project_dir: &Path, repos: &[(&str, &str)]) {
     std::fs::write(project_dir.join("rwv.toml"), &manifest_toml).unwrap();
 }
 
-/// File a checkout savepoint under `op_id` pointing at the given SHA.
+/// File a checkout starting state under `op_id` pointing at the given SHA.
 fn add_savepoint(repo: &Path, op_id: &str, sha: &str) {
     common::savepoint::plant_at(repo, op_id, sha);
 }
 
-/// Read whether a savepoint under `op_id` is filed.
+/// Read whether a starting state under `op_id` is filed.
 fn savepoint_exists(repo: &Path, op_id: &str) -> bool {
     !common::savepoint::under(repo, op_id).is_empty()
 }
@@ -415,7 +415,7 @@ fn op_stopped_hint_names_the_verb_that_started_the_op() {
 // 3. orphaned-savepoint — Redundant (safe class)
 // ===========================================================================
 
-/// A savepoint ref pointing at the current HEAD (so the tip is reachable
+/// A starting state ref pointing at the current HEAD (so the tip is reachable
 /// from the current branch — trivially redundant). `--fix` drops the
 /// ref; a re-run is clean.
 #[test]
@@ -441,16 +441,16 @@ fn orphaned_savepoint_redundant_fixable() {
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("orphaned-savepoint"),
-        "doctor should report orphaned-savepoint; got:\n{stdout}"
+        stdout.contains("orphaned-starting-state"),
+        "doctor should report orphaned-starting-state; got:\n{stdout}"
     );
     assert!(
         stdout.contains("redundant") || stdout.contains("safe to --fix"),
-        "redundant orphaned-savepoint should be marked safe to --fix; got:\n{stdout}"
+        "redundant orphaned-starting-state should be marked safe to --fix; got:\n{stdout}"
     );
     assert!(
         savepoint_exists(&repo_abs, op_id),
-        "savepoint must still exist before --fix"
+        "starting state must still exist before --fix"
     );
 
     // With --fix: dropped.
@@ -461,20 +461,20 @@ fn orphaned_savepoint_redundant_fixable() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("[fixed]") && stdout.contains("orphaned-savepoint"),
-        "doctor --fix should drop the redundant savepoint; got:\n{stdout}"
+        stdout.contains("[fixed]") && stdout.contains("orphaned-starting-state"),
+        "doctor --fix should drop the redundant starting state; got:\n{stdout}"
     );
     assert!(
         !savepoint_exists(&repo_abs, op_id),
-        "savepoint must be gone after --fix"
+        "starting state must be gone after --fix"
     );
 
     // Re-run: clean (idempotent).
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !stdout.contains("orphaned-savepoint"),
-        "after --fix, no orphaned-savepoint should remain; got:\n{stdout}"
+        !stdout.contains("orphaned-starting-state"),
+        "after --fix, no orphaned-starting-state should remain; got:\n{stdout}"
     );
 }
 
@@ -482,17 +482,17 @@ fn orphaned_savepoint_redundant_fixable() {
 // 4. orphaned-savepoint — Live (unreachable, converted to a backup)
 // ===========================================================================
 
-/// The backups `rwv backup list --json` reports for `repo_rel`, as
+/// The restore points `rwv restore-point list --json` reports for `repo_rel`, as
 /// `(name, tip)`.
 fn backups_of(root: &Path, repo_rel: &str) -> Vec<(String, String)> {
     let out = rwv_cmd()
-        .args(["backup", "list", "--json", "--project", "my-app"])
+        .args(["restore-point", "list", "--json", "--project", "my-app"])
         .current_dir(root)
         .output()
         .unwrap();
     assert!(
         out.status.success(),
-        "backup list failed: {}",
+        "restore-point list failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -501,7 +501,7 @@ fn backups_of(root: &Path, repo_rel: &str) -> Vec<(String, String)> {
         .unwrap()
         .iter()
         .filter(|r| r["path"] == repo_rel)
-        .flat_map(|r| r["backups"].as_array().unwrap().clone())
+        .flat_map(|r| r["restore_points"].as_array().unwrap().clone())
         .map(|b| {
             (
                 b["name"].as_str().unwrap().to_owned(),
@@ -511,12 +511,12 @@ fn backups_of(root: &Path, repo_rel: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A savepoint pointing at a commit no longer reachable from the current
-/// branch (the branch was reset back, leaving the savepoint as the only
+/// A starting state pointing at a commit no longer reachable from the current
+/// branch (the branch was reset back, leaving the starting state as the only
 /// pointer to the discarded work) is what a tombstone an earlier release's
 /// `--discard-local-commits` left looks like once its op has ended.
-/// `--fix` turns it into a backup: the commits stay reachable, `rwv backup`
-/// lists and drops it, and until then nothing reads the savepoint as one.
+/// `--fix` turns it into a restore point: the commits stay reachable, `rwv restore-point`
+/// lists and drops it, and until then nothing reads the starting state as one.
 #[test]
 fn orphaned_savepoint_live_is_converted_to_a_backup_by_fix() {
     let tmp = common::tempdir().unwrap();
@@ -551,26 +551,26 @@ fn orphaned_savepoint_live_is_converted_to_a_backup_by_fix() {
         .unwrap_or(true);
     assert!(
         !is_anc,
-        "test setup invariant: savepoint tip must NOT be reachable from HEAD"
+        "test setup invariant: starting state tip must NOT be reachable from HEAD"
     );
 
     // Without --fix: reported as live, and not read as a backup.
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("orphaned-savepoint"),
-        "live orphaned-savepoint should be reported; got:
+        stdout.contains("orphaned-starting-state"),
+        "live orphaned-starting-state should be reported; got:
 {stdout}"
     );
     assert!(
-        stdout.contains("no live ref anchors") && stdout.contains("keeps them as backups"),
-        "live finding should say that `--fix` keeps the commits as a backup; got:
+        stdout.contains("no live ref anchors") && stdout.contains("keeps them as restore points"),
+        "live finding should say that `--fix` keeps the commits as a restore point; got:
 {stdout}"
     );
     assert_eq!(
         backups_of(&root, repo_rel),
         vec![],
-        "no backup reads a savepoint as one before --fix converts it"
+        "no restore point reads a starting state as one before --fix converts it"
     );
 
     // With --fix: the savepoint becomes a backup holding the same commit.
@@ -581,28 +581,31 @@ fn orphaned_savepoint_live_is_converted_to_a_backup_by_fix() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("[fixed]") && stdout.contains("kept as a backup"),
-        "doctor --fix should say it kept the savepoint as a backup; got:
+        stdout.contains("[fixed]") && stdout.contains("kept as a restore point"),
+        "doctor --fix should say it kept the starting state as a restore point; got:
 {stdout}"
     );
     assert!(
         !savepoint_exists(&repo_abs, op_id),
-        "the savepoint is dropped once its commits are kept"
+        "the starting state is dropped once its commits are kept"
     );
     let kept = backups_of(&root, repo_rel);
     assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!(kept[0].1, later_sha, "the backup holds the savepoint's tip");
+    assert_eq!(
+        kept[0].1, later_sha,
+        "the restore point holds the starting state's tip"
+    );
     assert!(
         kept[0].0.starts_with("HEAD/"),
-        "a savepoint names no branch, so its backup is a HEAD's: {kept:?}"
+        "a starting state names no branch, so its restore point is a HEAD's: {kept:?}"
     );
 
     // Re-run reports clean, and a second --fix changes nothing.
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !stdout.contains("orphaned-savepoint"),
-        "after --fix, no orphaned-savepoint should remain; got:
+        !stdout.contains("orphaned-starting-state"),
+        "after --fix, no orphaned-starting-state should remain; got:
 {stdout}"
     );
     let _ = rwv_cmd()
@@ -615,7 +618,7 @@ fn orphaned_savepoint_live_is_converted_to_a_backup_by_fix() {
     // The backup is `rwv backup`'s: dropped by name.
     let out = rwv_cmd()
         .args([
-            "backup",
+            "restore-point",
             "drop",
             repo_rel,
             &kept[0].0,
@@ -627,7 +630,7 @@ fn orphaned_savepoint_live_is_converted_to_a_backup_by_fix() {
         .unwrap();
     assert!(
         out.status.success(),
-        "backup drop failed: {}",
+        "restore-point drop failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(backups_of(&root, repo_rel), vec![]);
@@ -638,11 +641,11 @@ fn orphaned_savepoint_live_is_converted_to_a_backup_by_fix() {
 // ===========================================================================
 
 /// All three check kinds firing at once: a stale worktree registration, a
-/// live `.rwv-op` file, a redundant savepoint, and a live savepoint. A
+/// live `.rwv-op` file, a redundant starting state, and a live starting state. A
 /// single `--fix` pass must:
 ///   - Prune the stale worktree.
-///   - Drop the redundant savepoint.
-///   - Keep the live savepoint's commits as a backup, and drop the savepoint.
+///   - Drop the redundant starting state.
+///   - Keep the live starting state's commits as a restore point, and drop the starting state.
 ///   - Leave the `.rwv-op` untouched.
 ///
 /// A second `--fix` pass must be a no-op (idempotent).
@@ -710,12 +713,12 @@ fn fix_is_idempotent_across_all_three_kinds() {
     // Redundant savepoint gone.
     assert!(
         !savepoint_exists(&repo_abs, redundant_op),
-        "first --fix must drop the redundant savepoint"
+        "first --fix must drop the redundant starting state"
     );
     // Live savepoint converted: its commits are a backup now.
     assert!(
         !savepoint_exists(&repo_abs, live_op),
-        "first --fix must convert the live savepoint"
+        "first --fix must convert the live starting state"
     );
     assert_eq!(
         backups_of(&root, repo_rel)
@@ -723,7 +726,7 @@ fn fix_is_idempotent_across_all_three_kinds() {
             .map(|(_, tip)| tip)
             .collect::<Vec<_>>(),
         vec![later.clone()],
-        "first --fix must keep the live savepoint's commits as a backup"
+        "first --fix must keep the live starting state's commits as a restore point"
     );
 
     // Second --fix pass — must be a no-op. The only finding that should
@@ -745,8 +748,8 @@ fn fix_is_idempotent_across_all_three_kinds() {
         "live op-state must continue to be reported; got:\n{stdout}"
     );
     assert!(
-        !stdout.contains("orphaned-savepoint"),
-        "a converted savepoint is not reported again; got:\n{stdout}"
+        !stdout.contains("orphaned-starting-state"),
+        "a converted starting state is not reported again; got:\n{stdout}"
     );
     // And nothing moved.
     assert!(root.join(".rwv-op").exists());
@@ -759,13 +762,13 @@ fn fix_is_idempotent_across_all_three_kinds() {
 // 6. Savepoint whose op_id matches a live .rwv-op is NOT orphaned
 // ===========================================================================
 
-/// A savepoint whose op_id is present in a live `.rwv-op` belongs to a
+/// A starting state whose op_id is present in a live `.rwv-op` belongs to a
 /// sync that is in flight or paused; doctor must NOT report it as
-/// orphaned regardless of the savepoint tip's reachability.
-/// An orphaned key is judged by every savepoint filed under it, a branch's
-/// included: one whose checkout savepoint HEAD reaches but whose branch
-/// savepoint holds a commit no branch reaches, and one holding only a branch
-/// savepoint, each have that commit kept as a backup before `--fix` drops
+/// orphaned regardless of the starting state tip's reachability.
+/// An orphaned key is judged by every starting state filed under it, a branch's
+/// included: one whose checkout starting state HEAD reaches but whose branch
+/// starting state holds a commit no branch reaches, and one holding only a branch
+/// starting state, each have that commit kept as a restore point before `--fix` drops
 /// the key.
 #[test]
 fn orphaned_branch_savepoints_are_kept_as_backups_by_fix() {
@@ -849,13 +852,13 @@ fn live_op_state_protects_matching_savepoint() {
     );
     // …but the matching savepoint must NOT be tagged as orphaned.
     assert!(
-        !stdout.contains("orphaned-savepoint"),
-        "savepoint whose op_id matches a live .rwv-op must NOT be orphaned; got:\n{stdout}"
+        !stdout.contains("orphaned-starting-state"),
+        "starting state whose op_id matches a live .rwv-op must NOT be orphaned; got:\n{stdout}"
     );
 }
 
 /// A record whose tip table does not parse is unreadable, and still names
-/// its op: the rwv that wrote it aborts from that op's savepoints, so `--fix`
+/// its op: the rwv that wrote it aborts from that op's starting states, so `--fix`
 /// must keep them.
 #[test]
 fn a_record_whose_header_parses_keeps_its_savepoints_under_fix() {
@@ -893,12 +896,12 @@ fn a_record_whose_header_parses_keeps_its_savepoints_under_fix() {
     );
     assert!(
         savepoint_exists(&repo_abs, op_id),
-        "--fix must keep the savepoint abort restores from; got:\n{stdout}"
+        "--fix must keep the starting state abort restores from; got:\n{stdout}"
     );
 }
 
 /// A record another release wrote, in a schema this one refuses, still owns
-/// the savepoints that release would abort with: doctor reports the record
+/// the starting states that release would abort with: doctor reports the record
 /// and `--fix` keeps them.
 #[test]
 fn a_record_of_another_schema_keeps_its_savepoints_under_fix() {
@@ -937,7 +940,7 @@ fn a_record_of_another_schema_keeps_its_savepoints_under_fix() {
     assert!(savepoint_exists(&repo_abs, op_id), "{stdout}");
 }
 
-/// A parked `land`: its owner record, and the savepoints it filed per repo
+/// A parked `land`: its owner record, and the starting states it filed per repo
 /// on both sides (`<op-id>`, and `<op-id>-target` for the target's).
 fn parked_land(root: &Path) -> (PathBuf, String, String) {
     let repo_rel = "github/acme/server";
@@ -956,7 +959,7 @@ fn parked_land(root: &Path) -> (PathBuf, String, String) {
     (repo_abs, op_id, target_side)
 }
 
-/// The op in flight owns both of its savepoints, so neither is an orphan.
+/// The op in flight owns both of its starting states, so neither is an orphan.
 #[test]
 fn a_parked_land_does_not_have_its_target_side_savepoint_reported_orphaned() {
     let tmp = common::tempdir().unwrap();
@@ -966,12 +969,12 @@ fn a_parked_land_does_not_have_its_target_side_savepoint_reported_orphaned() {
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !stdout.contains("orphaned-savepoint"),
-        "a land's target-side savepoint belongs to the op in flight; got:\n{stdout}"
+        !stdout.contains("orphaned-starting-state"),
+        "a land's target-side starting state belongs to the op in flight; got:\n{stdout}"
     );
 }
 
-/// `--fix` must not drop the target side's savepoint: it is the only way
+/// `--fix` must not drop the target side's starting state: it is the only way
 /// `rwv abort` can put the target back.
 #[test]
 fn doctor_fix_keeps_the_target_side_savepoint_of_a_parked_land() {
@@ -988,12 +991,12 @@ fn doctor_fix_keeps_the_target_side_savepoint_of_a_parked_land() {
     assert!(savepoint_exists(&repo_abs, &op_id));
     assert!(
         savepoint_exists(&repo_abs, &target_side),
-        "--fix dropped the target-side savepoint of an op in flight"
+        "--fix dropped the target-side starting state of an op in flight"
     );
 }
 
 /// The control for the test above: only a `land` files a target side, so
-/// the target-side name beside a plain `sync` is no op's savepoint.
+/// the target-side name beside a plain `sync` is no op's starting state.
 #[test]
 fn a_plain_sync_op_does_not_own_a_target_side_savepoint() {
     let tmp = common::tempdir().unwrap();
@@ -1023,16 +1026,16 @@ fn a_plain_sync_op_does_not_own_a_target_side_savepoint() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|v| v["kind"] == "orphaned-savepoint")
+        .filter(|v| v["kind"] == "orphaned-starting-state")
         .map(|v| v["op_id"].as_str().unwrap())
         .collect();
     assert_eq!(orphans, vec![format!("{op_id}-target")]);
 }
 
-/// A ref under the savepoint namespace that no op id names is not a savepoint
+/// A ref under the starting state namespace that no op id names is not a starting state
 /// rwv filed: a hand-made ref, a damaged name, or one a different rwv wrote.
 /// It is reported, removed by `--fix` (a commit only it reaches is kept as a
-/// backup first), and it is not mistaken for an orphaned savepoint.
+/// restore point first), and it is not mistaken for an orphaned starting state.
 #[test]
 fn a_ref_in_the_savepoint_namespace_that_names_no_op_is_reported_and_fixed_away() {
     let tmp = common::tempdir().unwrap();
@@ -1065,7 +1068,7 @@ fn a_ref_in_the_savepoint_namespace_that_names_no_op_is_reported_and_fixed_away(
     let violations = findings(&["doctor", "--json"]);
     let mut unrecognized: Vec<&str> = violations
         .iter()
-        .filter(|v| v["kind"] == "unrecognized-savepoint-ref")
+        .filter(|v| v["kind"] == "unrecognized-starting-state-ref")
         .map(|v| v["ref_name"].as_str().unwrap())
         .collect();
     unrecognized.sort_unstable();
@@ -1079,8 +1082,10 @@ fn a_ref_in_the_savepoint_namespace_that_names_no_op_is_reported_and_fixed_away(
         "every ref no key names is a finding; got: {violations:#?}"
     );
     assert!(
-        violations.iter().all(|v| v["kind"] != "orphaned-savepoint"),
-        "a ref that is no savepoint is not an orphaned one; got: {violations:#?}"
+        violations
+            .iter()
+            .all(|v| v["kind"] != "orphaned-starting-state"),
+        "a ref that is no starting state is not an orphaned one; got: {violations:#?}"
     );
 
     rwv_cmd()
@@ -1134,7 +1139,7 @@ fn a_ref_below_the_rwv_root_in_no_namespace_is_reported_and_a_backup_is_not() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|v| v["kind"] == "unrecognized-savepoint-ref")
+        .filter(|v| v["kind"] == "unrecognized-starting-state-ref")
         .map(|v| v["ref_name"].as_str().unwrap())
         .collect();
     unrecognized.sort_unstable();
@@ -1229,7 +1234,7 @@ fn doctor_fix_keeps_what_an_unrecognized_ref_alone_reaches_as_a_backup_and_remov
     let report = doctor(&["doctor"]);
     let found = report
         .lines()
-        .filter(|l| l.contains("unrecognized-savepoint-ref"))
+        .filter(|l| l.contains("unrecognized-starting-state-ref"))
         .count();
     assert_eq!(
         found, 2,
@@ -1239,24 +1244,24 @@ fn doctor_fix_keeps_what_an_unrecognized_ref_alone_reaches_as_a_backup_and_remov
 
     let fixed = doctor(&["doctor", "--fix"]);
     assert!(
-        fixed.contains("[fixed] core: unrecognized-savepoint-ref"),
+        fixed.contains("[fixed] core: unrecognized-starting-state-ref"),
         "{fixed}"
     );
     assert!(!savepoint_exists(&repo_abs, "not.a.key"));
     assert!(!savepoint_exists(&repo_abs, "also.not.a.key"));
     let after = doctor(&["doctor", "--json"]);
     assert!(
-        !after.contains("unrecognized-savepoint-ref"),
+        !after.contains("unrecognized-starting-state-ref"),
         "the finding outlived the fix:\n{after}"
     );
-    let backups = doctor(&["backup", "list", "--project", "demo"]);
+    let backups = doctor(&["restore-point", "list", "--project", "demo"]);
     assert!(
         backups.contains(&stranded.trim()[..12]),
-        "the commit only the ref reached must be a backup:\n{backups}"
+        "the commit only the ref reached must be a restore point:\n{backups}"
     );
     assert!(
         !backups.contains(&head.trim()[..12]),
-        "a commit a branch reaches needs no backup:\n{backups}"
+        "a commit a branch reaches needs no restore point:\n{backups}"
     );
 }
 
@@ -1307,8 +1312,8 @@ fn json_output_includes_state_hygiene_kinds() {
         "JSON output must include op-stopped; kinds: {kinds:?}"
     );
     assert!(
-        kinds.contains(&"orphaned-savepoint"),
-        "JSON output must include orphaned-savepoint; kinds: {kinds:?}"
+        kinds.contains(&"orphaned-starting-state"),
+        "JSON output must include orphaned-starting-state; kinds: {kinds:?}"
     );
 }
 
@@ -1318,15 +1323,15 @@ fn json_output_includes_state_hygiene_kinds() {
 //    itemized.
 // ===========================================================================
 
-/// A weave with N reclaimable savepoints renders ONE text line carrying the
+/// A weave with N reclaimable starting states renders ONE text line carrying the
 /// count, while `--json` carries all N records — the wire shape the
 /// per-class baseline capture reads (`violations[]` with per-item records)
 /// must stay intact.
 ///
-/// **Mutation evidence**: remove `OrphanedSavepointKind::Redundant` from the
+/// **Mutation evidence**: remove `OrphanedStartingStateKind::Redundant` from the
 /// collapse set (`CollapsedClass::of` in check.rs) and both halves of the
 /// first assertion redden — the count line disappears and three itemized
-/// savepoint lines reappear.
+/// starting state lines reappear.
 #[test]
 fn reclaimable_savepoints_render_as_one_count_line_with_full_json_records() {
     let tmp = common::tempdir().unwrap();
@@ -1354,12 +1359,12 @@ fn reclaimable_savepoints_render_as_one_count_line_with_full_json_records() {
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("3 redundant orphaned-savepoint findings"),
-        "three reclaimable savepoints must render as one count line; got:\n{stdout}"
+        stdout.contains("3 redundant orphaned-starting-state findings"),
+        "three reclaimable starting states must render as one count line; got:\n{stdout}"
     );
     let savepoint_lines = stdout
         .lines()
-        .filter(|l| l.contains("orphaned-savepoint"))
+        .filter(|l| l.contains("orphaned-starting-state"))
         .count();
     assert_eq!(
         savepoint_lines, 1,
@@ -1378,7 +1383,7 @@ fn reclaimable_savepoints_render_as_one_count_line_with_full_json_records() {
         .as_array()
         .expect("violations is an array")
         .iter()
-        .filter(|v| v["kind"] == "orphaned-savepoint")
+        .filter(|v| v["kind"] == "orphaned-starting-state")
         .collect();
     assert_eq!(
         savepoints.len(),
@@ -1434,7 +1439,7 @@ fn a_new_non_reclamation_finding_stays_itemized_beside_the_count_lines() {
     let out = rwv_cmd().arg("doctor").current_dir(&root).output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("orphaned-savepoint finding"),
+        stdout.contains("orphaned-starting-state finding"),
         "the reclaimable class collapses to its count line; got:\n{stdout}"
     );
     assert!(

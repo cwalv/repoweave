@@ -108,7 +108,7 @@ fn split_moves_the_change_onto_a_branch_of_the_configurations_own() {
     );
     assert!(
         !common::git_in(&weave.member, &["for-each-ref", "refs/rwv/backup"]).contains("main"),
-        "the shared branch's old tip is reachable from env-x, so no backup outlives the move"
+        "the shared branch's old tip is reachable from env-x, so no restore point outlives the move"
     );
     assert!(
         !status(&weave).contains("pin unpinned"),

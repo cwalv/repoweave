@@ -240,7 +240,7 @@ fn assert_doctor_reports_no_op_state(parked: &Parked) {
             .iter()
             .filter_map(|v| v["kind"].as_str())
             .collect();
-        for kind in ["op-stopped", "dead-op-lease", "orphaned-savepoint"] {
+        for kind in ["op-stopped", "dead-op-lease", "orphaned-starting-state"] {
             assert!(
                 !kinds.contains(&kind),
                 "doctor in {} still reports {kind}:\n{}",
@@ -357,7 +357,7 @@ fn a_record_that_names_no_op_is_ended_by_the_verb_its_error_names() {
         "Nothing the operation moved was put back",
         "stopped in a rebase",
         "released the lease on",
-        "savepoint",
+        "starting state",
     ] {
         assert!(
             stderr.contains(said),
@@ -397,8 +397,8 @@ fn a_record_that_names_no_op_is_ended_by_the_verb_its_error_names() {
 
     let out = succeed(&target, &["doctor", "--fix"]);
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("orphaned-savepoint"),
-        "the savepoints it left are doctor's to drop once no record claims them:\n{}",
+        String::from_utf8_lossy(&out.stdout).contains("orphaned-starting-state"),
+        "the starting states it left are doctor's to drop once no record claims them:\n{}",
         transcript(&out)
     );
 
@@ -520,13 +520,13 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
     assert!(
         stderr.lines().any(|line| line
             .trim()
-            .starts_with(&format!("{}: savepoint ", parked.seat.lib.display()))
+            .starts_with(&format!("{}: starting state ", parked.seat.lib.display()))
             && (line.contains("is still at") || line.contains("has moved from"))),
-        "each savepoint the discard lists says whether what it holds still stands:\n{stderr}"
+        "each starting state the discard lists says whether what it holds still stands:\n{stderr}"
     );
     assert!(
-        stderr.contains(&format!("{}: savepoint ", parked.seat.lib.display())),
-        "the primary's doctor --fix keeps the savepoints of the record that stands, and \
+        stderr.contains(&format!("{}: starting state ", parked.seat.lib.display())),
+        "the primary's doctor --fix keeps the starting states of the record that stands, and \
          the discard lists them:\n{stderr}"
     );
     assert!(!record_path(&parked).exists());
@@ -537,7 +537,7 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
 /// records it filed stand with no operation to release them. Doctor names
 /// them, and `--fix` releases them, keeping first what they held that no
 /// branch reaches: here the member's tip, which its branch has since left,
-/// with the operation's savepoints and the backup the landing took already
+/// with the operation's starting states and the restore point the landing took already
 /// dropped.
 #[test]
 fn a_discarded_operations_step_records_are_named_and_released_by_doctor() {
@@ -595,7 +595,7 @@ fn a_discarded_operations_step_records_are_named_and_released_by_doctor() {
     );
     assert!(
         backups.lines().any(|tip| tip == held_only_by_the_records),
-        "the commit only the records held is kept as a backup:\n{backups}\n{}",
+        "the commit only the records held is kept as a restore point:\n{backups}\n{}",
         transcript(&fixed)
     );
     let out = rwv(&target, &["doctor", "--json"]);

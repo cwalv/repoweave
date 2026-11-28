@@ -1,4 +1,4 @@
-//! A seat stopped in `rwv sync` keeps its savepoints through `rwv doctor
+//! A seat stopped in `rwv sync` keeps its starting states through `rwv doctor
 //! --fix` run anywhere else in the weave, so its `rwv abort` still puts every
 //! repo back: from the primary over a seat made with `--dir`, which no
 //! container holds, and from a sibling seat, whose own checkout holds no
@@ -72,7 +72,7 @@ fn savepoints(repo: &Path) -> String {
 /// A primary with one member, a seat at `seat_dir` (made with `--dir`) and a
 /// sibling seat in the container. The seat and the primary commit to the same
 /// file of the member and the primary relocks, so the seat's `rwv sync` stops
-/// on the member's rebase conflict with a current record and its savepoints.
+/// on the member's rebase conflict with a current record and its starting states.
 fn stop_a_sync() -> Stopped {
     let ready = ready_to_sync(true);
     let out = rwv(&ready.seat.root, &["sync"]);
@@ -164,7 +164,7 @@ fn ready_to_sync(conflicting: bool) -> Stopped {
     }
 }
 
-/// `rwv doctor --fix` from `at` drops none of the stopped sync's savepoints,
+/// `rwv doctor --fix` from `at` drops none of the stopped sync's starting states,
 /// and the seat's `rwv abort` then puts its member and project repo back on
 /// their branches at the tips they had before the sync.
 fn doctor_fix_elsewhere_leaves_the_abort_whole(at: impl Fn(&Stopped) -> &Path, recorded: bool) {
@@ -310,7 +310,7 @@ impl Unreadable {
     }
 }
 
-/// A savepoint no readable record claims while a workspace that may hold its
+/// A starting state no readable record claims while a workspace that may hold its
 /// operation cannot be read: `--fix` keeps it and says why, with the line
 /// that ends the doubt; that line, run as printed, lets the next `--fix`
 /// judge it.
@@ -364,7 +364,7 @@ fn each_unreadable_holder_keeps_unclaimed_savepoints_and_prints_the_line_that_en
         let report = common::cli::describe(&judged);
         assert!(
             savepoints(&stopped.primary.lib).is_empty(),
-            "{reason:?}: the next --fix judges the savepoints once the line ran:\n{report}"
+            "{reason:?}: the next --fix judges the starting states once the line ran:\n{report}"
         );
         assert!(
             !report.contains("unreadable-holder"),
@@ -374,7 +374,7 @@ fn each_unreadable_holder_keeps_unclaimed_savepoints_and_prints_the_line_that_en
 }
 
 /// An operation that starts while `rwv doctor --fix` runs elsewhere: doctor
-/// lists the savepoints, then reads which operations stand, so one that
+/// lists the starting states, then reads which operations stand, so one that
 /// starts between the two is either not yet listed or read as standing, and
 /// its abort still puts every repo back.
 #[test]
@@ -395,7 +395,7 @@ fn an_operation_that_starts_while_doctor_runs_keeps_its_savepoints() {
             "doctor-savepoints-listed",
             &ready._tmp.path().join("pause"),
         )
-        .expect("doctor lists the savepoints");
+        .expect("doctor lists the starting states");
         let out = rwv(&ready.seat.root, &["sync"]);
         assert!(
             !out.status.success() && ready.seat.root.join(".rwv-op").exists(),
@@ -431,7 +431,7 @@ enum Elsewhere {
 /// A seat that is away while `--fix` runs (a volume unmounted, a rename in
 /// progress) still holds its operation: whether it stands cannot be told, so
 /// the lease on the primary and the landing claim stay, and so do the
-/// savepoints, the registrations of a seat no index records among them, over
+/// starting states, the registrations of a seat no index records among them, over
 /// two runs; back, the seat's abort puts every repo back.
 #[test]
 fn a_seat_that_is_away_keeps_its_lease_claim_registrations_and_savepoints() {
@@ -465,7 +465,7 @@ fn a_seat_that_is_away_keeps_its_lease_claim_registrations_and_savepoints() {
         let lib_before = savepoints(&ready.primary.lib);
         assert!(
             !lib_before.is_empty(),
-            "fixture: the landing filed its savepoints"
+            "fixture: the landing filed its starting states"
         );
 
         let away = ready._tmp.path().join("unmounted");
@@ -524,8 +524,8 @@ fn doctor_elsewhere_drops_no_registration_in_a_workspace_an_operation_holds() {
     assert!(docs.is_dir());
 }
 
-/// A ref in the savepoint namespace that names no operation this rwv parses
-/// may be the savepoint of an operation another release recorded: while a
+/// A ref in the starting state namespace that names no operation this rwv parses
+/// may be the starting state of an operation another release recorded: while a
 /// record this release reads only in part stands, `--fix` leaves the ref.
 #[test]
 fn a_ref_no_op_this_release_parses_is_kept_while_another_release_holds_a_record() {
@@ -554,7 +554,7 @@ fn stopped_by_another_release() -> Stopped {
 /// An operation the primary holds after it moved something: `rwv update
 /// --remote --merge-upstream` takes in the member's upstream, which moved,
 /// and stops on a conflict with the primary's own commit. `--fix` in each
-/// seat, twice, drops none of its savepoints and leaves its record, and the
+/// seat, twice, drops none of its starting states and leaves its record, and the
 /// primary's abort puts the member and the project back.
 #[test]
 fn a_merge_upstream_stopped_in_the_primary_keeps_its_savepoints_through_doctor_in_the_seats() {
@@ -579,7 +579,7 @@ fn a_merge_upstream_stopped_in_the_primary_keeps_its_savepoints_through_doctor_i
     let lib_before = savepoints(&ready.primary.lib);
     assert!(
         !lib_before.is_empty(),
-        "fixture: the take-in filed its savepoints"
+        "fixture: the take-in filed its starting states"
     );
     let record_before = std::fs::read(&record).unwrap();
 
@@ -602,10 +602,10 @@ fn a_merge_upstream_stopped_in_the_primary_keeps_its_savepoints_through_doctor_i
 
 /// A landing held mid-way, its lease on the primary and its claim on the
 /// target taken: `rwv doctor --fix` in the primary and in a sibling seat
-/// leaves its record, lease, claim, registrations and savepoints as they
+/// leaves its record, lease, claim, registrations and starting states as they
 /// are, and the landing, released, completes. Held at `claimed`, holding
 /// the claim alone, at `leased-in-place`, holding the lease too, and at
-/// `composed`, where it has filed its savepoints.
+/// `composed`, where it has filed its starting states.
 #[test]
 fn doctor_elsewhere_while_a_landing_is_held_leaves_what_it_holds_and_it_completes() {
     if !cfg!(feature = "test-pause") {
@@ -658,7 +658,7 @@ fn doctor_elsewhere_while_a_landing_is_held_leaves_what_it_holds_and_it_complete
         );
         assert!(
             point != "composed" || !before.5.is_empty(),
-            "{point}: fixture: the landing filed its savepoints"
+            "{point}: fixture: the landing filed its starting states"
         );
         for at in [&ready.primary.root, &ready.sibling.root] {
             let fixed = rwv(at, &["doctor", "--fix"]);
@@ -773,7 +773,7 @@ fn the_forget_flag_refuses_a_directory_holding_recorded_workweaves() {
 }
 
 /// An unrecorded seat that is away while its landing, killed at `claimed`,
-/// has filed no savepoint: `--fix`, twice, keeps its checkouts'
+/// has filed no starting state: `--fix`, twice, keeps its checkouts'
 /// registrations and names it; back, its abort ends the landing.
 #[test]
 fn an_away_unrecorded_seat_keeps_its_registrations_before_any_savepoint() {
@@ -786,7 +786,7 @@ fn an_away_unrecorded_seat_keeps_its_registrations_before_any_savepoint() {
     unrecord_the_seat(&ready);
     assert!(
         savepoints(&ready.primary.lib).is_empty(),
-        "fixture: no savepoint yet"
+        "fixture: no starting state yet"
     );
     let lib = worktrees(&ready.primary.lib);
     let project = worktrees(&ready.primary.project);

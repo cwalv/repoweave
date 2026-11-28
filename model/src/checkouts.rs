@@ -147,7 +147,7 @@ struct Proc {
 }
 
 /// What the marker records at its start: the directory's files and HEAD as
-/// the call's compare (and, for a removal, its keep-first backup) saw them.
+/// the call's compare (and, for a removal, its keep-first restore point) saw them.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 struct Start {
     files: [C; P],
@@ -164,9 +164,9 @@ pub struct S {
     k: Option<Start>,
     marker: Option<(Start, bool)>,
     child: Option<(Pc, u8)>,
-    /// The typed versions a backup holds from the checkout's files.
+    /// The typed versions a restore point holds from the checkout's files.
     kept: BTreeSet<u8>,
-    /// The typed versions a backup holds from commits only the checkout's
+    /// The typed versions a restore point holds from commits only the checkout's
     /// HEAD reached.
     kept_commits: BTreeSet<u8>,
     proc: Option<Proc>,
@@ -304,7 +304,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                 s.kept_commits.extend(u);
             }
             goto(s, Pc::Mark);
-            "keep-first backups of edits and unreached commits".into()
+            "keep-first restore points of edits and unreached commits".into()
         }
         Pc::Mark => {
             let start = s.k.take().unwrap_or_else(|| now(s));
@@ -439,7 +439,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             } else {
                 ids(&f[p], &mut s.kept);
                 f[p] = to;
-                format!("path {p} unlike the record: kept in the finish's backup, then written")
+                format!(
+                    "path {p} unlike the record: kept in the finish's restore point, then written"
+                )
             };
             s.dir = Some(f);
             goto(

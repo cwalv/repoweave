@@ -117,10 +117,10 @@ Per-integration config keys vary; see [reference/integrations](./integrations/in
 The block is as strict as the rest of the file. An `[integrations.<name>]` table whose `<name>` is not a built-in integration, or that holds a key its integration does not read, fails to parse. Where the file would load without such keys, every verb that reads it refuses with [`unparseable-project`](./doctor-findings.md#unparseable-project) `unknown-key`, naming the repair and, where the key is nearest one a verb writes, that verb filled with the value written under it:
 
 ```
-rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]`; `rwv doctor --fix` removes it, keeping the checkout as a backup, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
+rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]`; `rwv doctor --fix` removes it, keeping the checkout as a restore point, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
 ```
 
-`rwv doctor --fix` keeps the checkout as a backup (`rwv backup list`), removes the keys and commits only that removal; it never renames a key. The same holds for an unknown top-level key, a member-entry key (`branh = "dev"` names `rwv member set-branch <member> dev`) and a key in `[workweave]`.
+`rwv doctor --fix` keeps the checkout as a restore point (`rwv restore-point list`), removes the keys and commits only that removal; it never renames a key. The same holds for an unknown top-level key, a member-entry key (`branh = "dev"` names `rwv member set-branch <member> dev`) and a key in `[workweave]`.
 
 So does an `enabled` that is not `true` or `false`, such as `enabled = "false"`, which names the table and the line of the value:
 

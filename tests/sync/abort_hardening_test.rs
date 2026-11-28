@@ -1,14 +1,14 @@
 //! E2E acceptance tests for `rwv abort`'s hardening:
 //!
-//! 1. **Restore to the savepoint**: each repo is put back at its savepoint.
-//!    A tip that is neither the savepoint nor one the op recorded, and holds
-//!    commits the savepoint does not reach, is kept as a backup first.
+//! 1. **Restore to the starting state**: each repo is put back at its starting state.
+//!    A tip that is neither the starting state nor one the op recorded, and holds
+//!    commits the starting state does not reach, is kept as a restore point first.
 //! 2. **What a reset discards is kept**: uncommitted edits, and the working
-//!    copy of a stopped operation, are kept as backups before the step that
+//!    copy of a stopped operation, are kept as restore points before the step that
 //!    would discard them. No other abort writes a ref: the commits an abort
 //!    discards unkept are the ones the op itself made.
 //!
-//! Each case manufactures the op-state file and savepoint by hand (the
+//! Each case manufactures the op-state file and starting state by hand (the
 //! same shape `phase_reentry_test.rs` and the conflict-marker abort test
 //! use) so the unit under test is the abort path itself, not whatever
 //! the surrounding phase machine happened to produce.
@@ -189,7 +189,7 @@ fn sync_plan(steps: Vec<repoweave::op_state::Intent>, relocked_tips: &[(&str, &s
     plan.to_string()
 }
 
-/// Create a `refs/rwv/pre-op/<op-id>` savepoint pointing at `sha` in `repo`.
+/// Create a `refs/rwv/pre-op/<op-id>` starting state pointing at `sha` in `repo`.
 fn plant_savepoint(repo: &Path, op_id: &str, sha: &str) {
     common::savepoint::plant_at(repo, op_id, sha);
 }
@@ -213,7 +213,7 @@ const BACKUP: &str = "refs/rwv/backup/";
 
 fn assert_writes_no_ref(repo: &Path) {
     assert_eq!(refs_under(repo, PRE_ABORT), vec![], "no pre-abort ref");
-    assert_eq!(refs_under(repo, BACKUP), vec![], "no backup");
+    assert_eq!(refs_under(repo, BACKUP), vec![], "no restore point");
 }
 
 fn savepoint_sha(repo: &Path, op_id: &str) -> Option<String> {
@@ -259,8 +259,8 @@ fn abort_untouched_is_a_noop_and_writes_no_ref() {
     assert!(!ws.root.join(".rwv-op").exists());
 }
 
-/// A savepoint taken with the checkout detached, which is now on `main` at
-/// that same tip: abort switches it back to a detached HEAD at the savepoint
+/// A starting state taken with the checkout detached, which is now on `main` at
+/// that same tip: abort switches it back to a detached HEAD at the starting state
 /// and leaves `main` where it is.
 #[test]
 fn abort_switches_back_to_a_detached_savepoint_leaving_the_branch() {
@@ -307,7 +307,7 @@ fn abort_switches_back_to_a_detached_savepoint_leaving_the_branch() {
     assert!(!ws.root.join(".rwv-op").exists());
 }
 
-/// A savepoint taken on `main`, the checkout now on `topic` at a commit of
+/// A starting state taken on `main`, the checkout now on `topic` at a commit of
 /// someone else's: abort switches back to `main`, `topic` keeping the
 /// commit.
 #[test]
@@ -359,8 +359,8 @@ fn abort_switches_back_to_the_branch_its_savepoint_names() {
 // ---------------------------------------------------------------------------
 
 /// When the repo's tip is the recorded converged tip (relock completed),
-/// abort resets back to the savepoint. The converged tip is a commit the op
-/// made, so nothing is kept for it and the output names no backup. This is
+/// abort resets back to the starting state. The converged tip is a commit the op
+/// made, so nothing is kept for it and the output names no restore point. This is
 /// the "post-replay crash" path.
 #[test]
 fn abort_of_the_ops_own_converged_tip_keeps_it_in_the_branch_slot_in_one_line() {
@@ -406,7 +406,7 @@ fn abort_of_the_ops_own_converged_tip_keeps_it_in_the_branch_slot_in_one_line() 
         panic!("one line for the server:\n{stdout}");
     };
     assert!(
-        line.contains("what abort discarded is kept as backup main/aborted (restored)")
+        line.contains("what abort discarded is kept as restore point main/aborted (restored)")
             && !stdout.contains(op_id),
         "{stdout}"
     );
@@ -441,13 +441,13 @@ fn abort_of_the_ops_own_converged_tip_keeps_it_in_the_branch_slot_in_one_line() 
     assert_writes_no_ref(&ws.project_dir);
     assert!(
         savepoint_sha(&ws.server_dir, op_id).is_none(),
-        "savepoint should be dropped after a successful restore"
+        "starting state should be dropped after a successful restore"
     );
 }
 
-/// The savepoint holds `saved` at `path`; the op's converged tip removed it
+/// The starting state holds `saved` at `path`; the op's converged tip removed it
 /// (and ignores `ign.txt`). Someone then made `made`, holding `text`, which
-/// the reset to the savepoint destroys: abort keeps it as a backup first.
+/// the reset to the starting state destroys: abort keeps it as a restore point first.
 fn abort_keeps_what_the_reset_destroys(path: &str, made: &str, text: &str) {
     let tmp = common::tempdir().unwrap();
     let ws = make_fixture(tmp.path(), "primary");
@@ -475,7 +475,8 @@ fn abort_keeps_what_the_reset_destroys(path: &str, made: &str, text: &str) {
     let out = common::cli::run(&["abort"], &ws.root);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("what abort discarded is kept as backup"),
+        String::from_utf8_lossy(&out.stdout)
+            .contains("what abort discarded is kept as restore point"),
         "{}",
         common::cli::describe(&out)
     );
@@ -499,7 +500,7 @@ fn abort_keeps_what_the_reset_destroys(path: &str, made: &str, text: &str) {
 }
 
 /// A change staged, then edited again in the working tree, before abort
-/// resets the checkout the op converged: the backup holds both, the staged
+/// resets the checkout the op converged: the restore point holds both, the staged
 /// content as its second parent.
 #[test]
 fn abort_keeps_a_staged_change_the_working_tree_no_longer_holds() {
@@ -657,7 +658,7 @@ fn abort_refuses_a_journaled_replay_whose_stop_carries_no_key() {
 // Case 4: a tip the op did not write
 // ---------------------------------------------------------------------------
 
-/// A repo's tip that is neither the savepoint nor one the op recorded, with
+/// A repo's tip that is neither the starting state nor one the op recorded, with
 /// no stop of the op's standing there, is not the op's to move: abort leaves
 /// it where it stands, keeps nothing, and ends the op.
 #[test]
@@ -712,7 +713,7 @@ fn abort_leaves_a_tip_the_op_did_not_write_where_it_stands() {
 // Legible refusal output
 // ---------------------------------------------------------------------------
 
-/// When repos are skipped (no savepoint) or untouched, they must NOT produce
+/// When repos are skipped (no starting state) or untouched, they must NOT produce
 /// one line each — instead a single aggregate "summary:" line is emitted on
 /// stdout. This avoids the 90-line noise seen in the motivating incident.
 #[test]

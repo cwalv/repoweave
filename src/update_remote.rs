@@ -1474,7 +1474,7 @@ fn declared_elsewhere(
 /// tip's declared branch holds every unpushed commit of `e`'s branch, the
 /// reset alone; else a recorded copy onto it, or publishing the branch under
 /// another name, then the reset. Each project commit of the unpushed range
-/// whose pin a reset leaves only a backup holding is listed.
+/// whose pin a reset leaves only a restore point holding is listed.
 fn judge_conflicting_as_refs(
     views: &crate::views::Views,
     item: &WorkItem,
@@ -1538,7 +1538,7 @@ fn judge_conflicting_as_refs(
             false => "copied and reset, the tip's pin carries a recorded copy of it".to_owned(),
         };
         listing.push(format!(
-            "projects/{project} {} pins {}, which after the reset only a backup holds; {route}",
+            "projects/{project} {} pins {}, which after the reset only a restore point holds; {route}",
             project_commit.short(),
             pin.id().short()
         ));
@@ -1601,7 +1601,7 @@ fn judge_conflicting_as_refs(
 /// diverged and no flag takes in; then reset and merge the ones a flag names,
 /// under the op record.
 /// Each member branch checked out nowhere that the resumed op journaled a
-/// move of, with the tip its savepoint holds: a continue finds it already
+/// move of, with the tip its starting state holds: a continue finds it already
 /// at its upstream, so no divergence names it, yet its pin and detached
 /// checkout follow it as they would have in the run the kill cut short.
 fn moved_before_the_kill(
@@ -1992,7 +1992,7 @@ fn settle_diverged(
             tip,
         )?;
         eprintln!(
-            "rwv update --remote: {}: reset '{branch}' to its upstream {}, keeping {} in backup {backup}",
+            "rwv update --remote: {}: reset '{branch}' to its upstream {}, keeping {} in restore point {backup}",
             item.repo_path,
             tip.id().short(),
             d.local.id().short()
@@ -2065,7 +2065,7 @@ fn settle_diverged(
                 &e.upstream,
             )?;
             eprintln!(
-                "rwv update --remote: {}: reset '{}' to its upstream {}, keeping {} in backup {backup}",
+                "rwv update --remote: {}: reset '{}' to its upstream {}, keeping {} in restore point {backup}",
                 item.repo_path,
                 e.branch,
                 e.upstream.id().short(),

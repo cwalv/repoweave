@@ -90,8 +90,8 @@ fetched:
   commits nothing else accounts for: one that is checked out nowhere, is named
   after no recorded weave branch of any project in the weave, and is no
   declared branch of that member. Such a branch is legal, so no choice prints.
-- `backup <repo>  <name>  <tip>` for each backup a repo holds, the listing
-  `rwv backup list` gives.
+- `restore point <repo>  <name>  <tip>` for each restore point a repo holds, the listing
+  `rwv restore-point list` gives.
 
 Under `--json`, output is the envelope:
 
@@ -103,7 +103,7 @@ Under `--json`, output is the envelope:
   "aligned": [ { "project": "...", "branch": "main", "detached": false } ],
   "judged": [ { "path": "...", "axis": "alignment", "state": "on-branch", "choices": [ ... ] } ],
   "operator_branches": [ { "path": "...", "branch": "...", "unpushed": 2, "commits": [ ... ], "gone_upstream": false } ],
-  "backups": [ { "path": "...", ... } ],
+  "restore_points": [ { "path": "...", ... } ],
   "op": { "id": "...", "verb": "sync", "phase": "replay", ... }
 }
 ```
@@ -127,8 +127,8 @@ member stands apart.
 
 `operator_branches` carries the `operator branch` lines: the member's `path`,
 the `branch`, the count `unpushed`, the unpushed `commits` themselves (each
-with its `sha`, `short` id and `subject`), and `gone_upstream`. `backups` carries the
-backups each repo holds, as `rwv backup list --json` does.
+with its `sha`, `short` id and `subject`), and `gone_upstream`. `restore_points` carries the
+restore points each repo holds, as `rwv restore-point list --json` does.
 
 `unreadable_projects` lists each project whose `rwv.toml` or `rwv.lock` did
 not load, with the load `error` naming the file and line; none of its repos is

@@ -123,7 +123,7 @@ pub struct Registered {
 pub struct Kept {
     pub savepoints: BTreeMap<SavepointKey, Vec<SavepointEntry>>,
     pub backups: Vec<Backup>,
-    /// Refs in rwv's namespace that no key or backup names, spelled as the
+    /// Refs in rwv's namespace that no key or restore point names, spelled as the
     /// backend spells a reference. rwv filed none of them.
     pub unclaimed: Vec<Unclaimed>,
     /// What each checkout's own record holds under its key, a stop that
@@ -132,7 +132,7 @@ pub struct Kept {
     pub records: Vec<super::RecordKey>,
 }
 
-/// A reference in rwv's namespace that no key or backup names, spelled as
+/// A reference in rwv's namespace that no key or restore point names, spelled as
 /// the backend spells a reference; `tip` is `None` where it names no commit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unclaimed {
@@ -140,7 +140,7 @@ pub struct Unclaimed {
     pub tip: Option<CommitId>,
 }
 
-/// One thing a savepoint saved.
+/// One thing a starting state saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavepointEntry {
     /// Where a checkout stood: on `on`, or detached where `on` is `None`.
@@ -154,7 +154,7 @@ pub enum SavepointEntry {
     },
 }
 
-/// What a savepoint files under its key.
+/// What a starting state files under its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavepointFiling {
     /// The checkout at `dir`, only while it stands `on` and `standing` as the
@@ -168,11 +168,11 @@ pub enum SavepointFiling {
     Branch { name: RawRefName, tip: CommitId },
 }
 
-/// Which of a key's savepoints a drop takes.
+/// Which of a key's starting states a drop takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavepointDrop {
     All,
-    /// All, keeping first as a backup each tip one holds that no branch or
+    /// All, keeping first as a restore point each tip one holds that no branch or
     /// remote-tracking branch reaches.
     KeepUnreached,
 }
@@ -181,7 +181,7 @@ pub enum SavepointDrop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordRelease {
     All,
-    /// All, keeping first as a backup each commit the record holds that no
+    /// All, keeping first as a restore point each commit the record holds that no
     /// branch or remote-tracking branch reaches.
     KeepUnreached,
 }
@@ -261,7 +261,7 @@ pub enum Effect {
     },
     /// Every checkout the store records.
     Checkouts(Vec<Registered>),
-    /// `None`: the key's savepoints were dropped.
+    /// `None`: the key's starting states were dropped.
     Savepoints {
         key: SavepointKey,
         filed: Option<Vec<SavepointEntry>>,
@@ -294,7 +294,7 @@ impl Effect {
     }
 }
 
-/// Delete the branch or backup `proof` names, at the site it names.
+/// Delete the branch or restore point `proof` names, at the site it names.
 pub fn destroy(vcs: &dyn Vcs, proof: DestroyProof) -> Result<Effect, VcsError> {
     let store = vcs.open_store(proof.store())?;
     if let Some(backup) = proof.backup_subject() {
@@ -674,7 +674,7 @@ impl StoreView {
             .collect()
     }
 
-    /// Where the checkout stood when the savepoint under `key` was filed:
+    /// Where the checkout stood when the starting state under `key` was filed:
     /// the branch it was on, `None` where it was detached, and its tip.
     pub fn saved_checkout(&self, key: &SavepointKey) -> Option<(Option<&RawRefName>, &CommitId)> {
         self.kept

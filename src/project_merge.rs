@@ -484,12 +484,12 @@ pub(crate) fn conflict_stop(
     let keeps = text.contains(&format!("{resume} --keep"));
     text.push_str(&match keeps {
         true => format!(
-            "or `{abort}` to put everything back as it was, keeping first as a backup each edit \
+            "or `{abort}` to put everything back as it was, keeping first as a restore point each edit \
              and commit it would discard"
         ),
         false => format!(
             "then run `{resume}`, or `{abort}` to put everything back as it was, keeping first \
-             as a backup each edit and commit it would discard"
+             as a restore point each edit and commit it would discard"
         ),
     });
     crate::refusal::refusal(RefusalKind::OpParked, text)

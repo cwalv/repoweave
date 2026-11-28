@@ -20,12 +20,12 @@ together. Then, under an op record:
    the target's pin are listed, since the landing will pin them.
    - A member with no new work **follows** its merge source: by fast-forward,
      or, where the merge source lacks the member's tip, by moving to it after a
-     backup.
+     restore point.
    - A member holding new work — commits its merge source lacks — is
      integrated as the target's `history` setting says, read from the
      target's own `rwv.toml`: the member's entry, else the top level. Under
      `linear` and `ff-only` its work is rebased onto the merge source after a
-     `rebased` backup; under `merge` the merge source is merged in, the
+     `rebased` restore point; under `merge` the merge source is merged in, the
      member's branch as first parent. A range holding a merge commit is never
      rebased, since the rebase would flatten it: under `linear` or `ff-only`
      it is integrated by a merge commit instead, reported `merged`. Where the
@@ -69,7 +69,7 @@ declared branch, a member the named branch declares on another branch refuses
 **`--reset-to-target <repo>`** moves the named repo's branch to its merge source
 instead of integrating it, skipping the lineage rule and the push-branch
 judgment for it: a member to the tip of the branch it lands on, `projects/<p>` to
-the target's tip with the target's lock. The tip it leaves is kept as a backup,
+the target's tip with the target's lock. The tip it leaves is kept as a restore point,
 and the new work it drops is listed with the commands that copy it back or merge
 it in.
 
@@ -120,7 +120,7 @@ was rewritten), and when it holds commits never pushed.
 naming a repo the sync takes nothing into; `partial-run-aborted` refuses when
 the fetch could not complete. A conflict stops the sync with its op record kept
 (`op-parked`): resolve it in the checkout named, then `rwv sync --continue`, or
-`rwv abort` to put every repo back at its savepoint.
+`rwv abort` to put every repo back at its starting state.
 
 ## Invocation
 
@@ -134,7 +134,7 @@ rwv sync --continue
 - `--target <T>` — take in `T` instead of the record's target, for one run.
   The record is unchanged.
 - `--reset-to-target <repo>` — move this repo's branch to its merge source
-  after a backup; repeat per repo. `projects/<name>` names the project branch.
+  after a restore point; repeat per repo. `projects/<name>` names the project branch.
 - `--history` — how a repo holding new work takes in, for this run, where the
   target records no `history` for it: `linear`, `merge` or `ff-only`. A value
   differing from a recorded one is refused.
@@ -173,7 +173,7 @@ Under `--json`, output is one pretty-printed envelope:
 
 `outcomes` is empty: `rwv land` fills it. `reports` lists each range the sync
 integrated by a merge commit (`merged`, with the `merge`) and each branch it
-rebased (`rebased`, with the tip it `was` and the `backup` holding it); a
+rebased (`rebased`, with the tip it `was` and the `restore_point` holding it); a
 resumed sync reports the ones its earlier runs made as well. Each checkout whose files the sync
 moved gets a placement record under `placements`: `path`, `absolute_path` (the
 checkout the files are in), and `files` (`reflinked`, `hardlinked`, `written`).

@@ -1210,7 +1210,7 @@ pub fn drop_unknown_keys(content: &str) -> Option<(String, Vec<UnknownKey>)> {
 }
 
 /// `rwv.toml` holds keys it does not take, and nothing else keeps it from
-/// loading. `rwv doctor --fix` removes them, keeping the checkout as a backup
+/// loading. `rwv doctor --fix` removes them, keeping the checkout as a restore point
 /// first; the verb that writes what each was meant to say is named beside it.
 #[derive(Debug)]
 pub struct UnknownManifestKeys {
@@ -1247,7 +1247,7 @@ impl fmt::Display for UnknownManifestKeys {
         }
         write!(
             f,
-            "{} takes no {}; `rwv doctor --fix` removes it, keeping the checkout as a backup",
+            "{} takes no {}; `rwv doctor --fix` removes it, keeping the checkout as a restore point",
             Manifest::FILE_NAME,
             self.keys
                 .iter()

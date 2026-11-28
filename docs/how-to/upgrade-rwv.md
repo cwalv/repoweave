@@ -36,7 +36,7 @@ rwv -C <workweave> branch set-history linear     # only a workweave that other w
 rwv -C <workweave> update                        # (Step 7)
 
 # 6. The primary again:
-rwv -C <primary> doctor --fix       # drops the savepoints an ended operation left, keeping as a backup each tip no branch reaches
+rwv -C <primary> doctor --fix       # drops the starting states an ended operation left, keeping as a restore point each tip no branch reaches
 rwv -C <primary> doctor --all
 ```
 
@@ -290,7 +290,7 @@ A `.rwv-op` an earlier release wrote carries no record schema, so this release n
   rwv -C <workspace> abort --discard-unreadable-record
 ```
 
-The first is printed while the marker of the workspace holding the record is unmigrated, and the second while that workspace's `rwv.toml` names keys an earlier release wrote and its project repo is stopped in no rebase or merge. The last removes the record and releases the lease and claims the operation held; it moves nothing back, since without its record which tips are the operation's own cannot be told, and lists what it leaves: each repo stopped in a rebase or merge, and each savepoint. While the record stands, no `rwv doctor --fix` anywhere in the weave drops its savepoints. Finish or cancel a stopped rebase with the VCS, as the discard prints (for git, `git -C <checkout> rebase --abort`); the primary's `rwv doctor --fix` then keeps each savepoint tip no branch reaches as a backup and drops the savepoints.
+The first is printed while the marker of the workspace holding the record is unmigrated, and the second while that workspace's `rwv.toml` names keys an earlier release wrote and its project repo is stopped in no rebase or merge. The last removes the record and releases the lease and claims the operation held; it moves nothing back, since without its record which tips are the operation's own cannot be told, and lists what it leaves: each repo stopped in a rebase or merge, and each starting state. While the record stands, no `rwv doctor --fix` anywhere in the weave drops its starting states. Finish or cancel a stopped rebase with the VCS, as the discard prints (for git, `git -C <checkout> rebase --abort`); the primary's `rwv doctor --fix` then keeps each starting state tip no branch reaches as a restore point and drops the starting states.
 
 ## Branches in the pre-flat shape
 

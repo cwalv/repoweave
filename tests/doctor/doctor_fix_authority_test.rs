@@ -372,7 +372,8 @@ fn the_page_check_reports_a_mark_that_drifted_from_the_code() {
     let gaps = page_gaps(&flipped, &register);
     assert!(
         gaps.iter()
-            .any(|g| g.starts_with("orphaned-savepoint/redundant:") && g.contains("Report-only")),
+            .any(|g| g.starts_with("orphaned-starting-state/redundant:")
+                && g.contains("Report-only")),
         "a mark flipped away from the code must be reported; got:\n  {}",
         gaps.join("\n  ")
     );
@@ -1420,8 +1421,8 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["projectless-dir"]),
         ),
         (
-            "unrecognized-savepoint-ref for",
-            Findings(&["unrecognized-savepoint-ref"]),
+            "unrecognized-starting-state-ref for",
+            Findings(&["unrecognized-starting-state-ref"]),
         ),
         ("unanchored-backup for", Findings(&["unanchored-backup"])),
         // --- apply_workspace_repairs -----------------------------------
@@ -1515,8 +1516,8 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             Findings(&["stale-checkout-registration/directory-gone"]),
         ),
         (
-            "orphaned-savepoint for",
-            Findings(&["orphaned-savepoint/redundant"]),
+            "orphaned-starting-state for",
+            Findings(&["orphaned-starting-state/redundant"]),
         ),
         ("orphaned-record for", Findings(&["orphaned-record"])),
         (

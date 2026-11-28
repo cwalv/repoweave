@@ -1,10 +1,10 @@
-//! Reading and restoring a backup in a git checkout, and the guards on
+//! Reading and restoring a restore point in a git checkout, and the guards on
 //! dropping one.
 //!
 //! A restore compares, for each path it writes, what stands with what its
-//! keep-first backup recorded: a file or next-commit record changed since is
+//! keep-first restore point recorded: a file or next-commit record changed since is
 //! left, never overwritten. What it writes is a whole state of its own, the
-//! keep-first backup's third parent, so a rerun after a kill finishes from
+//! keep-first restore point's third parent, so a rerun after a kill finishes from
 //! the marker by the same compares.
 
 use super::backup::BackupRef;
@@ -14,10 +14,10 @@ use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
 use super::whole_state::{self, Snapshot};
 use super::{GitVcs, Scratch};
 use crate::vcs::{
-    BackupGuard, BackupHeld, BackupMark, BackupName, BackupPath, BackupRead, BackupReading,
-    BackupRestore, BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict,
-    ConflictKind, DestroyProof, Differs, Effect, Held, HeldState, HeldWhy, LeftWhy, Operation,
-    Recovered, Refusal, RestoredBackup, StoreId, VcsError, Version, Why,
+    BackupGuard, BackupHeld, BackupName, BackupPath, BackupRead, BackupReading, BackupRestore,
+    BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict, ConflictKind,
+    DestroyProof, Differs, Effect, Held, HeldState, HeldWhy, LeftWhy, Operation, Recovered,
+    Refusal, RestorePointMark, RestoredBackup, StoreId, VcsError, Version, Why,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -186,13 +186,13 @@ fn backup_commit(dir: &Path, name: &BackupName) -> Result<CommitId, VcsError> {
     GitVcs::ref_tip(dir, &super::backup::backup_ref(name))?
         .map(|t| t.id().clone())
         .ok_or_else(|| VcsError::Failed {
-            what: format!("reading backup {name} in {}", dir.display()),
-            detail: "the store holds no such backup".to_owned(),
+            what: format!("reading restore point {name} in {}", dir.display()),
+            detail: "the store holds no such restore point".to_owned(),
             ran: false,
         })
 }
 
-/// The files of the commit the backup's files stood on.
+/// The files of the commit the restore point's files stood on.
 fn base_files(dir: &Path, held: &whole_state::Held) -> Result<BTreeMap<String, Blob>, VcsError> {
     match &held.files_at {
         Some(at) => tree_entries(dir, &format!("{}^{{tree}}", at.as_str())),
@@ -200,7 +200,7 @@ fn base_files(dir: &Path, held: &whole_state::Held) -> Result<BTreeMap<String, B
     }
 }
 
-/// The paths a backup knows: those it holds, and those its base held and it
+/// The paths a restore point knows: those it holds, and those its base held and it
 /// removed.
 fn known_paths(b: &State, base: &BTreeMap<String, Blob>) -> BTreeSet<String> {
     b.files
@@ -344,8 +344,8 @@ pub(super) fn read_backup(
 }
 
 /// Which paths a `Paths` restore names: the given ones, or every path whose
-/// version the backup holds and that differs from what stands, and every
-/// path the backup's base held that the backup removed.
+/// version the restore point holds and that differs from what stands, and every
+/// path the restore point's base held that the restore point removed.
 fn chosen_paths(
     named: Option<Vec<String>>,
     version: Version,
@@ -413,7 +413,7 @@ fn commit_of_tree(dir: &Path, tree: &str, parent: &CommitId) -> Result<CommitId,
 
 type Merge = (BTreeMap<String, Blob>, BTreeMap<String, [Option<Blob>; 3]>);
 
-/// `backup`'s tree merged onto `standing`'s with `base` the base, by the
+/// `restore_point`'s tree merged onto `standing`'s with `base` the base, by the
 /// carry's engine: for each path, the merged file and, where it conflicts,
 /// its stages.
 fn merged(dir: &Path, base: &CommitId, standing: &str, backup: &str) -> Result<Merge, VcsError> {
@@ -437,9 +437,9 @@ fn merged(dir: &Path, base: &CommitId, standing: &str, backup: &str) -> Result<M
     Ok((files, stages))
 }
 
-/// The paths a carry's plan wrote that the backup does not hold, by exact
+/// The paths a carry's plan wrote that the restore point does not hold, by exact
 /// name; never one whose name folds, where the checkout folds case, to a path
-/// the backup holds, so a case-only rename does not lose the restored file.
+/// the restore point holds, so a case-only rename does not lose the restored file.
 fn created_by_plan(
     dir: &Path,
     held: &whole_state::Held,
@@ -590,7 +590,7 @@ fn differing<V: PartialEq>(a: &BTreeMap<String, V>, b: &BTreeMap<String, V>) -> 
 }
 
 /// For each path, whether to write it: at the target it is done, at the
-/// keep-first backup's version it is written, anything else is left.
+/// keep-first restore point's version it is written, anything else is left.
 fn classify<V: PartialEq>(
     paths: &BTreeSet<String>,
     uncompared: &BTreeSet<String>,
@@ -624,7 +624,7 @@ fn ran(out: &std::process::Output) -> Result<(), String> {
 }
 
 /// W1: each file the restore writes, written only where it still holds what
-/// the keep-first backup recorded.
+/// the keep-first restore point recorded.
 fn write_files(
     bracket: &mut Bracket,
     kf: &State,
@@ -687,7 +687,7 @@ fn write_files(
 
 /// W2: the next-commit records the restore writes, in one locked write of
 /// the index, each written only where it still holds what the keep-first
-/// backup recorded, compared inside the lock.
+/// restore point recorded, compared inside the lock.
 fn write_records(
     bracket: &mut Bracket,
     kf: &State,
@@ -847,7 +847,7 @@ fn head_now(dir: &Path) -> (Option<crate::vcs::RawRefName>, Option<CommitId>) {
     (on, tip)
 }
 
-/// W3: HEAD detached where the backup was taken, only from where the
+/// W3: HEAD detached where the restore point was taken, only from where the
 /// restore found it.
 fn detach(bracket: &mut Bracket, from: &Standpoint, at: &CommitId) -> Result<(), VcsError> {
     let dir = bracket.dir().to_path_buf();
@@ -863,7 +863,7 @@ fn detach(bracket: &mut Bracket, from: &Standpoint, at: &CommitId) -> Result<(),
         "update-ref",
         "--no-deref",
         "-m",
-        "rwv: restored a backup whole",
+        "rwv: restored a restore point whole",
         "HEAD",
         at.as_str(),
         old.as_str(),
@@ -875,7 +875,7 @@ fn detach(bracket: &mut Bracket, from: &Standpoint, at: &CommitId) -> Result<(),
 }
 
 /// W1 to R, then U: run by the restore and by its rerun after a kill alike,
-/// every write classified against the marker's keep-first backup.
+/// every write classified against the marker's keep-first restore point.
 fn steps(at: At<'_>, mut bracket: Bracket, marker: &Marker) -> Result<Wrote, VcsError> {
     let Intent::RestoreBackup {
         backup,
@@ -1077,7 +1077,7 @@ pub(super) fn restore_backup(
     let (kf, kf_kept) = whole_state::keep_whole_state(
         dir,
         &source,
-        Some(BackupMark::KeptBeforeRestore),
+        Some(RestorePointMark::KeptBeforeRestore),
         files_at.as_ref(),
         &snap,
         whole_state::Beside::RestoreTarget(&t_commit),
@@ -1115,7 +1115,7 @@ pub(super) fn restore_backup(
     restored(at, seen, out, kept)
 }
 
-/// The backups a marker's intent names.
+/// The restore points a marker's intent names.
 fn named_by_intent(intent: &Intent) -> Vec<BackupRef> {
     match intent {
         Intent::SetAside { backup, .. } => vec![backup.clone()],
@@ -1149,7 +1149,7 @@ fn named_by_intent(intent: &Intent) -> Vec<BackupRef> {
     }
 }
 
-/// The backups a checkout record names.
+/// The restore points a checkout record names.
 fn named_by_record(body: &RecordBody) -> Vec<BackupRef> {
     match body {
         RecordBody::SetAside { backup, .. } | RecordBody::RestoredBackup { backup, .. } => {
@@ -1162,7 +1162,7 @@ fn named_by_record(body: &RecordBody) -> Vec<BackupRef> {
     }
 }
 
-/// The backups the marker and checkout record in `private_dir` name whose
+/// The restore points the marker and checkout record in `private_dir` name whose
 /// ref is gone while the commit it held is still in the store.
 pub(super) fn unanchored(dir: &Path, private_dir: &Path) -> Result<Vec<BackupRef>, VcsError> {
     let mut named = Vec::new();
@@ -1186,7 +1186,7 @@ pub(super) fn unanchored(dir: &Path, private_dir: &Path) -> Result<Vec<BackupRef
     Ok(gone)
 }
 
-/// Make the ref of each backup [`unanchored`] finds again, at the commit
+/// Make the ref of each restore point [`unanchored`] finds again, at the commit
 /// the marker or record names, only where no ref of that name stands.
 pub(super) fn anchor(dir: &Path, private_dir: &Path) -> Result<Vec<crate::vcs::Backup>, VcsError> {
     let mut made = Vec::new();
@@ -1195,7 +1195,7 @@ pub(super) fn anchor(dir: &Path, private_dir: &Path) -> Result<Vec<crate::vcs::B
             VcsError::unreadable(
                 dir.to_path_buf(),
                 format!(
-                    "a backup's recorded commit `{}` is no commit id",
+                    "a restore point's recorded commit `{}` is no commit id",
                     backup.commit
                 ),
             )
@@ -1207,12 +1207,12 @@ pub(super) fn anchor(dir: &Path, private_dir: &Path) -> Result<Vec<crate::vcs::B
     Ok(made)
 }
 
-/// Whether the backup `name` is the only home of a version rwv kept for the
-/// operator. A carry's backup is where its plan names a version kept only
-/// there; a carry's finish backup, which names no plan, holds what the
+/// Whether the restore point `name` is the only home of a version rwv kept for the
+/// operator. A carry's restore point is where its plan names a version kept only
+/// there; a carry's finish restore point, which names no plan, holds what the
 /// finish replaced.
 fn sole_home(store: &Path, name: &BackupName) -> Result<bool, VcsError> {
-    if super::backup::mark_of_name(name) != Some(BackupMark::Carry) {
+    if super::backup::mark_of_name(name) != Some(RestorePointMark::Carry) {
         return Ok(sole_home_by_mark(super::backup::mark_of_name(name)));
     }
     let refname = format!("{}/{}", super::RwvRef::Backup.namespace(), name.as_str());
@@ -1228,17 +1228,17 @@ fn sole_home(store: &Path, name: &BackupName) -> Result<bool, VcsError> {
     }
 }
 
-/// Whether a backup of `mark` is the only home of a version rwv kept for the
+/// Whether a restore point of `mark` is the only home of a version rwv kept for the
 /// operator.
-fn sole_home_by_mark(mark: Option<BackupMark>) -> bool {
+fn sole_home_by_mark(mark: Option<RestorePointMark>) -> bool {
     match mark {
-        Some(BackupMark::SetAside | BackupMark::Carry) => true,
+        Some(RestorePointMark::SetAside | RestorePointMark::Carry) => true,
         Some(
-            BackupMark::Rebased
-            | BackupMark::Superseded
-            | BackupMark::Aborted
-            | BackupMark::AbortedWorkingCopy
-            | BackupMark::KeptBeforeRestore,
+            RestorePointMark::Rebased
+            | RestorePointMark::Superseded
+            | RestorePointMark::Aborted
+            | RestorePointMark::AbortedWorkingCopy
+            | RestorePointMark::KeptBeforeRestore,
         )
         | None => false,
     }
@@ -1343,7 +1343,7 @@ pub(super) fn drop_backup(
             vec!["drop_backup".to_owned()],
             store,
             format!(
-                "the proof is about {}, not backup {} of this store",
+                "the proof is about {}, not restore point {} of this store",
                 proof.describe(),
                 w.backup().name
             ),
@@ -1376,7 +1376,7 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
-    fn repo_with(mark: Option<BackupMark>) -> (tempfile::TempDir, BackupWitness) {
+    fn repo_with(mark: Option<RestorePointMark>) -> (tempfile::TempDir, BackupWitness) {
         let d = crate::tempdir().unwrap();
         let p = d.path();
         git(p, &["init", "-q", "-b", "main"]);
@@ -1399,7 +1399,7 @@ mod tests {
     /// first assertion.
     #[test]
     fn a_set_aside_backup_drops_by_name_only_with_consent_and_never_by_prune() {
-        let (d, w) = repo_with(Some(BackupMark::SetAside));
+        let (d, w) = repo_with(Some(RestorePointMark::SetAside));
         let p = d.path();
         assert_eq!(
             DestroyProof::named_backup(&GitVcs, p, w.clone(), None)
@@ -1431,7 +1431,7 @@ mod tests {
         assert_eq!(git(p, &["for-each-ref", "refs/rwv/backup"]), "");
     }
 
-    /// A marker naming the backup refuses its drop, with a proof made before
+    /// A marker naming the restore point refuses its drop, with a proof made before
     /// the marker stood, whatever the consent.
     ///
     /// Dropping the `guard_backups` re-check from `drop_backup` reddens the
@@ -1485,8 +1485,8 @@ mod tests {
         );
     }
 
-    /// A whole restore of a carry's backup removes what the carry's plan
-    /// wrote that the backup does not hold.
+    /// A whole restore of a carry's restore point removes what the carry's plan
+    /// wrote that the restore point does not hold.
     ///
     /// Making `created_by_plan` name nothing reddens this test.
     #[test]
@@ -1541,7 +1541,7 @@ mod tests {
     }
 
     /// Where the checkout folds case, a path the carry's plan wrote whose
-    /// name folds to one the backup holds is that file spelled another way,
+    /// name folds to one the restore point holds is that file spelled another way,
     /// so it is not named as created by the plan; where the checkout does not
     /// fold case it is another file, and it is.
     #[test]

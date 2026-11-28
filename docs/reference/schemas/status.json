@@ -6,12 +6,12 @@
   "required": [
     "$schema",
     "aligned",
-    "backups",
     "holds",
     "judged",
     "operator_branches",
     "records",
     "repos",
+    "restore_points",
     "unread",
     "unreadable_projects"
   ],
@@ -26,15 +26,8 @@
         "$ref": "#/definitions/AlignedStatus"
       }
     },
-    "backups": {
-      "description": "The backups each repo holds, with what each keeps that no branch reaches. Only repos that hold one.",
-      "type": "array",
-      "items": {
-        "$ref": "#/definitions/RepoBackupsOutput"
-      }
-    },
     "holds": {
-      "description": "Each checkout another process is writing, an rwv write was cut short in, or whose stop or cut-short write names a backup that has lost its name, with what to do. Empty, not absent, when none is.",
+      "description": "Each checkout another process is writing, an rwv write was cut short in, or whose stop or cut-short write names a restore point that has lost its name, with what to do. Empty, not absent, when none is.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/CheckoutHold"
@@ -88,6 +81,13 @@
           "type": "null"
         }
       ]
+    },
+    "restore_points": {
+      "description": "The restore points each repo holds, with what each keeps that no branch reaches. Only repos that hold one.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/RepoRestorePointsOutput"
+      }
     },
     "unread": {
       "description": "Each thing status set out to read and could not, with why. Empty, not absent, when every read succeeded. Status exits 3 when this, or `unreadable_projects`, holds anything, or `unreadable_op` or an `aligned` entry's `unreadable` is present: what it printed is not the whole of what it reports on.",
@@ -253,105 +253,6 @@
         }
       ]
     },
-    "BackupMark": {
-      "description": "What a backup says about the step that made it. An ordinary backup says nothing.",
-      "oneOf": [
-        {
-          "description": "Made before a rebase rewrote the branch.",
-          "type": "string",
-          "enum": [
-            "rebased"
-          ]
-        },
-        {
-          "description": "The tip of a remote-tracking branch a fetch found rewritten.",
-          "type": "string",
-          "enum": [
-            "superseded"
-          ]
-        },
-        {
-          "description": "The branch's one slot for the tip `rwv abort` last reset it from; the next abort that resets the branch overwrites it.",
-          "type": "string",
-          "enum": [
-            "aborted"
-          ]
-        },
-        {
-          "description": "The checkout's one slot for the working copy `rwv abort` last discarded on it; the next abort that discards one there overwrites it.",
-          "type": "string",
-          "enum": [
-            "aborted-working-copy"
-          ]
-        },
-        {
-          "description": "What stood in a checkout before `rwv backup restore` wrote over it.",
-          "type": "string",
-          "enum": [
-            "kept-before-restore"
-          ]
-        },
-        {
-          "description": "Edits a bring set aside, until taken back.",
-          "type": "string",
-          "enum": [
-            "set-aside"
-          ]
-        },
-        {
-          "description": "The whole state before a carry, naming its plan; or what a carry's finish replaced.",
-          "type": "string",
-          "enum": [
-            "carry"
-          ]
-        }
-      ]
-    },
-    "BackupOutput": {
-      "type": "object",
-      "required": [
-        "held",
-        "name",
-        "redundant",
-        "tip"
-      ],
-      "properties": {
-        "held": {
-          "description": "The commits the backup holds that no branch reaches, newest first.",
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/HeldCommitOutput"
-          }
-        },
-        "mark": {
-          "description": "`rebased` for a branch a rebase rewrote; absent for any other.",
-          "anyOf": [
-            {
-              "$ref": "#/definitions/BackupMark"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "name": {
-          "description": "The name `rwv backup drop` takes.",
-          "type": "string"
-        },
-        "redundant": {
-          "description": "A branch reaches everything the backup holds, so dropping it loses nothing.",
-          "type": "boolean"
-        },
-        "tip": {
-          "description": "The commit the backup holds.",
-          "allOf": [
-            {
-              "$ref": "#/definitions/CommitId"
-            }
-          ]
-        }
-      }
-    },
     "BranchRecordStatus": {
       "description": "A project repo's checked-out branch and what its record reads as, with the branches that land into it, as `rwv status` shows it.",
       "type": "object",
@@ -381,7 +282,7 @@
       }
     },
     "CheckoutHold": {
-      "description": "A checkout another process is writing (`busy`), an rwv write was cut short in (`interrupted`), or whose stop or cut-short write names a backup that has lost its name (`unanchored`), as `rwv status` reports it.",
+      "description": "A checkout another process is writing (`busy`), an rwv write was cut short in (`interrupted`), or whose stop or cut-short write names a restore point that has lost its name (`unanchored`), as `rwv status` reports it.",
       "type": "object",
       "required": [
         "absolute_path",
@@ -393,10 +294,10 @@
           "$ref": "#/definitions/WirePath"
         },
         "restoring": {
-          "description": "The backup an interrupted backup restore was putting back, which `rwv backup restore <path> <backup>` finishes.",
+          "description": "The restore point an interrupted restore-point restore was putting back, which `rwv restore-point restore <path> <restore-point>` finishes.",
           "anyOf": [
             {
-              "$ref": "#/definitions/RestoringBackup"
+              "$ref": "#/definitions/RestoringRestorePoint"
             },
             {
               "type": "null"
@@ -742,7 +643,7 @@
       ]
     },
     "OpPhase": {
-      "description": "Current phase of the in-flight operation.\n\nPhases are listed in execution order.\n\n```text guard → mark → savepoint → replay → relock → advance-target → retire → cleanup (land only)   (--retire only) ```\n\nThe persisted phase is always the phase in progress. Every phase is idempotent and re-runnable from the record alone.",
+      "description": "Current phase of the in-flight operation.\n\nPhases are listed in execution order.\n\n```text guard → mark → starting state → replay → relock → advance-target → retire → cleanup (land only)   (--retire only) ```\n\nThe persisted phase is always the phase in progress. Every phase is idempotent and re-runnable from the record alone.",
       "oneOf": [
         {
           "description": "Project repo, then member repos: Phase 1' and Phase 2.",
@@ -1114,22 +1015,22 @@
         }
       ]
     },
-    "RepoBackupsOutput": {
+    "RepoRestorePointsOutput": {
       "type": "object",
       "required": [
-        "backups",
-        "path"
+        "path",
+        "restore_points"
       ],
       "properties": {
-        "backups": {
+        "path": {
+          "description": "The repo as `rwv restore-point drop` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
+          "type": "string"
+        },
+        "restore_points": {
           "type": "array",
           "items": {
-            "$ref": "#/definitions/BackupOutput"
+            "$ref": "#/definitions/RestorePointOutput"
           }
-        },
-        "path": {
-          "description": "The repo as `rwv backup drop` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
-          "type": "string"
         }
       }
     },
@@ -1253,20 +1154,119 @@
         }
       }
     },
-    "RestoringBackup": {
-      "description": "The backup restore an interrupted one names, as the operands of the `rwv backup restore` that finishes it.",
+    "RestorePointMark": {
+      "description": "What a restore point says about the step that made it. An ordinary restore point says nothing.",
+      "oneOf": [
+        {
+          "description": "Made before a rebase rewrote the branch.",
+          "type": "string",
+          "enum": [
+            "rebased"
+          ]
+        },
+        {
+          "description": "The tip of a remote-tracking branch a fetch found rewritten.",
+          "type": "string",
+          "enum": [
+            "superseded"
+          ]
+        },
+        {
+          "description": "The branch's one slot for the tip `rwv abort` last reset it from; the next abort that resets the branch overwrites it.",
+          "type": "string",
+          "enum": [
+            "aborted"
+          ]
+        },
+        {
+          "description": "The checkout's one slot for the working copy `rwv abort` last discarded on it; the next abort that discards one there overwrites it.",
+          "type": "string",
+          "enum": [
+            "aborted-working-copy"
+          ]
+        },
+        {
+          "description": "What stood in a checkout before `rwv restore-point restore` wrote over it.",
+          "type": "string",
+          "enum": [
+            "kept-before-restore"
+          ]
+        },
+        {
+          "description": "Edits a bring set aside, until taken back.",
+          "type": "string",
+          "enum": [
+            "set-aside"
+          ]
+        },
+        {
+          "description": "The whole state before a carry, naming its plan; or what a carry's finish replaced.",
+          "type": "string",
+          "enum": [
+            "carry"
+          ]
+        }
+      ]
+    },
+    "RestorePointOutput": {
       "type": "object",
       "required": [
-        "backup",
-        "path"
+        "held",
+        "name",
+        "redundant",
+        "tip"
       ],
       "properties": {
-        "backup": {
-          "description": "The backup, as `rwv backup list` names it.",
+        "held": {
+          "description": "The commits the restore point holds that no branch reaches, newest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HeldCommitOutput"
+          }
+        },
+        "mark": {
+          "description": "`rebased` for a branch a rebase rewrote; absent for any other.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/RestorePointMark"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "description": "The name `rwv restore-point drop` takes.",
           "type": "string"
         },
+        "redundant": {
+          "description": "A branch reaches everything the restore point holds, so dropping it loses nothing.",
+          "type": "boolean"
+        },
+        "tip": {
+          "description": "The commit the restore point holds.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CommitId"
+            }
+          ]
+        }
+      }
+    },
+    "RestoringRestorePoint": {
+      "description": "The restore-point restore an interrupted one names, as the operands of the `rwv restore-point restore` that finishes it.",
+      "type": "object",
+      "required": [
+        "path",
+        "restore_point"
+      ],
+      "properties": {
         "path": {
-          "description": "The repo, by its workspace-relative path, as `rwv backup restore` takes it.",
+          "description": "The repo, by its workspace-relative path, as `rwv restore-point restore` takes it.",
+          "type": "string"
+        },
+        "restore_point": {
+          "description": "The restore point, as `rwv restore-point list` names it.",
           "type": "string"
         }
       }

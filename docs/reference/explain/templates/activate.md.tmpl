@@ -53,7 +53,7 @@ against it. `activate` refuses, before it changes anything, while such a member
 the ones missing and moving the ones whose commits stay on some branch — and
 then activates. A shared member with uncommitted changes refuses first, before
 anything moves. A shared member the alignment leaves where it is, because it
-holds commits no other branch or backup reaches, refuses the activation
+holds commits no other branch or restore point reaches, refuses the activation
 afterward, with the commits listed and the choices that keep them.
 
 A project the weave root presents is not refused over its own members, and a

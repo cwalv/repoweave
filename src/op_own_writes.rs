@@ -148,7 +148,7 @@ fn report_kept(verb: &str, dir: &Path, kept: Vec<String>) {
         dir.display()
     );
     for name in kept {
-        eprintln!("  what was written there since is kept as backup {name} (`rwv backup list`)");
+        eprintln!("  what was written there since is kept as restore point {name} (`rwv restore-point list`)");
     }
 }
 
@@ -159,7 +159,9 @@ fn report_abandoned(verb: &str, dir: &Path, kept: Vec<String>) {
         dir.display()
     );
     for name in kept {
-        eprintln!("  what that write held is kept as backup {name} (`rwv backup list`)");
+        eprintln!(
+            "  what that write held is kept as restore point {name} (`rwv restore-point list`)"
+        );
     }
 }
 
@@ -287,7 +289,7 @@ pub(crate) fn finish_on_continue(
         RefusalKind::InterruptedWriteMoved,
         "{resume}: a write this operation began was cut short, and cannot be finished: {}\n\
          Either end it and go on, leaving the checkout as it stands and keeping what the \
-         write held as a backup:\n\t{resume} --abandon-interrupted\n\
+         write held as a restore point:\n\t{resume} --abandon-interrupted\n\
          or roll the operation back, every other checkout restored:\n\t{abort}",
         unfinished
             .iter()

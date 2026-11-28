@@ -1,14 +1,14 @@
-# rwv backup
+# rwv restore-point
 
 ## Purpose
 
-List, drop or prune the **backups** rwv keeps. A backup is a ref an rwv verb
+List, drop or prune the **restore points** rwv keeps. A restore point is a ref an rwv verb
 makes before any step that would leave a commit or an uncommitted edit
 unpreserved — reached by no branch, no remote-tracking branch and no other
-backup. It holds work you consented to discard, so that discarding it is not
+restore point. It holds work you consented to discard, so that discarding it is not
 losing it.
 
-Backups are made by:
+Restore points are made by:
 
 - `rwv workweave delete --discard-unlanded` and `rwv branch delete
   --discard-unlanded`, which keep each branch they delete that had not landed
@@ -24,30 +24,30 @@ Backups are made by:
 - `rwv fetch`, which keeps the old tip of a remote-tracking branch the remote
   rewrote, marked `superseded`, so work built on it stays reachable and is not
   counted as unpushed;
-- `rwv doctor --fix`, which turns a savepoint no operation owns any more into
-  one when the savepoint is the last thing reaching its commits.
+- `rwv doctor --fix`, which turns a starting state no operation owns any more into
+  one when the starting state is the last thing reaching its commits.
 
-A backup is named `<branch>/<id>`: the branch it backs up (`HEAD` for a
+A restore point is named `<branch>/<id>`: the branch it backs up (`HEAD` for a
 detached HEAD) and an id that begins with the mark, if it has one, and ends
-with the abbreviated id of the commit it holds. Making the same backup twice
+with the abbreviated id of the commit it holds. Making the same restore point twice
 names the same one. An abort slot's id is its mark alone. It stays until it is dropped — no verb drops one on its
-own, and nothing but `rwv backup` does.
+own, and nothing but `rwv restore-point` does.
 
 ### What `list` shows
 
-For each repo of the project that holds a backup — the project repo as
-`projects/<name>`, a member by its path — one line per backup: its name, the
+For each repo of the project that holds a restore point — the project repo as
+`projects/<name>`, a member by its path — one line per restore point: its name, the
 commit it holds, `[superseded]` for a tip a fetch found the remote had rewritten away, `[rebased]` for a
 branch a rebase rewrote, `[aborted]` and `[aborted-working-copy]` for abort's slots, and `[redundant]` when a branch or remote-tracking
-branch reaches everything the backup holds, so dropping it loses nothing.
+branch reaches everything the restore point holds, so dropping it loses nothing.
 Under each line, the commits it holds that no branch reaches, newest first.
-That list is what is lost if the backup is dropped. `list` reads refs as last
+That list is what is lost if the restore point is dropped. `list` reads refs as last
 fetched and contacts no remote, and runs while an operation is in progress.
 
 ### What `drop` and `prune` refuse: the pin rule
 
-No backup is dropped when that would leave a **live pin** reached by no branch,
-no remote-tracking branch and no backup. A live pin is a member's commit in an
+No restore point is dropped when that would leave a **live pin** reached by no branch,
+no remote-tracking branch and no restore point. A live pin is a member's commit in an
 `rwv.lock` at the tip of any local or remote-tracking branch of any project's
 repo in the weave — every project, not only the one the verb runs in, because a
 member's clone is shared. A branch with no lock is no weave branch and pins
@@ -64,78 +64,78 @@ or `--continue` first); `list` does not.
 ## Invocation
 
 ```
-rwv backup list [--json] [--project <name>]
-rwv backup drop <repo> <name>... [--project <name>]
-rwv backup drop <repo> --all [--project <name>]
-rwv backup prune [--project <name>]
-rwv backup show <repo> <name>... [--json] [--project <name>]
-rwv backup show <repo> <name> [--next-commit | --carried] [--project <name>] -- <path>
-rwv backup restore <repo> <name> [--next-commit] [--merge] [--resolve] [--json] [--project <name>] [-- <paths>...]
-rwv backup restore <repo> <name> --whole [--json] [--project <name>]
+rwv restore-point list [--json] [--project <name>]
+rwv restore-point drop <repo> <name>... [--project <name>]
+rwv restore-point drop <repo> --all [--project <name>]
+rwv restore-point prune [--project <name>]
+rwv restore-point show <repo> <name>... [--json] [--project <name>]
+rwv restore-point show <repo> <name> [--next-commit | --carried] [--project <name>] -- <path>
+rwv restore-point restore <repo> <name> [--next-commit] [--merge] [--resolve] [--json] [--project <name>] [-- <paths>...]
+rwv restore-point restore <repo> <name> --whole [--json] [--project <name>]
 ```
 
 - `<repo>` is a member's workspace-relative path, or `projects/<name>` for the
   project repo. No form drops across repos.
-- `<name>` is a backup as `list` shows it; `drop` takes at least one. `--all`
-  drops every backup of the repo instead, and is refused beside a name; a
+- `<name>` is a restore point as `list` shows it; `drop` takes at least one. `--all`
+  drops every restore point of the repo instead, and is refused beside a name; a
   bare `drop <repo>` is a usage error that drops nothing. A name `list` does
   not show is reported and skipped, so a drop interrupted partway is finished
   by running it again.
 - `prune` fetches every remote of every repo of the project with pruning, then
-  drops each backup that is `[redundant]`. A remote it cannot fetch is named,
-  and that repo's remote-tracking branches are not counted: a backup is dropped
-  only on what a local branch or a confirmed fetch vouches for. A backup that
+  drops each restore point that is `[redundant]`. A remote it cannot fetch is named,
+  and that repo's remote-tracking branches are not counted: a restore point is dropped
+  only on what a local branch or a confirmed fetch vouches for. A restore point that
   holds commits no branch reaches is never pruned.
 - `--project <name>` acts on that project instead of the active one (does not
   change `.rwv-active`).
 
-Run `rwv backup --help` for the full clap surface.
+Run `rwv restore-point --help` for the full clap surface.
 
 ## Output
 
-`list` prints one block per repo that holds a backup, or `no backups`. `drop`
-and `prune` print `dropped <repo>: <name> (held <short id>)` for each backup
+`list` prints one block per repo that holds a restore point, or `no restore points`. `drop`
+and `prune` print `dropped <repo>: <name> (held <short id>)` for each restore point
 they drop; `prune` prints `nothing to prune` when none is redundant.
 
-`rwv backup list --json` emits one envelope, with `repos` listing only repos
-that hold a backup:
+`rwv restore-point list --json` emits one envelope, with `repos` listing only repos
+that hold a restore point:
 
 Schema:
 
-{{SCHEMA}}
+https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/restore-point.json (`rwv explain restore-point --schema` prints it in full)
 
-`rwv backup show --json` emits one envelope per run: each backup named, the
+`rwv restore-point show --json` emits one envelope per run: each restore point named, the
 paths it holds that differ from what stands, each with how it differs, and the
 commits it holds that no branch reaches. With `-- <path>` the version is
 printed as it stands, so `--json` is refused beside a path.
 
-Backup show schema: {{MSG:backup_show_schema}}
+Restore point show schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/restore-point-show.json (`rwv explain restore-point --schema` prints it in full)
 
-`rwv backup restore --json` emits one envelope: the backup that keeps what
+`rwv restore-point restore --json` emits one envelope: the restore point that keeps what
 stood before the restore, the paths written, the paths left with why, and,
 for `--whole`, the commit the checkout stands detached at.
 
-Backup restore schema: {{MSG:backup_restore_schema}}
+Restore point restore schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/restore-point-restore.json (`rwv explain restore-point --schema` prints it in full)
 
 ## Exit codes
 
 - `0` — listed, dropped or pruned (including nothing to do).
 - non-zero — a refusal (the pin rule, an operation in progress), a repo whose
-  backups could not be read, or a drop that failed partway.
+  restore points could not be read, or a drop that failed partway.
 
 ## Examples
 
-See what the backups hold, then drop one:
+See what the restore points hold, then drop one:
 
 ```
-rwv backup list
-rwv backup drop github/acme/app proj--anon/3f2a9c1d5e7b
+rwv restore-point list
+rwv restore-point drop github/acme/app proj--anon/3f2a9c1d5e7b
 ```
 
 Drop everything a branch already reaches:
 
 ```
-rwv backup prune
+rwv restore-point prune
 ```
 
 Keep a tip `abort` kept: publish it under a branch of its own before dropping
@@ -144,10 +144,10 @@ anything that reaches it.
 ## Common errors
 
 - *pin would be unreachable* — a live lock in this project or another pins a
-  commit only the backups being dropped reach. The refusal lists the commit and
+  commit only the restore points being dropped reach. The refusal lists the commit and
   the locks. Publish the commit (`rwv push`, or push it under a branch name) so
   a branch reaches it, then drop.
-- *no backup named `<name>`* — `list` does not show it: already dropped, or
+- *no restore point named `<name>`* — `list` does not show it: already dropped, or
   mistyped. Names include the branch (`<branch>/<id>`).
 - *`<repo>` is no repo in this weave* — `<repo>` is a member path or
-  `projects/<name>`; `rwv backup list` names the repos that hold backups.
+  `projects/<name>`; `rwv restore-point list` names the repos that hold restore points.

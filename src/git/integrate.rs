@@ -1278,7 +1278,7 @@ pub(super) fn compose_rewrites(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vcs::{BackupMark, Checkout, CommitWhat, RecoverHow};
+    use crate::vcs::{Checkout, CommitWhat, RecoverHow, RestorePointMark};
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -1956,9 +1956,9 @@ mod tests {
         assert!(holds_typed, "kept {kept:?}; restored {:?}", restored.lines);
     }
 
-    /// `how` stopped under an op's savepoint, then `by_hand`, then that op's
+    /// `how` stopped under an op's starting state, then `by_hand`, then that op's
     /// abort: the plan's one line, the branch's start, and, once restored,
-    /// whether a backup holds `f` as typed.
+    /// whether a restore point holds `f` as typed.
     fn abort_at_an_own_stop(
         d: &Path,
         branch: &str,
@@ -2088,12 +2088,12 @@ mod tests {
         );
     }
 
-    /// A clean replay under a savepoint, `edit`, then abort with the
+    /// A clean replay under a starting state, `edit`, then abort with the
     /// replay's tip as the one it wrote: the line, and the marks of the
-    /// backups abort left.
+    /// restore points abort left.
     fn abort_a_clean_replay(
         edit: impl FnOnce(&Path),
-    ) -> (crate::vcs::RestoreLine, Vec<Option<BackupMark>>) {
+    ) -> (crate::vcs::RestoreLine, Vec<Option<RestorePointMark>>) {
         abort_a_clean_replay_of(
             |_| {},
             |d| {
@@ -2105,13 +2105,13 @@ mod tests {
     }
 
     /// [`abort_a_clean_replay`] after `setup` shapes the fixture, keeping the
-    /// tempdir and every backup's tip as `inspect` asks.
+    /// tempdir and every restore point's tip as `inspect` asks.
     #[allow(clippy::type_complexity)]
     fn abort_a_clean_replay_of(
         setup: impl FnOnce(&Path),
         edit: impl FnOnce(&Path) -> Vec<String>,
     ) -> (
-        (crate::vcs::RestoreLine, Vec<Option<BackupMark>>),
+        (crate::vcs::RestoreLine, Vec<Option<RestorePointMark>>),
         tempfile::TempDir,
         Vec<String>,
     ) {
@@ -2312,7 +2312,7 @@ mod tests {
             .map(|b| b.mark)
             .collect();
         assert!(
-            !marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
+            !marks.contains(&Some(RestorePointMark::AbortedWorkingCopy)),
             "{marks:?}"
         );
     }
@@ -2379,7 +2379,7 @@ mod tests {
             .map(|b| b.mark)
             .collect();
         assert!(
-            !marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
+            !marks.contains(&Some(RestorePointMark::AbortedWorkingCopy)),
             "{marks:?}"
         );
     }
@@ -2456,7 +2456,7 @@ mod tests {
             "{line:?}"
         );
         assert!(
-            !marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
+            !marks.contains(&Some(RestorePointMark::AbortedWorkingCopy)),
             "{marks:?}"
         );
     }
@@ -2471,7 +2471,7 @@ mod tests {
             "{line:?}"
         );
         assert!(
-            marks.contains(&Some(BackupMark::AbortedWorkingCopy)),
+            marks.contains(&Some(RestorePointMark::AbortedWorkingCopy)),
             "{marks:?}"
         );
     }
@@ -2697,7 +2697,7 @@ mod tests {
         assert_eq!(id(d, "topic"), topic);
     }
 
-    /// `topic` filed under a savepoint, moved by the op to a new tip, then
+    /// `topic` filed under a starting state, moved by the op to a new tip, then
     /// `after`; the plan's line for `topic` alone, with `wrote` the op's tip.
     fn branch_line(after: impl FnOnce(&Path, &Path)) -> crate::vcs::RestoreLine {
         let (t, _) = fixture(false);
@@ -2855,7 +2855,7 @@ mod tests {
                     .output()
                     .is_ok_and(|o| o.stdout == b"only copy\n")
             }),
-            "no backup holds the cleared file: {kept:?}"
+            "no restore point holds the cleared file: {kept:?}"
         );
     }
 

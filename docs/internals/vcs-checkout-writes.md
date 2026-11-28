@@ -216,7 +216,7 @@ verb that recovers it. `recovering_verb` (`src/vcs.rs`) is that naming:
 | `BringUp`, keyless | `rwv doctor --fix` |
 | `Advance`, `Switch`, `Detach`, keyless | `rwv switch` or `rwv update` |
 | `Commit`, keyless | `rwv lock --commit` |
-| `Carry`, keyless | `rwv doctor --fix --merge-edited-drift`; its walk-away is `rwv backup restore <repo> <backup> --whole` |
+| `Carry`, keyless | `rwv doctor --fix --merge-edited-drift`; its walk-away is `rwv restore-point restore <repo> <backup> --whole` |
 | `SetAside`, keyless | `rwv doctor --fix --set-aside-edited-drift`; its walk-away as above |
 | `CreateCheckout`, `RemoveCheckout`, keyless | `rwv doctor --fix` |
 | `Replay`, `Merge`, `Copy`, `Resume`, `Restore`, `RestoreBackup`, `Rewritten`, keyless | `rwv doctor --fix --abandon-interrupted` |

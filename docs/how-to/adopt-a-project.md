@@ -3,7 +3,7 @@
 A project that lives in another weave on this machine can become part of this
 one without being cloned again. Its member clones move, so what they hold that
 no remote has comes with them: uncommitted edits, local branches, what you set
-aside, and the backups rwv kept.
+aside, and the restore points rwv kept.
 
 Name the project's directory in the other weave, from this weave:
 

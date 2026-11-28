@@ -225,6 +225,6 @@ fn leaving_rwv_by_the_documented_steps_leaves_only_the_two_named_traces() {
     }
     assert!(
         recovery_refs > 0,
-        "the given-up workweave must leave its backup, or the second trace is untested"
+        "the given-up workweave must leave its restore point, or the second trace is untested"
     );
 }

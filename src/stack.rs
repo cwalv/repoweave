@@ -9,8 +9,8 @@ use crate::records::BranchName;
 use crate::refusal::RefusalKind;
 use crate::take_in::Composed;
 use crate::vcs::{
-    vcs_for, BackupMark, BackupSource, CommitId, ConflictOp, DerivedContentPolicy, RawRefName,
-    ResolvedRevisionId, Vcs, VcsError,
+    vcs_for, BackupSource, CommitId, ConflictOp, DerivedContentPolicy, RawRefName,
+    ResolvedRevisionId, RestorePointMark, Vcs, VcsError,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -512,7 +512,7 @@ pub(crate) struct Carried {
     pub(crate) was: CommitId,
     pub(crate) now: CommitId,
     pub(crate) backup: String,
-    /// The backup stays once the operation ends, as its journal entry says.
+    /// The restore point stays once the operation ends, as its journal entry says.
     pub(crate) outlives_op: bool,
     pub(crate) remapped: Vec<crate::remap::Remapped>,
 }
@@ -531,7 +531,7 @@ pub(crate) fn carried_line(
         false => " while the operation runs",
     };
     format!(
-        "carried '{branch}' along: {} -> {}, the tip it left kept in the rebased backup \
+        "carried '{branch}' along: {} -> {}, the tip it left kept in the rebased restore point \
          {backup}{kept}",
         was.short(),
         now.short()
@@ -1336,7 +1336,7 @@ impl Carrier<'_> {
     }
 
     /// Move each dependent's branch to what its carry composed, a `rebased`
-    /// backup kept and the move journaled first; one already there, or built
+    /// restore point kept and the move journaled first; one already there, or built
     /// on since, is left. Where any other moved since the carry read it,
     /// nothing moves.
     fn move_carried(
@@ -1446,7 +1446,7 @@ impl Carrier<'_> {
                 store.keep(
                     &BackupSource::Branch(branch.clone()),
                     rev(&carrying.from).id(),
-                    Some(BackupMark::Rebased),
+                    Some(RestorePointMark::Rebased),
                 )
             })?;
             let backup = kept.backup().name.as_str().to_owned();

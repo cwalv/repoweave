@@ -44,7 +44,7 @@ use crate::manifest::{ProjectName, RepoOperand};
 use crate::vcs::ResolvedRevisionId;
 
 /// Proof that the operator consented to deleting a branch whose commits have
-/// not landed, after a backup. Minted from `--discard-unlanded`.
+/// not landed, after a restore point. Minted from `--discard-unlanded`.
 ///
 /// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
 #[derive(Debug, Clone, Copy)]
@@ -178,7 +178,7 @@ impl AbandonLostPinsConsent {
     }
 }
 
-/// Proof that the operator consented to `rwv backup drop` dropping a backup
+/// Proof that the operator consented to `rwv restore-point drop` dropping a restore point
 /// that is the only home of a version rwv kept for them. Minted from
 /// `--dropping-kept-versions`.
 ///
@@ -201,7 +201,7 @@ impl DroppingKeptVersionsConsent {
 
 /// Proof that the operator consented to `rwv doctor --fix` merging edits
 /// onto a branch's moved tip, writing the merged files over the working copy
-/// once it is kept as a backup. Minted from `--merge-edited-drift`.
+/// once it is kept as a restore point. Minted from `--merge-edited-drift`.
 ///
 /// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
 #[derive(Debug, Clone, Copy)]
@@ -218,8 +218,8 @@ impl MergeEditedDriftConsent {
 
 /// Proof that the operator consented to `rwv doctor --fix` setting edits
 /// aside: each file both a branch's move and an edit changed takes the moved
-/// tip's content once the working copy and index are kept as a backup, the
-/// backup then the only place the edit is held. Minted from
+/// tip's content once the working copy and index are kept as a restore point, the
+/// restore point then the only place the edit is held. Minted from
 /// `--set-aside-edited-drift`.
 ///
 /// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
@@ -252,7 +252,7 @@ impl TakeFilesAsEditsConsent {
 }
 
 /// Proof that the operator consented to ending rwv's own interrupted writes
-/// that can no longer be finished, keeping what they leave as backups.
+/// that can no longer be finished, keeping what they leave as restore points.
 /// Minted from `--abandon-interrupted`.
 #[derive(Debug, Clone, Copy)]
 pub struct AbandonInterruptedConsent(());

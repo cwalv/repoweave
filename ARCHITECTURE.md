@@ -129,7 +129,7 @@ the rest read it.
 | `switch` (`src/switch.rs`) | `rwv switch` and `rwv branch create`: each judges every repo it would move, the project repo's own move included, before it writes a record or moves a checkout, then puts the project repo on the branch and aligns the members through `update`. |
 | `alignment` (`src/alignment.rs`) | The alignment engine: `Aligner` reads a workspace's checked-out branch, its record and its `WorkspaceState` (the aligned branch, and per branch the mode and member entries it was aligned by), plans each member's expected state (`plan`), says what holds it back (`blocked`) and moves it (`apply`). `Accounting` is what the weave's live weave branches declare and record. |
 | `names` (`src/names.rs`) | The Names rule: `judge_feature_names`, the one judgment that a feature's `owned` and `fork` member branches are no live branch's declared branch and no other project's feature's, run where a feature is written, opened, aligned or published. |
-| `backup` (`src/backup.rs`) | `rwv backup list`, `drop` and `prune`, and the pin rule that refuses a drop leaving a live pin of any project reached by nothing. The git spelling stays in `src/git/backup.rs`. |
+| `backup` (`src/backup.rs`) | `rwv restore-point list`, `drop` and `prune`, and the pin rule that refuses a drop leaving a live pin of any project reached by nothing. The git spelling stays in `src/git/backup.rs`. |
 
 The verbs that land work, take a target in or settle a member's entry are the
 branching half of the tree. Each owns its own judgment and shares its
@@ -499,7 +499,7 @@ describes both stops.
 
 Savepoints are git refs under `refs/rwv/pre-op/<key>`; backups, which outlive
 any operation, are refs under `refs/rwv/backup/<branch>/<id>` (see
-`src/git/backup.rs`; `src/backup.rs` is `rwv backup`, with the pin rule).
+`src/git/backup.rs`; `src/backup.rs` is `rwv restore-point`, with the pin rule).
 The records branch (`rwv-records`) is the other state rwv keeps in the project
 repo's refs: one TOML file per weave branch, committed with object writes and
 no working tree (`ProjectStore::write_records`), advanced by

@@ -1,22 +1,18 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "BackupRestoreJsonOutput",
-  "description": "The envelope `rwv backup restore --json` prints.",
+  "title": "RestorePointRestoreJsonOutput",
+  "description": "The envelope `rwv restore-point restore --json` prints.",
   "type": "object",
   "required": [
     "$schema",
-    "backup",
     "kept",
     "left",
     "path",
+    "restore_point",
     "wrote"
   ],
   "properties": {
     "$schema": {
-      "type": "string"
-    },
-    "backup": {
-      "description": "The backup restored from.",
       "type": "string"
     },
     "detached_at": {
@@ -31,7 +27,7 @@
       ]
     },
     "kept": {
-      "description": "The backup that keeps what stood before the restore.",
+      "description": "The restore point that keeps what stood before the restore.",
       "type": "string"
     },
     "left": {
@@ -42,7 +38,11 @@
       }
     },
     "path": {
-      "description": "The repo as `rwv backup restore` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
+      "description": "The repo as `rwv restore-point restore` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
+      "type": "string"
+    },
+    "restore_point": {
+      "description": "The restore point restored from.",
       "type": "string"
     },
     "wrote": {

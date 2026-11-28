@@ -305,7 +305,7 @@ fn workweave_delete_discard_unlanded_does_not_waive_uncommitted() {
 }
 
 /// Both flags together clear the dirty refusal and lift the landed clause: the
-/// branch is deleted, and its tip is kept as a backup first.
+/// branch is deleted, and its tip is kept as a restore point first.
 #[test]
 fn workweave_delete_both_discard_flags_clear_both_preconditions() {
     let tmp = common::tempdir().unwrap();
@@ -342,7 +342,7 @@ fn workweave_delete_both_discard_flags_clear_both_preconditions() {
     );
     assert!(
         backups.lines().any(|tip| tip == feature),
-        "the branch's tip is kept as a backup first; backups: {backups}"
+        "the branch's tip is kept as a restore point first; restore points: {backups}"
     );
 }
 

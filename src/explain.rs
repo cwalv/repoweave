@@ -27,7 +27,7 @@ const PRIME_EXPLAIN: &str = include_str!("../docs/reference/explain/prime.md");
 const EXPLAIN_EXPLAIN: &str = include_str!("../docs/reference/explain/explain.md");
 const WORKWEAVE_EXPLAIN: &str = include_str!("../docs/reference/explain/workweave.md");
 const ABORT_EXPLAIN: &str = include_str!("../docs/reference/explain/abort.md");
-const BACKUP_EXPLAIN: &str = include_str!("../docs/reference/explain/backup.md");
+const BACKUP_EXPLAIN: &str = include_str!("../docs/reference/explain/restore-point.md");
 const BRANCH_EXPLAIN: &str = include_str!("../docs/reference/explain/branch.md");
 const SWITCH_EXPLAIN: &str = include_str!("../docs/reference/explain/switch.md");
 const MEMBER_EXPLAIN: &str = include_str!("../docs/reference/explain/member.md");
@@ -47,16 +47,16 @@ const EMBEDDED_SCHEMAS: &[(&str, &str)] = &[
         include_str!("../docs/reference/schemas/abort.json"),
     ),
     (
-        "backup",
-        include_str!("../docs/reference/schemas/backup.json"),
+        "restore-point",
+        include_str!("../docs/reference/schemas/restore-point.json"),
     ),
     (
-        "backup-restore",
-        include_str!("../docs/reference/schemas/backup-restore.json"),
+        "restore-point-restore",
+        include_str!("../docs/reference/schemas/restore-point-restore.json"),
     ),
     (
-        "backup-show",
-        include_str!("../docs/reference/schemas/backup-show.json"),
+        "restore-point-show",
+        include_str!("../docs/reference/schemas/restore-point-show.json"),
     ),
     (
         "branch",
@@ -385,7 +385,7 @@ const VERB_BUNDLES: &[(&str, &str)] = &[
     ("lock", LOCK_EXPLAIN),
     ("push", PUSH_EXPLAIN),
     ("abort", ABORT_EXPLAIN),
-    ("backup", BACKUP_EXPLAIN),
+    ("restore-point", BACKUP_EXPLAIN),
     ("doctor", DOCTOR_EXPLAIN),
     ("member", MEMBER_EXPLAIN),
     ("integration", INTEGRATION_EXPLAIN),

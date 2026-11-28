@@ -46,7 +46,7 @@ A branch that was amended or rebased after it was published has diverged from it
 rwv push --overwrite github/chatly/server
 ```
 
-The remote tip is kept as a backup first, and the replacement lands only if the push branch still holds the tip the push read, so a colleague's push in between refuses it. It is refused for a branch some weave branch declares and for a declared-mode project branch (`protected`), and while another live lock pins a commit only the replaced tip reaches. `rwv.lock` is not written; pin the amended member first with `rwv member pin <member> HEAD --commit`.
+The remote tip is kept as a restore point first, and the replacement lands only if the push branch still holds the tip the push read, so a colleague's push in between refuses it. It is refused for a branch some weave branch declares and for a declared-mode project branch (`protected`), and while another live lock pins a commit only the replaced tip reaches. `rwv.lock` is not written; pin the amended member first with `rwv member pin <member> HEAD --commit`.
 
 ## Recover from an unpinned commit
 
@@ -60,7 +60,7 @@ choices:
     rwv lock --commit
   pin it at a commit you choose on its declared branch
     rwv member pin github/chatly/server abc1234def56789a0b1c2d3e4f5a6b7c8d9e0f12 --commit
-  take the incoming; yours is kept in a backup
+  take the incoming; yours is kept in a restore point
     rwv update --remote --reset-to-upstream github/chatly/server --commit
 
 rwv explain pin
@@ -71,7 +71,7 @@ rwv explain pin
   rwv lock --commit
   rwv push
   ```
-- **To take the remote's work instead:** `rwv update --remote --reset-to-upstream github/chatly/server --commit` moves the member's branch to its upstream, keeps the unlocked commits in a backup, and commits the lock with the re-pin; then `rwv push`.
+- **To take the remote's work instead:** `rwv update --remote --reset-to-upstream github/chatly/server --commit` moves the member's branch to its upstream, keeps the unlocked commits in a restore point, and commits the lock with the re-pin; then `rwv push`.
 - **To publish the existing lock:** Move the member's branch back to the locked revision, keeping the unlocked commits on a branch of their own, then push:
   ```bash
   git -C github/chatly/server branch keep-local
@@ -89,7 +89,7 @@ published copy in a `published:` line, with the lines that delete it, and `rwv b
 delete <W>` names them again later. Once the target is published and fetched, a copy the
 target reaches is deleted by `rwv branch delete <W> --target <T> --delete-remote`, and a copy a
 linear landing replayed, which the target carries as other commits, by the
-`--discard-unlanded --delete-remote-unlanded` line it prints, which keeps it as a backup.
+`--discard-unlanded --delete-remote-unlanded` line it prints, which keeps it as a restore point.
 `rwv push` then publishes the dropped record.
 
 ## Related

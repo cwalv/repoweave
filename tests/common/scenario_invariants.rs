@@ -24,7 +24,7 @@
 //!   in `may_rewrite` and the branch lands on the tip the same branch has in
 //!   another of the repo's stores, which is a move to or with its own
 //!   upstream, or names it in `may_restore` and the branch moves back to a
-//!   commit its old tip contains, or to one a savepoint or backup of rwv's
+//!   commit its old tip contains, or to one a starting state or restore point of rwv's
 //!   held in that store before the step, as `rwv abort` puts back what its
 //!   operation moved, a reset to the upstream included. Declared: a member branch some live weave branch's committed
 //!   `rwv.toml` declares, and for a project its origin's default branch and
@@ -355,7 +355,7 @@ pub struct Snapshot {
     pub declares: BTreeMap<LockSite, BTreeMap<Repo, Declaration>>,
     /// Every local branch's tip in every store.
     pub branches: BTreeMap<(Repo, Store), BTreeMap<String, String>>,
-    /// The tips rwv keeps in every store: its savepoints and its backups.
+    /// The tips rwv keeps in every store: its starting states and its restore points.
     pub kept_by_rwv: BTreeMap<(Repo, Store), BTreeSet<String>>,
     /// Every ref's tip on every remote.
     pub remote_refs: BTreeMap<Remote, BTreeMap<String, String>>,

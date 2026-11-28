@@ -420,10 +420,10 @@ Every guard runs before the manifest is written, so a refused delete leaves
 - *work no other clone reaches* refuses
   (`dropped-repo-has-unique-commits`): in the primary, where the clone is the
   repo's only store, anything it holds whose commits no remote-tracking branch
-  of a remote it has reaches, each named: a branch, a tag, a backup (`rwv
-  backup list` shows them; `rwv backup drop <repo> <name>` drops the ones that
-  are not wanted), an operation's savepoint (`rwv doctor --fix` keeps one no
-  operation holds as a backup), edits the VCS set aside, or a checked-out
+  of a remote it has reaches, each named: a branch, a tag, a restore point (`rwv
+  restore-point list` shows them; `rwv restore-point drop <repo> <name>` drops the ones that
+  are not wanted), an operation's starting state (`rwv doctor --fix` keeps one no
+  operation holds as a restore point), edits the VCS set aside, or a checked-out
   commit on no branch; each submodule store inside the clone is asked the
   same, and what it holds is named with the submodule's path. In a workweave,
   a worktree tip the canonical clone does not contain. Because edits set aside
@@ -518,8 +518,8 @@ rwv member remove github/myorg/old-repo --delete --delete-shared-clone
   leftover checkout of this project's is there. Check the exact manifest path
   with `rwv status`.
 - *uncommitted changes* or *unique commits* — `--delete` would lose work,
-  a backup's included. Commit and push it, or discard it (`rwv backup drop`
-  for a backup), then re-run.
+  a restore point's included. Commit and push it, or discard it (`rwv restore-point drop`
+  for a restore point), then re-run.
 - *another project references this path; refusing --delete without
   --delete-shared-clone* — the clone is shared. Verify the other project and
   use `--delete-shared-clone` only when safe.

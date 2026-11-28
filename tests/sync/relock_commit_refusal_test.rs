@@ -190,7 +190,7 @@ fn abort_after_a_refused_phase3_relock_leaves_no_staged_lock() {
 
 /// A landing killed after its relock is written and before it is committed,
 /// then an edit to rwv.lock made by hand: abort puts the relock back and
-/// keeps the hand edit in the backup it names, so no version is lost.
+/// keeps the hand edit in the restore point it names, so no version is lost.
 #[test]
 fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
     let weave = weave();
@@ -216,12 +216,12 @@ fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
 
     let said = succeed(&s1, &["abort"]);
 
-    assert!(said.contains("kept as backup"), "{said}");
+    assert!(said.contains("kept as restore point"), "{said}");
     let backup = said
-        .split("kept as backup ")
+        .split("kept as restore point ")
         .nth(1)
         .and_then(|rest| rest.split_whitespace().next())
-        .expect("the backup is named");
+        .expect("the restore point is named");
     let kept = common::git_in(
         &project,
         &["show", &format!("refs/rwv/backup/{backup}:rwv.lock")],
@@ -229,7 +229,7 @@ fn an_edit_to_an_uncommitted_relock_is_kept_in_the_backup_abort_names() {
     assert_eq!(
         kept,
         edited.replace("\r\n", "\n").trim_end(),
-        "the hand edit is in the backup, as git stores it"
+        "the hand edit is in the restore point, as git stores it"
     );
     assert_eq!(
         common::git_in(&project, &["diff", "--cached", "--name-only"]),

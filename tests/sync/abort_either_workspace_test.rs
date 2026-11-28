@@ -300,13 +300,13 @@ fn from_the_workweave_the_targets_tip_at_its_journaled_tip_is_left() {
     target_at_the_seats_journaled_tip_is_left(Invoked::Workweave);
 }
 
-/// What `path` holds in each backup abort printed a show line for: each
+/// What `path` holds in each restore point abort printed a show line for: each
 /// line run as printed names `path`, and run again for it prints its version.
 fn shown_backups(out: &Output, path: &str) -> String {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let mut shown = String::new();
     for line in stdout.lines() {
-        let Some((_, show)) = line.split_once("kept as backup ") else {
+        let Some((_, show)) = line.split_once("kept as restore point ") else {
             continue;
         };
         let Some((_, show)) = show.split_once("this shows it: ") else {
@@ -337,7 +337,7 @@ fn shown_backups(out: &Output, path: &str) -> String {
 /// stopped in the member: no stop of the landing's stands in the project
 /// repo, whose replay it had finished, so the commit is not the operation's
 /// and abort leaves it where it stands, from either workspace, while it
-/// cancels the member's stop, keeping its files as a backup.
+/// cancels the member's stop, keeping its files as a restore point.
 fn a_commit_beside_the_stop_is_left_where_it_stands(from: Invoked) {
     let parked = park(false);
     let pre = pre_op(&parked);
@@ -363,7 +363,7 @@ fn a_commit_beside_the_stop_is_left_where_it_stands(from: Invoked) {
             "which this operation did not write",
         ),
         (
-            format!("  {seat_label}{LIB}: what abort discarded is kept as backup"),
+            format!("  {seat_label}{LIB}: what abort discarded is kept as restore point"),
             "canceled the rebase in progress",
         ),
     ] {
@@ -397,7 +397,7 @@ fn from_the_target_a_commit_beside_the_stop_is_left_where_it_stands() {
     a_commit_beside_the_stop_is_left_where_it_stands(Invoked::Target);
 }
 
-/// A conflict resolution the operator staged at the stop is kept as a backup
+/// A conflict resolution the operator staged at the stop is kept as a restore point
 /// by abort, typed in either workspace, before it cancels the stopped
 /// operation.
 fn a_staged_resolution_is_kept_as_a_backup(from: Invoked) {
@@ -410,7 +410,8 @@ fn a_staged_resolution_is_kept_as_a_backup(from: Invoked) {
     let out = parked.abort(from);
     assert!(out.status.success(), "{from:?}:\n{}", transcript(&out));
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("what abort discarded is kept as backup"),
+        String::from_utf8_lossy(&out.stdout)
+            .contains("what abort discarded is kept as restore point"),
         "{from:?}:\n{}",
         transcript(&out)
     );
@@ -433,7 +434,7 @@ fn from_the_target_a_staged_resolution_is_kept_as_a_backup() {
 }
 
 /// An edit left uncommitted in a tracked file of a checkout the landing moved
-/// is kept as a backup by abort typed in either workspace, before the reset
+/// is kept as a restore point by abort typed in either workspace, before the reset
 /// that would discard it.
 fn an_uncommitted_edit_is_kept_as_a_backup(from: Invoked) {
     let parked = park(false);
@@ -455,7 +456,8 @@ fn an_uncommitted_edit_is_kept_as_a_backup(from: Invoked) {
     assert!(
         String::from_utf8_lossy(&out.stdout)
             .lines()
-            .any(|l| l.starts_with(&line) && l.contains("what abort discarded is kept as backup")),
+            .any(|l| l.starts_with(&line)
+                && l.contains("what abort discarded is kept as restore point")),
         "{from:?}: expected {line:?}\n{}",
         transcript(&out)
     );

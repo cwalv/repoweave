@@ -5,10 +5,10 @@ use super::bracket::{Bracket, CheckoutHold, Intent, Marker, Standpoint};
 use super::carry_plan::write::{self, BracketFrame};
 use super::{path_standings, refresh_paths_if_left, GitVcs, Scratch};
 use crate::vcs::{
-    Annotation, BackupMark, BackupName, BackupSource, BackupWitness, BringPlan, BringTo, Brought,
-    CheckoutView, CommitId, CommitWhat, Committed, EditKind, EditsOutcome, EditsPolicy, Effect,
-    Held, HeldWhy, Holds, On, OpRecord, Operation, Outcome, RawRefName, RecordKey, RecoverHow,
-    Recovered, RefreshScope, RefreshWrite, Refusal, Standing, StoreId, VcsError, Why,
+    Annotation, BackupName, BackupSource, BackupWitness, BringPlan, BringTo, Brought, CheckoutView,
+    CommitId, CommitWhat, Committed, EditKind, EditsOutcome, EditsPolicy, Effect, Held, HeldWhy,
+    Holds, On, OpRecord, Operation, Outcome, RawRefName, RecordKey, RecoverHow, Recovered,
+    RefreshScope, RefreshWrite, Refusal, RestorePointMark, Standing, StoreId, VcsError, Why,
 };
 use crate::vcs::{BusyBy, Carried, Conflict, ConflictKind, Hold, KeptVersion, Version};
 use std::collections::BTreeSet;
@@ -1123,8 +1123,8 @@ fn take_files_as_edits(at: At<'_>, plan: BringPlan) -> Result<Brought, VcsError>
     })
 }
 
-/// S0, M, A1 to A3: a whole-state backup, then each set-aside path taken
-/// out where it still holds what the backup recorded, then the move.
+/// S0, M, A1 to A3: a whole-state restore point, then each set-aside path taken
+/// out where it still holds what the restore point recorded, then the move.
 fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Brought, VcsError> {
     let dir = at.dir;
     let to = plan.to.clone();
@@ -1165,7 +1165,7 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
     let (entry, snapshot) = match super::whole_state::already_kept(
         dir,
         &source,
-        BackupMark::SetAside,
+        RestorePointMark::SetAside,
         &files_at,
         &now_state,
     )? {
@@ -1174,7 +1174,7 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
             let (entry, whole) = super::whole_state::keep_whole_state(
                 dir,
                 &source,
-                Some(BackupMark::SetAside),
+                Some(RestorePointMark::SetAside),
                 Some(&files_at),
                 &now_state,
                 super::whole_state::Beside::Nothing,
@@ -1255,7 +1255,7 @@ fn keep(
     at: At<'_>,
     branch: &RawRefName,
     tip: &CommitId,
-    mark: Option<BackupMark>,
+    mark: Option<RestorePointMark>,
 ) -> Result<BackupWitness, VcsError> {
     let entry = GitVcs::write_backup_ref(
         at.dir,
@@ -1708,7 +1708,7 @@ fn moved(dir: &Path) -> VcsError {
     refused(dir, Why::Moved, None)
 }
 
-/// Keep the whole state of the checkout as a backup, where it differs from
+/// Keep the whole state of the checkout as a restore point, where it differs from
 /// HEAD.
 fn keep_whole_state(at: At<'_>, marker: &Marker) -> Result<Vec<BackupWitness>, VcsError> {
     let source = match &marker.start.on {
@@ -2548,7 +2548,7 @@ fn recover_carry(
         write::Finished::NotInStore => {
             return Err(VcsError::unreadable(
                 dir.to_path_buf(),
-                "the carry's backup or plan is not in the store",
+                "the carry's restore point or plan is not in the store",
             ))
         }
     })
@@ -2663,7 +2663,7 @@ fn refusal(dir: &Path, why: Why, now: &CheckoutView) -> VcsError {
 }
 
 /// What a carry's effect is measured against: the checkout as the carry
-/// found it, and the backups its store held then.
+/// found it, and the restore points its store held then.
 struct CarryBefore {
     seen: CheckoutView,
     backups: std::collections::BTreeMap<String, CommitId>,
@@ -2677,7 +2677,7 @@ impl CarryBefore {
         })
     }
 
-    /// The branch the carry moved or attached, and each backup it kept.
+    /// The branch the carry moved or attached, and each restore point it kept.
     fn effect(&self, dir: &Path, after: &CheckoutView) -> Result<Effect, VcsError> {
         let mut effects = vec![effect_between(dir, &self.seen, after)];
         for (name, tip) in backup_tips(dir)? {

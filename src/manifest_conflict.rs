@@ -711,12 +711,12 @@ pub(crate) fn continue_at_stop(
         let abort = crate::op_state::abort_command_at(workspace);
         let tail = match keeps {
             true => format!(
-                "or `{abort}` to put everything back as it was, keeping first as a backup each \
+                "or `{abort}` to put everything back as it was, keeping first as a restore point each \
                  edit and commit it would discard"
             ),
             false => format!(
                 "then run `{resume}`, or `{abort}` to put everything back as it was, keeping \
-                 first as a backup each edit and commit it would discard"
+                 first as a restore point each edit and commit it would discard"
             ),
         };
         text.push_str(&tail);
@@ -1061,7 +1061,7 @@ fn concluded_outside(
         ));
     }
     text.push_str(&format!(
-        "to put everything back as it was, keeping first as a backup each edit and commit it \
+        "to put everything back as it was, keeping first as a restore point each edit and commit it \
          would discard:\n  {abort}"
     ));
     Err(crate::refusal::refusal(

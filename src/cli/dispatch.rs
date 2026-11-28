@@ -966,7 +966,7 @@ fn drives_repositories(command: Option<&Commands>) -> bool {
             | Commands::Status { .. }
             | Commands::Log { .. }
             | Commands::Abort { .. }
-            | Commands::Backup { .. }
+            | Commands::RestorePoint { .. }
             | Commands::Sync { .. }
             | Commands::Land { .. }
             | Commands::CherryPick { .. }
@@ -2050,7 +2050,7 @@ pub fn run() -> anyhow::Result<()> {
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
             crate::switch::run_switch(&ctx, request)?;
         }
-        Some(Commands::Backup { action }) => match action {
+        Some(Commands::RestorePoint { action }) => match action {
             BackupAction::List { json, project } => {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
@@ -2617,11 +2617,23 @@ mod tests {
         ("status", &["status"], false),
         ("log", &["log"], false),
         ("abort", &["abort"], false),
-        ("backup list", &["backup", "list"], false),
-        ("backup drop", &["backup", "drop", "r", "x"], false),
-        ("backup show", &["backup", "show", "r", "x"], false),
-        ("backup restore", &["backup", "restore", "r", "x"], false),
-        ("backup prune", &["backup", "prune"], false),
+        ("restore-point list", &["restore-point", "list"], false),
+        (
+            "restore-point drop",
+            &["restore-point", "drop", "r", "x"],
+            false,
+        ),
+        (
+            "restore-point show",
+            &["restore-point", "show", "r", "x"],
+            false,
+        ),
+        (
+            "restore-point restore",
+            &["restore-point", "restore", "r", "x"],
+            false,
+        ),
+        ("restore-point prune", &["restore-point", "prune"], false),
         ("sync", &["sync"], true),
         ("land", &["land"], true),
         ("cherry-pick", &["cherry-pick", "c"], true),

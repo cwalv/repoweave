@@ -146,7 +146,7 @@ their own finding and plain `rwv materialize` removes what rwv authored.
 The refusal lists every path it would act on, so running once without a flag is
 how you see what is at stake. **What `--regenerate-drifted` discards is not
 recoverable through rwv**: the bytes are content rwv never accepted, so no
-digest, savepoint or copy of them exists anywhere in the workspace. Copy the
+digest, starting state or copy of them exists anywhere in the workspace. Copy the
 file aside first if you might want it back. `--adopt-drifted` discards nothing.
 
 Files with no difference never reach this fork, so the friction is paid only

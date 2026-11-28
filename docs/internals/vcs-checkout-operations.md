@@ -172,12 +172,12 @@ the files stand on, and writes only the backup. `conflicts` reads the recorded c
 sides and kinds in rwv's terms. `uncompared` says which of some paths the VCS does not
 compare with what it records, since a backup of the working copy would not keep them.
 
-`read_backup` serves `rwv backup show`: the list of paths the backup holds and how each
+`read_backup` serves `rwv restore-point show`: the list of paths the backup holds and how each
 differs from what stands, or one version printed as this checkout would write it. It
 writes nothing and needs a checkout, not only a store, because what "differs" and "as
 written" mean depend on the checkout.
 
-`restore_backup` serves `rwv backup restore`: a checkout write under the bracket that
+`restore_backup` serves `rwv restore-point restore`: a checkout write under the bracket that
 first keeps what stands as a new backup (marked `KeptBeforeRestore`), then writes the
 named versions. With `merge`, each is merged onto what stands with the backup's first
 parent as base, by the carry's own engine. A path whose current entry the VCS does not
@@ -192,7 +192,7 @@ plain detached one, as it was.
 operation, like every write, with one exception decided inside the backend: **`Whole` of
 the very backup a standing carry's marker or record names is that carry's walk-away**,
 accepted in every state of the carry and carried out under one marker. Core calls the
-one operation for `rwv backup restore <repo> <backup> --whole` whatever the state. A
+one operation for `rwv restore-point restore <repo> <backup> --whole` whatever the state. A
 carry's stop that waits on a hold is not an operation in progress, so `Paths` restores
 are accepted under it. `Whole` of any other backup while a held carry stop stands refuses
 `Stopped`, naming the carry's finish and its walk-away. Over a set-back, `Whole` of any

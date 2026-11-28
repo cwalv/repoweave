@@ -518,7 +518,7 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
         .status();
 }
 
-/// A backup restore over a checkout whose writer was killed while its git
+/// A restore-point restore over a checkout whose writer was killed while its git
 /// still runs refuses busy, naming that process, and writes nothing: it
 /// never reads the write as cut short and offers no walk-away.
 #[cfg(unix)]
@@ -529,10 +529,10 @@ fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
     w.held_lock_commit().kill();
     let abandoned = said(&w.run(&["doctor", "--fix", "--abandon-interrupted"]));
     let backup = abandoned
-        .split("kept as backup ")
+        .split("kept as restore point ")
         .nth(1)
         .and_then(|rest| rest.split_whitespace().next())
-        .unwrap_or_else(|| panic!("no backup named: {abandoned}"))
+        .unwrap_or_else(|| panic!("no restore point named: {abandoned}"))
         .trim_end_matches(',')
         .to_owned();
     w.member_moves();
@@ -543,8 +543,8 @@ fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
     let project = format!("projects/{PROJECT}");
 
     for args in [
-        vec!["backup", "restore", &project, &backup, "--whole"],
-        vec!["backup", "restore", &project, &backup],
+        vec!["restore-point", "restore", &project, &backup, "--whole"],
+        vec!["restore-point", "restore", &project, &backup],
     ] {
         let out = w.run(&args);
 

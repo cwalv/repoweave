@@ -102,7 +102,7 @@
           ]
         },
         {
-          "description": "On a branch other than the expected one, holding commits no other branch, remote-tracking branch or backup reaches.",
+          "description": "On a branch other than the expected one, holding commits no other branch, remote-tracking branch or restore point reaches.",
           "type": "string",
           "enum": [
             "on-branch-with-stray-commits"
@@ -797,23 +797,23 @@
         "copy",
         "resume",
         "restore",
-        "restore-backup",
+        "restore-restore-point",
         "create-checkout",
         "remove-checkout"
       ]
     },
-    "OrphanedSavepointKind": {
-      "description": "Classification of an orphaned savepoint, controlling `--fix` policy.",
+    "OrphanedStartingStateKind": {
+      "description": "Classification of an orphaned starting state, controlling `--fix` policy.",
       "oneOf": [
         {
-          "description": "Every tip filed under the key, the checkout's and each branch's, is reached by a branch, so dropping the savepoints loses no commit.",
+          "description": "Every tip filed under the key, the checkout's and each branch's, is reached by a branch, so dropping the starting states loses no commit.",
           "type": "string",
           "enum": [
             "redundant"
           ]
         },
         {
-          "description": "Some tip filed under the key is reached by no branch: a savepoint is the last pointer to it. `--fix` keeps each such tip as a backup, then drops the key's savepoints.",
+          "description": "Some tip filed under the key is reached by no branch: a starting state is the last pointer to it. `--fix` keeps each such tip as a restore point, then drops the key's starting states.",
           "type": "string",
           "enum": [
             "live"
@@ -1196,20 +1196,20 @@
         }
       }
     },
-    "RestoringBackup": {
-      "description": "The backup restore an interrupted one names, as the operands of the `rwv backup restore` that finishes it.",
+    "RestoringRestorePoint": {
+      "description": "The restore-point restore an interrupted one names, as the operands of the `rwv restore-point restore` that finishes it.",
       "type": "object",
       "required": [
-        "backup",
-        "path"
+        "path",
+        "restore_point"
       ],
       "properties": {
-        "backup": {
-          "description": "The backup, as `rwv backup list` names it.",
+        "path": {
+          "description": "The repo, by its workspace-relative path, as `rwv restore-point restore` takes it.",
           "type": "string"
         },
-        "path": {
-          "description": "The repo, by its workspace-relative path, as `rwv backup restore` takes it.",
+        "restore_point": {
+          "description": "The restore point, as `rwv restore-point list` names it.",
           "type": "string"
         }
       }
@@ -1304,7 +1304,7 @@
           ]
         },
         {
-          "description": "`rwv.toml` holds keys it does not take, and nothing else. `--fix` removes them, keeping the checkout as a backup first, and commits only that removal.",
+          "description": "`rwv.toml` holds keys it does not take, and nothing else. `--fix` removes them, keeping the checkout as a restore point first, and commits only that removal.",
           "type": "string",
           "enum": [
             "unknown-key"
@@ -2755,10 +2755,10 @@
               "type": "string"
             },
             "restoring": {
-              "description": "The backup an interrupted backup restore was putting back, which `rwv backup restore <path> <backup>` finishes.",
+              "description": "The restore point an interrupted restore-point restore was putting back, which `rwv restore-point restore <path> <restore-point>` finishes.",
               "anyOf": [
                 {
-                  "$ref": "#/definitions/RestoringBackup"
+                  "$ref": "#/definitions/RestoringRestorePoint"
                 },
                 {
                   "type": "null"
@@ -2793,11 +2793,11 @@
             "kind": {
               "type": "string",
               "enum": [
-                "orphaned-savepoint"
+                "orphaned-starting-state"
               ]
             },
             "op_id": {
-              "description": "Opaque op-id from the savepoint ref's trailing path component.",
+              "description": "Opaque op-id from the starting state ref's trailing path component.",
               "type": "string"
             },
             "path": {
@@ -2807,7 +2807,7 @@
               "description": "Safe-vs-live classification.",
               "allOf": [
                 {
-                  "$ref": "#/definitions/OrphanedSavepointKind"
+                  "$ref": "#/definitions/OrphanedStartingStateKind"
                 }
               ]
             },
@@ -2864,7 +2864,7 @@
           }
         },
         {
-          "description": "A ref under the savepoint namespace that no op id names. `--fix` keeps what it points at as a backup and removes the ref.",
+          "description": "A ref under the starting state namespace that no op id names. `--fix` keeps what it points at as a restore point and removes the ref.",
           "type": "object",
           "required": [
             "absolute_path",
@@ -2879,7 +2879,7 @@
             "kind": {
               "type": "string",
               "enum": [
-                "unrecognized-savepoint-ref"
+                "unrecognized-starting-state-ref"
               ]
             },
             "path": {
@@ -2899,7 +2899,7 @@
           }
         },
         {
-          "description": "A carry's stop or interrupted write names these backups, whose names the store no longer holds. `--fix` names them again.",
+          "description": "A carry's stop or interrupted write names these restore points, whose names the store no longer holds. `--fix` names them again.",
           "type": "object",
           "required": [
             "absolute_path",

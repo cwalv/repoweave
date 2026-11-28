@@ -4,7 +4,7 @@ Removing a branch, a workweave or a member is the one place a multi-repo tool ca
 work that single-repo git would also lose, and the one place it can lose it across
 repos at once. rwv holds a single bar there: **a verb never deletes what only the
 deleted thing holds, unless the operator names that loss, and a named loss is kept as a
-backup where a backup can exist.** This page states what each deleting verb removes,
+restore point where a restore point can exist.** This page states what each deleting verb removes,
 what keeps a branch alive, and what removing a store asks first.
 
 ## What belongs to a branch
@@ -53,10 +53,10 @@ Each flag lifts one clause and names what it gives up:
 
 | Flag | Lifts | Keeps first |
 |---|---|---|
-| `--discard-unlanded` | clause 1, the landed condition | the tip of each branch it deletes, as a backup; a detached HEAD's commits |
-| `--discard-uncommitted` | the dirt refusal | each checkout's uncommitted edits as a commit on its HEAD, then the backup |
+| `--discard-unlanded` | clause 1, the landed condition | the tip of each branch it deletes, as a restore point; a detached HEAD's commits |
+| `--discard-uncommitted` | the dirt refusal | each checkout's uncommitted edits as a commit on its HEAD, then the restore point |
 | `--delete-remote` | nothing: it also deletes each push branch of what belongs that has landed on the target's remote-tracking branch | its tip, locally |
-| `--delete-remote-unlanded <repo>` | the landed condition on that repo's push branch, an open pull request head included; needs `--discard-unlanded`; never the push branch of a declared-mode project branch (record it as a feature first) | its tip, as a backup; leased to the fetched tip |
+| `--delete-remote-unlanded <repo>` | the landed condition on that repo's push branch, an open pull request head included; needs `--discard-unlanded`; never the push branch of a declared-mode project branch (record it as a feature first) | its tip, as a restore point; leased to the fetched tip |
 | `--discard-unpublished` | the stores' refusal below | nothing: it goes with the store, and lists what went |
 
 No flag lifts clause 2 or 4. A pinned branch survives `--discard-unlanded`, and a branch
@@ -79,7 +79,7 @@ as last fetched:
 | Standing | Meaning | What deletes it |
 |---|---|---|
 | has landed | the branch it lands into reaches it | `rwv branch delete <W> --target <T> --delete-remote`, then `rwv push`, which publishes the dropped record |
-| holds only changes `<T>` already carries | it has not landed, but `<T>` carries every change it holds as other commits, as a replay or a squash leaves it | `--discard-unlanded --delete-remote-unlanded <repo>`, which keeps it as a backup first, then `rwv push` |
+| holds only changes `<T>` already carries | it has not landed, but `<T>` carries every change it holds as other commits, as a replay or a squash leaves it | `--discard-unlanded --delete-remote-unlanded <repo>`, which keeps it as a restore point first, then `rwv push` |
 | holds commits `<T>` does not reach | it holds a change `<T>` does not carry; publishing `<T>` and fetching may show it landed since | the same, as giving it up |
 
 Carrying every change is the fact `patch-equivalent` read the other way round: evidence
@@ -116,7 +116,7 @@ else holds what the store holds that no remote has.
 
 So before it removes a store, rwv asks **every store it removes**, a submodule store
 checked out or not included, what it holds that no remote-tracking branch of a remote the
-store has reaches: a branch, a tag, a backup, an operation's savepoint, edits the VCS set
+store has reaches: a branch, a tag, a restore point, an operation's starting state, edits the VCS set
 aside, a checked-out commit on no branch. It first fetches those remotes, so the answer
 is what the remotes hold now. The exception is a nested store that holds only what it
 fetched: no ref but branches and remote-tracking branches, each reached by its
@@ -129,8 +129,8 @@ The removal refuses before it changes anything in two cases:
 
 - **`dropped-repo-has-unique-commits`**: the store holds work no remote has. The refusal
   names each item, with the submodule's path where it is inside one. Publish or merge the
-  work, take back set-aside edits, or drop a backup you do not want with
-  `rwv backup drop`.
+  work, take back set-aside edits, or drop a restore point you do not want with
+  `rwv restore-point drop`.
 - **`remotes-unconfirmed`**: a remote did not answer, so the comparison cannot be made.
   Run the removal again when it answers, or remove the member and keep its clone with
   `rwv member remove <repo>` without `--delete`.
@@ -138,8 +138,8 @@ The removal refuses before it changes anything in two cases:
 `--discard-unpublished` lets the removal go on with the work no remote holds, judged
 against the remotes as last fetched, and lists what went. On `rwv land` it is accepted only
 with `--continue`, at the retire stop that listed what the stores hold; anywhere else it is
-refused (`inapplicable-flag`). No backup is kept for it,
-because the backup would be inside the store being removed. A removal that touches no
+refused (`inapplicable-flag`). No restore point is kept for it,
+because the restore point would be inside the store being removed. A removal that touches no
 submodule store asks no remote at all.
 
 A sync or landing that would prune a member the new entries drop, and meets either
@@ -150,7 +150,7 @@ checkout it was asked to prune is still on disk.
 
 ## Related
 
-- [Destructive operations](../destructive-operations.md): the policy of named consents and kept backups.
+- [Destructive operations](../destructive-operations.md): the policy of named consents and kept restore points.
 - [Workweave lifecycle](./workweave-lifecycle.md): where deletion sits in a workweave's life.
 - [Landing](./landing.md): `--retire` and the target the rule compares against.
-- [`rwv branch delete`](../../reference/cli.md#rwv-branch-delete-w---target-t---discard-unlanded---delete-remote---delete-remote-unlanded-repo---json---project-name) and [`rwv backup`](../../reference/cli.md#rwv-backup).
+- [`rwv branch delete`](../../reference/cli.md#rwv-branch-delete-w---target-t---discard-unlanded---delete-remote---delete-remote-unlanded-repo---json---project-name) and [`rwv restore-point`](../../reference/cli.md#rwv-restore-point).

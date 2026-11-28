@@ -24,9 +24,9 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
     Some(match spelling {
         "activate" => vec!["activate", PROJECT],
         "adopt" => vec!["adopt", "/nowhere/projects/web"],
-        "backup drop" => vec!["backup", "drop", LIB, "--all"],
-        "backup restore" => vec!["backup", "restore", LIB, "main/none"],
-        "backup prune" => vec!["backup", "prune"],
+        "restore-point drop" => vec!["restore-point", "drop", LIB, "--all"],
+        "restore-point restore" => vec!["restore-point", "restore", LIB, "main/none"],
+        "restore-point prune" => vec!["restore-point", "prune"],
         "branch create" => vec!["branch", "create", "zz"],
         "branch delete" => vec!["branch", "delete", "zz"],
         "branch rename" => vec!["branch", "rename", "zz"],
@@ -248,7 +248,7 @@ fn the_verbs_that_run_during_an_operation_run() {
             &["status"][..],
             &["log"],
             &["doctor"],
-            &["backup", "list"],
+            &["restore-point", "list"],
             &["branch", "list"],
             &["workweave", "list"],
         ] {

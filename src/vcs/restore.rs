@@ -1,5 +1,5 @@
 //! Abort's write: every checkout and branch an operation moved, put back
-//! to the savepoint it filed, keeping first whatever that discards.
+//! to the starting state it filed, keeping first whatever that discards.
 
 use super::{
     BackupWitness, BusyBy, Checkout, CheckoutView, CommitId, Effect, Operation, RawRefName,
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub struct RestoreTarget {
     pub what: RestoreWhat,
-    /// The key its savepoint is filed under. One plan may hold targets of
+    /// The key its starting state is filed under. One plan may hold targets of
     /// several keys, so a checkout switched off a branch under one frees
     /// that branch for a move filed under another.
     pub key: SavepointKey,
@@ -33,7 +33,7 @@ pub enum RestoreWhat {
         seen: Box<CheckoutView>,
         /// Where the operation's own recorded move left the checkout
         /// attached; `None` where it recorded none. A checkout attached as
-        /// neither this nor its savepoint was attached by someone else, and
+        /// neither this nor its starting state was attached by someone else, and
         /// is left where it stands.
         left: Option<Attached>,
     },
@@ -78,7 +78,7 @@ pub(crate) enum RestoreStep {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreLine {
-    /// At its savepoint already.
+    /// At its starting state already.
     Untouched,
     NoSavepoint,
     CheckoutGone,
@@ -88,7 +88,7 @@ pub enum RestoreLine {
         to: CommitId,
     },
     /// On another branch, or detached where it was attached or the reverse:
-    /// put back where the savepoint was taken, the branch it leaves
+    /// put back where the starting state was taken, the branch it leaves
     /// unmoved; `then` is that checkout's own line.
     SwitchBack {
         off: Option<RawRefName>,
@@ -112,11 +112,11 @@ pub enum RestoreLine {
     StoppedInTheWay {
         stopped: StoppedKind,
     },
-    /// At a tip neither the savepoint nor the operation names: left.
+    /// At a tip neither the starting state nor the operation names: left.
     Foreign {
         at: Option<CommitId>,
     },
-    /// Off the branch its savepoint names, which is gone or held by another
+    /// Off the branch its starting state names, which is gone or held by another
     /// checkout: left.
     CannotSwitchBack {
         branch: RawRefName,

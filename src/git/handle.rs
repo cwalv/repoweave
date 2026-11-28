@@ -3,8 +3,8 @@ use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::{printed_path, CanonicalPath};
 use crate::vcs::{
-    BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History,
-    Publish, RawRefName, SavepointDrop, SavepointFiling, Spelled, StoreView, Upstream,
+    BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, Publish,
+    RawRefName, RestorePointMark, SavepointDrop, SavepointFiling, Spelled, StoreView, Upstream,
 };
 use crate::vcs::{Checkout, CheckoutOps, Store, StoreId, StoreOps, VcsError};
 use std::collections::{BTreeMap, HashMap};
@@ -112,7 +112,7 @@ impl StoreOps for GitStore {
         &self,
         source: &BackupSource,
         tip: &CommitId,
-        mark: Option<BackupMark>,
+        mark: Option<RestorePointMark>,
     ) -> Result<(BackupWitness, Effect), VcsError> {
         let entry = GitVcs::write_backup_ref(&self.run_in(), source, &tip.clone().into(), mark)?;
         let effect = Effect::Backup {

@@ -21,11 +21,11 @@
 
 use super::records::FALLBACK_IDENTITY;
 use super::{scratch::copy_index, GitVcs, Scratch};
-use crate::vcs::{Backup, BackupMark, BackupSource, CommitId, ResolvedRevisionId, VcsError};
+use crate::vcs::{Backup, BackupSource, CommitId, ResolvedRevisionId, RestorePointMark, VcsError};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-const WHOLE_STATE: &str = "rwv backup of the working copy";
+const WHOLE_STATE: &str = "rwv restore-point of the working copy";
 const UNBORN: &str = "unborn";
 const RESTORE_TARGET: &str = "restore target ";
 const NEXT_COMMIT: &str = "rwv next-commit record";
@@ -41,7 +41,7 @@ pub(super) struct Kept {
     pub(super) clean: bool,
 }
 
-/// What a backup holds, read back. A backup that is a plain commit (a tip
+/// What a restore point holds, read back. A restore point that is a plain commit (a tip
 /// kept before a rewrite) holds its tree as both versions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Held {
@@ -313,15 +313,15 @@ pub(super) fn commit(
     })
 }
 
-/// Keep `snapshot` as a backup of `source` marked `mark`, its files standing
+/// Keep `snapshot` as a restore point of `source` marked `mark`, its files standing
 /// on `files_at`, `beside` what it keeps beside them.
-/// The backup of `source` marked `mark` that already holds exactly
+/// The restore point of `source` marked `mark` that already holds exactly
 /// `snapshot` over `files_at`, beside no plan: what a run cut short before
 /// its marker kept, which the run again reuses.
 pub(super) fn already_kept(
     checkout: &Path,
     source: &BackupSource,
-    mark: BackupMark,
+    mark: RestorePointMark,
     files_at: &CommitId,
     snapshot: &Snapshot,
 ) -> Result<Option<(Backup, CommitId)>, VcsError> {
@@ -364,7 +364,7 @@ pub(super) fn already_kept(
 pub(super) fn keep_whole_state(
     checkout: &Path,
     source: &BackupSource,
-    mark: Option<BackupMark>,
+    mark: Option<RestorePointMark>,
     files_at: Option<&CommitId>,
     snapshot: &Snapshot,
     beside: Beside<'_>,
@@ -379,7 +379,7 @@ pub(super) fn keep_whole_state(
 pub(super) fn keep_whole_state_now(
     checkout: &Path,
     source: &BackupSource,
-    mark: Option<BackupMark>,
+    mark: Option<RestorePointMark>,
     files_at: Option<&CommitId>,
     forced: &[String],
 ) -> Result<(Backup, Kept), VcsError> {
@@ -412,7 +412,7 @@ fn raw(store: &Path, id: &str) -> Result<RawCommit, VcsError> {
     })
 }
 
-/// What the backup at `commit` holds.
+/// What the restore point at `commit` holds.
 pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
     let k = raw(store, commit.as_str())?;
     let mut lines = k.message.lines();
@@ -438,7 +438,7 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
                 commit.as_str().to_owned(),
             ],
             store,
-            "a whole-state backup names no next-commit record",
+            "a whole-state restore point names no next-commit record",
         )
     })?;
     let third = parents.next().map(|p| commit_id(store, &p)).transpose()?;
@@ -457,7 +457,7 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
                     commit.as_str().to_owned(),
                 ],
                 store,
-                "a whole-state backup names a restore target it does not hold",
+                "a whole-state restore point names a restore target it does not hold",
             ))
         }
         None => (third, None),

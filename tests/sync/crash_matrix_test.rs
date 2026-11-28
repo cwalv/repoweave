@@ -79,7 +79,7 @@
 //!
 //! Override resume fidelity (one cell):
 //!   - `discard-local-commits` recorded at fresh start, crash mid-replay,
-//!     continue → the consent must still gate Phase 1' (tombstone savepoint
+//!     continue → the consent must still gate Phase 1' (tombstone starting state
 //!     preserved on cleanup, per `cleanup()` in sync.rs).
 //!
 //! Continue-after-source-mutation (one cell, pins design § 6's re-pin
@@ -315,7 +315,7 @@ fn plant_savepoint_at(repo: &Path, op_id: &str, sha: &str) {
     common::savepoint::plant_at(repo, op_id, sha);
 }
 
-/// `land` plants two savepoint refs per worktree pair: `<id>` on the
+/// `land` plants two starting state refs per worktree pair: `<id>` on the
 /// owner/source side, `<id>-target` on the target side — matching
 /// `restore_id_for` in `src/sync.rs`.
 fn target_op_id(op_id: &str) -> String {
@@ -480,7 +480,7 @@ fn assert_land_continued_clean(
 }
 
 /// Abort must restore the owner workspace to pre-op tips (recorded as
-/// savepoints) and clear all markers.
+/// starting states) and clear all markers.
 fn assert_land_aborted_clean(
     primary: &Workspace,
     ww: &Workspace,
@@ -531,7 +531,7 @@ fn assert_quiescent_land_aborted_clean(ww: &Workspace, ww_server_pre: &str, cell
 
 /// Cell `E(replay) / sync / owner-side`: record=replay, no work yet. This is
 /// the moment immediately after `guard_and_mark` returned. `--continue`
-/// re-enters replay (per-repo no-op since repos at savepoint tips).
+/// re-enters replay (per-repo no-op since repos at starting state tips).
 #[test]
 fn cell_e_replay_quiescent_land_continue_drives_to_clean_end_state() {
     let tmp = common::tempdir().unwrap();
@@ -681,8 +681,8 @@ fn cell_e_relock_quiescent_land_continue_drives_to_clean_end_state() {
 /// is journaled and cleanup runs.
 ///
 /// On abort: no relocked tips are journaled, so the attributable-tip table
-/// reduces to `{savepoint, mid-op}`. The project repo may have the auto-
-/// relock commit — which is one commit *past* the savepoint and NOT in
+/// reduces to `{starting state, mid-op}`. The project repo may have the auto-
+/// relock commit — which is one commit *past* the starting state and NOT in
 /// the relocked tips. That tip is **foreign** under the design § 5 rule:
 /// abort refuses for that repo. We assert exactly that.
 #[test]
@@ -920,7 +920,7 @@ fn cell_e_replay_land_lease_abort() {
 /// `/private/var` tempdirs, symlinked weaveroots), while the invocation CWD
 /// resolves canonically. Abort's workspace-identity comparisons must be
 /// canonical — textual comparison restores the lease-side repos under the
-/// wrong savepoint namespace and refuses with a spurious foreign-tip
+/// wrong starting state namespace and refuses with a spurious foreign-tip
 /// violation. Same cell as `cell_e_replay_land_lease_abort`, with every
 /// recorded path routed through a symlink.
 #[test]
@@ -1325,7 +1325,7 @@ fn cell_j_advance_target_land_owner_continue() {
 /// Abort from a partially-advanced state. The partially-advanced target
 /// server is at the recorded converged tip → classified as
 /// `RestoredFromConverged`. The not-yet-advanced target project is at the
-/// savepoint → classified as `Untouched`. Both reset back to pre-op.
+/// starting state → classified as `Untouched`. Both reset back to pre-op.
 #[test]
 fn cell_m_advance_target_land_owner_abort() {
     let tmp = common::tempdir().unwrap();
@@ -1447,8 +1447,8 @@ fn cell_m_advance_target_land_lease_abort() {
 /// Cell `J(advance-target) / land / owner-side`: target's server has been
 /// ff'd to the converged tip AND a post-crash foreign commit was added on
 /// top of that tip (modeling: "another agent built on the advanced target
-/// after our crash"). Abort keeps that tip as a backup, puts the target's
-/// server back at its savepoint, and ends the op.
+/// after our crash"). Abort keeps that tip as a restore point, puts the target's
+/// server back at its starting state, and ends the op.
 #[test]
 fn cell_j_advance_target_land_foreign_tip_is_kept_and_restored() {
     let tmp = common::tempdir().unwrap();
@@ -1631,17 +1631,17 @@ fn cell_e_retire_land_owner_continue_when_reconciled() {
 }
 
 /// Regression: `land --retire` leaks live-orphaned pre-op
-/// savepoints. Phase order is `… → retire → cleanup`, so retire deletes the
-/// workweave BEFORE cleanup drops savepoints. The buggy cleanup dropped
-/// savepoints through the now-deleted workweave paths (`ctx.cwd_project_dir`,
+/// starting states. Phase order is `… → retire → cleanup`, so retire deletes the
+/// workweave BEFORE cleanup drops starting states. The buggy cleanup dropped
+/// starting states through the now-deleted workweave paths (`ctx.cwd_project_dir`,
 /// `ctx.cwd_workspace_dir.join(repo)`), which silently no-op while the ref
 /// survives in the shared clone refdb (`refs/rwv/*` is not worktree-local, and
 /// `git worktree remove` never prunes it). With rebase-by-default the pre-op
 /// tip becomes unreachable → `rwv doctor` classifies it "Live" and refuses to
-/// auto-drop → every retire leaks one savepoint.
+/// auto-drop → every retire leaks one starting state.
 ///
 /// The workweave's server/project repos are `git worktree add`ed from the
-/// primary's clones, so any savepoint ref planted in the workweave lives in
+/// primary's clones, so any starting state ref planted in the workweave lives in
 /// the primary's (surviving) refdb. After a successful retire+cleanup, NO
 /// `refs/rwv/pre-op/<op_id>` (source side) and NO `…-target` (target side) may
 /// remain in the surviving canonical repos.
@@ -1682,11 +1682,11 @@ fn cell_retire_land_drops_savepoints_in_surviving_clone() {
     let (source_ref, target_ref) = (op_id, target_id.as_str());
     assert!(
         filed(&primary.server_dir, source_ref),
-        "fixture must plant the source-side savepoint in the shared refdb"
+        "fixture must plant the source-side starting state in the shared refdb"
     );
     assert!(
         filed(&primary.project_dir, source_ref),
-        "fixture must plant the source-side project savepoint in the shared refdb"
+        "fixture must plant the source-side project starting state in the shared refdb"
     );
 
     // ww and primary share tips: merged-check passes, retire deletes the ww,
@@ -1703,19 +1703,19 @@ fn cell_retire_land_drops_savepoints_in_surviving_clone() {
     // fix these refs survive (cleanup hit the deleted workweave paths).
     assert!(
         !filed(&primary.server_dir, source_ref),
-        "source-side server savepoint {source_ref} leaked into the surviving clone refdb after retire"
+        "source-side server starting state {source_ref} leaked into the surviving clone refdb after retire"
     );
     assert!(
         !filed(&primary.project_dir, source_ref),
-        "source-side project savepoint {source_ref} leaked into the surviving clone refdb after retire"
+        "source-side project starting state {source_ref} leaked into the surviving clone refdb after retire"
     );
     assert!(
         !filed(&primary.server_dir, target_ref),
-        "target-side server savepoint {target_ref} leaked after retire"
+        "target-side server starting state {target_ref} leaked after retire"
     );
     assert!(
         !filed(&primary.project_dir, target_ref),
-        "target-side project savepoint {target_ref} leaked after retire"
+        "target-side project starting state {target_ref} leaked after retire"
     );
 }
 
@@ -1968,9 +1968,9 @@ fn abort_leaves_a_target_repo_stopped_in_someone_elses_merge() {
     assert!(!ww.root.join(".rwv-op").exists(), "the abort ends the op");
 }
 
-/// A target repo the landing never moved, its savepoint taken at a commit
+/// A target repo the landing never moved, its starting state taken at a commit
 /// of its own that someone then reset its branch off: abort leaves the
-/// branch, and keeps that commit as a backup before it drops the savepoint,
+/// branch, and keeps that commit as a restore point before it drops the starting state,
 /// so it is left on a ref.
 #[test]
 fn abort_keeps_the_savepoint_of_an_unmoved_target_repo_no_branch_reaches() {
@@ -2004,7 +2004,7 @@ fn abort_keeps_the_savepoint_of_an_unmoved_target_repo_no_branch_reaches() {
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert!(
         String::from_utf8_lossy(&out.stdout)
-            .contains("it held before this operation is kept as backup"),
+            .contains("it held before this operation is kept as restore point"),
         "{}",
         common::cli::describe(&out)
     );
@@ -2120,7 +2120,7 @@ fn cell_continue_after_the_target_moved_refuses_and_abort_ends_it() {
     assert_eq!(
         common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
         ww_server_before,
-        "the source is at its savepoint"
+        "the source is at its starting state"
     );
 }
 
@@ -2156,7 +2156,7 @@ fn make_primary_ahead_sync(parent: &Path) -> (Workspace, Workspace, String, Stri
     (primary, ww, initial_sha, primary_server_tip)
 }
 
-/// A kill before any repo advances: every repo is at its savepoint, and
+/// A kill before any repo advances: every repo is at its starting state, and
 /// abort leaves each untouched.
 #[test]
 fn cell_replay_no_advances_abort_all_untouched() {
@@ -2190,12 +2190,12 @@ fn cell_replay_no_advances_abort_all_untouched() {
     assert_eq!(
         common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]),
         ww_server_pre,
-        "[cell1] abort must leave ww's server at savepoint (Untouched)"
+        "[cell1] abort must leave ww's server at starting state (Untouched)"
     );
     assert_eq!(
         common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]),
         ww_project_pre,
-        "[cell1] abort must leave ww's project at savepoint (Untouched)"
+        "[cell1] abort must leave ww's project at starting state (Untouched)"
     );
     // Markers cleared.
     assert!(
@@ -2205,7 +2205,7 @@ fn cell_replay_no_advances_abort_all_untouched() {
 }
 
 /// A kill mid-fan-out, the server fast-forwarded and the project at its
-/// savepoint: abort puts the server back and leaves the project untouched.
+/// starting state: abort puts the server back and leaves the project untouched.
 #[test]
 fn cell_replay_mid_fanout_server_advanced_abort_restores_it() {
     let tmp = common::tempdir().unwrap();
@@ -2254,7 +2254,7 @@ fn cell_replay_mid_fanout_server_advanced_abort_restores_it() {
     assert_eq!(
         common::git_in(&ww.project_dir, &["rev-parse", "HEAD"]),
         ww_project_pre,
-        "[cell2] abort must leave ww's project at savepoint (Untouched)"
+        "[cell2] abort must leave ww's project at starting state (Untouched)"
     );
     assert!(
         !ww.root.join(".rwv-op").exists(),

@@ -662,7 +662,7 @@ fn switching_from_a_detached_project_repo_keeps_what_it_held_and_ends_on_a_branc
     succeed(&["switch", "main"], ws);
 
     assert_eq!(head_branch(&project).as_deref(), Some("main"));
-    let backups = succeed(&["backup", "list"], ws);
+    let backups = succeed(&["restore-point", "list"], ws);
     assert!(backups.contains(&stranded[..7]), "{backups}");
 }
 

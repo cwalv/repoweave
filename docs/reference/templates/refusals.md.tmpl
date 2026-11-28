@@ -107,7 +107,7 @@ run `rwv`, or absolute.
 already holds a clone of the same repository, and the incoming clone holds
 something this weave's clone lacks: the commit the incoming `rwv.lock` pins, a
 commit its HEAD or one of its refs names, an uncommitted edit, edits the VCS
-set aside, or a backup rwv kept.
+set aside, or a restore point rwv kept.
 
 **Why.** This weave's clone is the one both projects use from then on, and
 the incoming clone, which it stands in for, is removed once the adoption ends.
@@ -323,8 +323,8 @@ so the previous state is intact.
 member remove --delete`, carries work no other clone reaches. In the primary
 weave, where the clone is the repo's only store, that is anything the store
 holds whose commits no remote-tracking branch of a remote it has reaches,
-each named: a branch, a tag, a [backup](../explanation/destructive-operations.md),
-an operation's savepoint, edits the VCS set aside, or a checked-out commit on
+each named: a branch, a tag, a [restore point](../explanation/destructive-operations.md),
+an operation's starting state, edits the VCS set aside, or a checked-out commit on
 no branch. Every submodule store the removal removes is asked the same,
 checked out or not: each inside the clone, and each a workweave's checkout
 keeps, which `rwv workweave delete` and `rwv land --retire` remove too. What
@@ -336,15 +336,15 @@ worktree tip the canonical clone does not contain.
 
 **Why.** Dropping a repo removes its checkout. If it holds the only copy of
 some work, removal destroys it, and no `rwv abort` recovers work that was
-never anywhere else. A backup and a set-aside edit are the only copy by
+never anywhere else. A restore point and a set-aside edit are the only copy by
 construction, so they count.
 
 **Exits.** Push the commits to their remote, or merge them somewhere that
 survives; take back edits set aside and commit them; then re-run `rwv member
-remove --delete`. `rwv backup list` shows the
-backups and what each holds; `rwv backup drop <repo> <name>` drops the ones that are
-not wanted; the refusal prints that line with the backups it names. `rwv
-doctor --fix` keeps a savepoint no operation holds as a backup. Other
+remove --delete`. `rwv restore-point list` shows the
+restore points and what each holds; `rwv restore-point drop <repo> <name>` drops the ones that are
+not wanted; the refusal prints that line with the restore points it names. `rwv
+doctor --fix` keeps a starting state no operation holds as a restore point. Other
 work that is genuinely unwanted is deleted with the VCS (the branch or tag
 deleted, the set-aside edits dropped), so the loss is a deliberate act, or
 let go whole with `--discard-unpublished` (`rwv member remove <repo> --delete
@@ -476,7 +476,7 @@ commit the landing wrote in its target that another lock pins, or something
 abort could not read. The verdict is the same whichever workspace of the op
 abort runs from.
 
-**Why.** Abort puts each ref back at its savepoint, keeping first every tip
+**Why.** Abort puts each ref back at its starting state, keeping first every tip
 and working copy it discards, in one slot per branch and per checkout. What
 it cannot move, or a target branch something other than the landing moved
 since, it refuses rather than move someone else's work under them.
@@ -577,7 +577,7 @@ kill, and putting it back would undo it. rwv does neither on its own.
 
 **Exits.** `--abandon-interrupted`, on the operation's own `--continue` or on
 `rwv abort`, ends the write where the checkout stands, keeps what the write
-held as a backup (`rwv backup list`), and goes on. `rwv abort` without it
+held as a restore point (`rwv restore-point list`), and goes on. `rwv abort` without it
 restores everything else and leaves the record for a rerun.
 
 ### `invalid-ref-name`
@@ -887,8 +887,8 @@ present and the exits are resume-or-abort rather than retry.
 or resets) is recorded in this workspace or leases it, and the verb is not one
 that runs during it. Those
 are the verbs that only read (`rwv status`, `rwv log`, `rwv doctor`, `rwv
-backup list`, `rwv branch list`, `rwv workweave list`), `rwv doctor --fix`,
-whose repairs leave the operation's savepoints and record as they stand, the
+restore-point list`, `rwv branch list`, `rwv workweave list`), `rwv doctor --fix`,
+whose repairs leave the operation's starting states and record as they stand, the
 operation's own `--continue`, and `rwv abort`. Every other verb refuses before
 it reads or writes anything.
 
@@ -1016,7 +1016,7 @@ rebase's result, as `rwv land` and `rwv sync` rebase a member or the project,
 `--continue --take-as-finished` takes the branch as it stands as the
 integration's result: the relock pins it, no pin elsewhere is moved by a guess
 at which commit became which, the operation records the tip it took for that
-repo, and the rebased backup of the tip the rebase left is kept after the
+repo, and the rebased restore point of the tip the rebase left is kept after the
 operation ends. A carry's result is not taken this way. `rwv abort` puts back
 what the operation moved, keeping first, in the branch's slot, any tip it resets
 that holds a commit nothing else reaches, such as an amended one. Then rerun the
@@ -1121,20 +1121,20 @@ command, for example `rwv integration swap npm-workspaces pnpm-workspaces`.
 After a hand edit of `rwv.toml` that enabled both, `rwv doctor` names the pair
 as `config-rejected`, and turning either one off with the verb clears it.
 
-### `savepoint-unfiled`
+### `starting-state-unfiled`
 
 **Condition.** An operation that moves repos (`rwv land`, `rwv sync`, `rwv pull`,
 `rwv update --remote`, `rwv cherry-pick`, `rwv member move`, `rwv adopt`) could not
-write the savepoint it keeps of a repo before moving it, so it did not start, or a
+write the starting state it keeps of a repo before moving it, so it did not start, or a
 resumed port did not go on. The message names the repo and what the VCS said.
 
-**Why.** `rwv abort` puts a repo back only from its savepoint. An operation
+**Why.** `rwv abort` puts a repo back only from its starting state. An operation
 that moved a repo it holds none of could not be undone, so it moves nothing
-until every savepoint is written.
+until every starting state is written.
 
-**Exits.** Clear what kept the VCS from writing the savepoint (the message says;
-a ref named like the savepoint namespace, a full disk, a store that cannot be
-written), then rerun the verb. The savepoints already written were dropped and
+**Exits.** Clear what kept the VCS from writing the starting state (the message says;
+a ref named like the starting state namespace, a full disk, a store that cannot be
+written), then rerun the verb. The starting states already written were dropped and
 nothing moved.
 
 ### `selector-matched-nothing`

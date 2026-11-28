@@ -1,9 +1,9 @@
-//! `rwv backup list`, `drop` and `prune`: the backups a weave's repos hold, and
+//! `rwv restore-point list`, `drop` and `prune`: the restore points a weave's repos hold, and
 //! the pin rule that governs dropping them.
 //!
-//! A backup is kept by the VCS under its own spelling; this module holds only
+//! A restore point is kept by the VCS under its own spelling; this module holds only
 //! the names the seam handed it. What a drop may not do is leave a live pin
-//! reached by no branch, remote-tracking branch or backup, and a pin is live
+//! reached by no branch, remote-tracking branch or restore point, and a pin is live
 //! in every project of the weave, not only the one the verb runs in.
 
 use std::collections::BTreeMap;
@@ -20,16 +20,16 @@ use crate::manifest::{Manifest, ProjectName, RepoOperand, RepoPath};
 use crate::parallel::OutputMode;
 use crate::pins::{live_pins, LivePin};
 use crate::vcs::{
-    project_vcs, vcs_for, Backup, BackupHeld, BackupKept, BackupMark, BackupWitness, CommitId,
-    DestroyProof, HeldState, ListedBackup, Operation, RemoteTracking, Vcs, VcsError,
+    project_vcs, vcs_for, Backup, BackupHeld, BackupKept, BackupWitness, CommitId, DestroyProof,
+    HeldState, ListedBackup, Operation, RemoteTracking, RestorePointMark, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, WorkspaceContext};
 
-pub const BACKUP_SCHEMA_URL: &str = crate::schema_url::schema_url!("backup");
-pub const BACKUP_SHOW_SCHEMA_URL: &str = crate::schema_url::schema_url!("backup-show");
-pub const BACKUP_RESTORE_SCHEMA_URL: &str = crate::schema_url::schema_url!("backup-restore");
+pub const BACKUP_SCHEMA_URL: &str = crate::schema_url::schema_url!("restore-point");
+pub const BACKUP_SHOW_SCHEMA_URL: &str = crate::schema_url::schema_url!("restore-point-show");
+pub const BACKUP_RESTORE_SCHEMA_URL: &str = crate::schema_url::schema_url!("restore-point-restore");
 
-/// How a path a backup holds stands against this workspace's checkout.
+/// How a path a restore point holds stands against this workspace's checkout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum DiffersOutput {
@@ -39,9 +39,9 @@ pub enum DiffersOutput {
     NextCommit,
     /// The file and the version recorded for the next commit differ.
     Both,
-    /// The backup holds the path and the checkout does not.
+    /// The restore point holds the path and the checkout does not.
     AbsentHere,
-    /// The checkout holds the path and the backup does not.
+    /// The checkout holds the path and the restore point does not.
     AbsentThere,
 }
 
@@ -58,7 +58,7 @@ impl From<crate::vcs::Differs> for DiffersOutput {
     }
 }
 
-/// One path a backup holds that differs from what stands.
+/// One path a restore point holds that differs from what stands.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct ShownPathOutput {
     pub path: String,
@@ -67,10 +67,10 @@ pub struct ShownPathOutput {
     pub carried: bool,
 }
 
-/// One backup `rwv backup show` read.
+/// One restore point `rwv restore-point show` read.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct ShownBackupOutput {
-    /// The name `rwv backup list` gives it.
+pub struct ShownRestorePointOutput {
+    /// The name `rwv restore-point list` gives it.
     pub name: String,
     /// The paths it holds that differ from what stands; empty where none does.
     pub paths: Vec<ShownPathOutput>,
@@ -78,15 +78,15 @@ pub struct ShownBackupOutput {
     pub held: Vec<HeldCommitOutput>,
 }
 
-/// The envelope `rwv backup show --json` prints.
+/// The envelope `rwv restore-point show --json` prints.
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct BackupShowJsonOutput {
+pub struct RestorePointShowJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
-    /// The repo as `rwv backup show` names it: its workspace-relative path,
+    /// The repo as `rwv restore-point show` names it: its workspace-relative path,
     /// or `projects/<name>` for the project repo.
     pub path: String,
-    pub backups: Vec<ShownBackupOutput>,
+    pub restore_points: Vec<ShownRestorePointOutput>,
 }
 
 /// Why a restore left a path as it stands.
@@ -107,17 +107,18 @@ pub struct LeftPathOutput {
     pub why: LeftWhyOutput,
 }
 
-/// The envelope `rwv backup restore --json` prints.
+/// The envelope `rwv restore-point restore --json` prints.
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct BackupRestoreJsonOutput {
+pub struct RestorePointRestoreJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
-    /// The repo as `rwv backup restore` names it: its workspace-relative
+    /// The repo as `rwv restore-point restore` names it: its workspace-relative
     /// path, or `projects/<name>` for the project repo.
     pub path: String,
-    /// The backup restored from.
+    /// The restore point restored from.
+    #[serde(rename = "restore_point")]
     pub backup: String,
-    /// The backup that keeps what stood before the restore.
+    /// The restore point that keeps what stood before the restore.
     pub kept: String,
     /// The paths the restore wrote.
     pub wrote: Vec<String>,
@@ -130,7 +131,7 @@ pub struct BackupRestoreJsonOutput {
 
 const LISTED_COMMITS_CAP: usize = 20;
 
-/// One repo whose backups a verb acts on: its operand spelling, where its
+/// One repo whose restore points a verb acts on: its operand spelling, where its
 /// clone sits, and the backend that keeps its refs.
 struct BackupRepo {
     operand: RepoOperand,
@@ -240,8 +241,8 @@ fn repo_named(
             else {
                 return Err(crate::untokened!(
                     Owed,
-                    "`{operand}` is no repo in this weave; `rwv backup list` names the repos \
-                 that hold backups"
+                    "`{operand}` is no repo in this weave; `rwv restore-point list` names the repos \
+                 that hold restore points"
                 ));
             };
             Ok(BackupRepo {
@@ -263,40 +264,40 @@ pub struct HeldCommitOutput {
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct BackupOutput {
-    /// The name `rwv backup drop` takes.
+pub struct RestorePointOutput {
+    /// The name `rwv restore-point drop` takes.
     pub name: String,
-    /// The commit the backup holds.
+    /// The commit the restore point holds.
     pub tip: CommitId,
     /// `rebased` for a branch a rebase rewrote; absent for any other.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub mark: Option<BackupMark>,
-    /// A branch reaches everything the backup holds, so dropping it loses
+    pub mark: Option<RestorePointMark>,
+    /// A branch reaches everything the restore point holds, so dropping it loses
     /// nothing.
     pub redundant: bool,
-    /// The commits the backup holds that no branch reaches, newest first.
+    /// The commits the restore point holds that no branch reaches, newest first.
     pub held: Vec<HeldCommitOutput>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
-pub struct RepoBackupsOutput {
-    /// The repo as `rwv backup drop` names it: its workspace-relative path, or
+pub struct RepoRestorePointsOutput {
+    /// The repo as `rwv restore-point drop` names it: its workspace-relative path, or
     /// `projects/<name>` for the project repo.
     pub path: String,
-    pub backups: Vec<BackupOutput>,
+    pub restore_points: Vec<RestorePointOutput>,
 }
 
-/// The envelope `rwv backup list --json` prints.
+/// The envelope `rwv restore-point list --json` prints.
 #[derive(Debug, Serialize, JsonSchema)]
-pub struct BackupJsonOutput {
+pub struct RestorePointJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
-    /// Only repos that hold a backup.
-    pub repos: Vec<RepoBackupsOutput>,
+    /// Only repos that hold a restore point.
+    pub repos: Vec<RepoRestorePointsOutput>,
 }
 
-fn output_of(listed: &ListedBackup) -> BackupOutput {
-    BackupOutput {
+fn output_of(listed: &ListedBackup) -> RestorePointOutput {
+    RestorePointOutput {
         name: listed.backup.name.to_string(),
         tip: listed.backup.tip.id().clone(),
         mark: listed.backup.mark,
@@ -314,15 +315,18 @@ fn output_of(listed: &ListedBackup) -> BackupOutput {
 }
 
 fn listing_error(repo: &BackupRepo, e: VcsError) -> anyhow::Error {
-    anyhow::Error::new(e).context(format!("{}: could not list its backups", repo.operand))
+    anyhow::Error::new(e).context(format!(
+        "{}: could not list its restore points",
+        repo.operand
+    ))
 }
 
-/// Every backup the project's repos hold, as `rwv status` reports them: the
-/// repos that hold one, with what each backup holds.
+/// Every restore point the project's repos hold, as `rwv status` reports them: the
+/// repos that hold one, with what each restore point holds.
 pub(crate) fn held_by_project(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
-) -> anyhow::Result<Vec<RepoBackupsOutput>> {
+) -> anyhow::Result<Vec<RepoRestorePointsOutput>> {
     let (_, repos) = repos_of_project(views, ctx)?;
     let mut held = Vec::new();
     for repo in &repos {
@@ -330,16 +334,16 @@ pub(crate) fn held_by_project(
             .listed_backups(repo.vcs.as_ref(), &repo.dir, RemoteTracking::Counted)
             .map_err(|e| listing_error(repo, e))?;
         if !listed.is_empty() {
-            held.push(RepoBackupsOutput {
+            held.push(RepoRestorePointsOutput {
                 path: repo.operand.to_string(),
-                backups: listed.iter().map(output_of).collect(),
+                restore_points: listed.iter().map(output_of).collect(),
             });
         }
     }
     Ok(held)
 }
 
-/// `rwv backup list`: every backup the project's repos hold.
+/// `rwv restore-point list`: every restore point the project's repos hold.
 pub fn run_list(ctx: &WorkspaceContext, output: OutputMode) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
     let (_, repos) = repos_of_project(views, ctx)?;
@@ -353,13 +357,13 @@ pub fn run_list(ctx: &WorkspaceContext, output: OutputMode) -> anyhow::Result<()
         }
     }
     if output.is_json() {
-        let envelope = BackupJsonOutput {
+        let envelope = RestorePointJsonOutput {
             schema_url: BACKUP_SCHEMA_URL.to_owned(),
             repos: held
                 .iter()
-                .map(|(path, listed)| RepoBackupsOutput {
+                .map(|(path, listed)| RepoRestorePointsOutput {
                     path: path.clone(),
-                    backups: listed.iter().map(output_of).collect(),
+                    restore_points: listed.iter().map(output_of).collect(),
                 })
                 .collect(),
         };
@@ -367,7 +371,7 @@ pub fn run_list(ctx: &WorkspaceContext, output: OutputMode) -> anyhow::Result<()
         return Ok(());
     }
     if held.is_empty() {
-        outln!("no backups");
+        outln!("no restore points");
         return Ok(());
     }
     for (path, listed) in &held {
@@ -379,7 +383,7 @@ pub fn run_list(ctx: &WorkspaceContext, output: OutputMode) -> anyhow::Result<()
             }
             if entry.held.len() > LISTED_COMMITS_CAP {
                 outln!(
-                    "    ... and {} more (`rwv backup list --json` lists them all)",
+                    "    ... and {} more (`rwv restore-point list --json` lists them all)",
                     entry.held.len() - LISTED_COMMITS_CAP
                 );
             }
@@ -400,7 +404,7 @@ fn backup_line(entry: &ListedBackup) -> String {
 }
 
 /// Refuse to drop `dropping` from `repo` when that would leave a live pin
-/// reached by no branch, remote-tracking branch or backup, naming the locks.
+/// reached by no branch, remote-tracking branch or restore point, naming the locks.
 fn apply_pin_rule(
     views: &crate::views::Views,
     repo: &BackupRepo,
@@ -432,7 +436,7 @@ fn apply_pin_rule(
     ))
 }
 
-/// A backup a listing of `dir` read just now, as the witness a drop takes.
+/// A restore point a listing of `dir` read just now, as the witness a drop takes.
 fn witness(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -445,7 +449,7 @@ fn witness(
     ))
 }
 
-/// Drop `backup` of `dir` on the proof `prove` mints from its witness.
+/// Drop `restore_point` of `dir` on the proof `prove` mints from its witness.
 pub(crate) fn drop_proved(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -463,23 +467,23 @@ pub(crate) fn drop_proved(
     }
 }
 
-/// What a checkout naming a backup is doing with it, and the step that
+/// What a checkout naming a restore point is doing with it, and the step that
 /// frees it.
 fn held_by(operand: &RepoOperand, name: &str, held: &BackupHeld) -> String {
     let at = held.by.display();
     match &held.state {
         HeldState::Interrupted(Operation::RestoreBackup) => format!(
-            "a restore of backup {name} was cut short in {at}; `rwv backup restore {operand} \
+            "a restore of restore point {name} was cut short in {at}; `rwv restore-point restore {operand} \
              {name}` there finishes it"
         ),
         HeldState::Interrupted(op) => format!(
-            "{} was cut short in {at} and names backup {name}; finish it, or walk away \
-             from it with `rwv backup restore {operand} {name} --whole` there",
+            "{} was cut short in {at} and names restore point {name}; finish it, or walk away \
+             from it with `rwv restore-point restore {operand} {name} --whole` there",
             crate::wire_token::wire_token(op)
         ),
         HeldState::Stopped(_) => format!(
-            "a stop in {at} waits on backup {name}; clear what it waits on and finish \
-             it, or walk away from it with `rwv backup restore {operand} {name} --whole` there"
+            "a stop in {at} waits on restore point {name}; clear what it waits on and finish \
+             it, or walk away from it with `rwv restore-point restore {operand} {name} --whole` there"
         ),
     }
 }
@@ -488,8 +492,8 @@ fn kept_line(operand: &RepoOperand, name: &str, kept: &BackupKept) -> Option<Str
     match kept {
         BackupKept::Held(held) => Some(held_by(operand, name, held)),
         BackupKept::SoleHome => Some(format!(
-            "backup {name} is the only home of versions rwv kept for you (see them with \
-             `rwv backup show {operand} {name}`)"
+            "restore point {name} is the only home of versions rwv kept for you (see them with \
+             `rwv restore-point show {operand} {name}`)"
         )),
         BackupKept::NotRedundant | BackupKept::NotRebased | BackupKept::Gone => None,
     }
@@ -537,7 +541,7 @@ fn checkout_here(
     Ok((checkout, view))
 }
 
-/// `rwv backup show <repo> <name> [-- <path>]`.
+/// `rwv restore-point show <repo> <name> [-- <path>]`.
 pub fn run_show(
     ctx: &WorkspaceContext,
     operand: &RepoOperand,
@@ -548,7 +552,7 @@ pub fn run_show(
     if let ([_, _, ..], Some((path, _))) = (names, &version) {
         crate::refuse!(
             crate::refusal::RefusalKind::InapplicableFlag,
-            "rwv backup show: a version of {path} is read from one backup, and {} are named; \
+            "rwv restore-point show: a version of {path} is read from one restore point, and {} are named; \
              name one",
             names.len()
         );
@@ -556,7 +560,7 @@ pub fn run_show(
     let views = crate::views::Views::new();
     if let Some((path, version)) = version {
         let [name] = names else {
-            unreachable!("one backup is named for a version, as refused above")
+            unreachable!("one restore point is named for a version, as refused above")
         };
         return show_version(&views, ctx, operand, name, path, version);
     }
@@ -565,10 +569,10 @@ pub fn run_show(
         shown.push(read_shown(&views, ctx, operand, name)?);
     }
     if output.is_json() {
-        let envelope = BackupShowJsonOutput {
+        let envelope = RestorePointShowJsonOutput {
             schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
             path: operand.to_string(),
-            backups: shown,
+            restore_points: shown,
         };
         outln!("{}", serde_json::to_string_pretty(&envelope)?);
         return Ok(());
@@ -578,17 +582,17 @@ pub fn run_show(
             if at > 0 {
                 outln!();
             }
-            outln!("backup {}:", backup.name);
+            outln!("restore point {}:", backup.name);
         }
         print_shown(backup);
     }
     Ok(())
 }
 
-fn print_shown(backup: &ShownBackupOutput) {
+fn print_shown(backup: &ShownRestorePointOutput) {
     if backup.paths.is_empty() {
         outln!(
-            "backup {} holds nothing that differs from what stands",
+            "restore point {} holds nothing that differs from what stands",
             backup.name
         );
     }
@@ -598,7 +602,7 @@ fn print_shown(backup: &ShownBackupOutput) {
             DiffersOutput::NextCommit => "the next-commit version differs",
             DiffersOutput::Both => "the file and the next-commit version differ",
             DiffersOutput::AbsentHere => "absent here",
-            DiffersOutput::AbsentThere => "absent in the backup",
+            DiffersOutput::AbsentThere => "absent in the restore point",
         };
         let carried = if p.carried { " (carried)" } else { "" };
         outln!("{}  {how}{carried}", p.path);
@@ -616,7 +620,7 @@ fn read_shown(
     ctx: &WorkspaceContext,
     operand: &RepoOperand,
     name: &str,
-) -> anyhow::Result<ShownBackupOutput> {
+) -> anyhow::Result<ShownRestorePointOutput> {
     use crate::vcs::{BackupRead, BackupReading};
     let (checkout, seen) = checkout_here(views, ctx, operand)?;
     let backup = crate::vcs::BackupName::new(name);
@@ -636,7 +640,7 @@ fn read_shown(
         .find(|listed| listed.backup.name == backup)
         .map(|listed| listed.held)
         .unwrap_or_default();
-    Ok(ShownBackupOutput {
+    Ok(ShownRestorePointOutput {
         name: name.to_owned(),
         paths: paths
             .into_iter()
@@ -677,7 +681,7 @@ fn show_version(
         BackupReading::Bytes(None) => {
             return Err(crate::untokened!(
                 Owed,
-                "backup {name} holds {path} as absent"
+                "restore point {name} holds {path} as absent"
             ));
         }
         BackupReading::Paths(_) => unreachable!("a version reads bytes"),
@@ -685,7 +689,7 @@ fn show_version(
     Ok(())
 }
 
-/// `rwv backup restore <repo> <name> ...`.
+/// `rwv restore-point restore <repo> <name> ...`.
 pub fn run_restore(
     ctx: &WorkspaceContext,
     operand: &RepoOperand,
@@ -715,7 +719,7 @@ pub fn run_restore(
         Err(e) => return Err(e.into()),
     };
     if output.is_json() {
-        let envelope = BackupRestoreJsonOutput {
+        let envelope = RestorePointRestoreJsonOutput {
             schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
             path: operand.to_string(),
             backup: name.to_owned(),
@@ -738,7 +742,7 @@ pub fn run_restore(
         return Ok(());
     }
     outln!(
-        "{operand}: what stood is kept as backup {} (`rwv backup show {operand} {}`)",
+        "{operand}: what stood is kept as restore point {} (`rwv restore-point show {operand} {}`)",
         restored.kept.backup().name,
         restored.kept.backup().name
     );
@@ -760,7 +764,7 @@ pub fn run_restore(
     if whole {
         if let Some(at) = restored.view.on.commit() {
             outln!(
-                "{operand}: stands detached at {}, where backup {name} was taken",
+                "{operand}: stands detached at {}, where restore point {name} was taken",
                 at.short()
             );
         }
@@ -793,13 +797,13 @@ fn restore_refused(
         Why::Interrupted => {
             let finish = match interrupted.and_then(|i| i.restoring.as_ref()) {
                 Some(restoring) => format!(
-                    "a restore of backup {restoring} was cut short in this checkout; \
-                     `rwv backup restore {operand} {restoring}` finishes it, before any other \
-                     backup is restored here"
+                    "a restore of restore point {restoring} was cut short in this checkout; \
+                     `rwv restore-point restore {operand} {restoring}` finishes it, before any other \
+                     restore point is restored here"
                 ),
                 None => format!(
                     "an operation was cut short in this checkout; finish it first, or walk away \
-                     from it with `rwv backup restore {operand} <its backup> --whole`"
+                     from it with `rwv restore-point restore {operand} <its restore point> --whole`"
                 ),
             };
             crate::untokened!(Owed, "{operand}: {finish}")
@@ -807,28 +811,28 @@ fn restore_refused(
         Why::Stopped => crate::untokened!(
             Owed,
             "{operand}: an operation stopped in this checkout; finish or cancel it first (a \
-             `--whole` of backup {name} is refused too while a stop waits on what stands)"
+             `--whole` of restore point {name} is refused too while a stop waits on what stands)"
         ),
         Why::Unsupported => crate::untokened!(
             Owed,
-            "{operand}: backup {name} was taken before the first commit, or is not a carry's \
-             backup; that restore needs a commit it stood on"
+            "{operand}: restore point {name} was taken before the first commit, or is not a carry's \
+             restore point; that restore needs a commit it stood on"
         ),
         other => crate::untokened!(
             Owed,
-            "{operand}: restore of backup {name} refused: {other:?}"
+            "{operand}: restore of restore point {name} refused: {other:?}"
         ),
     }
 }
 
-/// Which backups of a repo `rwv backup drop` drops.
+/// Which restore points of a repo `rwv restore-point drop` drops.
 pub enum Dropping {
     Named(Vec<String>),
     All,
 }
 
-/// `rwv backup drop <repo> <name>...` and `rwv backup drop <repo> --all`.
-/// A backup a checkout names is never dropped; one that is the only home of
+/// `rwv restore-point drop <repo> <name>...` and `rwv restore-point drop <repo> --all`.
+/// A restore point a checkout names is never dropped; one that is the only home of
 /// a version rwv kept is dropped only under `kept_versions`.
 pub fn run_drop(
     ctx: &WorkspaceContext,
@@ -850,8 +854,8 @@ pub fn run_drop(
                 match listed.iter().find(|l| l.backup.name.as_str() == name) {
                     Some(l) => chosen.push(&l.backup),
                     None => eprintln!(
-                        "{}: no backup named {name}; already dropped, or not a name \
-                     `rwv backup list` shows",
+                        "{}: no restore point named {name}; already dropped, or not a name \
+                     `rwv restore-point list` shows",
                         target.operand
                     ),
                 }
@@ -879,7 +883,7 @@ pub fn run_drop(
             target.operand,
             refused.join("\n  "),
             if sole {
-                "\na backup that is the only home of kept versions drops only under \
+                "\na restore point that is the only home of kept versions drops only under \
                  --dropping-kept-versions"
             } else {
                 ""
@@ -892,7 +896,7 @@ pub fn run_drop(
     drop_backups(&target, proved)
 }
 
-/// `rwv backup prune`: after a pruning fetch, every redundant backup of every
+/// `rwv restore-point prune`: after a pruning fetch, every redundant restore point of every
 /// repo.
 pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
@@ -909,7 +913,7 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
             repo.vcs.as_ref(),
             views,
             &repo.operand,
-            "backup prune",
+            "restore-point prune",
             &repo.dir,
             url,
         )?
@@ -932,7 +936,7 @@ pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
         for remote in &unconfirmed {
             eprintln!(
                 "{}: remote {} unconfirmed ({}); its remote-tracking branches do not count \
-                 toward a backup being redundant",
+                 toward a restore point being redundant",
                 repo.operand, remote.remote, remote.cause
             );
         }
@@ -1019,7 +1023,7 @@ pub(crate) fn published(
 }
 
 /// Keep `head`, the tip of `branch` a rebase is about to rewrite, as a
-/// `rebased` backup. One of an unpublished branch goes when the op
+/// `rebased` restore point. One of an unpublished branch goes when the op
 /// completes; one of a published branch stays until the republish replaces
 /// its push branch. Either goes with an abort, which puts the branch back at
 /// the tip it holds.
@@ -1034,7 +1038,7 @@ pub(crate) fn keep_rebased(
         store.keep(
             &crate::vcs::BackupSource::Branch(branch.clone()),
             head.id(),
-            Some(BackupMark::Rebased),
+            Some(RestorePointMark::Rebased),
         )
     })?;
     Ok(kept.backup().name.as_str().to_owned())
@@ -1058,14 +1062,14 @@ fn op_checkout(
     }
 }
 
-/// The backup of `branch`'s tip `tip` marked `mark` that `dir`'s store holds.
+/// The restore point of `branch`'s tip `tip` marked `mark` that `dir`'s store holds.
 fn kept_at(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
     dir: &std::path::Path,
     branch: &str,
     tip: &crate::vcs::CommitId,
-    mark: Option<BackupMark>,
+    mark: Option<RestorePointMark>,
 ) -> Option<String> {
     let source = crate::vcs::BackupSource::Branch(crate::vcs::RawRefName::new(branch));
     views.store(vcs, dir).ok().and_then(|view| {
@@ -1078,9 +1082,9 @@ fn kept_at(
 }
 
 /// What each replay `record`'s op journaled moved, as reported, in the order
-/// journaled: a branch rebased, its tip kept in a `rebased` backup, or one
-/// that followed its receiving branch, its tip kept in a backup of its own.
-/// A replay whose backup the store does not hold has moved nothing yet.
+/// journaled: a branch rebased, its tip kept in a `rebased` restore point, or one
+/// that followed its receiving branch, its tip kept in a restore point of its own.
+/// A replay whose restore point the store does not hold has moved nothing yet.
 pub(crate) fn replays_reported(
     views: &crate::views::Views,
     record: &crate::op_state::OwnerRecord,
@@ -1099,7 +1103,7 @@ pub(crate) fn replays_reported(
             continue;
         };
         let follows = r.base == r.from && r.from != r.onto;
-        let mark = (!follows).then_some(BackupMark::Rebased);
+        let mark = (!follows).then_some(RestorePointMark::Rebased);
         let Some(backup) = kept_at(vcs.as_ref(), views, &dir, &r.branch, &r.from, mark) else {
             continue;
         };
@@ -1123,7 +1127,7 @@ pub(crate) fn replays_reported(
     reported
 }
 
-/// The `rebased` backups `record`'s op kept, one of each branch a step of
+/// The `rebased` restore points `record`'s op kept, one of each branch a step of
 /// it replays or carries at the tip the step replays from, read from the
 /// stores of `root`'s checkouts. One outlives the op where its branch is
 /// published, where its carry composed fewer commits than it held, or where
@@ -1155,7 +1159,7 @@ pub(crate) fn made_by(
             &dir,
             branch.as_str(),
             from,
-            Some(BackupMark::Rebased),
+            Some(RestorePointMark::Rebased),
         ) else {
             continue;
         };
@@ -1192,7 +1196,7 @@ pub(crate) fn made_by(
     made
 }
 
-/// Drop `rebased` backups an op journaled, once nothing needs them: its
+/// Drop `rebased` restore points an op journaled, once nothing needs them: its
 /// rebased commits hold their work, or an abort put the branch back at their
 /// tip. One whose drop would leave a live pin reached by nothing stays,
 /// reported, and so does every one while the live locks cannot be read.
@@ -1213,7 +1217,7 @@ pub(crate) fn drop_rebased<'a>(
         Err(e) => {
             for one in &kept {
                 eprintln!(
-                    "rwv: kept the rebased backup {}: could not read the live locks: {e:#}",
+                    "rwv: kept the rebased restore point {}: could not read the live locks: {e:#}",
                     one.name
                 );
             }
@@ -1226,7 +1230,7 @@ pub(crate) fn drop_rebased<'a>(
             crate::manifest::RepoKey::Member(path) => {
                 let Some(vcs_type) = backends.get(&one.repo) else {
                     eprintln!(
-                        "rwv: kept the rebased backup {}: the op journaled no backend for {path}",
+                        "rwv: kept the rebased restore point {}: the op journaled no backend for {path}",
                         one.name
                     );
                     continue;
@@ -1240,7 +1244,7 @@ pub(crate) fn drop_rebased<'a>(
         };
         let Ok(listed) = views.listed_backups(&*vcs, &dir, RemoteTracking::Counted) else {
             eprintln!(
-                "rwv: kept the rebased backup {}: {} could not be read",
+                "rwv: kept the rebased restore point {}: {} could not be read",
                 one.name,
                 dir.display()
             );
@@ -1264,20 +1268,23 @@ pub(crate) fn drop_rebased<'a>(
                 }) {
                     Ok(Ok(())) => {}
                     Ok(Err(kept)) => {
-                        eprintln!("rwv: kept the rebased backup {}: {kept:?}", found.name)
+                        eprintln!(
+                            "rwv: kept the rebased restore point {}: {kept:?}",
+                            found.name
+                        )
                     }
                     Err(e) => eprintln!(
-                        "rwv: could not drop the rebased backup {}: {e:#}",
+                        "rwv: could not drop the rebased restore point {}: {e:#}",
                         found.name
                     ),
                 }
             }
             Ok(_) => eprintln!(
-                "rwv: kept the rebased backup {}: a live lock pins a commit only it reaches",
+                "rwv: kept the rebased restore point {}: a live lock pins a commit only it reaches",
                 found.name
             ),
             Err(e) => eprintln!(
-                "rwv: kept the rebased backup {}: could not judge the pin rule: {e:#}",
+                "rwv: kept the rebased restore point {}: could not judge the pin rule: {e:#}",
                 found.name
             ),
         }
@@ -1285,12 +1292,12 @@ pub(crate) fn drop_rebased<'a>(
 }
 
 fn rebased_of(backup: &Backup, branch: &crate::vcs::RawRefName, tip: &CommitId) -> bool {
-    backup.mark == Some(BackupMark::Rebased)
+    backup.mark == Some(RestorePointMark::Rebased)
         && backup.source == crate::vcs::BackupSource::Branch(branch.clone())
         && backup.tip.id() == tip
 }
 
-/// Drop `branch`'s `rebased` backup of `dir` holding `replaced`, the push
+/// Drop `branch`'s `rebased` restore point of `dir` holding `replaced`, the push
 /// branch tip a republish just replaced: the rebased commits now on the
 /// remote hold its work.
 pub(crate) fn drop_republished(
@@ -1310,15 +1317,18 @@ pub(crate) fn drop_republished(
                 DestroyProof::spent_rebased_backup(vcs, dir, w)
             }) {
                 Ok(Ok(())) => eprintln!(
-                    "dropped the rebased backup {} (held {}): the republish replaced it",
+                    "dropped the rebased restore point {} (held {}): the republish replaced it",
                     backup.name,
                     replaced.short()
                 ),
                 Ok(Err(kept)) => {
-                    eprintln!("rwv: kept the rebased backup {}: {kept:?}", backup.name)
+                    eprintln!(
+                        "rwv: kept the rebased restore point {}: {kept:?}",
+                        backup.name
+                    )
                 }
                 Err(e) => eprintln!(
-                    "rwv: could not drop the rebased backup {}: {e:#}",
+                    "rwv: could not drop the rebased restore point {}: {e:#}",
                     backup.name
                 ),
             }
@@ -1326,7 +1336,7 @@ pub(crate) fn drop_republished(
     }
 }
 
-/// Drop every `rebased` backup of `branch` in `dir`, for a branch that is
+/// Drop every `rebased` restore point of `branch` in `dir`, for a branch that is
 /// gone or whose push branch an overwrite replaced: no republish recovery can
 /// use them. One whose drop would leave a live pin in `held` reached by
 /// nothing stays, reported.
@@ -1342,7 +1352,7 @@ pub(crate) fn drop_rebased_of_branch(
     };
     for entry in listed {
         let backup = entry.backup;
-        let rebased_of_branch = backup.mark == Some(BackupMark::Rebased)
+        let rebased_of_branch = backup.mark == Some(RestorePointMark::Rebased)
             && backup.source == crate::vcs::BackupSource::Branch(branch.clone());
         if !rebased_of_branch {
             continue;
@@ -1353,32 +1363,35 @@ pub(crate) fn drop_rebased_of_branch(
                     DestroyProof::spent_rebased_backup(vcs, dir, w)
                 }) {
                     Ok(Ok(())) => eprintln!(
-                        "dropped the rebased backup {} (held {}): no republish can use it",
+                        "dropped the rebased restore point {} (held {}): no republish can use it",
                         backup.name,
                         backup.tip.id().short()
                     ),
                     Ok(Err(kept)) => {
-                        eprintln!("rwv: kept the rebased backup {}: {kept:?}", backup.name)
+                        eprintln!(
+                            "rwv: kept the rebased restore point {}: {kept:?}",
+                            backup.name
+                        )
                     }
                     Err(e) => eprintln!(
-                        "rwv: could not drop the rebased backup {}: {e:#}",
+                        "rwv: could not drop the rebased restore point {}: {e:#}",
                         backup.name
                     ),
                 }
             }
             Ok(_) => eprintln!(
-                "rwv: kept the rebased backup {}: a live lock pins a commit only it reaches",
+                "rwv: kept the rebased restore point {}: a live lock pins a commit only it reaches",
                 backup.name
             ),
             Err(e) => eprintln!(
-                "rwv: kept the rebased backup {}: could not judge the pin rule: {e:#}",
+                "rwv: kept the rebased restore point {}: could not judge the pin rule: {e:#}",
                 backup.name
             ),
         }
     }
 }
 
-/// Whether a `rebased` backup of `branch` in `dir` holds `push_tip`, the push
+/// Whether a `rebased` restore point of `branch` in `dir` holds `push_tip`, the push
 /// branch's tip: where one does, rwv's own rebase rewrote what was published,
 /// and the republish recovery applies.
 pub(crate) fn rebased_holding(
@@ -1484,7 +1497,7 @@ mod tests {
             .listed_backups(vcs, app, RemoteTracking::Counted)
             .unwrap()
             .into_iter()
-            .filter(|l| l.backup.mark == Some(BackupMark::Rebased))
+            .filter(|l| l.backup.mark == Some(RestorePointMark::Rebased))
             .map(|l| l.backup.name.as_str().to_owned())
             .collect()
     }
@@ -1507,7 +1520,7 @@ mod tests {
                 .keep(
                     &crate::vcs::BackupSource::Branch(feat.clone()),
                     old.id(),
-                    Some(BackupMark::Rebased),
+                    Some(RestorePointMark::Rebased),
                 )
                 .unwrap()
                 .0

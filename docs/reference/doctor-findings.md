@@ -40,7 +40,7 @@ rwv doctor --json | jq -r '.issues[] |
 These kinds carry a `sub_kind`: `alignment`, `checkout-busy`,
 `checkout-interrupted`, `clone-topology`,
 `dead-op-lease`, `interrupted-checkout-write`, `record-drift`, `member-permissions`,
-`missing-lock-merge-driver`, `orphaned-savepoint`, `pin`, `provenance`,
+`missing-lock-merge-driver`, `orphaned-starting-state`, `pin`, `provenance`,
 `stale-checkout-registration`, `unparseable-project`, `uninitialized-submodule`,
 `weave-root-identity-conflict`,
 `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`. Where the
@@ -115,10 +115,10 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`record-drift`](#record-drift) / `live-recorded` | Warning | Report-only |
 | [`working-tree-drift`](#working-tree-drift) / `safe-to-fix` | Warning | Auto-fixable |
 | [`working-tree-drift`](#working-tree-drift) / `live-edits` | Warning | Report-only |
-| [`orphaned-savepoint`](#orphaned-savepoint) / `redundant` | Warning | Auto-fixable |
-| [`orphaned-savepoint`](#orphaned-savepoint) / `live` | Warning | Auto-fixable |
+| [`orphaned-starting-state`](#orphaned-starting-state) / `redundant` | Warning | Auto-fixable |
+| [`orphaned-starting-state`](#orphaned-starting-state) / `live` | Warning | Auto-fixable |
 | [`orphaned-record`](#orphaned-record) | Warning | Auto-fixable |
-| [`unrecognized-savepoint-ref`](#unrecognized-savepoint-ref) | Warning | Auto-fixable |
+| [`unrecognized-starting-state-ref`](#unrecognized-starting-state-ref) | Warning | Auto-fixable |
 | [`unanchored-backup`](#unanchored-backup) | Warning | Auto-fixable |
 | [`op-stopped`](#op-stopped) | Warning | Report-only |
 | [`unreadable-op-record`](#unreadable-op-record) | Warning | Report-only |
@@ -183,7 +183,7 @@ mark keyed to the kind would be false for one of the findings the kind covers.
 The section says so where it starts.
 
 **Safe class / live class** — a distinction applied to anything droppable. A
-ref or savepoint whose tip is already reachable from a live branch carries no
+ref or starting state whose tip is already reachable from a live branch carries no
 unique commits, so removing it loses nothing; a tip carrying commits nothing
 else reaches is live work and is never removed automatically. The reasoning is
 in [Shared-refs drift](../explanation/joints/shared-refs-drift.md).
@@ -298,7 +298,7 @@ A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` f
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
 | `here` | rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | here | commits only the rewrite; other edits stay uncommitted |
-| `unknown key` | remove the keys it does not take, committing only that | `rwv doctor --fix` | here | keeps the checkout as a backup first; other edits stay uncommitted |
+| `unknown key` | remove the keys it does not take, committing only that | `rwv doctor --fix` | here | keeps the checkout as a restore point first; other edits stay uncommitted |
 | `at` | rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | where `<b>` is checked out | commits only the rewrite; other edits stay uncommitted |
 | `mid-operation` | edit rwv.toml until it parses, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working file resolved as it stands; the operation is still in progress |
 | `mid-operation` | let the operation go on with the resolved rwv.toml | the stopped operation's `--continue` | here | a merge commits it in the merge; a replay makes it part of the replayed tip; it stops again while the resolved file does not parse |
@@ -318,7 +318,7 @@ A commit other than the checked-out one that names the old keys is not reported 
 
 **Error. Auto-fixable.** The project's `rwv.toml` holds keys it does not take, at the top level, in a member entry, in an `[integrations]` table (a table no built-in integration is named by counts whole) or in `[workweave]`, and would load without them. Every verb that reads the manifest refuses, listing each key and, where it is nearest to a key a verb writes, that verb filled with the value written under it.
 
-`--fix` keeps the checkout as a backup, then removes the keys from the working file and from HEAD's, committing only that removal; it renames nothing. Where the file also holds what an earlier release wrote, the same run rewrites that first, in a commit of its own. Run the verb each key's line names to write what was meant.
+`--fix` keeps the checkout as a restore point, then removes the keys from the working file and from HEAD's, committing only that removal; it renames nothing. Where the file also holds what an earlier release wrote, the same run rewrites that first, in a commit of its own. Run the verb each key's line names to write what was meant.
 
 #### `malformed`
 
@@ -365,8 +365,8 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `backwards` | recording the commit the checkout is at would move the pin to one that does not descend from the pinned commit: it is behind the pin or has diverged from it, or the pinned commit is in no ref here | `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace they run in, before anything moves. A pin moves backward only by name: `rwv member pin`, a setter, or a hand edit of the member's entry that `rwv lock --commit` commits |
 | `unmerged` | a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. At a landing: the feature and the target each changed a `dependency` or `reference` member's pin since their merge base, and neither pin contains the other | `rwv push`; `rwv land`, before anything moves |
 | `waived` | a merge in the range being pushed left one member's pins unmerged, and a commit in the range at or after it, the merge's own included, records re-pinning the member backward by name to a commit that does not reach the pin the merge left. The merge, the re-pin that waived it and the verb that made it are listed. A landing that rebased the member records that re-pin in its project commit, from the commit the feature pinned to the one the rebase made of it, and is listed as such | nothing refuses; `rwv push` reports it and goes on |
-| `would be unreachable` | a live lock pins a commit that only the backups being dropped reach, listed with the locks that pin it | `rwv backup drop` and `rwv backup prune` |
-| `held by no branch` | a project commit of the range being pushed pins the commit named, which no branch or remote-tracking branch reaches, listed with the project commits pinning it, the backups holding it, and the pushed tip's pin where that records a copy of it. A pin no backup holds is not listed where a commit of the range re-pinned the member by name off it or off a commit containing it. Only the pushed tip's pins must be reached, so the push publishes the range | nothing refuses; `rwv push` reports it |
+| `would be unreachable` | a live lock pins a commit that only the restore points being dropped reach, listed with the locks that pin it | `rwv restore-point drop` and `rwv restore-point prune` |
+| `held by no branch` | a project commit of the range being pushed pins the commit named, which no branch or remote-tracking branch reaches, listed with the project commits pinning it, the restore points holding it, and the pushed tip's pin where that records a copy of it. A pin no restore point holds is not listed where a commit of the range re-pinned the member by name off it or off a commit containing it. Only the pushed tip's pins must be reached, so the push publishes the range | nothing refuses; `rwv push` reports it |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -378,38 +378,38 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `ahead` | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | `unpinned` | C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
 | `unpinned` | keep them on this branch: give the member a branch of its own, and put the shared one back where something else holds it | `rwv member split-branch <m>` | a workspace with the branch checked out | moves no commit out of reach; the shared branch's tip stays on the new one |
-| `unpinned` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
-| `unpinned` | C3: take the incoming; yours is kept in a backup | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | backup first |
+| `unpinned` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| `unpinned` | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | `unpinned`, for `rwv land` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
-| `none` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
+| `none` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `none` | C1: take in the incoming commits | `rwv update --remote --repo <m> --commit` | any workspace | fast-forward only |
-| `diverged` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
-| `diverged` | C3: take the incoming; yours is kept in a backup | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | backup first |
-| `diverged` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | backup kept; local only |
-| `off lineage` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | backup kept; local only |
-| `off lineage` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `off lineage`, for `rwv update` | C3: take the incoming; yours is kept in a backup | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | backup first |
+| `diverged` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| `diverged` | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
+| `diverged` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
+| `off lineage` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
+| `off lineage` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `off lineage`, for `rwv update` | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | `off lineage`, for `rwv update` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
-| `off lineage`, for `rwv pull` | C3: take the incoming; yours is kept in a backup | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | backup first |
+| `off lineage`, for `rwv pull` | C3: take the incoming; yours is kept in a restore point | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | restore point first |
 | `off lineage`, for `rwv pull` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | `not on declared branch` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
 | `not on declared branch` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
-| `not on declared branch` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
-| `not on declared branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `not on declared branch`, for `rwv cherry-pick` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; backup for a checkout on no branch |
+| `not on declared branch` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| `not on declared branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `not on declared branch`, for `rwv cherry-pick` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; restore point for a checkout on no branch |
 | `unreachable` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
-| `unreachable` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
+| `unreachable` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `unreachable` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
 | `unreachable`, for `rwv land` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
-| `off remote` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | backup kept; local only |
+| `off remote` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 | `off remote` | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | `off remote` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
-| `off remote` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
+| `off remote` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `off remote` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
-| `backwards` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
-| `backwards`, for `rwv update` | C3: take the incoming; yours is kept in a backup | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | backup first |
+| `backwards` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| `backwards`, for `rwv update` | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | `unmerged` | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`) | the checkout | a merge adds only |
-| `unmerged` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
+| `unmerged` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `would be unreachable` | C7: publish it | `rwv push` | here | adds only |
 | `would be unreachable` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | `held by no branch` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
@@ -729,9 +729,9 @@ in progress, a directory removed by hand); or a workweave's `.rwv-op` names no
 operation this rwv reads. The workspaces `rwv doctor` asks are the primary,
 every workweave an index records, and every workspace a checkout of a project
 clone is registered in, wherever it runs. While one cannot be read, `--fix`
-drops no savepoint that no readable record claims, prunes no registration of a
+drops no starting state that no readable record claims, prunes no registration of a
 checkout in it, and removes no lease and releases no landing claim it may own;
-`withholds` in `--json` says whether savepoints are kept for it. The finding
+`withholds` in `--json` says whether starting states are kept for it. The finding
 names the workspace and prints the line that ends the doubt.
 
 **What to do:** bring the directory back, and the next `rwv doctor` reads it.
@@ -1174,7 +1174,7 @@ in every project listing it, with `rwv member set-role --project <name> <repo> <
 
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
-| `disagreement` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history <h> --repo <m>` | a workspace with the branch checked out | re-pins by name, backup kept |
+| `disagreement` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history <h> --repo <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 
 **Where this sits.** [Formats](./formats.md) states the `history` keys.
 
@@ -1508,8 +1508,8 @@ A member's checkout, or the project repo's, is not where the checked-out project
 
 | State | Means | Refused by |
 |---|---|---|
-| `on branch` | the checkout is on a branch other than the expected one, and no commit it holds would be left on no other branch or backup if it moved off | `rwv update` reports it for a checkout it did not move, one with uncommitted changes or an operation in progress; `rwv status` reports it; `rwv activate` refuses it for a member shared with the project the weave root presents, `rwv update` and `rwv pull` for one of a project the weave root does not present, and `rwv update --remote` for one whose expected branch is checked out nowhere, since the pin it records would leave the checkout behind |
-| `on branch with stray commits` | the checkout is on a branch other than the expected one, which is neither a declared branch nor named after a recorded weave branch, and holds the commits listed that no other branch, remote-tracking branch or backup reaches | `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update`, `rwv update --remote` and `rwv pull` refuse it as `on branch` is refused |
+| `on branch` | the checkout is on a branch other than the expected one, and no commit it holds would be left on no other branch or restore point if it moved off | `rwv update` reports it for a checkout it did not move, one with uncommitted changes or an operation in progress; `rwv status` reports it; `rwv activate` refuses it for a member shared with the project the weave root presents, `rwv update` and `rwv pull` for one of a project the weave root does not present, and `rwv update --remote` for one whose expected branch is checked out nowhere, since the pin it records would leave the checkout behind |
+| `on branch with stray commits` | the checkout is on a branch other than the expected one, which is neither a declared branch nor named after a recorded weave branch, and holds the commits listed that no other branch, remote-tracking branch or restore point reaches | `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update`, `rwv update --remote` and `rwv pull` refuse it as `on branch` is refused |
 | `detached` | the checkout is detached where it is not expected to be, and no commit reaches it that a branch lacks | `rwv update` reports it for a checkout it did not move; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it as `on branch` is refused |
 | `detached with unpushed commits` | the checkout is detached and holds the commits listed, which no branch or remote-tracking branch reaches | `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it as `on branch` is refused |
 | `unaligned` | the lock has no entry for the member and its expected branch is found nowhere, so it stays where it is and its pin stays out of the lock | `rwv update` and `rwv status` report it |
@@ -1529,7 +1529,7 @@ A member's checkout, or the project repo's, is not where the checked-out project
 | `detached`, for `rwv activate` | C6: align members for the checked-out branch | `rwv activate <project> --update` | here | moves only what alignment moves |
 | `detached with unpushed commits` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 | `detached with unpushed commits` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
-| `unaligned` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
+| `unaligned` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `unaligned` | C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | creates only |
 | `project moved` | C30: return the project repo to a branch, or start one carrying the edits | `rwv switch <b>` | here | moves only what alignment moves |
 | `project moved` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
@@ -1546,7 +1546,7 @@ A member's checkout, or the project repo's, is not where the checked-out project
 
 #### `on-branch-with-stray-commits`
 
-**Warning. Report-only.** The checkout is on a branch the workspace does not expect, and it holds commits that no other branch, remote-tracking branch or backup reaches, listed. `rwv update` leaves it. **What to do:** copy the commits onto the expected branch, or keep them on a branch of their own and run `rwv update`; the message names the command.
+**Warning. Report-only.** The checkout is on a branch the workspace does not expect, and it holds commits that no other branch, remote-tracking branch or restore point reaches, listed. `rwv update` leaves it. **What to do:** copy the commits onto the expected branch, or keep them on a branch of their own and run `rwv update`; the message names the command.
 
 #### `detached`
 
@@ -1606,7 +1606,7 @@ and nothing is lost. Then re-run.
 Where a path both the move and you changed is among them, `--fix` writes
 nothing to the checkout and refuses it as `edits` `moved and edited`:
 `rwv doctor --fix --merge-edited-drift` keeps the working copy and the VCS's record
-of it as a backup and has the VCS merge your edit onto the moved tip, and
+of it as a restore point and has the VCS merge your edit onto the moved tip, and
 `rwv doctor --fix --set-aside-edited-drift` has the VCS set your edit aside against
 the tip your files held, gives the file the moved tip's content, and prints
 the VCS action that merges it back (for git, `git stash apply`).
@@ -1645,14 +1645,14 @@ committed and nothing is lost. Then re-run.
 Where a file both the move and you changed is among them, `--fix` writes
 nothing to the checkout and refuses it as `edits` `moved and edited`:
 `rwv doctor --fix --merge-edited-drift` keeps the working copy and the VCS's record
-of it as a backup and has the VCS merge your edit onto the moved tip, and
+of it as a restore point and has the VCS merge your edit onto the moved tip, and
 `rwv doctor --fix --set-aside-edited-drift` has the VCS set your edit aside against
 the tip your files held, gives the file the moved tip's content, and prints
 the VCS action that merges it back (for git, `git stash apply`).
 
-### `orphaned-savepoint`
+### `orphaned-starting-state`
 
-The savepoints filed under a `refs/rwv/pre-op/<op-id>` key whose op id matches
+The starting states filed under a `refs/rwv/pre-op/<op-id>` key whose op id matches
 no `.rwv-op` file of any workspace of the weave: a checkout's, and one per
 branch the operation moved without a checkout. The workspaces are the primary
 and every workweave a project's index records, wherever its directory is, so a
@@ -1666,23 +1666,23 @@ rwv reads, no key is judged: the run reports which, at warning severity, and
 
 **Warning. Auto-fixable.** A branch reaches every tip filed under the key.
 
-**What to do:** `rwv doctor --fix` drops the key's savepoints, first keeping as
-a backup any tip that no branch reaches by the time it runs. No commit is lost.
+**What to do:** `rwv doctor --fix` drops the key's starting states, first keeping as
+a restore point any tip that no branch reaches by the time it runs. No commit is lost.
 
 #### `live`
 
 **Warning. Auto-fixable.** Some tip filed under the key is reached by no
-branch: a savepoint is the last pointer to it, the same reason the reflog is
-never cut. A savepoint an earlier release kept after its operation ended (a
+branch: a starting state is the last pointer to it, the same reason the reflog is
+never cut. A starting state an earlier release kept after its operation ended (a
 tombstone) is one.
 
-**What to do:** `rwv doctor --fix` keeps each such tip as a backup, then drops
-the key's savepoints: `rwv backup list` shows what it holds and `rwv backup drop` drops it
-when it is not wanted. Nothing reads a savepoint as a backup before `--fix`
+**What to do:** `rwv doctor --fix` keeps each such tip as a restore point, then drops
+the key's starting states: `rwv restore-point list` shows what it holds and `rwv restore-point drop` drops it
+when it is not wanted. Nothing reads a starting state as a restore point before `--fix`
 converts it, and no commit is lost in the conversion.
 
-A savepoint that belongs to an operation still in flight is never reported as
-orphaned: that covers both of a `land`'s savepoints, the one in the
+A starting state that belongs to an operation still in flight is never reported as
+orphaned: that covers both of a `land`'s starting states, the one in the
 workspace it replays in and the one in the workspace it advances, for as long
 as the operation's record exists.
 
@@ -1692,40 +1692,40 @@ as the operation's record exists.
 store, and no `.rwv-op` file of any workspace of the weave names the
 operation: it stopped, and its record was then discarded, so neither
 `--continue` nor `rwv abort` will release them. The workspaces read are the
-ones `orphaned-savepoint` reads, and while one of them cannot be read no
+ones `orphaned-starting-state` reads, and while one of them cannot be read no
 record is judged. A step record keeps each commit the step wrote reachable.
 
-**What to do:** `rwv doctor --fix` keeps as a backup each commit the records
-hold that no branch reaches, then releases them: `rwv backup list` shows what
+**What to do:** `rwv doctor --fix` keeps as a restore point each commit the records
+hold that no branch reaches, then releases them: `rwv restore-point list` shows what
 it kept. No commit is lost.
 
-### `unrecognized-savepoint-ref`
+### `unrecognized-starting-state-ref`
 
 **Warning. Auto-fixable.** A ref below `refs/rwv/` in no namespace rwv writes
-(`pre-op`, `backup`), or one under `refs/rwv/pre-op/` that no op id names.
+(`pre-op`, `restore_point`), or one under `refs/rwv/pre-op/` that no op id names.
 rwv did not file it: it is a hand-made ref, a damaged name, or one written by
 a different rwv. The finding carries the `ref_name` and the holding repo's
 `absolute_path`. Refs live in the store a clone shares with its workweave
 checkouts, so one ref is one finding, however many checkouts see it.
 
 **What to do:** `rwv doctor --fix` keeps the commit the ref points at as a
-backup where no branch reaches it (`rwv backup list` shows it, `rwv backup drop`
+restore point where no branch reaches it (`rwv restore-point list` shows it, `rwv restore-point drop`
 discards it), then removes the ref. A ref that points at no commit is left and
 reported.
 
 ### `unanchored-backup`
 
 **Warning. Auto-fixable.** A checkout's stopped or interrupted write names a
-backup (a carry's, a set-aside's, or a restore's) whose name the store no
+restore point (a carry's, a set-aside's, or a restore's) whose name the store no
 longer holds, though the commit it held is still there: its ref under
 `refs/rwv/backup/` was deleted outside rwv. Nothing keeps that commit from
-being pruned while the backup has no name. The finding carries the
-`backups` and the checkout's `absolute_path`; `rwv status` reports the
+being pruned while the restore point has no name. The finding carries the
+`restore_points` and the checkout's `absolute_path`; `rwv status` reports the
 checkout as `unanchored`.
 
-**What to do:** `rwv doctor --fix` names each backup again at the commit the
-write recorded. Finishing the write, walking away from it with `rwv backup
-restore <repo> <backup> --whole`, and continuing its stop each name it again
+**What to do:** `rwv doctor --fix` names each restore point again at the commit the
+write recorded. Finishing the write, walking away from it with `rwv restore-point
+restore <repo> <restore-point> --whole`, and continuing its stop each name it again
 before anything else.
 
 ### `op-stopped`
@@ -1736,7 +1736,7 @@ before anything else.
 the workspace, and the continue and abort that end it. Where the operation is
 stopped at the check of a text merge of `rwv.toml`, it says so, with the two
 `--keep` spellings that settle it. A file whose op id, verb, project, workspaces and
-start time parse is reported, and its savepoints held live, even when the
+start time parse is reported, and its starting states held live, even when the
 rest of it does not parse, since `rwv abort` can still restore from them. A
 file whose op id does not parse, or that another release's record schema
 wrote, is [`unreadable-op-record`](#unreadable-op-record) instead.
@@ -1754,13 +1754,13 @@ finding names — an op is only resumable under the verb that started it — or
 **Warning. Report-only.** A `.rwv-op` file this rwv does not read whole: a
 field missing, one it does not know, a value of another type or variant, or a
 record schema this one does not read. Nothing can resume the operation or restore from its
-savepoints, and every verb that reads the record, run in its workspace or in a
+starting states, and every verb that reads the record, run in its workspace or in a
 workspace the operation leases, refuses with this kind and the same message.
 `rwv status` reports it instead of refusing.
 
-Without the record, which savepoints are the operation's cannot be told, so
-while one stands no savepoint whose operation it may name is reported as
-`orphaned-savepoint`, and `--fix` drops none of them.
+Without the record, which starting states are the operation's cannot be told, so
+while one stands no starting state whose operation it may name is reported as
+`orphaned-starting-state`, and `--fix` drops none of them.
 
 **What to do:** if another release wrote it, that release resumes or aborts
 the operation. Otherwise `rwv abort --discard-unreadable-record`, run in the
@@ -1768,9 +1768,9 @@ workspace the message names or in one the operation leases, ends it: it
 removes the record, the leases it holds on other workspaces and its landing
 claims, and moves nothing back, since only the record says which tips are the
 operation's own. It lists each repo it leaves stopped in a VCS operation and
-each savepoint it leaves; once no record claims a savepoint, `rwv doctor`
-reports it as `orphaned-savepoint`, and `rwv doctor --fix` keeps each tip it
-holds that no branch reaches as a backup before dropping it.
+each starting state it leaves; once no record claims a starting state, `rwv doctor`
+reports it as `orphaned-starting-state`, and `rwv doctor --fix` keeps each tip it
+holds that no branch reaches as a restore point before dropping it.
 
 ### `dead-op-lease`
 
@@ -1947,12 +1947,12 @@ owns. The verb that makes writes of its kind finishes it:
 | a commit | `rwv lock --commit` |
 | carrying edits over a move | `rwv doctor --fix --merge-edited-drift` |
 | setting edits aside | `rwv doctor --fix --set-aside-edited-drift` |
-| restoring a backup | `rwv backup restore <repo> <backup>` of the backup it was restoring, which the finding names and `--json` carries as `restoring` (`path`, `backup`); a restore of any other backup refuses while it stands |
+| restoring a restore point | `rwv restore-point restore <repo> <restore-point>` of the restore point it was restoring, which the finding names and `--json` carries as `restoring` (`path`, `restore_point`); a restore of any other restore point refuses while it stands |
 
 **What to do:** run the verb the finding names. Where it cannot finish the
 write, because the checkout has moved on since, `rwv doctor --fix
 --abandon-interrupted` ends it instead: the checkout is left as it stands, and
-what it held is kept as a backup the run names.
+what it held is kept as a restore point the run names.
 
 #### `in-an-operation`
 
@@ -1986,8 +1986,8 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
-| `create` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a backup what was written there since; a checkout whose HEAD moved is left |
-| `remove` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a backup what was written there since; a checkout whose HEAD moved is left |
+| `create` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a restore point what was written there since; a checkout whose HEAD moved is left |
+| `remove` | finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a restore point what was written there since; a checkout whose HEAD moved is left |
 
 **Where this sits.** [Destructive operations](../explanation/destructive-operations.md); [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).
 
@@ -1995,25 +1995,25 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 **Error. Auto-fixable.** A create of a checkout stopped part way: rwv was killed, or the VCS failed, after the checkout was registered and before every file was written. Its marker stands in the store's shared state, and the path reads as no checkout any verb can use.
 
-**What to do:** `rwv doctor --fix`. It writes each file the create had not yet written and leaves every file that stands there as it is; anything there that differs from the commit the create was making is kept first as a backup it names. A checkout whose HEAD has moved since the create started is left as it stands and reported again: the commit made there is not the create's to finish over.
+**What to do:** `rwv doctor --fix`. It writes each file the create had not yet written and leaves every file that stands there as it is; anything there that differs from the commit the create was making is kept first as a restore point it names. A checkout whose HEAD has moved since the create started is left as it stands and reported again: the commit made there is not the create's to finish over.
 
 #### `remove`
 
 **Error. Auto-fixable.** A remove of a checkout stopped part way: rwv was killed, or the VCS failed, after it kept the checkout's work and began deleting it. Its marker stands in the store's shared state.
 
-**What to do:** `rwv doctor --fix`. It finishes the removal, first keeping as a backup it names anything written there since the remove kept its own. A checkout whose HEAD has moved since the remove started is left as it stands and reported again: a commit made there after the remove began is not the remove's to delete.
+**What to do:** `rwv doctor --fix`. It finishes the removal, first keeping as a restore point it names anything written there since the remove kept its own. A checkout whose HEAD has moved since the remove started is left as it stands and reported again: a commit made there after the remove began is not the remove's to delete.
 
 #### `create-in-an-operation`
 
 **Error. Report-only.** A create or remove of a checkout that a step of an operation began stopped part way: rwv was killed, or the VCS failed, in the middle of it. Its marker names the operation, and the finding names it and the workspace that holds its record.
 
-**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a backup it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
+**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a restore point it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
 
 #### `remove-in-an-operation`
 
 **Error. Report-only.** A create or remove of a checkout that a step of an operation began stopped part way: rwv was killed, or the VCS failed, in the middle of it. Its marker names the operation, and the finding names it and the workspace that holds its record.
 
-**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a backup it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
+**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a restore point it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
 
 ### `cargo-version-skew`
 

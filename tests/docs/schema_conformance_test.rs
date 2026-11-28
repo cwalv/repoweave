@@ -66,9 +66,10 @@ use crate::common;
 
 use common::json_schema;
 use repoweave::backup::{
-    BackupJsonOutput, BackupOutput, BackupRestoreJsonOutput, BackupShowJsonOutput, DiffersOutput,
-    HeldCommitOutput, LeftPathOutput, LeftWhyOutput, RepoBackupsOutput, ShownBackupOutput,
-    ShownPathOutput, BACKUP_RESTORE_SCHEMA_URL, BACKUP_SCHEMA_URL, BACKUP_SHOW_SCHEMA_URL,
+    DiffersOutput, HeldCommitOutput, LeftPathOutput, LeftWhyOutput, RepoRestorePointsOutput,
+    RestorePointJsonOutput, RestorePointOutput, RestorePointRestoreJsonOutput,
+    RestorePointShowJsonOutput, ShownPathOutput, ShownRestorePointOutput,
+    BACKUP_RESTORE_SCHEMA_URL, BACKUP_SCHEMA_URL, BACKUP_SHOW_SCHEMA_URL,
 };
 use repoweave::branch::{
     BranchCreateJsonOutput, BranchDeleteJsonOutput, BranchListJsonOutput, BranchRenameJsonOutput,
@@ -120,7 +121,7 @@ use repoweave::update::{
 use repoweave::update_remote::{
     RepoUpdateRecord, UpdateKind, UpdateRemoteJsonOutput, UPDATE_REMOTE_SCHEMA_URL,
 };
-use repoweave::vcs::BackupMark;
+use repoweave::vcs::RestorePointMark;
 use repoweave::vcs::{ConflictOp, MidOperation, VcsErrorOutput};
 use repoweave::workspace::{AdvisoryKindOutput, AdvisoryOutput, Resolution};
 use repoweave::workweave::{
@@ -156,7 +157,7 @@ struct VerbCase {
 fn cases() -> Vec<VerbCase> {
     vec![
         VerbCase {
-            verb: "backup",
+            verb: "restore-point",
             schema_url: BACKUP_SCHEMA_URL,
             corpus: backup_corpus,
         },
@@ -281,12 +282,12 @@ fn cases() -> Vec<VerbCase> {
             corpus: workweave_list_corpus,
         },
         VerbCase {
-            verb: "backup-show",
+            verb: "restore-point-show",
             schema_url: BACKUP_SHOW_SCHEMA_URL,
             corpus: backup_show_corpus,
         },
         VerbCase {
-            verb: "backup-restore",
+            verb: "restore-point-restore",
             schema_url: BACKUP_RESTORE_SCHEMA_URL,
             corpus: backup_restore_corpus,
         },
@@ -307,11 +308,11 @@ fn backup_show_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
             "every-difference",
-            value(BackupShowJsonOutput {
+            value(RestorePointShowJsonOutput {
                 schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
                 path: REPO.to_owned(),
-                backups: vec![
-                    ShownBackupOutput {
+                restore_points: vec![
+                    ShownRestorePointOutput {
                         name: "main/set-aside-ffffffffffff".to_owned(),
                         paths: vec![
                             path("a.txt", DiffersOutput::Working, false),
@@ -320,9 +321,9 @@ fn backup_show_corpus() -> Vec<(&'static str, Value)> {
                             path("d.txt", DiffersOutput::AbsentHere, false),
                             path("e.txt", DiffersOutput::AbsentThere, false),
                         ],
-                        held: vec![held('f', "work only this backup holds")],
+                        held: vec![held('f', "work only this restore point holds")],
                     },
-                    ShownBackupOutput {
+                    ShownRestorePointOutput {
                         name: "proj--old/dddddddddddd".to_owned(),
                         paths: Vec::new(),
                         held: Vec::new(),
@@ -332,10 +333,10 @@ fn backup_show_corpus() -> Vec<(&'static str, Value)> {
         ),
         (
             "one-backup",
-            value(BackupShowJsonOutput {
+            value(RestorePointShowJsonOutput {
                 schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
                 path: REPO.to_owned(),
-                backups: vec![ShownBackupOutput {
+                restore_points: vec![ShownRestorePointOutput {
                     name: "HEAD/cccccccccccc".to_owned(),
                     paths: vec![path("a.txt", DiffersOutput::Working, false)],
                     held: Vec::new(),
@@ -349,7 +350,7 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
             "paths-written-and-left",
-            value(BackupRestoreJsonOutput {
+            value(RestorePointRestoreJsonOutput {
                 schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
                 path: REPO.to_owned(),
                 backup: "main/set-aside-ffffffffffff".to_owned(),
@@ -370,7 +371,7 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
         ),
         (
             "whole",
-            value(BackupRestoreJsonOutput {
+            value(RestorePointRestoreJsonOutput {
                 schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
                 path: REPO.to_owned(),
                 backup: "proj--anon/aborted".to_owned(),
@@ -521,8 +522,13 @@ fn held(byte: char, subject: &str) -> HeldCommitOutput {
     }
 }
 
-fn backup(name: &str, byte: char, mark: Option<BackupMark>, redundant: bool) -> BackupOutput {
-    BackupOutput {
+fn backup(
+    name: &str,
+    byte: char,
+    mark: Option<RestorePointMark>,
+    redundant: bool,
+) -> RestorePointOutput {
+    RestorePointOutput {
         name: name.to_owned(),
         tip: repoweave::vcs::CommitId::parse(&sha(byte)).expect("a full commit id"),
         mark,
@@ -530,7 +536,7 @@ fn backup(name: &str, byte: char, mark: Option<BackupMark>, redundant: bool) -> 
         held: if redundant {
             Vec::new()
         } else {
-            vec![held(byte, "work only this backup holds")]
+            vec![held(byte, "work only this restore point holds")]
         },
     }
 }
@@ -539,70 +545,75 @@ fn backup_corpus() -> Vec<(&'static str, Value)> {
     vec![
         (
             "every-mark-and-none",
-            value(BackupJsonOutput {
+            value(RestorePointJsonOutput {
                 schema_url: BACKUP_SCHEMA_URL.to_owned(),
                 repos: vec![
-                    RepoBackupsOutput {
+                    RepoRestorePointsOutput {
                         path: REPO.to_owned(),
-                        backups: vec![
+                        restore_points: vec![
                             backup("proj--anon/aaaaaaaaaaaa", 'a', None, false),
                             backup(
                                 "proj--anon/rebased-bbbbbbbbbbbb",
                                 'b',
-                                Some(BackupMark::Rebased),
+                                Some(RestorePointMark::Rebased),
                                 false,
                             ),
                             backup("HEAD/cccccccccccc", 'c', None, false),
                             backup(
                                 "origin/main/superseded-ffffffffffff",
                                 'f',
-                                Some(BackupMark::Superseded),
+                                Some(RestorePointMark::Superseded),
                                 false,
                             ),
                             backup("proj--old/dddddddddddd", 'd', None, true),
-                            backup("proj--anon/aborted", '1', Some(BackupMark::Aborted), false),
+                            backup(
+                                "proj--anon/aborted",
+                                '1',
+                                Some(RestorePointMark::Aborted),
+                                false,
+                            ),
                             backup(
                                 "main/set-aside-ffffffffffff",
                                 'f',
-                                Some(BackupMark::SetAside),
+                                Some(RestorePointMark::SetAside),
                                 false,
                             ),
                             backup(
                                 "main/kept-before-restore-999999999999",
                                 '9',
-                                Some(BackupMark::KeptBeforeRestore),
+                                Some(RestorePointMark::KeptBeforeRestore),
                                 false,
                             ),
                             backup(
                                 "proj--anon/aborted-working-copy",
                                 '2',
-                                Some(BackupMark::AbortedWorkingCopy),
+                                Some(RestorePointMark::AbortedWorkingCopy),
                                 false,
                             ),
                             backup(
                                 "proj--anon/set-aside-333333333333",
                                 '3',
-                                Some(BackupMark::SetAside),
+                                Some(RestorePointMark::SetAside),
                                 false,
                             ),
                             backup(
                                 "main/carry-444444444444",
                                 '4',
-                                Some(BackupMark::Carry),
+                                Some(RestorePointMark::Carry),
                                 false,
                             ),
                         ],
                     },
-                    RepoBackupsOutput {
+                    RepoRestorePointsOutput {
                         path: "projects/web-app".to_owned(),
-                        backups: vec![backup("main/eeeeeeeeeeee", 'e', None, false)],
+                        restore_points: vec![backup("main/eeeeeeeeeeee", 'e', None, false)],
                     },
                 ],
             }),
         ),
         (
             "none",
-            value(BackupJsonOutput {
+            value(RestorePointJsonOutput {
                 schema_url: BACKUP_SCHEMA_URL.to_owned(),
                 repos: Vec::new(),
             }),
@@ -1441,8 +1452,8 @@ fn status_operator_branches() -> Vec<repoweave::status::OperatorBranch> {
     }]
 }
 
-fn status_backups() -> Vec<repoweave::backup::RepoBackupsOutput> {
-    let backup = |name: &str, mark| repoweave::backup::BackupOutput {
+fn status_backups() -> Vec<repoweave::backup::RepoRestorePointsOutput> {
+    let backup = |name: &str, mark| repoweave::backup::RestorePointOutput {
         name: name.to_owned(),
         tip: common::doctor_corpus::commit(),
         mark,
@@ -1453,32 +1464,35 @@ fn status_backups() -> Vec<repoweave::backup::RepoBackupsOutput> {
             subject: "kept".to_owned(),
         }],
     };
-    vec![repoweave::backup::RepoBackupsOutput {
+    vec![repoweave::backup::RepoRestorePointsOutput {
         path: REPO.to_owned(),
-        backups: vec![
+        restore_points: vec![
             backup("main/1", None),
-            backup("main/2", Some(repoweave::vcs::BackupMark::Rebased)),
+            backup("main/2", Some(repoweave::vcs::RestorePointMark::Rebased)),
             backup("main/3", None),
             backup(
                 "origin/main/superseded-1",
-                Some(repoweave::vcs::BackupMark::Superseded),
+                Some(repoweave::vcs::RestorePointMark::Superseded),
             ),
-            backup("main/aborted", Some(repoweave::vcs::BackupMark::Aborted)),
+            backup(
+                "main/aborted",
+                Some(repoweave::vcs::RestorePointMark::Aborted),
+            ),
             backup(
                 "main/aborted-working-copy",
-                Some(repoweave::vcs::BackupMark::AbortedWorkingCopy),
+                Some(repoweave::vcs::RestorePointMark::AbortedWorkingCopy),
             ),
             backup(
                 "main/set-aside-333333333333",
-                Some(repoweave::vcs::BackupMark::SetAside),
+                Some(repoweave::vcs::RestorePointMark::SetAside),
             ),
             backup(
                 "main/kept-before-restore-1",
-                Some(repoweave::vcs::BackupMark::KeptBeforeRestore),
+                Some(repoweave::vcs::RestorePointMark::KeptBeforeRestore),
             ),
             backup(
                 "main/carry-444444444444",
-                Some(repoweave::vcs::BackupMark::Carry),
+                Some(repoweave::vcs::RestorePointMark::Carry),
             ),
         ],
     }]
@@ -1497,7 +1511,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                     aligned: status_aligned(),
                     judged: Vec::new(),
                     operator_branches: status_operator_branches(),
-                    backups: status_backups(),
+                    restore_points: status_backups(),
                     resolution: Some(resolution()),
                     op: None,
                     unreadable_op: None,
@@ -1515,7 +1529,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                     aligned: Vec::new(),
                     judged: judged_on_every_axis(),
                     operator_branches: Vec::new(),
-                    backups: Vec::new(),
+                    restore_points: Vec::new(),
                     resolution: Some(resolution()),
                     op: None,
                     unreadable_op: None,
@@ -1533,7 +1547,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                     aligned: Vec::new(),
                     judged: Vec::new(),
                     operator_branches: Vec::new(),
-                    backups: Vec::new(),
+                    restore_points: Vec::new(),
                     resolution: None,
                     op: None,
                     unreadable_op: None,
@@ -1554,7 +1568,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                     aligned: Vec::new(),
                     judged: Vec::new(),
                     operator_branches: Vec::new(),
-                    backups: Vec::new(),
+                    restore_points: Vec::new(),
                     resolution: Some(resolution()),
                     op: None,
                     unreadable_op: Some("the operation record at /w/.rwv-op cannot be read".into()),
@@ -1570,9 +1584,9 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                     absolute_path: WirePath::of(Path::new("/w/github/owner/repo")),
                     state: "interrupted".into(),
                     says: "a restore-backup write was cut short there".into(),
-                    restoring: Some(repoweave::check::RestoringBackup {
+                    restoring: Some(repoweave::check::RestoringRestorePoint {
                         path: "github/owner/repo".into(),
-                        backup: "main/kept-before-restore-0123".into(),
+                        restore_point: "main/kept-before-restore-0123".into(),
                     }),
                 }],
                     unread: [
@@ -1624,7 +1638,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 aligned: Vec::new(),
                 judged: Vec::new(),
                 operator_branches: Vec::new(),
-                backups: Vec::new(),
+                restore_points: Vec::new(),
                 resolution: Some(primary_resolution()),
                 op: Some(op_status(verb, phase)),
                 unreadable_op: None,
@@ -2069,7 +2083,7 @@ fn deleted_by_every_ground() -> Vec<Deleted> {
             path: "projects/proj".to_owned(),
             branch: "proj--feat-a".to_owned(),
             site: "remote origin".to_owned(),
-            because: "kept as backup proj--feat-a/aaaaaaaaaaaa".to_owned(),
+            because: "kept as restore point proj--feat-a/aaaaaaaaaaaa".to_owned(),
             backup: Some("proj--feat-a/aaaaaaaaaaaa".to_owned()),
         },
     ]
@@ -3012,14 +3026,19 @@ fn records_key(verb: &str) -> Option<&'static str> {
         "doctor" => "violations",
         "status" | "update-remote" | "fetch" | "log" => "repos",
         "refusal" => "refused",
-        "backup" => "repos",
+        "restore-point" => "repos",
         "branch" => "branches",
         "branch-delete" | "workweave" => "deleted",
         "workweave-list" => "workweaves",
         "cherry-pick" => "members",
-        "abort" | "workweave-create" | "branch-create" | "branch-set-mode"
-        | "branch-set-history" | "backup-restore" | "member-move" => return None,
-        "backup-show" => "backups",
+        "abort"
+        | "workweave-create"
+        | "branch-create"
+        | "branch-set-mode"
+        | "branch-set-history"
+        | "restore-point-restore"
+        | "member-move" => return None,
+        "restore-point-show" => "restore_points",
         "branch-rename" => "left",
         _ => "outcomes",
     })

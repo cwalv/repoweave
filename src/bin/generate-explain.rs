@@ -94,7 +94,7 @@ use clap::CommandFactory;
 use regex::Regex;
 use schemars::schema_for;
 
-use repoweave::backup::BackupJsonOutput;
+use repoweave::backup::RestorePointJsonOutput;
 use repoweave::branch::{
     BranchCreateJsonOutput, BranchDeleteJsonOutput, BranchListJsonOutput, BranchRenameJsonOutput,
     BranchSetHistoryJsonOutput, BranchSetModeJsonOutput,
@@ -429,8 +429,8 @@ fn schema_push() -> String {
 }
 
 fn schema_backup() -> String {
-    let schema = schema_for!(BackupJsonOutput);
-    serde_json::to_string_pretty(&schema).expect("backup schema serializes")
+    let schema = schema_for!(RestorePointJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("restore point schema serializes")
 }
 
 fn schema_branch() -> String {
@@ -479,13 +479,13 @@ fn schema_workweave_create() -> String {
 }
 
 fn schema_backup_show() -> String {
-    let schema = schema_for!(repoweave::backup::BackupShowJsonOutput);
-    serde_json::to_string_pretty(&schema).expect("backup show schema serializes")
+    let schema = schema_for!(repoweave::backup::RestorePointShowJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("restore-point show schema serializes")
 }
 
 fn schema_backup_restore() -> String {
-    let schema = schema_for!(repoweave::backup::BackupRestoreJsonOutput);
-    serde_json::to_string_pretty(&schema).expect("backup restore schema serializes")
+    let schema = schema_for!(repoweave::backup::RestorePointRestoreJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("restore-point restore schema serializes")
 }
 
 fn schema_member_move() -> String {
@@ -581,8 +581,8 @@ fn verbs() -> Vec<Verb> {
             schema: Some(schema_abort),
         },
         Verb {
-            name: "backup",
-            summary: "list, drop or prune the backups kept before a step that would leave a commit or an edit unpreserved",
+            name: "restore-point",
+            summary: "list, drop or prune the restore points kept before a step that would leave a commit or an edit unpreserved",
             schema: Some(schema_backup),
         },
         Verb {
@@ -1118,11 +1118,11 @@ fn build_msg_registry() -> MsgRegistry {
     );
     m.insert(
         "backup_show_schema",
-        schema_reference_line("backup-show", "backup"),
+        schema_reference_line("restore-point-show", "restore-point"),
     );
     m.insert(
         "backup_restore_schema",
-        schema_reference_line("backup-restore", "backup"),
+        schema_reference_line("restore-point-restore", "restore-point"),
     );
     m.insert(
         "member_move_schema",
@@ -5395,8 +5395,8 @@ fn main() -> anyhow::Result<()> {
     }
 
     for (stem, schema) in [
-        ("backup-show", schema_backup_show()),
-        ("backup-restore", schema_backup_restore()),
+        ("restore-point-show", schema_backup_show()),
+        ("restore-point-restore", schema_backup_restore()),
         ("member-move", schema_member_move()),
     ] {
         let mut schema = flatten_rustdoc_links(&schema);
@@ -5405,12 +5405,12 @@ fn main() -> anyhow::Result<()> {
     }
     assert!(
         repoweave::backup::BACKUP_SHOW_SCHEMA_URL
-            .ends_with("/docs/reference/schemas/backup-show.json"),
+            .ends_with("/docs/reference/schemas/restore-point-show.json"),
         "BACKUP_SHOW_SCHEMA_URL no longer points at the committed artifact"
     );
     assert!(
         repoweave::backup::BACKUP_RESTORE_SCHEMA_URL
-            .ends_with("/docs/reference/schemas/backup-restore.json"),
+            .ends_with("/docs/reference/schemas/restore-point-restore.json"),
         "BACKUP_RESTORE_SCHEMA_URL no longer points at the committed artifact"
     );
     assert!(
@@ -5467,7 +5467,8 @@ fn main() -> anyhow::Result<()> {
         "PUSH_SCHEMA_URL no longer points at the committed artifact"
     );
     assert!(
-        repoweave::backup::BACKUP_SCHEMA_URL.ends_with("/docs/reference/schemas/backup.json"),
+        repoweave::backup::BACKUP_SCHEMA_URL
+            .ends_with("/docs/reference/schemas/restore-point.json"),
         "BACKUP_SCHEMA_URL no longer points at the committed artifact"
     );
     assert!(

@@ -7,7 +7,7 @@
 //! - a branch that landed is deleted, with its record;
 //! - a branch that has not landed survives, the exit status is 3, and the
 //!   `--json` outcome names it and why;
-//! - `--discard-unlanded` keeps a backup first, then deletes;
+//! - `--discard-unlanded` keeps a restore point first, then deletes;
 //! - `--delete-remote` deletes only push branches that landed, and
 //!   `--delete-remote-unlanded <repo>` deletes only the named repo's;
 //! - a branch a live weave branch declares never belongs;
@@ -162,14 +162,14 @@ fn survivor<'a>(doc: &'a serde_json::Value, repo: &str) -> &'a serde_json::Value
 }
 
 fn backups_of(ws: &Path, repo: &str) -> Vec<String> {
-    let out = succeed(&["backup", "list", "--json"], ws);
+    let out = succeed(&["restore-point", "list", "--json"], ws);
     let doc = json(&out);
     doc["repos"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|r| r["path"] == repo)
-        .flat_map(|r| r["backups"].as_array().unwrap().iter())
+        .flat_map(|r| r["restore_points"].as_array().unwrap().iter())
         .map(|b| b["tip"].as_str().unwrap().to_owned())
         .collect()
 }
@@ -328,7 +328,7 @@ fn discard_unlanded_keeps_a_backup_first_and_deletes_the_branch() {
     assert_eq!(
         backups_of(&w.workspace, LIB),
         vec![work.clone()],
-        "the tip is kept as a backup"
+        "the tip is kept as a restore point"
     );
     let doc = json(&out);
     let discarded = &doc["discarded"]["unlanded_branches"];
@@ -587,7 +587,7 @@ fn branch_delete_of_a_declared_branch_needs_the_branch_its_commits_landed_on() {
 /// A branch with no record that only a member holds: refused once, naming
 /// that member and no repo where the branch is absent, with `--target` for
 /// this run offered; the run with `--target` judges only that member and
-/// deletes the branch there, after a backup where it had not landed.
+/// deletes the branch there, after a restore point where it had not landed.
 #[test]
 fn a_branch_only_a_member_holds_is_refused_naming_that_member_then_deleted_with_target() {
     let w = weave(&[LIB, APP]);
@@ -1159,7 +1159,7 @@ fn delete_remote_reads_only_the_targets_upstream() {
     );
 }
 
-/// A branch deleted locally and on its remote after one backup is reported
+/// A branch deleted locally and on its remote after one restore point is reported
 /// as discarded once.
 #[test]
 fn a_branch_deleted_here_and_on_its_remote_is_reported_discarded_once() {
@@ -1275,7 +1275,7 @@ fn abort_makes_again_the_checkouts_a_stopped_retire_removed() {
 
 /// A retire killed as it removes the member's checkout, then an edit the
 /// operator makes there, then `rwv abort`: the checkout is back at its
-/// pre-op tip, and the edit is in the backup the abort reports.
+/// pre-op tip, and the edit is in the restore point the abort reports.
 #[test]
 #[cfg(feature = "test-pause")]
 fn abort_after_a_killed_removal_keeps_an_edit_made_since_in_the_backup_it_names() {
@@ -1307,10 +1307,10 @@ fn abort_after_a_killed_removal_keeps_an_edit_made_since_in_the_backup_it_names(
     );
     let backup = said
         .lines()
-        .find(|line| line.contains("what was written there since is kept as backup"))
-        .and_then(|line| line.split("kept as backup ").nth(1))
+        .find(|line| line.contains("what was written there since is kept as restore point"))
+        .and_then(|line| line.split("kept as restore point ").nth(1))
         .and_then(|rest| rest.split_whitespace().next())
-        .unwrap_or_else(|| panic!("no backup named: {said}"));
+        .unwrap_or_else(|| panic!("no restore point named: {said}"));
     let reference = format!("refs/rwv/backup/{backup}");
     assert_eq!(
         common::git_in(
@@ -1542,7 +1542,7 @@ fn a_published_feature_a_linear_landing_replayed_is_named_carried_and_its_route_
         )),
         "{plain_said}"
     );
-    the_printed_route_clears_it(&w, &said, "delete it, keeping it as a backup");
+    the_printed_route_clears_it(&w, &said, "delete it, keeping it as a restore point");
 }
 
 /// A project file the feature edits, replayed onto a `main` that moved: the

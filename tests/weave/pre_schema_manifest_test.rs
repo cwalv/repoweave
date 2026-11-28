@@ -607,7 +607,7 @@ fn a_retired_lock_table_is_removed_by_the_repair_its_refusal_names() {
 
 /// Keys `rwv.toml` does not take refuse every verb, naming `rwv doctor --fix`
 /// and, for a key nearest one a verb writes, that verb filled with the value
-/// written under it. The repair keeps the checkout as a backup, removes the
+/// written under it. The repair keeps the checkout as a restore point, removes the
 /// keys and commits only that, and the named verbs then write what was meant.
 #[test]
 fn unknown_keys_are_removed_by_the_repair_and_the_named_setters_write_what_was_meant() {
@@ -674,7 +674,7 @@ fn unknown_keys_are_removed_by_the_repair_and_the_named_setters_write_what_was_m
     );
 }
 
-/// A key the working file gained and HEAD's file lacks is kept in a backup
+/// A key the working file gained and HEAD's file lacks is kept in a restore point
 /// of the checkout before the repair removes it.
 #[test]
 fn an_uncommitted_unknown_key_is_kept_in_a_backup_before_it_is_removed() {
@@ -691,7 +691,7 @@ fn an_uncommitted_unknown_key_is_kept_in_a_backup_before_it_is_removed() {
 
     let fixed = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
     let said = String::from_utf8_lossy(&fixed.stdout);
-    assert!(said.contains("kept as backup"), "{said}");
+    assert!(said.contains("kept as restore point"), "{said}");
     assert_eq!(
         std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap(),
         NEW_MANIFEST

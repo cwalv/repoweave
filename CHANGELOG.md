@@ -23,6 +23,23 @@ started it before upgrading. Left in progress, it is refused as
   each failed read in the new `unread` array (`subject`, `reading`, `error`).
   A script that treated any non-zero exit of `rwv status` as an error now sees
   3 for a partial read; it exits 0 only when every read succeeded.
+- `rwv backup` is renamed `rwv restore-point`, with the same subcommands
+  (`list`, `show`, `restore`, `drop`, `prune`); `rwv backup` is removed, and
+  naming it prints a pointer to `rwv restore-point`. The copies rwv keeps are
+  called restore points everywhere an operator reads them: the verb, the help,
+  refusals and findings, the explain pages. The `--json` envelopes follow:
+  `backup.json`, `backup-show.json` and `backup-restore.json` become
+  `restore-point.json`, `restore-point-show.json` and
+  `restore-point-restore.json`; the `backups` key of `rwv restore-point list
+  --json`, `show --json` and `status --json` is `restore_points`, and a
+  `backup` field naming one (in `land`, `sync`, `pull`, `workweave` and
+  `branch delete` output, and the `restore-backup` write of a stopped
+  operation) is `restore_point` (`restore-restore-point`).
+- Where an operation started is its starting state, not a savepoint: the
+  refusal `savepoint-unfiled` is `starting-state-unfiled`, the finding
+  `orphaned-savepoint` is `orphaned-starting-state` with sub-kind
+  `unrecognized-starting-state-ref`, and `rwv abort` rolls every workspace
+  back to where the operation started.
 - `rwv init <name>` takes `--history <linear|merge|ff-only>`, required, and
   records it in the new `rwv.toml`; `rwv clone <source> --init-manifest`
   requires it the same way. `rwv init` acts on the directory it runs in: a

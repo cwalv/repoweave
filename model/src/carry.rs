@@ -33,11 +33,11 @@ pub struct Mutants {
     /// C1 writes a new K even where the state it keeps matches a K a
     /// killed run of the carry wrote.
     pub k_always_new: bool,
-    /// A verb meeting a marker or record whose K's backup ref is gone goes
+    /// A verb meeting a marker or record whose K's restore point ref is gone goes
     /// on without re-creating it.
     pub recover_skips_reanchor: bool,
-    /// An interrupted restore's marker names its backups by name only, so
-    /// its rerun cannot re-create a backup ref that is gone.
+    /// An interrupted restore's marker names its restore points by name only, so
+    /// its rerun cannot re-create a restore point ref that is gone.
     pub restore_names_k_only: bool,
 }
 
@@ -91,7 +91,7 @@ pub struct Cfg {
     pub carries: u8,
     pub walkaways: u8,
     pub kills: u8,
-    /// How often the operator deletes the backup ref of the K a carry's
+    /// How often the operator deletes the restore point ref of the K a carry's
     /// marker or record names.
     pub unanchors: u8,
     pub shape: Shape,
@@ -290,7 +290,7 @@ pub struct S {
     k_written: BTreeSet<Backup>,
     /// C1 wrote a K the store already held.
     k_twice: bool,
-    /// The K whose backup ref the operator deleted while a marker or record
+    /// The K whose restore point ref the operator deleted while a marker or record
     /// named it: still readable, and kept from a gc by nothing.
     unanchored: BTreeSet<u8>,
     unanchors_left: u8,
@@ -496,7 +496,7 @@ fn plan_of(s: &S, k: u8) -> Plan {
     *s.backups[k as usize]
         .plan
         .clone()
-        .expect("a carry's backup K holds its plan J")
+        .expect("a carry's restore point K holds its plan J")
 }
 
 fn new_proc(verb: Verb, pc: Pc, o: Commit) -> Proc {
@@ -597,7 +597,7 @@ fn start(s: &mut S, cfg: &Cfg) -> String {
             }
             (Some(_), _) => {
                 end(s);
-                "refused Interrupted { RestoreBackup }: names rwv backup restore".into()
+                "refused Interrupted { RestoreBackup }: names rwv restore-point restore".into()
             }
             (None, Some(_)) if ended_outside(s) => {
                 s.record = None;
@@ -659,7 +659,7 @@ fn start(s: &mut S, cfg: &Cfg) -> String {
                 }
                 None => {
                     end(s);
-                    "no backup named".into()
+                    "no restore point named".into()
                 }
             },
         },
@@ -902,9 +902,9 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             proc(s).k = Some(k);
             goto(s, Pc::C2);
             if reused {
-                format!("backup K#{k}: the K a killed run kept of this state, reused")
+                format!("restore point K#{k}: the K a killed run kept of this state, reused")
             } else {
-                format!("backup K#{k}")
+                format!("restore point K#{k}")
             }
         }
         Pc::C2 => {
@@ -1093,7 +1093,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             });
             proc(s).keep_first = Some((s.backups.len() - 1) as u8);
             goto(s, Pc::WalkMark);
-            "keep-first backup".into()
+            "keep-first restore point".into()
         }
         Pc::WalkMark => {
             let k = pr.k.expect("K named");
@@ -1235,7 +1235,7 @@ fn child_step(s: &mut S) -> String {
 fn label_verb(v: Verb) -> &'static str {
     match v {
         Verb::MergeEditedDrift => "rwv doctor --fix --merge-edited-drift",
-        Verb::WalkAway => "rwv backup restore <K> --whole",
+        Verb::WalkAway => "rwv restore-point restore <K> --whole",
         Verb::AbandonInterrupted => "rwv doctor --fix --abandon-interrupted",
         Verb::DoctorFix => "rwv doctor --fix",
     }
@@ -1360,7 +1360,7 @@ fn operator(s: &S, cfg: &Cfg, advised: bool) -> Vec<(S, String)> {
                 t.unanchored.insert(k);
                 t.unanchors_left -= 1;
                 t.verb_since_unanchor = false;
-                out.push((t, format!("operator deletes the backup ref of K{k}")));
+                out.push((t, format!("operator deletes the restore point ref of K{k}")));
             }
         }
     }
@@ -1880,7 +1880,8 @@ impl Model for CarryModel {
         if t.proc.is_none() && t.verb_since_unanchor && !t.unanchored.is_empty() {
             v.push(Violation {
                 kind: "WRONG-WRITE",
-                key: "a verb met a K whose backup ref was gone and left it unanchored".into(),
+                key: "a verb met a K whose restore point ref was gone and left it unanchored"
+                    .into(),
                 recovery: None,
             });
         }
@@ -1948,7 +1949,7 @@ impl Model for CarryModel {
 
     fn show(&self, s: &S) -> String {
         format!(
-            "files {:?} index {:?} HEAD {:?} files-at {:?} B {:?}{} marker {:?} record {:?}{}{}{} backups {} kept {:?} obl {:?}",
+            "files {:?} index {:?} HEAD {:?} files-at {:?} B {:?}{} marker {:?} record {:?}{}{}{} restore points {} kept {:?} obl {:?}",
             s.f,
             s.ix,
             s.head,

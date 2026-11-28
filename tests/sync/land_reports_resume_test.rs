@@ -102,7 +102,7 @@ fn fixture() -> Fixture {
     Fixture { tmp, ww }
 }
 
-/// The `reports` of a landing's `--json`, each commit id and backup name
+/// The `reports` of a landing's `--json`, each commit id and restore point name
 /// read as one placeholder and the weave's root as another, so two weaves
 /// built alike compare equal.
 fn reports(out: &std::process::Output, root: &Path) -> Vec<String> {

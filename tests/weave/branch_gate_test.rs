@@ -201,7 +201,7 @@ fn the_verbs_that_only_look_or_record_run_on_an_unrecorded_branch() {
         &["status"][..],
         &["log"],
         &["fetch"],
-        &["backup", "list"],
+        &["restore-point", "list"],
         &["branch", "list"],
     ] {
         succeed(args, &weave.ws);

@@ -2,11 +2,11 @@
 //! workspaces, when a workspace's `.rwv-active` names a different project than
 //! the one the op is landing.
 //!
-//! The pointer is ambient state the op never consults: savepoint creation,
+//! The pointer is ambient state the op never consults: starting state creation,
 //! advance-target and cleanup all resolve the target under the op's own
 //! project. Abort resolving either side by pointer enumerates a different
 //! project's manifest, so `abort_one_repo` never runs on the repos the op
-//! advanced — and because a repo with no savepoint is demoted to the aggregate
+//! advanced — and because a repo with no starting state is demoted to the aggregate
 //! noise line, the abort that restored nothing still reports clean.
 //!
 //! Two quadrants, one per side of the op, distinguished by where abort is

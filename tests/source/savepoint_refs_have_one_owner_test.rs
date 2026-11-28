@@ -1,17 +1,17 @@
-//! The reference namespace rwv keeps its savepoints and backups under is
+//! The reference namespace rwv keeps its starting states and restore points under is
 //! spelled only in `git/rwv_ref.rs`, the registry of the backend whose layout
 //! it is.
 //!
 //! The registry's `RwvRef` mints the names, and
-//! the `Vcs` trait relays them out: a `Backup` carries its operator-spellable
-//! `BackupName`; a savepoint's name never leaves the backend. Callers hold an opaque op-id and an opaque label. The trait says so in as many words, and
+//! the `Vcs` trait relays them out: a `Restore point` carries its operator-spellable
+//! `BackupName`; a starting state's name never leaves the backend. Callers hold an opaque op-id and an opaque label. The trait says so in as many words, and
 //! the claim was false where it stood — `sync.rs` composed the namespace three
 //! times, once into a runnable `git reset --hard` an operator is invited to
 //! paste. A second backend relaying a different layout would leave that
 //! command pointing at nothing.
 //!
-//! The needle is the namespace root, so it covers both the savepoint and the
-//! backup halves. What it asserts is a module boundary rather than a single
+//! The needle is the namespace root, so it covers both the starting state and the
+//! restore point halves. What it asserts is a module boundary rather than a single
 //! site: the layout is spelled by the registry alone, and every other place in
 //! the backend, the recognizer of rwv's own refs among foreign tag names
 //! included, reads it from there. The prohibition is on composing the
@@ -79,7 +79,7 @@ fn the_ref_namespace_is_spelled_only_in_its_backend() {
         strays.is_empty(),
         "`{NAMESPACE}` must be spelled only in {OWNER}, which owns the layout. \
          A site elsewhere is a caller composing a name it should have taken \
-         from a returned `Backup`. Found: {strays:?}"
+         from a returned `Restore point`. Found: {strays:?}"
     );
 
     let declarations: Vec<&str> = found
@@ -90,7 +90,7 @@ fn the_ref_namespace_is_spelled_only_in_its_backend() {
     assert_eq!(
         declarations.len(),
         1,
-        "the savepoint namespace must be spelled once, as {DECLARED_AS}; \
+        "the starting state namespace must be spelled once, as {DECLARED_AS}; \
          without it this file's boundary check no longer says what it \
          claims. Found: {declarations:?}"
     );
@@ -103,7 +103,7 @@ fn the_ref_namespace_is_spelled_only_in_its_backend() {
     assert_eq!(
         backup_declarations.len(),
         1,
-        "the backup namespace must be spelled at exactly one site, as \
+        "the restore point namespace must be spelled at exactly one site, as \
          {BACKUP_DECLARED_AS}. Found: {backup_declarations:?}"
     );
 }

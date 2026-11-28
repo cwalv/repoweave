@@ -694,12 +694,12 @@ fn doctor_fix_migrates_a_member_under_a_parked_op_and_abort_then_restores() {
 }
 
 /// `rwv sync --continue` reads the members it checks for links from the
-/// project's `rwv.toml` at the sync's savepoint, and refuses a parked sync
+/// project's `rwv.toml` at the sync's starting state, and refuses a parked sync
 /// whose `reference` member became a link, naming `doctor --fix`, before it
 /// resumes anything.
-/// A parked sync whose op savepoint of the project repo is gone, as a kill
-/// while the sync drops its savepoints at its end leaves it: `--continue`
-/// says the savepoint is gone, before it reads any member, and not that
+/// A parked sync whose op starting state of the project repo is gone, as a kill
+/// while the sync drops its starting states at its end leaves it: `--continue`
+/// says the starting state is gone, before it reads any member, and not that
 /// `rwv.toml` did not parse.
 #[test]
 fn sync_continue_says_a_project_savepoint_that_is_gone_is_gone() {
@@ -710,7 +710,10 @@ fn sync_continue_says_a_project_savepoint_that_is_gone_is_gone() {
         &project,
         &["for-each-ref", "--format=%(refname)", "refs/rwv/pre-op"],
     );
-    assert!(!savepoints.is_empty(), "fixture: the sync filed savepoints");
+    assert!(
+        !savepoints.is_empty(),
+        "fixture: the sync filed starting states"
+    );
     for name in savepoints.lines() {
         common::git_in(&project, &["update-ref", "-d", name]);
     }
@@ -722,7 +725,7 @@ fn sync_continue_says_a_project_savepoint_that_is_gone_is_gone() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "stderr:\n{stderr}");
     assert!(
-        stderr.contains("savepoint of the project repo is gone")
+        stderr.contains("starting state of the project repo is gone")
             && !stderr.contains("did not parse"),
         "stderr:\n{stderr}"
     );

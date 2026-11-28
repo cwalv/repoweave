@@ -386,7 +386,7 @@ fn pool_lacks(
     }
     let kept = &store.kept;
     if !kept.backups.is_empty() || !kept.savepoints.is_empty() || !kept.unclaimed.is_empty() {
-        return Ok(Some("backups rwv kept".to_owned()));
+        return Ok(Some("restore points rwv kept".to_owned()));
     }
     Ok(None)
 }

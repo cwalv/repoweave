@@ -266,13 +266,13 @@ pub enum CheckViolation {
     /// A workspace that may hold an operation cannot be read: an index that
     /// does not parse, a directory a record or registration names that is
     /// not there, or a record that names no operation this rwv reads. While
-    /// it stands, `--fix` drops no savepoint that no readable record claims,
+    /// it stands, `--fix` drops no starting state that no readable record claims,
     /// prunes no registration in it, and leaves every lease and claim it
     /// may own; `line` is what ends it.
     UnreadableHolder {
         why: String,
         line: String,
-        /// Whether savepoints no readable record claims stand, kept for it.
+        /// Whether starting states no readable record claims stand, kept for it.
         withholds: bool,
         unreadable_index_of: Option<ProjectName>,
     },
@@ -466,7 +466,7 @@ pub enum CheckViolation {
 
     /// A `.rwv-op` file this rwv cannot read: not even the op it names
     /// parses, or another release's schema wrote it. Every verb that reads it
-    /// refuses with the same token. While one stands no savepoint whose op it
+    /// refuses with the same token. While one stands no starting state whose op it
     /// may name is reported as orphaned, so `--fix` drops none of them.
     UnreadableOpRecord {
         /// Absolute path to the workspace dir that holds the `.rwv-op` file.
@@ -545,7 +545,7 @@ pub enum CheckViolation {
     /// A create or remove of a linked checkout that stopped part way, its
     /// marker standing in the store's shared state with no live holder.
     /// `--fix` finishes one no operation keyed, as the marker says, keeping
-    /// first as a backup whatever was written there since; one whose HEAD
+    /// first as a restore point whatever was written there since; one whose HEAD
     /// moved is left. One a step of an operation keyed is that operation's
     /// own `--continue` or `rwv abort` to finish, and `--fix` leaves it.
     InterruptedCheckoutWrite {
@@ -600,7 +600,7 @@ pub enum CheckViolation {
         /// The VCS's own account of the step that failed, where one failed
         /// without a kill.
         failed: Option<String>,
-        /// The backup an interrupted backup restore was putting back.
+        /// The restore point an interrupted restore-point restore was putting back.
         restoring: Option<crate::vcs::BackupName>,
     },
 
@@ -639,26 +639,26 @@ pub enum CheckViolation {
         second: String,
     },
 
-    /// A `refs/rwv/pre-op/<op-id>` savepoint whose op-id is not present
+    /// A `refs/rwv/pre-op/<op-id>` starting state whose op-id is not present
     /// in any `.rwv-op` file in this workspace tree. Sub-kind picks the
-    /// classification — savepoint tip reachable from current HEAD
-    /// (redundant, safely droppable) vs unreachable (the savepoint is
-    /// the last pointer to discarded work; `--fix` converts it to a backup).
-    OrphanedSavepoint {
+    /// classification — starting state tip reachable from current HEAD
+    /// (redundant, safely droppable) vs unreachable (the starting state is
+    /// the last pointer to discarded work; `--fix` converts it to a restore point).
+    OrphanedStartingState {
         /// The workweave the holding repo lives in; `None` for the primary.
         workweave: Option<WorkweaveId>,
         /// The holding repo's manifest-relative path.
         repo: RepoPath,
-        /// The key read from the savepoint ref's trailing path component.
+        /// The key read from the starting state ref's trailing path component.
         key: SavepointKey,
         /// Safe-vs-live classification.
-        sub_kind: OrphanedSavepointKind,
+        sub_kind: OrphanedStartingStateKind,
     },
 
     /// The step records an operation filed in a store, where no operation
     /// record in this workspace tree names the operation: it was killed and
     /// its record discarded, so nothing will release them. `--fix` keeps each
-    /// commit they hold that no branch reaches as a backup, then releases
+    /// commit they hold that no branch reaches as a restore point, then releases
     /// them.
     OrphanedRecord {
         /// The workweave the holding repo lives in; `None` for the primary.
@@ -670,7 +670,7 @@ pub enum CheckViolation {
         steps: Vec<u32>,
     },
 
-    /// A carry's stop or interrupted write in a checkout names a backup
+    /// A carry's stop or interrupted write in a checkout names a restore point
     /// whose name the store no longer holds, while what it kept is still in
     /// the store, where nothing keeps it from being pruned. `--fix` names it
     /// again at the commit the carry recorded.
@@ -682,11 +682,11 @@ pub enum CheckViolation {
         backups: Vec<crate::vcs::BackupName>,
     },
 
-    /// A ref under the savepoint namespace that no op id names. rwv filed
+    /// A ref under the starting state namespace that no op id names. rwv filed
     /// none of it: a hand-made ref, a damaged name, or one written by a
-    /// different rwv. `--fix` keeps what it points at as a backup where no
+    /// different rwv. `--fix` keeps what it points at as a restore point where no
     /// branch reaches it, then removes the ref.
-    UnrecognizedSavepointRef {
+    UnrecognizedStartingStateRef {
         /// The workweave the holding repo lives in; `None` for the primary.
         workweave: Option<WorkweaveId>,
         /// The holding repo's manifest-relative path.
@@ -922,11 +922,11 @@ impl CheckViolation {
                 | CloneTopologyKind::WeaveCloneIsWorktree { .. } => ReportOnly,
             },
             CheckViolation::Alignment { sub_kind, .. } => sub_kind.fix_disposition(),
-            CheckViolation::OrphanedSavepoint { sub_kind, .. } => match sub_kind {
-                OrphanedSavepointKind::Redundant | OrphanedSavepointKind::Live => Auto,
+            CheckViolation::OrphanedStartingState { sub_kind, .. } => match sub_kind {
+                OrphanedStartingStateKind::Redundant | OrphanedStartingStateKind::Live => Auto,
             },
             CheckViolation::OrphanedRecord { .. } => Auto,
-            CheckViolation::UnrecognizedSavepointRef { .. } => Auto,
+            CheckViolation::UnrecognizedStartingStateRef { .. } => Auto,
             CheckViolation::UnanchoredBackup { .. } => Auto,
             CheckViolation::ConfusableSiblings { .. } => ReportOnly,
         }
@@ -981,9 +981,9 @@ impl CheckViolation {
             | CheckViolation::ClaimUnopenable { .. }
             | CheckViolation::CheckoutBusy { .. }
             | CheckViolation::CheckoutUnrecordedClean { .. }
-            | CheckViolation::OrphanedSavepoint { .. }
+            | CheckViolation::OrphanedStartingState { .. }
             | CheckViolation::OrphanedRecord { .. }
-            | CheckViolation::UnrecognizedSavepointRef { .. }
+            | CheckViolation::UnrecognizedStartingStateRef { .. }
             | CheckViolation::UnanchoredBackup { .. }
             | CheckViolation::ConfusableSiblings { .. }
             | CheckViolation::CargoVersionSkew { .. }
@@ -1079,10 +1079,10 @@ impl CheckViolation {
                 ViolationKind::CheckoutUnrecordedClean
             }
             CheckViolation::CheckoutInterrupted { .. } => ViolationKind::CheckoutInterrupted,
-            CheckViolation::OrphanedSavepoint { .. } => ViolationKind::OrphanedSavepoint,
+            CheckViolation::OrphanedStartingState { .. } => ViolationKind::OrphanedStartingState,
             CheckViolation::OrphanedRecord { .. } => ViolationKind::OrphanedRecord,
-            CheckViolation::UnrecognizedSavepointRef { .. } => {
-                ViolationKind::UnrecognizedSavepointRef
+            CheckViolation::UnrecognizedStartingStateRef { .. } => {
+                ViolationKind::UnrecognizedStartingStateRef
             }
             CheckViolation::UnanchoredBackup { .. } => ViolationKind::UnanchoredBackup,
             CheckViolation::ConfusableSiblings { .. } => ViolationKind::ConfusableSiblings,
@@ -1143,9 +1143,9 @@ pub enum ViolationKind {
     CheckoutBusy,
     CheckoutUnrecordedClean,
     CheckoutInterrupted,
-    OrphanedSavepoint,
+    OrphanedStartingState,
     OrphanedRecord,
-    UnrecognizedSavepointRef,
+    UnrecognizedStartingStateRef,
     UnanchoredBackup,
     ConfusableSiblings,
     CargoVersionSkew,
@@ -1200,9 +1200,9 @@ impl ViolationKind {
         Self::CheckoutBusy,
         Self::CheckoutUnrecordedClean,
         Self::CheckoutInterrupted,
-        Self::OrphanedSavepoint,
+        Self::OrphanedStartingState,
         Self::OrphanedRecord,
-        Self::UnrecognizedSavepointRef,
+        Self::UnrecognizedStartingStateRef,
         Self::UnanchoredBackup,
         Self::ConfusableSiblings,
         Self::CargoVersionSkew,
@@ -1219,16 +1219,16 @@ impl std::fmt::Display for ViolationKind {
     }
 }
 
-/// Classification of an orphaned savepoint, controlling `--fix` policy.
+/// Classification of an orphaned starting state, controlling `--fix` policy.
 #[derive(Debug, Serialize, JsonSchema, Clone)]
 #[serde(rename_all = "kebab-case")]
-pub enum OrphanedSavepointKind {
+pub enum OrphanedStartingStateKind {
     /// Every tip filed under the key, the checkout's and each branch's, is
-    /// reached by a branch, so dropping the savepoints loses no commit.
+    /// reached by a branch, so dropping the starting states loses no commit.
     Redundant,
-    /// Some tip filed under the key is reached by no branch: a savepoint
-    /// is the last pointer to it. `--fix` keeps each such tip as a backup,
-    /// then drops the key's savepoints.
+    /// Some tip filed under the key is reached by no branch: a starting state
+    /// is the last pointer to it. `--fix` keeps each such tip as a restore point,
+    /// then drops the key's starting states.
     Live,
 }
 
@@ -1260,7 +1260,7 @@ pub enum UnparseableProjectKind {
     /// renames them in place and commits only that rewrite.
     PreSchema,
     /// `rwv.toml` holds keys it does not take, and nothing else. `--fix`
-    /// removes them, keeping the checkout as a backup first, and commits only
+    /// removes them, keeping the checkout as a restore point first, and commits only
     /// that removal.
     UnknownKey,
     /// Anything else: a file that is not TOML, a value the schema does not
@@ -1423,7 +1423,7 @@ pub enum AlignmentKind {
     /// left on no other ref if it moved off.
     OnBranch,
     /// On a branch other than the expected one, holding commits no other
-    /// branch, remote-tracking branch or backup reaches.
+    /// branch, remote-tracking branch or restore point reaches.
     OnBranchWithStrayCommits,
     /// Detached where it is not expected to be, holding nothing a branch
     /// lacks.
@@ -1477,7 +1477,7 @@ impl AlignmentKind {
             }
             Self::OnBranchWithStrayCommits => {
                 "The checkout is on a branch the workspace does not expect, and it holds \
-                 commits that no other branch, remote-tracking branch or backup reaches, \
+                 commits that no other branch, remote-tracking branch or restore point reaches, \
                  listed. `rwv update` leaves it. **What to do:** copy the commits onto the \
                  expected branch, or keep them on a branch of their own and run `rwv update`; \
                  the message names the command."
@@ -1628,7 +1628,7 @@ impl InterruptedCheckoutWriteKind {
                  **What to do:** `rwv doctor --fix`. It writes each file the create had not \
                  yet written and leaves every file that stands there as it is; anything there \
                  that differs from the commit the create was making is kept first as a \
-                 backup it names. A checkout whose HEAD has moved since the create started \
+                 restore point it names. A checkout whose HEAD has moved since the create started \
                  is left as it stands and reported again: the commit made there is not the \
                  create's to finish over."
             }
@@ -1637,7 +1637,7 @@ impl InterruptedCheckoutWriteKind {
                  after it kept the checkout's work and began deleting it. Its marker stands in \
                  the store's shared state.\n\n\
                  **What to do:** `rwv doctor --fix`. It finishes the removal, first keeping \
-                 as a backup it names anything written there since the remove kept its own. \
+                 as a restore point it names anything written there since the remove kept its own. \
                  A checkout whose HEAD has moved since the remove started is left as it \
                  stands and reported again: a commit made there after the remove began is \
                  not the remove's to delete."
@@ -1649,7 +1649,7 @@ impl InterruptedCheckoutWriteKind {
                  record.\n\n\
                  **What to do:** that operation's own `--continue` or `rwv abort`, run in the \
                  workspace the finding names. Each first finishes the write by the per-path \
-                 rule, keeping first as a backup it names whatever was written there since; an \
+                 rule, keeping first as a restore point it names whatever was written there since; an \
                  abort then makes again any checkout the operation removed. `rwv doctor --fix` \
                  leaves it, from any workspace."
             }
@@ -1738,7 +1738,7 @@ pub(crate) fn finishing_verbs(
         O::SetAside => "`rwv doctor --fix --set-aside-edited-drift` finishes it",
         O::RestoreBackup => match restore {
             Some(command) => return with_abandon(&format!("`{command}` finishes it")),
-            None => "the same `rwv backup restore`, run again, finishes it",
+            None => "the same `rwv restore-point restore`, run again, finishes it",
         },
         _ => "the verb that began it, run again, finishes it",
     };
@@ -1748,7 +1748,7 @@ pub(crate) fn finishing_verbs(
 fn with_abandon(by: &str) -> String {
     format!(
         "{by}; `rwv doctor --fix --abandon-interrupted` ends it instead, leaving the checkout as \
-         it stands and keeping what it held as a backup"
+         it stands and keeping what it held as a restore point"
     )
 }
 
@@ -1824,15 +1824,15 @@ fn busy_parts(
     }
 }
 
-/// The backup restore an interrupted one names, as the operands of the
-/// `rwv backup restore` that finishes it.
+/// The restore-point restore an interrupted one names, as the operands of the
+/// `rwv restore-point restore` that finishes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
-pub struct RestoringBackup {
-    /// The repo, by its workspace-relative path, as `rwv backup restore`
+pub struct RestoringRestorePoint {
+    /// The repo, by its workspace-relative path, as `rwv restore-point restore`
     /// takes it.
     pub path: String,
-    /// The backup, as `rwv backup list` names it.
-    pub backup: String,
+    /// The restore point, as `rwv restore-point list` names it.
+    pub restore_point: String,
 }
 
 /// What a checkout an rwv write was cut short in reads as, and the verbs
@@ -1853,13 +1853,13 @@ pub(crate) fn interrupted_text(
     )
 }
 
-/// The command that finishes an interrupted restore of backup `name` in the
+/// The command that finishes an interrupted restore of restore point `name` in the
 /// checkout at `dir`, the repo `repo` of the workspace `dir` is in.
 pub(crate) fn restore_command(dir: &Path, repo: &str, name: &crate::vcs::BackupName) -> String {
     let depth = repo.split('/').filter(|c| !c.is_empty()).count();
     let root = dir.ancestors().nth(depth).unwrap_or(dir);
     format!(
-        "rwv -C {} backup restore {repo} {name}",
+        "rwv -C {} restore-point restore {repo} {name}",
         crate::path_spelling::plain_spelling(&root.display().to_string())
     )
 }
@@ -1883,16 +1883,16 @@ pub(crate) enum Hold {
 }
 
 impl Hold {
-    /// The backup restore an interrupted one was putting back, in the repo
+    /// The restore-point restore an interrupted one was putting back, in the repo
     /// `repo`.
-    pub(crate) fn restoring(&self, repo: &str) -> Option<RestoringBackup> {
+    pub(crate) fn restoring(&self, repo: &str) -> Option<RestoringRestorePoint> {
         match self {
             Hold::Interrupted {
                 restoring: Some(name),
                 ..
-            } => Some(RestoringBackup {
+            } => Some(RestoringRestorePoint {
                 path: repo.to_owned(),
-                backup: name.to_string(),
+                restore_point: name.to_string(),
             }),
             _ => None,
         }
@@ -3061,21 +3061,21 @@ pub enum ViolationOutput {
         /// without a kill.
         #[serde(skip_serializing_if = "Option::is_none")]
         failed: Option<String>,
-        /// The backup an interrupted backup restore was putting back, which
-        /// `rwv backup restore <path> <backup>` finishes.
+        /// The restore point an interrupted restore-point restore was putting back, which
+        /// `rwv restore-point restore <path> <restore-point>` finishes.
         #[serde(skip_serializing_if = "Option::is_none")]
-        restoring: Option<RestoringBackup>,
+        restoring: Option<RestoringRestorePoint>,
     },
-    OrphanedSavepoint {
+    OrphanedStartingState {
         path: String,
         absolute_path: WirePath,
         /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
         workweave: Option<WorkweaveId>,
-        /// Opaque op-id from the savepoint ref's trailing path component.
+        /// Opaque op-id from the starting state ref's trailing path component.
         op_id: String,
         /// Safe-vs-live classification.
         #[serde(rename = "sub_kind")]
-        sub_kind: OrphanedSavepointKind,
+        sub_kind: OrphanedStartingStateKind,
     },
     /// See [`CheckViolation::OrphanedRecord`].
     OrphanedRecord {
@@ -3086,9 +3086,9 @@ pub enum ViolationOutput {
         op_id: String,
         steps: Vec<u32>,
     },
-    /// A ref under the savepoint namespace that no op id names. `--fix`
-    /// keeps what it points at as a backup and removes the ref.
-    UnrecognizedSavepointRef {
+    /// A ref under the starting state namespace that no op id names. `--fix`
+    /// keeps what it points at as a restore point and removes the ref.
+    UnrecognizedStartingStateRef {
         path: String,
         absolute_path: WirePath,
         /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
@@ -3096,7 +3096,7 @@ pub enum ViolationOutput {
         /// The reference, spelled as the VCS spells it.
         ref_name: String,
     },
-    /// A carry's stop or interrupted write names these backups, whose names
+    /// A carry's stop or interrupted write names these restore points, whose names
     /// the store no longer holds. `--fix` names them again.
     UnanchoredBackup {
         path: String,
@@ -3653,17 +3653,17 @@ impl ViolationOutput {
                 operation,
                 op,
                 failed,
-                restoring: restoring.map(|name| RestoringBackup {
+                restoring: restoring.map(|name| RestoringRestorePoint {
                     path: repo.to_string(),
-                    backup: name.to_string(),
+                    restore_point: name.to_string(),
                 }),
             },
-            CheckViolation::OrphanedSavepoint {
+            CheckViolation::OrphanedStartingState {
                 workweave,
                 repo,
                 key,
                 sub_kind,
-            } => Self::OrphanedSavepoint {
+            } => Self::OrphanedStartingState {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
                 workweave: workweave.clone(),
@@ -3682,12 +3682,12 @@ impl ViolationOutput {
                 op_id: op.to_string(),
                 steps,
             },
-            CheckViolation::UnrecognizedSavepointRef {
+            CheckViolation::UnrecognizedStartingStateRef {
                 workweave,
                 repo,
                 ref_name,
                 ..
-            } => Self::UnrecognizedSavepointRef {
+            } => Self::UnrecognizedStartingStateRef {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
                 workweave: workweave.clone(),
@@ -4216,7 +4216,7 @@ pub(crate) fn fix_pre_schema_manifest(
 /// What [`fix_manifest`] did.
 enum ManifestFix {
     /// The working file was rewritten; `committed` is whether HEAD's file was
-    /// too, and `kept` the backup of the checkout taken first, where one was.
+    /// too, and `kept` the restore point of the checkout taken first, where one was.
     Rewritten {
         committed: bool,
         kept: Option<String>,
@@ -4226,7 +4226,7 @@ enum ManifestFix {
 
 /// Rewrite the project's `rwv.toml` with `rewrite`, in the working file and
 /// in HEAD's, and commit only HEAD's rewrite under `message`; with `keep`,
-/// keep the checkout as a backup before anything is written.
+/// keep the checkout as a restore point before anything is written.
 ///
 /// HEAD's rewrite is recorded for the next commit as content rather than from
 /// the working file, and the commit takes `rwv.toml` alone, so it holds the
@@ -4314,7 +4314,7 @@ fn fix_manifest(
 }
 
 /// Remove the keys the project's `rwv.toml` does not take, keeping the
-/// checkout as a backup first, as [`fix_manifest`] rewrites; the keys
+/// checkout as a restore point first, as [`fix_manifest`] rewrites; the keys
 /// removed are the second value.
 fn fix_unknown_manifest_keys(
     vcs: &dyn crate::vcs::Vcs,
@@ -7233,7 +7233,7 @@ pub struct StateHygieneOpStateTarget {
 
 /// Scan the supplied repos and workspace dirs for the three state-hygiene
 /// check kinds — stale worktree registrations, stale `.rwv-op` files,
-/// and orphaned savepoints. All three are workspace-scope hygiene
+/// and orphaned starting states. All three are workspace-scope hygiene
 /// findings; none of them depend on the manifest or per-project lock,
 /// so they share a single scanner entry point.
 ///
@@ -7247,11 +7247,11 @@ pub struct StateHygieneOpStateTarget {
 ///   with its `started_at` field intact. **Never auto-fixed** — another
 ///   terminal may be mid-conflict-resolution and rwv has no daemon to
 ///   know.
-/// - **orphaned-savepoint**: a `refs/rwv/pre-op/<op-id>` ref whose
+/// - **orphaned-starting-state**: a `refs/rwv/pre-op/<op-id>` ref whose
 ///   `op_id` is not present in any live `.rwv-op` file inside
 ///   `op_state_targets`. Classified as
-///   [`OrphanedSavepointKind::Redundant`] when a branch reaches every tip
-///   filed under the key, and [`OrphanedSavepointKind::Live`] otherwise.
+///   [`OrphanedStartingStateKind::Redundant`] when a branch reaches every tip
+///   filed under the key, and [`OrphanedStartingStateKind::Live`] otherwise.
 ///
 /// Returns the violations in the canonical order produced by iterating
 /// `repos` and then `op_state_targets`; the caller is responsible for
@@ -7439,7 +7439,7 @@ fn scan_state_hygiene(
             }
         }
         for key in listing.keys {
-            if reported_refs.insert((store.clone(), format!("savepoint {key}"))) {
+            if reported_refs.insert((store.clone(), format!("starting state {key}"))) {
                 listed.push((repo, key));
             }
         }
@@ -7489,7 +7489,7 @@ fn scan_state_hygiene(
                 holders.unknown.push(UnreadableHolder {
                     why: format!(
                         "the operation record at {} is one this release reads only in part, so \
-                         which other savepoints its operation filed cannot be told; while it stands, `rwv doctor --fix` judges no savepoint that no readable operation record claims",
+                         which other starting states its operation filed cannot be told; while it stands, `rwv doctor --fix` judges no starting state that no readable operation record claims",
                         crate::op_state::OwnerRecord::path_in(dir)
                     ),
                     line: crate::op_state::discard_unreadable_record_at(dir),
@@ -7501,7 +7501,7 @@ fn scan_state_hygiene(
             None => holders.unknown.push(UnreadableHolder {
                 why: format!(
                     "the operation record at {} names no operation this rwv reads, so whose \
-                     savepoints it held cannot be told; while it stands, `rwv doctor --fix` judges no savepoint that no readable operation record claims",
+                     starting states it held cannot be told; while it stands, `rwv doctor --fix` judges no starting state that no readable operation record claims",
                     crate::op_state::OwnerRecord::path_in(dir)
                 ),
                 line: crate::op_state::discard_unreadable_record_at(dir),
@@ -7523,10 +7523,10 @@ fn scan_state_hygiene(
         }
         let sub_kind =
             match unreached_savepoint_tips(&*backends.at(&repo.abs), views, &repo.abs, &key) {
-                Ok(unreached) if unreached.is_empty() => OrphanedSavepointKind::Redundant,
-                Ok(_) | Err(_) => OrphanedSavepointKind::Live,
+                Ok(unreached) if unreached.is_empty() => OrphanedStartingStateKind::Redundant,
+                Ok(_) | Err(_) => OrphanedStartingStateKind::Live,
             };
-        violations.push(CheckViolation::OrphanedSavepoint {
+        violations.push(CheckViolation::OrphanedStartingState {
             workweave: repo.workweave.clone(),
             repo: repo.repo.clone(),
             key,
@@ -7555,7 +7555,7 @@ fn scan_state_hygiene(
             withheld = true;
             continue;
         }
-        violations.push(CheckViolation::UnrecognizedSavepointRef {
+        violations.push(CheckViolation::UnrecognizedStartingStateRef {
             workweave: repo.workweave.clone(),
             repo: repo.repo.clone(),
             holder: repo.abs.clone(),
@@ -7789,7 +7789,7 @@ pub struct UnreadableHolder {
     /// The directory it names, where it names one.
     pub root: Option<PathBuf>,
     /// Whether it is the owner a lease or a landing claim names, which
-    /// stands while it cannot be read, savepoints or not.
+    /// stands while it cannot be read, starting states or not.
     pub holds_state: bool,
     /// The project whose workweave index cannot be read, where that is why.
     pub unreadable_index_of: Option<ProjectName>,
@@ -7856,7 +7856,7 @@ impl OpHolders {
                     why: format!(
                         "the workweave index of project `{project}` cannot be read ({}), so which \
                          workweaves it records is not known; until it is rebuilt, `rwv doctor \
-                         --fix` judges no savepoint that no readable operation record claims",
+                         --fix` judges no starting state that no readable operation record claims",
                         crate::refusal::kind_of(&e)
                             .map_or_else(|| format!("{e:#}"), |kind| kind.token().to_string())
                     ),
@@ -7875,7 +7875,7 @@ impl OpHolders {
                             unknown.push(UnreadableHolder {
                                 why: format!(
                                     "the directory {} the index of project `{project}` records \
-                                     for workweave `{name}` is not there; while it is not there, `rwv doctor --fix` keeps the registrations of checkouts in it, the leases and landing claims it owns, and every savepoint no readable operation record claims; bring it back, or, if it is gone for good, delete the \
+                                     for workweave `{name}` is not there; while it is not there, `rwv doctor --fix` keeps the registrations of checkouts in it, the leases and landing claims it owns, and every starting state no readable operation record claims; bring it back, or, if it is gone for good, delete the \
                                      workweave",
                                     dir.display()
                                 ),
@@ -7900,7 +7900,7 @@ impl OpHolders {
                     unknown.push(UnreadableHolder {
                         why: format!(
                             "the directory {} a checkout of project `{project}`'s clone is \
-                             registered in is not there and no index records it; while it is not there, `rwv doctor --fix` keeps the registrations of checkouts in it, the leases and landing claims it owns, and every savepoint no readable operation record claims; bring it back, or, if it is gone for good, \
+                             registered in is not there and no index records it; while it is not there, `rwv doctor --fix` keeps the registrations of checkouts in it, the leases and landing claims it owns, and every starting state no readable operation record claims; bring it back, or, if it is gone for good, \
                              release what it holds",
                             root.display()
                         ),
@@ -7949,7 +7949,7 @@ impl OpHolders {
                     unknown.push(UnreadableHolder {
                         why: format!(
                             "{what} names the owner workspace {}, which is not there, so whether \
-                             its operation stands cannot be told; while it is not there, `rwv doctor --fix` keeps the registrations of checkouts in it, the leases and landing claims it owns, and every savepoint no readable operation record claims; bring it back, or, if it is gone for good, release what it \
+                             its operation stands cannot be told; while it is not there, `rwv doctor --fix` keeps the registrations of checkouts in it, the leases and landing claims it owns, and every starting state no readable operation record claims; bring it back, or, if it is gone for good, release what it \
                              holds",
                             owner.display()
                         ),
@@ -8085,7 +8085,7 @@ fn moved_checkouts(
 }
 
 /// Each tip filed under `key` in `repo`'s store, the checkout's and every
-/// branch's, that no branch reaches, with what a backup of it backs up.
+/// branch's, that no branch reaches, with what a restore point of it backs up.
 fn unreached_savepoint_tips(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
@@ -8130,10 +8130,10 @@ fn unreached_savepoint_tips(
 ///   the registering repo. Information-preserving by construction: the only
 ///   state dropped is a pointer to a directory that does not exist, and a
 ///   locked registration, or one whose directory has come back, is kept.
-/// - [`CheckViolation::OrphanedSavepoint`], either kind → each tip filed
+/// - [`CheckViolation::OrphanedStartingState`], either kind → each tip filed
 ///   under the key that no branch reaches when the fix runs is kept as a
-///   backup, then every savepoint under the key is dropped. This is the
-///   only route from a savepoint to a backup; nothing reads a savepoint as
+///   restore point, then every starting state under the key is dropped. This is the
+///   only route from a starting state to a restore point; nothing reads a starting state as
 ///   one.
 /// - [`CheckViolation::DeadOpLease`] → [`crate::op_state::fix_dead_lease`]
 ///   removes the dangling `.rwv-op-lease`. Safe by construction: the
@@ -8215,7 +8215,7 @@ pub fn fix_state_hygiene(
             }
             Ok(true)
         }
-        CheckViolation::OrphanedSavepoint { key, .. } => {
+        CheckViolation::OrphanedStartingState { key, .. } => {
             views
                 .store_write(vcs, repo_abs, |store, _| {
                     Ok((
@@ -8225,7 +8225,7 @@ pub fn fix_state_hygiene(
                 })
                 .with_context(|| {
                     format!(
-                        "could not keep the savepoint {key} as a backup and drop it in {}",
+                        "could not keep the starting state {key} as a restore point and drop it in {}",
                         repo_abs.display()
                     )
                 })?;
@@ -8235,12 +8235,12 @@ pub fn fix_state_hygiene(
             .anchor_backups(vcs, repo_abs)
             .with_context(|| {
                 format!(
-                    "could not name the carry's backups again in {}",
+                    "could not name the carry's restore points again in {}",
                     repo_abs.display()
                 )
             })?
             .is_empty()),
-        CheckViolation::UnrecognizedSavepointRef { ref_name, .. } => {
+        CheckViolation::UnrecognizedStartingStateRef { ref_name, .. } => {
             let Some(unclaimed) = views
                 .store(vcs, repo_abs)?
                 .kept
@@ -8257,7 +8257,7 @@ pub fn fix_state_hygiene(
                 })
                 .with_context(|| {
                     format!(
-                        "could not keep {ref_name} as a backup and drop it in {}",
+                        "could not keep {ref_name} as a restore point and drop it in {}",
                         repo_abs.display()
                     )
                 })?;
@@ -8484,8 +8484,8 @@ pub fn find_violations(input: &CheckInput) -> Vec<CheckViolation> {
 /// Membership is deliberate and closed:
 ///
 /// * RECLAMATION — `stale-registry-entry`, `stale-checkout-registration`,
-///   `dead-op-lease`, redundant orphaned savepoints, live orphaned savepoints
-///   (kept as backups).
+///   `dead-op-lease`, redundant orphaned starting states, live orphaned starting states
+///   (kept as restore points).
 ///
 /// Everything else stays itemized: a finding outside these classes is a
 /// distinct fact the operator has not seen before, and collapsing it would
@@ -8513,9 +8513,9 @@ impl CollapsedClass {
                 ..
             } => Some(Self::StaleCheckoutRegistration),
             CheckViolation::DeadOpLease { .. } => Some(Self::DeadOpLease),
-            CheckViolation::OrphanedSavepoint { sub_kind, .. } => match sub_kind {
-                OrphanedSavepointKind::Redundant => Some(Self::RedundantSavepoint),
-                OrphanedSavepointKind::Live => Some(Self::LiveSavepoint),
+            CheckViolation::OrphanedStartingState { sub_kind, .. } => match sub_kind {
+                OrphanedStartingStateKind::Redundant => Some(Self::RedundantSavepoint),
+                OrphanedStartingStateKind::Live => Some(Self::LiveSavepoint),
             },
             _ => None,
         }
@@ -8553,13 +8553,13 @@ impl CollapsedClass {
                  owner holds no matching op; `rwv doctor --fix` clears them"
             ),
             Self::RedundantSavepoint => format!(
-                "{n} redundant orphaned-savepoint finding{s} — savepoint tip{s} \
+                "{n} redundant orphaned-starting-state finding{s} — starting state tip{s} \
                  already anchored by a live branch; `rwv doctor --fix` drops them"
             ),
             Self::LiveSavepoint => format!(
-                "{n} live orphaned-savepoint finding{s} — savepoint{s} holding \
+                "{n} live orphaned-starting-state finding{s} — starting state{s} holding \
                  commits no live ref anchors; `rwv doctor --fix` keeps them as \
-                 backups, which `rwv backup list` shows"
+                 restore points, which `rwv restore-point list` shows"
             ),
         };
         let message = format!("{body}; per-item detail: `rwv doctor --json`");
@@ -9001,7 +9001,7 @@ impl CheckViolation {
             } => format!(
                 "{why}.{} This ends it:\n  {line}",
                 if withholds {
-                    " Savepoints no readable operation record claims stand, kept for it."
+                    " Starting states no readable operation record claims stand, kept for it."
                 } else {
                     ""
                 }
@@ -9529,7 +9529,7 @@ impl CheckViolation {
                 workspace_dir,
                 error,
             } => format!(
-                "{}/.rwv-op: unreadable-op-record — {error}. Its savepoints are kept while \
+                "{}/.rwv-op: unreadable-op-record — {error}. Its starting states are kept while \
                      it stands.",
                 workspace_dir.display(),
             ),
@@ -9691,7 +9691,7 @@ impl CheckViolation {
                     sub_kind.state().row().means,
                 )
             }
-            CheckViolation::OrphanedSavepoint {
+            CheckViolation::OrphanedStartingState {
                 workweave,
                 repo,
                 key,
@@ -9702,13 +9702,13 @@ impl CheckViolation {
                     None => format!("{repo}"),
                 };
                 let detail = match sub_kind {
-                    OrphanedSavepointKind::Redundant => {
-                        "orphaned-savepoint (redundant — every tip it holds reached by a branch; \
+                    OrphanedStartingStateKind::Redundant => {
+                        "orphaned-starting-state (redundant — every tip it holds reached by a branch; \
                              run `rwv doctor --fix` to drop)"
                     }
-                    OrphanedSavepointKind::Live => {
-                        "orphaned-savepoint (last pointer to unreachable commits; \
-                             run `rwv doctor --fix` to keep them as a backup)"
+                    OrphanedStartingStateKind::Live => {
+                        "orphaned-starting-state (last pointer to unreachable commits; \
+                             run `rwv doctor --fix` to keep them as a restore point)"
                     }
                 };
                 format!("{location}: {detail} op_id={key}")
@@ -9726,7 +9726,7 @@ impl CheckViolation {
                 format!(
                     "{location}: orphaned-record — {} step record(s) of operation {op}, which no \
                          operation record names; `rwv doctor --fix` keeps what they hold that no \
-                         branch reaches as a backup (`rwv backup list`) and releases them",
+                         branch reaches as a restore point (`rwv restore-point list`) and releases them",
                     steps.len()
                 )
             }
@@ -9749,7 +9749,7 @@ impl CheckViolation {
                     names.join(", ")
                 )
             }
-            CheckViolation::UnrecognizedSavepointRef {
+            CheckViolation::UnrecognizedStartingStateRef {
                 workweave,
                 repo,
                 ref_name,
@@ -9760,10 +9760,10 @@ impl CheckViolation {
                     None => format!("{repo}"),
                 };
                 format!(
-                    "{location}: unrecognized-savepoint-ref {ref_name} — it sits in the \
-                         savepoint namespace but no op id names it, so rwv did not file it. \
-                         `rwv doctor --fix` keeps what it points at as a backup (`rwv backup \
-                         list`, `rwv backup drop`) where no branch reaches it, and removes the \
+                    "{location}: unrecognized-starting-state-ref {ref_name} — it sits in the \
+                         starting state namespace but no op id names it, so rwv did not file it. \
+                         `rwv doctor --fix` keeps what it points at as a restore point (`rwv restore-point \
+                         list`, `rwv restore-point drop`) where no branch reaches it, and removes the \
                          ref."
                 )
             }
@@ -10191,12 +10191,12 @@ impl LeftWhy {
             Self::Unresolved => "the checkout holds unresolved conflicts".to_owned(),
             Self::SetAsideInterrupted => "a set-aside a kill cut short stands there; \
                                           `rwv doctor --fix --set-aside-edited-drift` \
-                                          finishes it, keeping the edits in its backup"
+                                          finishes it, keeping the edits in its restore point"
                 .to_owned(),
             Self::Unfinishable => "a refresh a kill cut short there can no longer be finished, \
                                    since the checkout or its branch moved after it; \
                                    `rwv doctor --fix --abandon-interrupted` ends it, keeping \
-                                   everything the checkout holds as a backup"
+                                   everything the checkout holds as a restore point"
                 .to_owned(),
             Self::Failed(said) => format!(
                 "the write failed: {}",
@@ -10273,7 +10273,7 @@ impl DriftRefresh {
             "drift held: these files were changed both by the branch's move and by an edit \
              here, so nothing in this checkout is refreshed; merge each edit onto the moved \
              tip with `rwv doctor --fix --merge-edited-drift`, or set the edits aside in a \
-             backup with `rwv doctor --fix --set-aside-edited-drift`: {}",
+             restore point with `rwv doctor --fix --set-aside-edited-drift`: {}",
             self.held.join(", ")
         ))
     }
@@ -10397,7 +10397,7 @@ pub fn refresh_drift(
 }
 
 /// End the keyless write of rwv's own interrupted in `repo`, leaving the
-/// checkout as it stands and keeping what it held: the backups' names, or
+/// checkout as it stands and keeping what it held: the restore points' names, or
 /// `None` where nothing is interrupted there.
 fn abandon_interrupted(
     vcs: &dyn crate::vcs::Vcs,
@@ -10412,7 +10412,7 @@ fn abandon_interrupted(
     match views.recover(vcs, repo, crate::vcs::RecoverHow::Abandon)? {
         crate::vcs::Recovered::Abandoned { kept, .. } => Ok(Some(
             kept.iter()
-                .map(|w| format!("backup {}", w.backup().name))
+                .map(|w| format!("restore point {}", w.backup().name))
                 .collect(),
         )),
         crate::vcs::Recovered::NothingWritten { .. } => Ok(None),
@@ -10423,7 +10423,7 @@ fn abandon_interrupted(
 /// A keyless bring-up a kill or a failed step cut short in `repo` is
 /// finished by the next refresh there, as its own: every path still at the
 /// moved-from tip is written, and one holding anything else is left and
-/// kept in a reported backup.
+/// kept in a reported restore point.
 fn finish_an_interrupted_bring_up(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
@@ -10456,7 +10456,7 @@ fn finish_an_interrupted_bring_up(
     for backup in &kept {
         eprintln!(
             "rwv: {}: a refresh cut short there is finished; what it found changed is kept as \
-             backup {} (`rwv backup list`)",
+             restore point {} (`rwv restore-point list`)",
             repo.display(),
             backup.backup().name
         );
@@ -10505,7 +10505,7 @@ pub enum EditedDriftMerge {
     NoMove,
     /// The checkout holds no file both moved and edited.
     NothingHeld,
-    /// The edits were carried onto the branch, each carry with its backup,
+    /// The edits were carried onto the branch, each carry with its restore point,
     /// or the chain stopped where `held` says.
     Carry {
         carries: Vec<crate::vcs::Carried>,
@@ -10519,17 +10519,17 @@ pub enum EditedDriftMerge {
         clean: Vec<String>,
         took_incoming: Vec<String>,
         conflicted: Vec<String>,
-        /// The set-aside backup's name.
+        /// The set-aside restore point's name.
         set_aside: Option<String>,
         held: Vec<String>,
     },
 }
 
-/// The words naming `backup`, or that none was needed.
+/// The words naming `restore_point`, or that none was needed.
 pub fn backup_named(backup: Option<&str>) -> String {
     match backup {
-        Some(backup) => format!("backup {backup} (`rwv backup list`)"),
-        None => "no backup, the checkout holding no edit to keep".to_owned(),
+        Some(backup) => format!("restore point {backup} (`rwv restore-point list`)"),
+        None => "no restore point, the checkout holding no edit to keep".to_owned(),
     }
 }
 
@@ -10558,7 +10558,7 @@ impl EditedDriftMerge {
         let mut said = String::new();
         if let Some(backup) = backup {
             said.push_str(&format!(
-                "its working copy and the VCS's record of it are kept as backup {backup} (`rwv backup list`); "
+                "its working copy and the VCS's record of it are kept as restore point {backup} (`rwv restore-point list`); "
             ));
         }
         said.push_str(&format!(
@@ -10578,14 +10578,14 @@ impl EditedDriftMerge {
         let mut shown = Vec::new();
         if let Some(name) = set_aside {
             said.push_str(&format!(
-                "; these files' edits were set aside as backup {name}, so each holds {}'s \
+                "; these files' edits were set aside as restore point {name}, so each holds {}'s \
                  content: {}",
                 moved_to.short(),
                 took_incoming.join(", ")
             ));
             shown.push((
                 "\nthe set-aside edits merge back onto the checkout with:",
-                format!("rwv backup restore {repo} {name} --merge"),
+                format!("rwv restore-point restore {repo} {name} --merge"),
             ));
         }
         if set_aside.is_none() && !took_incoming.is_empty() {
@@ -10620,8 +10620,8 @@ impl EditedDriftMerge {
 }
 
 impl EditedDriftMerge {
-    /// The report of a carry: each carry with its backup, its conflicts by
-    /// kind, the versions kept only in a backup, and the hold it stopped on.
+    /// The report of a carry: each carry with its restore point, its conflicts by
+    /// kind, the versions kept only in a restore point, and the hold it stopped on.
     fn describe_carry(&self, repo: &str) -> Option<String> {
         let Self::Carry { carries, held, .. } = self else {
             return None;
@@ -10631,8 +10631,8 @@ impl EditedDriftMerge {
             let k = carry.backup.as_str();
             said.push(format!(
                 "the edits were carried onto {} at {}; the files and next-commit versions as \
-                 they stood are kept as backup {k} (`rwv backup show {repo} {k}`; everything \
-                 back with `rwv backup restore {repo} {k} --whole`)",
+                 they stood are kept as restore point {k} (`rwv restore-point show {repo} {k}`; everything \
+                 back with `rwv restore-point restore {repo} {k} --whole`)",
                 carry.branch,
                 carry.stands_on.short()
             ));
@@ -10646,11 +10646,11 @@ impl EditedDriftMerge {
                     ),
                     crate::vcs::ConflictKind::DeletedByIncoming => format!(
                         "the incoming side deleted {p}; you changed it; your version is the \
-                         file, and it is also in backup {k}"
+                         file, and it is also in restore point {k}"
                     ),
                     crate::vcs::ConflictKind::NextCommitOnly => format!(
                         "{p}: the next-commit version is in the conflict; taking the file drops \
-                         it (it is also in backup {k})"
+                         it (it is also in restore point {k})"
                     ),
                     crate::vcs::ConflictKind::ChangedAfterStop => format!(
                         "{p} changed after the carry stopped, or was left part-written by the \
@@ -10659,7 +10659,7 @@ impl EditedDriftMerge {
                         carry
                             .finish_backup
                             .as_ref()
-                            .map(|k2| format!(" (and in backup {})", k2.as_str()))
+                            .map(|k2| format!(" (and in restore point {})", k2.as_str()))
                             .unwrap_or_default()
                     ),
                     crate::vcs::ConflictKind::Binary => {
@@ -10696,9 +10696,9 @@ impl EditedDriftMerge {
                 let p = &kept.path;
                 let conflicted = carry.conflicts.iter().any(|c| &c.path == p);
                 said.push(format!(
-                    "the {version} version of {p} is kept only in backup {k}{}; it is shown \
-                     by:\n    rwv backup show {repo} {k}{flag} -- {p}\nand brought back onto \
-                     what stands{} by:\n    rwv backup restore {repo} {k} --merge{flag} -- {p}",
+                    "the {version} version of {p} is kept only in restore point {k}{}; it is shown \
+                     by:\n    rwv restore-point show {repo} {k}{flag} -- {p}\nand brought back onto \
+                     what stands{} by:\n    rwv restore-point restore {repo} {k} --merge{flag} -- {p}",
                     match kept.derived {
                         true =>
                             ", the branch regenerating this derived file; restoring brings \
@@ -10766,7 +10766,7 @@ fn carry_drift(
 
 /// A keyless refresh cut short in `repo` whose branch has since moved
 /// again can no longer finish; a carry or set-aside, which takes the whole
-/// state along, abandons it first, printing the backup that keeps what it
+/// state along, abandons it first, printing the restore point that keeps what it
 /// left. One that can still finish is finished.
 fn abandon_an_unfinishable_refresh(
     vcs: &dyn crate::vcs::Vcs,
@@ -10786,7 +10786,7 @@ fn abandon_an_unfinishable_refresh(
             for backup in &kept {
                 eprintln!(
                     "rwv: {}: a refresh cut short there is finished; what it found changed is \
-                     kept as backup {} (`rwv backup list`)",
+                     kept as restore point {} (`rwv restore-point list`)",
                     repo.display(),
                     backup.backup().name
                 );
@@ -10810,7 +10810,7 @@ fn abandon_an_unfinishable_refresh(
             true => "it stands".to_owned(),
             false => kept
                 .iter()
-                .map(|w| format!("backup {}", w.backup().name))
+                .map(|w| format!("restore point {}", w.backup().name))
                 .collect::<Vec<_>>()
                 .join(", "),
         }
@@ -10834,7 +10834,7 @@ fn carry_outcome(edits: crate::vcs::EditsOutcome, effect: &crate::vcs::Effect) -
 
 /// Carry each edit in a checkout whose branch moved under it onto the tip
 /// it moved to: with `Merge`, the working copy and index are kept as a
-/// backup first, and the VCS merges the edits; with `SetAside`, the VCS sets
+/// restore point first, and the VCS merges the edits; with `SetAside`, the VCS sets
 /// the edits to the files `reading` found both moved and edited aside. Both
 /// first point the checkout at the tip its files hold, so the VCS sees the
 /// edits alone; where it then refuses, the checkout stays there, set back.
@@ -10860,7 +10860,7 @@ pub fn merge_edited_drift(
     }
 }
 
-/// Set the edits on `held` aside in a backup and bring the checkout to its
+/// Set the edits on `held` aside in a restore point and bring the checkout to its
 /// branch's tip.
 fn set_aside_drift(
     vcs: &dyn crate::vcs::Vcs,
@@ -11232,7 +11232,7 @@ fn repair_pre_schema_manifests(
 }
 
 /// Remove the keys `manifest_path` does not take, announcing it and the
-/// backup kept; `Ok(false)` where there were none to remove, `Err` with why
+/// restore point kept; `Ok(false)` where there were none to remove, `Err` with why
 /// a removal was withheld or failed.
 fn remove_unknown_keys(
     vcs: &dyn crate::vcs::Vcs,
@@ -11253,7 +11253,7 @@ fn remove_unknown_keys(
         Ok(ManifestFix::Rewritten { committed, kept }) => {
             let named: Vec<String> = keys.iter().map(|key| key.spelled()).collect();
             let kept = kept
-                .map(|name| format!(", the checkout kept as backup {name}"))
+                .map(|name| format!(", the checkout kept as restore point {name}"))
                 .unwrap_or_default();
             let commit = match committed {
                 true => ", committing only that",
@@ -12212,7 +12212,7 @@ fn finish_checkout_write(
             );
             if let Some(kept) = kept {
                 outln!(
-                    "  what was written there since is kept as backup {} (`rwv backup list`)",
+                    "  what was written there since is kept as restore point {} (`rwv restore-point list`)",
                     kept.name
                 );
             }
@@ -12621,7 +12621,7 @@ fn apply_finding_repairs(
             // The auto-fixable state-hygiene set; `fix_state_hygiene` carries
             // the policy for why the rest are left alone. Stale worktree
             // registrations are pruned in the pre-pass above, not here.
-            CheckViolation::OrphanedSavepoint {
+            CheckViolation::OrphanedStartingState {
                 workweave,
                 repo,
                 key,
@@ -12631,13 +12631,13 @@ fn apply_finding_repairs(
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
                         Ok(true) => {
                             let done = match sub_kind {
-                                OrphanedSavepointKind::Redundant => "dropped",
-                                OrphanedSavepointKind::Live => {
-                                    "kept as a backup (`rwv backup list`) and dropped"
+                                OrphanedStartingStateKind::Redundant => "dropped",
+                                OrphanedStartingStateKind::Live => {
+                                    "kept as a restore point (`rwv restore-point list`) and dropped"
                                 }
                             };
                             outln!(
-                                "[fixed] core: orphaned-savepoint for {}: {done} op_id={key}",
+                                "[fixed] core: orphaned-starting-state for {}: {done} op_id={key}",
                                 location_of(workweave, repo)
                             );
                             true
@@ -12666,7 +12666,7 @@ fn apply_finding_repairs(
                         Ok(true) => {
                             outln!(
                                 "[fixed] core: orphaned-record for {}: what its records held \
-                                 that no branch reaches kept as a backup (`rwv backup list`), \
+                                 that no branch reaches kept as a restore point (`rwv restore-point list`), \
                                  and the records released op_id={op}",
                                 location_of(workweave, repo)
                             );
@@ -12738,7 +12738,7 @@ fn apply_finding_repairs(
                 None => false,
             },
 
-            CheckViolation::UnrecognizedSavepointRef {
+            CheckViolation::UnrecognizedStartingStateRef {
                 workweave,
                 repo,
                 ref_name,
@@ -12748,8 +12748,8 @@ fn apply_finding_repairs(
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
                         Ok(true) => {
                             outln!(
-                            "[fixed] core: unrecognized-savepoint-ref for {}: kept as a backup \
-                             (`rwv backup list`) and removed {ref_name}",
+                            "[fixed] core: unrecognized-starting-state-ref for {}: kept as a restore point \
+                             (`rwv restore-point list`) and removed {ref_name}",
                             location_of(workweave, repo)
                         );
                             true
@@ -15093,7 +15093,7 @@ mod finishing_verb_tests {
             (O::Commit, "`rwv lock --commit`"),
             (O::Carry, "`rwv doctor --fix --merge-edited-drift`"),
             (O::SetAside, "`rwv doctor --fix --set-aside-edited-drift`"),
-            (O::RestoreBackup, "`rwv backup restore`, run again"),
+            (O::RestoreBackup, "`rwv restore-point restore`, run again"),
         ] {
             let said = finishing_verbs(operation, None, None);
             assert!(said.contains(verb), "{operation:?}: {said}");

@@ -20,7 +20,7 @@ written, and the checkout attaches to the branch. It is `bring(BranchTip { Carry
 Terms: C the checkout, G its private directory, B the branch it attaches to, O the commit
 its files stand on, N B's tip when the carry reads it, K the whole-state backup, J the plan
 (K's third parent), K2 the backup of what a finish replaced. The operator verbs are `rwv
-doctor --fix --merge-edited-drift` (carry), `rwv backup show` and `rwv backup restore
+doctor --fix --merge-edited-drift` (carry), `rwv restore-point show` and `rwv restore-point restore
 <repo> <K> --whole` (the walk-away).
 
 ## Where it applies
@@ -195,7 +195,7 @@ checkout has.
 
 ## Walking away
 
-`rwv backup restore <repo> <K> --whole` is the walk-away from a carry in every state, and the only
+`rwv restore-point restore <repo> <K> --whole` is the walk-away from a carry in every state, and the only
 one. Core makes one call, `restore_backup(seen, K, Whole)`, and the backend reads the checkout and
 decides:
 
@@ -211,7 +211,7 @@ plan created and K lacks (by exact name, never one whose name folds to a path K 
 detached at K's first parent O; publish the checkout record `stop: SetBack` naming B (from J; for a
 backup with no plan, from the branch in its name; for one taken detached, no set-back record); release
 the carry's own record if one stood; unmark. The marker stands from the first write to the last, so a
-kill anywhere inside leaves `interrupted` with operation `RestoreBackup`, and `rwv backup restore` run
+kill anywhere inside leaves `interrupted` with operation `RestoreBackup`, and `rwv restore-point restore` run
 again finishes it.
 
 After the walk-away the checkout is set back: detached at O with the edits it held before the carry.
@@ -230,7 +230,7 @@ against O, and the walk-away puts the checkout back exactly. Neither is traced f
 `StoreOps::guard_backups` marks a backup `held` when a checkout's marker or record names it, directly or
 as the plan of the backup it names (K, J, K2). `drop_backup` refuses a held backup, naming the step for
 its state: interrupted, finish it or walk away from it in that checkout; stopped, clear the hold and
-finish it, or walk away. A checkout that no longer exists holds nothing. `rwv backup prune` lists a held
+finish it, or walk away. A checkout that no longer exists holds nothing. `rwv restore-point prune` lists a held
 backup and skips it. A carry's backup is the only home of a typed version when J names a version kept only
 in it or a standing stopped-carry conflict in any checkout points at it; `drop` prints those versions and
 needs `--dropping-kept-versions`, and `prune` never drops one.

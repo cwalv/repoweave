@@ -52,7 +52,7 @@ enum Act {
     /// The branch moves forward to the source.
     FastForward(CommitId),
     /// A member with no new work moves to the source, which lacks it, after a
-    /// backup.
+    /// restore point.
     Follow(CommitId),
     /// The branch's commits are replayed onto the source.
     Rebase(CommitId),
@@ -62,7 +62,7 @@ enum Act {
     /// The source is merged in, always as a merge commit.
     Merge(CommitId),
     /// Named by `--reset-to-target`: the branch moves to the source after a
-    /// backup.
+    /// restore point.
     Reset(CommitId),
 }
 
@@ -73,7 +73,7 @@ struct Member {
     act: Act,
     /// Commits the receiving branch holds beyond the target's pin.
     beyond_pin: Vec<CommitSummary>,
-    /// For a reset: its new work, every commit the backup holds that the
+    /// For a reset: its new work, every commit the restore point holds that the
     /// branch no longer reaches, and the tip it leaves.
     new_work: Vec<CommitSummary>,
     dropped: Vec<CommitSummary>,
@@ -205,7 +205,7 @@ fn replay_reports(
                 crate::set_history::merged_line(repo, merge)
             }
             crate::op_state::LandingReport::Rebased { repo, was, backup } => format!(
-                "{repo}: rebased; the tip it left, {}, is kept in the rebased backup {backup} \
+                "{repo}: rebased; the tip it left, {}, is kept in the rebased restore point {backup} \
                  while the operation runs",
                 was.short()
             ),
@@ -304,7 +304,7 @@ fn take(
                 .store(&*vcs, &dir)
                 .ok()
                 .and_then(|view| view.saved_tip(&SavepointKey::Op(op.id.clone())))
-                .context("the op's savepoint of the project repo is gone")?;
+                .context("the op's starting state of the project repo is gone")?;
             op.refile(views, &savepoint_repos_in(ctx.active_path(), &dir))?;
             let pre_manifest = manifest_at(vcs.as_ref(), &dir, pre_head.id())
                 .context("the project's rwv.toml did not parse when the sync began")?;
@@ -614,7 +614,7 @@ impl Member {
                 .replace("<pin>", was.as_str());
                 let mut text = if self.new_work.is_empty() {
                     format!(
-                        "{}: the reset leaves in the backup only commits a pin of the target's \
+                        "{}: the reset leaves in the restore point only commits a pin of the target's \
                          history reaches: {}\n  merge",
                         self.path,
                         listed(&self.dropped),
@@ -633,14 +633,14 @@ impl Member {
                     .replace("<checkout>", &checkout)
                     .replace("<ids>", &ids.join(" "));
                     format!(
-                        "{}: new work the reset leaves in the backup: {}\n  copy these commits \
+                        "{}: new work the reset leaves in the restore point: {}\n  copy these commits \
                          onto the branch: {pick}\n  or merge",
                         self.path,
                         listed(&self.new_work),
                     )
                 };
                 text.push_str(&format!(
-                    " the backup in as a merge commit, bringing {}: {merge}",
+                    " the restore point in as a merge commit, bringing {}: {merge}",
                     listed(&self.dropped)
                 ));
                 lines.push(text);
@@ -1745,7 +1745,7 @@ fn act(
         .store(&*sync.vcs, &sync.dir)
         .ok()
         .and_then(|view| view.saved_tip(&key))
-        .context("the op's savepoint of the project repo is gone")?
+        .context("the op's starting state of the project repo is gone")?
         .id()
         .clone();
     let pre_manifest = manifest_at(sync.vcs.as_ref(), &sync.dir, &pre_head)
@@ -2050,7 +2050,7 @@ fn conflict_refusal(
         format!(
             "rwv sync: the {} of {repo} onto {} stopped on a conflict ({}) at {}.\n{}{}then run \
              `{resume}`, or `{}` to put everything back as it was, keeping first as a \
-             backup each edit and commit it would discard",
+             restore point each edit and commit it would discard",
             match op {
                 ConflictOp::Rebase => "rebase",
                 _ => "merge",
@@ -2213,7 +2213,7 @@ fn take_member(
             say(
                 output,
                 &format!(
-                    "{path}: reset '{branch}' to {}, keeping {} in backup {}",
+                    "{path}: reset '{branch}' to {}, keeping {} in restore point {}",
                     source.short(),
                     head.id().short(),
                     kept.backup().name
@@ -2353,7 +2353,7 @@ fn take_member(
         say(
             output,
             &format!(
-                "{path}: has no new work, so it follows {} (was {}, kept in backup {})",
+                "{path}: has no new work, so it follows {} (was {}, kept in restore point {})",
                 source.short(),
                 head.id().short(),
                 kept.backup().name
@@ -2683,7 +2683,7 @@ fn take_project(
             say(
                 output,
                 &format!(
-                    "{label}: reset '{branch}' to {} with its lock, keeping {} in backup {}",
+                    "{label}: reset '{branch}' to {} with its lock, keeping {} in restore point {}",
                     source.short(),
                     head.short(),
                     kept.backup().name

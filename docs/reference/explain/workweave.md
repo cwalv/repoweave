@@ -225,10 +225,10 @@ are never touched. When anything survives the exit status is **3**, and
 **`--discard-uncommitted`** waives the `edits` refusal; **`--discard-unlanded`**
 waives the detached-commits refusal and lifts clause 1 for every branch of the
 workweave, deleting a branch that has not landed. Neither discards for good.
-Before anything is removed each keeps what it consents to losing as a backup
-(`rwv backup list`): the edits as a commit on the checkout's HEAD (untracked
+Before anything is removed each keeps what it consents to losing as a restore point
+(`rwv restore-point list`): the edits as a commit on the checkout's HEAD (untracked
 files included, ignored ones not), the commits a detached HEAD holds, and the
-tip of each unlanded branch. A backup that cannot be written stops the delete
+tip of each unlanded branch. A restore point that cannot be written stops the delete
 with nothing changed. The report lists what was discarded by kind: edits,
 detached commits, unlanded branches.
 
@@ -236,7 +236,7 @@ detached commits, unlanded branches.
 landed on the target's remote-tracking branch, its upstream. **`--delete-remote-unlanded
 <repo>`**, one repo per occurrence and needing `--discard-unlanded`, also
 deletes that repo's push branch whether or not it landed, an open pull request's
-head included, after keeping its tip as a backup, and keeps one (`pinned`)
+head included, after keeping its tip as a restore point, and keeps one (`pinned`)
 while a published lock pins a commit no other remote-tracking branch reaches.
 A push branch of any other
 repo that has not landed is kept. Both are leased to the tip the last fetch
@@ -309,7 +309,7 @@ one line: `[skipped] core: the install hooks did not run (--no-materialize);
 `delete` — what the rule did, one line each: `deleted <repo> <branch>
 (<site>): <because>` for a branch it deleted, `left: <repo> <branch>: <reason>`
 (on stderr, with the commits or locks behind it) for a survivor, and the
-backups and discards by kind on stderr. With `--json` it emits one envelope,
+restore points and discards by kind on stderr. With `--json` it emits one envelope,
 whose `discarded` object lists `edits`, `detached_commits` and
 `unlanded_branches`, and whose `deleted` and `survivors` arrays carry the rest:
 
@@ -375,7 +375,7 @@ Delete a workweave whose work has already landed:
 rwv workweave delete my-feature --project foundations
 ```
 
-Delete a workweave regardless of state, keeping a backup of what is discarded,
+Delete a workweave regardless of state, keeping a restore point of what is discarded,
 and its landed push branches too:
 
 ```
@@ -395,10 +395,10 @@ rwv workweave list --project foundations
   or pass the flag to discard them.
 - *alignment: detached with unpushed commits* — a checkout's detached HEAD
   holds commits no branch reaches. Keep them on a branch, or pass
-  `--discard-unlanded` to keep them as a backup and remove the workweave.
+  `--discard-unlanded` to keep them as a restore point and remove the workweave.
 - *left: ... unlanded* — the workweave is gone and a branch of it holds commits
   the branch it lands into does not reach. Land them, or run `rwv branch delete
-  <branch> --discard-unlanded` to keep them as a backup and delete the branch.
+  <branch> --discard-unlanded` to keep them as a restore point and delete the branch.
 - *name taken* — the workweave exists and is not what this spelling would
   make: uncommitted changes in it, another parent or branch, or no marker. The
   line lists what differs; nothing changed.

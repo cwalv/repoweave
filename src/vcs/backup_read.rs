@@ -1,4 +1,4 @@
-//! Reading and restoring a backup in a checkout, and the guards on dropping
+//! Reading and restoring a restore point in a checkout, and the guards on dropping
 //! one.
 
 use super::{BackupName, BackupWitness, CheckoutView, Effect, Hold, Operation, Version};
@@ -18,14 +18,14 @@ pub enum BackupRead {
 pub enum BackupVersion {
     Working,
     NextCommit,
-    /// A carry's backup: the result its plan carried.
+    /// A carry's restore point: the result its plan carried.
     Carried,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupReading {
     Paths(Vec<BackupPath>),
-    /// The version as the checkout would write it; `None` where the backup
+    /// The version as the checkout would write it; `None` where the restore point
     /// holds the path as absent.
     Bytes(Option<Vec<u8>>),
 }
@@ -37,22 +37,22 @@ pub struct BackupPath {
     pub planned_by_carry: bool,
 }
 
-/// How a path the backup holds differs from what stands.
+/// How a path the restore point holds differs from what stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Differs {
     Working,
     NextCommit,
     Both,
-    /// The backup holds the path; the checkout has neither file nor entry.
+    /// The restore point holds the path; the checkout has neither file nor entry.
     AbsentHere,
-    /// The backup holds the path as absent; the checkout has it.
+    /// The restore point holds the path as absent; the checkout has it.
     AbsentThere,
 }
 
 /// What [`super::CheckoutOps::restore_backup`] puts back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupRestore {
-    /// `paths` `None`: every path the backup holds that differs.
+    /// `paths` `None`: every path the restore point holds that differs.
     Paths {
         paths: Option<Vec<String>>,
         version: Version,
@@ -82,17 +82,17 @@ pub enum LeftWhy {
     NotCompared,
 }
 
-/// What [`super::StoreOps::guard_backups`] says of one backup.
+/// What [`super::StoreOps::guard_backups`] says of one restore point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupGuard {
     pub name: BackupName,
     pub held: Option<BackupHeld>,
-    /// The backup is the only home of a version rwv set apart for the
+    /// The restore point is the only home of a version rwv set apart for the
     /// operator.
     pub sole_home: bool,
 }
 
-/// A checkout's marker or record names the backup.
+/// A checkout's marker or record names the restore point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupHeld {
     pub by: PathBuf,

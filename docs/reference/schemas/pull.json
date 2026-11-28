@@ -704,13 +704,6 @@
         "result"
       ],
       "properties": {
-        "backup": {
-          "description": "The backup holding the tip a `reset` left.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "branch": {
           "description": "The branch the project repo is on. Absent when it is detached.",
           "type": [
@@ -742,6 +735,13 @@
           "items": {
             "$ref": "#/definitions/RePinnedOutput"
           }
+        },
+        "restore_point": {
+          "description": "The restore point holding the tip a `reset` left.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "result": {
           "$ref": "#/definitions/TakeIn"
@@ -1005,7 +1005,7 @@
           ]
         },
         {
-          "description": "The branch was moved to its upstream, its own tip kept in a backup.",
+          "description": "The branch was moved to its upstream, its own tip kept in a restore point.",
           "type": "string",
           "enum": [
             "reset"

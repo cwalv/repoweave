@@ -3,8 +3,8 @@
 //! A handle remembers paths, never anything read through them.
 
 use super::{
-    AbsentRemote, BackupMark, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId,
-    Effect, History, PruningFetch, Publish, RawRefName, RemoteHandle, SavepointDrop,
+    AbsentRemote, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History,
+    PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark, SavepointDrop,
     SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Unclaimed, Upstream, VcsError,
 };
 use super::{
@@ -108,10 +108,10 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         expect: &CommitId,
     ) -> Result<Effect, VcsError>;
 
-    /// Keep `tip` as a backup of `source`, named for it and `mark`.
+    /// Keep `tip` as a restore point of `source`, named for it and `mark`.
     ///
     /// Idempotent: keeping a tip already kept under the same source and mark
-    /// names the backup that exists. A backup whose mark makes its name one
+    /// names the restore point that exists. A restore point whose mark makes its name one
     /// deep (a slot) is overwritten by the next keep into it, and what it held
     /// before stays readable in the VCS's own history of that name until the
     /// VCS expires it; a backend whose names keep no history numbers the
@@ -120,10 +120,10 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         &self,
         source: &BackupSource,
         tip: &CommitId,
-        mark: Option<BackupMark>,
+        mark: Option<RestorePointMark>,
     ) -> Result<(BackupWitness, Effect), VcsError>;
 
-    /// Drop the backup `w` names, only while it still holds the tip it was
+    /// Drop the restore point `w` names, only while it still holds the tip it was
     /// read at and `proof` is about it. Refuses `HeldBy` while a checkout's
     /// marker or record names it, whatever the proof. The pin rule is the
     /// caller's to apply first.
@@ -134,10 +134,10 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// Reads every checkout's marker and record.
     fn guard_backups(&self, names: &[BackupName]) -> Result<Vec<BackupGuard>, VcsError>;
 
-    /// File each of `filing` under `key`, all or none; a checkout's savepoint
+    /// File each of `filing` under `key`, all or none; a checkout's starting state
     /// replaces the one filed for it before, and a branch's first filing
     /// under the key stands, so a branch the operation moves twice keeps the
-    /// tip it held before the operation. The effect is every savepoint the
+    /// tip it held before the operation. The effect is every starting state the
     /// key holds after, a branch filed before at its first tip.
     fn file_savepoints(
         &self,
@@ -145,7 +145,7 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         filing: &[SavepointFiling],
     ) -> Result<Effect, VcsError>;
 
-    /// Drop the savepoints `which` names under `key`, each only while it
+    /// Drop the starting states `which` names under `key`, each only while it
     /// holds the tip the call read; none filed is no error.
     fn drop_savepoints(&self, key: &SavepointKey, which: SavepointDrop)
         -> Result<Effect, VcsError>;
@@ -153,7 +153,7 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// Fetch `only`'s remotes (every remote, when `only` is `None`), pruning
     /// what each no longer has and updating only remote-tracking branches:
     /// no local branch and no checkout moves. A copy whose new tip does not
-    /// descend from its old one keeps the old tip as a backup marked
+    /// descend from its old one keeps the old tip as a restore point marked
     /// superseded where `superseded` is `Kept`. `claim` is the proof that no
     /// other rwv fetches into this store meanwhile.
     fn fetch(
@@ -168,9 +168,9 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// where `from` is this store.
     fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError>;
 
-    /// Drop a reference in rwv's namespace that no key or backup names, only
+    /// Drop a reference in rwv's namespace that no key or restore point names, only
     /// while it holds the tip it was read at, keeping that tip first as a
-    /// backup where nothing else reaches it.
+    /// restore point where nothing else reaches it.
     fn drop_unclaimed(&self, unclaimed: &Unclaimed) -> Result<Effect, VcsError>;
     /// Checkouts linked to this store, where the backend makes them.
     fn linked(&self) -> Option<&dyn super::LinkedCheckouts>;
@@ -210,7 +210,7 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// Remove what stands under `key`.
     fn release(&self, key: &RecordKey, which: super::RecordRelease) -> Result<Effect, VcsError>;
 
-    /// What restoring each target to its savepoint under its key would do,
+    /// What restoring each target to its starting state under its key would do,
     /// read without writing: every checkout planned before any branch, so a
     /// branch held only by a checkout the plan switches off reads as free.
     fn plan_restore(
@@ -292,14 +292,14 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// [`RecoverHow::Abandon`] leave the checkout as it stands.
     fn recover(&self, seen: &CheckoutView, how: RecoverHow) -> Result<Recovered, VcsError>;
 
-    /// Keep the checkout's whole state as a backup before a destructive verb:
+    /// Keep the checkout's whole state as a restore point before a destructive verb:
     /// every file, untracked ones included and ignored ones not, and every
     /// next-commit version. `None` where nothing differs from the commit
-    /// the files stand on. Writes only the backup.
+    /// the files stand on. Writes only the restore point.
     fn keep_edits(&self, seen: &CheckoutView) -> Result<Option<(BackupWitness, Effect)>, VcsError>;
 
     /// Of `paths`, those the VCS does not compare with what it records, as the
-    /// checkout `seen` shows it: a backup of its working copy would not keep
+    /// checkout `seen` shows it: a restore point of its working copy would not keep
     /// them. It answers for any path, an edit or not, which a view does not
     /// list.
     fn uncompared(
@@ -322,7 +322,7 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// marks its regions; `None` where it holds none, or one not well formed.
     fn picks(&self, path: &str, text: &str) -> Result<Option<[String; 2]>, VcsError>;
 
-    /// The paths backup `name` holds and how each differs from what stands,
+    /// The paths restore point `name` holds and how each differs from what stands,
     /// or one version as this checkout would write it. Writes nothing.
     fn read_backup(
         &self,
@@ -331,14 +331,14 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
         read: BackupRead,
     ) -> Result<BackupReading, VcsError>;
 
-    /// Make again the name of each backup `seen.unanchored` lists, at the
-    /// commit its stop or interrupted write recorded, where no backup of
+    /// Make again the name of each restore point `seen.unanchored` lists, at the
+    /// commit its stop or interrupted write recorded, where no restore point of
     /// that name stands; nothing else is written.
     fn anchor_backups(&self, seen: &CheckoutView) -> Result<(CheckoutView, Effect), VcsError>;
 
-    /// Put back what `what` names from backup `name`, first keeping what
-    /// stands as a backup, never writing a path changed since that keep.
-    /// `Whole` of the backup an interrupted or stopped operation took is
+    /// Put back what `what` names from restore point `name`, first keeping what
+    /// stands as a restore point, never writing a path changed since that keep.
+    /// `Whole` of the restore point an interrupted or stopped operation took is
     /// that operation's walk-away.
     fn restore_backup(
         &self,

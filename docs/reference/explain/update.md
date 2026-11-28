@@ -101,7 +101,7 @@ operation, and:
   entries stored for it, or on a declared branch of that member, or on a branch
   named after a recorded weave branch; or
 - it is on any other branch and every commit it holds is also reached by
-  another branch, a remote-tracking branch or a backup (it is then reported
+  another branch, a remote-tracking branch or a restore point (it is then reported
   `moved from <branch>`); or
 - it is detached and holds no commit that no branch or remote-tracking branch
   reaches.
@@ -205,7 +205,7 @@ changed, naming the two ways through: `--merge-upstream` merges it with its
 upstream (first parent the upstream; a branch no checkout has attached merges as
 refs, and a conflict there is refused), and
 `--reset-to-upstream <repo>` moves it to its upstream after keeping the tip it
-leaves in a backup, refusing where the upstream is gone, a record lands into the
+leaves in a restore point, refusing where the upstream is gone, a record lands into the
 branch, or the checkout has edits. Where that branch is checked out nowhere and
 holds its upstream's tip, by the merge, the reset or already, the lock records
 the branch's tip, and a checkout detached at a commit that tip holds, or at the
@@ -248,7 +248,7 @@ rwv update --remote --continue
   path the member declares derived (`<path> merge=rwv-ours`) that both sides
   changed takes the upstream's version, as a rebase onto the upstream would.
 - `--reset-to-upstream <repo>` — with `--remote`: move that member's branch to
-  its upstream, keeping the tip it leaves in a backup, and likewise each branch
+  its upstream, keeping the tip it leaves in a restore point, and likewise each branch
   of it that a commit of the unpushed range declares and no checkout holds.
   Repeat per repo.
 - `--continue` — with `--remote`: resume the update a conflict stopped.

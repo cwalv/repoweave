@@ -147,7 +147,7 @@ fn head(repo: &Path) -> String {
     common::git_in(repo, &["rev-parse", "HEAD"])
 }
 
-/// Savepoints under `refs/rwv/pre-op/` in `repo`. Enough to tell "a savepoint
+/// Starting states under `refs/rwv/pre-op/` in `repo`. Enough to tell "a starting state
 /// exists" from "none does" without needing the op-id; a red assertion
 /// prints which refs survived.
 fn savepoint_refs(repo: &Path) -> Vec<String> {

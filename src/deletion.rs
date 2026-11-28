@@ -63,15 +63,16 @@ impl Reason {
 /// A branch the rule deleted.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Deleted {
-    /// The repo, as `rwv backup drop` names it.
+    /// The repo, as `rwv restore-point drop` names it.
     pub path: String,
     pub branch: String,
     /// `local`, or `remote <name>` for a push branch.
     pub site: String,
-    /// What licensed it: the branch it landed on, or the backup kept first.
+    /// What licensed it: the branch it landed on, or the restore point kept first.
     pub because: String,
-    /// The backup kept first, when the branch had not landed.
+    /// The restore point kept first, when the branch had not landed.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "restore_point")]
     pub backup: Option<String>,
 }
 
@@ -106,7 +107,7 @@ pub enum PublishedStanding {
     /// That branch reaches it: `--delete-remote` deletes it.
     Landed,
     /// That branch carries every change it holds, as other commits: deleting
-    /// it takes `--discard-unlanded`, which keeps it as a backup.
+    /// it takes `--discard-unlanded`, which keeps it as a restore point.
     Equivalent,
     /// It holds a change that branch does not carry.
     Unlanded,
@@ -128,8 +129,8 @@ impl Outcome {
         !self.survivors.is_empty()
     }
 
-    /// Each branch deleted after a backup, once: a local branch and its push
-    /// branch deleted together share one backup.
+    /// Each branch deleted after a restore point, once: a local branch and its push
+    /// branch deleted together share one restore point.
     pub fn backed_up(&self) -> Vec<&Deleted> {
         let mut seen: Vec<(&str, &str, &str)> = Vec::new();
         self.deleted
@@ -193,7 +194,7 @@ impl Outcome {
                 }
                 PublishedStanding::Equivalent => {
                     eprintln!(
-                        "  delete it, keeping it as a backup, then publish the dropped records"
+                        "  delete it, keeping it as a restore point, then publish the dropped records"
                     );
                     eprintln!("    {discard}");
                     eprintln!("    rwv push");
@@ -204,7 +205,7 @@ impl Outcome {
                     );
                     eprintln!("    rwv push --branch {target}");
                     eprintln!("    rwv fetch");
-                    eprintln!("  or give it up, keeping it as a backup");
+                    eprintln!("  or give it up, keeping it as a restore point");
                     eprintln!("    {discard}");
                     eprintln!("    rwv push");
                 }
@@ -216,7 +217,7 @@ impl Outcome {
         for deleted in self.backed_up() {
             if let Some(backup) = &deleted.backup {
                 eprintln!(
-                    "backup: {}: {} kept as {backup} (`rwv backup list`)",
+                    "restore point: {}: {} kept as {backup} (`rwv restore-point list`)",
                     deleted.path, deleted.branch
                 );
             }
@@ -1023,7 +1024,7 @@ impl<'a> Rule<'a> {
             (Ok(()), _) => {}
             (Err(e), Site::Remote(remote)) => {
                 let mut detail = vec![format!("{remote} did not take the delete: {e:#}")];
-                detail.extend(backup.map(|b| format!("kept as backup {b}")));
+                detail.extend(backup.map(|b| format!("kept as restore point {b}")));
                 self.survives(repo, Reason::Unconfirmed, detail, outcome);
                 return Ok(false);
             }
@@ -1354,7 +1355,7 @@ impl<'a> Rule<'a> {
         }
         let mut detail = vec![format!(
             "holds commits {}'s corresponding branch does not reach; \
-             `--discard-unlanded` keeps them as a backup and deletes the branch",
+             `--discard-unlanded` keeps them as a restore point and deletes the branch",
             self.request.target
         )];
         detail.extend(best.unwrap_or_default());

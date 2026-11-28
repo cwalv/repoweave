@@ -28,8 +28,8 @@ target: project app (.rwv-active)
 Wrote <sandbox>/ws/projects/app/rwv.lock
 Committed rwv.lock
 $ rwv land --history linear
-  (project): rebased; the tip it left, <sha>, is kept in the rebased backup app--feat/rebased-<sha> while the operation runs
-  github/acme/lib: rebased; the tip it left, <sha>, is kept in the rebased backup app--feat/rebased-<sha> while the operation runs
+  (project): rebased; the tip it left, <sha>, is kept in the rebased restore point app--feat/rebased-<sha> while the operation runs
+  github/acme/lib: rebased; the tip it left, <sha>, is kept in the rebased restore point app--feat/rebased-<sha> while the operation runs
 rwv land: composing this workspace onto main (<sandbox>/ws)...
   github/acme/lib: Rebase in <sandbox>/.workweaves/app--feat/github/acme/lib hit a conflict; resolve and continue, or abort to roll back
 Error: land hit conflicts in a member repo (see per-repo lines above).
@@ -55,8 +55,8 @@ github/acme/lib  -       <sha>  lock: <sha>  [ahead]
 
 record: app app--feat: feature onto main (as declared)
 projects/app aligned for app--feat
-backup projects/app  app--feat/rebased-<sha>  <sha>
-backup github/acme/lib  app--feat/rebased-<sha>  <sha>
+restore point projects/app  app--feat/rebased-<sha>  <sha>
+restore point github/acme/lib  app--feat/rebased-<sha>  <sha>
 
 rwv status: github/acme/lib: pin unpinned (the checkout's commit <sha> is 1 commit beyond the pin <sha>)
     <sha> resolved elsewhere
@@ -67,8 +67,8 @@ rwv land records these pins: github/acme/lib
 rwv explain pin
 rwv explain alignment
 $ rwv land --continue
-  (project): rebased; the tip it left, <sha>, is kept in the rebased backup app--feat/rebased-<sha> while the operation runs
-  github/acme/lib: rebased; the tip it left, <sha>, is kept in the rebased backup app--feat/rebased-<sha> while the operation runs
+  (project): rebased; the tip it left, <sha>, is kept in the rebased restore point app--feat/rebased-<sha> while the operation runs
+  github/acme/lib: rebased; the tip it left, <sha>, is kept in the rebased restore point app--feat/rebased-<sha> while the operation runs
 continuing land (op <sha>, mid `replay`)
 rwv land: composing this workspace onto main (<sandbox>/ws)...
 Error: github/acme/lib: the checkout stands detached at <sha>, not on 'app--feat' at a tip holding <sha>, where the replay this land stopped on would have left it: something other than this land moved it, and composing it would land that in place of 'app--feat'. `rwv abort` puts every repo back as the land found it

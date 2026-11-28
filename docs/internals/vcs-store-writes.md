@@ -58,7 +58,7 @@ the caller read, and says what happened.
 ## What rwv keeps in a store
 
 `StoreView.kept` lists four things, each under a name the backend spells and the
-backup mark persists in (`src/vcs.rs`, `BackupMark`): savepoints, backups, records
+backup mark persists in (`src/vcs.rs`, `RestorePointMark`): savepoints, backups, records
 and unclaimed refs. The refs and files themselves are listed in
 [`state.md`](./state.md).
 
@@ -129,14 +129,14 @@ key, is in [`vcs-checkout-writes.md`](./vcs-checkout-writes.md).
 
 - **Backups and set-aside edits are one kind of thing.** `keep` and `keep_edits`
   write a backup, and a set-aside of edits is a whole-state backup marked
-  `BackupMark::SetAside`, under the same naming, never the VCS's own stash. Taking
-  set-aside edits back is `rwv backup restore <repo> <name> --merge`.
+  `RestorePointMark::SetAside`, under the same naming, never the VCS's own stash. Taking
+  set-aside edits back is `rwv restore-point restore <repo> <name> --merge`.
 - **`guard_backups`** says, for the named backups, which a checkout's marker or
   record names (`held`) and which is the only home of a typed version (`sole_home`:
   a set-aside, or a carry's backup holding a version its plan names or a standing
   stopped-carry conflict points at). A set-aside stays the only home until it is
   dropped. It reads every checkout's marker and record,
-  so only `rwv backup drop` and `prune` call it. A `sole_home` backup is never
+  so only `rwv restore-point drop` and `prune` call it. A `sole_home` backup is never
   dropped by `prune`, and `drop` takes it only under `--dropping-kept-versions`.
   `drop_backup` re-checks `held` inside the call and refuses, whatever the flags.
 - A slot is a backup with a fixed name, one per branch or checkout, overwritten by

@@ -35,7 +35,7 @@ impl Departure {
     }
 
     /// The proof for a checkout's own move to `destination`: a detached HEAD
-    /// that `destination` does not reach keeps what it holds as a backup
+    /// that `destination` does not reach keeps what it holds as a restore point
     /// first, and a branch keeps its own commits.
     pub fn of_move(
         vcs: &dyn Vcs,
@@ -59,7 +59,7 @@ impl Departure {
 
     /// [`Departure::of_move`], except that a HEAD the integration recorded
     /// under `key` names, as its tip or as a commit it wrote, needs no
-    /// backup: that record keeps it.
+    /// restore point: that record keeps it.
     pub(crate) fn of_move_off_recorded(
         vcs: &dyn Vcs,
         views: &crate::views::Views,

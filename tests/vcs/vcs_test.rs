@@ -160,7 +160,7 @@ fn display_name_multiple_tags() {
 }
 
 #[test]
-fn a_tag_in_the_retired_savepoint_prefix_is_an_ordinary_tag() {
+fn a_tag_in_a_retired_prefix_is_an_ordinary_tag() {
     let dir = init_repo();
     let p = dir.path();
 

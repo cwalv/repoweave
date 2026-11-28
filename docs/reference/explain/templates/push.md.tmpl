@@ -117,7 +117,7 @@ opening the branch will be asked.
 
 **Replacing a push branch.** `--overwrite <repo>`, naming each repo, replaces a
 diverged push branch of a branch no weave branch declares and that is not a
-declared-mode project branch. The remote tip is kept as a backup first, the
+declared-mode project branch. The remote tip is kept as a restore point first, the
 replacement is leased to that tip, so a remote that moved since the fetch
 refuses it, and it is refused (`pin` `would be unreachable`) while a live
 lock pins a commit that, once replaced, no remote-tracking branch reaches (a
@@ -217,7 +217,7 @@ Identify the project-repo record:
 rwv push --json | jq '.outcomes[] | select(.kind | startswith("project-repo-"))'
 ```
 
-Replace a rewritten feature branch of one member, keeping the remote tip as a backup:
+Replace a rewritten feature branch of one member, keeping the remote tip as a restore point:
 
 ```
 rwv push --overwrite github/acme/app

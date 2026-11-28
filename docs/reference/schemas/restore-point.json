@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "BackupJsonOutput",
-  "description": "The envelope `rwv backup list --json` prints.",
+  "title": "RestorePointJsonOutput",
+  "description": "The envelope `rwv restore-point list --json` prints.",
   "type": "object",
   "required": [
     "$schema",
@@ -12,16 +12,59 @@
       "type": "string"
     },
     "repos": {
-      "description": "Only repos that hold a backup.",
+      "description": "Only repos that hold a restore point.",
       "type": "array",
       "items": {
-        "$ref": "#/definitions/RepoBackupsOutput"
+        "$ref": "#/definitions/RepoRestorePointsOutput"
       }
     }
   },
   "definitions": {
-    "BackupMark": {
-      "description": "What a backup says about the step that made it. An ordinary backup says nothing.",
+    "CommitId": {
+      "description": "A full commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "HeldCommitOutput": {
+      "type": "object",
+      "required": [
+        "sha",
+        "short",
+        "subject"
+      ],
+      "properties": {
+        "sha": {
+          "$ref": "#/definitions/CommitId"
+        },
+        "short": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      }
+    },
+    "RepoRestorePointsOutput": {
+      "type": "object",
+      "required": [
+        "path",
+        "restore_points"
+      ],
+      "properties": {
+        "path": {
+          "description": "The repo as `rwv restore-point drop` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
+          "type": "string"
+        },
+        "restore_points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RestorePointOutput"
+          }
+        }
+      }
+    },
+    "RestorePointMark": {
+      "description": "What a restore point says about the step that made it. An ordinary restore point says nothing.",
       "oneOf": [
         {
           "description": "Made before a rebase rewrote the branch.",
@@ -52,7 +95,7 @@
           ]
         },
         {
-          "description": "What stood in a checkout before `rwv backup restore` wrote over it.",
+          "description": "What stood in a checkout before `rwv restore-point restore` wrote over it.",
           "type": "string",
           "enum": [
             "kept-before-restore"
@@ -74,7 +117,7 @@
         }
       ]
     },
-    "BackupOutput": {
+    "RestorePointOutput": {
       "type": "object",
       "required": [
         "held",
@@ -84,7 +127,7 @@
       ],
       "properties": {
         "held": {
-          "description": "The commits the backup holds that no branch reaches, newest first.",
+          "description": "The commits the restore point holds that no branch reaches, newest first.",
           "type": "array",
           "items": {
             "$ref": "#/definitions/HeldCommitOutput"
@@ -94,7 +137,7 @@
           "description": "`rebased` for a branch a rebase rewrote; absent for any other.",
           "anyOf": [
             {
-              "$ref": "#/definitions/BackupMark"
+              "$ref": "#/definitions/RestorePointMark"
             },
             {
               "type": "null"
@@ -102,63 +145,20 @@
           ]
         },
         "name": {
-          "description": "The name `rwv backup drop` takes.",
+          "description": "The name `rwv restore-point drop` takes.",
           "type": "string"
         },
         "redundant": {
-          "description": "A branch reaches everything the backup holds, so dropping it loses nothing.",
+          "description": "A branch reaches everything the restore point holds, so dropping it loses nothing.",
           "type": "boolean"
         },
         "tip": {
-          "description": "The commit the backup holds.",
+          "description": "The commit the restore point holds.",
           "allOf": [
             {
               "$ref": "#/definitions/CommitId"
             }
           ]
-        }
-      }
-    },
-    "CommitId": {
-      "description": "A full commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository.",
-      "type": "string",
-      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
-    },
-    "HeldCommitOutput": {
-      "type": "object",
-      "required": [
-        "sha",
-        "short",
-        "subject"
-      ],
-      "properties": {
-        "sha": {
-          "$ref": "#/definitions/CommitId"
-        },
-        "short": {
-          "type": "string"
-        },
-        "subject": {
-          "type": "string"
-        }
-      }
-    },
-    "RepoBackupsOutput": {
-      "type": "object",
-      "required": [
-        "backups",
-        "path"
-      ],
-      "properties": {
-        "backups": {
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/BackupOutput"
-          }
-        },
-        "path": {
-          "description": "The repo as `rwv backup drop` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
-          "type": "string"
         }
       }
     }

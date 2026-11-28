@@ -2,10 +2,10 @@
 //! project repos, the destination's add and then the source's remove, each
 //! written to disk and committed under the operation's key, which is how
 //! abort knows the commit as the operation's, under the operation's record
-//! and a savepoint of each repo. rwv is killed between any two steps;
+//! and a starting state of each repo. rwv is killed between any two steps;
 //! `--continue` judges what is done from each repo's committed manifest and
 //! goes on, and `rwv abort` moves each branch the operation committed on
-//! back to its savepoint.
+//! back to its starting state.
 
 use crate::explore::{Budget, Model, Violation};
 
@@ -93,7 +93,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             Verb::Run => {
                 s.record = true;
                 goto(s, Pc::Write(DEST as u8));
-                "the record and a savepoint of each project repo".into()
+                "the record and a starting state of each project repo".into()
             }
             Verb::Continue | Verb::Abort if !s.record => {
                 s.proc = None;
@@ -155,7 +155,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                     Pc::Drop
                 },
             );
-            format!("side {i}: back at its savepoint")
+            format!("side {i}: back at its starting state")
         }
         Pc::Drop => {
             let moved = s.sides.iter().all(|x| x.committed);
@@ -165,7 +165,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             }
             s.record = false;
             s.proc = None;
-            "the record and savepoints dropped".into()
+            "the record and starting states dropped".into()
         }
     }
 }

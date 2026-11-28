@@ -13,7 +13,7 @@
 //! A cell passes when `--continue` ends the operation in the state an unkilled
 //! run of the same setup ends in, and when `rwv abort`, typed in the seat and,
 //! for a landing, in its target, leaves every place as it was before the
-//! verb, its backups included but for the slots the abort keeps. Both leave no
+//! verb, its restore points included but for the slots the abort keeps. Both leave no
 //! operation recorded and nothing `rwv doctor --all` reports.
 //!
 //! What a cell does not see: a verb killed twice (the two-kill scenarios of
@@ -1347,7 +1347,7 @@ fn shape(id: &str) -> &'static Shape {
         .unwrap_or_else(|| panic!("no shape is named {id}"))
 }
 
-/// What the abort of a shape keeps beyond the backups it started with: the
+/// What the abort of a shape keeps beyond the restore points it started with: the
 /// commits and edits it discards go to `aborted` and `aborted-working-copy`,
 /// and a verb that resets or follows a branch keeps the tip it superseded,
 /// named by its abbreviated id.
@@ -1371,7 +1371,7 @@ fn abort_keeps(shape: &Shape) -> &'static [&'static str] {
     }
 }
 
-/// What the abort of a shape held at its stop keeps beyond the backups it
+/// What the abort of a shape held at its stop keeps beyond the restore points it
 /// started with: the commits it discards go to `aborted`, and the conflicted
 /// files of the stopped member to `aborted-working-copy`.
 fn stopped_abort_keeps(shape: &Shape) -> &'static [&'static str] {
@@ -1505,14 +1505,16 @@ fn ends_clean(shape: &Shape, seat_gone: bool) -> Vec<Step> {
 fn savepoints_outlive(shape: &Shape) -> Vec<Step> {
     let mut steps = vec![
         Step::rwv(&a(), &["doctor", "--all"])
-            .claim(Claim::FindingsOnly("orphaned-savepoint"))
+            .claim(Claim::FindingsOnly("orphaned-starting-state"))
             .claim(Claim::OutputContains("`rwv doctor --fix`")),
         Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["status"])
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("backup projects/proj  HEAD/"))
-            .claim(Claim::OutputContains("backup local/remotes/app  HEAD/")),
-        Step::rwv(&a(), &["backup", "list"])
+            .claim(Claim::OutputContains("restore point projects/proj  HEAD/"))
+            .claim(Claim::OutputContains(
+                "restore point local/remotes/app  HEAD/",
+            )),
+        Step::rwv(&a(), &["restore-point", "list"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(" w1-proj\n"))
             .claim(Claim::OutputContains(" w1-app\n")),
@@ -1752,7 +1754,7 @@ fn converged(shape: &Shape, point: &str) -> Vec<Step> {
     steps
 }
 
-/// A reset keeps the commits it leaves in a backup, so a run that ends has
+/// A reset keeps the commits it leaves in a restore point, so a run that ends has
 /// one holding them, killed or not.
 fn kept_by_a_reset(shape: &Shape) -> Vec<Step> {
     let subject = match shape.id {
@@ -1762,7 +1764,7 @@ fn kept_by_a_reset(shape: &Shape) -> Vec<Step> {
         }
         _ => return Vec::new(),
     };
-    vec![Step::rwv(&(shape.at)(), &["backup", "list"])
+    vec![Step::rwv(&(shape.at)(), &["restore-point", "list"])
         .expect(Exit::Succeeds)
         .claim(Claim::OutputContains(subject))]
 }
@@ -1892,7 +1894,7 @@ fn leaked_slots(slots: Vec<&'static str>) -> &'static [&'static str] {
     Box::leak(slots.into_boxed_slice())
 }
 
-/// [`aborted`], its abort keeping as backups the slots `kept` names.
+/// [`aborted`], its abort keeping as restore points the slots `kept` names.
 fn aborted_keeping(
     shape: &Shape,
     typed_at: Place,
@@ -1995,9 +1997,9 @@ fn unkilled_with(shape: &Shape, with_bystander: bool) -> Vec<Step> {
 }
 
 /// A landing that retires its seat has, at these points, removed the seat and
-/// its record: there is nothing to continue or abort. Its savepoints outlive
+/// its record: there is nothing to continue or abort. Its starting states outlive
 /// it, which `rwv doctor` reports and `rwv doctor --fix` clears, keeping the
-/// seat's pre-rebase tips as backups and leaving the unkilled run's state
+/// seat's pre-rebase tips as restore points and leaving the unkilled run's state
 /// otherwise: by decision, the single-repo parity of a kill in a verb's last
 /// instant.
 fn already_ended(shape: &Shape, point: &str) -> bool {
@@ -2010,7 +2012,7 @@ fn already_ended(shape: &Shape, point: &str) -> bool {
 /// the next run of the deletion rule anywhere drops it
 /// (`a_stale_record_is_dropped_by_the_next_deletion_rule`). Killed there or
 /// at its end, the next `rwv doctor --fix` keeps the seat's two pre-rebase
-/// tips as backups.
+/// tips as restore points.
 fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
     if retires_its_seat(shape) && point == "records-write" {
         "  only unkilled: refs/heads/rwv-records [records: drop proj--w1 #3]\n  \
@@ -2918,7 +2920,7 @@ pub(super) const POINTS: &[Row] = &[
         cells: &[("doctor_merge_edited_drift", Start)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "reached only by `rwv doctor --fix --merge-edited-drift`, which records no operation: there is nothing to continue or abort. tests/sync/land_drift_test.rs kills the carry at each of its points and finishes it by running the flag again (a_carry_killed_at_each_step_is_finished_by_the_flag), and walks away from it by restoring its backup whole (a_carry_killed_at_each_step_is_walked_away_from_by_its_backup).",
+        elsewhere: "reached only by `rwv doctor --fix --merge-edited-drift`, which records no operation: there is nothing to continue or abort. tests/sync/land_drift_test.rs kills the carry at each of its points and finishes it by running the flag again (a_carry_killed_at_each_step_is_finished_by_the_flag), and walks away from it by restoring its restore point whole (a_carry_killed_at_each_step_is_walked_away_from_by_its_backup).",
     },
     Row {
         point: "carry-index-written",
@@ -3324,7 +3326,7 @@ pub(super) const POINTS: &[Row] = &[
         cells: &[("land_linear_retiring", DuringAbort), ("land_merge_own_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort)],
         same_as: &["cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_a_member", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
         timing_dependent: false,
-        elsewhere: "`rwv abort` passes it for each checkout it writes, before the checkout's marker; its cells cover each line a checkout's restore takes: sync_merge moves its checkouts back, sync_linear_own_stop and land_merge_own_stop cancel their stop (a rebase, a merge), keeping its files first, land_linear_retiring switches the target's `app` back onto `main` after it was switched off by hand, and sync_resetting_a_member (at restore-files) puts back a reset whose savepoint holds a file the tip it leaves lacks. Every other shape whose abort writes a checkout moves it back as sync_merge does. Shapes whose abort writes no checkout (killed before anything moved) do not pass it.",
+        elsewhere: "`rwv abort` passes it for each checkout it writes, before the checkout's marker; its cells cover each line a checkout's restore takes: sync_merge moves its checkouts back, sync_linear_own_stop and land_merge_own_stop cancel their stop (a rebase, a merge), keeping its files first, land_linear_retiring switches the target's `app` back onto `main` after it was switched off by hand, and sync_resetting_a_member (at restore-files) puts back a reset whose starting state holds a file the tip it leaves lacks. Every other shape whose abort writes a checkout moves it back as sync_merge does. Shapes whose abort writes no checkout (killed before anything moved) do not pass it.",
     },
     Row {
         point: "restore-marked",
@@ -3373,7 +3375,7 @@ pub(super) const POINTS: &[Row] = &[
         cells: &[],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "reached only by `rwv backup restore`, which records no operation: there is nothing to continue or abort. The same restore run again finishes it; tests/sync/backup_restore_test.rs kills it here and runs it again.",
+        elsewhere: "reached only by `rwv restore-point restore`, which records no operation: there is nothing to continue or abort. The same restore run again finishes it; tests/sync/backup_restore_test.rs kills it here and runs it again.",
     },
     Row {
         point: "restorebackup-head",
@@ -3453,7 +3455,7 @@ fn cells_of(shape: &Shape) -> Vec<(&'static str, Phase)> {
 }
 
 /// Shapes and points where the verb has made its relock and aligns members
-/// off any savepoint: an abort there finishes the alignment forward rather
+/// off any starting state: an abort there finishes the alignment forward rather
 /// than putting a member back off the committed lock, so the cell continues
 /// only. `cherry_pick_killed_after_each_move_continues_with_what_it_made`
 /// walks the continue.
@@ -3505,13 +3507,13 @@ fn cell_runs(shape: &Shape) -> Vec<(&'static str, Phase, Ending)> {
 }
 
 /// Shapes whose [`Ending::AbortAfterDoctorElsewhere`] cell cannot tell a
-/// doctor that drops the operation's savepoints from one that keeps them, and
+/// doctor that drops the operation's starting states from one that keeps them, and
 /// why: measured by dropping the live set and listing `refs/rwv/` before the
 /// doctor runs and after.
 const DOCTOR_ELSEWHERE_CANNOT_FAIL: &[(&str, &str)] = &[
     (
         "land_linear_waiting",
-        "waiting on the other landing's claim it has filed no savepoint: refs/rwv/ is empty \
+        "waiting on the other landing's claim it has filed no starting state: refs/rwv/ is empty \
          in every repo before the doctor runs",
     ),
     (

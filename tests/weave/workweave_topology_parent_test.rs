@@ -638,7 +638,7 @@ fn a_retire_whose_records_come_to_disagree_mid_op_deletes_nothing() {
 }
 
 /// A checkout the manifest does not name that is its own store, holding
-/// commits no remote has, cannot be retired over: nothing a backup written
+/// commits no remote has, cannot be retired over: nothing a restore point written
 /// there could keep would survive the directory.
 #[test]
 fn retire_refuses_a_stranded_standalone_checkout() {

@@ -6,7 +6,7 @@ Move projects of another weave into this one, with their member clones, and
 re-point their workweaves at this weave. A project on a remote comes from `rwv
 clone`; a lone clone from `rwv member add --adopt`. `adopt` is for a project
 that already lives in another weave on this machine, whose local state (edits,
-local branches, what it set aside, backups) is the reason not to clone it again.
+local branches, what it set aside, restore points) is the reason not to clone it again.
 
 `adopt` is an operation: its record is written at this weave's root, and the
 other weave and each of the project's workweaves hold a lease on it, so no

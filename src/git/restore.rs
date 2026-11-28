@@ -9,7 +9,8 @@ use crate::vcs::{
     RestoreTarget, RestoreWhat, Restored, VcsError, VerifiedRestoreOutcome,
 };
 use crate::vcs::{
-    BackupMark, BackupSource, BackupWitness, CommitId, Operation, RawRefName, Recovered, StoreId,
+    BackupSource, BackupWitness, CommitId, Operation, RawRefName, Recovered, RestorePointMark,
+    StoreId,
 };
 use std::path::Path;
 
@@ -280,8 +281,8 @@ fn held_by_busy(
 }
 
 /// Whether the checkout is attached as the operation left it: as at its
-/// savepoint, or as its own recorded move `left` it. Where it has no
-/// savepoint, nothing says otherwise.
+/// starting state, or as its own recorded move `left` it. Where it has no
+/// starting state, nothing says otherwise.
 fn attached_as_left(
     dir: &Path,
     key: &SavepointKey,
@@ -449,7 +450,7 @@ fn head_of(dir: &Path) -> Option<CommitId> {
         .and_then(|h| CommitId::parse(&h).ok())
 }
 
-/// The checkout's whole state kept as one backup, where its edits or its
+/// The checkout's whole state kept as one restore point, where its edits or its
 /// HEAD hold anything `lands_at` does not.
 fn keep_whole(
     dir: &Path,
@@ -466,7 +467,7 @@ fn keep_whole(
     let (backup, _) = super::whole_state::keep_whole_state_now(
         dir,
         &source_of(dir)?,
-        Some(BackupMark::AbortedWorkingCopy),
+        Some(RestorePointMark::AbortedWorkingCopy),
         head.as_ref(),
         cleared,
     )?;
@@ -477,7 +478,7 @@ fn keep_whole(
 
 /// Whether an interrupted restore's checkout holds nothing but what it set
 /// out from or wrote itself: no edit, or every file and next-commit entry at
-/// `to`, the savepoint its files were being brought to. The tip it leaves is
+/// `to`, the starting state its files were being brought to. The tip it leaves is
 /// kept by the move back itself.
 fn holds_only_its_own_writes(
     dir: &Path,
@@ -700,7 +701,7 @@ fn steps(
 
 /// One checkout's restore by `plan`, as [`restore`] runs a line planned when
 /// the checkout read `seen`, whose tip the operation wrote: under its
-/// bracket, every step it takes, its savepoints dropped once it is done. A
+/// bracket, every step it takes, its starting states dropped once it is done. A
 /// checkout that moved since reads as foreign, and nothing is written.
 #[cfg(test)]
 pub(super) fn restore_one(
@@ -852,7 +853,7 @@ fn head_back(
 
 /// `recover(Resolve)` of an interrupted restore: the VCS's cancel run again
 /// (its state kept first) where the operation still stands; done where the
-/// checkout stands back at the savepoint; planned again from what stands and
+/// checkout stands back at the starting state; planned again from what stands and
 /// carried out where it stands where the restore began or part way; `Moved`
 /// anywhere else.
 pub(super) fn resolve(
@@ -866,7 +867,7 @@ pub(super) fn resolve(
     let key: SavepointKey = savepoint.parse().map_err(|_| {
         VcsError::unreadable(
             dir.to_path_buf(),
-            format!("the restore marker names the savepoint {savepoint}"),
+            format!("the restore marker names the starting state {savepoint}"),
         )
     })?;
     let mut kept = Vec::new();

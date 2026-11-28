@@ -496,14 +496,14 @@ pub enum Claim {
         reached_from: &'static str,
     },
     WorkweaveGone(Place),
-    /// A backup in machine A's primary clone of `repo` reaches the commit
+    /// A restore point in machine A's primary clone of `repo` reaches the commit
     /// `mark` names, and, where `marked` is given, is marked so.
     BackedUp {
         repo: Repo,
         mark: &'static str,
         marked: Option<&'static str>,
     },
-    /// No backup in machine A's primary clone of `repo` reaches the commit
+    /// No restore point in machine A's primary clone of `repo` reaches the commit
     /// `mark` names.
     NoBackup {
         repo: Repo,
@@ -574,7 +574,7 @@ pub enum Claim {
     /// name.
     HoldsAsCaptured(&'static str),
     /// Every repo's `refs/rwv/backup` is as it was when [`Step::capture`]
-    /// took `name`, but for backups whose last path component is one of
+    /// took `name`, but for restore points whose last path component is one of
     /// `kept` (`<tip>` standing for a twelve-digit abbreviated commit id).
     BackupsAsCaptured {
         name: &'static str,
@@ -1395,7 +1395,7 @@ struct Run<'a> {
     last_rwv_output: String,
     last_rwv_raw: String,
     /// Whether the step just performed ran a printed VCS action or a printed
-    /// `rwv backup show`, which leaves the rwv output it was printed in to be
+    /// `rwv restore-point show`, which leaves the rwv output it was printed in to be
     /// read again.
     kept_the_printed_lines: bool,
     marks: BTreeMap<&'static str, String>,
@@ -1809,8 +1809,9 @@ impl Run<'_> {
                         sb.git(&sb.place_root(at), &args)
                     }
                     _ => {
-                        self.kept_the_printed_lines =
-                            args.windows(2).any(|pair| pair == ["backup", "show"]);
+                        self.kept_the_printed_lines = args
+                            .windows(2)
+                            .any(|pair| pair == ["restore-point", "show"]);
                         sb.rwv(&sb.place_root(at), &args)
                     }
                 };
@@ -2461,7 +2462,7 @@ impl Run<'_> {
                     format!("{place:?}"),
                     serde_json::json!({
                         "exact": tips.exact,
-                        "backups": tips.backups,
+                        "restore_points": tips.backups,
                         "branches": tips.branches,
                         "holds": tips.holds,
                     }),
@@ -2507,7 +2508,7 @@ impl Run<'_> {
                     place,
                     Tips {
                         exact: field("exact"),
-                        backups: field("backups"),
+                        backups: field("restore_points"),
                         branches,
                         holds: field("holds"),
                     },
@@ -3122,7 +3123,7 @@ impl Run<'_> {
                     };
                     if unkept(&before.backups) != unkept(&now) {
                         off.push(format!(
-                            "{place:?} backups, but for {kept:?}:\n--- captured\n{}--- now\n{}",
+                            "{place:?} restore points, but for {kept:?}:\n--- captured\n{}--- now\n{}",
                             before.backups, now
                         ));
                     }
@@ -3131,7 +3132,7 @@ impl Run<'_> {
                     Ok(())
                 } else {
                     Err(format!(
-                        "backups not as captured as {name}:\n{}",
+                        "restore points not as captured as {name}:\n{}",
                         off.join("\n")
                     ))
                 }
@@ -3349,7 +3350,7 @@ impl Run<'_> {
                     Ok(())
                 } else {
                     Err(format!(
-                        "backups in {} still reach {mark} ({sha}): {holders:?}",
+                        "restore points in {} still reach {mark} ({sha}): {holders:?}",
                         dir.display()
                     ))
                 }
@@ -3371,7 +3372,7 @@ impl Run<'_> {
                     Ok(())
                 } else {
                     Err(format!(
-                        "no backup in {} holds a commit with the subject '{mark}'",
+                        "no restore point in {} holds a commit with the subject '{mark}'",
                         dir.display()
                     ))
                 }
@@ -3398,7 +3399,7 @@ impl Run<'_> {
                 });
                 holder.map(|_| ()).ok_or_else(|| {
                     format!(
-                        "no backup in {} reaches {mark} ({sha}){}; backups reaching it: {holders:?}",
+                        "no restore point in {} reaches {mark} ({sha}){}; restore points reaching it: {holders:?}",
                         dir.display(),
                         marked.map(|m| format!(" marked {m}")).unwrap_or_default()
                     )

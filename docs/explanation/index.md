@@ -33,7 +33,7 @@
 - [Sync semantics](./joints/sync-semantics.md) — taking a target's work into a branch with `rwv sync`
 - [History and lineage](./joints/history-and-lineage.md) — the history setting, rebasing and stacks, and the lineage rule
 - [Landing](./joints/landing.md) — `rwv land`: compose in the source, then move the target
-- [Stops and abort](./joints/stops-and-abort.md) — savepoints, `--continue`, and what `rwv abort` keeps
+- [Stops and abort](./joints/stops-and-abort.md) — starting states, `--continue`, and what `rwv abort` keeps
 
 ## Design notes
 

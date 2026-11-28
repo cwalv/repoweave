@@ -1,6 +1,6 @@
 //! `integrate` (`Replay`, `Merge`, `Copy`), `resume` and abort's `restore`,
 //! inside one core operation over one or two repos: the journal, the
-//! savepoints, each repo's bracketed checkout calls, the relock, and the
+//! starting states, each repo's bracketed checkout calls, the relock, and the
 //! operator's `--continue`, `--take-as-finished`, `--abandon-interrupted`
 //! and `rwv abort`, with rwv killed between any two steps and the VCS
 //! process killed between or inside its own steps.
@@ -9,7 +9,7 @@
 //! HEAD from `onto` and moves the branch when it finishes; a merge and a
 //! copy commit on the branch itself. A pick either applies clean or stops
 //! with conflicts the operator resolves by typing a version, which is what
-//! the loss check follows into commits, backups and records. A replay's
+//! the loss check follows into commits, restore points and records. A replay's
 //! `--exec` line appends the pair (pick, HEAD) after each pick; the record
 //! folds those pairs into a rewrite map, `complete` only where every commit
 //! of the result is accounted for. A head-first merge may find its `with`
@@ -58,7 +58,7 @@ pub struct Mutants {
     /// it leaves.
     pub restore_drops_tip: bool,
     /// Abort's cancel line cancels the VCS operation with no keep-first
-    /// backup.
+    /// restore point.
     pub cancel_unkept: bool,
     /// The fold reads a pick with no recorded pair as dropped.
     pub fold_missing_as_dropped: bool,
@@ -68,10 +68,10 @@ pub struct Mutants {
     /// Core relocks a result whose record is not complete, without
     /// `--take-as-finished`.
     pub relock_incomplete: bool,
-    /// Abort plans a branch at a tip neither the savepoint nor the
+    /// Abort plans a branch at a tip neither the starting state nor the
     /// operation's records name as one to move back.
     pub abort_moves_foreign: bool,
-    /// Core starts the operation with the last repo's savepoint unfiled.
+    /// Core starts the operation with the last repo's starting state unfiled.
     pub savepoint_unfiled: bool,
     /// Alignment runs after the record is dropped, its brings unkeyed.
     pub align_after_drop: bool,
@@ -86,7 +86,7 @@ pub struct Mutants {
     /// A merge's or copy's continue reads the VCS's stop state left after
     /// its last commit as a pick still to conclude, and commits it again.
     pub quit_recommits: bool,
-    /// Abort drops the savepoint only of a repo one of its lines restored.
+    /// Abort drops the starting state only of a repo one of its lines restored.
     pub drop_per_line: bool,
     /// The operation's own interrupted brings are not taken up when it is
     /// resumed, and a step finds its checkout in place before its marker.
@@ -309,7 +309,7 @@ pub enum Verb {
 /// The project checkout's `rwv.lock`, as the relock leaves it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 enum ProjLock {
-    /// As the savepoint holds it.
+    /// As the starting state holds it.
     Clean,
     /// Core's own write of the new lock, uncommitted.
     Written,
@@ -899,7 +899,7 @@ fn call_step(cfg: &Cfg, s: &mut S) -> String {
                 keep_edits(s, ri);
             }
             call(s).pc = CallPc::Mark;
-            "keep-first backup of the edits it writes over".into()
+            "keep-first restore point of the edits it writes over".into()
         }
         CallPc::Mark => {
             s.repos[ri].marker = Some(Marker {
@@ -971,7 +971,7 @@ fn call_step(cfg: &Cfg, s: &mut S) -> String {
         }
         CallPc::W1 => {
             call(s).pc = CallPc::W2;
-            "files back to the savepoint by the checking two-way form".into()
+            "files back to the starting state by the checking two-way form".into()
         }
         CallPc::W2 => {
             let r = &mut s.repos[ri];
@@ -986,12 +986,12 @@ fn call_step(cfg: &Cfg, s: &mut S) -> String {
                     s.wrong = Some("abort moved a branch from a tip rwv did not write");
                 }
                 if !r.savepoint {
-                    s.wrong = Some("abort moved a branch back with no savepoint filed");
+                    s.wrong = Some("abort moved a branch back with no starting state filed");
                 }
                 s.repos[ri].branch = Tip::start();
             }
             call(s).pc = CallPc::Result;
-            "branch back at the savepoint; the tip left kept".into()
+            "branch back at the starting state; the tip left kept".into()
         }
         CallPc::RecoverMarked => {
             if let Some(m) = s.repos[ri].marker.as_mut() {
@@ -1045,7 +1045,7 @@ fn keep_edits(s: &mut S, ri: usize) {
     }
 }
 
-/// A whole-state backup: the checkout's HEAD as first parent, its edits
+/// A whole-state restore point: the checkout's HEAD as first parent, its edits
 /// beside it.
 fn keep_whole(s: &mut S, ri: usize) {
     keep_edits(s, ri);
@@ -1086,7 +1086,7 @@ fn recover(cfg: &Cfg, s: &mut S, ri: usize) -> String {
         CallOp::Restore(line) => {
             if r.at_start() {
                 call(s).pc = CallPc::Result;
-                "at the savepoint: R".into()
+                "at the starting state: R".into()
             } else if line == Line::Cancel && r.git.is_some() {
                 call(s).pc = CallPc::VcsAbort;
                 "the cancel again".into()
@@ -1158,7 +1158,7 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
                 }
                 Some(Phase::Running) => {
                     proc(s).pc = CorePc::File(0);
-                    "continue: file any savepoint missing, the first filing standing".into()
+                    "continue: file any starting state missing, the first filing standing".into()
                 }
             },
             Verb::Abort => match s.core {
@@ -1187,11 +1187,11 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
             } else {
                 CorePc::Classify
             };
-            format!("savepoint filed in repo {i}")
+            format!("starting state filed in repo {i}")
         }
         CorePc::Intent => {
             if !s.repos[p.r as usize].savepoint {
-                s.wrong = Some("an integration started in a repo with no savepoint filed");
+                s.wrong = Some("an integration started in a repo with no starting state filed");
             }
             s.repos[p.r as usize].intent = true;
             proc(s).pc = CorePc::Classify;
@@ -1375,10 +1375,10 @@ fn core_step(cfg: &Cfg, s: &mut S) -> String {
             s.core = None;
             if cfg.mutants.align_after_drop && !aborting {
                 proc(s).pc = CorePc::Align(0, AlignPc::Hold);
-                return "drop the savepoints; alignment follows".into();
+                return "drop the starting states; alignment follows".into();
             }
             end(s, None);
-            "drop the savepoints; the operation ends".into()
+            "drop the starting states; the operation ends".into()
         }
     }
 }
@@ -1578,7 +1578,7 @@ fn relock_after_commit(cfg: &Cfg) -> CorePc {
 
 /// Abort's line for the project checkout before the relock is past: core's
 /// uncommitted write or the operation's own relock commit goes back to the
-/// savepoint, kept first.
+/// starting state, kept first.
 fn abort_project(s: &mut S) -> &'static str {
     match s.proj {
         ProjLock::Clean => "the project checkout holds no relock",
@@ -2307,7 +2307,7 @@ impl Model for IntegrateModel {
         if t.proc.is_none() && t.core.is_none() && t.repos.iter().any(|r| r.savepoint) {
             v.push(Violation {
                 kind: "STALE-MARKER",
-                key: "a savepoint outlives its operation".into(),
+                key: "a starting state outlives its operation".into(),
                 recovery: None,
             });
         }

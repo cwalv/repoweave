@@ -632,13 +632,13 @@ fn a_findings_only_claim_is_unmet_by_a_finding_of_another_kind() {
             Step::rwv(&a(), &["doctor", "--all"])
                 .expect(Exit::Findings)
                 .claim(Claim::FindingsOnly("orphaned-clone"))
-                .claim(Claim::FindingsOnly("orphaned-savepoint")),
+                .claim(Claim::FindingsOnly("orphaned-starting-state")),
         ],
     );
     let why: Vec<&str> = report.unmet.iter().map(|(_, why)| why.as_str()).collect();
     assert_eq!(why.len(), 1, "{report}");
     assert!(
-        why[0].starts_with("findings other than orphaned-savepoint"),
+        why[0].starts_with("findings other than orphaned-starting-state"),
         "{report}"
     );
 }
@@ -753,8 +753,8 @@ fn hand_edit_declaration_to_missing_branch() {
 }
 
 /// `workweave delete --discard-unlanded` consents to losing the
-/// branch, not the commits: a backup is made first, so no commit is stranded,
-/// and `backup list` shows it.
+/// branch, not the commits: a restore point is made first, so no commit is stranded,
+/// and `restore-point list` shows it.
 #[test]
 fn giving_up_before_publishing_keeps_the_discarded_commit_as_a_backup() {
     runner::run(scenarios::workweave_without_b_given_up_before_publishing())
@@ -3382,7 +3382,7 @@ fn declared_branch_check_holds_a_named_move_to_a_tip_no_upstream_has() {
 }
 
 /// `main` moved off `local` to `side`, a tip its old one does not contain,
-/// by a step naming `app` in `may_restore`: spared only where a backup of
+/// by a step naming `app` in `may_restore`: spared only where a restore point of
 /// rwv's held `side` before the step.
 fn main_restored_to_side(kept: bool) -> Report {
     let mut steps = vec![
@@ -4165,7 +4165,7 @@ holding_rwv! {
 
 holding_rwv! {
     /// A landing killed after it fast-forwarded the target's checkout: edits
-    /// made there are kept as a backup by an abort run in either workspace.
+    /// made there are kept as a restore point by an abort run in either workspace.
     fn abort_keeps_edits_made_in_the_target_after_the_stop() {
         for stop in scenarios::LandedStop::ALL {
             for from in [scenarios::AbortFrom::Source, scenarios::AbortFrom::Target] {
@@ -4214,14 +4214,14 @@ holding_rwv! {
     }
 
     /// Edits in the target that collide with a checkout's switch back are
-    /// kept as a backup by abort run from the source.
+    /// kept as a restore point by abort run from the source.
     fn abort_from_the_source_keeps_colliding_edits() {
         for stop in scenarios::LandedStop::ALL {
             runner::run(scenarios::abort_from_the_source_keeps_colliding_edits(stop)).assert_fully_decided_green();
         }
     }
 
-    /// Abort in the target keeps the colliding edits as a backup first.
+    /// Abort in the target keeps the colliding edits as a restore point first.
     fn abort_in_the_target_keeps_colliding_edits() {
         for stop in scenarios::LandedStop::ALL {
             runner::run(scenarios::abort_in_the_target_keeps_colliding_edits(stop)).assert_fully_decided_green();
@@ -4229,14 +4229,14 @@ holding_rwv! {
     }
 
     /// An untracked file in the way of the restore in the other workspace is
-    /// kept as a backup by abort.
+    /// kept as a restore point by abort.
     fn abort_keeps_an_untracked_file_in_the_way_in_the_target() {
         runner::run(scenarios::abort_keeps_an_untracked_file_in_the_way_in_the_target()).assert_fully_decided_green();
     }
 
     /// A merge someone started in the target's workspace on a tip the
     /// landing wrote is canceled by `rwv abort` from the source, its working
-    /// copy kept as a backup.
+    /// copy kept as a restore point.
     fn abort_from_the_source_keeps_a_merge_in_a_target_repo_the_landing_moved() {
         for stop in scenarios::LandedStop::ALL {
             runner::run(scenarios::abort_from_the_source_keeps_a_merge_in_a_target_repo_the_landing_moved(stop)).assert_fully_decided_green();
@@ -4293,7 +4293,7 @@ holding_rwv! {
 }
 
 /// An abort that judged its plan and then took the target's claim judges
-/// again before it begins: a commit made in between is kept as a backup.
+/// again before it begins: a commit made in between is kept as a restore point.
 #[test]
 fn an_abort_judges_again_once_it_holds_the_target() {
     runner::run(scenarios::abort_judges_again_once_it_holds_the_target())
@@ -4447,7 +4447,7 @@ holding_rwv! {
     }
 
     /// A target built on and a commit in the source: one refusal, and the
-    /// printed `--leave-target` ends it, the commit kept as a backup.
+    /// printed `--leave-target` ends it, the commit kept as a restore point.
     fn abort_over_a_target_built_on_with_a_commit_in_the_source() {
         runner::run(scenarios::abort_over_a_target_built_on_with_a_commit_in_the_source()).assert_fully_decided_green();
     }
@@ -4691,7 +4691,7 @@ fn update_remote_abort_over_a_ref_moved_since_leaves_the_new_tip() {
         .assert_fully_decided_green();
 }
 
-/// A sync killed before it filed every savepoint files the rest on
+/// A sync killed before it filed every starting state files the rest on
 /// `--continue`, so `rwv abort` puts its stop back.
 #[test]
 fn a_sync_killed_before_a_savepoint_is_filed_is_aborted_after_continue() {
@@ -4719,7 +4719,7 @@ fn a_sync_killed_as_its_op_starts_continues_under_its_history() {
 }
 
 /// A sync or a landing killed between its relock commit and the journal of
-/// that commit's tip is aborted with no backup of rwv's own commit, for the
+/// that commit's tip is aborted with no restore point of rwv's own commit, for the
 /// linear relock and a landing's merge.
 #[test]
 fn a_verb_killed_after_its_relock_commit_is_aborted() {
@@ -4736,7 +4736,7 @@ fn a_verb_killed_after_its_relock_commit_is_aborted() {
 }
 
 /// A commit made at a stop in a repo the `--continue` then takes in is kept
-/// as a backup by abort, under either history, for a sync and a landing.
+/// as a restore point by abort, under either history, for a sync and a landing.
 #[test]
 fn a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort() {
     for verb in ["sync", "land"] {
@@ -5124,7 +5124,7 @@ fn cherry_pick_abort_keeps_another_seats_commit() {
         .assert_fully_decided_green();
 }
 
-/// An undisturbed carried stack, aborted, leaves no backup but abort's
+/// An undisturbed carried stack, aborted, leaves no restore point but abort's
 /// slots and names none it does not keep.
 #[test]
 fn abort_of_an_undisturbed_carried_stack_leaves_only_its_slots() {
@@ -5150,7 +5150,7 @@ fn a_commit_after_a_landing_converged_is_kept_by_abort() {
 }
 
 /// A commit the operator adds on top of a rebase they finished by hand is
-/// kept as a backup by abort, which puts the repo back.
+/// kept as a restore point by abort, which puts the repo back.
 #[test]
 fn abort_keeps_an_own_commit_on_a_rebase_finished_by_hand() {
     runner::run(scenarios::vcs_continue_mid_rebase_then_an_own_commit())
@@ -5164,8 +5164,8 @@ fn pull_abort_over_a_cancel_the_vcs_refuses() {
     runner::run(scenarios::pull_abort_over_a_cancel_the_vcs_refuses()).assert_fully_decided_green();
 }
 
-/// An operator's merge begun at the savepoint, in a repo the pull merges,
-/// is canceled by abort, its staged content kept as a backup.
+/// An operator's merge begun at the starting state, in a repo the pull merges,
+/// is canceled by abort, its staged content kept as a restore point.
 #[test]
 fn pull_abort_cancels_a_merge_the_operator_began_at_the_savepoint() {
     runner::run(scenarios::pull_abort_cancels_a_merge_the_operator_began_at_the_savepoint())
@@ -5173,7 +5173,7 @@ fn pull_abort_cancels_a_merge_the_operator_began_at_the_savepoint() {
 }
 
 /// An operator's interactive rebase, stopped with a commit made in it, is
-/// canceled by abort, which keeps that commit as a backup.
+/// canceled by abort, which keeps that commit as a restore point.
 #[test]
 fn abort_cancels_an_interactive_rebase_the_operator_began() {
     runner::run(scenarios::abort_cancels_an_interactive_rebase_the_operator_began())
@@ -5206,7 +5206,7 @@ holding_rwv! {
 holding_rwv! {
     /// A commit onto a target repo the landing already moved, made while a
     /// continued landing is about to fast-forward it again, keeps the repo on
-    /// the journal: abort puts it back, the new commit kept as a backup.
+    /// the journal: abort puts it back, the new commit kept as a restore point.
     fn a_continued_landing_racing_a_commit_keeps_the_repo_journaled() {
         runner::run(scenarios::a_continued_landing_racing_a_commit_on_a_repo_it_moved())
             .assert_fully_decided_green();
@@ -5226,7 +5226,7 @@ holding_rwv! {
 
 holding_rwv! {
     /// A commit on the target's `main` after the landing composed, as a ref
-    /// or in its checkout, stops the landing at its read of the savepoint.
+    /// or in its checkout, stops the landing at its read of the starting state.
     fn a_target_moved_before_the_landing_moves_it_stops_at_the_tip_it_read() {
         for held in [
             scenarios::TargetHeld::AsRef,
@@ -7515,7 +7515,7 @@ holding_rwv! {
         runner::run(scenarios::cherry_pick_project_copy_killed()).assert_fully_decided_green();
     }
 
-    /// A port killed inside its op's start: `--continue` savepoints a member
+    /// A port killed inside its op's start: `--continue` starting states a member
     /// before copying onto it, so abort restores it.
     fn cherry_pick_killed_in_its_op_start_savepoints_each_member_before_copying() {
         runner::run(scenarios::cherry_pick_op_start_killed()).assert_fully_decided_green();

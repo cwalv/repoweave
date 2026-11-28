@@ -449,7 +449,7 @@ recipe_lineage() {
   grep -qF 'pin off lineage' <<<"$OUT" || fail "claim not met: the landing refuses as pin off lineage (got: $OUT)"
   expect "nothing moved" test "$(git -C "$HOME/work/github/chatly/server" log -1 --format=%s)" = "server: q"
   run_printed 'rwv sync --reset-to-target github/chatly/server'
-  says "the reset kept the work as a backup" "server: f" rwv backup list
+  says "the reset kept the work as a restore point" "server: f" rwv restore-point list
   expect "the feature lands now" rwv land --retire
 }
 

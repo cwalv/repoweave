@@ -35,9 +35,9 @@ running.
 
 When a fetch moves a remote-tracking branch to a tip that does not descend from
 the old one, `fetch` reports the branch as `rewritten` and keeps the old tip
-as a backup marked `superseded`, named `<remote>/<branch>/superseded-<id>`.
+as a restore point marked `superseded`, named `<remote>/<branch>/superseded-<id>`.
 Nothing deletes the commits a rewrite dropped from the remote, so work built on
-them stays reachable; `rwv backup list` shows the backup and `rwv backup drop`
+them stays reachable; `rwv restore-point list` shows the restore point and `rwv restore-point drop`
 drops it. A branch the remote deleted is `pruned`, and a prune supersedes
 nothing.
 

@@ -58,14 +58,14 @@ chain.
 ## Rebasing, and what it keeps
 
 A rebase is the VCS's own, from the merge base and never from an older commit. Before it
-rewrites a branch, rwv keeps the branch's tip as a `rebased` backup, which lasts as
-follows. The backup of a branch that was never published goes when the operation
+rewrites a branch, rwv keeps the branch's tip as a `rebased` restore point, which lasts as
+follows. The restore point of a branch that was never published goes when the operation
 completes, since the rebased commits then hold its work; where carrying a dependent
-along drops one of its commits, the backup stays, since no rebased commit holds that
-work. The backup of a published branch stays until it is republished: its push then
+along drops one of its commits, the restore point stays, since no rebased commit holds that
+work. The restore point of a published branch stays until it is republished: its push then
 shows diverged, and `rwv sync` and `rwv push` print `rwv push --overwrite <repo>`,
-leased to the tip the backup holds, as the way to republish it. Once that push lands,
-the backup goes. A machine that did not make the rebase sees only the ordinary choices
+leased to the tip the restore point holds, as the way to republish it. Once that push lands,
+the restore point goes. A machine that did not make the rebase sees only the ordinary choices
 for a diverged branch.
 
 A rebase refuses a branch some weave branch declares and a declared-mode project
@@ -85,7 +85,7 @@ A branch other features land into has dependents, found by their records. A reba
 the branch carries each dependent along, parents before their own dependents,
 whatever shape the tree of records takes: each dependent's commits beyond the
 branch's old tip are replayed onto its new tip, in the checkout the rebase ran in,
-after a `rebased` backup, and a carried dependent's project branch is replayed after
+after a `rebased` restore point, and a carried dependent's project branch is replayed after
 its members so its pins follow them. Every dependent's branch moves only once all of
 them have replayed. A conflict in one stops the operation there, no dependent moved:
 resolve it and `--continue`, or `rwv abort`. A resumed operation never carries again a
@@ -127,7 +127,7 @@ and only those, onto the receiving branch's tip, as a replay a conflict stops an
 `rwv abort` undoes. It needs no flag: the alternative is a refusal, and the record
 leaves one reading of which commits are the member's own. Elsewhere (a landing, a
 merge, a follow, `--merge-upstream`) the verb refuses before anything moves
-(`pin` `off lineage`), listing the base and the branch. For work squashed, rebase-merged or built on another lineage the choice is `rwv sync --reset-to-target <m>`, which resets the member to the target's, keeping a backup; for a deliberate change of declared branch it is `rwv member set-branch <m> <b>`, in a workspace with that branch checked out. For `--merge-upstream`, `rwv update --remote --reset-to-upstream <repo>` or `rwv pull --reset-to-upstream` takes the upstream's, keeping yours in a backup, and the commit can be published under a name of your choosing instead. Where commits on the receiving branch carry the same changes as the member's, the
+(`pin` `off lineage`), listing the base and the branch. For work squashed, rebase-merged or built on another lineage the choice is `rwv sync --reset-to-target <m>`, which resets the member to the target's, keeping a restore point; for a deliberate change of declared branch it is `rwv member set-branch <m> <b>`, in a workspace with that branch checked out. For `--merge-upstream`, `rwv update --remote --reset-to-upstream <repo>` or `rwv pull --reset-to-upstream` takes the upstream's, keeping yours in a restore point, and the commit can be published under a name of your choosing instead. Where commits on the receiving branch carry the same changes as the member's, the
 state adds the fact `patch-equivalent`, naming them. The rule reads commits only, so
 every machine computes one answer.
 

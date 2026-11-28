@@ -1,11 +1,11 @@
-//! A savepoint is filed under a `SavepointKey`, never under text, and no op id
+//! A starting state is filed under a `SavepointKey`, never under text, and no op id
 //! can hold the target-side namespace.
 //!
-//! The target side of a `land` files its savepoints under
+//! The target side of a `land` files its starting states under
 //! `<op id>-target`, so that a worktree pair sharing one refdb does not
 //! collide. When that name was composed into an `OpId` it was an op id in type
-//! only, and every `Vcs` savepoint method took text, so any string reached the
-//! ref layout. Each method that files, reads or drops a savepoint takes a
+//! only, and every `Vcs` starting state method took text, so any string reached the
+//! ref layout. Each method that files, reads or drops a starting state takes a
 //! `SavepointKey`, an `OpId` has no constructor from text that skips
 //! validation, and `-target` is a variant of the key rather than a suffix a
 //! caller appends. Pinned by diagnostic code,
@@ -46,7 +46,7 @@ fn no_savepoint_method_takes_text() {
     assert_fails_n_times(
         "E0308",
         3,
-        "each savepoint method takes a SavepointKey, not a string",
+        "each starting state method takes a SavepointKey, not a string",
         r#"
         use repoweave::vcs::{SavepointDrop, Store, Vcs};
         use std::path::Path;

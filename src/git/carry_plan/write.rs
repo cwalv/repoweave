@@ -1,4 +1,4 @@
-//! The carry's writes: the whole-state backup K naming the plan J, the
+//! The carry's writes: the whole-state restore point K naming the plan J, the
 //! marker's phases, the files by `read-tree -m -u` on a private index, the
 //! next-commit record in one locked write, the attach, the checkout record,
 //! and the finish of a carry a kill or a failed step cut short.
@@ -14,7 +14,9 @@ use super::{
 };
 use crate::git::argv::GitCommand;
 use crate::git::bracket::{Bracket, Intent, Marker, Standpoint};
-use crate::vcs::{BackupMark, BackupSource, CommitId, Operation, Progress, StepFailed, VcsError};
+use crate::vcs::{
+    BackupSource, CommitId, Operation, Progress, RestorePointMark, StepFailed, VcsError,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::Write as _;
@@ -45,8 +47,8 @@ pub(in crate::git) struct CarryDone {
     pub(in crate::git) finish_backup: Option<BackupRef>,
 }
 
-/// What a carry's marker names: its phase, the branch, the backup K and
-/// the plan J, and the finish backup K2 once taken.
+/// What a carry's marker names: its phase, the branch, the restore point K and
+/// the plan J, and the finish restore point K2 once taken.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::git) struct CarryIntent {
@@ -797,7 +799,7 @@ fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<Backu
     let (backup, kept) = crate::git::whole_state::keep_whole_state(
         checkout,
         &branch_source(&plan.branch),
-        Some(BackupMark::Carry),
+        Some(RestorePointMark::Carry),
         Some(&plan.from),
         &planned.whole,
         crate::git::whole_state::Beside::Plan(&plan.id),
@@ -832,7 +834,7 @@ fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<Backu
     }))
 }
 
-/// The carry backup a run cut short before its marker already kept of this
+/// The carry restore point a run cut short before its marker already kept of this
 /// same plan and whole state.
 fn kept_already(checkout: &Path, planned: &super::Planned) -> Result<Option<BackupRef>, VcsError> {
     let prefix = format!(
@@ -852,7 +854,7 @@ fn kept_already(checkout: &Path, planned: &super::Planned) -> Result<Option<Back
         };
         let name = &refname[crate::git::RwvRef::Backup.namespace().len() + 1..];
         if crate::git::backup::mark_of_name(&crate::vcs::BackupName::new(name))
-            != Some(BackupMark::Carry)
+            != Some(RestorePointMark::Carry)
         {
             continue;
         }
@@ -1242,7 +1244,7 @@ impl Drop for IndexLock {
     }
 }
 
-/// K2: what C6 is about to replace, as a whole-state backup taken under
+/// K2: what C6 is about to replace, as a whole-state restore point taken under
 /// its `index.lock`: the record with its stages, and the files as they
 /// stand.
 fn finish_backup(checkout: &Path, plan: &Plan) -> Result<BackupRef, VcsError> {
@@ -1251,7 +1253,7 @@ fn finish_backup(checkout: &Path, plan: &Plan) -> Result<BackupRef, VcsError> {
     let (backup, kept) = crate::git::whole_state::keep_whole_state(
         checkout,
         &branch_source(&plan.branch),
-        Some(BackupMark::Carry),
+        Some(RestorePointMark::Carry),
         files_at.as_ref(),
         &now,
         crate::git::whole_state::Beside::Nothing,
@@ -1462,7 +1464,7 @@ fn unreadable_record(checkout: &Path, what: &str) -> VcsError {
 
 /// Each carry's report, built from its plan and what stands now: the
 /// planned conflicts, the stopped-carry conflicts standing, and the
-/// versions only its backups keep.
+/// versions only its restore points keep.
 pub(in crate::git) fn report(
     checkout: &Path,
     carries: &[CarryDone],

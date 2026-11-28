@@ -3,7 +3,7 @@
 ## Intent
 
 I moved the directory that holds my weave to another place, or restored it
-from a backup there. I want every verb to keep working, and if something needs
+from a restore point there. I want every verb to keep working, and if something needs
 repair, one verb that names and does it.
 
 ## Today

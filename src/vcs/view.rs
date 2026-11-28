@@ -28,7 +28,7 @@ pub struct CheckoutView {
     /// Where its store records the checkout, when that is not where it
     /// stands: a checkout whose directory was moved without the VCS.
     pub recorded_elsewhere: Option<std::path::PathBuf>,
-    /// The backups a stop or interrupted write of the checkout names whose
+    /// The restore points a stop or interrupted write of the checkout names whose
     /// name the store no longer holds, while what they kept is still in it.
     pub unanchored: Vec<super::BackupName>,
 }
@@ -185,7 +185,7 @@ pub struct Interrupted {
     pub since: Option<SystemTime>,
     pub progress: Option<Progress>,
     pub failed: Option<StepFailed>,
-    /// The backup an interrupted backup restore was putting back: that
+    /// The restore point an interrupted restore-point restore was putting back: that
     /// restore, run again, finishes it.
     pub restoring: Option<super::BackupName>,
 }
@@ -252,6 +252,7 @@ pub enum Operation {
     Copy,
     Resume,
     Restore,
+    #[serde(rename = "restore-restore-point")]
     RestoreBackup,
     CreateCheckout,
     RemoveCheckout,
@@ -321,7 +322,7 @@ impl std::fmt::Display for On {
 }
 
 impl CheckoutView {
-    /// What a backup of where the checkout stands is a backup of: the branch
+    /// What a restore point of where the checkout stands is a restore point of: the branch
     /// it stands on, or the one a stopped operation moves when it ends.
     pub fn backup_source(&self) -> super::BackupSource {
         match &self.on {

@@ -326,7 +326,7 @@ impl crate::vcs::StoreOps for FakeStore {
         &self,
         _source: &BackupSource,
         _tip: &crate::vcs::CommitId,
-        _mark: Option<BackupMark>,
+        _mark: Option<RestorePointMark>,
     ) -> Result<(crate::vcs::BackupWitness, crate::vcs::Effect), VcsError> {
         unsupported("keep")
     }

@@ -8,7 +8,7 @@
 //!
 //! Each record below is written in the `link/` spelling, by hand where an
 //! earlier rwv would have written it, and read back by code holding the
-//! `real/` spelling — or the reverse. Abort's savepoint namespace under a
+//! `real/` spelling — or the reverse. Abort's starting state namespace under a
 //! symlinked op record is pinned beside the rest of abort's cells, in
 //! `tests/sync/crash_matrix_test.rs`.
 

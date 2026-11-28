@@ -90,7 +90,7 @@ The others follow.
 | `moved and edited` | the checkout's branch moved under it from another checkout, and each listed file was changed both by that move and by an uncommitted edit here, or stands where the move puts a file or directory of its own. Nothing in the checkout is refreshed or recorded while such a file stands, so the move's other files still hold the old tip's content and a commit there would record the move's reverse; the checkout's other edits get no choice of their own. The merge and the set-aside each hand the edits to the VCS against the tip the files hold, so what is merged or set aside is the edits alone | every verb that judges a checkout's edits, `rwv doctor` with or without `--fix` included, for a checkout in either workspace; conflicted files are judged `unresolved` first |
 | `unresolved` | the checkout holds conflicted files, listed, with no operation in progress, as a merge of edits onto a moved tip leaves the files it could not resolve: each holds both versions between conflict markers, and no commit is possible until each is resolved and marked resolved | every verb that refuses a `dirty` checkout, in its place |
 | `set back` | the merge or set-aside of edits onto a branch's moved tip pointed the checkout at the tip its files hold, named in the subject with the branch it left, and did not finish: the VCS refused the next step, its reason quoted, or the run was stopped. The checkout's commit names what the files hold, so the listed edits are the only difference from it and a commit or a set-aside made here records them and nothing of the move. Running the merge or the set-aside again carries them onto wherever the branch is then | every verb that judges a checkout's edits, `rwv doctor --fix` included |
-| `carry interrupted` | a carry of the checkout's edits onto its branch's moved tip was cut short, by a kill or by a step that failed, its reason quoted; the backup named in the subject holds the files and the next-commit versions as they stood before it. Finishing the carry writes only what still stands as the carry left it, and turns any path changed since into a conflict; walking away puts the checkout back as the backup holds it | every verb that judges a checkout's edits, `rwv doctor --fix` included |
+| `carry interrupted` | a carry of the checkout's edits onto its branch's moved tip was cut short, by a kill or by a step that failed, its reason quoted; the restore point named in the subject holds the files and the next-commit versions as they stood before it. Finishing the carry writes only what still stands as the carry left it, and turns any path changed since into a conflict; walking away puts the checkout back as the restore point holds it | every verb that judges a checkout's edits, `rwv doctor --fix` included |
 | `submodule behind` | each listed submodule's checkout stands at a commit other than the one its member records, and holds no edits of its own: the member's history moved the submodule and its checkout was not moved with it, as for a member that does not recurse into its submodules. Committing it would record the commit the checkout stands at, undoing the move | every verb that judges a checkout's edits |
 | `mid-operation` | a rebase, merge, cherry-pick, revert or bisect is in progress, named. It is the checkout's only line: where its commit stands and what it holds are the operation's until it ends | `rwv sync` and `rwv land`, for a repo they would rebase or fast-forward; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave, whatever their discard flags; `rwv switch`, `rwv member set-branch`, `rwv member pin`, `rwv lock` and `rwv push`, for a member not where they would put it or read it; `rwv update` reports it for a member it would move, and moves the others; `rwv activate`, `rwv update` and `rwv pull`, for a shared member as `dirty` is |
 | `rwv.toml or rwv.lock uncommitted` | the project repo's only uncommitted changes are to `rwv.toml` or `rwv.lock`, or either is not yet tracked | `rwv push`; `rwv switch`, and `rwv branch create` for an `rwv.lock` where the branch starts at another commit than the checked-out one. In a detached project repo the choice is `rwv branch create`, which carries both files |
@@ -116,26 +116,26 @@ The others follow.
 | `drift left in place` | unmark the listed paths marked to be added with no content recorded, which leaves each an untracked file, then set aside every difference from what the checkout stands on, the edits with the move's reverse, so its files match it; take back only your own files from what was set aside afterwards | VCS action (git: `git -C <checkout> restore --staged -- <paths>`, `git -C <checkout> stash push`) | the checkout | unmarking leaves each file on disk; what is set aside keeps every other difference, edits included |
 | `drift left in place` | record that the checkout's files stand on its branch's tip, so every difference reads as an edit, where none of them is the branch's move reversed | `rwv doctor --fix --take-files-as-edits` | the checkout's workspace | nothing is written to the files; a difference that is the move reversed is then judged an edit like the rest |
 | `drift left in place` | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
-| `moved and edited` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a backup before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
+| `moved and edited` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
 | `moved and edited` | set the listed files' edits aside with the VCS, each taking the moved tip's content, refreshing the move's other files | `rwv doctor --fix --set-aside-edited-drift` | the checkout's workspace | the VCS keeps the edits, each version it records included, against the tip the files held; the report prints the command that merges them back onto the moved tip |
-| `moved and edited` | move out of the way what stands where the moved tip puts each listed path: a link or file where its directory goes, a directory or an untracked file, ignored or not, where its file goes; then merge each edit onto the moved tip | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a backup before the merge writes anything |
-| `moved and edited` | clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a backup keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- <assumed>`) | the checkout | nothing is written but the VCS's mark on each file |
-| `moved and edited` | clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a backup keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- <skipped>`) | the checkout | nothing is written but the VCS's mark on each file |
-| `moved and edited` | clear what the VCS says stopped it, quoted in the subject, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a backup before the merge writes anything |
+| `moved and edited` | move out of the way what stands where the moved tip puts each listed path: a link or file where its directory goes, a directory or an untracked file, ignored or not, where its file goes; then merge each edit onto the moved tip | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
+| `moved and edited` | clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- <assumed>`) | the checkout | nothing is written but the VCS's mark on each file |
+| `moved and edited` | clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- <skipped>`) | the checkout | nothing is written but the VCS's mark on each file |
+| `moved and edited` | clear what the VCS says stopped it, quoted in the subject, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
 | `unresolved` | resolve each conflicted file, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | nothing is written but what you write |
-| `set back` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a backup before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
+| `set back` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
 | `set back` | set the listed files' edits aside with the VCS, each taking the moved tip's content, refreshing the move's other files | `rwv doctor --fix --set-aside-edited-drift` | the checkout's workspace | the VCS keeps the edits, each version it records included, against the tip the files held; the report prints the command that merges them back onto the moved tip |
-| `set back` | drop what the VCS records for each listed path, each staying in the working copy, then merge again | VCS action (git: `git -C <checkout> restore --staged -- <paths>`); `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the backup taken before the merge holds each recorded version; dropping the record writes nothing to the working copy |
-| `set back` | move out of the way what stands where the moved tip puts each listed path: a link or file where its directory goes, a directory or an untracked file, ignored or not, where its file goes; then merge each edit onto the moved tip | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a backup before the merge writes anything |
-| `set back` | once no VCS process is running in the checkout, remove the lock on the VCS's record of the checkout a killed one left, named in the subject, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the lock holds no work; the backup taken before the merge holds every edit |
-| `set back` | check the branch it left, named in the subject, out of the other checkout the subject names, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | nothing here is written until the merge, which keeps a backup first |
-| `set back` | create the branch it left, named in the subject, again at the tip it should hold, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | nothing here is written until the merge, which keeps a backup first |
-| `set back` | clear what the VCS says stopped it, quoted in the subject, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a backup before the merge writes anything |
-| `set back` | clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a backup keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- <assumed>`) | the checkout | nothing is written but the VCS's mark on each file |
-| `set back` | clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a backup keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- <skipped>`) | the checkout | nothing is written but the VCS's mark on each file |
-| `set back` | merge back the edits the newest set-aside kept, named last in the subject, once the checkout stands on its branch; any earlier one named there is taken back the same way, with its own id, once what the one taken back before it brought back is recorded | `rwv backup restore <m> <set-aside> --merge` | the checkout | the set-aside record stays until you drop it |
-| `carry interrupted` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a backup before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
-| `carry interrupted` | put the checkout back as the carry's backup, named in the subject, holds it: set back, off its branch, with the edits it held before the carry | `rwv backup restore <m> <backup> --whole` | the checkout's workspace | what stands is kept as a new backup before anything is put back |
+| `set back` | drop what the VCS records for each listed path, each staying in the working copy, then merge again | VCS action (git: `git -C <checkout> restore --staged -- <paths>`); `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the restore point taken before the merge holds each recorded version; dropping the record writes nothing to the working copy |
+| `set back` | move out of the way what stands where the moved tip puts each listed path: a link or file where its directory goes, a directory or an untracked file, ignored or not, where its file goes; then merge each edit onto the moved tip | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
+| `set back` | once no VCS process is running in the checkout, remove the lock on the VCS's record of the checkout a killed one left, named in the subject, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the lock holds no work; the restore point taken before the merge holds every edit |
+| `set back` | check the branch it left, named in the subject, out of the other checkout the subject names, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | nothing here is written until the merge, which keeps a restore point first |
+| `set back` | create the branch it left, named in the subject, again at the tip it should hold, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | nothing here is written until the merge, which keeps a restore point first |
+| `set back` | clear what the VCS says stopped it, quoted in the subject, then merge again | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before the merge writes anything |
+| `set back` | clear the mark that tells the VCS to treat each file listed in the command as unchanged, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-assume-unchanged -- <assumed>`) | the checkout | nothing is written but the VCS's mark on each file |
+| `set back` | clear the mark that tells the VCS to treat each file listed in the command as outside the working copy, so the VCS compares it and a restore point keeps it, then merge or set aside again; the mark stays cleared | VCS action (git: `git -C <checkout> update-index --no-skip-worktree -- <skipped>`) | the checkout | nothing is written but the VCS's mark on each file |
+| `set back` | merge back the edits the newest set-aside kept, named last in the subject, once the checkout stands on its branch; any earlier one named there is taken back the same way, with its own id, once what the one taken back before it brought back is recorded | `rwv restore-point restore <m> <set-aside> --merge` | the checkout | the set-aside record stays until you drop it |
+| `carry interrupted` | merge each listed file's edit onto the moved tip, refreshing the move's other files | `rwv doctor --fix --merge-edited-drift` | the checkout's workspace | the working copy and the VCS's record of it are kept as a restore point before anything is written; the VCS merges the edits as it merges local changes on a checkout, leaving a file it does not resolve conflicted |
+| `carry interrupted` | put the checkout back as the carry's restore point, named in the subject, holds it: set back, off its branch, with the edits it held before the carry | `rwv restore-point restore <m> <restore-point> --whole` | the checkout's workspace | what stands is kept as a new restore point before anything is put back |
 | `submodule behind` | move each listed submodule to the commit its member records | VCS action (git: `git -C <checkout> submodule update --checkout -- <paths>`) | the checkout | the commit it stood at stays in its store |
 | `submodule behind`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --discard-uncommitted` | the primary | both keep edits |
 | `mid-operation` | C32: finish or abandon the operation in progress first | VCS action (git: `git -C <checkout> status`) | the checkout | rwv moves nothing until it ends |
@@ -206,14 +206,14 @@ The others follow.
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
 | `diverged` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv pull --merge-upstream` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
-| `diverged` | C3: take the incoming; yours is kept in a backup | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | backup first |
+| `diverged` | C3: take the incoming; yours is kept in a restore point | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | restore point first |
 | `diverged` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv update --remote --merge-upstream --repo <m> --commit` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
-| `diverged` | C3: take the incoming; yours is kept in a backup | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | backup first |
+| `diverged` | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | `diverged`, for `rwv branch create` | C34: start from this clone's `<T>` | rerun with `--at <T>` | here | starts only |
 | `diverged`, for `rwv workweave create` | C34: start from this clone's `<T>` | rerun with `--at <T>` | here | starts only |
-| `diverged`, for `rwv push` | republish rwv's own rebase over the push branch it rewrote | `rwv push --overwrite <repo>` | here | leased to the push branch's tip, which the `rebased` backup holds; the backup goes once the push lands |
-| `diverged`, for `rwv sync` | republish rwv's own rebase over the push branch it rewrote | `rwv push --overwrite <repo>` | here | leased to the push branch's tip, which the `rebased` backup holds; the backup goes once the push lands |
-| `diverged`, for `rwv update --remote` | C3: take the incoming; yours is kept in a backup | then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | backup first |
+| `diverged`, for `rwv push` | republish rwv's own rebase over the push branch it rewrote | `rwv push --overwrite <repo>` | here | leased to the push branch's tip, which the `rebased` restore point holds; the restore point goes once the push lands |
+| `diverged`, for `rwv sync` | republish rwv's own rebase over the push branch it rewrote | `rwv push --overwrite <repo>` | here | leased to the push branch's tip, which the `rebased` restore point holds; the restore point goes once the push lands |
+| `diverged`, for `rwv update --remote` | C3: take the incoming; yours is kept in a restore point | then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | restore point first |
 | `diverged`, for `rwv update --remote` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <b-checkout> cherry-pick -x <ids>`); then `rwv lock --commit`; then `rwv update --remote --reset-to-upstream <repo> --commit` | where `<b>` is checked out | a copy adds only |
 | `diverged`, for `rwv update --remote` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`); then `rwv update --remote --reset-to-upstream <repo> --commit` | any workspace | creates or fast-forwards |
 | `behind` | C1: take in the incoming commits | `rwv pull` | any workspace | fast-forward only |
@@ -222,8 +222,8 @@ The others follow.
 | `ahead` | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | `ahead`, for `rwv land` | C7: publish it | `rwv push --branch <W>` | any workspace | adds only |
 | `gone` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new> --adopt` | here | renames or links only |
-| `gone` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `gone` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | backup kept; local only |
+| `gone` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `gone` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 | `gone` | C9: delete what is landed | `rwv branch delete <W> --discard-unlanded` | a workspace where `<W>` is not checked out | deletes only what is landed elsewhere; local only |
 | `gone` | C7: publish it | `rwv push --repo <m>` | here | adds only |
 | `foreign upstream` | stop `<b>` taking in from the branch of another name | VCS action (git: `git -C <checkout> branch --unset-upstream <b>`) | any workspace | config only |
@@ -242,7 +242,7 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `taken` | the project already records a workweave by this name at another path, or the directory the workweave would take is another workweave's, or holds a workweave that is not clean, was made from another parent, or holds something other than what this spelling would make; or a member's or the project repo's clone has a remote holding the name its url remote would take, with another url | `rwv workweave create`; for a url remote, `rwv fetch`, `rwv pull`, `rwv update`, `rwv update --remote`, `rwv backup prune`, `rwv init`, `rwv member add` and `rwv member set-url` |
+| `taken` | the project already records a workweave by this name at another path, or the directory the workweave would take is another workweave's, or holds a workweave that is not clean, was made from another parent, or holds something other than what this spelling would make; or a member's or the project repo's clone has a remote holding the name its url remote would take, with another url | `rwv workweave create`; for a url remote, `rwv fetch`, `rwv pull`, `rwv update`, `rwv update --remote`, `rwv restore-point prune`, `rwv init`, `rwv member add` and `rwv member set-url` |
 | `exists` | a repo already has a branch of the name the verb would give its checkout, standing at a revision other than the one the verb would start it at, which the line lists; it holds commits the verb did not put there. For a rename, the new name is a local branch of the project repo or of a member the rename would move, or a branch a remote has, as last fetched; `--adopt` takes up the remote's | `rwv workweave create`, for the branch it mints in the project repo and in each owned or fork member; `rwv branch rename`; `rwv member set-branch --new`, for a branch the member's repo already has; `rwv branch create`, for a name any repo of the workspace has, locally or on a remote as last fetched |
 | `a revision` | the branch `rwv member add` would declare reads as a commit id (seven or more hex digits) or a release tag (`v2.0`, `v0.3.4-rc1`) | `rwv member add`, for the remote's default branch or, with `--new`, the branch the new repo is on; `rwv member set-branch` |
 | `no-such-branch` | a branch or revision the verb was asked to read names nothing in this repo, spelled as the repo's VCS resolves it; the name is listed with the repo it is missing from, and the repos that have it are still read | `rwv log`, for a range endpoint a member lacks, and for the weave branch `--against` names; `rwv branch set-mode`, for a branch the project repo has neither locally nor on a remote as last fetched; `rwv member set-branch`, for a branch the member's repo has neither locally nor on a remote as last fetched; `rwv member pin`, for a `<rev>` the repo cannot resolve and its remote has no branch of; `rwv lock --commit` and `rwv update --remote`, for a declared branch a hand edit named that exists nowhere; `rwv switch`, for a branch the project repo lacks, and `rwv branch create`, for a `--target` or `--at` that names nothing here; `rwv cherry-pick`, for a `<rev>` the project repo cannot resolve |
@@ -261,7 +261,7 @@ The others follow.
 | `taken`, for `rwv member set-url` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `taken`, for `rwv fetch` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `taken`, for `rwv pull` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
-| `taken`, for `rwv backup prune` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `taken`, for `rwv restore-point prune` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `taken`, for `rwv member add` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `taken`, for `rwv update` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `taken`, for `rwv init` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
@@ -271,15 +271,15 @@ The others follow.
 | `exists`, for `rwv workweave create` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 | `exists`, for `rwv branch rename` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new>` | here | renames or links only |
 | `exists`, for `rwv branch rename` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new> --adopt` | here | renames or links only |
-| `exists`, for `rwv member set-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `a revision` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, backup kept |
+| `exists`, for `rwv member set-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `a revision` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `no-such-branch` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
-| `no-such-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b> --new` | a workspace with the branch checked out | re-pins by name, backup kept |
+| `no-such-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b> --new` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `no-such-branch` | C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | creates only |
 | `no-such-branch`, for `rwv switch` | C24: look at it without a weave branch | VCS action (git: `git -C <checkout> switch --detach <r>/<b>`) | any workspace | the commit left holds nothing unpreserved |
 | `no-such-branch`, for `rwv switch` | C14: keep this work on a branch, then return to the expected branch | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | the branch holds the work before anything moves |
 | `reserved` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new>` | here | renames or links only |
-| `reserved`, for `rwv member set-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, backup kept |
+| `reserved`, for `rwv member set-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `reserved`, for `rwv branch create` | use another name | — | here | nothing changes |
 | `reserved`, for `rwv switch` | use another name | — | here | nothing changes |
 | `minted` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new>` | here | renames or links only |
@@ -288,7 +288,7 @@ The others follow.
 | `declared`, for `rwv branch create` | use another name | — | here | nothing changes |
 | `feature` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new>` | here | renames or links only |
 | `feature` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
-| `feature`, for `rwv member set-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, backup kept |
+| `feature`, for `rwv member set-branch` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `feature`, for `rwv branch create` | use another name | — | here | nothing changes |
 
 **Where this sits.** [Alignment](../explanation/joints/alignment.md); [Workweave hierarchy](../explanation/joints/workweave-hierarchy.md); [Lock as derived](../explanation/joints/lock-as-derived.md).
@@ -317,7 +317,7 @@ The others follow.
 | `withheld` | C7: publish it | `rwv push --branch <target>` | any workspace | adds only |
 | `withheld` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | `withheld` | set the remote this repo publishes to | VCS action (git: `git -C <checkout> config remote.pushDefault <r>`) | any workspace | config only |
-| `no pin` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
+| `no pin` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `target unpublished` | C7: publish it | `rwv push --branch <target>` | any workspace | adds only |
 | `target unpublished` | C10: name it, or adopt the remote branch you name | `rwv branch rename <new>` | here | renames or links only |
 | `target unpublished` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
@@ -395,21 +395,21 @@ The others follow.
 | `mode changed` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
 | `mode changed` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <T> <as>` | any workspace | records only |
 | `member changes` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-url <m> <url>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-role <m> <role>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-recurse-submodules <m> <bool>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history <h> --repo <m>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history --unset --repo <m>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history <h>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history --unset` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member add <url> --role <role>` | a workspace with the branch checked out | re-pins by name, backup kept |
-| `member changes` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; backup for a checkout on no branch |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-url <m> <url>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-role <m> <role>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-recurse-submodules <m> <bool>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history <h> --repo <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history --unset --repo <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history <h>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv branch set-history --unset` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member add <url> --role <role>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| `member changes` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `member changes` | C31: land these changes too (this changes the target's entries, or its top-level setting) | `rwv land` with the flags it was run with, and `--allow-member-change <changed>` | the workspace with that feature | only named entries change; the lineage rule still judges |
 | `member changes` | C31: land these changes too (this changes the target's entries, or its top-level setting) | the stopped operation's `--continue --allow-member-change <m>` | the workspace with that feature | only named entries change; the lineage rule still judges |
 | `member changes` | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
 | `moved mid-operation` | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` with the flags the stopped landing was started with | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
-| `moved mid-operation` | end the landing, putting back the source and leaving the target as it stands, the landing's tips in it included | `rwv abort --leave-target` | here | each tip the landing wrote in the target is kept as a backup first where no branch reaches it |
+| `moved mid-operation` | end the landing, putting back the source and leaving the target as it stands, the landing's tips in it included | `rwv abort --leave-target` | here | each tip the landing wrote in the target is kept as a restore point first where no branch reaches it |
 
 **Where this sits.** [Records and modes](../explanation/joints/branch-records.md); [Landing](../explanation/joints/landing.md); [Workweave hierarchy](../explanation/joints/workweave-hierarchy.md); [Formats](./formats.md).
 
@@ -466,7 +466,7 @@ The others follow.
 | `declared` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv update --remote --merge-upstream --repo <m> --commit` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
 | `declared` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
 | `declared mode` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv pull --merge-upstream` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
-| `declared mode`, for `rwv branch delete` | give the line up unlanded: record it as a feature onto `<T>`, then delete it and its published copy, a backup keeping what it held, then publish the dropped record | `rwv branch set-mode <W> feature --target <T>`; `rwv branch delete <W> --discard-unlanded --delete-remote-unlanded <repo>`; `rwv push` | any workspace | backup kept |
+| `declared mode`, for `rwv branch delete` | give the line up unlanded: record it as a feature onto `<T>`, then delete it and its published copy, a restore point keeping what it held, then publish the dropped record | `rwv branch set-mode <W> feature --target <T>`; `rwv branch delete <W> --discard-unlanded --delete-remote-unlanded <repo>`; `rwv push` | any workspace | restore point kept |
 
 **Where this sits.** [Workweave hierarchy](../explanation/joints/workweave-hierarchy.md); [Destructive operations](../explanation/destructive-operations.md).
 
@@ -494,8 +494,8 @@ The others follow.
 | `merge in range` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -m 1 <ids>`); then rerun with `--except <m>` | where `<b>` is checked out | a copy adds only |
 | `merge in range` | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`); then rerun with `--except <m>` | the checkout | a merge adds only |
 | `backward` | C39: undo these commits on `<b>` by new commits | VCS action (git: `git -C <checkout> revert <ids>`); then rerun with `--except <m>` | where `<b>` is checked out | a revert adds only |
-| `backward` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; backup for a checkout on no branch |
-| `not listed` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member add <url> --role <role>` | a workspace with the branch checked out | re-pins by name, backup kept |
+| `backward` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit`; then rerun with `--except <m>` | here | re-pins by name; restore point for a checkout on no branch |
+| `not listed` | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member add <url> --role <role>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 | `not listed` | C40: leave `<m>` out of the pick, recording it as it stands | rerun with `--except <m>` | here | records its tip forward only |
 
 **Where this sits.** [Lock as derived](../explanation/joints/lock-as-derived.md).
@@ -537,7 +537,7 @@ run `rwv`, or absolute.
 already holds a clone of the same repository, and the incoming clone holds
 something this weave's clone lacks: the commit the incoming `rwv.lock` pins, a
 commit its HEAD or one of its refs names, an uncommitted edit, edits the VCS
-set aside, or a backup rwv kept.
+set aside, or a restore point rwv kept.
 
 **Why.** This weave's clone is the one both projects use from then on, and
 the incoming clone, which it stands in for, is removed once the adoption ends.
@@ -753,8 +753,8 @@ so the previous state is intact.
 member remove --delete`, carries work no other clone reaches. In the primary
 weave, where the clone is the repo's only store, that is anything the store
 holds whose commits no remote-tracking branch of a remote it has reaches,
-each named: a branch, a tag, a [backup](../explanation/destructive-operations.md),
-an operation's savepoint, edits the VCS set aside, or a checked-out commit on
+each named: a branch, a tag, a [restore point](../explanation/destructive-operations.md),
+an operation's starting state, edits the VCS set aside, or a checked-out commit on
 no branch. Every submodule store the removal removes is asked the same,
 checked out or not: each inside the clone, and each a workweave's checkout
 keeps, which `rwv workweave delete` and `rwv land --retire` remove too. What
@@ -766,15 +766,15 @@ worktree tip the canonical clone does not contain.
 
 **Why.** Dropping a repo removes its checkout. If it holds the only copy of
 some work, removal destroys it, and no `rwv abort` recovers work that was
-never anywhere else. A backup and a set-aside edit are the only copy by
+never anywhere else. A restore point and a set-aside edit are the only copy by
 construction, so they count.
 
 **Exits.** Push the commits to their remote, or merge them somewhere that
 survives; take back edits set aside and commit them; then re-run `rwv member
-remove --delete`. `rwv backup list` shows the
-backups and what each holds; `rwv backup drop <repo> <name>` drops the ones that are
-not wanted; the refusal prints that line with the backups it names. `rwv
-doctor --fix` keeps a savepoint no operation holds as a backup. Other
+remove --delete`. `rwv restore-point list` shows the
+restore points and what each holds; `rwv restore-point drop <repo> <name>` drops the ones that are
+not wanted; the refusal prints that line with the restore points it names. `rwv
+doctor --fix` keeps a starting state no operation holds as a restore point. Other
 work that is genuinely unwanted is deleted with the VCS (the branch or tag
 deleted, the set-aside edits dropped), so the loss is a deliberate act, or
 let go whole with `--discard-unpublished` (`rwv member remove <repo> --delete
@@ -906,7 +906,7 @@ commit the landing wrote in its target that another lock pins, or something
 abort could not read. The verdict is the same whichever workspace of the op
 abort runs from.
 
-**Why.** Abort puts each ref back at its savepoint, keeping first every tip
+**Why.** Abort puts each ref back at its starting state, keeping first every tip
 and working copy it discards, in one slot per branch and per checkout. What
 it cannot move, or a target branch something other than the landing moved
 since, it refuses rather than move someone else's work under them.
@@ -1007,7 +1007,7 @@ kill, and putting it back would undo it. rwv does neither on its own.
 
 **Exits.** `--abandon-interrupted`, on the operation's own `--continue` or on
 `rwv abort`, ends the write where the checkout stands, keeps what the write
-held as a backup (`rwv backup list`), and goes on. `rwv abort` without it
+held as a restore point (`rwv restore-point list`), and goes on. `rwv abort` without it
 restores everything else and leaves the record for a rerun.
 
 ### `invalid-ref-name`
@@ -1317,8 +1317,8 @@ present and the exits are resume-or-abort rather than retry.
 or resets) is recorded in this workspace or leases it, and the verb is not one
 that runs during it. Those
 are the verbs that only read (`rwv status`, `rwv log`, `rwv doctor`, `rwv
-backup list`, `rwv branch list`, `rwv workweave list`), `rwv doctor --fix`,
-whose repairs leave the operation's savepoints and record as they stand, the
+restore-point list`, `rwv branch list`, `rwv workweave list`), `rwv doctor --fix`,
+whose repairs leave the operation's starting states and record as they stand, the
 operation's own `--continue`, and `rwv abort`. Every other verb refuses before
 it reads or writes anything.
 
@@ -1446,7 +1446,7 @@ rebase's result, as `rwv land` and `rwv sync` rebase a member or the project,
 `--continue --take-as-finished` takes the branch as it stands as the
 integration's result: the relock pins it, no pin elsewhere is moved by a guess
 at which commit became which, the operation records the tip it took for that
-repo, and the rebased backup of the tip the rebase left is kept after the
+repo, and the rebased restore point of the tip the rebase left is kept after the
 operation ends. A carry's result is not taken this way. `rwv abort` puts back
 what the operation moved, keeping first, in the branch's slot, any tip it resets
 that holds a commit nothing else reaches, such as an amended one. Then rerun the
@@ -1551,20 +1551,20 @@ command, for example `rwv integration swap npm-workspaces pnpm-workspaces`.
 After a hand edit of `rwv.toml` that enabled both, `rwv doctor` names the pair
 as `config-rejected`, and turning either one off with the verb clears it.
 
-### `savepoint-unfiled`
+### `starting-state-unfiled`
 
 **Condition.** An operation that moves repos (`rwv land`, `rwv sync`, `rwv pull`,
 `rwv update --remote`, `rwv cherry-pick`, `rwv member move`, `rwv adopt`) could not
-write the savepoint it keeps of a repo before moving it, so it did not start, or a
+write the starting state it keeps of a repo before moving it, so it did not start, or a
 resumed port did not go on. The message names the repo and what the VCS said.
 
-**Why.** `rwv abort` puts a repo back only from its savepoint. An operation
+**Why.** `rwv abort` puts a repo back only from its starting state. An operation
 that moved a repo it holds none of could not be undone, so it moves nothing
-until every savepoint is written.
+until every starting state is written.
 
-**Exits.** Clear what kept the VCS from writing the savepoint (the message says;
-a ref named like the savepoint namespace, a full disk, a store that cannot be
-written), then rerun the verb. The savepoints already written were dropped and
+**Exits.** Clear what kept the VCS from writing the starting state (the message says;
+a ref named like the starting state namespace, a full disk, a store that cannot be
+written), then rerun the verb. The starting states already written were dropped and
 nothing moved.
 
 ### `selector-matched-nothing`

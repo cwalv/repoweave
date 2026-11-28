@@ -72,7 +72,7 @@ pub struct S {
     proc: Option<(Verb, Pc)>,
     kills: u8,
     untruthful: Option<&'static str>,
-    /// A backup the operation kept, as foreign, of a commit it wrote.
+    /// A restore point the operation kept, as foreign, of a commit it wrote.
     own_kept: bool,
 }
 
@@ -163,7 +163,7 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
             r.lock = At::Local;
             r.relock_journaled = false;
             goto(s, after(s, i, verb));
-            format!("repo {i}: branch and pin back at the savepoint")
+            format!("repo {i}: branch and pin back at the starting state")
         }
         Pc::Drop => {
             if s.repos.iter().any(|r| {

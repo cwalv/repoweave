@@ -1,7 +1,7 @@
 //! A create or remove of a workweave's checkout killed mid-write, an edit
 //! the operator makes there before anything recovers it, then
 //! `rwv doctor --fix`: the edit survives, in the checkout or in a reported
-//! backup, and a checkout whose HEAD moved after the kill is left for the
+//! restore point, and a checkout whose HEAD moved after the kill is left for the
 //! operator.
 
 #![cfg(feature = "test-pause")]
@@ -81,7 +81,7 @@ fn no_marker_stands(ws: &Path) -> bool {
         })
 }
 
-/// What `file` holds in each backup `store` keeps.
+/// What `file` holds in each restore point `store` keeps.
 fn backed_up(store: &Path, file: &str) -> Vec<String> {
     common::git_in(
         store,

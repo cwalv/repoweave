@@ -25,7 +25,7 @@
 use repoweave::check::{
     AlignmentKind, CheckViolation, CheckoutBusyKind, CheckoutInterruptedKind, CloneTopologyKind,
     DeadOpLeaseKind, DriftKind, InterruptedCheckoutWriteKind, MissingLockMergeDriverKind,
-    OpOfWrite, OrphanedSavepointKind, PermissionsKind, PinKind, PlacementConvergence,
+    OpOfWrite, OrphanedStartingStateKind, PermissionsKind, PinKind, PlacementConvergence,
     ProvenanceKind, RecordDriftKind, RegistrationDirectoryKind, SubmoduleCommitKind,
     UnmigratedPart, UnparseableProjectKind, WeaveRootIdentityConflictKind, WorkingTreeDriftKind,
     WorkweaveTreeIntegrityKind,
@@ -297,12 +297,14 @@ pub fn case_token(v: &CheckViolation) -> String {
             CheckoutInterruptedKind::Keyless => "checkout-interrupted/keyless".into(),
             CheckoutInterruptedKind::InAnOperation => "checkout-interrupted/in-an-operation".into(),
         },
-        CheckViolation::OrphanedSavepoint { sub_kind, .. } => match sub_kind {
-            OrphanedSavepointKind::Redundant => "orphaned-savepoint/redundant".into(),
-            OrphanedSavepointKind::Live => "orphaned-savepoint/live".into(),
+        CheckViolation::OrphanedStartingState { sub_kind, .. } => match sub_kind {
+            OrphanedStartingStateKind::Redundant => "orphaned-starting-state/redundant".into(),
+            OrphanedStartingStateKind::Live => "orphaned-starting-state/live".into(),
         },
         CheckViolation::OrphanedRecord { .. } => "orphaned-record".into(),
-        CheckViolation::UnrecognizedSavepointRef { .. } => "unrecognized-savepoint-ref".into(),
+        CheckViolation::UnrecognizedStartingStateRef { .. } => {
+            "unrecognized-starting-state-ref".into()
+        }
         CheckViolation::UnanchoredBackup { .. } => "unanchored-backup".into(),
         CheckViolation::CargoVersionSkew { .. } => "cargo-version-skew".into(),
         CheckViolation::CargoPatchShadowing { .. } => "cargo-patch-shadowing".into(),
@@ -960,17 +962,17 @@ pub fn corpus() -> Vec<CheckViolation> {
         }),
     );
     v.extend([
-        CheckViolation::OrphanedSavepoint {
+        CheckViolation::OrphanedStartingState {
             workweave: Some(workweave()),
             repo: repo(),
             key: SavepointKey::Op("op-1".parse().unwrap()),
-            sub_kind: OrphanedSavepointKind::Redundant,
+            sub_kind: OrphanedStartingStateKind::Redundant,
         },
-        CheckViolation::OrphanedSavepoint {
+        CheckViolation::OrphanedStartingState {
             workweave: None,
             repo: repo(),
             key: SavepointKey::Op("op-1".parse().unwrap()),
-            sub_kind: OrphanedSavepointKind::Live,
+            sub_kind: OrphanedStartingStateKind::Live,
         },
         CheckViolation::OrphanedRecord {
             workweave: Some(workweave()),
@@ -983,7 +985,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             repo: repo(),
             backups: vec![repoweave::vcs::BackupName::new("main/carry-1")],
         },
-        CheckViolation::UnrecognizedSavepointRef {
+        CheckViolation::UnrecognizedStartingStateRef {
             workweave: Some(workweave()),
             repo: repo(),
             holder: path("/ws/.workweaves/p--w/github/acme/repo"),

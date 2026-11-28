@@ -1,10 +1,10 @@
-//! `rwv backup list|drop|prune`, and the verbs that make a backup before they
+//! `rwv restore-point list|drop|prune`, and the verbs that make a restore point before they
 //! discard: each is driven through the shipped binary against a weave built by
 //! `rwv init` and `rwv member add` from `file://` origins.
 //!
 //! What must hold, each pinned below by the test that names it:
 //!
-//! - a backup is made before any discard, and holds what was discarded;
+//! - a restore point is made before any discard, and holds what was discarded;
 //! - `member remove --delete` refuses while the clone alone holds commits;
 //! - the pin rule counts every project's live locks, remote-tracking branches
 //!   included;
@@ -163,16 +163,19 @@ impl Weave {
         );
     }
 
-    /// `rwv backup list --json`'s backups of `repo`, as `(name, tip)`.
+    /// `rwv restore-point list --json`'s restore points of `repo`, as `(name, tip)`.
     fn backups_of(&self, repo: &str) -> Vec<(String, String)> {
-        let out = succeed(&["backup", "list", "--json", "--project", "demo"], &self.ws);
+        let out = succeed(
+            &["restore-point", "list", "--json", "--project", "demo"],
+            &self.ws,
+        );
         let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         json["repos"]
             .as_array()
             .unwrap()
             .iter()
             .filter(|r| r["path"] == repo)
-            .flat_map(|r| r["backups"].as_array().unwrap().clone())
+            .flat_map(|r| r["restore_points"].as_array().unwrap().clone())
             .map(|b| {
                 (
                     b["name"].as_str().unwrap().to_owned(),
@@ -194,11 +197,11 @@ fn refs_under(repo: &Path, prefix: &str) -> Vec<(String, String)> {
     .collect()
 }
 
-/// A backup is made before any discard, and it holds what was discarded: the
+/// A restore point is made before any discard, and it holds what was discarded: the
 /// workweave's branch tip, which nothing else reaches once the branch is gone.
 /// `list` shows it with the commit only it holds, and `drop` removes it.
 ///
-/// Reverting `StoreOps::keep` for git to return the `Backup` without
+/// Reverting `StoreOps::keep` for git to return the `Restore point` without
 /// writing its ref leaves the commit reached by nothing and reddens the first
 /// assertion after the delete.
 #[test]
@@ -213,26 +216,27 @@ fn a_discarded_workweave_branch_is_kept_as_a_backup_that_list_shows_and_drop_dro
     assert_eq!(
         kept.iter().map(|(_, tip)| tip.as_str()).collect::<Vec<_>>(),
         vec![commit.as_str()],
-        "the discarded tip is a backup: {kept:?}"
+        "the discarded tip is a restore point: {kept:?}"
     );
     assert!(kept[0].0.starts_with("demo--anon/"), "{kept:?}");
 
-    let listing =
-        String::from_utf8_lossy(&succeed(&["backup", "list"], &weave.ws).stdout).into_owned();
+    let listing = String::from_utf8_lossy(&succeed(&["restore-point", "list"], &weave.ws).stdout)
+        .into_owned();
     assert!(listing.contains(ALPHA), "{listing}");
     assert!(listing.contains(&kept[0].0), "{listing}");
     assert!(listing.contains("unmerged work"), "{listing}");
 
-    let dropped =
-        String::from_utf8_lossy(&succeed(&["backup", "drop", ALPHA, &kept[0].0], &weave.ws).stdout)
-            .into_owned();
+    let dropped = String::from_utf8_lossy(
+        &succeed(&["restore-point", "drop", ALPHA, &kept[0].0], &weave.ws).stdout,
+    )
+    .into_owned();
     assert!(dropped.contains(&kept[0].0), "{dropped}");
     assert_eq!(weave.backups_of(ALPHA), vec![]);
     assert_eq!(refs_under(&weave.alpha(), "refs/rwv/backup/"), vec![]);
 }
 
-/// `backup show` names the commits a backup holds that no branch reaches,
-/// by summary, and a version is read from one backup only.
+/// `restore-point show` names the commits a restore point holds that no branch reaches,
+/// by summary, and a version is read from one restore point only.
 #[test]
 fn show_names_the_commits_only_the_backup_holds_and_reads_a_version_from_one() {
     let weave = Weave::new();
@@ -241,26 +245,35 @@ fn show_names_the_commits_only_the_backup_holds_and_reads_a_version_from_one() {
     let kept = weave.backups_of(ALPHA);
     let name = kept[0].0.as_str();
 
-    let shown =
-        String::from_utf8_lossy(&succeed(&["backup", "show", ALPHA, name], &weave.ws).stdout)
-            .into_owned();
+    let shown = String::from_utf8_lossy(
+        &succeed(&["restore-point", "show", ALPHA, name], &weave.ws).stdout,
+    )
+    .into_owned();
     assert!(
         shown.contains("commits it holds that no branch reaches:") && shown.contains(&commit[..12]),
         "{shown}"
     );
 
     let stderr = refused(
-        &["backup", "show", ALPHA, name, name, "--", "README.md"],
+        &[
+            "restore-point",
+            "show",
+            ALPHA,
+            name,
+            name,
+            "--",
+            "README.md",
+        ],
         &weave.ws,
     );
     assert_routes_to(&stderr, "inapplicable-flag");
 }
 
-/// `--discard-uncommitted` keeps the edits in the backup the checkout's
+/// `--discard-uncommitted` keeps the edits in the restore point the checkout's
 /// removal keeps first: a tracked change and an untracked file, but not an
 /// ignored one.
 ///
-/// Dropping the keep-first backup from the removal of a linked checkout
+/// Dropping the keep-first restore point from the removal of a linked checkout
 /// leaves the delete discarding the edits with nothing kept, and reddens this
 /// test.
 #[test]
@@ -323,9 +336,9 @@ fn discard_uncommitted_keeps_the_edits_as_a_backup() {
 
 /// Commits a detached HEAD holds that no branch reaches are lost with the
 /// worktree, so `--discard-unlanded` keeps them too, under `HEAD/`, in the
-/// one backup the removal keeps first.
+/// one restore point the removal keeps first.
 ///
-/// Dropping the keep-first backup from the removal of a linked checkout
+/// Dropping the keep-first restore point from the removal of a linked checkout
 /// leaves them reached by nothing and reddens this test.
 #[test]
 fn a_detached_head_with_commits_no_branch_reaches_is_kept_as_a_backup() {
@@ -368,13 +381,13 @@ fn a_detached_head_with_commits_no_branch_reaches_is_kept_as_a_backup() {
     );
 }
 
-/// dc10-store-destroy: a clone whose only unreached commits are a backup's is
-/// not destroyed by `member remove --delete`. The refusal names `rwv backup
-/// list`, the backup survives it, and dropping the backup is what lets the
+/// dc10-store-destroy: a clone whose only unreached commits are a restore point's is
+/// not destroyed by `member remove --delete`. The refusal names `rwv restore-point
+/// list`, the restore point survives it, and dropping the restore point is what lets the
 /// delete through.
 ///
-/// Removing the backup scan from `plan_checkout_removal` lets the delete
-/// destroy the store and the backup with it, and reddens the refusal.
+/// Removing the restore point scan from `plan_checkout_removal` lets the delete
+/// destroy the store and the restore point with it, and reddens the refusal.
 #[test]
 fn member_remove_delete_refuses_while_a_backup_holds_commits_only_the_clone_has() {
     let weave = Weave::new();
@@ -383,7 +396,7 @@ fn member_remove_delete_refuses_while_a_backup_holds_commits_only_the_clone_has(
     assert_eq!(weave.backups_of(ALPHA).len(), 1);
 
     let stderr = refused(&["member", "remove", ALPHA, "--delete"], &weave.ws);
-    assert!(stderr.contains("rwv backup list"), "{stderr}");
+    assert!(stderr.contains("rwv restore-point list"), "{stderr}");
     assert!(stderr.contains(&weave.backups_of(ALPHA)[0].0), "{stderr}");
     assert_routes_to(&stderr, "dropped-repo-has-unique-commits");
     assert!(weave.alpha().exists(), "the clone is still there");
@@ -394,14 +407,14 @@ fn member_remove_delete_refuses_while_a_backup_holds_commits_only_the_clone_has(
             .map(|(_, tip)| tip)
             .collect::<Vec<_>>(),
         vec![commit],
-        "the backup survived the refusal"
+        "the restore point survived the refusal"
     );
 
     let printed = stderr
         .split("`rwv ")
         .map(|span| span.split('`').next().unwrap_or(""))
-        .find(|command| command.starts_with("backup drop "))
-        .unwrap_or_else(|| panic!("no printed backup drop:\n{stderr}"));
+        .find(|command| command.starts_with("restore-point drop "))
+        .unwrap_or_else(|| panic!("no printed restore-point drop:\n{stderr}"));
     let argv: Vec<&str> = printed.split(' ').collect();
     succeed(&argv, &weave.ws);
     let rerun = stderr
@@ -411,11 +424,14 @@ fn member_remove_delete_refuses_while_a_backup_holds_commits_only_the_clone_has(
         .unwrap_or_else(|| panic!("no printed re-run:\n{stderr}"));
     let argv: Vec<&str> = rerun.split(' ').collect();
     succeed(&argv, &weave.ws);
-    assert!(!weave.alpha().exists(), "with the backup dropped, it goes");
+    assert!(
+        !weave.alpha().exists(),
+        "with the restore point dropped, it goes"
+    );
 }
 
 /// A second project sharing `alpha` whose branch `main` locks `alpha` at
-/// `commit`, which only a backup reaches.
+/// `commit`, which only a restore point reaches.
 fn pin_in_another_project(weave: &Weave, commit: &str) {
     let ws = &weave.ws;
     succeed(&["init", "other", "--history", "linear"], ws);
@@ -428,10 +444,10 @@ fn pin_in_another_project(weave: &Weave, commit: &str) {
     common::git_in(&other, &["config", "user.name", "Test"]);
     common::fixture_lock(&other, &[(ALPHA, &weave.alpha_url, commit)]);
     common::git_in(&other, &["add", "-A"]);
-    common::git_in(&other, &["commit", "-qm", "pin alpha at the backup"]);
+    common::git_in(&other, &["commit", "-qm", "pin alpha at the restore point"]);
 }
 
-/// The pin rule counts every project's live locks. The backup is the only
+/// The pin rule counts every project's live locks. The restore point is the only
 /// ref reaching a commit that project `other`'s `main` locks `alpha` at, so
 /// dropping it from project `demo` is refused, naming the pin and the lock;
 /// the same holds when only a remote-tracking branch of `other` carries the
@@ -449,7 +465,7 @@ fn the_pin_rule_counts_every_projects_live_locks() {
     let other = weave.ws.join("projects/other");
 
     let stderr = refused(
-        &["backup", "drop", ALPHA, &name, "--project", "demo"],
+        &["restore-point", "drop", ALPHA, &name, "--project", "demo"],
         &weave.ws,
     );
     assert!(stderr.contains("pin would be unreachable"), "{stderr}");
@@ -468,7 +484,7 @@ fn the_pin_rule_counts_every_projects_live_locks() {
     common::git_in(&other, &["add", "-A"]);
     common::git_in(&other, &["commit", "-qm", "unpin alpha"]);
     let stderr = refused(
-        &["backup", "drop", ALPHA, &name, "--project", "demo"],
+        &["restore-point", "drop", ALPHA, &name, "--project", "demo"],
         &weave.ws,
     );
     assert!(
@@ -478,14 +494,14 @@ fn the_pin_rule_counts_every_projects_live_locks() {
 
     common::git_in(&other, &["update-ref", "-d", "refs/remotes/origin/pinned"]);
     succeed(
-        &["backup", "drop", ALPHA, &name, "--project", "demo"],
+        &["restore-point", "drop", ALPHA, &name, "--project", "demo"],
         &weave.ws,
     );
     assert_eq!(weave.backups_of(ALPHA), vec![]);
 }
 
-/// A drop of several backups judges the pin rule over the whole set: a commit
-/// two backups both reach is not safe to lose with the pair, though either one
+/// A drop of several restore points judges the pin rule over the whole set: a commit
+/// two restore points both reach is not safe to lose with the pair, though either one
 /// alone leaves the other reaching it.
 #[test]
 fn the_pin_rule_judges_the_set_of_backups_a_drop_removes() {
@@ -504,14 +520,21 @@ fn the_pin_rule_judges_the_set_of_backups_a_drop_removes() {
     pin_in_another_project(&weave, &commit);
 
     let stderr = refused(
-        &["backup", "drop", ALPHA, "--all", "--project", "demo"],
+        &["restore-point", "drop", ALPHA, "--all", "--project", "demo"],
         &weave.ws,
     );
     assert_routes_to(&stderr, "pin");
     assert_eq!(weave.backups_of(ALPHA).len(), 2, "nothing was dropped");
 
     succeed(
-        &["backup", "drop", ALPHA, &names[0], "--project", "demo"],
+        &[
+            "restore-point",
+            "drop",
+            ALPHA,
+            &names[0],
+            "--project",
+            "demo",
+        ],
         &weave.ws,
     );
     assert_eq!(
@@ -520,20 +543,27 @@ fn the_pin_rule_judges_the_set_of_backups_a_drop_removes() {
         "the other still reaches it"
     );
     let stderr = refused(
-        &["backup", "drop", ALPHA, &names[1], "--project", "demo"],
+        &[
+            "restore-point",
+            "drop",
+            ALPHA,
+            &names[1],
+            "--project",
+            "demo",
+        ],
         &weave.ws,
     );
     assert_routes_to(&stderr, "pin");
 }
 
-/// `prune` drops a backup only when a branch reaches everything it holds, and
+/// `prune` drops a restore point only when a branch reaches everything it holds, and
 /// counts remote-tracking branches only when every remote of the repo was
-/// confirmed by the pruning fetch: with one remote unreachable, a backup that
+/// confirmed by the pruning fetch: with one remote unreachable, a restore point that
 /// only a remote-tracking branch vouches for stays, and goes once the remote
 /// is gone.
 ///
 /// Counting remote-tracking branches whatever the fetch confirmed drops the
-/// lone backup while `dead` is unreachable, and reddens this test.
+/// lone restore point while `dead` is unreachable, and reddens this test.
 #[test]
 fn prune_drops_what_a_branch_reaches_and_trusts_no_unconfirmed_remote() {
     let weave = Weave::new();
@@ -553,7 +583,7 @@ fn prune_drops_what_a_branch_reaches_and_trusts_no_unconfirmed_remote() {
     let held = format!("refs/rwv/backup/lone/{}", &alone[..12]);
     common::git_in(&alpha, &["update-ref", &held, &alone]);
 
-    let out = succeed(&["backup", "prune"], &weave.ws);
+    let out = succeed(&["restore-point", "prune"], &weave.ws);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains(&format!("old/{}", &main_tip[..12])),
@@ -562,7 +592,7 @@ fn prune_drops_what_a_branch_reaches_and_trusts_no_unconfirmed_remote() {
     assert_eq!(
         refs_under(&alpha, "refs/rwv/backup/"),
         vec![(held.clone(), alone.clone())],
-        "only the backup a branch reaches goes: {stdout}"
+        "only the restore point a branch reaches goes: {stdout}"
     );
 
     let vouching = weave.tmp.path().join("vouching.git");
@@ -589,7 +619,7 @@ fn prune_drops_what_a_branch_reaches_and_trusts_no_unconfirmed_remote() {
         &["remote", "add", "dead", "/nonexistent/remote.git"],
     );
 
-    let out = succeed(&["backup", "prune"], &weave.ws);
+    let out = succeed(&["restore-point", "prune"], &weave.ws);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("remote dead unconfirmed"), "{err}");
     assert_eq!(
@@ -599,7 +629,7 @@ fn prune_drops_what_a_branch_reaches_and_trusts_no_unconfirmed_remote() {
     );
 
     common::git_in(&alpha, &["remote", "remove", "dead"]);
-    succeed(&["backup", "prune"], &weave.ws);
+    succeed(&["restore-point", "prune"], &weave.ws);
     assert_eq!(
         refs_under(&alpha, "refs/rwv/backup/"),
         vec![],
@@ -607,7 +637,7 @@ fn prune_drops_what_a_branch_reaches_and_trusts_no_unconfirmed_remote() {
     );
 }
 
-/// The slots abort keeps what it resets in are backups like any other:
+/// The slots abort keeps what it resets in are restore points like any other:
 /// `list` shows each with its mark, and `prune` takes one a branch reaches,
 /// leaving one holding a commit nothing else does.
 #[test]
@@ -627,8 +657,8 @@ fn list_shows_aborts_slots_and_prune_takes_one_a_branch_reaches() {
     let held = "refs/rwv/backup/main/aborted-working-copy";
     common::git_in(&alpha, &["update-ref", held, &alone]);
 
-    let listing =
-        String::from_utf8_lossy(&succeed(&["backup", "list"], &weave.ws).stdout).into_owned();
+    let listing = String::from_utf8_lossy(&succeed(&["restore-point", "list"], &weave.ws).stdout)
+        .into_owned();
     assert!(
         listing.contains(&format!(
             "main/aborted -> {} [aborted] [redundant]",
@@ -644,7 +674,7 @@ fn list_shows_aborts_slots_and_prune_takes_one_a_branch_reaches() {
         "{listing}"
     );
 
-    succeed(&["backup", "prune"], &weave.ws);
+    succeed(&["restore-point", "prune"], &weave.ws);
     assert_eq!(
         refs_under(&alpha, "refs/rwv/backup/"),
         vec![(held.to_owned(), alone)],
@@ -671,10 +701,10 @@ fn list_runs_mid_operation_and_drop_and_prune_do_not() {
     )
     .unwrap();
 
-    succeed(&["backup", "list"], &weave.ws);
+    succeed(&["restore-point", "list"], &weave.ws);
     for args in [
-        &["backup", "drop", ALPHA, name.as_str()][..],
-        &["backup", "prune"],
+        &["restore-point", "drop", ALPHA, name.as_str()][..],
+        &["restore-point", "prune"],
     ] {
         let refusal = refused(args, &weave.ws);
         assert_routes_to(&refusal, "op-in-progress");
@@ -689,25 +719,37 @@ fn list_runs_mid_operation_and_drop_and_prune_do_not() {
 fn drop_takes_a_repo_as_list_names_it() {
     let weave = Weave::new();
 
-    succeed(&["backup", "drop", "projects/demo", "--all"], &weave.ws);
+    succeed(
+        &["restore-point", "drop", "projects/demo", "--all"],
+        &weave.ws,
+    );
 
-    let out = succeed(&["backup", "drop", ALPHA, "no/such-backup"], &weave.ws);
+    let out = succeed(
+        &["restore-point", "drop", ALPHA, "no/such-backup"],
+        &weave.ws,
+    );
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("no backup named no/such-backup"), "{err}");
+    assert!(
+        err.contains("no restore point named no/such-backup"),
+        "{err}"
+    );
 
-    let stderr = refused(&["backup", "drop", "(project)", "--all"], &weave.ws);
+    let stderr = refused(&["restore-point", "drop", "(project)", "--all"], &weave.ws);
     assert!(stderr.contains("projects/<name>"), "{stderr}");
     let stderr = refused(
-        &["backup", "drop", "projects/elsewhere", "--all"],
+        &["restore-point", "drop", "projects/elsewhere", "--all"],
         &weave.ws,
     );
     assert!(stderr.contains("project `elsewhere`"), "{stderr}");
     assert!(stderr.contains("projects/demo"), "{stderr}");
-    let stderr = refused(&["backup", "drop", "github/not/here", "--all"], &weave.ws);
+    let stderr = refused(
+        &["restore-point", "drop", "github/not/here", "--all"],
+        &weave.ws,
+    );
     assert!(stderr.contains("no repo in this weave"), "{stderr}");
 }
 
-/// A pin no branch, remote-tracking branch or backup reaches (a tag holds
+/// A pin no branch, remote-tracking branch or restore point reaches (a tag holds
 /// it here) is not one a drop can leave unreached, so it refuses neither
 /// `drop` nor `prune`.
 #[test]
@@ -724,9 +766,9 @@ fn a_pin_nothing_the_drop_removes_reaches_does_not_refuse_it() {
     common::git_in(&alpha, &["tag", "only-a-tag", &tagged]);
     pin_in_another_project(&weave, &tagged);
 
-    succeed(&["backup", "prune", "--project", "demo"], &weave.ws);
+    succeed(&["restore-point", "prune", "--project", "demo"], &weave.ws);
     succeed(
-        &["backup", "drop", ALPHA, &name, "--project", "demo"],
+        &["restore-point", "drop", ALPHA, &name, "--project", "demo"],
         &weave.ws,
     );
     assert_eq!(weave.backups_of(ALPHA), vec![]);
@@ -752,7 +794,7 @@ fn drop_needs_names_or_all_and_drops_only_what_it_was_told() {
         .collect();
     assert_eq!(names.len(), 3, "{names:?}");
 
-    let bare = run(&["backup", "drop", ALPHA], &weave.ws);
+    let bare = run(&["restore-point", "drop", ALPHA], &weave.ws);
     assert_eq!(bare.status.code(), Some(2), "{}", describe(&bare));
     let usage = String::from_utf8_lossy(&bare.stderr);
     assert!(usage.contains("--all"), "{usage}");
@@ -762,11 +804,14 @@ fn drop_needs_names_or_all_and_drops_only_what_it_was_told() {
         "the bare form dropped nothing"
     );
 
-    let both = run(&["backup", "drop", ALPHA, &names[0], "--all"], &weave.ws);
+    let both = run(
+        &["restore-point", "drop", ALPHA, &names[0], "--all"],
+        &weave.ws,
+    );
     assert_eq!(both.status.code(), Some(2), "{}", describe(&both));
     assert_eq!(weave.backups_of(ALPHA).len(), 3);
 
-    succeed(&["backup", "drop", ALPHA, &names[0]], &weave.ws);
+    succeed(&["restore-point", "drop", ALPHA, &names[0]], &weave.ws);
     let left: Vec<String> = weave
         .backups_of(ALPHA)
         .into_iter()
@@ -774,6 +819,6 @@ fn drop_needs_names_or_all_and_drops_only_what_it_was_told() {
         .collect();
     assert_eq!(left, names[1..].to_vec(), "only the named one went");
 
-    succeed(&["backup", "drop", ALPHA, "--all"], &weave.ws);
+    succeed(&["restore-point", "drop", ALPHA, "--all"], &weave.ws);
     assert_eq!(weave.backups_of(ALPHA), vec![]);
 }

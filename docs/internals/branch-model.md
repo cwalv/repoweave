@@ -135,12 +135,12 @@ A backup is a ref rwv makes before any step that would leave a commit or an edit
 unpreserved. It is `StoreOps::keep` (idempotent per tip, source and mark),
 listed in `StoreView.kept.backups` and dropped by `StoreOps::drop_backup`, a
 compare-and-swap against the tip the listing read (git:
-`refs/rwv/backup/<branch>/<id>`, `src/git/backup.rs`). `BackupMark` says why it
+`refs/rwv/backup/<branch>/<id>`, `src/git/backup.rs`). `RestorePointMark` says why it
 exists and how long it lives:
 
 | Mark | Made by | Lifetime |
 |---|---|---|
-| none | a destroy under consent, an edits backup | until `rwv backup drop`, or `prune` when redundant |
+| none | a destroy under consent, an edits backup | until `rwv restore-point drop`, or `prune` when redundant |
 | `Rebased` | a rebase, before it rewrites a branch | dropped when the operation completes (unpublished branch) or when the republish replaces the push branch (published) |
 | `Superseded` | a pruning fetch that found a remote-tracking branch rewritten | dropped with the branch, or once its push branch is present and the branch reaches nothing only the backup reaches |
 | `Aborted` | `rwv abort`: the branch's one slot for the tip a reset moved it off | overwritten by the next abort that resets that branch; the earlier value stays in the VCS's own history of the slot |

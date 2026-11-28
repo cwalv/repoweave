@@ -1,6 +1,6 @@
 //! `rwv member move`: members change projects as one operation. The
 //! destination's add and the source's remove are two commits in two project
-//! repos, so the verb runs under an op record with a savepoint of each repo:
+//! repos, so the verb runs under an op record with a starting state of each repo:
 //! `--continue` finishes what a stop or a kill left, and `rwv abort` puts both
 //! branches back.
 

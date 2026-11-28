@@ -15,7 +15,7 @@ pub enum BringTo {
     /// one: onto its branch's tip.
     BranchTip { edits: EditsPolicy },
     /// The branch the checkout is on, and its files, moved to `to`, as
-    /// `warrant` allows: a fast-forward, or a move off a tip a backup in this
+    /// `warrant` allows: a fast-forward, or a move off a tip a restore point in this
     /// store holds.
     Advance {
         to: CommitId,

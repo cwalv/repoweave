@@ -646,19 +646,16 @@
           }
         },
         {
-          "description": "A member holding no new work moved to its receiving branch's tip `to`; the tip `was` it left is kept in the backup `backup`.",
+          "description": "A member holding no new work moved to its receiving branch's tip `to`; the tip `was` it left is kept in the restore point `restore_point`.",
           "type": "object",
           "required": [
-            "backup",
             "kind",
             "path",
+            "restore_point",
             "to",
             "was"
           ],
           "properties": {
-            "backup": {
-              "type": "string"
-            },
             "kind": {
               "type": "string",
               "enum": [
@@ -666,6 +663,9 @@
               ]
             },
             "path": {
+              "type": "string"
+            },
+            "restore_point": {
               "type": "string"
             },
             "to": {
@@ -700,18 +700,15 @@
           }
         },
         {
-          "description": "A branch a rebase rewrote; the tip `was` it left is kept in the `rebased` backup `backup`.",
+          "description": "A branch a rebase rewrote; the tip `was` it left is kept in the `rebased` restore point `restore_point`.",
           "type": "object",
           "required": [
-            "backup",
             "kind",
             "path",
+            "restore_point",
             "was"
           ],
           "properties": {
-            "backup": {
-              "type": "string"
-            },
             "kind": {
               "type": "string",
               "enum": [
@@ -721,26 +718,26 @@
             "path": {
               "type": "string"
             },
+            "restore_point": {
+              "type": "string"
+            },
             "was": {
               "$ref": "#/definitions/CommitId"
             }
           }
         },
         {
-          "description": "A dependent's branch `branch` carried along the landing's rebase, from `was`, kept in the `rebased` backup `backup`, to `now`.",
+          "description": "A dependent's branch `branch` carried along the landing's rebase, from `was`, kept in the `rebased` restore point `restore_point`, to `now`.",
           "type": "object",
           "required": [
-            "backup",
             "branch",
             "kind",
             "now",
             "path",
+            "restore_point",
             "was"
           ],
           "properties": {
-            "backup": {
-              "type": "string"
-            },
             "branch": {
               "type": "string"
             },
@@ -754,6 +751,9 @@
               "$ref": "#/definitions/CommitId"
             },
             "path": {
+              "type": "string"
+            },
+            "restore_point": {
               "type": "string"
             },
             "was": {

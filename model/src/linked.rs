@@ -11,7 +11,7 @@
 //! Two slots, one file each. The operator edits a checkout's file between
 //! any two steps once rwv is killed (and while it runs, with
 //! `--concurrent`); a version the operator typed is what the loss check
-//! follows into the checkouts and the backups the removals keep first.
+//! follows into the checkouts and the restore points the removals keep first.
 
 use std::collections::BTreeSet;
 
@@ -231,7 +231,7 @@ struct Proc {
     pc: Pc,
     failed: bool,
     /// The file as the live call's compare (and a removal's keep-first
-    /// backup) read it.
+    /// restore point) read it.
     seen: Option<F>,
 }
 

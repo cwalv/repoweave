@@ -49,9 +49,9 @@ pub struct StatusJsonOutput {
     /// accounts for: checked out nowhere, named after no recorded weave
     /// branch of any project here, and no declared branch of that member.
     pub operator_branches: Vec<OperatorBranch>,
-    /// The backups each repo holds, with what each keeps that no branch
+    /// The restore points each repo holds, with what each keeps that no branch
     /// reaches. Only repos that hold one.
-    pub backups: Vec<crate::backup::RepoBackupsOutput>,
+    pub restore_points: Vec<crate::backup::RepoRestorePointsOutput>,
     /// Resolved workspace coordinates (weave root, optional workweave
     /// identity, project). Absent when no project is resolved.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,7 +69,7 @@ pub struct StatusJsonOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable_op: Option<String>,
     /// Each checkout another process is writing, an rwv write was cut short
-    /// in, or whose stop or cut-short write names a backup that has lost its
+    /// in, or whose stop or cut-short write names a restore point that has lost its
     /// name, with what to do. Empty, not absent, when none is.
     pub holds: Vec<CheckoutHold>,
     /// Each thing status set out to read and could not, with why. Empty,
@@ -118,7 +118,7 @@ impl UnreadReading {
 }
 
 /// A checkout another process is writing (`busy`), an rwv write was cut
-/// short in (`interrupted`), or whose stop or cut-short write names a backup
+/// short in (`interrupted`), or whose stop or cut-short write names a restore point
 /// that has lost its name (`unanchored`), as `rwv status` reports it.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CheckoutHold {
@@ -126,10 +126,10 @@ pub struct CheckoutHold {
     pub state: String,
     /// What it reads as, naming the verb that ends it.
     pub says: String,
-    /// The backup an interrupted backup restore was putting back, which
-    /// `rwv backup restore <path> <backup>` finishes.
+    /// The restore point an interrupted restore-point restore was putting back, which
+    /// `rwv restore-point restore <path> <restore-point>` finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restoring: Option<crate::check::RestoringBackup>,
+    pub restoring: Option<crate::check::RestoringRestorePoint>,
 }
 
 /// What a project's workspace last aligned its members for.
@@ -915,7 +915,7 @@ pub fn run_status(
                 absolute_path: WirePath::of(dir),
                 state: "unanchored".to_owned(),
                 says: format!(
-                    "{}: the carry's backup {} has lost its name though what it kept is still \
+                    "{}: the carry's restore point {} has lost its name though what it kept is still \
                      in the store; `rwv doctor --fix` names it again",
                     dir.display(),
                     names.join(", ")
@@ -971,7 +971,7 @@ pub fn run_status(
             aligned,
             judged: judged.output(),
             operator_branches,
-            backups,
+            restore_points: backups,
             resolution: Some(ctx.resolution()),
             op: op.as_ref().map(OpStatus::from),
             unreadable_op,
@@ -1002,9 +1002,9 @@ pub fn run_status(
         lines.extend(aligned.iter().map(AlignedStatus::line));
         lines.extend(operator_branches.iter().map(OperatorBranch::line));
         for held in &backups {
-            for backup in &held.backups {
+            for backup in &held.restore_points {
                 lines.push(format!(
-                    "backup {}  {}  {}",
+                    "restore point {}  {}  {}",
                     held.path,
                     backup.name,
                     backup.tip.short()
@@ -1319,7 +1319,7 @@ mod tests {
             aligned: Vec::new(),
             judged: Vec::new(),
             operator_branches: Vec::new(),
-            backups: Vec::new(),
+            restore_points: Vec::new(),
             repos: vec![RepoStatus {
                 path: "github/org/repo".into(),
                 branch: Some("main".into()),
@@ -1391,7 +1391,7 @@ mod tests {
             aligned: Vec::new(),
             judged: Vec::new(),
             operator_branches: Vec::new(),
-            backups: Vec::new(),
+            restore_points: Vec::new(),
             resolution: None,
             op: Some(OpStatus {
                 id: "1779769917405921588".into(),
@@ -1436,7 +1436,7 @@ mod tests {
             aligned: Vec::new(),
             judged: Vec::new(),
             operator_branches: Vec::new(),
-            backups: Vec::new(),
+            restore_points: Vec::new(),
             repos: vec![RepoStatus {
                 path: "github/org/repo".into(),
                 branch: Some("app--wwb/app--wwa/main".into()),

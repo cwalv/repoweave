@@ -45,7 +45,7 @@ rwv explain <verb> --schema
 ### When an operation stops
 
 - **abort** — roll the operation in progress (sync, land, pull, update --remote, cherry-pick, adopt) back, from any workspace it touched (`--json` available)
-- **backup** — list, drop or prune the backups kept before a step that would leave a commit or an edit unpreserved (`--json` available)
+- **restore-point** — list, drop or prune the restore points kept before a step that would leave a commit or an edit unpreserved (`--json` available)
 
 ### Check the weave
 

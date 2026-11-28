@@ -132,7 +132,7 @@ impl HeldBy<'_> {
             )
         });
         format!(
-            "{take}this puts back what this operation moved, keeping as a backup first any \
+            "{take}this puts back what this operation moved, keeping as a restore point first any \
              tip it did not write:\n\t{}",
             crate::op_state::abort_command_at(self.workspace)
         )

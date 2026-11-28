@@ -8,7 +8,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DuringAnOperation {
     /// It reads, it is the operation's own `--continue` or `abort`, or it
-    /// repairs only what leaves the operation's savepoints and record as
+    /// repairs only what leaves the operation's starting states and record as
     /// they stand.
     Runs,
     Refused,
@@ -30,8 +30,8 @@ const RUN: &[&str] = &[
     "",
     "abort",
     "adopt --continue",
-    "backup list",
-    "backup show",
+    "restore-point list",
+    "restore-point show",
     "branch list",
     "cherry-pick --continue",
     "completions",
@@ -58,9 +58,9 @@ const RUN: &[&str] = &[
 const REFUSED: &[&str] = &[
     "activate",
     "adopt",
-    "backup drop",
-    "backup prune",
-    "backup restore",
+    "restore-point drop",
+    "restore-point prune",
+    "restore-point restore",
     "branch create",
     "branch delete",
     "branch rename",

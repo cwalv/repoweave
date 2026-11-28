@@ -155,7 +155,7 @@ rwv land
 rwv abort
 ```
 
-`rwv abort` restores every repository either workspace touched to where it stood before the landing began. It keeps anything it discards, your resolutions included, as a backup, so nothing is lost: `rwv backup list` shows them. From the weave root, `rwv workweave delete beta` removes the workweave. Its branch holds a commit that has not landed, so the branch stays, `rwv workweave delete` lists it, and the exit status is `3`; `rwv branch delete web-app--beta --discard-unlanded` deletes it, keeping its tip as a backup first.
+`rwv abort` restores every repository either workspace touched to where it stood before the landing began. It keeps anything it discards, your resolutions included, as a restore point, so nothing is lost: `rwv restore-point list` shows them. From the weave root, `rwv workweave delete beta` removes the workweave. Its branch holds a commit that has not landed, so the branch stays, `rwv workweave delete` lists it, and the exit status is `3`; `rwv branch delete web-app--beta --discard-unlanded` deletes it, keeping its tip as a restore point first.
 
 ## 7. Pins and drift
 

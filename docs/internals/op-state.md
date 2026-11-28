@@ -441,7 +441,7 @@ name, one per branch (`refs/rwv/backup/<branch>/aborted`, mark `aborted`) and
 one per checkout (`<branch>/aborted-working-copy`, mark `aborted-working-copy`),
 written over what it held, the earlier value staying in the VCS's own history of the slot (for git, the
 slot's reflog);
-the slots outlive the record and belong to `rwv backup`. What goes in them: a
+the slots outlive the record and belong to `rwv restore-point`. What goes in them: a
 tip a reset moves a branch off where no savepoint or other branch reaches it,
 the working copy of a checkout stopped in a rebase, merge or copy, the
 uncommitted edits a reset would discard, the commits a detached HEAD holds

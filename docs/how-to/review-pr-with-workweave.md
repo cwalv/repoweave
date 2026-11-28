@@ -73,7 +73,7 @@ cd ../../<weave>
 rwv workweave delete pr-42 --discard-unlanded
 ```
 
-`--discard-unlanded` deletes the branch holding the PR commits checked out in the workweave, which the PR's remote still holds, after keeping its tip as a backup. Add `--discard-uncommitted` when the review left uncommitted changes, for example a project lockfile that `rwv materialize` rewrote for the PR's dependencies; check `rwv status` and `git status` first for anything you meant to keep. `rwv workweave delete` also works from inside the workweave.
+`--discard-unlanded` deletes the branch holding the PR commits checked out in the workweave, which the PR's remote still holds, after keeping its tip as a restore point. Add `--discard-uncommitted` when the review left uncommitted changes, for example a project lockfile that `rwv materialize` rewrote for the PR's dependencies; check `rwv status` and `git status` first for anything you meant to keep. `rwv workweave delete` also works from inside the workweave.
 
 ## Related
 

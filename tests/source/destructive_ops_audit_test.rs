@@ -103,7 +103,7 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "the cancel line's clearing: `reset --hard HEAD` \
             where the VCS would refuse its cancel, only after keep_whole \
             kept the checkout's whole state (HEAD, next-commit record and \
-            files, the paths it clears forced in) as a backup.",
+            files, the paths it clears forced in) as a restore point.",
     },
     Allowed {
         file: "git/restore.rs",
@@ -140,7 +140,7 @@ const ALLOWLIST: &[Allowed] = &[
         callers: &[],
         justification: "the reset line's W1: `checkout -q HEAD -- <paths>` \
             puts back the edited paths, only after the head was read at the \
-            tip the plan saw and the whole state was kept as a backup \
+            tip the plan saw and the whole state was kept as a restore point \
             before the marker, so the two-way move that follows meets no \
             edit.",
     },
@@ -150,7 +150,7 @@ const ALLOWLIST: &[Allowed] = &[
         count: 1,
         callers: &[],
         justification: "the reset line's W1: the checking two-way merge \
-            `read-tree -m -u <from> <savepoint>` under the hold and marker; \
+            `read-tree -m -u <from> <starting state>` under the hold and marker; \
             git refuses, writing nothing, where a file differs from its \
             entry on a path the move changes or an untracked file is in \
             the way; no --reset.",
@@ -162,7 +162,7 @@ const ALLOWLIST: &[Allowed] = &[
         callers: &[],
         justification: "head_back, W2: moves the branch HEAD names (or a \
             detached HEAD, with --no-deref) from the tip the restore found \
-            to the savepoint, by compare-and-swap, after keep_in_slot kept \
+            to the starting state, by compare-and-swap, after keep_in_slot kept \
             the tip it leaves where nothing else reaches it.",
     },
     Allowed {
@@ -185,7 +185,7 @@ const ALLOWLIST: &[Allowed] = &[
             stands in for, after the operation ends: judge refused before \
             anything moved unless pool_lacks found nothing the incoming clone \
             holds that this weave's clone lacks (pin, HEAD, every branch tip \
-            and other ref, no edits, nothing set aside, no backup) and no \
+            and other ref, no edits, nothing set aside, no restore point) and no \
             workweave links to it.",
     },
     Allowed {
@@ -417,13 +417,13 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "remove_checkout and its recover, under the bracket \
             in the store's shared state. NOTE the `--force`: git removes a \
             DIRTY worktree, so the removal keeps first, in one reported \
-            backup, every edit, the next-commit record and the commits a \
+            restore point, every edit, the next-commit record and the commits a \
             detached HEAD holds that no branch reaches, before its marker; \
             the call refuses a checkout another rwv write holds or a kill \
             left interrupted, and compares the checkout with the view it was \
             planned against. recover finishes a killed removal only where \
             HEAD stands where the marker read it (else `Moved`), and keeps \
-            first anything written since the keep-first backup, path by \
+            first anything written since the keep-first restore point, path by \
             path, before deleting it. Every caller reaches it through \
             workweave::remove_linked: (1) workweave::release_checkout, the \
             one release of a workweave's member checkout, from \
@@ -472,7 +472,7 @@ const ALLOWLIST: &[Allowed] = &[
         count: 2,
         callers: &[],
         justification: "delete_all_but_link: the removal's own deletion of a \
-            checkout's files, after its keep-first backup and marker (see the \
+            checkout's files, after its keep-first restore point and marker (see the \
             `worktree remove` entry of this file), or recover's finish of a \
             killed one, after it kept what was written since. \
             register_in_place: removes the checkout's `.git` link file, which \
@@ -484,12 +484,12 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "\"update-ref\"",
         count: 2,
         callers: &[],
-        justification: "(1) A whole restore's W3: HEAD detached at the commit the backup's \
+        justification: "(1) A whole restore's W3: HEAD detached at the commit the restore point's \
             files stood on, by a compare-and-swap naming the tip the restore found \
             (its marker's start), so a HEAD moved since refuses. It runs after the \
-            restore kept what stood as a kept-before-restore backup, which holds \
+            restore kept what stood as a kept-before-restore restore point, which holds \
             the files, the next-commit record and the commit HEAD left; the \
-            operator asked for it by name with --whole. (2) anchor: a backup ref \
+            operator asked for it by name with --whole. (2) anchor: a restore point ref \
             made again at the commit a marker or record names, with an empty old \
             value, so it is created only where no ref of that name stands and \
             replaces nothing.",
@@ -500,9 +500,9 @@ const ALLOWLIST: &[Allowed] = &[
         count: 3,
         callers: &[],
         justification: "(1) tree_from: rwv's own scratch index, in the call's scratch, \
-            before it is filled. (2) write_files: a file the backup holds as absent, \
-            removed only where it still holds what the keep-first backup recorded \
-            (classify), so it is in that backup; a file changed since is left. \
+            before it is filled. (2) write_files: a file the restore point holds as absent, \
+            removed only where it still holds what the keep-first restore point recorded \
+            (classify), so it is in that restore point; a file changed since is left. \
             (3) write_records: the index.lock this call created exclusively, removed \
             when the locked write ends without renaming it over the index.",
     },
@@ -517,7 +517,7 @@ const ALLOWLIST: &[Allowed] = &[
             under Replace::Leased, whose Lease is minted only by \
             OverwriteConsent::lease, which exists only for a repo the operator \
             named with rwv push --overwrite; the pushed branch is the PublishRef \
-            the caller names, and push.rs keeps the remote tip as a backup first. \
+            the caller names, and push.rs keeps the remote tip as a restore point first. \
             (2) push, Publish::Gone: a remote delete takes a DestroyProof, \
             whose landed or backed-up ground it ran the checks for, and \
             refuses one about a local branch or another store.",
@@ -534,7 +534,7 @@ const ALLOWLIST: &[Allowed] = &[
             (1) set_detached_head: the ATTACH/MOVE primitive for a HEAD \
             that names no branch. No -f, so git's own refusal to \
             overwrite modified paths still applies. Reached only by abort's \
-            switch back of a checkout to the detached savepoint it planned, \
+            switch back of a checkout to the detached starting state it planned, \
             after the working copy the move would discard is kept. \
             (2) attach_head_to: reattaches to an EXISTING local branch. \
             Omitting -b does NOT make git refuse an absent branch — it \
@@ -547,7 +547,7 @@ const ALLOWLIST: &[Allowed] = &[
             defense in depth for the window after the check. No -f, so \
             git's own refusal to overwrite modified paths still applies. \
             Reached only by abort's switch back of a checkout to the branch \
-            its savepoint names, after the working copy the move would \
+            its starting state names, after the working copy the move would \
             discard is kept. \
             (3) NestedCheckouts::follow: moves a submodule's checkout to the \
             commit its member records (`checkout --detach <commit>`, no -f), \
@@ -564,7 +564,7 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "discard_edits_kept(): the reset to HEAD that lets a \
             checkout switch back over edits that collide with its saved \
             branch, only in the workspace abort runs in, and only after the \
-            edits are kept as a backup in the same function; HEAD does not \
+            edits are kept as a restore point in the same function; HEAD does not \
             move, so no commit is touched. The restore's own resets run in \
             its bracketed steps in git/restore.rs, the only way to reach a \
             savepoint-driven rewind.",
@@ -619,9 +619,9 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "(1) set_aside_steps' move: the checking two-way merge \
             `read-tree -m -u <files_at> <tip>` on the checkout's own index, \
             under the checkout's hold and marker, after the set-aside paths \
-            were kept in a whole-state backup and taken out. git refuses, \
+            were kept in a whole-state restore point and taken out. git refuses, \
             writing nothing, where any file differs from its entry on a path \
-            the move changes, so an edit made after the backup is never \
+            the move changes, so an edit made after the restore point is never \
             overwritten; no --reset. (2) rewritten_step: the same checking \
             two-way merge from the tip to the rewrite of it the op-keyed \
             record names, under the hold and marker, planned only where no \
@@ -660,8 +660,8 @@ const ALLOWLIST: &[Allowed] = &[
             entry the commit it writes from lacks, only for paths the caller \
             classified as holding the start's content (a recover's finish, \
             a set-aside's take-out of a path that still holds what the \
-            whole-state backup recorded); any other file is left and kept \
-            in a reported backup.",
+            whole-state restore point recorded); any other file is left and kept \
+            in a reported restore point.",
     },
 
 
@@ -676,15 +676,15 @@ const ALLOWLIST: &[Allowed] = &[
             files. git compares every file it writes with the snapshot first \
             and refuses the whole write where one changed; a finish builds \
             both trees with every file not at its input as it stands, so only \
-            files still holding what the backup K keeps are written.",
+            files still holding what the restore point K keeps are written.",
     },
     Allowed {
         file: "git/carry_plan/write.rs",
         pattern: "\"update-ref\"",
         count: 2,
         callers: &[],
-        justification: "(1) keep_backup: drops the carry backup ref it just \
-            created, by its old value, when an object the backup names was \
+        justification: "(1) keep_backup: drops the carry restore point ref it just \
+            created, by its old value, when an object the restore point names was \
             pruned before the ref anchored it; the planning starts over. \
             (2) set_head: HEAD detached with --no-deref at the commit the \
             files hold (set back) or at the tip they were carried onto; no \
@@ -722,8 +722,8 @@ const ALLOWLIST: &[Allowed] = &[
             (2) drop_backup_ref: deletes one ref under refs/rwv/backup/ \
             only while it holds the tip the listing read; the \
             caller's pin rule runs first, and the operator names the \
-            repo (`rwv backup drop <repo>`) or runs `rwv backup prune`, \
-            which drops only backups a branch already reaches in full. \
+            repo (`rwv restore-point drop <repo>`) or runs `rwv restore-point prune`, \
+            which drops only restore points a branch already reaches in full. \
             (3) write_backup_ref, for an abort slot: points the fixed name \
             refs/rwv/backup/<branch>/aborted or .../aborted-working-copy at \
             the tip abort keeps, over what the slot held. The slot is one \
@@ -740,7 +740,7 @@ const ALLOWLIST: &[Allowed] = &[
             read to a new one by a compare-and-swap naming the expected old \
             value, so a branch another verb moved meanwhile is never \
             overwritten. Its caller is execute_ref_restore (puts back, for \
-            abort's branch line, a branch filed as a savepoint only where it \
+            abort's branch line, a branch filed as a starting state only where it \
             still sits at the tip the plan read, that tip kept first).",
     },
     Allowed {
@@ -758,12 +758,12 @@ const ALLOWLIST: &[Allowed] = &[
             error those refusals return; it is not a call. (3) \
             file_savepoints: one `update-ref --stdin` transaction that \
             writes only under refs/rwv/pre-op/<key>/, deleting the \
-            checkout's earlier savepoint at the tip it was read at and \
+            checkout's earlier starting state at the tip it was read at and \
             verifying each branch it files at the tip the caller read, so \
             it files all or none. (4) drop_savepoints: one transaction \
             deleting refs under refs/rwv/pre-op/<key>/, each at the tip it \
             was read at; KeepUnreached keeps each tip no branch reaches as \
-            a backup first. (5) delete_local: `update-ref -d <ref> <tip>` \
+            a restore point first. (5) delete_local: `update-ref -d <ref> <tip>` \
             for BranchMove::Gone, a compare-and-swap at the tip a \
             DestroyProof names (R3: an opaque struct over a private enum \
             whose constructors RUN the check they certify, landed or \
@@ -772,8 +772,8 @@ const ALLOWLIST: &[Allowed] = &[
             any worktree. (6) the same command spelled in the argument list \
             of the error those refusals return; it is not a call. (7) \
             drop_unclaimed: `update-ref -d <ref> <tip>` of one reference \
-            under refs/rwv/ that no key or backup names, a compare-and-swap \
-            at the tip the view read, after keeping that tip as a backup \
+            under refs/rwv/ that no key or restore point names, a compare-and-swap \
+            at the tip the view read, after keeping that tip as a restore point \
             when no branch reaches it; it refuses a reference outside \
             refs/rwv/ or one naming no commit. (8) the same command spelled \
             in the argument list of that refusal; it is not a call. (9) the \
@@ -905,7 +905,7 @@ const ALLOWLIST: &[Allowed] = &[
             consent is --regenerate-drifted, named for the discard, minted \
             only in cli::dispatch and unforgeable elsewhere. NOT recoverable \
             by rwv: the discarded bytes are content rwv never accepted, so no \
-            digest, savepoint or copy of them exists — `rwv explain \
+            digest, starting state or copy of them exists — `rwv explain \
             materialize` says so at the flag. \
             (4) strip_disabled_integrations. Precondition: the integration is \
             disabled in rwv.toml AND the file is one its own \

@@ -219,17 +219,17 @@ Refused, before anything changes: a `<W>` checked out in any workspace
   first, `rwv branch set-mode <W> feature --target <T>`, which makes it an
   ordinary branch; `rwv branch delete <W> --discard-unlanded
   --delete-remote-unlanded projects/<name>` then deletes it and its published
-  copy, a backup keeping what it held. The `open-head` survivor a plain delete
+  copy, a restore point keeping what it held. The `open-head` survivor a plain delete
   leaves and the `protected` `declared mode` refusal print both lines.
 - `--discard-unlanded` also deletes a branch that has not landed, after keeping
-  its tip as a backup (`rwv backup list`). It lifts the landed clause and no
+  its tip as a restore point (`rwv restore-point list`). It lifts the landed clause and no
   other: a pinned branch still survives.
 - `--delete-remote` also deletes each push branch of what belongs that has
   landed on the target's remote-tracking branch: its upstream, never another
   remote's branch of that name.
 - `--delete-remote-unlanded <repo>`, one repo per occurrence and needing
   `--discard-unlanded`, also deletes that repo's push branch whether or not it
-  landed (a pull request's head included), after keeping its tip as a backup.
+  landed (a pull request's head included), after keeping its tip as a restore point.
   The repo is its workspace-relative path, or `projects/<name>` for the project
   repo. It never deletes the push branch of a declared-mode project branch,
   and keeps one (`pinned`) while a published lock pins a commit no other
@@ -291,7 +291,7 @@ Schema:
 https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/branch.json (`rwv explain branch --schema` prints it in full)
 
 The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
-`because` and the `backup` kept first, when there was one), `survivors` (`path`,
+`because` and the `restore_point` kept first, when there was one), `survivors` (`path`,
 `branch`, `reason`, `detail`) and `records_dropped`:
 
 https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/branch-delete.json (`rwv explain branch --schema` prints it in full)
@@ -376,7 +376,7 @@ Delete a feature once it has landed, with its member branches:
 rwv branch delete feat-x
 ```
 
-Delete one that was merged elsewhere (a squash, say), keeping a backup, and its
+Delete one that was merged elsewhere (a squash, say), keeping a restore point, and its
 published branches too:
 
 ```

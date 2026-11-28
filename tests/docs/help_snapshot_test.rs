@@ -30,50 +30,50 @@ A cross-repo workspace manager
 Usage: rwv [OPTIONS] [COMMAND]
 
 Join a project:
-  clone        Clone a project and each member at the commit `rwv.lock` pins
-  init         Create a new project
-  adopt        Move a project of another weave, with its clones, into this one
+  clone          Clone a project and each member at the commit `rwv.lock` pins
+  init           Create a new project
+  adopt          Move a project of another weave, with its clones, into this one
 
 Work:
-  workweave    Create, delete, or list workweaves
-  status       Show each repo's state in this workspace
-  log          Show each repo's log, or what a weave branch's pins lack
-  branch       Create, record, list, rename or delete weave branches
-  switch       Put the workspace on a weave branch, or detach it at a revision
+  workweave      Create, delete, or list workweaves
+  status         Show each repo's state in this workspace
+  log            Show each repo's log, or what a weave branch's pins lack
+  branch         Create, record, list, rename or delete weave branches
+  switch         Put the workspace on a weave branch, or detach it at a revision
 
 Take in newer work:
-  pull         Fetch, fast-forward the project branch, and update the members
-  sync         Take the target's new work into this feature
-  fetch        Fetch every remote's branches and tags into each repo
-  update       Clone missing members and align every repo to `rwv.lock`
-  cherry-pick  Port one project commit onto this feature
+  pull           Fetch, fast-forward the project branch, and update the members
+  sync           Take the target's new work into this feature
+  fetch          Fetch every remote's branches and tags into each repo
+  update         Clone missing members and align every repo to `rwv.lock`
+  cherry-pick    Port one project commit onto this feature
 
 Land:
-  land         Land this feature into the branch its record lands into
-  lock         Record each member's checkout as its pin, moving pins forward only
+  land           Land this feature into the branch its record lands into
+  lock           Record each member's checkout as its pin, moving pins forward only
 
 Publish:
-  push         Publish a weave branch: its members, its record, then the project branch
+  push           Publish a weave branch: its members, its record, then the project branch
 
 When an operation stops:
-  abort        Roll the operation in progress back in every workspace it touched
-  backup       List, show, restore, drop or prune backups
+  abort          Roll the operation in progress back in every workspace it touched
+  restore-point  List, show, restore, drop or prune restore points
 
 Check the weave:
-  doctor       Check the workspace for drift and convention violations
+  doctor         Check the workspace for drift and convention violations
 
 Configure a project:
-  member       Add, remove, pin or configure a member repo
-  integration  Turn an integration on or off, or set one of its keys
-  activate     Make a project the active one and run its install hooks
-  materialize  Settle drift and run install hooks for the presented project
+  member         Add, remove, pin or configure a member repo
+  integration    Turn an integration on or off, or set one of its keys
+  activate       Make a project the active one and run its install hooks
+  materialize    Settle drift and run install hooks for the presented project
 
 Agents and scripting:
-  prime        Print workspace context for an agent's system prompt
-  explain      Print the reference page for a verb, refusal or finding
-  resolve      Print the weave root path
-  completions  Generate shell completions
-  setup        Register Claude Code hooks and settings for this user
+  prime          Print workspace context for an agent's system prompt
+  explain        Print the reference page for a verb, refusal or finding
+  resolve        Print the weave root path
+  completions    Generate shell completions
+  setup          Register Claude Code hooks and settings for this user
 
 Options:
   -C, --cwd <PATH>                 Run as if rwv were started in <PATH>

@@ -1491,7 +1491,7 @@ mod doctor_json {
             op: Option<serde_json::Value>,
             failed: Option<String>,
         },
-        OrphanedSavepoint {
+        OrphanedStartingState {
             path: String,
             absolute_path: String,
             workweave: Option<String>,
@@ -1504,7 +1504,7 @@ mod doctor_json {
             op_id: String,
             steps: Vec<u32>,
         },
-        UnrecognizedSavepointRef {
+        UnrecognizedStartingStateRef {
             path: String,
             absolute_path: String,
             workweave: Option<String>,

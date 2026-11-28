@@ -46,7 +46,7 @@ go to its expected state, and one for which members move:
 - a member moves with the VCS's own branch switch, keeping the commits of the
   branch it leaves, when it is on a declared branch, on a branch named after a
   recorded weave branch, or on any other branch whose commits all sit on some other
-  branch, remote-tracking branch or backup (reported `moved from <branch>`);
+  branch, remote-tracking branch or restore point (reported `moved from <branch>`);
 - a member holding commits only its branch holds, uncommitted changes, or an
   operation in progress does not move. `rwv update` reports it and the verbs that
   need it aligned refuse it, each with the choices that clear that state;
@@ -63,10 +63,10 @@ keeps for itself, written only when something in it changes.
 
 | State | Meaning | What it does |
 |---|---|---|
-| unrecorded | the checked-out project branch has no record | the verbs that align, lock, land or publish refuse; `fetch`, `status`, `switch`, `branch create`, `branch set-mode`, `branch list`, `log`, `backup` and `abort` run |
+| unrecorded | the checked-out project branch has no record | the verbs that align, lock, land or publish refuse; `fetch`, `status`, `switch`, `branch create`, `branch set-mode`, `branch list`, `log`, `restore_point` and `abort` run |
 | unaligned | the branch the workspace last aligned for is gone (a raw rename) or none is recorded | reported on `alignment` as `project unaligned`; `rwv update` aligns |
 | moved | the project repo is on another branch than the one the workspace aligned for, which still exists (a raw switch) | a fact, with `rwv switch <aligned>` and `rwv update` as choices; members not aligned for the checked-out branch are refused per member |
-| detached | a detached workspace, or a raw detach | only `fetch`, `status`, `switch`, `branch create`, `branch set-mode`, `branch list`, `log`, `backup` and `abort` run; `update` too in a detached workspace |
+| detached | a detached workspace, or a raw detach | only `fetch`, `status`, `switch`, `branch create`, `branch set-mode`, `branch list`, `log`, `restore_point` and `abort` run; `update` too in a detached workspace |
 | checkout | a member's branch is checked out in another workspace | the member sits detached at its pin, naming the checkout; the project repo is never detached this way: a project branch checked out elsewhere refuses `rwv switch` and opening it |
 
 A workspace's marker is checked against the relation it is derived from on every

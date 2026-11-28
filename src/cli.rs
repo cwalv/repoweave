@@ -61,7 +61,7 @@ pub struct ContinueConsent {
     /// With `--continue`, end each write this operation began that a kill
     /// or a failed step cut short and that can no longer be finished (the
     /// checkout moved since): leave the checkout as it stands, keep what the
-    /// write held as a backup (`rwv backup list`), and go on.
+    /// write held as a restore point (`rwv restore-point list`), and go on.
     #[arg(long, requires = "do_continue")]
     pub abandon_interrupted: bool,
 }
@@ -105,6 +105,10 @@ pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
              --init-manifest` starts one from a repo, and `rwv integration` sets its \
              integrations",
         ),
+        "restore-point" => Some(
+            "rwv has no `restore_point` verb: `rwv restore-point` lists, shows, restores, drops \
+             and prunes the copies rwv keeps",
+        ),
         "publish" => Some(
             "rwv has no `publish` verb: `rwv push` publishes the checked-out weave branch, \
              its members' branches and its record",
@@ -129,7 +133,7 @@ pub const VERB_GROUPS: &[(&str, &[&str])] = &[
     ),
     ("Land", &["land", "lock"]),
     ("Publish", &["push"]),
-    ("When an operation stops", &["abort", "backup"]),
+    ("When an operation stops", &["abort", "restore-point"]),
     ("Check the weave", &["doctor"]),
     (
         "Configure a project",
@@ -249,7 +253,7 @@ pub enum Commands {
         /// With `--continue`, end each write this adoption began that a kill
         /// or a failed step cut short and that can no longer be finished (the
         /// checkout moved since): leave the checkout as it stands, keep what
-        /// the write held as a backup (`rwv backup list`), and go on.
+        /// the write held as a restore point (`rwv restore-point list`), and go on.
         #[arg(long, requires = "do_continue")]
         abandon_interrupted: bool,
     },
@@ -337,7 +341,7 @@ pub enum Commands {
     /// does not overwrite, and every member it would move is judged first:
     /// nothing moves while any is refused. An uncommitted `rwv.toml` or
     /// `rwv.lock` is refused, and a checkout mid-operation. From a detached
-    /// project repo, what it holds that no branch reaches is kept as a backup
+    /// project repo, what it holds that no branch reaches is kept as a restore point
     /// first. `--detach` makes the workspace a detached one: every repo at the
     /// pins of the revision, and no record is written. A branch whose `rwv.toml`
     /// an earlier release wrote is switched onto and stops before the members
@@ -364,7 +368,7 @@ pub enum Commands {
         /// Merge a diverged project branch with its upstream, first parent the upstream, merging each member whose pin both sides changed first, and recording the merged pins in the commit. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
         #[arg(long)]
         merge_upstream: bool,
-        /// Move the project branch to its upstream, keeping the tip it leaves in a backup. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. A member's branch moves with `rwv update --remote --reset-to-upstream <repo>`
+        /// Move the project branch to its upstream, keeping the tip it leaves in a restore point. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. A member's branch moves with `rwv update --remote --reset-to-upstream <repo>`
         #[arg(long)]
         reset_to_upstream: bool,
         /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
@@ -415,7 +419,7 @@ pub enum Commands {
         /// Take in this branch instead of the record's target, for one run
         #[arg(long, value_name = "TARGET")]
         target: Option<String>,
-        /// Move this repo's branch to the branch it lands on, keeping a backup and listing the new work it drops; repeat per repo (`projects/<project>` for the project branch, to the target's tip with its lock)
+        /// Move this repo's branch to the branch it lands on, keeping a restore point and listing the new work it drops; repeat per repo (`projects/<project>` for the project branch, to the target's tip with its lock)
         #[arg(long = "reset-to-target", value_name = "REPO")]
         reset_to_target: Vec<crate::manifest::RepoOperand>,
         /// How a repo holding new work takes in, for this run, where the target records no `history` for it: linear, merge or ff-only. A value differing from a recorded one is refused
@@ -473,7 +477,7 @@ pub enum Commands {
         /// With --remote, merge each acted-on member branch that has diverged from its upstream, first parent the upstream. A branch no checkout has attached merges as refs, and the lock records the merge, which a checkout detached at a commit the merge holds follows, while a checkout on another branch refuses, naming `rwv update`; a member branch a commit of the project branch's unpushed range declares, which `push` publishes, named `--repo <repo>:<branch>`, merges as refs too, touching no working tree. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
         #[arg(long, requires = "remote")]
         merge_upstream: bool,
-        /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a backup. `<repo>` moves the branch this workspace expects for that member; `<repo>:<branch>` moves that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits
+        /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a restore point. `<repo>` moves the branch this workspace expects for that member; `<repo>:<branch>` moves that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits
         #[arg(long, value_name = "REPO", requires = "remote")]
         reset_to_upstream: Vec<crate::manifest::ResetOperand>,
         /// With --remote, resume the update a conflict stopped, from the workspace it runs in
@@ -668,7 +672,7 @@ pub enum Commands {
         /// Push this weave branch instead of the checked-out one, judging each member by the branch's record and lock as the refs hold them
         #[arg(long, value_name = "BRANCH")]
         branch: Option<String>,
-        /// Replace this repo's diverged push branch, keeping the remote tip as a backup and leasing the replacement to it. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Never rewrites a branch some weave branch declares
+        /// Replace this repo's diverged push branch, keeping the remote tip as a restore point and leasing the replacement to it. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Never rewrites a branch some weave branch declares
         #[arg(long, value_name = "REPO")]
         overwrite: Vec<crate::manifest::RepoOperand>,
         /// Limit the push to repos with this role. Repeat to union multiple roles. Combined as a union with --repo. Naming a `dependency` or `reference` role pushes those members. With a selector the project branch and its record are pushed only when `projects/<name>` is named by --repo.
@@ -688,7 +692,7 @@ pub enum Commands {
     /// Roll the operation in progress back in every workspace it touched
     ///
     /// A sync, landing, pull or update --remote that merges or resets, a cherry-pick, a member
-    /// move or an adopt rolls back to its savepoints; run it from any workspace the operation
+    /// move or an adopt rolls back to its starting states; run it from any workspace the operation
     /// touched.
     ///
     /// The tip of each branch it resets, where nothing else reaches it, and
@@ -697,16 +701,16 @@ pub enum Commands {
     /// that the next abort overwrites, named with the command that shows them;
     /// what a slot held before stays in the VCS's history of the slot.
     Abort {
-        /// End a landing whose target something else has moved since (another landing built on it, a commit, a branch deleted or checked out): its source is restored and its whole target left as it stands, each tip the landing wrote there first kept as a backup where no branch reaches it, its savepoints dropped. Refused where abort can restore the target.
+        /// End a landing whose target something else has moved since (another landing built on it, a commit, a branch deleted or checked out): its source is restored and its whole target left as it stands, each tip the landing wrote there first kept as a restore point where no branch reaches it, its starting states dropped. Refused where abort can restore the target.
         #[arg(long = "leave-target")]
         leave_target: bool,
-        /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the savepoints it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
+        /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the starting states it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
         #[arg(long = "discard-unreadable-record", conflicts_with = "leave_target")]
         discard_unreadable_record: bool,
         /// End each write this operation began that a kill or a failed step
         /// cut short and that can no longer be finished (the checkout moved
         /// since): leave that checkout as it stands, keep what the write held
-        /// as a backup (`rwv backup list`), and restore the rest. Without it,
+        /// as a restore point (`rwv restore-point list`), and restore the rest. Without it,
         /// abort restores every other checkout, keeps the record, and names
         /// that one.
         #[arg(long, conflicts_with = "discard_unreadable_record")]
@@ -716,11 +720,11 @@ pub enum Commands {
         json: bool,
     },
 
-    /// List, show, restore, drop or prune backups
+    /// List, show, restore, drop or prune restore points
     ///
-    /// rwv keeps a backup before any step that would leave a commit or an edit unpreserved.
+    /// rwv keeps a restore point before any step that would leave a commit or an edit unpreserved.
     #[command(arg_required_else_help = true)]
-    Backup {
+    RestorePoint {
         #[command(subcommand)]
         action: BackupAction,
     },
@@ -780,13 +784,13 @@ pub enum Commands {
         /// landing claims of operations it owns. Refused for a path that is
         /// there, or at or under which an index records a workweave (its `rwv
         /// workweave delete` releases what it holds). Without this flag, `--fix` keeps
-        /// them, and the savepoints no readable record claims, for as long as
+        /// them, and the starting states no readable record claims, for as long as
         /// the workspace cannot be read.
         #[arg(long, requires = "fix", value_name = "DIR")]
         forget_gone_workspace: Option<Operand>,
         /// With `--fix`, in each checkout of this workspace whose branch
         /// moved under it and that holds files both that move and an edit
-        /// here changed, keep the working copy and the VCS's record of it as a backup, point
+        /// here changed, keep the working copy and the VCS's record of it as a restore point, point
         /// HEAD at the tip the files hold, and have the VCS merge the edits
         /// onto the branch; a file the merge does not resolve is left
         /// conflicted. Without this flag, `--fix` writes nothing to such a
@@ -813,12 +817,12 @@ pub enum Commands {
         /// step cut short in a checkout of this workspace and that can no
         /// longer be finished (the checkout or its branch moved since):
         /// leave the checkout as it stands, keep everything it held as a
-        /// backup (`rwv backup list`), and remove the interruption, so the
+        /// restore point (`rwv restore-point list`), and remove the interruption, so the
         /// next verb reads the checkout afresh. Nothing is lost. Without this
         /// flag, `--fix` finishes what it can and names the rest.
         #[arg(long, requires = "fix")]
         abandon_interrupted: bool,
-        /// Filter the report to the named finding kind (repeatable). Kind names are the wire spellings `--json` emits for violations and integration issues (e.g. `alignment`, `orphaned-savepoint`, `tool-missing`); an unknown name refuses, listing the valid set. Kinds whose classes normally collapse to a per-class count line render itemized under the filter — this is the drill-down. With `--fix`, only findings of the named kinds are repaired. The exit code reflects the filtered view; with `--json`, any finding in it exits non-zero, warnings included.
+        /// Filter the report to the named finding kind (repeatable). Kind names are the wire spellings `--json` emits for violations and integration issues (e.g. `alignment`, `orphaned-starting-state`, `tool-missing`); an unknown name refuses, listing the valid set. Kinds whose classes normally collapse to a per-class count line render itemized under the filter — this is the drill-down. With `--fix`, only findings of the named kinds are repaired. The exit code reflects the filtered view; with `--json`, any finding in it exits non-zero, warnings included.
         #[arg(long = "kind", value_name = "KIND", conflicts_with = "locked")]
         kind: Vec<String>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
@@ -924,94 +928,94 @@ pub enum Commands {
 
 #[derive(Subcommand)]
 pub enum BackupAction {
-    /// List each repo's backups, marking redundant ones and each mark (`rebased`, `superseded`, and abort's slots), each with the commits only it holds
+    /// List each repo's restore points, marking redundant ones and each mark (`rebased`, `superseded`, and abort's slots), each with the commits only it holds
     List {
-        /// Emit one `{ "$schema": ..., "repos": [...] }` JSON envelope. See `rwv explain backup`.
+        /// Emit one `{ "$schema": ..., "repos": [...] }` JSON envelope. See `rwv explain restore-point`.
         #[arg(long)]
         json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
     },
-    /// Drop the named backups of one repo, or with `--all` every backup of it, printing each tip. Refused where it would leave a commit some project's live lock pins reached by no branch, remote-tracking branch or backup
+    /// Drop the named restore points of one repo, or with `--all` every restore point of it, printing each tip. Refused where it would leave a commit some project's live lock pins reached by no branch, remote-tracking branch or restore point
     #[command(
         group(clap::ArgGroup::new("which").required(true).args(["names", "all"])),
-        override_usage = "rwv backup drop <REPO> <NAMES>...\n       rwv backup drop <REPO> --all"
+        override_usage = "rwv restore-point drop <REPO> <NAMES>...\n       rwv restore-point drop <REPO> --all"
     )]
     Drop {
         /// The repo: its workspace-relative path, or `projects/<name>` for the project repo
         repo: crate::manifest::RepoOperand,
-        /// Backups to drop, as `rwv backup list` names them
+        /// Restore points to drop, as `rwv restore-point list` names them
         names: Vec<String>,
-        /// Drop every backup of the repo instead of naming them
+        /// Drop every restore point of the repo instead of naming them
         #[arg(long)]
         all: bool,
-        /// Drop a backup that is the only home of versions rwv kept for you (set-aside edits, a carry's kept versions). A backup a checkout's interrupted or stopped operation names is never dropped
+        /// Drop a restore point that is the only home of versions rwv kept for you (set-aside edits, a carry's kept versions). A restore point a checkout's interrupted or stopped operation names is never dropped
         #[arg(long)]
         dropping_kept_versions: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
     },
-    /// Show the paths a backup holds, each with how it differs from what stands in this workspace's checkout, and the commits it holds that no branch reaches; or, with a path, one version of it as the checkout would write it
+    /// Show the paths a restore point holds, each with how it differs from what stands in this workspace's checkout, and the commits it holds that no branch reaches; or, with a path, one version of it as the checkout would write it
     #[command(
-        override_usage = "rwv backup show <REPO> <NAME>...\n       rwv backup show <REPO> <NAME> [--next-commit | --carried] -- <PATH>"
+        override_usage = "rwv restore-point show <REPO> <NAME>...\n       rwv restore-point show <REPO> <NAME> [--next-commit | --carried] -- <PATH>"
     )]
     Show {
         /// The repo: its workspace-relative path, or `projects/<name>` for the project repo
         repo: crate::manifest::RepoOperand,
-        /// The backup, as `rwv backup list` names it; several are shown one after another
+        /// The restore point, as `rwv restore-point list` names it; several are shown one after another
         #[arg(required = true, num_args = 1..)]
         names: Vec<String>,
-        /// Print the version the backup recorded for the next commit, not the file
+        /// Print the version the restore point recorded for the next commit, not the file
         #[arg(long, conflicts_with = "carried", requires = "path")]
         next_commit: bool,
-        /// Print the version a carry planned for the path (a carry's backup only)
+        /// Print the version a carry planned for the path (a carry's restore point only)
         #[arg(long, requires = "path")]
         carried: bool,
         /// The path, relative to the repo's top, whose version to print
         #[arg(last = true, num_args = 0..=1)]
         path: Option<String>,
-        /// Emit one `{ "$schema": ..., "path": ..., "backups": [...] }` JSON envelope of what each backup holds. Not with a path, whose version is printed as it stands. See `rwv explain backup`.
+        /// Emit one `{ "$schema": ..., "path": ..., "restore_points": [...] }` JSON envelope of what each restore point holds. Not with a path, whose version is printed as it stands. See `rwv explain restore-point`.
         #[arg(long, conflicts_with = "path")]
         json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
     },
-    /// Put back versions a backup holds in this workspace's checkout, first keeping what stands as a new backup; a path changed since then is left and named, never overwritten. `--whole` puts back the whole checkout as it stood when the backup was taken, detached where it was taken; it is also the way to walk away from an operation that backup belongs to, in any state
+    /// Put back versions a restore point holds in this workspace's checkout, first keeping what stands as a new restore point; a path changed since then is left and named, never overwritten. `--whole` puts back the whole checkout as it stood when the restore point was taken, detached where it was taken; it is also the way to walk away from an operation that restore point belongs to, in any state
     #[command(
         group(clap::ArgGroup::new("how").args(["whole", "next_commit"]).multiple(false)),
-        override_usage = "rwv backup restore <REPO> <NAME> [--next-commit] [--merge] [--resolve] [-- <PATHS>...]\n       rwv backup restore <REPO> <NAME> --whole"
+        override_usage = "rwv restore-point restore <REPO> <NAME> [--next-commit] [--merge] [--resolve] [-- <PATHS>...]\n       rwv restore-point restore <REPO> <NAME> --whole"
     )]
     Restore {
         /// The repo: its workspace-relative path, or `projects/<name>` for the project repo
         repo: crate::manifest::RepoOperand,
-        /// The backup, as `rwv backup list` names it
+        /// The restore point, as `rwv restore-point list` names it
         name: String,
         /// Put back the versions recorded for the next commit, leaving the files as they stand
         #[arg(long)]
         next_commit: bool,
-        /// Merge each version onto what stands, the backup's own base as the base, leaving a conflict as a conflict
+        /// Merge each version onto what stands, the restore point's own base as the base, leaving a conflict as a conflict
         #[arg(long, conflicts_with = "whole")]
         merge: bool,
         /// Write a path that stands conflicted, replacing its conflict
         #[arg(long, conflicts_with = "whole")]
         resolve: bool,
-        /// Put back every file and next-commit version, remove every entry the backup lacks, and stand detached where the backup was taken
+        /// Put back every file and next-commit version, remove every entry the restore point lacks, and stand detached where the restore point was taken
         #[arg(long, conflicts_with = "paths")]
         whole: bool,
-        /// Paths, relative to the repo's top; without them, every path the backup holds that differs
+        /// Paths, relative to the repo's top; without them, every path the restore point holds that differs
         #[arg(last = true)]
         paths: Vec<String>,
-        /// Emit one JSON envelope of the backup that keeps what stood, the paths written and the paths left. See `rwv explain backup`.
+        /// Emit one JSON envelope of the restore point that keeps what stood, the paths written and the paths left. See `rwv explain restore-point`.
         #[arg(long)]
         json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
     },
-    /// Fetch every remote of every repo with pruning, then drop each backup a branch or remote-tracking branch reaches in full. Refused where it would leave a live pin unreachable
+    /// Fetch every remote of every repo with pruning, then drop each restore point a branch or remote-tracking branch reaches in full. Refused where it would leave a live pin unreachable
     Prune {
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
@@ -1149,13 +1153,13 @@ pub enum BranchAction {
         /// The branch whose commits count as having landed; the record's target when omitted
         #[arg(long, value_name = "TARGET")]
         target: Option<String>,
-        /// Also delete a branch that has not landed, after keeping its tip as a backup. Confirms the work merged elsewhere or abandoned; lifts only that clause of the rule
+        /// Also delete a branch that has not landed, after keeping its tip as a restore point. Confirms the work merged elsewhere or abandoned; lifts only that clause of the rule
         #[arg(long)]
         discard_unlanded: bool,
         /// Also delete each push branch of what belongs that has landed on the target's remote-tracking branch
         #[arg(long)]
         delete_remote: bool,
-        /// Also delete this repo's push branch, landed or not, after keeping its tip as a backup. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Needs `--discard-unlanded`
+        /// Also delete this repo's push branch, landed or not, after keeping its tip as a restore point. The repo is its workspace-relative path, or `projects/<name>` for the project repo; repeat the flag per repo. Needs `--discard-unlanded`
         #[arg(long, value_name = "REPO", requires = "discard_unlanded")]
         delete_remote_unlanded: Vec<crate::manifest::RepoOperand>,
         /// Emit one `{ "$schema": ..., "deleted": [...], "survivors": [...] }` JSON envelope. See `rwv explain branch`.
@@ -1274,7 +1278,7 @@ pub enum MemberAction {
         /// With `--delete`, remove the clone with what its stores, nested ones included, hold
         /// that no remote is confirmed to have, a remote that does not answer counting as
         /// having nothing more than it last gave; each such thing is listed before the clone
-        /// goes. No backup is kept: it would go with the store
+        /// goes. No restore point is kept: it would go with the store
         #[arg(long, requires = "delete")]
         discard_unpublished: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
@@ -1305,7 +1309,7 @@ pub enum MemberAction {
         /// With `--continue`, end each write this move began that a kill or a
         /// failed step cut short and that can no longer be finished (the
         /// checkout moved since): leave the checkout as it stands, keep what
-        /// the write held as a backup (`rwv backup list`), and go on.
+        /// the write held as a restore point (`rwv restore-point list`), and go on.
         #[arg(long, requires = "do_continue")]
         abandon_interrupted: bool,
         /// Move them out of this project instead of the active project (does not change `.rwv-active`)
@@ -1376,7 +1380,7 @@ pub enum MemberAction {
     /// branch other live weave branches declare too, is given a branch named after this one at
     /// those commits; its checkout moves onto it, its entry declares it and its pin records it, in
     /// one commit. The shared branch goes back to the newest commit something else holds, its old
-    /// tip kept as a backup. Every named member is judged before anything changes
+    /// tip kept as a restore point. Every named member is judged before anything changes
     SplitBranch {
         /// Paths of the members to split, as `rwv.toml` lists them
         #[arg(required = true, value_name = "REPO")]
@@ -1526,20 +1530,20 @@ pub enum WorkweaveAction {
         /// Workweave name, or the `-w` address `<project>--<name>` of this project
         name: String,
         /// Delete even if a worktree has uncommitted changes, keeping them as
-        /// a backup first. Without this flag, deletion refuses and names the
+        /// a restore point first. Without this flag, deletion refuses and names the
         /// dirty paths.
         #[arg(long)]
         discard_uncommitted: bool,
         /// Delete even if a detached HEAD holds commits no branch reaches, and
         /// delete a branch of the workweave that has not landed, keeping each
-        /// as a backup first. Without this flag, deletion refuses the
+        /// as a restore point first. Without this flag, deletion refuses the
         /// detached commits and the rule keeps the branch.
         #[arg(long)]
         discard_unlanded: bool,
         /// Delete even if a store nested in a checkout of the workweave holds what no
         /// remote is confirmed to have, a remote that does not answer counting as having
         /// nothing more than it last gave; each such thing is listed before it goes. No
-        /// backup is kept: it would go with the store
+        /// restore point is kept: it would go with the store
         #[arg(long)]
         discard_unpublished: bool,
         /// Also delete each push branch of what belongs to the workweave that
@@ -1547,7 +1551,7 @@ pub enum WorkweaveAction {
         #[arg(long)]
         delete_remote: bool,
         /// Also delete this repo's push branch, landed or not, after keeping
-        /// its tip as a backup. The repo is its workspace-relative path, or
+        /// its tip as a restore point. The repo is its workspace-relative path, or
         /// `projects/<name>` for the project repo; repeat the flag per repo.
         /// Needs `--discard-unlanded`
         #[arg(long, value_name = "REPO", requires = "discard_unlanded")]

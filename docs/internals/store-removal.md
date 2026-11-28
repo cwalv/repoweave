@@ -82,7 +82,7 @@ nothing has established that its objects exist anywhere else.
 4. **Refuse what is held.** Anything held refuses as
    `dropped-repo-has-unique-commits`, naming each item (and the nested store it
    is in) and the ways to keep it: publish it, commit what was set aside, drop
-   the backups it names (`rwv backup drop`), or remove with
+   the backups it names (`rwv restore-point drop`), or remove with
    `--discard-unpublished`.
 5. **`--discard-unpublished` removes both**, and a list of stores that could not
    be listed refuses without it (`dropped-repo-has-unique-commits`) and is

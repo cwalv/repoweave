@@ -2,8 +2,8 @@
 //! [`StoreView`] fills, asked of a store's [`History`](super::History).
 
 use super::{
-    BackupMark, CommitId, CommitInfo, CommitSummary, HeldAlone, HeldKind, Named, OtherKind, Range,
-    RawRefName, RemoteHandle, RemoteTracking, SavepointEntry, Store, StoreView, VcsError,
+    CommitId, CommitInfo, CommitSummary, HeldAlone, HeldKind, Named, OtherKind, Range, RawRefName,
+    RemoteHandle, RemoteTracking, RestorePointMark, SavepointEntry, Store, StoreView, VcsError,
 };
 use std::collections::{BTreeSet, HashSet};
 
@@ -17,12 +17,12 @@ impl StoreView {
     }
 
     /// The tips of remote branches a fetch found rewritten, each kept as a
-    /// backup.
+    /// restore point.
     pub fn superseded_tips(&self) -> Vec<CommitId> {
         self.kept
             .backups
             .iter()
-            .filter(|b| b.mark == Some(BackupMark::Superseded))
+            .filter(|b| b.mark == Some(RestorePointMark::Superseded))
             .map(|b| b.tip.id().clone())
             .collect()
     }
@@ -63,7 +63,7 @@ impl StoreView {
     }
 
     /// The commits `tip` reaches that neither `onto`, nor any branch other
-    /// than `leaving`, nor any remote's copy of one, nor any backup reaches:
+    /// than `leaving`, nor any remote's copy of one, nor any restore point reaches:
     /// what leaving `leaving` for `onto` would leave on no other ref.
     pub fn stray(
         &self,
@@ -483,7 +483,7 @@ mod tests {
         let view = store.view().unwrap();
         assert!(
             ids(&store, &view.stray(&own, Some(&leaving), None)).is_empty(),
-            "a backup keeps what it reaches"
+            "a restore point keeps what it reaches"
         );
     }
 

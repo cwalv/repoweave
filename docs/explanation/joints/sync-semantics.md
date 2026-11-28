@@ -25,7 +25,7 @@ sync lists those commits, since the landing will pin them.
 
 A member with no new work follows its merge source, never backward. One with
 new work is integrated as the target's `history` setting says: `linear` and
-`ff-only` replay the work onto the merge source after a backup, and `merge`
+`ff-only` replay the work onto the merge source after a restore point, and `merge`
 merges the merge source in, the feature's branch as first parent. A range
 holding a merge commit is never rebased, since the rebase would flatten the
 second parent through which another lineage's work entered: a rebasing
@@ -45,14 +45,14 @@ setting, and always as a merge commit: work moving between published branches
 moves by merge, never by rebase.
 
 Every refusal is judged before anything moves and reported together. Then the
-sync runs under an op record with a savepoint in every repo it may move: a
+sync runs under an op record with a starting state in every repo it may move: a
 conflict stops it, `rwv sync --continue` resumes, and `rwv abort` restores
-every repo to its savepoint. Once every repo has taken in, members the new
+every repo to its starting state. Once every repo has taken in, members the new
 entries drop are pruned and the rest are aligned as `rwv update` aligns them.
 
 Every refusal is judged before anything moves and reported together. Then the sync runs
-as an operation, with a savepoint in every repo it may move: a conflict stops it,
-`rwv sync --continue` resumes, and `rwv abort` restores every repo to its savepoint (see
+as an operation, with a starting state in every repo it may move: a conflict stops it,
+`rwv sync --continue` resumes, and `rwv abort` restores every repo to its starting state (see
 [stops and abort](./stops-and-abort.md)). Once every repo has taken in, members the new
 entries drop are pruned and the rest are aligned as `rwv update` aligns them
 ([alignment](./alignment.md)).
@@ -60,7 +60,7 @@ entries drop are pruned and the rest are aligned as `rwv update` aligns them
 **`--reset-to-target <repo>`** is the consent for a squash or rebase-merge that did not
 preserve ancestry: it moves the named repo's branch to its merge source instead of
 integrating it, skipping the lineage rule and the push-branch judgment for that repo,
-keeping the tip it leaves as a backup and listing the new work it drops. `--continue`
+keeping the tip it leaves as a restore point and listing the new work it drops. `--continue`
 resumes with the plan the operation recorded. The naming rule behind flags like this one,
 and why `push --overwrite` is named for the repo it replaces, is stated once in
 [destructive-operations](../destructive-operations.md#2-named-overrides-are-narrow-and-informed).
@@ -92,7 +92,7 @@ op record, false when a phase parked it.
 
 - [landing](./landing.md): the other direction, into the target.
 - [history and lineage](./history-and-lineage.md): the history setting and the lineage rule.
-- [stops and abort](./stops-and-abort.md): savepoints, `--continue` and `rwv abort`.
+- [stops and abort](./stops-and-abort.md): starting states, `--continue` and `rwv abort`.
 - [lock-as-derived](./lock-as-derived.md): why the lock is recorded at each boundary.
 - [workweave-hierarchy](./workweave-hierarchy.md): the tree of workweaves.
 - [workweave-lifecycle](./workweave-lifecycle.md): create, work, land, delete.

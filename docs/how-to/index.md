@@ -20,7 +20,7 @@ Task-shaped recipes. Each page leads with the command; the conceptual model is i
 - [Bring workweave work home](./bring-workweave-work-home.md) — `rwv land --retire`, the target's `history` setting, and landing in two steps
 - [Maintain a release line](./maintain-a-release-line.md) — cut a declared line, land hotfixes into it, port fixes between lines, retire it
 - [Recover from a sync conflict](./recover-from-sync-conflict.md) — resolving conflicts and resuming with `--continue`
-- [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md) — inspecting the op record, `--continue`, and `rwv abort` savepoint rollback
+- [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md) — inspecting the op record, `--continue`, and `rwv abort` starting state rollback
 - [Push a cross-repo feature](./push-cross-repo-feature.md) — `rwv push`, role policy, and lock-precondition recovery
 
 ## Review and agents

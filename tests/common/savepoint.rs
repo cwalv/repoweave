@@ -1,7 +1,7 @@
-//! Savepoints filed as rwv files them, for a test that synthesizes an op on
+//! Starting states filed as rwv files them, for a test that synthesizes an op on
 //! disk or reads what one left.
 //!
-//! A checkout's savepoint names the branch the checkout was on, so the ref
+//! A checkout's starting state names the branch the checkout was on, so the ref
 //! sits at `refs/rwv/pre-op/<key>/checkout/<branch>`, or
 //! `refs/rwv/pre-op/<key>/detached`; a branch an op moves as a ref has one at
 //! `refs/rwv/pre-op/<key>/ref/<branch>`. `<key>` is an op id, or an op id
@@ -11,10 +11,10 @@ use std::path::Path;
 
 use super::git_in;
 
-/// The namespace every savepoint is filed below.
+/// The namespace every starting state is filed below.
 pub const NAMESPACE: &str = "refs/rwv/pre-op";
 
-/// The ref a savepoint of the checkout `repo` under `key` is filed at,
+/// The ref a starting state of the checkout `repo` under `key` is filed at,
 /// for the branch the checkout is on now.
 pub fn checkout_ref(repo: &Path, key: &str) -> String {
     let on = git_in(repo, &["branch", "--show-current"]);
@@ -25,19 +25,19 @@ pub fn checkout_ref(repo: &Path, key: &str) -> String {
     }
 }
 
-/// Where a checkout savepoint says the checkout was when it was taken.
+/// Where a checkout starting state says the checkout was when it was taken.
 pub enum SavedOn<'a> {
     Branch(&'a str),
     Detached,
 }
 
-/// File a savepoint of the checkout `repo` under `key` at `sha`, on the
+/// File a starting state of the checkout `repo` under `key` at `sha`, on the
 /// branch the checkout is on now.
 pub fn plant_at(repo: &Path, key: &str, sha: &str) {
     git_in(repo, &["update-ref", &checkout_ref(repo, key), sha]);
 }
 
-/// File a savepoint of the checkout `repo` under `key` at `sha`, saying the
+/// File a starting state of the checkout `repo` under `key` at `sha`, saying the
 /// checkout was `on`, wherever it is now.
 pub fn plant_on(repo: &Path, key: &str, on: SavedOn<'_>, sha: &str) {
     let name = match on {
@@ -47,13 +47,13 @@ pub fn plant_on(repo: &Path, key: &str, on: SavedOn<'_>, sha: &str) {
     git_in(repo, &["update-ref", &name, sha]);
 }
 
-/// File a savepoint of the checkout `repo` under `key` at its `HEAD`.
+/// File a starting state of the checkout `repo` under `key` at its `HEAD`.
 pub fn plant(repo: &Path, key: &str) {
     let head = git_in(repo, &["rev-parse", "HEAD"]);
     plant_at(repo, key, &head);
 }
 
-/// Every savepoint ref filed under `key` in `repo`'s store, with its tip.
+/// Every starting state ref filed under `key` in `repo`'s store, with its tip.
 pub fn under(repo: &Path, key: &str) -> Vec<(String, String)> {
     git_in(
         repo,
@@ -69,7 +69,7 @@ pub fn under(repo: &Path, key: &str) -> Vec<(String, String)> {
     .collect()
 }
 
-/// The tip the checkout savepoint under `key` holds, if one is filed.
+/// The tip the checkout starting state under `key` holds, if one is filed.
 pub fn checkout_tip(repo: &Path, key: &str) -> Option<String> {
     under(repo, key)
         .into_iter()

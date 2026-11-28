@@ -221,7 +221,7 @@ fn the_one_way_to_a_landed_proof_runs_the_check() {
 fn a_backup_proof_needs_the_operators_consent() {
     assert_fails_with(
         "E0061",
-        "keeping a backup and then destroying is the operator's named override",
+        "keeping a restore point and then destroying is the operator's named override",
         r#"
         use repoweave::vcs::{DestroyProof, RawRefName, Site, Vcs};
         use std::path::Path;
@@ -485,7 +485,7 @@ fn a_departure_that_skips_the_backup_is_minted_only_inside_the_crate_from_a_reco
     // record itself; nothing outside the crate can reach the mint at all.
     assert_fails_with(
         "E0624",
-        "only an operation holding a record key can skip the departure's backup",
+        "only an operation holding a record key can skip the departure's restore point",
         r#"
         use repoweave::alignment::Departure;
         use repoweave::vcs::{RecordKey, ResolvedRevisionId, Vcs};

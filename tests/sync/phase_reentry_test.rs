@@ -613,7 +613,7 @@ fn land_continue_from_lease_workspace_drives_owner_to_clean_state() {
     let owner_savepoint_refs = common::savepoint::under(&ww.project_dir, op_id);
     assert!(
         owner_savepoint_refs.is_empty(),
-        "owner savepoints must be dropped by cleanup; refs left: {owner_savepoint_refs:?}"
+        "owner starting states must be dropped by cleanup; refs left: {owner_savepoint_refs:?}"
     );
 }
 
@@ -930,11 +930,11 @@ fn retire_refuses_when_workweave_has_uncommitted_changes_after_convergence() {
 /// Test: abort from phase=retire restores both source and target.
 ///
 /// Setup: ww is ahead of primary (divergence before any land). We plant
-/// a phase=retire record with pre-op savepoints on both sides. Then call
+/// a phase=retire record with pre-op starting states on both sides. Then call
 /// `rwv abort` and verify both workspaces are restored to their pre-op state.
 ///
 /// The pre-op state is: ww's server at sha_before_advance (original shared
-/// tip); primary's server also at that tip (savepoint captures pre-op).
+/// tip); primary's server also at that tip (starting state captures pre-op).
 /// The "post-advance" state injected here simulates what advance-target
 /// would have written to primary (ff'd to ww's tip).
 #[test]
@@ -1022,14 +1022,14 @@ fn retire_abort_restores_source_and_target() {
     let ww_server_post = common::git_in(&ww.server_dir, &["rev-parse", "HEAD"]);
     assert_eq!(
         ww_server_post, ww_server_pre,
-        "abort must restore ww's server to the pre-op savepoint tip"
+        "abort must restore ww's server to the pre-op starting state tip"
     );
 
     // Target (primary) server must be restored to its pre-op tip.
     let primary_server_post = common::git_in(&primary.server_dir, &["rev-parse", "HEAD"]);
     assert_eq!(
         primary_server_post, primary_server_pre,
-        "abort must restore primary's server to the pre-op savepoint tip"
+        "abort must restore primary's server to the pre-op starting state tip"
     );
 }
 

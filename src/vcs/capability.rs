@@ -165,7 +165,7 @@ pub trait Placer {
 }
 
 /// What placing came to: the placed paths that hold the record, how many
-/// files the backend wrote, and the backup of any placed path it wrote again.
+/// files the backend wrote, and the restore point of any placed path it wrote again.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Placed {
     pub kept: Vec<String>,
@@ -183,7 +183,7 @@ pub struct Born {
     pub placed: Option<Placed>,
 }
 
-/// A checkout removed, and the backup holding what it held that no branch
+/// A checkout removed, and the restore point holding what it held that no branch
 /// does (its edits, its next-commit record, a detached HEAD's commits).
 #[derive(Debug)]
 pub struct Removed {
@@ -271,7 +271,7 @@ pub trait LinkedCheckouts: Send + Sync {
 
     /// Remove `c`, planned against `seen`. Its edits, next-commit record and
     /// a detached HEAD's commits no branch reaches are kept first, in one
-    /// reported backup. Refuses `Interrupted` and `Busy`. `key` is the step
+    /// reported restore point. Refuses `Interrupted` and `Busy`. `key` is the step
     /// of the operation the removal is, which its marker names.
     fn remove_checkout(
         &self,
@@ -292,7 +292,7 @@ pub trait LinkedCheckouts: Send + Sync {
     /// a kill interrupted. Refuses `Moved` where the checkout's HEAD left
     /// where the call read it, `Busy` while the VCS process the call started
     /// still runs. The effect holds the store's checkouts after, and the
-    /// backup a finish kept.
+    /// restore point a finish kept.
     fn recover(&self, dir: &Path, how: RecoverHow) -> Result<(LinkedRecovered, Effect), VcsError>;
 }
 

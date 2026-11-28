@@ -182,7 +182,7 @@ does without its `--discard-*` overrides:
 - The workweave directory is removed.
 
 What the rule keeps stays reachable: a branch that has not landed holds its
-commits, and the pre-op savepoints (`refs/rwv/pre-op/<op-id>`) remain during
+commits, and the pre-op starting states (`refs/rwv/pre-op/<op-id>`) remain during
 the op and are dropped in cleanup after a successful retire.
 
 ### Why `--retire` is on `land` and not on `sync`
@@ -213,7 +213,7 @@ rwv land --continue    # re-runs the retire check
 rwv abort
 ```
 
-`rwv abort` restores both CWD and the target to their pre-op savepoints.
+`rwv abort` restores both CWD and the target to their pre-op starting states.
 See [stops and abort](./stops-and-abort.md).
 
 ## Deletion
@@ -247,8 +247,8 @@ the manifest `(not a manifest member)`. Options:
 **`--discard-uncommitted`** waives the first refusal, **`--discard-unlanded`**
 the second, and also deletes a branch of the workweave that has not landed.
 Passing both consents to losing the workweave's branches and checkouts, and
-keeps their contents: each flag makes a backup of what it waives before
-anything is removed (`rwv backup list` shows them, `rwv backup drop` drops
+keeps their contents: each flag makes a restore point of what it waives before
+anything is removed (`rwv restore-point list` shows them, `rwv restore-point drop` drops
 them).
 
 A branch that has not landed is not a refusal. The workweave is removed and the

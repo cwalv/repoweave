@@ -61,7 +61,7 @@ fn every_operation_list_names_every_operation() {
         ),
         (
             "docs/reference/cli.md",
-            "Roll the operation in progress back to its savepoints",
+            "Roll the operation in progress back to its starting states",
             verb_words,
         ),
         (

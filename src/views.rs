@@ -221,7 +221,7 @@ impl Views {
         crate::vcs::reached_by_no_branch(&store, &view, tip, remote_tracking)
     }
 
-    /// Keep what the checkout at `dir`'s detached HEAD holds as a backup when
+    /// Keep what the checkout at `dir`'s detached HEAD holds as a restore point when
     /// no branch reaches it, from the views held; `None` when HEAD is
     /// attached or a branch holds its commits.
     pub fn keep_unpreserved_head(
@@ -275,7 +275,7 @@ impl Views {
         crate::vcs::refs_unreachable_from(&view, &other_store, &other_view)
     }
 
-    /// Every backup the store of `dir` holds, with the commits each keeps that
+    /// Every restore point the store of `dir` holds, with the commits each keeps that
     /// no branch reaches.
     pub fn listed_backups(
         &self,
@@ -587,7 +587,7 @@ impl Views {
     }
 
     /// Place, with `placer`, each of `only` in the checkout at `dir` that
-    /// holds what it records: the checkout read after, and a backup of any
+    /// holds what it records: the checkout read after, and a restore point of any
     /// placed path written again taken into the store's view.
     pub fn place(
         &self,
@@ -870,7 +870,7 @@ impl Views {
         }
     }
 
-    /// Make again the name of each backup the held view of the checkout at
+    /// Make again the name of each restore point the held view of the checkout at
     /// `dir` lists as unanchored, and say which.
     pub fn anchor_backups(
         &self,
@@ -927,7 +927,7 @@ impl Views {
         Ok(committed)
     }
 
-    /// Keep the whole state of the checkout at `dir` as a backup, as the held
+    /// Keep the whole state of the checkout at `dir` as a restore point, as the held
     /// view shows it; `None` where nothing differs from its commit.
     pub fn keep_edits(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Option<BackupWitness>, VcsError> {
         let handle = self.handle(vcs, dir)?;

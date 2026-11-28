@@ -15,7 +15,7 @@ rwv sync --continue      # or: rwv land --continue
 
 `rwv status` names the operation and marks each repository it stopped in (`[mid-rebase]`, for example), with the two commands that end it; see [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md#inspect-what-is-in-flight).
 
-To abandon the sync instead and restore every repository in the involved workspaces to its pre-op savepoint:
+To abandon the sync instead and restore every repository in the involved workspaces to its pre-op starting state:
 
 ```bash
 rwv abort
@@ -29,7 +29,7 @@ When a member-repo rebase or merge hits a textual conflict, `rwv sync` stops wit
 Error: rwv sync: the rebase of github/chatly/server onto main stopped on a conflict (src/lib.rs) at <workweave-root>/github/chatly/server.
   # edit conflicted files
   git -C <workweave-root>/github/chatly/server add -- <files>
-then run `rwv sync --continue`, or `rwv abort` to put everything back as it was, keeping first as a backup each edit and commit it would discard
+then run `rwv sync --continue`, or `rwv abort` to put everything back as it was, keeping first as a restore point each edit and commit it would discard
 
 rwv explain op-parked
 ```
@@ -75,7 +75,7 @@ Resolve with the VCS's own continue, or let `rwv`'s `--continue` run it. If anot
 
   `--continue --keep yours` or `--continue --keep incoming` takes that side's text in each region in conflict of the working file as git left it at the stop, sets each entry there only the other side changed to that side's value, and writes the result into `rwv.toml`, keeping the comments and layout outside the regions as git merged them. It then stages the file and goes on. Where no entry is in conflict — each side added a different member at the same place, say, so git conflicts only on where the lines go — the stop says so, and a bare `--continue` writes and stages the merge the same way; a `--keep` given there takes nothing and says so. A bare `--continue` with an entry in conflict refuses, listing it. Neither writes over an edit: once you have edited `rwv.toml` since the stop, both refuse, and the ways on are to finish it by hand and mark it resolved once it holds what you mean, then `--continue`, or `rwv abort`; run the operation again and it stops here afresh, where `--keep` takes a side again. A dependent branch the operation carries along stops on `rwv.toml` the same way, `yours` being the dependent's side. To mix the two sides, keep one, then run the setters for the entries you want otherwise once the operation has ended. Every command the stop prints carries `-C <workspace>` where you started the operation from outside its workspace, with `-w` or `-C`, so it acts on the stopped workspace from where you typed it.
 
-  It writes only over `rwv.toml` as the stop left it, conflict markers and all, so it keeps no backup of what it writes over: where you resolved `rwv.toml` by hand and did not stage it, `--continue` refuses and prints the `git add -- rwv.toml` that keeps your resolution, and a file that already declares the merge is staged as it stands. A hand edit staged with `git add` settles the whole file and is committed as staged. Verbs that write the project repo refuse at the stop: `rwv update` as `op-in-progress`, and `rwv member set-role` and `rwv lock --commit` as `edits` `commit mid-operation`, which prints the stop's own choices; the stop's own lines name the `--keep` continues.
+  It writes only over `rwv.toml` as the stop left it, conflict markers and all, so it keeps no restore point of what it writes over: where you resolved `rwv.toml` by hand and did not stage it, `--continue` refuses and prints the `git add -- rwv.toml` that keeps your resolution, and a file that already declares the merge is staged as it stands. A hand edit staged with `git add` settles the whole file and is committed as staged. Verbs that write the project repo refuse at the stop: `rwv update` as `op-in-progress`, and `rwv member set-role` and `rwv lock --commit` as `edits` `commit mid-operation`, which prints the stop's own choices; the stop's own lines name the `--keep` continues.
 
   Under `linear` history each replayed commit that conflicts in `rwv.toml` stops on its own, and each stop takes its own `--continue`; an entry settled at one stop is asked again only where a later commit changes it again. Keeping incoming for every entry your commit changed leaves that commit with nothing of its own, and the replay drops it, as `git rebase` does.
 
@@ -100,7 +100,7 @@ Resolve with the VCS's own continue, or let `rwv`'s `--continue` run it. If anot
 - **Member repo conflict:** A member repo's branch has a textual conflict against the incoming target revision. Resolve the conflicted files in that member checkout, run `git add`, and resume with `--continue`.
 - **`rwv land --retire` conflict:** When `--retire` hits a conflict, the workweave is preserved so you can resolve it. After marking your fixes resolved, run bare `rwv land --continue` — `--retire` is remembered in the op record and runs automatically once the sync finishes.
 
-For inspecting the in-flight op record, handling `foreign-tip` refusals during `rwv abort`, or finding the commits `rwv abort` kept as a backup (`rwv backup list`), see [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md).
+For inspecting the in-flight op record, handling `foreign-tip` refusals during `rwv abort`, or finding the commits `rwv abort` kept as a restore point (`rwv restore-point list`), see [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md).
 
 ## Markers left in a staged file
 
@@ -110,4 +110,4 @@ For inspecting the in-flight op record, handling `foreign-tip` refusals during `
 
 - [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md) — inspecting mid-op state, `--continue` rules, and `rwv abort` recovery
 - [Bring workweave work home](./bring-workweave-work-home.md) — landing workweave changes with `rwv land`
-- [Sync semantics](../explanation/joints/sync-semantics.md) — phase ordering, lock exclusion, and savepoint protocol
+- [Sync semantics](../explanation/joints/sync-semantics.md) — phase ordering, lock exclusion, and starting state protocol

@@ -353,7 +353,7 @@ an untracked file at a file's name, or a link or file where its directory
 goes. Its first choice is to move that out of the way.
 
 `rwv doctor --fix --merge-edited-drift` hands the edits to git. It keeps
-the working copy and index as a backup, points the checkout's HEAD at the
+the working copy and index as a restore point, points the checkout's HEAD at the
 tip its files hold, so that only your edits differ from HEAD, and runs
 `git checkout -m` onto the branch. Git merges each edit onto the moved tip
 as it merges local changes on any checkout, and refreshes the move's other
@@ -361,7 +361,7 @@ files with it. A file it does not resolve is left conflicted, both versions
 in it (`ours` is the moved tip, `theirs` your edit), for you to resolve and
 mark resolved. Git honors the moved tip's attributes: line endings,
 filters, `-merge`, `binary`, `merge=union`. A file declared derived takes
-the moved tip's content, and your edit to it stays in the backup. Links,
+the moved tip's content, and your edit to it stays in the restore point. Links,
 modes, directories that replace files, and files the move renames are all
 git's to merge.
 
@@ -369,16 +369,16 @@ Two things rwv adds to `git checkout -m`. A change staged for the next
 commit is refused before anything is written, as git itself refused it
 before 2.55; from 2.55 git would go on and keep only the working copy's
 version of the file. And any end short of a clean merge (the merge left a
-file conflicted, git refused part way, git failed) names the backup taken
+file conflicted, git refused part way, git failed) names the restore point taken
 first, with the two git commands that show the edits as they stood (a
-`git diff` from the tip the files held to the backup) and put them back
-over whatever stands there (`git restore --source <backup> -- <paths>`).
+`git diff` from the tip the files held to the restore point) and put them back
+over whatever stands there (`git restore --source <restore-point> -- <paths>`).
 
 What git does differs by release, and rwv leaves it to git. Before 2.55,
 `checkout -m` merges in the working tree; it refuses where an untracked
 file or directory is in the way of a path an edit removed. From 2.55 it
 stashes the edits, checks the branch out and applies the stash. That
-replaces such an untracked file or directory (the backup holds it), labels
+replaces such an untracked file or directory (the restore point holds it), labels
 conflicts `Updated upstream` and `Stashed changes`, leaves the edits that
 merged cleanly beside a conflict staged, and, when the apply conflicts,
 keeps the stash in the stash list every worktree of the clone shares. rwv
@@ -387,7 +387,7 @@ the tip the files held, the report names it (`stash@{0}` as the list then
 stood) and prints the `git stash drop` that drops it once the conflicts
 are resolved. It never drops an entry itself, and never names one another
 checkout made. An ignored file in the way of a path an edit removed is
-replaced on every release, as git treats ignored files, and no backup holds
+replaced on every release, as git treats ignored files, and no restore point holds
 it.
 
 `rwv doctor --fix --set-aside-edited-drift` is the other way out. It points
@@ -408,20 +408,20 @@ way, an intent-to-add entry under the stash, or an index lock a killed git
 process left, rwv prints git's own words and leaves the checkout `set back`:
 HEAD at the tip its files hold. A refusal git makes before it writes leaves
 the files as they stood; one during its write, a permission denied part way
-for one, can leave some files moved, and the backup taken before the merge
+for one, can leave some files moved, and the restore point taken before the merge
 holds the edits either way. Every verb names that state. Its choices are the
 step git asks for (unstage, remove the lock, free the branch from the other
 checkout that holds it, create a deleted branch again, or clear what git
 quotes), then the merge or the set-aside again, which carries the edits onto
 wherever the branch is by then. A rerun first repeats the first run's hold
-over what no backup keeps, against the branch as it is then: an ignored file
+over what no restore point keeps, against the branch as it is then: an ignored file
 where the branch now puts a file of its own is to be moved out of the way
 first. `rwv update`, `rwv switch` and `rwv status` name the state alone. Since HEAD names what the files hold there, a commit or stash you make
 in that state records your edits alone.
 
 Neither flag acts while a listed file is one git does not compare with
 what it records: an ignored file, or one marked assume-unchanged or
-skip-worktree. No backup would keep it, so such a checkout is refused with
+skip-worktree. No restore point would keep it, so such a checkout is refused with
 the command that clears each mark as its choice, and an ignored file where the
 move puts one of its own is to be moved out of the way first, on the first run
 as on a rerun. Each flag acts only on checkouts of the workspace it runs in. For

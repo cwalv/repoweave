@@ -3,7 +3,7 @@
 //! A landing composes in the source workspace (replay, then relock) and then
 //! fast-forwards the target's checkouts (advance-target), retiring the
 //! workweave last under `--retire`. `rwv abort` rolls an op back to its
-//! savepoints.
+//! starting states.
 
 use crate::check::UnparseableProjectKind;
 use crate::cli::consent::DiscardUnpublishedConsent;
@@ -592,7 +592,7 @@ pub struct SyncJsonOutput {
     /// none — a consumer branches on length rather than presence.
     pub advisories: Vec<AdvisoryOutput>,
     /// Each range the sync integrated by a merge commit rather than flatten,
-    /// and each branch a rebase rewrote with the backup holding the tip it
+    /// and each branch a rebase rewrote with the restore point holding the tip it
     /// left. Empty, not absent, when it made none; a resumed op reports the
     /// ones its earlier runs made as well.
     pub reports: Vec<LandingReportOutput>,
@@ -723,30 +723,33 @@ pub enum LandingReportOutput {
         at: CommitId,
     },
     /// A member holding no new work moved to its receiving branch's tip `to`;
-    /// the tip `was` it left is kept in the backup `backup`.
+    /// the tip `was` it left is kept in the restore point `restore_point`.
     Followed {
         path: String,
         to: CommitId,
         was: CommitId,
+        #[serde(rename = "restore_point")]
         backup: String,
     },
     /// A range holding the merge `merge` that a rebasing setting integrated
     /// by a merge commit, first parent the receiving tip, rather than flatten.
     Merged { path: String, merge: CommitId },
     /// A branch a rebase rewrote; the tip `was` it left is kept in the
-    /// `rebased` backup `backup`.
+    /// `rebased` restore point `restore_point`.
     Rebased {
         path: String,
         was: CommitId,
+        #[serde(rename = "restore_point")]
         backup: String,
     },
     /// A dependent's branch `branch` carried along the landing's rebase, from
-    /// `was`, kept in the `rebased` backup `backup`, to `now`.
+    /// `was`, kept in the `rebased` restore point `restore_point`, to `now`.
     Carried {
         path: String,
         branch: String,
         was: CommitId,
         now: CommitId,
+        #[serde(rename = "restore_point")]
         backup: String,
     },
     /// A pin a replayed project commit held on a commit the rebase of
@@ -1003,7 +1006,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                 backup,
             } => {
                 outln!(
-                    "  {repo}: has no new work, so it takes {} as its pin (was {}, kept in backup \
+                    "  {repo}: has no new work, so it takes {} as its pin (was {}, kept in restore point \
                      {backup})",
                     to.short(),
                     was.short()
@@ -1014,7 +1017,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
             }
             op_state::LandingReport::Rebased { repo, was, backup } => {
                 outln!(
-                    "  {repo}: rebased; the tip it left, {}, is kept in the rebased backup \
+                    "  {repo}: rebased; the tip it left, {}, is kept in the rebased restore point \
                      {backup} while the operation runs",
                     was.short()
                 );
@@ -1806,7 +1809,7 @@ fn per_conflict_bail_message(
            {resume}\n\
          \n\
          If you'd rather roll everything back: `{abort}`,\n\
-         keeping first as a backup each edit and commit it would discard."
+         keeping first as a restore point each edit and commit it would discard."
     )
 }
 
@@ -1902,7 +1905,7 @@ fn reload_replayed_project(ctx: &OpContext<'_>) -> anyhow::Result<(Project, Opti
     )))
 }
 
-/// CWD's manifest as the op found it, read at the project repo's savepoint so
+/// CWD's manifest as the op found it, read at the project repo's starting state so
 /// a resumed replay weighs the same member set the interrupted run did.
 fn pre_op_manifest(ctx: &OpContext<'_>) -> anyhow::Result<Manifest> {
     let views = &ctx.views;
@@ -1914,7 +1917,7 @@ fn pre_op_manifest(ctx: &OpContext<'_>) -> anyhow::Result<Manifest> {
         .ok_or_else(|| {
             crate::untokened!(
                 InternalInvariant,
-                "internal: no savepoint under op {} in {}",
+                "internal: no starting state under op {} in {}",
                 ctx.op_id.as_str(),
                 ctx.cwd_project_dir.display(),
             )
@@ -2847,7 +2850,7 @@ fn refresh_remotes(
 }
 
 /// The ways to keep or let go of what a store holds that no remote has:
-/// publish it, commit what was set aside, and drop the backups, named.
+/// publish it, commit what was set aside, and drop the restore points, named.
 fn publish_or_drop(repo_path: &str, held: &[Held]) -> String {
     let own = || held.iter().filter(|h| h.nested.is_none()).map(|h| &h.held);
     let backups: Vec<&str> = own()
@@ -2869,18 +2872,19 @@ fn publish_or_drop(repo_path: &str, held: &[Held]) -> String {
     }
     if !backups.is_empty() {
         ways.push(format!(
-            "drop the backups you do not keep (`rwv backup list` shows them; \
-             `rwv backup drop {repo_path} {}`)",
+            "drop the restore points you do not keep (`rwv restore-point list` shows them; \
+             `rwv restore-point drop {repo_path} {}`)",
             backups.join(" ")
         ));
     }
     if own().any(|h| h.kind == crate::vcs::HeldKind::Savepoint) {
         ways.push(
-            "keep a savepoint no operation holds as a backup (`rwv doctor --fix`)".to_owned(),
+            "keep a starting state no operation holds as a restore point (`rwv doctor --fix`)"
+                .to_owned(),
         );
     } else if own().any(|h| h.kind == crate::vcs::HeldKind::Unclaimed) {
         ways.push(
-            "keep a ref in rwv's namespace that rwv did not file as a backup \
+            "keep a ref in rwv's namespace that rwv did not file as a restore point \
              (`rwv doctor --fix`)"
                 .to_owned(),
         );
@@ -3496,12 +3500,12 @@ impl OpContext<'_> {
         Ok(how)
     }
 
-    /// The key the op's replay-side savepoints are filed under.
+    /// The key the op's replay-side starting states are filed under.
     fn savepoint_key(&self) -> SavepointKey {
         SavepointKey::Op(self.op_id.clone())
     }
 
-    /// The key a `land` target's savepoints are filed under.
+    /// The key a `land` target's starting states are filed under.
     fn target_savepoint_key(&self) -> SavepointKey {
         SavepointKey::LandTarget(self.op_id.clone())
     }
@@ -3767,7 +3771,7 @@ fn clear_lease_of(workspace: &Path, op: &OpId) {
 
 /// The member checkouts the op's replay dropped and could not prune: named by
 /// CWD's manifest as the op found it, named by no manifest now, and still on
-/// disk. Read before cleanup, which drops the savepoint the op-start manifest
+/// disk. Read before cleanup, which drops the starting state the op-start manifest
 /// is read at; derived rather than carried from replay, so a resumed op that
 /// re-entered past replay still finds them. A retire that deleted CWD left
 /// none.
@@ -3966,7 +3970,7 @@ fn resume_entry_phase(
 // ---------------------------------------------------------------------------
 
 /// Outputs of the post-acquisition precondition sweep. Threaded from
-/// [`run_preconditions_after_acquire`] into the surrounding Mark / Savepoint
+/// [`run_preconditions_after_acquire`] into the surrounding Mark / Starting state
 /// code in [`guard_and_mark`].
 struct PreconditionOutcome {
     /// The target pinned at T₀ by a snapshot read.
@@ -4722,7 +4726,7 @@ struct FreshOp {
     resumes: Option<OwnerRecord>,
 }
 
-/// Guard (preconditions), mark (write owner record + leases), savepoint
+/// Guard (preconditions), mark (write owner record + leases), starting state
 /// (per-repo pre-op refs). Returns the immutable [`OpContext`] driving the
 /// loop. Refusals here leave no trace.
 fn guard_and_mark<'a>(
@@ -5116,8 +5120,8 @@ fn guard_and_mark<'a>(
         }
         release_start(&acquired);
         crate::refuse!(
-            RefusalKind::SavepointUnfiled,
-            "the landing could not file its savepoints, so it did not start: {e:#}"
+            RefusalKind::StartingStateUnfiled,
+            "the landing could not file its starting states, so it did not start: {e:#}"
         );
     }
 
@@ -5708,9 +5712,9 @@ fn rejudge_entries(
 
 /// The `target` moved mid-operation line, when a checkout the landing
 /// fast-forwards in `T`'s workspace is no longer on the branch the plan
-/// names for it, or no longer at the tip its savepoint read unless already
+/// names for it, or no longer at the tip its starting state read unless already
 /// at the tip it lands; or when a branch it moves as a ref is not where its
-/// savepoint read it, or no longer fast-forwards to the tip `composed`
+/// starting state read it, or no longer fast-forwards to the tip `composed`
 /// holds for it (before the landing composed, to the tip it read), or is
 /// gone where the plan does not create it and no remote holds it at that
 /// tip to take it from. A branch moved as a ref is read through any checkout
@@ -6564,7 +6568,7 @@ pub(crate) fn hold_on_member_drift(
         .ok_or_else(|| {
             crate::untokened!(
                 InternalInvariant,
-                "internal: no savepoint under op {key} in {}",
+                "internal: no starting state under op {key} in {}",
                 dir.display(),
             )
         })?;
@@ -7246,7 +7250,7 @@ fn checkout_moved_only_by_this_operation(
 /// `how` before it runs, and return the key its record takes; `None` where
 /// `containment` says nothing is replayed. A checkout stopped in a step of
 /// this op resumes under that step's key. A rebase that rewrites the branch
-/// keeps it as a `rebased` backup first.
+/// keeps it as a `rebased` restore point first.
 /// A merge is planned only for a tip that diverged from what it takes in:
 /// a tip `onto` already holds reaching here is a planning fault, refused
 /// rather than moved.
@@ -7345,7 +7349,7 @@ fn journal_composition(
 
 /// A member whose declared branch the landing changes and that holds no new
 /// work takes its receiving branch's tip, merging nothing: its branch moves
-/// there, the tip it leaves kept in a backup.
+/// there, the tip it leaves kept in a restore point.
 fn follow_receiving(
     ctx: &OpContext<'_>,
     vcs: &dyn Vcs,
@@ -8671,10 +8675,10 @@ fn upstream_taken_in(
 
 /// Move a receiving branch no checkout holds to `composed`, creating it
 /// first at its planned start where it existed nowhere. A creation is
-/// journaled before it happens, and a branch that existed has a savepoint
+/// journaled before it happens, and a branch that existed has a starting state
 /// filed before the landing composed, so `rwv abort` deletes the one and
 /// restores the other whichever step a stop interrupts. The move is a
-/// compare-and-swap against that savepoint: a branch another verb moved, or
+/// compare-and-swap against that starting state: a branch another verb moved, or
 /// a checkout took, since the landing read it stops the landing.
 fn advance_receiving_ref(
     ctx: &OpContext<'_>,
@@ -8869,7 +8873,7 @@ fn advance_receiving_ref(
 
 /// Record on the op record that the landing moves `key`'s branch in `T`'s
 /// workspace, before it moves, so `rwv abort` restores it whichever step a
-/// stop interrupts (a journaled repo still at its savepoint is untouched)
+/// stop interrupts (a journaled repo still at its starting state is untouched)
 /// and leaves every other repo there where it stands.
 fn journal_in_place(
     ctx: &OpContext<'_>,
@@ -8921,7 +8925,7 @@ fn journal_made(ctx: &OpContext<'_>, path: &RepoPath) -> anyhow::Result<()> {
 /// workspace presents shares with it, which aligning does not move. Aligning
 /// moves a checkout by its attachment as well as its commit, so a checkout
 /// already at its pin is journaled too; each one comes with where it stood.
-/// A checkout the op filed no savepoint of, of a member entering `T`, gets
+/// A checkout the op filed no starting state of, of a member entering `T`, gets
 /// one first, so abort can put it back where it stood.
 fn journal_alignment(
     ctx: &OpContext<'_>,
@@ -9653,7 +9657,7 @@ pub(crate) fn release_records_in(
     }
 }
 
-/// Drop the `rebased` backups the landing journaled, once it has landed,
+/// Drop the `rebased` restore points the landing journaled, once it has landed,
 /// through the primary's clones, which outlive a retired workweave.
 fn drop_rebased_backups(ctx: &OpContext<'_>) {
     let views = &ctx.views;
@@ -10093,12 +10097,12 @@ fn retire_stopped(record: &op_state::OwnerRecord) -> bool {
 /// `rwv abort` was invoked from.
 #[derive(Clone, Copy)]
 enum AbortSide {
-    /// The workspace the op replayed in: the owner, savepointed under the base
-    /// op id.
+    /// The workspace the op replayed in: the owner, whose starting state is filed under the
+    /// base op id.
     Replay,
-    /// The workspace a `land` advanced, savepointed under
+    /// The workspace a `land` advanced, whose starting state is filed under
     /// [`SavepointKey::LandTarget`] so that worktree pairs sharing one refdb
-    /// don't collide on savepoint ref names. Its tips are the relock
+    /// don't collide on starting state ref names. Its tips are the relock
     /// step's `members`.
     LandTarget,
 }
@@ -10161,9 +10165,9 @@ impl AbortTally {
 }
 
 /// Execute `rwv abort`: put every ref the in-flight op saved back at its
-/// savepoint, in every workspace of the op, from whichever of them it is
-/// invoked in. A tip the op did not write that holds commits its savepoint
-/// does not reach is kept as a backup first, and named. `leave_target` ends
+/// starting state, in every workspace of the op, from whichever of them it is
+/// invoked in. A tip the op did not write that holds commits its starting state
+/// does not reach is kept as a restore point first, and named. `leave_target` ends
 /// a landing whose target moved since by restoring its source alone.
 pub fn run_abort(
     ctx: &WorkspaceContext,
@@ -10186,7 +10190,7 @@ pub fn run_abort(
 #[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum AbortHow {
-    /// Every repo put back at its savepoint.
+    /// Every repo put back at its starting state.
     Restored,
     /// A landing's source restored, its target left as it stands.
     LeftTarget,
@@ -10377,7 +10381,7 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                 for key in listing.keys {
                     if keys.as_ref().is_none_or(|keys| keys.contains(&key)) {
                         left.push(format!(
-                            "  {}: savepoint {key}{}",
+                            "  {}: starting state {key}{}",
                             repo.display(),
                             savepoint_standing(vcs.as_ref(), views, &repo, &key)
                         ));
@@ -10388,7 +10392,7 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                     .unwrap_or_default()
                 {
                     left.push(format!(
-                        "  {}: backup {} at {}",
+                        "  {}: restore point {} at {}",
                         repo.display(),
                         listed.backup.name,
                         listed.backup.tip.short_display()
@@ -10407,16 +10411,16 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
     op_state::clear_owner(owner.as_path());
     eprintln!(
         "discarded the operation record at {record}. Nothing the operation moved was put \
-         back: without its record, how far it got cannot be read from it. Each savepoint \
+         back: without its record, how far it got cannot be read from it. Each starting state \
          listed below says whether the checkout and each branch it filed still stand at the \
          tip it recorded."
     );
     if !left.is_empty() {
         eprintln!(
-            "left as they stand, to look at:\n{}\n`rwv doctor` reports each savepoint no \
+            "left as they stand, to look at:\n{}\n`rwv doctor` reports each starting state no \
              record claims, and `rwv doctor --fix` keeps each tip one holds that no branch \
-             reaches as a backup, then drops it; `rwv backup list` and `rwv backup drop` \
-             act on the backups.",
+             reaches as a restore point, then drops it; `rwv restore-point list` and `rwv restore-point drop` \
+             act on the restore points.",
             left.join("\n")
         );
     }
@@ -10434,7 +10438,7 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
 /// The project an abort enumerates. Where the working `rwv.toml` does not
 /// parse, conflict markers or a merge or replay's unparseable result
 /// included, its manifest is read at the checked-out commit while the
-/// project repo is stopped in a VCS operation, else at the savepoint `key`,
+/// project repo is stopped in a VCS operation, else at the starting state `key`,
 /// which parsed when the operation began; where neither reads, a missing
 /// project repo or file included, it names no member. It never reads
 /// `rwv.lock`, which a stopped replay may leave holding conflict markers.
@@ -10475,7 +10479,7 @@ fn project_to_abort(
         Some(manifest) => manifest,
         None => {
             outln!(
-                "  {}: {} neither reads here nor at the operation's savepoint, so abort names \
+                "  {}: {} neither reads here nor at the operation's starting state, so abort names \
                  no member of it and puts back only what it can find",
                 dir.display(),
                 Manifest::FILE_NAME
@@ -10493,10 +10497,10 @@ fn project_to_abort(
 
 /// Put back the relock an operation wrote into `project_dir`'s rwv.lock and
 /// had not committed: the file and its next-commit version both return to
-/// what HEAD holds, ahead of the restore to the savepoint under `key`. The
+/// what HEAD holds, ahead of the restore to the starting state under `key`. The
 /// relock stages exactly the file it writes, so a file that differs from
 /// its next-commit version, or does not parse, holds something else: the
-/// whole state is kept first as a backup, whose name is returned.
+/// whole state is kept first as a restore point, whose name is returned.
 fn put_back_uncommitted_relock(
     views: &crate::views::Views,
     project_dir: &Path,
@@ -10651,7 +10655,7 @@ fn abort_op(
             if let Some(kept) = put_back_uncommitted_relock(views, &dir, &key)? {
                 outln!(
                     "  (project): the relock it had written and not committed is put back; \
-                     what rwv.lock held besides is kept as backup {kept}"
+                     what rwv.lock held besides is kept as restore point {kept}"
                 );
             }
         }
@@ -10959,8 +10963,8 @@ fn abort_op(
 }
 
 /// Drop, in each repo of the op's project in `workspace`, every `rebased`
-/// backup a branch reaches: abort put that branch back where the rebase
-/// found it, so the backup holds nothing a branch does not.
+/// restore point a branch reaches: abort put that branch back where the rebase
+/// found it, so the restore point holds nothing a branch does not.
 fn drop_reached_rebased_backups(
     views: &crate::views::Views,
     workspace: &Path,
@@ -10983,7 +10987,7 @@ fn drop_reached_rebased_backups(
             continue;
         };
         for listed in listed.into_iter().filter(|listed| {
-            listed.redundant() && listed.backup.mark == Some(crate::vcs::BackupMark::Rebased)
+            listed.redundant() && listed.backup.mark == Some(crate::vcs::RestorePointMark::Rebased)
         }) {
             let _ = crate::backup::drop_proved(vcs.as_ref(), views, dir, &listed.backup, |w| {
                 crate::vcs::DestroyProof::spent_rebased_backup(vcs.as_ref(), dir, w)
@@ -10992,7 +10996,7 @@ fn drop_reached_rebased_backups(
     }
 }
 
-/// Name each `rebased` backup the op made that holds a commit no branch
+/// Name each `rebased` restore point the op made that holds a commit no branch
 /// reaches once abort has restored, with the command that shows it.
 fn name_unreached_rebased_backups(
     views: &crate::views::Views,
@@ -11006,7 +11010,7 @@ fn name_unreached_rebased_backups(
             RepoKey::Member(path) => match record.backend(&made.repo) {
                 Ok(vcs) => (owner.join(path.as_path()), vcs),
                 Err(e) => {
-                    eprintln!("  {path}: backup {} is not named: {e:#}", made.name);
+                    eprintln!("  {path}: restore point {} is not named: {e:#}", made.name);
                     continue;
                 }
             },
@@ -11026,26 +11030,26 @@ fn name_unreached_rebased_backups(
         }
         let repo = RepoOperand::of(&made.repo, &record.project);
         outln!(
-            "  {side}{repo}: what the operation rebased is kept as backup {}; this shows it: {}",
+            "  {side}{repo}: what the operation rebased is kept as restore point {}; this shows it: {}",
             made.name,
             backup_show(&repo, &dir, &made.name)
         );
     }
 }
 
-/// The command that shows backup `name` of the repo `named` names, checked
+/// The command that shows restore point `name` of the repo `named` names, checked
 /// out at `dir`, from the workspace that holds it.
 fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
     let depth = Path::new(&named.to_string()).components().count();
     let workspace = dir.ancestors().nth(depth).unwrap_or(dir);
     format!(
-        "rwv -C {} backup show {named} {name}",
+        "rwv -C {} restore-point show {named} {name}",
         crate::workspace::quoted(workspace)
     )
 }
 
 /// The line saying what abort did to the checkout `at` names, and, where it
-/// kept what that discarded, the backups holding it and the command that
+/// kept what that discarded, the restore points holding it and the command that
 /// shows each.
 fn kept_line(at: &RepoAt, what: &str, kept: &[&crate::vcs::BackupName]) -> String {
     let label = &at.label;
@@ -11059,7 +11063,7 @@ fn kept_line(at: &RepoAt, what: &str, kept: &[&crate::vcs::BackupName]) -> Strin
         format!(" ({what})")
     };
     format!(
-        "  {label}: what abort discarded is kept as backup {}{said}; this shows it: {}",
+        "  {label}: what abort discarded is kept as restore point {}{said}; this shows it: {}",
         names.join(", "),
         backup_show(&at.named, &at.dir, &{
             let mut once = names.clone();
@@ -11107,11 +11111,11 @@ pub(crate) enum MadePlan {
 
 /// One thing `rwv abort` does, each judged before the first is done.
 pub(crate) enum AbortStep {
-    /// Every checkout and branch of one store restored to its savepoints
+    /// Every checkout and branch of one store restored to its starting states
     /// under one key, as one plan.
     Restore(StoreRestore),
-    /// A target checkout this landing never moved: left, what its savepoint
-    /// held kept where no branch reaches it, and the savepoint dropped.
+    /// A target checkout this landing never moved: left, what its starting state
+    /// held kept where no branch reaches it, and the starting state dropped.
     LeaveCheckout {
         at: RepoAt,
         key: SavepointKey,
@@ -11119,7 +11123,7 @@ pub(crate) enum AbortStep {
         head: Option<ResolvedRevisionId>,
         says_where: bool,
     },
-    /// A branch savepoint the op filed and never journaled a write to.
+    /// A branch starting state the op filed and never journaled a write to.
     UnwrittenRef {
         at: RepoAt,
         key: SavepointKey,
@@ -11457,7 +11461,7 @@ impl AbortPlan {
 ///
 /// `moved_in_target` is the landing's journal of the target repos whose branch
 /// it moved, `None` where the record could not be read. On the target side a
-/// repo the journal does not name, at neither its savepoint nor its converged
+/// repo the journal does not name, at neither its starting state nor its converged
 /// tip, was moved by someone else and never by the landing: it is left where
 /// it stands, and is no foreign tip.
 #[allow(clippy::too_many_arguments)]
@@ -11605,7 +11609,7 @@ fn step_stopped_here(
     })
 }
 
-/// Plan the restore of one checkout to its savepoint under `key`: every
+/// Plan the restore of one checkout to its starting state under `key`: every
 /// tip `record` names as the op's moves back, and only a stop one of its
 /// steps keyed is canceled.
 fn plan_checkout(
@@ -11677,7 +11681,7 @@ fn plan_checkout(
 }
 
 /// Plan putting back each branch of the store of `dir`, a checkout of
-/// `repo`, that the op filed a savepoint of under `key` before it moved it
+/// `repo`, that the op filed a starting state of under `key` before it moved it
 /// as a ref.
 #[allow(clippy::too_many_arguments)]
 fn plan_moved_refs(
@@ -11700,7 +11704,7 @@ fn plan_moved_refs(
     let (store, saved) = match read {
         Ok(read) => read,
         Err(e) => {
-            plan.unread(false, label, format!("its branch savepoints: {e:#}"));
+            plan.unread(false, label, format!("its branch starting states: {e:#}"));
             return;
         }
     };
@@ -11864,7 +11868,7 @@ fn op_wrote(
     wrote
 }
 
-/// Put back as a ref the branch a checkout's savepoint stood on, where the
+/// Put back as a ref the branch a checkout's starting state stood on, where the
 /// checkout was left standing off it: the op's move of the branch is undone
 /// whatever the checkout is attached to now. A branch at a tip the op did
 /// not write, gone, or held by a checkout is left, and said so.
@@ -12004,19 +12008,19 @@ fn attached_by(record: &op_state::OwnerRecord, dir: &Path) -> Option<crate::vcs:
         })
 }
 
-/// What one line of a store's restore restores, the tip its savepoint
+/// What one line of a store's restore restores, the tip its starting state
 /// holds, and how its report names it.
 pub(crate) struct LineAt {
     at: RepoAt,
     saved: Option<CommitId>,
     branch: Option<crate::vcs::RawRefName>,
-    /// The branch a checkout's savepoint stood on, where the checkout now
+    /// The branch a checkout's starting state stood on, where the checkout now
     /// stands off it: a line that leaves the checkout still puts the branch
     /// back as a ref where the op moved it.
     left_branch: Option<LeftBranch>,
 }
 
-/// A branch a checkout's savepoint stood on at `saved`, and every tip the op
+/// A branch a checkout's starting state stood on at `saved`, and every tip the op
 /// wrote in its repo.
 pub(crate) struct LeftBranch {
     name: crate::vcs::RawRefName,
@@ -12338,7 +12342,7 @@ fn left_off_its_branch(
             .is_none_or(|saved| saved.id() != head.id())
 }
 
-/// Plan putting back, from its savepoint under `key`, a branch a landing
+/// Plan putting back, from its starting state under `key`, a branch a landing
 /// fast-forwarded in place: in a workspace that has since gone, through any
 /// checkout left of its store, or through `left`, the checkout there its
 /// operator moved off the branch, which stays as it stands.
@@ -12407,8 +12411,8 @@ fn plan_in_place_as_ref(
     );
 }
 
-/// Keep `saved`, a savepoint's tip abort is about to drop, as a backup when
-/// no branch reaches it, so dropping a savepoint someone else's move left
+/// Keep `saved`, a starting state's tip abort is about to drop, as a restore point when
+/// no branch reaches it, so dropping a starting state someone else's move left
 /// behind leaves no commit on no ref.
 fn keep_unreached(
     vcs: &dyn Vcs,
@@ -12427,7 +12431,7 @@ fn keep_unreached(
     }
     let kept = views.store_write(vcs, dir, |store, _| store.keep(source, saved.id(), None))?;
     outln!(
-        "  {named}: {} it held before this operation is kept as backup {}",
+        "  {named}: {} it held before this operation is kept as restore point {}",
         saved.id().short(),
         kept.backup().name
     );
@@ -12435,7 +12439,7 @@ fn keep_unreached(
 }
 
 /// Every member an op may have moved a ref of: those a workspace's
-/// manifest lists now, those it listed when the op took its savepoint, and
+/// manifest lists now, those it listed when the op took its starting state, and
 /// those the op's record plans or composed.
 #[derive(Default)]
 struct OpMembers(std::collections::BTreeMap<RepoPath, crate::manifest::VcsType>);
@@ -12825,7 +12829,7 @@ fn judge_target(
 
 /// Each member branch of `as_left` whose restore, made with the source's
 /// checkouts and the op's ref moves put back, leaves a commit some live lock
-/// pins reached by no branch or backup, by index, with a line per pin. The
+/// pins reached by no branch or restore point, by index, with a line per pin. The
 /// locks abort itself puts back, the target's project branch, the source's
 /// and each dependent's the op carried, are exempt.
 fn pins_a_restore_strands(
@@ -12970,7 +12974,7 @@ fn pins_a_restore_strands(
                 .map(|s| {
                     format!(
                         "restoring '{branch}' leaves {}, which {} pins, reached by no branch or \
-                         backup",
+                         restore point",
                         s.commit.short(),
                         s.held_by.join(", ")
                     )
@@ -13128,7 +13132,7 @@ fn refuse_abort(
         if source_blocked {
             lines.push(
                 "  or end the operation leaving the target as it stands, the source restored, \
-                 each tip this landing wrote there kept as a backup first where no branch \
+                 each tip this landing wrote there kept as a restore point first where no branch \
                  reaches it:"
                     .to_owned(),
             );
@@ -13136,7 +13140,7 @@ fn refuse_abort(
         } else {
             lines.push(
                 "  end the operation leaving the target as it stands, the source restored, each \
-                 tip this landing wrote there kept as a backup first where no branch reaches \
+                 tip this landing wrote there kept as a restore point first where no branch reaches \
                  it:\n\trwv abort --leave-target"
                     .to_owned(),
             );
@@ -13248,8 +13252,8 @@ fn abort_leaving_target(
 }
 
 /// Leave a landing's target as it stands: each tip the landing wrote there,
-/// which the target's lock may pin, is kept as a backup where no branch
-/// reaches it, then the target's savepoints are dropped. Each savepoint's tip
+/// which the target's lock may pin, is kept as a restore point where no branch
+/// reaches it, then the target's starting states are dropped. Each starting state's tip
 /// is one the landing composed onto, so the tip it wrote holds it, or one
 /// the source's own checkouts hold, since a landing starts only from a target
 /// its pins describe.
@@ -13392,7 +13396,7 @@ fn plan_landing_refs(
                 plan.unread(
                     true,
                     named.to_string(),
-                    format!("its branch savepoints: {e:#}"),
+                    format!("its branch starting states: {e:#}"),
                 );
                 continue;
             }
@@ -13667,7 +13671,7 @@ fn run_step(
                         if let Some(kept) = removed.kept {
                             outln!(
                                 "  {}: the commits its checkout held on no branch are kept as \
-                                 backup {} (`rwv backup list`)",
+                                 restore point {} (`rwv restore-point list`)",
                                 at.label,
                                 kept.name
                             );
@@ -13833,7 +13837,7 @@ fn detach_choice(vcs: &dyn Vcs, held: &[PathBuf], branch: &str) -> String {
 }
 
 /// Leave a checkout this landing never moved where it stands: what its
-/// savepoint held is kept where no branch reaches it, then the savepoint is
+/// starting state held is kept where no branch reaches it, then the starting state is
 /// dropped.
 fn leave_checkout(
     views: &crate::views::Views,
@@ -13988,7 +13992,10 @@ fn report_branch_line(
     tally: &mut AbortTally,
 ) -> Option<String> {
     use crate::vcs::RestoreLine as L;
-    let to = savepoint.map_or_else(|| "its savepoint".to_owned(), |s| s.short().to_string());
+    let to = savepoint.map_or_else(
+        || "its starting state".to_owned(),
+        |s| s.short().to_string(),
+    );
     match line {
         L::MoveBack { .. } => Some(format!("'{branch}' restored to {to}")),
         L::Foreign { at: tip } => {
@@ -14020,7 +14027,10 @@ fn report_branch_line(
                         )
                         .replace("<checkout>", &at.dir.display().to_string())
                         .replace("<name>", branch.as_str())
-                        .replace("<sha>", savepoint.map_or("<savepoint>", |s| s.as_str()))
+                        .replace(
+                            "<sha>",
+                            savepoint.map_or("<starting state>", |s| s.as_str())
+                        )
                     ),
                 ));
             } else {
@@ -14111,7 +14121,7 @@ fn report_line(
                 (
                     "it is gone".to_owned(),
                     format!(
-                        "put '{branch}' back at the savepoint:\n\t{}",
+                        "put '{branch}' back at the starting state:\n\t{}",
                         crate::vcs::spelled(
                             vcs,
                             crate::vcs::Action::CreateBranch {
@@ -14123,7 +14133,7 @@ fn report_line(
                         .replace("<name>", branch.as_str())
                         .replace(
                             "<sha>",
-                            savepoint.map_or("<savepoint>", |saved| saved.as_str())
+                            savepoint.map_or("<starting state>", |saved| saved.as_str())
                         )
                     ),
                 )
@@ -14139,7 +14149,7 @@ fn report_line(
                 )
             };
             eprintln!(
-                "  {label}: is off '{branch}', where its savepoint was taken, and cannot be \
+                "  {label}: is off '{branch}', where its starting state was taken, and cannot be \
                  switched back: {why}; it is left as it is"
             );
             tally.blocked.push((named.clone(), choice));
@@ -14175,7 +14185,7 @@ fn report_line(
                 tally.blocked.push((
                     named.clone(),
                     "end that write, leaving the checkout as it stands and keeping what it \
-                     held as a backup, and restore it:\n\trwv abort --abandon-interrupted"
+                     held as a restore point, and restore it:\n\trwv abort --abandon-interrupted"
                         .to_owned(),
                 ));
             } else {
@@ -14266,7 +14276,7 @@ fn print_abort_noise_summary(summary: &AbortNoiseSummary) {
     let mut parts: Vec<String> = Vec::new();
     if summary.no_savepoint > 0 {
         parts.push(format!(
-            "{} repo(s) skipped (no savepoint)",
+            "{} repo(s) skipped (no starting state)",
             summary.no_savepoint
         ));
     }
@@ -14699,7 +14709,7 @@ fn ff_advance_repo(
     })
 }
 
-/// Whether what a savepoint holds still stands: the checkout at the tip it
+/// Whether what a starting state holds still stands: the checkout at the tip it
 /// recorded, and each branch it filed at the tip it recorded for it. What
 /// stands there is what the operation had not yet moved.
 fn savepoint_standing(

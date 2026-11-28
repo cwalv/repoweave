@@ -498,11 +498,11 @@ plans each checkout and what it keeps.
 Abort puts every checkout back to its savepoint. It does not decide whose a
 tip is, and no decision to keep reads the op record: it keeps whatever the
 move discards. Before a reset, the tip goes in the branch's slot
-(`GitVcs::keep_in_slot`, mark `BackupMark::Aborted`) where it holds a commit
+(`GitVcs::keep_in_slot`, mark `RestorePointMark::Aborted`) where it holds a commit
 that neither the savepoint nor any other branch or remote-tracking branch
 reaches; the working copy a reset, a switch or a
 cancel discards goes in the checkout's slot (`GitVcs::keep_working_copy`,
-mark `BackupMark::AbortedWorkingCopy`), named for the branch the checkout is
+mark `RestorePointMark::AbortedWorkingCopy`), named for the branch the checkout is
 on, or that its stopped rebase moves. A slot is a fixed name per branch,
 written by `update-ref` over whatever it held, so the next abort overwrites
 it; both are judged and written at execute time, just before the move, so a
@@ -546,7 +546,7 @@ the show command (`name_unreached_rebased_backups`); the journal chooses only
 that line, never what is kept.
 
 **Output.** One line per repo abort keeps something for
-(`sync::kept_line`), naming the slots and the one `rwv backup show` line
+(`sync::kept_line`), naming the slots and the one `rwv restore-point show` line
 that lists, for each, the paths it holds with how each differs from the
 checkout and the commits it holds that no branch reaches; a repo restored with nothing kept prints `restored`, and untouched
 repos are counted in the summary line.

@@ -91,7 +91,7 @@ disk. It moves no local branch, checkout or lock.
 - *Cross-repo dependency ordering?* No — each repo's fetch is independent;
   fetches into one object store run one at a time.
 - *rwv-owned state?* A remote-tracking branch the remote rewrote keeps its
-  old tip as a `superseded` backup.
+  old tip as a `superseded` restore point.
 
 Pass. The "fetch all my repos" composition exists (`rwv status --json
 | jq -r '.repos[].absolute_path' | xargs ...`) but has to spell the remote name
@@ -304,24 +304,24 @@ commits the members do not hold.
 ### `rwv abort`
 
 Rolls the operation in progress back in every workspace it touched, keeping
-what it discards as backups.
+what it discards as restore points.
 
 - *Cross-repo ordering?* Yes — every repo the operation moved, from its
-  savepoints.
-- *rwv-owned state?* The operation record and the savepoints are rwv's.
+  starting states.
+- *rwv-owned state?* The operation record and the starting states are rwv's.
 
 Strong pass: no composition knows which repos an rwv operation moved.
 
-### `rwv backup list`, `rwv backup show`, `rwv backup restore`, `rwv backup drop` and `rwv backup prune`
+### `rwv restore-point list`, `rwv restore-point show`, `rwv restore-point restore`, `rwv restore-point drop` and `rwv restore-point prune`
 
-The backups rwv keeps before any step that would leave a commit or an edit
+The restore points rwv keeps before any step that would leave a commit or an edit
 unpreserved: list, show what one holds against the checkout, put versions
 back (keeping what stands first), drop one, prune the redundant ones.
 
-- *rwv-owned state?* The backups are rwv's refs and records; a drop is
-  refused while a stopped operation names the backup.
+- *rwv-owned state?* The restore points are rwv's refs and records; a drop is
+  refused while a stopped operation names the restore point.
 
-Pass. The VCS can show a ref, but not which backup an operation needs, and
+Pass. The VCS can show a ref, but not which restore point an operation needs, and
 `restore` keeps what stands before writing.
 
 ### `rwv adopt`

@@ -68,12 +68,12 @@ pub struct Mutants {
     pub finish_overwrites: bool,
     pub no_group_rule: bool,
     pub recover_ignores_moved: bool,
-    /// A set-aside's S0 takes a new backup on every run, even where one it
+    /// A set-aside's S0 takes a new restore point on every run, even where one it
     /// took before the kill holds the same state.
     pub backup_unkeyed: bool,
-    /// An advance under a backup warrant whose backup was never kept.
+    /// An advance under a restore point warrant whose restore point was never kept.
     pub warrant_unkept: bool,
-    /// A verb meeting the set-aside's marker whose backup ref is gone goes
+    /// A verb meeting the set-aside's marker whose restore point ref is gone goes
     /// on without re-creating it.
     pub recover_skips_reanchor: bool,
 }
@@ -88,10 +88,10 @@ pub struct Cfg {
     /// Reruns of the operation after a kill before its marker.
     pub reruns: u8,
     /// The branch's tip holds a commit only it reaches, so an advance off
-    /// it is not a fast-forward and moves under a backup warrant.
+    /// it is not a fast-forward and moves under a restore point warrant.
     pub warrant: bool,
-    /// How often the operator deletes the backup ref of the set-aside's
-    /// backup while its marker names it.
+    /// How often the operator deletes the restore point ref of the set-aside's
+    /// restore point while its marker names it.
     pub unanchors: u8,
     pub mutants: Mutants,
 }
@@ -203,17 +203,17 @@ pub struct S {
     edits_left: u8,
     moves_left: u8,
     kills: u8,
-    /// Every backup this operation's S0 wrote across its runs, by what it
+    /// Every restore point this operation's S0 wrote across its runs, by what it
     /// holds.
     backups_taken: BTreeSet<([C; P], [Idx; P])>,
-    /// S0 wrote a backup of a state one it wrote already holds.
+    /// S0 wrote a restore point of a state one it wrote already holds.
     backup_twice: bool,
     /// The operation ended: unmarked, or its marker abandoned.
     ended: bool,
     reruns_left: u8,
     /// A commit only the branch at S reaches, holding a typed version.
     tip_only: Option<u8>,
-    /// The set-aside's backup ref is gone while its marker names it.
+    /// The set-aside's restore point ref is gone while its marker names it.
     unanchored: bool,
     unanchors_left: u8,
     verb_since_unanchor: bool,
@@ -248,7 +248,7 @@ fn keep_idx(s: &mut S, i: &Idx) {
 }
 
 /// The finish rule: at S write T, at T done, else left and kept in the finish's
-/// backup.
+/// restore point.
 fn finish_file(s: &mut S, p: usize, cfg: &Cfg) -> String {
     if s.f[p] == start_c(p) || cfg.mutants.finish_overwrites && s.f[p] != target_c(p) {
         s.f[p] = target_c(p);
@@ -365,11 +365,11 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             s.backup = Some(now.clone());
             goto(s, Pc::Mark);
             if held && !cfg.mutants.backup_unkeyed {
-                "a backup of this state from before the kill found: reused".into()
+                "a restore point of this state from before the kill found: reused".into()
             } else {
                 s.backup_twice |= held;
                 s.backups_taken.insert(now);
-                "SetAside backup".into()
+                "SetAside restore point".into()
             }
         }
         Pc::Mark => {
@@ -379,7 +379,7 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         }
         Pc::TakeOut(i) => {
             let p = i as usize;
-            let (bf, bi) = s.backup.clone().expect("S0 took the backup");
+            let (bf, bi) = s.backup.clone().expect("S0 took the restore point");
             let l = if s.f[p] == bf[p] && s.ix[p] == bi[p] {
                 s.f[p] = start_c(p);
                 s.ix[p] = Idx::Stage0(start_c(p));
@@ -557,7 +557,10 @@ fn operator(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
         t.unanchored = true;
         t.unanchors_left -= 1;
         t.verb_since_unanchor = false;
-        out.push((t, "operator deletes the set-aside backup's ref".into()));
+        out.push((
+            t,
+            "operator deletes the set-aside restore point's ref".into(),
+        ));
     }
     if s.edits_left > 0 {
         for p in 0..P {
@@ -955,7 +958,7 @@ impl Model for BracketModel {
         if t.proc.is_none() && t.verb_since_unanchor && t.unanchored {
             v.push(Violation {
                 kind: "WRONG-WRITE",
-                key: "a verb met the set-aside's backup with its ref gone and left it unanchored"
+                key: "a verb met the set-aside's restore point with its ref gone and left it unanchored"
                     .into(),
                 recovery: None,
             });
@@ -963,7 +966,7 @@ impl Model for BracketModel {
         if t.backup_twice {
             v.push(Violation {
                 kind: "DUPLICATE-BACKUP",
-                key: "a rerun took a second backup of a state one backup of the operation holds"
+                key: "a rerun took a second restore point of a state one restore point of the operation holds"
                     .into(),
                 recovery: None,
             });

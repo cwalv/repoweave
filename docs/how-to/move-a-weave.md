@@ -1,6 +1,6 @@
 # Move a weave
 
-Move or rename the directory that holds a weave, or restore it from a backup at another path, with an ordinary `mv`. Moving the weave root, or the directory that holds both it and its workweaves, leaves records that name the old place: each workweave's marker, the project clone's list of workweaves, the links git keeps between a workweave's checkouts and the clones they came from, and the paths of an operation left parked. One command run from the moved weave root carries all of them:
+Move or rename the directory that holds a weave, or restore it from a restore point at another path, with an ordinary `mv`. Moving the weave root, or the directory that holds both it and its workweaves, leaves records that name the old place: each workweave's marker, the project clone's list of workweaves, the links git keeps between a workweave's checkouts and the clones they came from, and the paths of an operation left parked. One command run from the moved weave root carries all of them:
 
 ```bash
 mv ~/code/weave ~/src/weave

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Roll the operation in progress back to the savepoint refs it wrote at its
+Roll the operation in progress back to the starting state refs it wrote at its
 start, in every workspace it touched: `rwv sync`, `rwv land`, `rwv pull` or
 `rwv update --remote` with `--merge-upstream` or `--reset-to-upstream`,
 `rwv cherry-pick`, `rwv member move`, and `rwv adopt`, each of which leaves an operation
@@ -23,23 +23,23 @@ workspace and the recorded target are rolled back, whichever of the two
 ### What is restored
 
 For each member repo and the project repo in every involved workspace, abort
-puts the checkout back at its savepoint, and keeps first whatever that
+puts the checkout back at its starting state, and keeps first whatever that
 discards, whoever made it: the operation, you, or another tool. The outcome by
 what the checkout holds:
 
 | Current state | Outcome |
 |---|---|
-| At the savepoint | `untouched`; HEAD not touched |
-| At a tip holding a commit that neither the savepoint nor any other branch reaches | reset to the savepoint, the tip kept first in the branch's backup slot |
-| At any other tip | `restored`: reset to the savepoint; nothing is lost |
-| Stopped in a rebase, merge or copy | canceled as the VCS's own abort would, its working copy (or, with no edits, the commits the stopped operation made) kept first in the checkout's backup slot, from whichever workspace abort runs in; then the tip it returns to is judged as above |
-| Stopped in an operation begun at the savepoint, in a repo the op never integrates (or with no savepoint) | `left stopped in a <operation>, which this operation never starts there`; left as it is |
+| At the starting state | `untouched`; HEAD not touched |
+| At a tip holding a commit that neither the starting state nor any other branch reaches | reset to the starting state, the tip kept first in the branch's restore point slot |
+| At any other tip | `restored`: reset to the starting state; nothing is lost |
+| Stopped in a rebase, merge or copy | canceled as the VCS's own abort would, its working copy (or, with no edits, the commits the stopped operation made) kept first in the checkout's restore point slot, from whichever workspace abort runs in; then the tip it returns to is judged as above |
+| Stopped in an operation begun at the starting state, in a repo the op never integrates (or with no starting state) | `left stopped in a <operation>, which this operation never starts there`; left as it is |
 | In the target workspace of a `land`, in a repo whose branch the landing never fast-forwarded | `left at <tip>, where something other than this landing moved it`; not the op's, so not restored |
 
 A branch moved as a ref is put back the same way, its tip kept first in its
 slot where nothing else reaches it.
 
-### The backup slots
+### The restore point slots
 
 Each branch has one slot, `<branch>/aborted`, for the tip abort last reset
 it from, and each checkout one, `<branch>/aborted-working-copy`, for the
@@ -47,11 +47,11 @@ working copy abort last discarded there (named for the branch the checkout
 is on). The next abort that keeps something there overwrites it: a slot is
 one deep, like the VCS's own record of the last tip a reset moved off. What
 an earlier abort kept and a later one overwrote stays in the VCS's own
-history of that slot until that expires, which `rwv backup show <repo>
-<name>` shows for `<branch>/aborted` and `<branch>/aborted-working-copy`. `rwv backup list` shows the slots with the
-other backups, `rwv backup drop` drops one with its history, and
-`rwv backup prune` takes one only once a branch reaches what it holds, as it
-takes any backup that holds nothing a branch does not.
+history of that slot until that expires, which `rwv restore-point show <repo>
+<name>` shows for `<branch>/aborted` and `<branch>/aborted-working-copy`. `rwv restore-point list` shows the slots with the
+other restore points, `rwv restore-point drop` drops one with its history, and
+`rwv restore-point prune` takes one only once a branch reaches what it holds, as it
+takes any restore point that holds nothing a branch does not.
 
 Abort does not tell your work from the operation's: each repo the operation
 moved onto commits nothing else reaches, or left stopped, gets a slot and one
@@ -68,7 +68,7 @@ every repo is restored.
 
 ### What is **not** restored
 
-- **Uncommitted working-tree changes.** The savepoint records commits, not
+- **Uncommitted working-tree changes.** The starting state records commits, not
   edits. Edits a reset or cancel would discard are kept in the checkout's
   slot, not restored into the working tree.
 - **Side effects outside the git history**: integration-generated files,
@@ -76,7 +76,7 @@ every repo is restored.
 
 ### Abort is planned whole, then executed
 
-Before it writes anything, abort plans every step on both sides: each checkout's restore, each branch moved as a ref, each branch moved in place in a workspace since gone or in a checkout since moved off it onto a tip the landing did not write (put back as a ref, the checkout left as it stands), each created branch it would delete, each ref an update moved. What it cannot read blocks the plan, naming what could not be read. A file the stopped operation recorded and the working tree changed since does not block it: the working copy is kept as a backup first, then the operation is canceled. Any blocked step, or a landing's target judged moved as a unit, refuses the whole abort with one report: nothing of either side is restored, the op record is kept and `--continue` stays open.
+Before it writes anything, abort plans every step on both sides: each checkout's restore, each branch moved as a ref, each branch moved in place in a workspace since gone or in a checkout since moved off it onto a tip the landing did not write (put back as a ref, the checkout left as it stands), each created branch it would delete, each ref an update moved. What it cannot read blocks the plan, naming what could not be read. A file the stopped operation recorded and the working tree changed since does not block it: the working copy is kept as a restore point first, then the operation is canceled. Any blocked step, or a landing's target judged moved as a unit, refuses the whole abort with one report: nothing of either side is restored, the op record is kept and `--continue` stays open.
 
 Once the plan is clear abort takes the claims it needs, plans again under them, and only then begins. From that point `--continue` is closed. The target's project branch is written first. Each write checks, just before it writes, the state the plan judged; a repo that moved in between makes that one write refuse, and abort stops there: what was restored stays, nothing after it is done, and `rwv abort` run again completes the rest.
 
@@ -115,8 +115,8 @@ member branch as for the project branch:
   stopped in its retire: the landing stands and the retire finishes;
 - `rwv abort --leave-target`: the source is restored and the landing ends,
   its whole target left as it stands. Each tip the landing wrote there is
-  kept as a backup first where no branch reaches it;
-  the target's savepoints are dropped and the landing's claim and leases end.
+  kept as a restore point first where no branch reaches it;
+  the target's starting states are dropped and the landing's claim and leases end.
   It is refused, before anything moves, where abort can restore the target,
   and for an operation that is not a landing.
 
@@ -124,10 +124,10 @@ A lock other than the two abort puts back (the target's project branch and
 the source's) can pin a commit the landing wrote in the target: another
 project that lists the same member, or another branch of this one, locked it
 after the landing moved the member's branch. Where restoring the target, with
-the source put back, would leave such a pin on a commit no branch or backup
+the source put back, would leave such a pin on a commit no branch or restore point
 reaches, abort refuses before anything moves, naming each pin and the lock
 that holds it (`restoring '<branch>' leaves <commit>, which <project>
-<branch> pins, reached by no branch or backup`). `rwv land --continue` where the retire stopped, or
+<branch> pins, reached by no branch or restore point`). `rwv land --continue` where the retire stopped, or
 `rwv abort --leave-target`, ends the landing with the target and the pin as
 they stand.
 
@@ -143,17 +143,17 @@ record or in one the operation leases, ends the operation: it removes the
 record, the leases it holds on other workspaces and its landing claims, and
 moves nothing back, since only the record says which tips are the
 operation's. It lists each repo left stopped in a VCS operation and each
-savepoint and backup the repos hold. Once no record claims a savepoint,
-`rwv doctor --fix` keeps each tip it holds that no branch reaches as a backup
+starting state and restore point the repos hold. Once no record claims a starting state,
+`rwv doctor --fix` keeps each tip it holds that no branch reaches as a restore point
 and drops it. Where the record reads, the flag is refused.
 
-### A savepoint left after its operation ended
+### A starting state left after its operation ended
 
-A savepoint an earlier release kept after its operation completed (a
+A starting state an earlier release kept after its operation completed (a
 **tombstone**) is no recovery point `rwv abort` reads: the operation's record
-is gone, so `rwv abort` refuses. `rwv doctor --fix` turns it into a backup (a
-live `orphaned-savepoint`), which `rwv backup list` shows and `rwv backup drop`
-drops; nothing reads a tombstone as a backup before then.
+is gone, so `rwv abort` refuses. `rwv doctor --fix` turns it into a restore point (a
+live `orphaned-starting-state`), which `rwv restore-point list` shows and `rwv restore-point drop`
+drops; nothing reads a tombstone as a restore point before then.
 
 ## Invocation
 
@@ -166,7 +166,7 @@ rwv abort --json
 
 `abort` reads everything else it needs from `.rwv-op`. `--leave-target` ends a landing whose
 target something else moved: the source is restored and the target is left as it
-stands, each tip the landing wrote there kept as a backup first where no branch
+stands, each tip the landing wrote there kept as a restore point first where no branch
 reaches it. It is refused, before anything moves, where abort can restore the
 target, for an operation that is not a landing, and where the source's own
 restore is blocked. The target is given up only after the source was restored.
@@ -183,17 +183,17 @@ them:
   <repo-path>: restored
   <repo-path>: canceled the rebase in progress
   <repo-path>: canceled the rebase in progress and restored
-  <repo-path>: what abort discarded is kept as backup <slot>[, <slot>] (<outcome>); this shows it: rwv -C <workspace> backup show <repo-path> <slot> [<slot>...]
+  <repo-path>: what abort discarded is kept as restore point <slot>[, <slot>] (<outcome>); this shows it: rwv -C <workspace> restore-point show <repo-path> <slot> [<slot>...]
   <repo-path>: left stopped in a merge, which this operation never starts there
-  <repo-path>: what the operation rebased is kept as backup <branch>/rebased-<id>; this shows it: rwv -C <workspace> backup show <repo-path> <branch>/rebased-<id>
+  <repo-path>: what the operation rebased is kept as restore point <branch>/rebased-<id>; this shows it: rwv -C <workspace> restore-point show <repo-path> <branch>/rebased-<id>
 ```
 
-The last form names a backup the operation made before it rebased a branch
+The last form names a restore point the operation made before it rebased a branch
 that still holds a commit no branch reaches once abort has restored, such as
 a commit made at a stop that `--continue` then rebased.
 
 Run as printed, the command lists each commit the slots hold that neither the
-savepoint nor any branch or remote-tracking branch reaches, with its changes, a working copy's edits among them, so what abort
+starting state nor any branch or remote-tracking branch reaches, with its changes, a working copy's edits among them, so what abort
 moved off is recoverable from the transcript alone.
 
 For a `land`, lines for the workspace `abort` was invoked from carry no
@@ -201,11 +201,11 @@ prefix, and lines for the op's other workspace carry its side: `[target]`
 when `abort` runs in the initiating workspace, `[source]` when it runs in
 the target.
 
-Non-actionable outcomes (`untouched` and `no savepoint`) are demoted to a
+Non-actionable outcomes (`untouched` and `no starting state`) are demoted to a
 single aggregate summary line printed at the end:
 
 ```
-  summary: N repo(s) skipped (no savepoint), N repo(s) needed nothing: each already stood where the operation found it
+  summary: N repo(s) skipped (no starting state), N repo(s) needed nothing: each already stood where the operation found it
 ```
 
 The recovery-options block is printed exactly once at the end (to stderr)
@@ -215,10 +215,10 @@ operation for each way it can end (rerun `rwv abort` once the fixes are made;
 `rwv land --continue` where a landing's retire stopped; `rwv abort
 --leave-target` where the target is not restored). The choices:
 
-- a checkout off the branch its savepoint names, where that branch is gone
+- a checkout off the branch its starting state names, where that branch is gone
   or checked out elsewhere: the VCS command that puts the branch back at the
-  savepoint, or freeing the other checkout, then `rwv abort`.
-- a plan that could not be read (a broken manifest, a branch savepoint): make it
+  starting state, or freeing the other checkout, then `rwv abort`.
+- a plan that could not be read (a broken manifest, a branch starting state): make it
   readable and rerun; for a landing, `rwv abort --leave-target` ends it without
   reading the target.
 
@@ -244,7 +244,7 @@ refuses it (`resume-contradicts-record`).
 
 ## Exit codes
 
-- `0` — all repos restored successfully (or had no savepoint, i.e., nothing
+- `0` — all repos restored successfully (or had no starting state, i.e., nothing
   to restore); op-state cleared.
 - non-zero — no operation in progress, a blocked plan (`foreign-tip`, op-state
   retained), or one or more repos failed to restore.
@@ -272,7 +272,7 @@ slot, and the printed command shows it:
 
 ```
 rwv abort
-# ... github/foo/bar: what abort discarded is kept as backup main/aborted (restored); this shows it: rwv -C <workspace> backup show github/foo/bar main/aborted
+# ... github/foo/bar: what abort discarded is kept as restore point main/aborted (restored); this shows it: rwv -C <workspace> restore-point show github/foo/bar main/aborted
 ```
 
 ## Common errors
@@ -283,7 +283,7 @@ rwv abort
   elsewhere, or a landing's target moved since. The refusal moves and writes nothing, names what clears each, and
   op-state is retained so `rwv abort` reruns.
 - *abort completed with failures* — a write the plan named could not be made
-  (the repo moved after abort judged it, or a backup could not be written, in
+  (the repo moved after abort judged it, or a restore point could not be written, in
   which case abort did not reset: information-preservation is the first
   obligation). Abort stopped at that
   step: what it restored stays, nothing after it was done, op-state is

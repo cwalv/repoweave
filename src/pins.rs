@@ -528,7 +528,7 @@ pub(crate) struct RefChange<'a> {
     pub(crate) was: &'a ResolvedRevisionId,
     /// The tip it is given, `None` when it is deleted.
     pub(crate) now: Option<&'a ResolvedRevisionId>,
-    /// A backup holds `was` once the change is made.
+    /// A restore point holds `was` once the change is made.
     pub(crate) was_backed_up: bool,
 }
 
@@ -551,7 +551,7 @@ impl Stranded {
 
 /// The pin rule for one ref change in the clone at `dir`: each live pin `was`
 /// reaches that, after the change, no branch, remote-tracking branch or
-/// backup reaches, or, when a remote-tracking lock holds it and the change is
+/// restore point reaches, or, when a remote-tracking lock holds it and the change is
 /// to a remote-tracking branch, no remote-tracking branch reaches. Pins held
 /// only by locks `exempt` names do not count.
 pub(crate) fn stranded_by(
@@ -603,9 +603,9 @@ pub(crate) fn stranded_by_all(
     stranded(vcs, views, dir, live, &was, &left, exempt)
 }
 
-/// The pin rule for dropping the backups `dropping` from the clone at `dir`:
+/// The pin rule for dropping the restore points `dropping` from the clone at `dir`:
 /// each live pin one of them reaches that no branch, remote-tracking branch
-/// or other backup does.
+/// or other restore point does.
 pub(crate) fn stranded_by_dropping(
     vcs: &dyn Vcs,
     views: &crate::views::Views,

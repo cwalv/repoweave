@@ -4013,7 +4013,7 @@ fn refuse_if_checkouts_host_foreign_worktrees(
         crate::refuse!(
             RefusalKind::StandaloneInWorkweave,
             "rwv workweave delete: refusing — the following checkout(s) inside workweave {} \
-             are themselves canonical stores holding commits no remote has, and a backup \
+             are themselves canonical stores holding commits no remote has, and a restore point \
              written there would go with them:\n  {}\n\n\
              Bring those commits into the weave's own clone of each, so that \
              `rwv doctor --fix` run in the workweave makes the checkout a worktree of it, \
@@ -4142,7 +4142,7 @@ fn baseline_tips_in_store(
 }
 
 /// Delete the branch a workweave was given in `store` when the baselines'
-/// checkouts reach it, and say so when they do not. Backups, pins and the
+/// checkouts reach it, and say so when they do not. Restore points, pins and the
 /// branch it lands into are the deletion rule's; this is the lineage judgment
 /// of the verbs that take a checkout out of a store without having a weave
 /// branch to judge it by.
@@ -4295,8 +4295,8 @@ fn remove_checkout(
         remove_linked(vcs, views, store, path, key).map(|removed| {
             removed.kept.map(|kept| {
                 eprintln!(
-                    "rwv: what {} held that no branch does is kept as backup {} \
-                     (`rwv backup list`)",
+                    "rwv: what {} held that no branch does is kept as restore point {} \
+                     (`rwv restore-point list`)",
                     path.display(),
                     kept.name
                 );
@@ -4313,7 +4313,7 @@ fn remove_checkout(
 /// Remove the checkout at `path` from `store` as the operation step `key`,
 /// first finishing a create or remove of it a kill interrupted where that
 /// step's marker names it; one another call's marker names refuses
-/// `Interrupted`. What it held that no branch does is kept in the backup the
+/// `Interrupted`. What it held that no branch does is kept in the restore point the
 /// answer names.
 pub(crate) fn remove_linked(
     vcs: &dyn Vcs,
@@ -4505,7 +4505,7 @@ pub(crate) fn remake_removed(
 }
 
 /// Refuse a removal of the checkout at `dir` as a step `key` of an
-/// operation that filed no savepoint of it: its abort would have nothing to
+/// operation that filed no starting state of it: its abort would have nothing to
 /// put back.
 pub(crate) fn require_saved(
     vcs: &dyn Vcs,
@@ -4528,7 +4528,7 @@ pub(crate) fn require_saved(
     if !saved {
         return Err(crate::untokened!(
             InternalInvariant,
-            "operation {op} would remove the checkout {} it filed no savepoint of, leaving its \
+            "operation {op} would remove the checkout {} it filed no starting state of, leaving its \
              abort nothing to put back",
             dir.display()
         ));
@@ -4625,7 +4625,7 @@ pub(crate) fn prune_registrations_under(
     Ok(())
 }
 
-/// What a workweave delete discarded, by kind. Each is kept as a backup first.
+/// What a workweave delete discarded, by kind. Each is kept as a restore point first.
 #[derive(Debug, Clone, Default, serde::Serialize, schemars::JsonSchema)]
 pub struct Discarded {
     /// Uncommitted edits, by repo.
@@ -4637,7 +4637,8 @@ pub struct Discarded {
 #[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
 pub struct KeptWork {
     pub path: String,
-    /// The name `rwv backup drop` takes.
+    /// The name `rwv restore-point drop` takes.
+    #[serde(rename = "restore_point")]
     pub backup: String,
 }
 
@@ -4666,20 +4667,20 @@ impl WorkweaveDeletion {
     pub fn print(&self) {
         for kept in &self.discarded.edits {
             eprintln!(
-                "discarded edits: {} kept as backup {} (`rwv backup list`)",
+                "discarded edits: {} kept as restore point {} (`rwv restore-point list`)",
                 kept.path, kept.backup
             );
         }
         for kept in &self.discarded.detached_commits {
             eprintln!(
-                "discarded detached commits: {} kept as backup {} (`rwv backup list`)",
+                "discarded detached commits: {} kept as restore point {} (`rwv restore-point list`)",
                 kept.path, kept.backup
             );
         }
         if let Some(rule) = &self.rule {
             for deleted in self.unlanded_branches() {
                 eprintln!(
-                    "discarded unlanded branch: {} {} kept as backup {} (`rwv backup list`)",
+                    "discarded unlanded branch: {} {} kept as restore point {} (`rwv restore-point list`)",
                     deleted.path,
                     deleted.branch,
                     deleted.backup.as_deref().unwrap_or_default()
@@ -4697,7 +4698,7 @@ impl WorkweaveDeletion {
 /// Refuses to delete a workweave with uncommitted changes (in the project
 /// worktree or any manifest-repo worktree) unless `discard_uncommitted` carries
 /// the operator's consent, and one with a detached HEAD holding commits no
-/// branch reaches unless `discard_unlanded` does; each is kept as a backup
+/// branch reaches unless `discard_unlanded` does; each is kept as a restore point
 /// first. A branch of the workweave that has not landed is not a refusal: the
 /// rule keeps it, and `discard_unlanded` backs it up and deletes it. Only CLI
 /// dispatch can mint either token, so no other caller can waive either refusal.
@@ -4777,10 +4778,10 @@ pub fn delete_workweave(
     )
 }
 
-/// Keep, as backups, the work in `workweave_dir`'s checkouts that the discard
+/// Keep, as restore points, the work in `workweave_dir`'s checkouts that the discard
 /// flags consent to losing and nothing else preserves: each linked checkout's
 /// uncommitted edits, and what a detached HEAD holds that no branch reaches. A
-/// checkout that is its own store is removed with its refs, so a backup
+/// checkout that is its own store is removed with its refs, so a restore point
 /// written there would keep nothing.
 fn keep_work_before_discarding(
     views: &crate::views::Views,
@@ -4851,7 +4852,7 @@ fn keep_work_before_discarding(
 
 /// A checkout whose removal discards what its delete consented to: its
 /// edits, the commits its detached HEAD holds that no branch reaches, or
-/// both, which the removal keeps first in one backup.
+/// both, which the removal keeps first in one restore point.
 struct DiscardPlan {
     label: String,
     worktree: PathBuf,
@@ -4859,7 +4860,7 @@ struct DiscardPlan {
     detached: bool,
 }
 
-/// What each of `plans` discarded, named by the backup its removal kept.
+/// What each of `plans` discarded, named by the restore point its removal kept.
 fn discarded_as_kept(plans: &[DiscardPlan], kept: &[(PathBuf, String)]) -> Discarded {
     let mut discarded = Discarded::default();
     for plan in plans {
@@ -5007,7 +5008,7 @@ pub struct WorkweaveDeleteJsonOutput {
 pub struct DiscardedOutput {
     pub edits: Vec<KeptWork>,
     pub detached_commits: Vec<KeptWork>,
-    /// Branches that had not landed, each deleted after the backup named.
+    /// Branches that had not landed, each deleted after the restore point named.
     pub unlanded_branches: Vec<UnlandedBranch>,
 }
 
@@ -5015,6 +5016,7 @@ pub struct DiscardedOutput {
 pub struct UnlandedBranch {
     pub path: String,
     pub branch: String,
+    #[serde(rename = "restore_point")]
     pub backup: String,
 }
 
@@ -5366,7 +5368,7 @@ fn delete_workweave_inner_at(
                 refusals.add(line.clone());
             }
             refusals.note(
-                "`--discard-unlanded` keeps these commits as a backup and removes the workweave",
+                "`--discard-unlanded` keeps these commits as a restore point and removes the workweave",
             );
         }
     }

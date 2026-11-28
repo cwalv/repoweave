@@ -10,14 +10,14 @@ it destroys, and a recoverable discard.
 rwv destroys a ref only under a warrant proving that nothing becomes
 unpreserved: the deletion rule's landed clause after a pruning fetch (every
 commit on the branch is reached by the branch it lands into, and no live lock
-pins a commit only it reaches), a backup holding what the ref held, or a
+pins a commit only it reaches), a restore point holding what the ref held, or a
 named consent. Who made a ref is not recorded and is never a reason: rwv
 deletes by what a ref holds, not by who created it. An override that loses
 nothing may waive several refusals at once; one that destroys names each repo
 it destroys in. A member's attachment follows the checked-out branch's mode,
 and only an aligning verb changes it, only when clean and never leaving
 anything unpreserved. rwv moves a branch off a fast-forward only to its own
-upstream, by name, keeping a backup.
+upstream, by name, keeping a restore point.
 
 ## The policy
 
@@ -42,7 +42,7 @@ Examples in the current tree:
   manifest member or not, for uncommitted changes and for a detached HEAD
   holding commits no branch reaches before removing the workweave directory.
   Both refusals fire with actionable error messages. Its two override flags
-  keep what they consent to losing as a backup first (rule 3). A branch of the
+  keep what they consent to losing as a restore point first (rule 3). A branch of the
   workweave that has not landed is not deleted at all: the deletion rule keeps
   it, and `--discard-unlanded` is the override that backs it up and deletes it.
 - `rwv land --retire` applies the same checks and the same rule, with no
@@ -50,19 +50,19 @@ Examples in the current tree:
   branch that has not landed survives.
 - `rwv branch delete` deletes a branch only when everything on it has landed on
   the branch it lands into and no live lock pins a commit only it reaches;
-  `--discard-unlanded` lifts the first of those after a backup, and nothing
+  `--discard-unlanded` lifts the first of those after a restore point, and nothing
   lifts the second.
 - `rwv member remove --delete` refuses to delete a checkout with uncommitted
-  changes or commits no other clone reaches, a backup holding such commits
+  changes or commits no other clone reaches, a restore point holding such commits
   included, or a submodule store it removes holding what no remote has, and
   refuses to delete the canonical store while another project's manifest
   still references the repo. `rwv workweave delete` and `rwv land --retire`
   ask the submodule stores of the checkouts they remove the same.
-  `--discard-unpublished` lets that go, listing it, and keeps no backup: it
+  `--discard-unpublished` lets that go, listing it, and keeps no restore point: it
   would go with the store.
 - `rwv sync --reset-to-target <repo>` moves only the repo it names, refuses
   one with uncommitted changes, a declared branch, or a branch another weave
-  branch lands into, and keeps the tip it leaves as a backup, listing the
+  branch lands into, and keeps the tip it leaves as a restore point, listing the
   work it drops with the commands that copy it back.
 
 ### 2. Named overrides are narrow and informed
@@ -98,7 +98,7 @@ that an override bypasses is enumerated at the call site.
 
 `push --overwrite <repo>` follows the rule: it names the repo whose push
 branch it replaces, not a mode. It replaces only a diverged push branch of
-a branch nothing declares, keeps the remote tip as a backup first, and is
+a branch nothing declares, keeps the remote tip as a restore point first, and is
 leased to that tip, so a remote that moved since the fetch refuses it.
 rwv has no blanket force: `--force` on any verb is refused, and each
 refusal names the flag for the one loss it would cause.
@@ -111,22 +111,22 @@ ref surgery during phase replay — must keep what they discard
 recoverable where possible, and the operation's documentation must
 say where. Two mechanisms do it, one per kind of discard.
 
-**Named savepoints** cover what an operation itself moves. Ref surgery
+**Named starting states** cover what an operation itself moves. Ref surgery
 operations write a ref under `refs/rwv/pre-op/<op-id>` for each ref they
 may move, pointing at its pre-operation state before any destructive write
 (a checkout's names the branch it is on) —
 under `refs/rwv/pre-op/<op-id>-target` in a `land` target's repos, which
 share a ref store with the source's. The ref is tied to a specific
-operation id, and `rwv abort` knows how to roll back to it. A savepoint
+operation id, and `rwv abort` knows how to roll back to it. A starting state
 lasts one operation.
 
-**Backups** cover a discard the operator consents to, and what
-`rwv abort` discards. A backup is a ref
+**Restore points** cover a discard the operator consents to, and what
+`rwv abort` discards. A restore point is a ref
 an rwv verb makes before any step that would leave a commit or an
 uncommitted edit unpreserved — reached by no branch, no remote-tracking
-branch and no other backup. It lives under `refs/rwv/backup/<branch>/<id>`
+branch and no other restore point. It lives under `refs/rwv/backup/<branch>/<id>`
 (`<branch>` is `HEAD` for a detached HEAD), outside every namespace a
-user ref lives in, and `rwv backup list` shows it with the commits only
+user ref lives in, and `rwv restore-point list` shows it with the commits only
 it holds. These discards make one first:
 
 - `rwv workweave delete --discard-unlanded` and `rwv branch delete
@@ -134,7 +134,7 @@ it holds. These discards make one first:
   and what a detached HEAD holds that no branch reaches;
 - `rwv workweave delete --discard-uncommitted` keeps the edits of each
   checkout as a commit on its HEAD (untracked files included, ignored
-  ones not), then the backup ref;
+  ones not), then the restore point ref;
 - `rwv abort` keeps the tip it resets a branch from, wherever that tip
   holds a commit no other branch reaches, and the working copy it discards
   in a checkout of either workspace of the operation (an ignored file it
@@ -143,24 +143,24 @@ it holds. These discards make one first:
   bar of a single-repository reset, whose last discarded tip the VCS also
   keeps one deep.
 
-The backup is written first and the delete or the reset runs only once it
-exists: a backup that cannot be written stops the verb with nothing
+The restore point is written first and the delete or the reset runs only once it
+exists: a restore point that cannot be written stops the verb with nothing
 changed.
 
-A backup stays until it is dropped. `rwv backup drop <repo> <name>...`
-drops the named backups of one repo, `--all` instead of names drops all
-of them, and `rwv backup
+A restore point stays until it is dropped. `rwv restore-point drop <repo> <name>...`
+drops the named restore points of one repo, `--all` instead of names drops all
+of them, and `rwv restore-point
 prune` drops those a branch or remote-tracking branch reaches in full,
 after a pruning fetch. Both obey the **pin rule**: nothing is dropped
 that would leave a commit some project's live lock pins reached by no
-branch, no remote-tracking branch and no backup — in any project of the
+branch, no remote-tracking branch and no restore point — in any project of the
 weave, not only the one the verb runs in. The refusal names the locks.
 
 Operations that *cannot* leave a recoverable artifact — e.g., disk
 removal of a fully unreferenced workweave directory after every
 precondition has confirmed the work is merged — say so explicitly in
 the verb's documentation. The bar for "cannot" is high: a missing
-savepoint is a defect, not a tradeoff.
+starting state is a defect, not a tradeoff.
 
 ## Related
 
@@ -168,6 +168,6 @@ savepoint is a defect, not a tradeoff.
   the safe-class / live-class classifier that gates several of the
   preconditions above.
 - [sync-semantics](./joints/sync-semantics.md) — the
-  phase model that the `refs/rwv/pre-op/<op-id>` savepoint protects.
-- [`rwv backup`](../reference/cli.md#rwv-backup) — listing, dropping and
-  pruning backups.
+  phase model that the `refs/rwv/pre-op/<op-id>` starting state protects.
+- [`rwv restore-point`](../reference/cli.md#rwv-restore-point) — listing, dropping and
+  pruning restore points.
