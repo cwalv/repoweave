@@ -971,7 +971,9 @@ rwv's to perform, and in the unrecoverable case the target is not derivable.
 **Warning. Auto-fixable.** A registered workweave whose project checkout is
 gone: a `rwv workweave delete`, or a landing run with `--retire`, was cut short
 after it removed the workweave's checkouts and before the workweave itself was
-gone. Its marker and its index entry still name it.
+gone. Its marker and its index entry still name it. A workweave an operation is
+stopped in is not reported: that operation's own `--continue` or `rwv abort`
+ends it, and `op-stopped` names them.
 
 **What to do:** `rwv workweave delete <name> --project <project>` finishes it,
 and `rwv doctor --fix` runs that delete. The delete refuses, as it always does,
