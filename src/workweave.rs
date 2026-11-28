@@ -5645,7 +5645,10 @@ fn delete_workweave_inner_at(
                 let _ = std::env::set_current_dir(parent);
             }
         }
-        crate::trash::remove_tree(&workweave_dir)?;
+        crate::trash::remove_dir_keeping_path(
+            &workweave_dir,
+            &[crate::workspace::WORKWEAVE_MARKER_FILE],
+        )?;
     }
 
     // Retire the registry entry. Best-effort: a delete that removes the

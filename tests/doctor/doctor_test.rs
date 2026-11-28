@@ -1352,6 +1352,10 @@ mod doctor_json {
         ProjectlessDir {
             absolute_path: String,
         },
+        AbandonedTrash {
+            absolute_path: String,
+            trees: Vec<String>,
+        },
         UnnameableProject {
             absolute_path: String,
             derived: String,

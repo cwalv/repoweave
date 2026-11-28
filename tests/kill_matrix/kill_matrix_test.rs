@@ -1542,15 +1542,12 @@ fn ends_clean(shape: &Shape, seat_gone: bool) -> Vec<Step> {
     steps
 }
 
-/// A retiring landing killed with its seat moved into the weave's trash: the
-/// landing is over, and the deletion of the seat it was finishing is ended by
-/// the `rwv workweave delete` `rwv doctor` names for the missing directory,
-/// which empties the trash too.
+/// A retiring landing killed with its seat's entries moved into the trash
+/// beside it: the landing is over, its seat holds only its marker, and
+/// `rwv workweave delete` ends the deletion, emptying the trash too.
 fn seat_delete_finished() -> Vec<Step> {
     vec![
-        Step::rwv(&a(), &["doctor", "--all"])
-            .claim(Claim::OutputContains("abandoned-trash"))
-            .claim(Claim::OutputContains("workweave delete w1 --project proj")),
+        Step::rwv(&a(), &["doctor", "--all"]).claim(Claim::OutputContains("abandoned-trash")),
         Step::rwv(&a(), &["workweave", "delete", "w1", "--project", "proj"]).expect(Exit::Succeeds),
     ]
 }
