@@ -4510,7 +4510,7 @@ fn scan_registry_reconciliation(
                     if project_dir(path.as_path(), &project)
                         .symlink_metadata()
                         .is_err()
-                        && crate::op_state::check_no_op_in_progress(&[path.as_path()]).is_ok()
+                        && matches!(crate::op_state::read_owner(path.as_path()), Ok(None))
                     {
                         violations.push(CheckViolation::WorkweaveTreeIntegrity {
                             workweave_dir: path.as_path().to_path_buf(),
