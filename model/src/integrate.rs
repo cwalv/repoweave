@@ -57,6 +57,11 @@ pub struct Mutants {
     /// not by the state it leaves: a kill between picks, with no conflict
     /// and no stop state, is recorded as an ordinary stop.
     pub kill_read_as_stop: bool,
+    /// Only an unmerged index reads as a stop: a stop git marks otherwise
+    /// (a recorded resolution replayed with nothing unmerged, a resolution
+    /// staged, the operator's `break` or `edit` line last in the done list)
+    /// reads as cut short.
+    pub mark_read_as_cut_short: bool,
     pub no_group_rule: bool,
     /// Abort's restore line moves the branch back without keeping the tip
     /// it leaves.
@@ -140,6 +145,12 @@ pub struct Cfg {
     /// A head-first merge of a `with` the tip already holds: the VCS has
     /// nothing to merge and the tip it started from is the result.
     pub held: bool,
+    /// A recorded resolution resolves every conflicting pick of a merge or a
+    /// copy: git stops with the resolution staged and nothing unmerged.
+    pub rerere: bool,
+    /// The replay's plan holds an operator's `break` (or `edit`) line after
+    /// each pick this mask names: git stops there with nothing unmerged.
+    pub breaks: u8,
     pub mutants: Mutants,
 }
 
@@ -271,6 +282,8 @@ struct Repo {
     /// The VCS process was killed while rwv waited on it: it exited
     /// non-zero, by a code where the platform gives no signal.
     exited_by_kill: bool,
+    /// git stopped at an operator's `break` or `edit` line in the replay's plan.
+    at_break: bool,
     /// Where the checkout alignment brings to the lock stands.
     aligned: Tip,
     /// Files of that checkout part written by a bring a kill cut short.
@@ -291,6 +304,17 @@ struct AlignMarker {
 impl Repo {
     fn conflicted(&self) -> bool {
         self.git.is_some() && matches!(self.work, Work::Markers | Work::Resolved(_))
+    }
+
+    /// The state git leaves marks a stop: an unmerged index, a resolution
+    /// staged at a stop (`MERGE_MSG` listing its conflicts, a replay's
+    /// stopped-sha), or a `break` or `edit` the last line of the done list.
+    fn stop_marked(&self, cfg: &Cfg) -> bool {
+        if cfg.mutants.mark_read_as_cut_short {
+            self.git.is_some() && self.work == Work::Markers
+        } else {
+            self.conflicted() || self.git.is_some() && self.at_break
+        }
     }
 
     fn at_start(&self) -> bool {
@@ -642,13 +666,31 @@ enum Runner {
 /// One step of the VCS process; `false` once it has exited.
 fn git_step(cfg: &Cfg, s: &mut S, ri: usize, runner: Runner) -> (bool, String) {
     let r = &mut s.repos[ri];
+    r.at_break = false;
     let g = r.git.expect("a VCS operation in progress");
     match g.ph {
         Ph::Apply => {
             if r.lock {
                 return (false, "git: index.lock exists; exits".into());
             }
-            if r.mask & (1 << g.k) != 0 {
+            if r.mask & (1 << g.k) != 0 && cfg.rerere && cfg.op != Op::Replay {
+                let id = s.next_id;
+                s.next_id += 1;
+                s.obl.insert(id);
+                let r = &mut s.repos[ri];
+                r.work = Work::Resolved(id);
+                r.git = Some(Git {
+                    ph: Ph::Commit,
+                    ..g
+                });
+                (
+                    false,
+                    format!(
+                        "git: pick {} conflicts; a recorded resolution resolves it as T{id}; stops, nothing unmerged",
+                        g.k
+                    ),
+                )
+            } else if r.mask & (1 << g.k) != 0 {
                 r.work = Work::Markers;
                 r.git = Some(Git {
                     ph: Ph::Commit,
@@ -694,6 +736,16 @@ fn git_step(cfg: &Cfg, s: &mut S, ri: usize, runner: Runner) -> (bool, String) {
                 Op::Replay => Some(Git { ph: Ph::Exec, ..g }),
                 Op::Merge | Op::Copy => next_ph(cfg, g.k).or(Some(Git { ph: Ph::Quit, ..g })),
             };
+            if cfg.op == Op::Replay && cfg.breaks & (1 << g.k) != 0 {
+                r.at_break = true;
+                return (
+                    false,
+                    format!(
+                        "git: pick {} committed; the plan's break: stops, nothing unmerged",
+                        g.k
+                    ),
+                );
+            }
             (true, format!("git: pick {} committed", g.k))
         }
         Ph::Quit => {
@@ -788,6 +840,7 @@ fn run_to_exit(cfg: &Cfg, s: &mut S, ri: usize, runner: Runner) {
 /// The VCS's own cancel: back to where the operation began, dropping its
 /// commits and the resolution standing.
 fn vcs_abort(r: &mut Repo) {
+    r.at_break = false;
     r.git = None;
     r.head = None;
     r.branch = Tip::start();
@@ -797,7 +850,7 @@ fn vcs_abort(r: &mut Repo) {
 fn ret_of(cfg: &Cfg, r: &Repo) -> Ret {
     if r.git.is_none() {
         Ret::Done
-    } else if r.conflicted() || cfg.mutants.kill_read_as_stop && r.exited_by_kill {
+    } else if r.stop_marked(cfg) || cfg.mutants.kill_read_as_stop && r.exited_by_kill {
         Ret::Stopped
     } else {
         Ret::CutShort
@@ -1080,7 +1133,7 @@ fn recover(cfg: &Cfg, s: &mut S, ri: usize) -> String {
             } else if r.git.is_none() {
                 ret(s, Ret::Moved);
                 "the branch is at a tip of neither end: refused Moved".into()
-            } else if r.conflicted() {
+            } else if r.stop_marked(cfg) {
                 call(s).pc = CallPc::Result;
                 "stopped with conflicts: LeftStopped".into()
             } else if cfg.mutants.recover_continues {
@@ -1802,6 +1855,7 @@ fn operator(cfg: &Cfg, s: &S) -> Vec<(S, String)> {
             tip.picks.push(Pick::Foreign);
             tr.branch = tip;
             tr.git = None;
+            tr.at_break = false;
             tr.work = Work::Clean;
             out.push((
                 t,
@@ -1819,6 +1873,7 @@ fn operator(cfg: &Cfg, s: &S) -> Vec<(S, String)> {
                 t.hand_left -= 1;
                 let g = t.repos[ri].git.expect("checked");
                 t.repos[ri].work = Work::Clean;
+                t.repos[ri].at_break = false;
                 t.repos[ri].git = match cfg.op {
                     Op::Replay => Some(Git { ph: Ph::Exec, ..g }),
                     Op::Merge | Op::Copy => next_ph(cfg, g.k),
@@ -2028,6 +2083,7 @@ impl IntegrateModel {
                 accepted: false,
                 told_cut: false,
                 exited_by_kill: false,
+                at_break: false,
                 aligned: Tip::start(),
                 aligned_torn: false,
                 align_marker: None,

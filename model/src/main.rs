@@ -53,7 +53,8 @@ const USAGE: &str = "usage:
                   [--mut-abort-moves-foreign] [--mut-starting-state-unfiled]
                   [--mut-align-after-drop] [--mut-relock-no-skip] [--mut-relock-write-first]
                   [--mut-remap-unless-written] [--mut-held-claims-start]
-                  [--mut-kill-read-as-stop] [COMMON]
+                  [--rerere] [--breaks MASK] [--mut-kill-read-as-stop]
+                  [--mut-mark-read-as-cut-short] [COMMON]
                   OPERATION: replay | merge | copy
   rwv-model update [--repos N] [--kills N] [--mut-recompute] [--mut-reset-over-relock] [COMMON]
   rwv-model member-move [--kills N] [--mut-journal-after-commit] [--mut-progress-from-disk] [COMMON]
@@ -362,6 +363,12 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
         a.0.get(1)
             .and_then(|o| integrate::Op::parse(o))
             .ok_or_else(|| "integrate wants an operation".to_string())?;
+    if a.has("--rerere") && op == integrate::Op::Replay {
+        return Err("--rerere is a merge's or a copy's: a replay's conflict stops unmerged".into());
+    }
+    if a.value("--breaks").is_some() && op != integrate::Op::Replay {
+        return Err("--breaks is a replay's: a break line in its plan".into());
+    }
     if a.has("--held") && op != integrate::Op::Merge {
         return Err("--held is a merge's: a `with` the tip already holds".into());
     }
@@ -380,10 +387,13 @@ fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
         concurrent: a.has("--concurrent"),
         carry: a.has("--carry"),
         held: a.has("--held"),
+        rerere: a.has("--rerere"),
+        breaks: small("--breaks", 0)?,
         mutants: integrate::Mutants {
             recover_continues: a.has("--mut-recover-continues"),
             continue_past_cut_short: a.has("--mut-continue-past-cut-short"),
             kill_read_as_stop: a.has("--mut-kill-read-as-stop"),
+            mark_read_as_cut_short: a.has("--mut-mark-read-as-cut-short"),
             no_group_rule: a.has("--mut-no-group-rule"),
             restore_drops_tip: a.has("--mut-restore-drops-tip"),
             cancel_unkept: a.has("--mut-cancel-unkept"),
@@ -1010,6 +1020,16 @@ const RELEASE: &[&str] = &[
     "integrate replay --kills 1 --hand 0 --mut-continue-past-cut-short --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-kill-read-as-stop --expect WRONG-WRITE",
     "integrate merge --kills 1 --hand 0 --mut-kill-read-as-stop --expect WRONG-WRITE",
+    "integrate merge --rerere --repos 2 --kills 2 --hand 1 --moves 1",
+    "integrate copy --rerere --kills 2 --hand 1 --concurrent",
+    "integrate replay --breaks 1 --kills 2 --hand 2 --moves 1",
+    "integrate replay --breaks 3 --kills 2 --hand 1 --concurrent",
+    "integrate merge --rerere --repos 2 --kills 2 --hand 1 --moves 1 --mut-mark-read-as-cut-short",
+    "integrate copy --rerere --repos 2 --kills 2 --hand 1 --moves 1 --mut-mark-read-as-cut-short --max-states 30000000",
+    "integrate replay --breaks 1 --kills 2 --hand 2 --moves 1 --mut-mark-read-as-cut-short",
+    "integrate replay --breaks 3 --kills 2 --hand 1 --concurrent --mut-mark-read-as-cut-short",
+    "integrate copy --rerere --kills 1 --hand 0 --mut-kill-read-as-stop --expect WRONG-WRITE",
+    "integrate replay --breaks 1 --kills 1 --hand 0 --mut-kill-read-as-stop --expect WRONG-WRITE",
     "integrate replay --kills 1 --hand 0 --mut-no-group-rule --expect RACE",
     "integrate replay --kills 0 --hand 1 --mut-relock-incomplete --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 1 --hand 0 --moves 1 --mut-abort-moves-foreign --expect WRONG-WRITE",

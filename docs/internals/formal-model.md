@@ -337,11 +337,22 @@ the stop state after its last commit), so a kill falls between or
   killed alone while rwv lives and waits on it, between its steps or inside
   a pick's write: where the platform reports no signal (a killed `git.exe`
   exits with a code), the exit alone cannot tell this from a stop, so the
-  call reads the end from the state git leaves, a conflict being the only
-  stop mark the model holds, and a standing operation with none is cut
-  short. Reading that exit as a stop (`--mut-kill-read-as-stop`) records
-  an ordinary stop that a continue then commits, partial write and all, for
-  a replay and a merge alike: `WRONG-WRITE`. The
+  call reads the end from the state git leaves. The stop marks are an
+  unmerged index; a resolution staged at a stop, the operator's or a
+  recorded resolution's (`--rerere`: a merge's or copy's conflict resolved
+  by rerere stops with nothing unmerged, `MERGE_MSG` listing its
+  conflicts); and the operator's `break` or `edit` line last in a replay's
+  done list (`--breaks MASK`, a break after each pick the mask names). A
+  standing operation with none is cut short. Reading that exit as a stop
+  (`--mut-kill-read-as-stop`) records an ordinary stop that a continue then
+  commits, partial write and all, for a replay, a merge and a copy alike:
+  `WRONG-WRITE`. The rule leans the other way where the state is unclear,
+  and the model checks that the lean is safe: reading a real stop with
+  nothing unmerged as cut short (`--mut-mark-read-as-cut-short`, only an
+  unmerged index counting) runs clean on the rerere and break lines. A
+  stop read as cut short ends the verb naming what to check; the stop
+  holds no partial write, so the continue that follows resumes it as it
+  would a stop. The
   operator resolves conflicts, retypes a resolution while rwv runs
   (`--concurrent`), and with the `--hand` budget continues, cancels or
   skips by hand, adds a commit to the replay's plan (a result holding a
