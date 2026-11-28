@@ -162,6 +162,7 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                         if let Some(body) = std::fs::read(path).ok().filter(|body| {
                             crate::liveness::holder_is_gone(&String::from_utf8_lossy(body))
                         }) {
+                            drop(file);
                             if let Err(e) =
                                 remove_abandoned_claim(path, &body, || std::fs::remove_file(path))
                             {
@@ -1084,7 +1085,11 @@ mod tests {
         let started = std::time::Instant::now();
         let refused = remove_abandoned_claim(&path, b"pid 1 host h\n", || Ok(())).unwrap_err();
         assert!(started.elapsed() >= CLAIM_WAIT);
-        assert!(started.elapsed() < CLAIM_WAIT * 3, "{:?}", started.elapsed());
+        assert!(
+            started.elapsed() < CLAIM_WAIT * 3,
+            "{:?}",
+            started.elapsed()
+        );
         assert_eq!(
             crate::refusal::kind_of(&refused),
             Some(crate::refusal::RefusalKind::ClaimLeftStanding)

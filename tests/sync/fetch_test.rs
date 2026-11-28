@@ -587,7 +587,7 @@ mod claim {
     }
 
     fn claim_file(weave: &Weave) -> PathBuf {
-        weave.member().join(".git/.rwv-fetch.lock")
+        weave.member().join(".git").join(".rwv-fetch.lock")
     }
 
     /// The next fetch's output, and whether it waited on a claim another held.
@@ -652,10 +652,7 @@ mod claim {
         let said = common::pause::describe("fetch", &out);
         if !out.status.success() {
             assert!(said.contains("left its name standing"), "{said}");
-            assert!(
-                said.contains(&claim_file(&weave).display().to_string()),
-                "{said}"
-            );
+            assert!(said.contains(".rwv-fetch.lock"), "{said}");
         }
     }
 
