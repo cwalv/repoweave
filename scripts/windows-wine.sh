@@ -72,6 +72,13 @@ scenario scenario_harness_test::a_carry_replay_that_fails_without_a_conflict_lea
         runs git inside a command substitution, and the msys shell git runs
         an alias in cannot start a program from one under Wine, so the hook
         is never planted.
+sync land_drift_test::a_move_under_a_checkout_with_an_emptied_log_is_held_on_reftable
+    windows: passed on windows-tests.yml at 0aa892d (git 2.56.1.windows.1)
+    reason: the git worktree remove the test runs on a reftable worktree
+        fails with "Directory not empty". git deletes the reftable files of
+        the worktree while it still holds them open, and Wine keeps the name
+        of an open file until its last handle closes, where Windows removes
+        the name at once: once git exits, the reftable directory is empty.
 '
 
 cargo_args=()
