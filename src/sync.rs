@@ -1626,8 +1626,9 @@ fn manifest_repo_failure_message(
             let checkout = conflict.checkout.display();
             if conflict.interrupted {
                 return format!(
-                    "  {checkout}: the VCS was cut short while replaying there, so rwv's write \
-                     is unfinished; nothing there is a conflict to edit\n"
+                    "  {checkout}: the VCS ended part way through replaying there without \
+                     stopping at a conflict, so rwv's write is unfinished; nothing there is a \
+                     conflict to edit, and `rwv status` shows what the VCS said\n"
                 );
             }
             match conflict.op {
@@ -10067,14 +10068,16 @@ fn is_interrupted_write(e: &VcsError) -> bool {
 }
 
 /// The stop of `verb` whose replay or merge in the project repo at `dir` the
-/// VCS was cut short in: parked, naming the resume that finishes the write.
+/// VCS ended part way through in: parked, naming the resume that finishes the
+/// write.
 fn interrupted_project(verb: OpVerb, owner: &Path, dir: &Path) -> anyhow::Error {
     crate::refusal::refusal(
         RefusalKind::OpParked,
         format!(
             "{verb} was interrupted in the project repo:\n  \
-             {}: the VCS was cut short while composing there, so rwv's write is unfinished; \
-             nothing there is a conflict to edit\n\
+             {}: the VCS ended part way through composing there without stopping at a \
+             conflict, so rwv's write is unfinished; nothing there is a conflict to edit, and \
+             `rwv status` shows what the VCS said\n\
              \n\
              Resume, which finishes the interrupted write (repos already composed are left as \
              they are):\n  \
