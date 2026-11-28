@@ -1522,26 +1522,32 @@ mod tests {
 
     #[test]
     fn a_merge_whose_conflict_a_recorded_resolution_resolved_reads_as_a_stop() {
-        let (t, _) = fixture(true);
-        let d = t.path();
-        git(d, &["config", "rerere.enabled", "true"]);
-        git(d, &["config", "rerere.autoupdate", "true"]);
-        let merge = || {
-            std::process::Command::new("git")
-                .args(["merge", "--no-ff", "--no-edit", "main"])
-                .current_dir(d)
-                .output()
-                .unwrap()
-        };
-        assert!(!merge().status.success());
-        git(d, &["checkout", "--ours", "f"]);
-        git(d, &["add", "f"]);
-        git(d, &["commit", "-q", "--no-edit"]);
-        git(d, &["reset", "-q", "--hard", "HEAD~1"]);
-        let out = merge();
-        assert_eq!(out.status.code(), Some(1));
-        assert!(git(d, &["ls-files", "-u"]).is_empty(), "rerere resolved it");
-        assert!(!cut_short(d, &out));
+        for comment in ["#", ";", "auto"] {
+            let (t, _) = fixture(true);
+            let d = t.path();
+            git(d, &["config", "rerere.enabled", "true"]);
+            git(d, &["config", "rerere.autoupdate", "true"]);
+            git(d, &["config", "core.commentChar", comment]);
+            let merge = || {
+                std::process::Command::new("git")
+                    .args(["merge", "--no-ff", "--no-edit", "main"])
+                    .current_dir(d)
+                    .output()
+                    .unwrap()
+            };
+            assert!(!merge().status.success(), "{comment}");
+            git(d, &["checkout", "--ours", "f"]);
+            git(d, &["add", "f"]);
+            git(d, &["commit", "-q", "--no-edit"]);
+            git(d, &["reset", "-q", "--hard", "HEAD~1"]);
+            let out = merge();
+            assert_eq!(out.status.code(), Some(1), "{comment}");
+            assert!(
+                git(d, &["ls-files", "-u"]).is_empty(),
+                "rerere resolved it: {comment}"
+            );
+            assert!(!cut_short(d, &out), "core.commentChar={comment}");
+        }
     }
 
     #[test]
