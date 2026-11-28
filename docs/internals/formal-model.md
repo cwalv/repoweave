@@ -214,8 +214,9 @@ A violation prints the shortest trace from an initial state, and for
   takeover whose removal left the name reading as the dead claim backs off
   and removes again while it still reads so, each try spending a retry
   budget of the removal's own (`CLAIM_WAIT` from its first try, the backoff
-  doubling from 5ms to 250ms), so the handle closing before the budget is
-  spent lets the take go through, a name reading as something else ends
+  doubling from 5ms to 250ms); a name left standing that cannot be read (a
+  sharing violation, a partial or garbled file) is retried the same way,
+  so the handle closing before the budget is spent lets the take go through, a name reading as something else ends
   the retries and the take tries again, and once the budget is spent it
   refuses `claim-left-standing`, naming the file. Two landings holding the
   target, or a claim taken from an op whose record stands or from a process
@@ -233,7 +234,8 @@ A violation prints the shortest trace from an initial state, and for
   name at once, spending nothing (`--mut-unbounded-retry`, `LIVENESS`); one
   refusing at the first such removal (`--mut-refuse-first`); one whose
   retries go on reading the name as standing once the handle has closed
-  (`--mut-retry-stale`); and a missing record read as dead over a held lock
+  (`--mut-retry-stale`); one refusing as soon as the name cannot be read
+  (`--mut-refuse-unreadable`); and a missing record read as dead over a held lock
   (`--mut-record-over-lock`).
 - `trash.rs`: `rwv member remove --delete`, with no operation record. It
   commits the manifest's removal, judges the clone again against the first

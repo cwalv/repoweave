@@ -66,7 +66,7 @@ const USAGE: &str = "usage:
   rwv-model claim [--waiters N] [--budget N] [--progress N] [--kills N] [--no-locks] [--dead-claim]
                   [--mut-progress-budget] [--mut-takeover-with-record] [--mut-dead-waited-on]
                   [--mut-blind-takeover] [--pins N] [--record-loss] [--mut-unbounded-retry] [--mut-refuse-first]
-                  [--mut-retry-stale]
+                  [--mut-retry-stale] [--mut-refuse-unreadable]
                   [--mut-record-over-lock] [COMMON]
   rwv-model trash [--kills N] [--edits N] [--mut-no-recheck] [--mut-trash-before-commit] [COMMON]
   rwv-model workweave-delete [--retiring-landing] [--kills N] [--edits N] [--mut-journal-late]
@@ -555,6 +555,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                     unbounded_retry: a.has("--mut-unbounded-retry"),
                     refuse_first: a.has("--mut-refuse-first"),
                     retry_stale: a.has("--mut-retry-stale"),
+                    refuse_unreadable: a.has("--mut-refuse-unreadable"),
                     record_over_lock: a.has("--mut-record-over-lock"),
                 },
             };
@@ -981,6 +982,7 @@ const RELEASE: &[&str] = &[
     "claim --waiters 1 --budget 2 --dead-claim --pins 1 --mut-unbounded-retry --expect LIVENESS",
     "claim --waiters 1 --budget 2 --dead-claim --pins 1 --mut-refuse-first --expect SPURIOUS-REFUSAL",
     "claim --waiters 1 --budget 2 --dead-claim --pins 1 --mut-retry-stale --expect SPURIOUS-REFUSAL",
+    "claim --waiters 1 --budget 2 --dead-claim --pins 1 --mut-refuse-unreadable --expect SPURIOUS-REFUSAL",
     "claim --waiters 1 --budget 1 --progress 0 --kills 0 --record-loss --mut-record-over-lock --expect WRONG-WRITE",
     "trash --kills 0 --edits 1 --mut-no-recheck --expect LOSS",
     "trash --kills 1 --edits 0 --mut-trash-before-commit --expect WRONG-WRITE",

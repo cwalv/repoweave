@@ -46,6 +46,9 @@ pub struct Mutants {
     /// A retried removal goes on reading the name as standing after the
     /// handle holding it open has closed.
     pub retry_stale: bool,
+    /// A takeover refuses as soon as the name it removed cannot be read,
+    /// its retry budget unspent.
+    pub refuse_unreadable: bool,
     /// A claim whose op is recorded nowhere is dead though a process holds
     /// its lock.
     pub record_over_lock: bool,
@@ -98,6 +101,10 @@ enum Wpc {
     Refused,
 }
 
+/// What a retry of a removal sees: the pin, whether the name reads, the pins
+/// to come, the claim, and the removal's retry budget.
+type Moment = (bool, bool, u8, Option<u8>, Option<u8>);
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 struct Waiter {
     pc: Wpc,
@@ -106,7 +113,7 @@ struct Waiter {
     left: u8,
     /// This waiter's removal left the name standing, and nothing has moved
     /// since: the pin and the claim are as they were.
-    fruitless: Option<(bool, u8, Option<u8>, Option<u8>)>,
+    fruitless: Option<Moment>,
     /// The removal's own retry budget, `CLAIM_WAIT` from its first try:
     /// set when a removal leaves the name reading as the dead claim.
     rm_left: Option<u8>,
@@ -130,6 +137,9 @@ pub struct S {
     spurious: Option<&'static str>,
     /// Another handle holds the claim file open: a removal leaves its name.
     pinned: bool,
+    /// The name left standing cannot be read (a sharing violation, a partial
+    /// or garbled file): the retry reads it as it reads the dead claim.
+    unreadable: bool,
     pins_left: u8,
     record_lost: bool,
     /// A waiter tried again after a removal that left the name standing,
@@ -258,7 +268,13 @@ fn w_step(cfg: &Cfg, s: &mut S, i: usize) -> Option<String> {
         Wpc::TakeOver(c) => {
             let stands = s.pinned || cfg.mutants.retry_stale && s.waiters[i].retried;
             if (s.claim == Some(c) || cfg.mutants.blind_takeover) && stands && s.claim.is_some() {
-                let now = (s.pinned, s.pins_left, s.claim, s.waiters[i].rm_left);
+                let now = (
+                    s.pinned,
+                    s.unreadable,
+                    s.pins_left,
+                    s.claim,
+                    s.waiters[i].rm_left,
+                );
                 if s.waiters[i].fruitless == Some(now) {
                     s.spun = true;
                 }
@@ -267,7 +283,10 @@ fn w_step(cfg: &Cfg, s: &mut S, i: usize) -> Option<String> {
                 let left = *w.rm_left.get_or_insert(cfg.budget);
                 if cfg.mutants.unbounded_retry {
                     format!("W{i}: the removal left the name standing: try again at once")
-                } else if left > 0 && !cfg.mutants.refuse_first {
+                } else if left > 0
+                    && !cfg.mutants.refuse_first
+                    && !(cfg.mutants.refuse_unreadable && s.unreadable)
+                {
                     w.rm_left = Some(left - 1);
                     w.retried = true;
                     format!("W{i}: the removal left the name reading as the dead claim: back off and remove again")
@@ -344,6 +363,7 @@ impl Model for ClaimModel {
             wrong: None,
             spurious: None,
             pinned: false,
+            unreadable: false,
             pins_left: cfg.pins,
             record_lost: false,
             spun: false,
@@ -410,7 +430,18 @@ impl Model for ClaimModel {
         if s.pinned {
             let mut t = s.clone();
             t.pinned = false;
+            t.unreadable = false;
             out.push((t, "the other handle closes the claim file".into()));
+            let mut t = s.clone();
+            t.unreadable = !s.unreadable;
+            out.push((
+                t,
+                if s.unreadable {
+                    "the name left standing reads again as the dead claim".into()
+                } else {
+                    "the name left standing cannot be read".into()
+                },
+            ));
         } else if s.pins_left > 0 && s.claim.is_some() {
             let mut t = s.clone();
             t.pinned = true;
