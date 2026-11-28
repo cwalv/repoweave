@@ -17,6 +17,7 @@ follow-up actions.
 ```
 rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
            [--merge-edited-drift | --set-aside-edited-drift]
+           [--take-files-as-edits]
            [--abandon-interrupted] [--release-unreadable-claims]
            [--release-unreadable-claims-on <target>] [--release-unreachable-claims]
            [--forget-gone-workspace <dir>] [--kind <kind>]...
@@ -79,6 +80,17 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   the files held, so it holds the edits alone; the report prints the command
   that merges them back onto the moved tip (for git, `git stash apply <stash>`). The
   two flags conflict.
+- `--take-files-as-edits` (refused without `--fix`) is the choice for a
+  checkout on a branch that differs from its HEAD and whose VCS holds no
+  record of where it last stood (`edits` `drift left in place`, which names
+  it). It records that the checkout's files stand on the branch's tip and
+  writes nothing to them, so every difference reads as an edit from then on.
+  Use it where none of the differences is the move of the branch under the
+  checkout reversed: a difference that is would then read as an edit and
+  could be committed. Setting every difference aside with the VCS is the
+  other choice, and keeps them all. Without the flag `--fix` writes nothing to
+  such a checkout and names it. It acts only on checkouts of the workspace it
+  runs in.
 - `--merge-edited-drift` (refused without `--fix`) widens `--fix` for a checkout whose branch moved
   under it and that holds files both that move and an edit here changed, or
   something standing where the move puts a path (`edits` `moved and
