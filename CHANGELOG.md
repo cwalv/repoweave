@@ -23,15 +23,15 @@ started it before upgrading. Left in progress, it is refused as
   each failed read in the new `unread` array (`subject`, `reading`, `error`).
   A script that treated any non-zero exit of `rwv status` as an error now sees
   3 for a partial read; it exits 0 only when every read succeeded.
-- `rwv backup` is renamed `rwv restore-point`, with the same subcommands
-  (`list`, `show`, `restore`, `drop`, `prune`); `rwv backup` is removed, and
+- `rwv backup` is renamed `rwv restore-point`, with its subcommands `list`,
+  `drop` and `prune` (and the new `show` and `restore`); `rwv backup` is removed, and
   naming it prints a pointer to `rwv restore-point`. The copies rwv keeps are
   called restore points everywhere an operator reads them: the verb, the help,
   refusals and findings, the explain pages. The `--json` envelopes follow:
-  `backup.json`, `backup-show.json` and `backup-restore.json` become
-  `restore-point.json`, `restore-point-show.json` and
+  `backup.json` becomes `restore-point.json`, and the new `show` and
+  `restore` envelopes are `restore-point-show.json` and
   `restore-point-restore.json`; the `backups` key of `rwv restore-point list
-  --json`, `show --json` and `status --json` is `restore_points`, and a
+  --json` and `status --json` is `restore_points`, and a
   `backup` field naming one (in `land`, `sync`, `pull`, `workweave` and
   `branch delete` output, and the `restore-backup` write of a stopped
   operation) is `restore_point` (`restore-restore-point`).
@@ -171,11 +171,18 @@ beyond that base onto <tip>`. A sync that merges still refuses.
 - `--continue --take-as-finished` on `rwv sync` and `rwv land` takes a rebased
   branch that no record the rebase kept describes (`replay-unrecorded`) as it
   stands: the relock pins it, no other pin moves by a guess, and the rebased
-  restore point is kept after the operation ends.
+  restore point is kept after the operation ends. A rebase plan edited by hand
+  so that the result holds a commit no pick made reads the same way, rather
+  than as a complete replay, and the commit the rebase started from stays
+  reachable.
 - `--continue` of `sync`, `land`, `pull`, `update --remote` or `cherry-pick`
   refuses while a file marked resolved still holds conflict-marker lines
   (`conflict-markers-left`), naming each repo, path and line;
   `--allow-conflict-markers <path>` accepts them in that path for that run.
+- Where the check of a text merge of `rwv.toml` stops a `sync`, `land` or
+  `pull`, `--continue --keep working` marks `rwv.toml` resolved as it stands in
+  the working copy; `rwv cherry-pick --continue` takes `--keep text-merge` or
+  `--keep working` at the same stop.
 - A write an operation began that a kill or a failed step cut short, in a
   checkout the operator moved since, refuses the continue as
   `interrupted-write-moved`. `--abandon-interrupted` on the operation's
@@ -210,7 +217,9 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   slot has held, newest first, with when and the verb that wrote each.
 - `rwv restore-point restore <repo> <name> [-- <paths>...]` puts versions back
   in the checkout, first keeping what stands as a new restore point; a path
-  changed since is left and named. `--whole` puts the whole checkout back as it
+  changed since is left and named. `--merge` merges each version onto what
+  stands, leaving a conflict as a conflict, and `--resolve` lets it write a
+  path that stands conflicted. `--whole` puts the whole checkout back as it
   stood.
 - Taking back every edit a `set-aside` restore point holds renames it
   `set-aside-taken-back`, and the restore prints the new name: it is no longer
@@ -296,6 +305,21 @@ holder running: its lock is free, or the filesystem has no locks, and the
 claim has not changed within the budget. On Windows, a hold rwv lets go of is
 released at once, not when the operating system next closes the file.
 
+### Landing and deleting branches
+
+- A linear `rwv land --retire` of a published feature ends 0: a project branch
+  whose published copy carries nothing its target lacks is no open head.
+- A push branch the deletion rule leaves on its remote is named by every
+  deleting verb (`rwv branch delete`, `rwv workweave delete`, `rwv land
+  --retire`) in a `published:` line, judged landed, carried or unlanded, with
+  the lines that delete it; `--json` lists it in `published`.
+- A landing's relock commit names the feature branch that landed.
+- `rwv land --retire` no longer lists the weave-root links rwv surfaced as
+  entries it did not create.
+- `rwv update --remote` pins a member's branch that is checked out nowhere at
+  its tip, and refuses a checkout on another branch than the one it expects,
+  naming `rwv update`.
+
 ### Output
 
 - `rwv --help` groups the verbs by workflow step, one line each.
@@ -311,6 +335,13 @@ released at once, not when the operating system next closes the file.
   `--schema` prints each schema in full.
 - `rwv prime` lists the working verbs of where it runs.
 - `rwv each -V` prints its version.
+- New `--json` fields: `restoring` in `rwv status` and `rwv doctor`, naming the
+  restore point an interrupted restore was putting back; `manifest_unsettled`
+  on a stopped operation in `rwv doctor`, where it waits on `--keep`;
+  `base_not_held` in `rwv cherry-pick`, for a member whose range starts past
+  commits the branch holds no copy of; and a `hook-failed` skip in the
+  integration outcomes of `clone`, `pull` and `update`, with the tool's
+  `error`.
 - On Windows, every path in a command rwv prints for you to run is spelled
   with `/` (`C:/work/weave`), which every shell and git read back as the path,
   and paths in a message's prose are spelled as Windows spells them.
