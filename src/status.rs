@@ -71,6 +71,49 @@ pub struct StatusJsonOutput {
     /// Each checkout another process is writing, or an rwv write was cut
     /// short in, with what to do. Empty, not absent, when none is.
     pub holds: Vec<CheckoutHold>,
+    /// Each thing status set out to read and could not, with why. Empty,
+    /// not absent, when every read succeeded. Status exits 3 when this, or
+    /// `unreadable_projects`, holds anything, or `unreadable_op` or an
+    /// `aligned` entry's `unreadable` is present: what it printed is not the
+    /// whole of what it reports on.
+    pub unread: Vec<UnreadReading>,
+}
+
+/// A read `rwv status` could not make.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct UnreadReading {
+    /// The project, or the member's path, it was reading.
+    pub subject: String,
+    pub reading: Reading,
+    pub error: String,
+}
+
+/// What a read [`UnreadReading`] names was for.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reading {
+    /// A project's branch records.
+    BranchRecords,
+    /// What a project's workspace is aligned for.
+    Alignment,
+    /// A project's branch record against the one its workspace last saw.
+    RecordChange,
+    /// Where a member stands against what its project expects.
+    MemberAlignment,
+    /// A member's local branches.
+    Branches,
+    /// A member's pin against its checkout.
+    Pin,
+}
+
+impl UnreadReading {
+    fn new(subject: impl std::fmt::Display, reading: Reading, e: &anyhow::Error) -> Self {
+        Self {
+            subject: subject.to_string(),
+            reading,
+            error: format!("{e:#}"),
+        }
+    }
 }
 
 /// A checkout another process is writing (`busy`), or an rwv write was cut
@@ -415,6 +458,7 @@ pub fn run_status(
     let mut aligned: Vec<AlignedStatus> = Vec::new();
     let mut operator_branches: Vec<OperatorBranch> = Vec::new();
     let mut unsurfaced = false;
+    let mut unread: Vec<UnreadReading> = Vec::new();
     let accounting = Accounting::scan(views, ctx.primary_path())?;
     let mut live_pins: Option<
         std::collections::BTreeMap<crate::manifest::RepoPath, Vec<crate::pins::LivePin>>,
@@ -450,13 +494,17 @@ pub fn run_status(
         match crate::branch::project_record(views, &pname, &project_dir) {
             Ok(record) => records.extend(record),
             Err(e) => {
-                eprintln!("rwv status: could not read the branch records of project {pname}: {e:#}")
+                eprintln!(
+                    "rwv status: could not read the branch records of project {pname}: {e:#}"
+                );
+                unread.push(UnreadReading::new(&pname, Reading::BranchRecords, &e));
             }
         }
         let aligner = match Aligner::open(views, &workspace_dir, &pname, accounting.clone()) {
             Ok(aligner) => Some(aligner),
             Err(e) => {
                 eprintln!("rwv status: could not read the alignment of project {pname}: {e:#}");
+                unread.push(UnreadReading::new(&pname, Reading::Alignment, &e));
                 None
             }
         };
@@ -479,9 +527,12 @@ pub fn run_status(
             }
             match aligner.record_change_line(views, "status") {
                 Ok(line) => judged.extend(line),
-                Err(e) => eprintln!(
-                    "rwv status: could not compare the branch record of project {pname}: {e:#}"
-                ),
+                Err(e) => {
+                    eprintln!(
+                        "rwv status: could not compare the branch record of project {pname}: {e:#}"
+                    );
+                    unread.push(UnreadReading::new(&pname, Reading::RecordChange, &e));
+                }
             }
         }
         let aligned_lock = project.lock.clone();
@@ -642,13 +693,17 @@ pub fn run_status(
                 match aligner.status_lines(views, &member, aligned_lock.as_ref(), repo_path) {
                     Ok(lines) => lines.into_iter().for_each(|line| judged.add(line)),
                     Err(e) => {
-                        eprintln!("rwv status: {repo_path}: could not judge its alignment: {e:#}")
+                        eprintln!("rwv status: {repo_path}: could not judge its alignment: {e:#}");
+                        unread.push(UnreadReading::new(repo_path, Reading::MemberAlignment, &e));
                     }
                 }
             }
             match operator_branches_of(vcs.as_ref(), views, repo_path, &repo_abs, &accounting) {
                 Ok(found) => operator_branches.extend(found),
-                Err(e) => eprintln!("rwv status: {repo_path}: could not list its branches: {e:#}"),
+                Err(e) => {
+                    eprintln!("rwv status: {repo_path}: could not list its branches: {e:#}");
+                    unread.push(UnreadReading::new(repo_path, Reading::Branches, &e));
+                }
             }
 
             let branch = checkout_branch(vcs.as_ref(), views, &repo_abs);
@@ -748,6 +803,7 @@ pub fn run_status(
                                 eprintln!(
                                     "rwv status: {repo_path}: could not judge its pin: {e:#}"
                                 );
+                                unread.push(UnreadReading::new(repo_path, Reading::Pin, &e));
                                 None
                             }
                         }
@@ -880,6 +936,10 @@ pub fn run_status(
         _ => Vec::new(),
     };
 
+    let incomplete = !unread.is_empty()
+        || !unreadable_projects.is_empty()
+        || unreadable_op.is_some()
+        || aligned.iter().any(|a| a.unreadable.is_some());
     if output.is_json() {
         let envelope = StatusJsonOutput {
             schema_url: STATUS_SCHEMA_URL.to_string(),
@@ -894,6 +954,7 @@ pub fn run_status(
             op: op.as_ref().map(OpStatus::from),
             unreadable_op,
             holds,
+            unread,
         };
         let out = serde_json::to_string_pretty(&envelope)
             .context("failed to serialize status to JSON")?;
@@ -960,6 +1021,9 @@ pub fn run_status(
         }
     }
 
+    if incomplete {
+        return Err(crate::exit_status::CompletedWithRemainder.into());
+    }
     Ok(())
 }
 
@@ -1255,6 +1319,7 @@ mod tests {
             op: None,
             unreadable_op: None,
             holds: Vec::new(),
+            unread: Vec::new(),
         };
 
         let json = serde_json::to_string(&envelope).expect("serializes");
@@ -1319,6 +1384,7 @@ mod tests {
             }),
             unreadable_op: None,
             holds: Vec::new(),
+            unread: Vec::new(),
         };
 
         let json = serde_json::to_string(&envelope).expect("serializes");
@@ -1378,6 +1444,7 @@ mod tests {
             op: None,
             unreadable_op: None,
             holds: Vec::new(),
+            unread: Vec::new(),
         };
 
         let json = serde_json::to_string(&envelope).expect("serializes");
