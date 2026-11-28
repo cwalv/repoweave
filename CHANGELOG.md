@@ -16,6 +16,13 @@ started it before upgrading. Left in progress, it is refused as
 
 ### Breaking: spellings that change
 
+- `rwv status` exits 3 when part of what it reports could not be read: a
+  project whose `rwv.toml` or `rwv.lock` did not load, a read it names with
+  `rwv status: ... could not ...`, a workspace state or an operation record
+  that does not read. It still prints everything it read, and `--json` lists
+  each failed read in the new `unread` array (`subject`, `reading`, `error`).
+  A script that treated any non-zero exit of `rwv status` as an error now sees
+  3 for a partial read; it exits 0 only when every read succeeded.
 - `rwv init <name>` takes `--history <linear|merge|ff-only>`, required, and
   records it in the new `rwv.toml`; `rwv clone <source> --init-manifest`
   requires it the same way. `rwv init` acts on the directory it runs in: a
