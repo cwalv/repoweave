@@ -72,9 +72,11 @@ fn a_build_into_the_target_directory_waits_for_a_probe_reading_it() {
     );
 }
 
-/// The lock the probe holds is the one cargo waits on: a cargo build started
-/// while it is held says it is blocked on the build directory, and is stopped
-/// there, before it writes anything.
+/// The lock the probe holds is the one cargo waits on: a cargo build into
+/// the same target directory and profile, started while it is held, says it
+/// is blocked on the build directory, and is stopped there, before it writes
+/// anything. The build is of a crate with no dependencies, so reaching the
+/// lock needs no registry.
 #[test]
 fn cargo_waits_on_the_lock_a_probe_holds() {
     let profile_dir = build_dir_lock()
@@ -86,15 +88,39 @@ fn cargo_waits_on_the_lock_a_probe_holds() {
         Some(other) => other.to_owned(),
         None => panic!("no profile directory in {}", profile_dir.display()),
     };
+    let above = profile_dir.parent().expect("target/<profile> has a parent");
+    let triples = Command::new("rustc")
+        .args(["--print", "target-list"])
+        .output()
+        .expect("list rustc's targets");
+    let triples = String::from_utf8_lossy(&triples.stdout).into_owned();
+    let above_name = above.file_name().and_then(|n| n.to_str());
+    let (target_dir, triple) = match above_name.filter(|name| triples.lines().any(|t| t == *name)) {
+        Some(triple) => (
+            above.parent().expect("target/<triple> has a parent"),
+            Some(triple),
+        ),
+        None => (above, None),
+    };
+    let krate = common::tempdir().unwrap();
+    std::fs::write(
+        krate.path().join("Cargo.toml"),
+        "[package]\nname = \"held-build\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::create_dir(krate.path().join("src")).unwrap();
+    std::fs::write(krate.path().join("src/lib.rs"), "").unwrap();
+
     let held = common::compile_probe::hold_build_dir();
-    let mut cargo = Command::new("cargo")
+    let mut command = Command::new("cargo");
+    command
         .args(["build", "--offline", "--lib", "--profile", &profile])
-        .arg("--manifest-path")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
-        .env(
-            "CARGO_TARGET_DIR",
-            profile_dir.parent().expect("target/<profile> has a parent"),
-        )
+        .current_dir(krate.path())
+        .env("CARGO_TARGET_DIR", target_dir);
+    if let Some(triple) = triple {
+        command.args(["--target", triple]);
+    }
+    let mut cargo = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

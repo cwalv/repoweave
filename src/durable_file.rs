@@ -1456,12 +1456,26 @@ mod tests {
     /// An operator deletes a live claim, as the held-claim refusal says to
     /// when no rwv runs, and a peer takes the claim again. The first holder's
     /// release must leave the peer's claim, or two writers interleave.
+    ///
+    /// Where deleting an open file leaves its name until the last handle
+    /// closes, the deleted claim still stands while its holder runs, and the
+    /// peer is refused until it lets go.
     #[test]
     fn a_release_leaves_a_claim_a_peer_took_after_this_one_was_deleted() {
         let tmp = crate::tempdir().unwrap();
         let path = tmp.path().join("claim");
         let first = claim(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
+        if path.exists() {
+            assert!(
+                matches!(claim(&path), Err(ClaimError::Held(_))),
+                "a peer took a claim whose holder still runs"
+            );
+            first.release().unwrap();
+            claim(&path).unwrap().release().unwrap();
+            assert!(!path.exists(), "a release removes its claim");
+            return;
+        }
         let peer = claim(&path).unwrap();
 
         first.release().unwrap();

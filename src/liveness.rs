@@ -67,7 +67,7 @@ impl Drop for LockedFile {
     fn drop(&mut self) {
         let file = self.0.take();
         if let Some(file) = &file {
-            let _ = file.unlock();
+            unlock(file);
         }
         drop(file);
     }
@@ -97,6 +97,37 @@ pub(crate) fn try_hold_shared(file: &LockedFile, at: &Path) -> Hold {
     }
 }
 
+/// A Windows lock is mandatory: one over the holder's own bytes would refuse
+/// every reader of the file that names its holder. The byte locked lies past
+/// anything a holder's file holds, which a lock may.
+#[cfg(windows)]
+const HOLD_BYTE: u64 = 1 << 62;
+
+#[cfg(not(windows))]
+fn unlock(file: &File) {
+    let _ = file.unlock();
+}
+
+/// std's unlock on Windows lets go of a range from offset 0, which is not the
+/// byte locked, and a lock left to the file's close is let go whenever the
+/// system gets to it.
+#[cfg(windows)]
+fn unlock(file: &File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::UnlockFile;
+    // SAFETY: the handle is open for the duration of the call.
+    let _ = unsafe {
+        UnlockFile(
+            HANDLE(file.as_raw_handle()),
+            HOLD_BYTE as u32,
+            (HOLD_BYTE >> 32) as u32,
+            1,
+            0,
+        )
+    };
+}
+
 #[cfg(not(windows))]
 fn try_lock_shared(file: &File) -> Result<(), std::fs::TryLockError> {
     file.try_lock_shared()
@@ -108,7 +139,6 @@ fn try_lock_shared(file: &File) -> Result<(), std::fs::TryLockError> {
     use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE};
     use windows::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_FAIL_IMMEDIATELY};
     use windows::Win32::System::IO::OVERLAPPED;
-    const HOLD_BYTE: u64 = 1 << 62;
     let mut at = OVERLAPPED::default();
     at.Anonymous.Anonymous.Offset = HOLD_BYTE as u32;
     at.Anonymous.Anonymous.OffsetHigh = (HOLD_BYTE >> 32) as u32;
@@ -138,15 +168,11 @@ fn try_lock(file: &File) -> Result<(), std::fs::TryLockError> {
     file.try_lock()
 }
 
-/// A Windows lock is mandatory: one over the holder's own bytes would refuse
-/// every reader of the file that names its holder. The byte locked lies past
-/// anything a holder's file holds, which a lock may.
 #[cfg(windows)]
 fn try_lock(file: &File) -> Result<(), std::fs::TryLockError> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::{ERROR_LOCK_VIOLATION, HANDLE};
     use windows::Win32::Storage::FileSystem::LockFile;
-    const HOLD_BYTE: u64 = 1 << 62;
     // SAFETY: the handle is open for the duration of the call.
     match unsafe {
         LockFile(
@@ -520,6 +546,26 @@ mod tests {
         )));
         assert!(!holder_is_gone("pid 1\n"));
         assert!(!holder_is_gone(""));
+    }
+
+    #[test]
+    fn a_lock_let_go_is_free_while_its_file_is_still_open() {
+        let tmp = crate::tempdir().unwrap();
+        let path = tmp.path().join("held");
+        std::fs::write(&path, holder_body()).unwrap();
+        let open = || std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        type Lock = fn(&File) -> Result<(), std::fs::TryLockError>;
+        let locks: [(&str, Lock); 2] = [("an exclusive", try_lock), ("a shared", try_lock_shared)];
+        for (kind, lock) in locks {
+            let holder = open();
+            lock(&holder).unwrap();
+            unlock(&holder);
+            let next = LockedFile::new(open());
+            assert!(
+                matches!(try_hold(&next, &path), Hold::Taken),
+                "{kind} lock let go still read held while its file stayed open"
+            );
+        }
     }
 
     #[test]

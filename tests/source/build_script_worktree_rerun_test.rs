@@ -141,7 +141,8 @@ fn described(dir: &Path, target_dir: &Path) -> Option<String> {
     log.lines()
         .find_map(|line| line.split(" RWV_GIT_DESCRIBE=").nth(1))
         .and_then(|rest| rest.split_whitespace().next())
-        .map(str::to_owned)
+        // cargo on Windows prints each variable as `set NAME=value&&`.
+        .map(|value| value.trim_end_matches("&&").to_owned())
 }
 
 /// A source archive unpacked inside some other checkout is not that
