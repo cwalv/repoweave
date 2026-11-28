@@ -91,8 +91,14 @@ A violation prints the shortest trace from an initial state, and for
   so the checkout's record names a stop the checkout no longer stands at
   (ended outside); `rwv doctor --fix` releases that record, and a fix that
   leaves it is `RECOVERY-FAILS` (`--mut-fix-leaves-ended-outside`). The
-  model holds one checkout, so the fix running in the checkout's own
-  workspace is not modeled.
+  code releases the record only from the checkout's own workspace; a fix
+  run elsewhere names it and writes nothing. The model also runs that
+  second place releasing it (`--mut-fix-from-elsewhere-releases`), at any
+  step, a verb running in the checkout's own workspace or not, and the
+  release lines run it clean, with the operator also free to check out the
+  stop's commit again so the stop stands once more: the release is the same
+  one write wherever it runs, judged on the same reading. The place is fix authority, which workspace's
+  `--fix` may write a checkout's state, not what keeps the release safe.
 - `bracket.rs`: `BringUp`, `Advance`, `Rewritten` (whose step has `Advance`'s shape: one VCS process moving the branch and the files by compare-and-swap), `Switch`, `Detach`, `SetAside` and
   `Commit`, each with its steps, the per-path finish
   rule (at the start write the target, at the target done, otherwise leave it

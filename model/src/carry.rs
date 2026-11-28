@@ -42,6 +42,12 @@ pub struct Mutants {
     /// `rwv doctor --fix` leaves the record of a stop the checkout no longer
     /// stands at.
     pub fix_leaves_ended_outside: bool,
+    /// `rwv doctor --fix` run in another workspace releases the record of a
+    /// stop the checkout no longer stands at, at any time, a verb running in
+    /// the checkout's own workspace or not. The code releases it only from
+    /// the checkout's own workspace; this run shows the place is not what
+    /// keeps the release safe.
+    pub fix_from_elsewhere_releases: bool,
 }
 
 /// What the branch's move does to path 1: path 0 is always edited by it.
@@ -1433,6 +1439,16 @@ fn operator(s: &S, cfg: &Cfg, advised: bool) -> Vec<(S, String)> {
             t.resets_left -= 1;
             out.push((t, "operator moves HEAD (commit or checkout)".into()));
         }
+        if let Some(r) = s
+            .record
+            .filter(|r| r.stop != Stop::Done && s.head == Head::Detached(Commit::Other))
+        {
+            let mut t = s.clone();
+            t.head = Head::Detached(r.at);
+            t.attach_entry = None;
+            t.resets_left -= 1;
+            out.push((t, "operator checks out the stop's commit again".into()));
+        }
     }
     if s.lock {
         let mut t = s.clone();
@@ -1610,6 +1626,15 @@ impl CarryModel {
             let mut t = s.clone();
             let l = child_step(&mut t);
             out.push((t, l));
+        }
+        if ended_outside(s) && self.cfg.mutants.fix_from_elsewhere_releases {
+            let mut t = s.clone();
+            t.record = None;
+            out.push((
+                t,
+                "operator runs rwv doctor --fix in another workspace: stop ended outside: released"
+                    .into(),
+            ));
         }
         if s.proc.is_none() || self.cfg.concurrent {
             for (mut t, l) in operator(s, &self.cfg, false) {
