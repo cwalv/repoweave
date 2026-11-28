@@ -1105,7 +1105,9 @@ fn the_naming_verb_follows_the_lines_that_end_an_operation_holding_the_primary()
     assert!(
         lines.iter().all(|line| line.starts_with(&format!(
             "rwv -C {}",
-            repoweave::path_spelling::resolve(&ws).unwrap().display()
+            repoweave::path_spelling::command_word(
+                &repoweave::path_spelling::resolve(&ws).unwrap()
+            )
         )) || line.contains(&*holder.to_string_lossy())),
         "{lines:?}"
     );

@@ -501,7 +501,10 @@ fn land_rebase_with_clean_cwd_but_corrupt_source_names_the_source_directory() {
     );
     common::assert_names_operator_path(&stderr, &primary.project_dir);
     assert!(
-        stderr.contains(&format!("rwv -C {} doctor --fix", primary.root.display())),
+        stderr.contains(&format!(
+            "rwv -C {} doctor --fix",
+            repoweave::path_spelling::command_word(&primary.root)
+        )),
         "the refusal must direct the operator at `rwv doctor --fix` in the primary; got:\n{stderr}"
     );
     assert!(

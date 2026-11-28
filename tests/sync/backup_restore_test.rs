@@ -614,7 +614,7 @@ fn a_killed_restore_names_the_command_that_finishes_it() {
     let finishes = format!("rwv restore-point restore {ALPHA} {kept}");
     let runnable = format!(
         "rwv -C {} restore-point restore {ALPHA} {kept}",
-        repoweave::path_spelling::wire_path(&weave.ws)
+        repoweave::path_spelling::command_word(&weave.ws)
     );
 
     let dropped = refused(&["restore-point", "drop", ALPHA, &kept], &weave.ws);

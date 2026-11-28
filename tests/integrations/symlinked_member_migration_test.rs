@@ -433,7 +433,10 @@ fn update_replaces_a_symlinked_member_where_update_remote_refuses_it() {
 fn verbs_refuse_an_unmigrated_workweave_and_name_doctor_fix() {
     let tmp = common::tempdir().unwrap();
     let weave = unmigrated_weave(tmp.path());
-    let remedy = format!("rwv -C {} doctor --fix", weave.seat.display());
+    let remedy = format!(
+        "rwv -C {} doctor --fix",
+        repoweave::path_spelling::command_word(&weave.seat)
+    );
     let linked_before = canonical_state(&weave.linked_canonical);
 
     let refusals: Vec<(&Path, Vec<&str>)> = vec![
@@ -648,7 +651,10 @@ fn doctor_fix_migrates_a_member_under_a_parked_op_and_abort_then_restores() {
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert_eq!(refused.status.code(), Some(1), "stderr:\n{stderr}");
     assert!(
-        stderr.contains(&format!("rwv -C {} doctor --fix", seat.display())),
+        stderr.contains(&format!(
+            "rwv -C {} doctor --fix",
+            repoweave::path_spelling::command_word(&seat)
+        )),
         "abort must name the repair; stderr:\n{stderr}"
     );
     assert_routes_to(&stderr, "workweave-drift");
@@ -744,8 +750,10 @@ fn sync_continue_refuses_a_member_that_became_a_link() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "stderr:\n{stderr}");
     assert!(
-        stderr.contains(&format!("rwv -C {} doctor --fix", parked.seat.display()))
-            && stderr.contains(LINKED_PATH),
+        stderr.contains(&format!(
+            "rwv -C {} doctor --fix",
+            repoweave::path_spelling::command_word(&parked.seat)
+        )) && stderr.contains(LINKED_PATH),
         "sync --continue must name the member and the repair; stderr:\n{stderr}"
     );
     assert_routes_to(&stderr, "workweave-drift");

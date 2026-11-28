@@ -6096,8 +6096,8 @@ fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
         "    rwv workweave delete other --project proj\n".to_owned(),
         format!(
             "    git -C {} worktree remove {}\n",
-            lib.display(),
-            raw.display()
+            repoweave::path_spelling::command_word(&lib),
+            repoweave::path_spelling::command_word(&raw)
         ),
     ] {
         assert!(stderr.contains(&line), "expected {line:?}:\n{stderr}");

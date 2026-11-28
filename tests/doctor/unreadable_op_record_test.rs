@@ -286,7 +286,7 @@ fn a_record_that_does_not_read_whole_is_refused_by_abort_whatever_failed_in_it()
         rewrite_record(&parked, edit);
         let discard = format!(
             "rwv -C {} abort --discard-unreadable-record",
-            parked.seat.root.display()
+            repoweave::path_spelling::command_word(&parked.seat.root)
         );
         for (dir, args) in [
             (&parked.seat.root, &["abort"][..]),
@@ -323,7 +323,7 @@ fn a_record_that_names_no_op_is_ended_by_the_verb_its_error_names() {
     std::fs::write(record_path(&parked), "{ not json").unwrap();
     let discard = format!(
         "rwv -C {} abort --discard-unreadable-record",
-        parked.seat.root.display()
+        repoweave::path_spelling::command_word(&parked.seat.root)
     );
 
     for (dir, args) in [
@@ -483,7 +483,10 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
     let out = rwv(&parked.seat.root, &["status"]);
     let refusal = common::cli::refused(&out, RefusalKind::LegacyWorkweaveMarker);
     assert!(
-        refusal.contains(&format!("rwv -C {} doctor --fix", target.display())),
+        refusal.contains(&format!(
+            "rwv -C {} doctor --fix",
+            repoweave::path_spelling::command_word(&target)
+        )),
         "{refusal}"
     );
 
@@ -495,11 +498,17 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
         .filter(|line| line.starts_with("rwv -C "))
         .collect();
     let expected = [
-        format!("rwv -C {} doctor --fix", target.display()),
-        format!("rwv -C {} doctor --fix", parked.seat.root.display()),
+        format!(
+            "rwv -C {} doctor --fix",
+            repoweave::path_spelling::command_word(&target)
+        ),
+        format!(
+            "rwv -C {} doctor --fix",
+            repoweave::path_spelling::command_word(&parked.seat.root)
+        ),
         format!(
             "rwv -C {} abort --discard-unreadable-record",
-            parked.seat.root.display()
+            repoweave::path_spelling::command_word(&parked.seat.root)
         ),
     ];
     assert_eq!(lines, expected, "{}", transcript(&out));

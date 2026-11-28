@@ -652,20 +652,10 @@ pub(crate) fn shown(path: &Path) -> String {
     }
 }
 
-/// `path` as one word a shell reads back as `path`. On Windows the separator
-/// is `/`, which cmd, PowerShell, a POSIX shell and git all read as one,
-/// where a POSIX shell drops a bare `\`.
+/// `path` as one word a shell reads back as `path`:
+/// [`crate::path_spelling::command_word`].
 pub(crate) fn quoted(path: &Path) -> String {
-    let text = crate::path_spelling::WirePath::of(path).as_str().to_owned();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-:~+@,=".contains(c);
-    if !text.is_empty() && text.chars().all(plain) {
-        return text;
-    }
-    if cfg!(windows) {
-        format!("\"{text}\"")
-    } else {
-        format!("'{}'", text.replace('\'', r"'\''"))
-    }
+    crate::path_spelling::command_word(path)
 }
 
 /// Returns `true` when the $HOME ceiling should block the walk from `current`

@@ -303,7 +303,7 @@ fn assert_push_refuses_uncommitted(ws: &common::PushWorkspace, files: &str, dry_
             "dirty",
             format!(
                 "    git -C {} commit --all -m <message>\n",
-                project_dir.display()
+                repoweave::path_spelling::command_word(&project_dir)
             ),
         )
     };

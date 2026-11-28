@@ -15896,8 +15896,8 @@ mod tests {
         assert!(
             msg.contains(&format!(
                 "git -C {} worktree remove {}",
-                store.display(),
-                live.display()
+                crate::path_spelling::command_word(&store),
+                crate::path_spelling::command_word(&live)
             )),
             "the choice must spell the removal of this worktree from this store; got:\n{msg}"
         );

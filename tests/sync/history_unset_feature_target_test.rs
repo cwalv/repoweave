@@ -83,13 +83,16 @@ fn landing_into_an_unset_feature_leads_with_history_for_one_run_and_names_the_ro
     let root = text
         .find(&format!(
             "rwv -C {} branch set-history <h>",
-            c.primary().display()
+            repoweave::path_spelling::command_word(c.primary())
         ))
         .expect(&text);
     assert!(rerun < root, "{text}");
     assert!(text.contains("does not unblock this run"), "{text}");
     assert!(
-        !text.contains(&format!("rwv -C {}", e.display())),
+        !text.contains(&format!(
+            "rwv -C {}",
+            repoweave::path_spelling::command_word(&e)
+        )),
         "no choice records on the feature: {text}"
     );
 }
@@ -133,15 +136,21 @@ fn a_root_that_records_a_value_gets_it_recorded_on_each_unset_link_root_side_fir
     let at_home = text
         .find(&format!(
             "rwv -C {} branch set-history linear",
-            home.display()
+            repoweave::path_spelling::command_word(&home)
         ))
         .expect(&text);
     let at_e = text
-        .find(&format!("rwv -C {} branch set-history linear", e.display()))
+        .find(&format!(
+            "rwv -C {} branch set-history linear",
+            repoweave::path_spelling::command_word(&e)
+        ))
         .expect(&text);
     assert!(at_home < at_e, "{text}");
     assert!(
-        !text.contains(&format!("rwv -C {}", c.primary().display())),
+        !text.contains(&format!(
+            "rwv -C {}",
+            repoweave::path_spelling::command_word(c.primary())
+        )),
         "the root already records it: {text}"
     );
     assert!(!text.contains("<h>"), "{text}");
@@ -164,7 +173,7 @@ fn a_chain_whose_root_records_nothing_gets_it_recorded_on_the_root() {
     assert!(
         text.contains(&format!(
             "rwv -C {} branch set-history <h>",
-            c.primary().display()
+            repoweave::path_spelling::command_word(c.primary())
         )),
         "{text}"
     );
@@ -185,7 +194,7 @@ fn syncing_an_unset_feature_refuses_with_the_same_choices() {
     assert!(
         text.contains(&format!(
             "rwv -C {} branch set-history <h>",
-            c.primary().display()
+            repoweave::path_spelling::command_word(c.primary())
         )),
         "{text}"
     );

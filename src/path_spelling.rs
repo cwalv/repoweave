@@ -304,6 +304,22 @@ pub fn wire_path(path: &Path) -> String {
     WirePath::of(path).0
 }
 
+/// `path` as one word of a printed command, which a shell reads back as
+/// `path`. On Windows the separator is `/`, which cmd, PowerShell, a POSIX
+/// shell and git all read as one, where a POSIX shell drops a bare `\`.
+pub fn command_word(path: &Path) -> String {
+    let text = WirePath::of(path).as_str().to_owned();
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-:~+@,=".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        return text;
+    }
+    if cfg!(windows) {
+        format!("\"{text}\"")
+    } else {
+        format!("'{}'", text.replace('\'', r"'\''"))
+    }
+}
+
 /// A path another program printed or wrote, spelled as rwv holds one.
 ///
 /// Git for Windows prints `C:/Users/…`. Held as printed, such a path reaches a

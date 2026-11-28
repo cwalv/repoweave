@@ -1619,7 +1619,7 @@ mod tests {
         assert!(
             format!("{refused:#}").contains(&format!(
                 "doctor --fix --forget-gone-workspace {}",
-                elsewhere.display()
+                crate::path_spelling::command_word(&elsewhere)
             )),
             "{refused:#}"
         );

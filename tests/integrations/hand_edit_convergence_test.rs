@@ -921,7 +921,7 @@ fn a_detached_upstream_refuses_add_new_naming_the_upstream_to_repair() {
     assert!(
         stderr.contains(&format!(
             "`git -C {} symbolic-ref HEAD refs/heads/<branch>`",
-            upstream.display()
+            repoweave::path_spelling::command_word(&upstream)
         )),
         "{stderr}"
     );

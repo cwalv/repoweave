@@ -4668,14 +4668,10 @@ pub(crate) fn workspace_holding(
 /// `line`, an `rwv` command, spelled to run in `workspace` from anywhere.
 pub(crate) fn in_workspace(line: &str, workspace: &Path) -> String {
     match line.strip_prefix("rwv ") {
-        Some(rest) => {
-            let shown = workspace.display().to_string();
-            let quoted = match shown.contains(char::is_whitespace) {
-                true => format!("\"{shown}\""),
-                false => shown,
-            };
-            format!("rwv -C {quoted} {rest}")
-        }
+        Some(rest) => format!(
+            "rwv -C {} {rest}",
+            crate::path_spelling::command_word(workspace)
+        ),
         None => line.to_owned(),
     }
 }

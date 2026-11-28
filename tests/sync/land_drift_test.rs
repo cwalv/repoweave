@@ -1581,7 +1581,10 @@ fn unresolved_conflicts_leave_the_drift_and_resolving_them_then_landing_again_la
 
     let stderr = common::cli::refused(&out, State::EditsDriftLeftInPlace);
     assert!(stderr.contains("unresolved conflicts"), "{stderr}");
-    let status = format!("git -C {} status", f.ww_lib.display());
+    let status = format!(
+        "git -C {} status",
+        repoweave::path_spelling::command_word(&f.ww_lib)
+    );
     let choices = choice_lines(&stderr);
     assert!(
         choices.contains(&status) && choices.iter().any(|l| l == "rwv land"),

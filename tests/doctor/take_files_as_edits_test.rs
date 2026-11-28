@@ -49,7 +49,10 @@ fn from_the_primary_a_seats_unrecorded_checkout_is_named_with_the_command_for_th
     assert!(said.contains("drift could not be read"), "{said}");
     assert!(said.contains("another workspace"), "{said}");
     assert!(
-        said.contains(&format!("rwv -C {}", seat.display())),
+        said.contains(&format!(
+            "rwv -C {}",
+            repoweave::path_spelling::command_word(&seat)
+        )),
         "{said}"
     );
     assert_eq!(common::git_in(&app, &["reflog", "show", "HEAD"]), log);

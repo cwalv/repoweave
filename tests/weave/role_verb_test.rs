@@ -275,7 +275,10 @@ fn a_change_to_reference_refuses_over_uncommitted_changes() {
             "rwv member set-role: {}: edits dirty\n    src/lib.rs\n",
             weave.beta
         )) && stderr.contains("commit your edits, or set them aside")
-            && stderr.contains(&format!("git -C {} commit", beta.display())),
+            && stderr.contains(&format!(
+                "git -C {} commit",
+                repoweave::path_spelling::command_word(&beta)
+            )),
         "the refusal names the file and the choices: {stderr}"
     );
     assert_routes_to(&stderr, "edits");
