@@ -33,8 +33,7 @@ started it before upgrading. Left in progress, it is refused as
   `restore-point-restore.json`; the `backups` key of `rwv restore-point list
   --json` and `status --json` is `restore_points`, and a
   `backup` field naming one (in `land`, `sync`, `pull`, `workweave` and
-  `branch delete` output, and the `restore-backup` write of a stopped
-  operation) is `restore_point` (`restore-restore-point`).
+  `branch delete` output) is `restore_point`.
 - Where an operation started is its starting state, not a savepoint: the
   refusal `savepoint-unfiled` is `starting-state-unfiled`, the finding
   `orphaned-savepoint` is `orphaned-starting-state` with sub-kind

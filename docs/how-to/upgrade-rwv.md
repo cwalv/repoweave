@@ -69,6 +69,13 @@ A script that branches on `--json` output or on `rwv explain` tokens reads these
 | not-a-repo (a VCS failure kind) | `not-a-checkout` |
 | io, command-failed (VCS failure kinds) | `vcs-failed`, carrying `what` and `detail` |
 | checkout-replaced, ambiguous-revision (VCS failure kinds) | `refused`, its `why` naming the reason |
+| rwv backup (a verb: `list`, `drop`, `prune`) | `rwv restore-point` |
+| backups (a `--json` key of `rwv backup list` and `rwv status`) | `restore_points` |
+| backup (a `--json` field of `land`, `sync`, `pull`, `workweave delete` and `branch delete`) | `restore_point` |
+| backup.json (the `rwv backup list --json` schema) | `restore-point.json` |
+| savepoint-unfiled (a refusal) | `starting-state-unfiled` |
+| orphaned-savepoint (a `rwv doctor` finding) | `orphaned-starting-state` |
+| unrecognized-savepoint-ref (its sub-kind) | `unrecognized-starting-state-ref` |
 
 ## Install the new binaries
 
