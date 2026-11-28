@@ -711,6 +711,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "sync_linear_clearing",
@@ -727,6 +728,7 @@ pub(super) const SHAPES: &[Shape] = &[
         refreshes_drift: false,
         kind: Kind::Operation,
         interrupted_at: None,
+        bystander_of: Repo::Proj,
     },
     Shape {
         id: "land_linear",
