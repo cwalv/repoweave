@@ -36,6 +36,9 @@ pub struct Mutants {
     /// A verb meeting a marker or record whose K's backup ref is gone goes
     /// on without re-creating it.
     pub recover_skips_reanchor: bool,
+    /// An interrupted restore's marker names its backups by name only, so
+    /// its rerun cannot re-create a backup ref that is gone.
+    pub restore_names_k_only: bool,
 }
 
 /// What the branch's move does to path 1: path 0 is always edited by it.
@@ -570,7 +573,13 @@ fn start(s: &mut S, cfg: &Cfg) -> String {
     let verb = proc(s).verb;
     s.verb_since_unanchor = true;
     if !cfg.mutants.recover_skips_reanchor {
-        s.unanchored.clear();
+        let by_name = match s.marker {
+            Some(m) if cfg.mutants.restore_names_k_only && m.op == Operation::RestoreBackup => {
+                m.keep_first.into_iter().chain([m.k]).collect()
+            }
+            _ => BTreeSet::new(),
+        };
+        s.unanchored.retain(|k| by_name.contains(k));
     }
     if s.child.is_some() && !cfg.mutants.no_group_rule {
         end(s);
@@ -1342,9 +1351,8 @@ fn operator(s: &S, cfg: &Cfg, advised: bool) -> Vec<(S, String)> {
     if s.unanchors_left > 0 && s.proc.is_none() {
         let named = s
             .marker
-            .filter(|m| m.op == Operation::Carry)
-            .map(|m| m.k)
             .into_iter()
+            .flat_map(|m| m.keep_first.into_iter().chain([m.k]))
             .chain(s.record.map(|r| r.k));
         for k in named {
             if !s.unanchored.contains(&k) {

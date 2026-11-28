@@ -73,6 +73,9 @@ pub struct Mutants {
     pub backup_unkeyed: bool,
     /// An advance under a backup warrant whose backup was never kept.
     pub warrant_unkept: bool,
+    /// A verb meeting the set-aside's marker whose backup ref is gone goes
+    /// on without re-creating it.
+    pub recover_skips_reanchor: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +90,9 @@ pub struct Cfg {
     /// The branch's tip holds a commit only it reaches, so an advance off
     /// it is not a fast-forward and moves under a backup warrant.
     pub warrant: bool,
+    /// How often the operator deletes the backup ref of the set-aside's
+    /// backup while its marker names it.
+    pub unanchors: u8,
     pub mutants: Mutants,
 }
 
@@ -207,6 +213,10 @@ pub struct S {
     reruns_left: u8,
     /// A commit only the branch at S reaches, holding a typed version.
     tip_only: Option<u8>,
+    /// The set-aside's backup ref is gone while its marker names it.
+    unanchored: bool,
+    unanchors_left: u8,
+    verb_since_unanchor: bool,
 }
 
 fn start_c(p: usize) -> C {
@@ -314,6 +324,10 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
     let label = format!("rwv {:?}.{:?}", pr.verb, pr.pc);
     let what: String = match pr.pc {
         Pc::Start => {
+            s.verb_since_unanchor = true;
+            if !cfg.mutants.recover_skips_reanchor {
+                s.unanchored = false;
+            }
             if s.child.is_some() && !cfg.mutants.no_group_rule {
                 end(s);
                 "busy LeftRunning".into()
@@ -530,8 +544,21 @@ fn child_step(s: &mut S, cfg: &Cfg) -> String {
     format!("git child left running: {l}")
 }
 
-fn operator(s: &S) -> Vec<(S, String)> {
+fn operator(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
     let mut out = Vec::new();
+    if cfg.op == Op::SetAside
+        && s.unanchors_left > 0
+        && s.proc.is_none()
+        && s.marker.is_some()
+        && s.backup.is_some()
+        && !s.unanchored
+    {
+        let mut t = s.clone();
+        t.unanchored = true;
+        t.unanchors_left -= 1;
+        t.verb_since_unanchor = false;
+        out.push((t, "operator deletes the set-aside backup's ref".into()));
+    }
     if s.edits_left > 0 {
         for p in 0..P {
             let mut t = s.clone();
@@ -670,6 +697,9 @@ impl BracketModel {
             ended: false,
             reruns_left: self.cfg.reruns,
             tip_only: None,
+            unanchored: false,
+            unanchors_left: self.cfg.unanchors,
+            verb_since_unanchor: false,
         };
         let mut s = s;
         if self.cfg.warrant && self.cfg.op == Op::Advance {
@@ -745,7 +775,7 @@ impl Model for BracketModel {
             s.edits_left,
             s.moves_left,
             s.reruns_left,
-            0,
+            s.unanchors_left,
             0,
             0,
             0,
@@ -757,6 +787,7 @@ impl Model for BracketModel {
         s.edits_left = b[1];
         s.moves_left = b[2];
         s.reruns_left = b[3];
+        s.unanchors_left = b[4];
     }
 
     fn canonical(&self, s: &mut S) {
@@ -911,7 +942,7 @@ impl Model for BracketModel {
             out.push((t, l));
         }
         if s.proc.is_none() || cfg.concurrent {
-            for (mut t, l) in operator(s) {
+            for (mut t, l) in operator(s, &self.cfg) {
                 release_own(s, &mut t);
                 out.push((t, l));
             }
@@ -921,6 +952,14 @@ impl Model for BracketModel {
 
     fn check(&self, t: &S, label: &str) -> Vec<Violation> {
         let mut v = Vec::new();
+        if t.proc.is_none() && t.verb_since_unanchor && t.unanchored {
+            v.push(Violation {
+                kind: "WRONG-WRITE",
+                key: "a verb met the set-aside's backup with its ref gone and left it unanchored"
+                    .into(),
+                recovery: None,
+            });
+        }
         if t.backup_twice {
             v.push(Violation {
                 kind: "DUPLICATE-BACKUP",

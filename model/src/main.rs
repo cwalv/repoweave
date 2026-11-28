@@ -165,6 +165,7 @@ fn carry_cfg(a: &Args) -> Result<carry::Cfg, String> {
             head_lock_unadvised: a.has("--mut-head-lock-unadvised"),
             k_always_new: a.has("--mut-k-always-new"),
             recover_skips_reanchor: a.has("--mut-recover-skips-reanchor"),
+            restore_names_k_only: a.has("--mut-restore-names-k-only"),
         },
     })
 }
@@ -183,12 +184,14 @@ fn bracket_cfg(a: &Args) -> Result<bracket::Cfg, String> {
         kills: small("--kills", 2)?,
         reruns: small("--reruns", 1)?,
         warrant: a.has("--warrant"),
+        unanchors: small("--unanchors", 0)?,
         mutants: bracket::Mutants {
             finish_overwrites: a.has("--mut-finish-overwrites"),
             no_group_rule: a.has("--mut-no-group-rule"),
             recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
             backup_unkeyed: a.has("--mut-backup-unkeyed"),
             warrant_unkept: a.has("--mut-warrant-unkept"),
+            recover_skips_reanchor: a.has("--mut-recover-skips-reanchor"),
         },
     })
 }
@@ -736,6 +739,7 @@ fn set(name: &str) -> Option<&'static [&'static str]> {
 }
 
 const RELEASE: &[&str] = &[
+    "bracket set-aside --edits 1 --moves 1 --kills 2 --concurrent --unanchors 1 --max-states 30000000",
     "carry --each-init --edits 1 --kills 1 --unanchors 1 --max-states 8000000 --jobs 8",
     "carry --each-init --edits 1 --concurrent --kills 1 --max-states 8000000 --jobs 4",
     "carry --each-init --init0 0 --edits 1 --seat 1 --concurrent --kills 1 --max-states 16000000 --jobs 2",
@@ -864,6 +868,8 @@ const RELEASE: &[&str] = &[
     "partial-abort --targets 3 --kills 0 --holds 0 --mut-busy-blocks-all --expect WRONG-WRITE",
     "partial-abort --targets 3 --kills 0 --holds 0 --mut-drop-after-partial --expect WRONG-WRITE",
     "carry --init0 0 --init1 0 --edits 0 --kills 1 --unanchors 1 --mut-recover-skips-reanchor --expect WRONG-WRITE",
+    "carry --init0 0 --init1 0 --edits 1 --kills 2 --walkaways 1 --unanchors 1 --mut-restore-names-k-only --expect WRONG-WRITE",
+    "bracket set-aside --edits 0 --moves 0 --kills 1 --unanchors 1 --mut-recover-skips-reanchor --expect WRONG-WRITE",
     "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
     "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
     "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",
