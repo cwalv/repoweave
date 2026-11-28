@@ -7,8 +7,8 @@
 > workweaves go through rwv verbs. If you need an operation no verb provides,
 > that is a UX gap: file it rather than working around it at the file level.
 
-The on-disk records `rwv sync`, `rwv land`, `rwv cherry-pick`, and `rwv pull`
-and `rwv update --remote` with `--merge-upstream` or `--reset-to-upstream` use
+The on-disk records `rwv sync`, `rwv land`, `rwv cherry-pick`, `rwv member move`,
+`rwv adopt`, and `rwv pull` and `rwv update --remote` with `--merge-upstream` or `--reset-to-upstream` use
 to make a multi-workspace operation resumable across a crash. Written and cleared by the verbs; read on
 `--continue` and by `rwv abort`.
 
@@ -86,7 +86,7 @@ Declared as `WireOwnerRecord`, the flat shape `OwnerRecord` is written as.
 | `schema` | The record schema, `9`. A record carrying another, or none, is refused as `unreadable-op-record` |
 | `release` | The rwv release that wrote the record |
 | `id` | Unique operation identifier (nanosecond wall-clock string). Shared with savepoint refs and lease files |
-| `verb` | Which top-level verb started this op: `sync`, `land`, `pull`, `update-remote`, `cherry-pick` or `member-move` |
+| `verb` | Which top-level verb started this op: `sync`, `land`, `pull`, `update-remote`, `cherry-pick`, `member-move` or `adopt` |
 | `history` | The `--history` the op was run with for one run (`linear`, `merge`, `ff-only`), or `null`. It governs a repo only where the target records no `history` for it, and `--continue` re-applies it |
 | `project` | The project the op operates on. Both `source` and `target` are resolved under it; neither workspace's `.rwv-active` is consulted, since an operator may retarget a pointer while the op is parked. `rwv abort` reads it to know which manifest to enumerate on each side |
 | `source` | Absolute path of the source workspace |

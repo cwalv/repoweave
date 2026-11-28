@@ -17,9 +17,10 @@ use crate::workspace::{project_dir, WorkspaceContext};
 
 /// The checkouts `record`'s steps write, each with the VCS it is held in:
 /// each repo the record names a backend for, in the workspace that owns the
-/// operation and, for a landing, in its target; and each member a take-in
-/// moves in place in another workspace. The record names them, so a manifest
-/// a stop left unparseable does not narrow them.
+/// operation and, for a landing, in its target; each member a take-in moves
+/// in place in another workspace; and, for a member move, the destination
+/// project's checkout. The record names them, so a manifest a stop left
+/// unparseable does not narrow them.
 pub(crate) fn checkouts(record: &OwnerRecord, owner: &Path) -> Vec<(PathBuf, Box<dyn Vcs>)> {
     let header = record.header();
     let mut workspaces = vec![owner.to_path_buf()];
@@ -50,6 +51,9 @@ pub(crate) fn checkouts(record: &OwnerRecord, owner: &Path) -> Vec<(PathBuf, Box
                     crate::vcs::vcs_for(backend_type(record, key)),
                 ));
             }
+        }
+        if let Some(moving) = &take_in.moving {
+            out.push((project_dir(owner, &moving.to), crate::vcs::project_vcs()));
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));

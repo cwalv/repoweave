@@ -447,3 +447,41 @@ fn a_refused_destination_commit_parks_the_move_with_nothing_written_and_both_way
     assert_eq!(commits(&tools), "2");
     leaves_nothing_of_the_op(&w);
 }
+
+/// A move killed inside a project commit, whose project checkouts the
+/// operator then switches by hand: the commit cannot be finished, so the
+/// move's `--continue` refuses naming `--abandon-interrupted` on itself, and
+/// that line, run as printed, ends the write.
+#[test]
+fn a_moved_checkout_after_a_kill_is_abandoned_by_the_printed_continue() {
+    let w = weave();
+    move_killed_at(&w, "commit-marked");
+    for project in ["app", "tools"] {
+        common::git_in(
+            project_dir(&w.ws, project),
+            &["switch", "-q", "-c", "hotfix"],
+        );
+    }
+
+    let refused = cli::run(&["member", "move", "--continue"], &w.ws);
+    let said = cli::describe(&refused);
+    let line = said
+        .lines()
+        .map(str::trim)
+        .find(|l| l.ends_with("member move --continue --abandon-interrupted"))
+        .unwrap_or_else(|| panic!("the refusal names the abandon:\n{said}"))
+        .to_owned();
+
+    let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+    let abandoned = cli::run(&args, &w.ws);
+    let after = cli::describe(&abandoned);
+    assert_ne!(
+        abandoned.status.code(),
+        Some(2),
+        "`{line}` is a usage error:\n{after}"
+    );
+    assert!(
+        after.contains("ended the interrupted write"),
+        "`{line}`:\n{after}"
+    );
+}

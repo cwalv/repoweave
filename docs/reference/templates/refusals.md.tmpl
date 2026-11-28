@@ -882,9 +882,10 @@ present and the exits are resume-or-abort rather than retry.
 
 ### `op-in-progress`
 
-**Condition.** An operation (`rwv sync`, `rwv land`, `rwv cherry-pick`, or
-`rwv pull` or `rwv update --remote` that merges or resets) is recorded in this
-workspace or leases it, and the verb is not one that runs during it. Those
+**Condition.** An operation (`rwv sync`, `rwv land`, `rwv cherry-pick`,
+`rwv member move`, `rwv adopt`, or `rwv pull` or `rwv update --remote` that merges
+or resets) is recorded in this workspace or leases it, and the verb is not one
+that runs during it. Those
 are the verbs that only read (`rwv status`, `rwv log`, `rwv doctor`, `rwv
 backup list`, `rwv branch list`, `rwv workweave list`), `rwv doctor --fix`,
 whose repairs leave the operation's savepoints and record as they stand, the
@@ -1123,9 +1124,9 @@ as `config-rejected`, and turning either one off with the verb clears it.
 ### `savepoint-unfiled`
 
 **Condition.** An operation that moves repos (`rwv land`, `rwv sync`, `rwv pull`,
-`rwv update --remote`, `rwv cherry-pick`) could not write the savepoint it keeps
-of a repo before moving it, so it did not start, or a resumed port did not go
-on. The message names the repo and what the VCS said.
+`rwv update --remote`, `rwv cherry-pick`, `rwv member move`, `rwv adopt`) could not
+write the savepoint it keeps of a repo before moving it, so it did not start, or a
+resumed port did not go on. The message names the repo and what the VCS said.
 
 **Why.** `rwv abort` puts a repo back only from its savepoint. An operation
 that moved a repo it holds none of could not be undone, so it moves nothing

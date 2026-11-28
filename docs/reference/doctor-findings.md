@@ -1716,7 +1716,7 @@ reported.
 
 **Warning. Report-only.** An operation is stopped at a workspace: its
 `.rwv-op` record stands there. The finding names the verb that started it
-(`sync`, `land`, `pull`, `update-remote` or `cherry-pick`), when it started,
+(`sync`, `land`, `pull`, `update-remote`, `cherry-pick`, `member-move` or `adopt`), when it started,
 the workspace, and the continue and abort that end it. Where the operation is
 stopped at the check of a text merge of `rwv.toml`, it says so, with the two
 `--keep` spellings that settle it. A file whose op id, verb, project, workspaces and

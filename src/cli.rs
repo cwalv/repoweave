@@ -246,6 +246,12 @@ pub enum Commands {
         /// Finish the adoption in progress, from the plan its record holds
         #[arg(long = "continue", conflicts_with = "dirs")]
         do_continue: bool,
+        /// With `--continue`, end each write this adoption began that a kill
+        /// or a failed step cut short and that can no longer be finished (the
+        /// checkout moved since): leave the checkout as it stands, keep what
+        /// the write held as a backup (`rwv backup list`), and go on.
+        #[arg(long, requires = "do_continue")]
+        abandon_interrupted: bool,
     },
 
     /// Create, delete, or list workweaves
@@ -681,8 +687,9 @@ pub enum Commands {
 
     /// Roll the operation in progress back in every workspace it touched
     ///
-    /// A sync, landing, pull or update --remote that merges or resets, or a cherry-pick, rolls
-    /// back to its savepoints; run it from any workspace the operation touched.
+    /// A sync, landing, pull or update --remote that merges or resets, a cherry-pick, a member
+    /// move or an adopt rolls back to its savepoints; run it from any workspace the operation
+    /// touched.
     ///
     /// The tip of each branch it resets, where nothing else reaches it, and
     /// the working copy of each checkout it cancels or discards edits in, are
@@ -1285,6 +1292,12 @@ pub enum MemberAction {
         /// Resume the move a stop left, from the workspace it runs in
         #[arg(long = "continue")]
         do_continue: bool,
+        /// With `--continue`, end each write this move began that a kill or a
+        /// failed step cut short and that can no longer be finished (the
+        /// checkout moved since): leave the checkout as it stands, keep what
+        /// the write held as a backup (`rwv backup list`), and go on.
+        #[arg(long, requires = "do_continue")]
+        abandon_interrupted: bool,
         /// Move them out of this project instead of the active project (does not change `.rwv-active`)
         #[arg(long, conflicts_with = "do_continue")]
         project: Option<String>,

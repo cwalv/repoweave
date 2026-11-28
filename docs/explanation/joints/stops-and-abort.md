@@ -8,8 +8,9 @@ neither loses a commit or an edit without keeping it.
 
 ## Operations
 
-`rwv sync`, `rwv land`, `rwv cherry-pick`, and `rwv pull` and `rwv update --remote` with
-`--merge-upstream` or `--reset-to-upstream` run as **operations**. An operation writes
+`rwv sync`, `rwv land`, `rwv cherry-pick`, `rwv member move`, `rwv adopt`, and
+`rwv pull` and `rwv update --remote` with `--merge-upstream` or `--reset-to-upstream`
+run as **operations**. An operation writes
 an **op record** at the workspace it started in, before it moves anything. The record
 holds the plan (the verb's parameters, the tips it will write, the consents it was
 given: `--allow-member-change`, `--reset-to-target`, `--history`, and for

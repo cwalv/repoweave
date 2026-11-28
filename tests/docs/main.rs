@@ -37,6 +37,7 @@ mod explain_test;
 mod front_door_recipes_test;
 mod help_snapshot_test;
 mod install_routes_doc_claims_test;
+mod operation_lists_test;
 mod override_flag_migration_test;
 mod prime_lists_what_the_runner_runs_test;
 mod prime_test;

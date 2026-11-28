@@ -498,3 +498,20 @@ fn extraction_count_is_nonzero() {
         candidates.len()
     );
 }
+
+/// Every operation's resume line, with and without the consent the
+/// `interrupted-write-moved` refusal prints beside it, parses as a command:
+/// the refusal builds those lines from the operation's verb, so no extracted
+/// string reaches them.
+#[test]
+fn every_operations_resume_line_and_its_abandon_parse() {
+    for verb in all_op_verbs() {
+        let resume = repoweave::op_state::resume_command(verb);
+        for line in [resume.clone(), format!("{resume} --abandon-interrupted")] {
+            let args: Vec<&str> = line.split_whitespace().collect();
+            if let Err(e) = Cli::try_parse_from(&args) {
+                panic!("`{line}` does not parse: {e}");
+            }
+        }
+    }
+}

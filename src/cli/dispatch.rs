@@ -634,13 +634,18 @@ fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Opt
             ..
         } => Some((OpVerb::CherryPick, None, consent.abandon_interrupted)),
         Commands::Member {
-            action: MemberAction::Move {
-                do_continue: true, ..
-            },
-        } => Some((OpVerb::MemberMove, None, false)),
+            action:
+                MemberAction::Move {
+                    do_continue: true,
+                    abandon_interrupted,
+                    ..
+                },
+        } => Some((OpVerb::MemberMove, None, *abandon_interrupted)),
         Commands::Adopt {
-            do_continue: true, ..
-        } => Some((OpVerb::Adopt, None, false)),
+            do_continue: true,
+            abandon_interrupted,
+            ..
+        } => Some((OpVerb::Adopt, None, *abandon_interrupted)),
         Commands::Update {
             do_continue: true,
             consent,
@@ -1252,7 +1257,9 @@ pub fn run() -> anyhow::Result<()> {
                 },
             )?;
         }
-        Some(Commands::Adopt { dirs, do_continue }) => {
+        Some(Commands::Adopt {
+            dirs, do_continue, ..
+        }) => {
             crate::adopt::run_adopt(origin_dir, &dirs, do_continue)?;
         }
         Some(Commands::Init {
@@ -1374,6 +1381,7 @@ pub fn run() -> anyhow::Result<()> {
                 repos,
                 to,
                 do_continue,
+                abandon_interrupted: _,
                 project,
                 no_materialize,
                 json,

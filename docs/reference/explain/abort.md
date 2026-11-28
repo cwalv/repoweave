@@ -4,8 +4,9 @@
 
 Roll the operation in progress back to the savepoint refs it wrote at its
 start, in every workspace it touched: `rwv sync`, `rwv land`, `rwv pull` or
-`rwv update --remote` with `--merge-upstream` or `--reset-to-upstream`, and
-`rwv cherry-pick`, each of which leaves an operation record when it stops.
+`rwv update --remote` with `--merge-upstream` or `--reset-to-upstream`,
+`rwv cherry-pick`, `rwv member move`, and `rwv adopt`, each of which leaves an operation
+record when it stops.
 Call `abort` when one has left the workspace in a state you would rather
 undo than continue, and you want to
 get back to the last known-good position rather than continue forward.

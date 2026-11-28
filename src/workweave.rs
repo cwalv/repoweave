@@ -477,7 +477,82 @@ fn grant_removal_under(dir: &Path) -> Vec<PathBuf> {
     grant_removal_as(dir, nix::unistd::geteuid().as_raw())
 }
 
-#[cfg(not(unix))]
+/// On Windows an entry carrying the read-only attribute refuses deletion, and
+/// a directory whose ACL denies this process `DELETE` or listing cannot be
+/// emptied and removed. The attribute is cleared wherever this process may
+/// clear it; a directory it cannot open for removal is returned unentered.
+#[cfg(windows)]
+fn grant_removal_under(dir: &Path) -> Vec<PathBuf> {
+    let mut denied = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        if !opens_for_removal(&current) {
+            denied.push(current);
+            continue;
+        }
+        clear_read_only(&current);
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => pending.push(entry.path()),
+                Ok(_) => clear_read_only(&entry.path()),
+                Err(_) => {}
+            }
+        }
+    }
+    denied.sort();
+    denied
+}
+
+#[cfg(windows)]
+fn clear_read_only(path: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    let mut permissions = meta.permissions();
+    if permissions.readonly() {
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        let _ = std::fs::set_permissions(path, permissions);
+    }
+}
+
+/// Whether this process may open `dir` to list and delete it: refused only
+/// where the system denies the access, so a directory gone or in use is left
+/// to the removal to report.
+#[cfg(windows)]
+fn opens_for_removal(dir: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let opened = unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            (DELETE | FILE_LIST_DIRECTORY).0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    };
+    match opened {
+        Ok(handle) => {
+            let _ = unsafe { CloseHandle(handle) };
+            true
+        }
+        Err(e) => e.code() != ERROR_ACCESS_DENIED.to_hresult(),
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn grant_removal_under(_dir: &Path) -> Vec<PathBuf> {
     Vec::new()
 }
@@ -6031,6 +6106,38 @@ mod tests {
             0o700,
             "an owned directory is granted owner access"
         );
+    }
+
+    /// A tree holding a read-only file and a read-only directory is made
+    /// removable: nothing is named, each attribute is cleared, and the whole
+    /// tree then goes.
+    #[cfg(windows)]
+    #[test]
+    fn removal_clears_the_read_only_attribute_through_the_tree() {
+        let tmp = crate::tempdir().unwrap();
+        let tree = tmp.path().join("cache");
+        let inner = tree.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        let file = inner.join("module.zip");
+        std::fs::write(&file, "pinned").unwrap();
+        for path in [&file, &inner] {
+            let mut permissions = std::fs::metadata(path).unwrap().permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(path, permissions).unwrap();
+        }
+        assert!(
+            std::fs::remove_file(&file).is_err(),
+            "fixture: the file refuses deletion"
+        );
+
+        assert_eq!(grant_removal_under(&tree), Vec::<PathBuf>::new());
+        for path in [&file, &inner] {
+            assert!(
+                !std::fs::metadata(path).unwrap().permissions().readonly(),
+                "{path:?}"
+            );
+        }
+        std::fs::remove_dir_all(&tree).unwrap();
     }
 
     // -----------------------------------------------------------------------
