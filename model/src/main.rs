@@ -10,7 +10,7 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, clear, hold, housekeep, integrate, linked,
-    member_move, restore, seats, threaded, update,
+    member_move, partial_abort, restore, seats, threaded, update,
 };
 
 const USAGE: &str = "usage:
@@ -58,6 +58,8 @@ const USAGE: &str = "usage:
   rwv-model birth [--unpinned] [--kills N] [--mut-create-twice] [--mut-unborn-unaligned]
                   [--mut-clone-makes-branch] [COMMON]
   rwv-model clear [--kills N] [--edits N] [--mut-clear-unchecked] [--mut-clear-unrecorded] [COMMON]
+  rwv-model partial-abort [--targets N] [--kills N] [--interrupted] [--holds N] [--mut-busy-blocks-all]
+                          [--mut-drop-after-partial] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -488,6 +490,20 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("clear {cfg:?}");
             explore(&clear::ClearModel { cfg }, &limits)
         }
+        Some("partial-abort") => {
+            let cfg = partial_abort::Cfg {
+                targets: a.num("--targets", 3)? as u8,
+                kills: a.num("--kills", 2)? as u8,
+                interrupted: a.has("--interrupted"),
+                holds: a.num("--holds", 1)? as u8,
+                mutants: partial_abort::Mutants {
+                    busy_blocks_all: a.has("--mut-busy-blocks-all"),
+                    drop_after_partial: a.has("--mut-drop-after-partial"),
+                },
+            };
+            println!("partial-abort {cfg:?}");
+            explore(&partial_abort::PartialAbortModel { cfg }, &limits)
+        }
         Some("adopt") => {
             let cfg = adopt::Cfg {
                 members: a.num("--members", 2)? as u8,
@@ -804,6 +820,9 @@ const RELEASE: &[&str] = &[
     "linked align --left unkeyed --edits 15 --kills 15 --concurrent",
     "adopt --members 2 --cross-fs --kills 6 --edits 4",
     "adopt --members 2 --kills 8 --edits 4",
+    "partial-abort --targets 3 --kills 6 --holds 3",
+    "partial-abort --targets 3 --kills 6 --holds 3 --interrupted",
+    "partial-abort --targets 3 --kills 2 --holds 2 --check-reduction",
     "member-move --kills 8",
     "clear --kills 8 --edits 4",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
@@ -839,6 +858,8 @@ const RELEASE: &[&str] = &[
     "linked align --left other-op --kills 0 --edits 0 --mut-undo-by-journal --expect WRONG-WRITE",
     "linked prune --kills 1 --edits 0 --mut-doctor-finishes-keyed --expect WRONG-WRITE",
     "adopt --cross-fs --kills 1 --edits 1 --mut-both-unchecked --expect LOSS",
+    "partial-abort --targets 3 --kills 0 --holds 0 --mut-busy-blocks-all --expect WRONG-WRITE",
+    "partial-abort --targets 3 --kills 0 --holds 0 --mut-drop-after-partial --expect WRONG-WRITE",
     "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
     "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
     "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",

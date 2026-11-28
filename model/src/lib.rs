@@ -16,6 +16,7 @@ pub mod housekeep;
 pub mod integrate;
 pub mod linked;
 pub mod member_move;
+pub mod partial_abort;
 pub mod recovers;
 pub mod restore;
 pub mod seats;

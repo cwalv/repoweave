@@ -161,6 +161,18 @@ A violation prints the shortest trace from an initial state, and for
   a clear that removes without judging the bytes again
   (`--mut-clear-unchecked`), and one not journaled
   (`--mut-clear-unrecorded`).
+- `partial_abort.rs`: `rwv abort` over up to three targets one of which it
+  cannot write: another process holds its checkout, or a write of the
+  operation's own was cut short there. Abort restores every other target,
+  leaves that one as it stands, keeps the record and savepoints and names
+  the wait or `--abandon-interrupted`; run again once the hold is gone, it
+  ends the operation. rwv is killed between any two steps, and another
+  process takes and lets go of a hold on any target. An abort that ends
+  leaving a target it could have restored, or drops the record with a
+  target off its savepoint, is `WRONG-WRITE`; a write under another's hold is
+  `RACE`. Mutants: a held checkout refusing the whole abort, the rule before
+  (`--mut-busy-blocks-all`), and the record dropped after a partial abort
+  (`--mut-drop-after-partial`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -493,6 +505,7 @@ The bounds each explorer reaches there:
 | `update` | 3 repos, 6 kills | |
 | `birth` | 6 kills, pinned and unpinned | |
 | `adopt` | 2 members and the project across filesystems, 6 kills, 4 edits | 3.1M states, 157 MB, 12 s |
+| `partial-abort` | 3 targets, 6 kills, 3 holds, held or interrupted | |
 | `member-move` | 8 kills | |
 | `clear` | 8 kills, 4 edits | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
