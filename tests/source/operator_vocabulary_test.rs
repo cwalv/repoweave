@@ -136,6 +136,10 @@ fn without_code_names(text: &str) -> String {
     kept
 }
 
+/// The upgrade guide's table of renamed names: each row's first cell is the
+/// name as an earlier release spelled it, which is what the table is for.
+const RENAMES: &str = "## Names a machine consumer reads";
+
 /// The one sentence that names the removed verb, so a page can say rwv has none.
 const REDIRECT: &str = "There is no `rwv backup`: that verb is `rwv restore-point`.";
 
@@ -196,8 +200,17 @@ fn no_published_page_or_generated_reference_says_rwv_backup_or_savepoint() {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
         };
+        let mut renames = false;
         for (n, line) in text.lines().enumerate() {
-            if let Some(word) = forbidden_in(line) {
+            if line.starts_with("## ") {
+                renames = line == RENAMES;
+            }
+            let said = if renames && line.starts_with('|') {
+                line.splitn(3, '|').nth(2).unwrap_or_default()
+            } else {
+                line
+            };
+            if let Some(word) = forbidden_in(said) {
                 found.push(format!(
                     "{}:{}: `{word}` in {}",
                     file.strip_prefix(&root).unwrap().display(),
