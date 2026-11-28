@@ -689,7 +689,7 @@ fn land_onto_an_unmigrated_target_names_the_directory_its_fix_runs_in() {
         .find(|line| line.starts_with("rwv -C") && line.ends_with("doctor --fix"))
         .unwrap_or_else(|| panic!("the fix names no directory:\n{stderr}"));
     assert!(
-        advised.contains(&root.display().to_string()),
+        advised.contains(&repoweave::path_spelling::command_word(&root)),
         "{advised}\n{stderr}"
     );
     assert!(common::run_advised(advised, tmp.path()).status.success());

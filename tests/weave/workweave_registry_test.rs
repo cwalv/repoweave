@@ -612,12 +612,9 @@ fn a_rebuild_that_cannot_know_the_basedir_prints_the_line_that_records_it() {
         .find(|line| line.starts_with("rwv -C") && line.contains("set-default-create-basedir"))
         .unwrap_or_else(|| panic!("no basedir line in:\n{stdout}"));
     assert!(
-        line.contains(
-            &repoweave::path_spelling::resolve(&seats)
-                .unwrap()
-                .to_string_lossy()
-                .to_string()
-        ),
+        line.contains(&repoweave::path_spelling::command_word(
+            &repoweave::path_spelling::resolve(&seats).unwrap()
+        )),
         "{line}"
     );
     let ran = common::run_advised(line, &ws);
@@ -1108,7 +1105,8 @@ fn the_naming_verb_follows_the_lines_that_end_an_operation_holding_the_primary()
             repoweave::path_spelling::command_word(
                 &repoweave::path_spelling::resolve(&ws).unwrap()
             )
-        )) || line.contains(&*holder.to_string_lossy())),
+        )) || line
+            .contains(&repoweave::path_spelling::command_word(holder))),
         "{lines:?}"
     );
     for line in &lines {
