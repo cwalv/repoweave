@@ -705,9 +705,7 @@ impl Bracket {
         let words = command.words();
         let dir = self.dir.clone();
         let kill_marker = super::integrate::test_kill_marker(&dir);
-        let mut killer = None;
-        let out = led::run(command, input, |group| {
-            killer = kill_marker.map(|marker| test_kill::watch(marker, group));
+        let out = led::run(command, input, kill_marker, |group| {
             self.update(|m| m.group = Some(group))
         })
         .map_err(|e| match e {
@@ -717,9 +715,6 @@ impl Bracket {
             ),
             led::Failed::Vcs(e) => e,
         })?;
-        if let Some(killer) = killer {
-            killer.stop();
-        }
         self.update(|m| m.group = None)?;
         Ok(out)
     }
@@ -798,16 +793,25 @@ mod led {
     pub(super) fn run(
         command: GitCommand,
         input: Option<&[u8]>,
+        kill_marker: Option<std::path::PathBuf>,
         named: impl FnOnce(u32) -> Result<(), VcsError>,
     ) -> Result<Output, Failed> {
         let (read_end, write_end) = std::io::pipe()?;
-        run_through(command, input, named, read_end.into(), write_end)
+        run_through(
+            command,
+            input,
+            kill_marker,
+            named,
+            read_end.into(),
+            write_end,
+        )
     }
 
     #[cfg(unix)]
     pub(super) fn run_through(
         command: GitCommand,
         input: Option<&[u8]>,
+        kill_marker: Option<std::path::PathBuf>,
         named: impl FnOnce(u32) -> Result<(), VcsError>,
         read_end: std::os::fd::OwnedFd,
         mut write_end: std::io::PipeWriter,
@@ -856,12 +860,21 @@ mod led {
         // the pipe; its exit status, read below, is the account.
         let _ = write_end.write_all(b"\n");
         drop(write_end);
+        let group = nix::unistd::Pid::from_raw(child.id() as i32);
+        let killer = kill_marker.map(|marker| {
+            super::test_kill::watch(marker, move || {
+                let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+            })
+        });
         let feeder = input.map(|bytes| {
             let mut stdin = child.stdin.take().expect("stdin is piped");
             let bytes = bytes.to_vec();
             std::thread::spawn(move || stdin.write_all(&bytes))
         });
         let status = child.wait()?;
+        if let Some(killer) = killer {
+            killer.stop();
+        }
         if let Some(feeder) = feeder {
             let _ = feeder.join();
         }
@@ -930,6 +943,7 @@ mod led {
     pub(super) fn run(
         command: GitCommand,
         input: Option<&[u8]>,
+        kill_marker: Option<std::path::PathBuf>,
         named: impl FnOnce(u32) -> Result<(), VcsError>,
     ) -> Result<Output, Failed> {
         use std::io::Write;
@@ -958,6 +972,10 @@ mod led {
             return Err(Failed::Vcs(e));
         }
         job.resume(&child)?;
+        let killer = kill_marker.map(|marker| {
+            let job = job.killer();
+            super::test_kill::watch(marker, move || job.kill())
+        });
         let out = if let Some(bytes) = input {
             let mut stdin = child.stdin.take().expect("stdin is piped");
             let bytes = bytes.to_vec();
@@ -968,6 +986,9 @@ mod led {
         } else {
             child.wait_with_output()?
         };
+        if let Some(killer) = killer {
+            killer.stop();
+        }
         job.release();
         Ok(out)
     }
@@ -1053,6 +1074,28 @@ mod led {
             pub(super) fn release(self) {
                 let _ = limit(self.0, JOB_OBJECT_LIMIT(0));
             }
+
+            /// What ends every process of the job, for a test build's kill;
+            /// it is used only while the job is open.
+            pub(super) fn killer(&self) -> Killer {
+                Killer(self.0 .0 as isize)
+            }
+        }
+
+        /// The job's handle as a value another thread can hold.
+        pub(super) struct Killer(isize);
+
+        impl Killer {
+            pub(super) fn kill(self) {
+                // SAFETY: the job stays open until the killer's watch has
+                // stopped, which the run waits for before it releases the job.
+                let _ = unsafe {
+                    windows::Win32::System::JobObjects::TerminateJobObject(
+                        HANDLE(self.0 as *mut core::ffi::c_void),
+                        1,
+                    )
+                };
+            }
         }
 
         impl Drop for Job {
@@ -1129,7 +1172,7 @@ mod tests {
         drop(read_end);
         let mut command = super::super::git_command();
         command.args(["--version"]);
-        let out = led::run_through(command, None, |_| Ok(()), on_nine, write_end)
+        let out = led::run_through(command, None, None, |_| Ok(()), on_nine, write_end)
             .unwrap_or_else(|_| panic!("the led git did not run"));
         assert!(out.status.success(), "{out:?}");
         assert!(String::from_utf8_lossy(&out.stdout).starts_with("git version"));
@@ -1144,6 +1187,7 @@ mod tests {
         command.args(["init", "-q", made.to_str().unwrap()]);
         let ended = led::run_through(
             command,
+            None,
             None,
             |_| {
                 Err(crate::vcs::VcsError::io(
@@ -1166,6 +1210,7 @@ mod tests {
         let out = led::run_through(
             command,
             None,
+            None,
             |pid| {
                 let pid = nix::unistd::Pid::from_raw(pid as i32);
                 nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).unwrap();
@@ -1184,8 +1229,8 @@ mod tests {
     }
 }
 
-/// Test builds only: kills the VCS process a bracket runs once its kill line
-/// writes the marker, then removes the marker so the line ends.
+/// Test builds only: ends the VCS process tree a bracket runs once its kill
+/// line writes the marker, then removes the marker so the line ends.
 mod test_kill {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -1203,13 +1248,13 @@ mod test_kill {
         }
     }
 
-    pub(super) fn watch(marker: PathBuf, process: u32) -> Watch {
+    pub(super) fn watch(marker: PathBuf, kill: impl FnOnce() + Send + 'static) -> Watch {
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
             while !stopping.load(Ordering::SeqCst) {
                 if marker.exists() {
-                    kill(process);
+                    kill();
                     let _ = std::fs::remove_file(&marker);
                     return;
                 }
@@ -1217,27 +1262,5 @@ mod test_kill {
             }
         });
         Watch { stop, thread }
-    }
-
-    #[cfg(unix)]
-    fn kill(process: u32) {
-        let _ = nix::sys::signal::kill(
-            nix::unistd::Pid::from_raw(process as i32),
-            nix::sys::signal::Signal::SIGKILL,
-        );
-    }
-
-    #[cfg(windows)]
-    fn kill(process: u32) {
-        use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-        // SAFETY: the handle is closed before it goes out of scope, and no
-        // other code holds it.
-        unsafe {
-            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, process) {
-                let _ = TerminateProcess(handle, 1);
-                let _ = CloseHandle(handle);
-            }
-        }
     }
 }
