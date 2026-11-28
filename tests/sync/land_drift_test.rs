@@ -5500,7 +5500,9 @@ fn private_file(repo: &Path, name: &str) -> PathBuf {
 /// A carry killed at each of its steps is finished by the flag run again:
 /// the checkout ends on its branch, the conflict standing, the untouched
 /// edit kept, and no marker or record of the carry left. Killed inside its
-/// file writes, the git it leads finishes them.
+/// file writes, the git it leads finishes them where git outlives rwv; on
+/// Windows git runs in a job that ends with rwv, so the write is cut short
+/// with it, as when both are killed.
 #[test]
 fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
     for point in CARRY_POINTS {
@@ -5512,16 +5514,20 @@ fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
 
         let said = format!("{point}:\n{}", common::cli::describe(&out));
         assert!(on_branch(&f.ww_lib), "{said}");
-        let notes = read(&f.ww_lib.join("notes.txt")).unwrap_or_else(|| {
-            panic!(
-                "no notes.txt: {said}\n{}",
-                common::git_in(&f.ww_lib, &["status", "--porcelain"])
-            )
-        });
-        assert!(
-            notes.contains("mine") && notes.contains("three"),
-            "{said}\n{notes}"
-        );
+        if cfg!(windows) && point.starts_with("carry-file-") {
+            cut_short_inside_a_file_write(&f, &said);
+        } else {
+            let notes = read(&f.ww_lib.join("notes.txt")).unwrap_or_else(|| {
+                panic!(
+                    "no notes.txt: {said}\n{}",
+                    common::git_in(&f.ww_lib, &["status", "--porcelain"])
+                )
+            });
+            assert!(
+                notes.contains("mine") && notes.contains("three"),
+                "{said}\n{notes}"
+            );
+        }
         assert_eq!(
             read(&f.ww_lib.join("README.md")).as_deref(),
             Some("init\nmy readme edit\n"),
@@ -5546,11 +5552,18 @@ fn a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag() {
 
     let said = common::cli::describe(&out);
     assert!(on_branch(&f.ww_lib), "{said}");
+    cut_short_inside_a_file_write(&f, &said);
+}
+
+/// What the flag run again says of a carry whose git died inside its write
+/// of notes.txt: the file reads as changed after the stop, a conflict whose
+/// edited version the restore point keeps.
+fn cut_short_inside_a_file_write(f: &Fixture, said: &str) {
     assert!(
         said.contains("notes.txt changed after the carry stopped, or was left part-written"),
         "{said}"
     );
-    let k = carry_backup_named(&said);
+    let k = carry_backup_named(said);
     assert_eq!(
         common::git_in(
             &f.ww_lib,

@@ -1164,7 +1164,7 @@ fn test_pause_per_file() -> Vec<String> {
     vec![
         format!("core.attributesFile={}", attributes.display()),
         format!(
-            "filter.rwv-test-pause.smudge=env {TEST_PAUSE_FILTER_COUNTER}={} '{}'",
+            "filter.rwv-test-pause.smudge=env {TEST_PAUSE_FILTER_COUNTER}='{}' '{}'",
             counter.display(),
             exe.display()
         ),
