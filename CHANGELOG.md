@@ -23,9 +23,22 @@ started it before upgrading. Left in progress, it is refused as
   `init-inside-weave`, printing both the `rwv init` that starts a new weave and
   the `rwv -C <weave-root> init` that adds the project to the one it found.
 - `rwv fetch --no-reference` is removed; `--role` selects the roles to fetch.
+- `rwv clone --no-reference` is removed: `rwv clone` takes `--role` and
+  `--repo`, as every other verb that narrows its members does, so `--role owned
+  --role fork --role dependency` leaves the reference members out. A member
+  left out is recorded nowhere, and the next `rwv update` clones it.
 - A `--role` or `--repo` selector that matches no repo of the project refuses
   as `selector-matched-nothing` (`rwv status`, `lock`, `fetch`, `pull`,
-  `push`, `update`).
+  `push`, `update`, and `clone`, before any member is cloned).
+- `install` is a key only of an integration with an install hook
+  (`npm-workspaces`, `pnpm-workspaces`, `uv-workspace`, `cargo-workspace`).
+  `rwv integration set <name> install …` refuses it on any other as
+  `unknown-integration-setting`. A manifest that already holds it there loads
+  as `unparseable-project` `unknown key`, which `rwv doctor` names and `rwv
+  doctor --fix` removes, committing only that.
+- The member outcomes of `rwv clone --json`, `pull --json` and `update --json`
+  no longer carry the `skipped` status, which only `clone --no-reference`
+  produced.
 - A flag that only a fresh run takes, given beside `--continue`, refuses as
   `inapplicable-flag`, naming the flag and the resume.
 - The `pnpm-workspaces` install hook needs pnpm 10.6 or later and fails before
