@@ -26,6 +26,105 @@ use crate::vcs::{
 use crate::workspace::{project_dir, WorkspaceContext};
 
 pub const BACKUP_SCHEMA_URL: &str = crate::schema_url::schema_url!("backup");
+pub const BACKUP_SHOW_SCHEMA_URL: &str = crate::schema_url::schema_url!("backup-show");
+pub const BACKUP_RESTORE_SCHEMA_URL: &str = crate::schema_url::schema_url!("backup-restore");
+
+/// How a path a backup holds stands against this workspace's checkout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiffersOutput {
+    /// The file differs.
+    Working,
+    /// The version recorded for the next commit differs.
+    NextCommit,
+    /// The file and the version recorded for the next commit differ.
+    Both,
+    /// The backup holds the path and the checkout does not.
+    AbsentHere,
+    /// The checkout holds the path and the backup does not.
+    AbsentThere,
+}
+
+impl From<crate::vcs::Differs> for DiffersOutput {
+    fn from(differs: crate::vcs::Differs) -> Self {
+        use crate::vcs::Differs;
+        match differs {
+            Differs::Working => Self::Working,
+            Differs::NextCommit => Self::NextCommit,
+            Differs::Both => Self::Both,
+            Differs::AbsentHere => Self::AbsentHere,
+            Differs::AbsentThere => Self::AbsentThere,
+        }
+    }
+}
+
+/// One path a backup holds that differs from what stands.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ShownPathOutput {
+    pub path: String,
+    pub differs: DiffersOutput,
+    /// A carry planned this version for the path.
+    pub carried: bool,
+}
+
+/// One backup `rwv backup show` read.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct ShownBackupOutput {
+    /// The name `rwv backup list` gives it.
+    pub name: String,
+    /// The paths it holds that differ from what stands; empty where none does.
+    pub paths: Vec<ShownPathOutput>,
+    /// The commits it holds that no branch reaches, newest first.
+    pub held: Vec<HeldCommitOutput>,
+}
+
+/// The envelope `rwv backup show --json` prints.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BackupShowJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    /// The repo as `rwv backup show` names it.
+    pub repo: String,
+    pub backups: Vec<ShownBackupOutput>,
+}
+
+/// Why a restore left a path as it stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum LeftWhyOutput {
+    /// It changed after the restore kept what stood; both versions are kept.
+    ChangedSince,
+    /// The VCS does not compare the file with its entry, so its contents are
+    /// not known to be kept.
+    NotCompared,
+}
+
+/// A path a restore left as it stands.
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LeftPathOutput {
+    pub path: String,
+    pub why: LeftWhyOutput,
+}
+
+/// The envelope `rwv backup restore --json` prints.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BackupRestoreJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    /// The repo as `rwv backup restore` names it.
+    pub repo: String,
+    /// The backup restored from.
+    pub backup: String,
+    /// The backup that keeps what stood before the restore.
+    pub kept: String,
+    /// The paths the restore wrote.
+    pub wrote: Vec<String>,
+    /// The paths it left as they stand, each with why.
+    pub left: Vec<LeftPathOutput>,
+    /// Where a `--whole` restore stands detached; absent for any other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detached_at: Option<CommitId>,
+}
 
 const LISTED_COMMITS_CAP: usize = 20;
 
@@ -442,6 +541,7 @@ pub fn run_show(
     operand: &RepoOperand,
     names: &[String],
     version: Option<(String, crate::vcs::BackupVersion)>,
+    output: OutputMode,
 ) -> anyhow::Result<()> {
     if let ([_, _, ..], Some((path, _))) = (names, &version) {
         crate::refuse!(
@@ -452,78 +552,133 @@ pub fn run_show(
         );
     }
     let views = crate::views::Views::new();
-    for (at, name) in names.iter().enumerate() {
+    if let Some((path, version)) = version {
+        let [name] = names else {
+            unreachable!("one backup is named for a version, as refused above")
+        };
+        return show_version(&views, ctx, operand, name, path, version);
+    }
+    let mut shown = Vec::new();
+    for name in names {
+        shown.push(read_shown(&views, ctx, operand, name)?);
+    }
+    if output.is_json() {
+        let envelope = BackupShowJsonOutput {
+            schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
+            repo: operand.to_string(),
+            backups: shown,
+        };
+        outln!("{}", serde_json::to_string_pretty(&envelope)?);
+        return Ok(());
+    }
+    for (at, backup) in shown.iter().enumerate() {
         if names.len() > 1 {
             if at > 0 {
                 outln!();
             }
-            outln!("backup {name}:");
+            outln!("backup {}:", backup.name);
         }
-        show_one(&views, ctx, operand, name, version.clone())?;
+        print_shown(backup);
     }
     Ok(())
 }
 
-fn show_one(
+fn print_shown(backup: &ShownBackupOutput) {
+    if backup.paths.is_empty() {
+        outln!(
+            "backup {} holds nothing that differs from what stands",
+            backup.name
+        );
+    }
+    for p in &backup.paths {
+        let how = match p.differs {
+            DiffersOutput::Working => "the file differs",
+            DiffersOutput::NextCommit => "the next-commit version differs",
+            DiffersOutput::Both => "the file and the next-commit version differ",
+            DiffersOutput::AbsentHere => "absent here",
+            DiffersOutput::AbsentThere => "absent in the backup",
+        };
+        let carried = if p.carried { " (carried)" } else { "" };
+        outln!("{}  {how}{carried}", p.path);
+    }
+    if !backup.held.is_empty() {
+        outln!("commits it holds that no branch reaches:");
+        for commit in &backup.held {
+            outln!("  {} {}", commit.short, commit.subject);
+        }
+    }
+}
+
+fn read_shown(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     operand: &RepoOperand,
     name: &str,
-    version: Option<(String, crate::vcs::BackupVersion)>,
-) -> anyhow::Result<()> {
-    use crate::vcs::{BackupRead, BackupReading, Differs};
+) -> anyhow::Result<ShownBackupOutput> {
+    use crate::vcs::{BackupRead, BackupReading};
     let (checkout, seen) = checkout_here(views, ctx, operand)?;
     let backup = crate::vcs::BackupName::new(name);
-    let read = match &version {
-        None => BackupRead::List,
-        Some((path, version)) => BackupRead::Version {
-            path: path.clone(),
-            version: *version,
-        },
+    let BackupReading::Paths(paths) = checkout.read_backup(&seen, &backup, BackupRead::List)?
+    else {
+        unreachable!("a listing reads paths")
+    };
+    let (project, _) = find_project(ctx)?;
+    let repo = repo_named(views, ctx, &project, operand)?;
+    let held = views
+        .listed_backups(
+            repo.vcs.as_ref(),
+            checkout.dir(),
+            crate::vcs::RemoteTracking::Counted,
+        )?
+        .into_iter()
+        .find(|listed| listed.backup.name == backup)
+        .map(|listed| listed.held)
+        .unwrap_or_default();
+    Ok(ShownBackupOutput {
+        name: name.to_owned(),
+        paths: paths
+            .into_iter()
+            .map(|p| ShownPathOutput {
+                path: p.path,
+                differs: p.differs.into(),
+                carried: p.planned_by_carry,
+            })
+            .collect(),
+        held: held
+            .iter()
+            .map(|c| HeldCommitOutput {
+                sha: c.id.clone(),
+                short: c.id.short().to_owned(),
+                subject: c.subject.clone(),
+            })
+            .collect(),
+    })
+}
+
+fn show_version(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    operand: &RepoOperand,
+    name: &str,
+    path: String,
+    version: crate::vcs::BackupVersion,
+) -> anyhow::Result<()> {
+    use crate::vcs::{BackupRead, BackupReading};
+    let (checkout, seen) = checkout_here(views, ctx, operand)?;
+    let backup = crate::vcs::BackupName::new(name);
+    let read = BackupRead::Version {
+        path: path.clone(),
+        version,
     };
     match checkout.read_backup(&seen, &backup, read)? {
-        BackupReading::Paths(paths) => {
-            if paths.is_empty() {
-                outln!("backup {name} holds nothing that differs from what stands");
-            }
-            for p in paths {
-                let how = match p.differs {
-                    Differs::Working => "the file differs",
-                    Differs::NextCommit => "the next-commit version differs",
-                    Differs::Both => "the file and the next-commit version differ",
-                    Differs::AbsentHere => "absent here",
-                    Differs::AbsentThere => "absent in the backup",
-                };
-                let carried = if p.planned_by_carry { " (carried)" } else { "" };
-                outln!("{}  {how}{carried}", p.path);
-            }
-            let (project, _) = find_project(ctx)?;
-            let repo = repo_named(views, ctx, &project, operand)?;
-            let held = views
-                .listed_backups(
-                    repo.vcs.as_ref(),
-                    checkout.dir(),
-                    crate::vcs::RemoteTracking::Counted,
-                )?
-                .into_iter()
-                .find(|listed| listed.backup.name == backup)
-                .map(|listed| listed.held)
-                .unwrap_or_default();
-            if !held.is_empty() {
-                outln!("commits it holds that no branch reaches:");
-                for commit in held {
-                    outln!("  {} {}", commit.id.short(), commit.subject);
-                }
-            }
-        }
         BackupReading::Bytes(Some(bytes)) => crate::stdout::write_bytes(&bytes)?,
         BackupReading::Bytes(None) => {
-            let path = version.map(|(p, _)| p).unwrap_or_default();
             return Err(crate::untokened!(
                 Owed,
                 "backup {name} holds {path} as absent"
             ));
         }
+        BackupReading::Paths(_) => unreachable!("a version reads bytes"),
     }
     Ok(())
 }
@@ -534,6 +689,7 @@ pub fn run_restore(
     operand: &RepoOperand,
     name: &str,
     what: crate::vcs::BackupRestore,
+    output: OutputMode,
 ) -> anyhow::Result<()> {
     let (checkout, seen) = checkout_here(&crate::views::Views::new(), ctx, operand)?;
     let backup = crate::vcs::BackupName::new(name);
@@ -545,6 +701,29 @@ pub fn run_restore(
         }
         Err(e) => return Err(e.into()),
     };
+    if output.is_json() {
+        let envelope = BackupRestoreJsonOutput {
+            schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
+            repo: operand.to_string(),
+            backup: name.to_owned(),
+            kept: restored.kept.backup().name.to_string(),
+            wrote: restored.wrote.clone(),
+            left: restored
+                .left
+                .iter()
+                .map(|(path, why)| LeftPathOutput {
+                    path: path.clone(),
+                    why: match why {
+                        crate::vcs::LeftWhy::ChangedSince => LeftWhyOutput::ChangedSince,
+                        crate::vcs::LeftWhy::NotCompared => LeftWhyOutput::NotCompared,
+                    },
+                })
+                .collect(),
+            detached_at: whole.then(|| restored.view.on.commit().cloned()).flatten(),
+        };
+        outln!("{}", serde_json::to_string_pretty(&envelope)?);
+        return Ok(());
+    }
     outln!(
         "{operand}: what stood is kept as backup {} (`rwv backup show {operand} {}`)",
         restored.kept.backup().name,

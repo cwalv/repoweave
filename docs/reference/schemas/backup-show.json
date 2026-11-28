@@ -1,0 +1,142 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BackupShowJsonOutput",
+  "description": "The envelope `rwv backup show --json` prints.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "backups",
+    "repo"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "backups": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/ShownBackupOutput"
+      }
+    },
+    "repo": {
+      "description": "The repo as `rwv backup show` names it.",
+      "type": "string"
+    }
+  },
+  "definitions": {
+    "CommitId": {
+      "description": "A full commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "DiffersOutput": {
+      "description": "How a path a backup holds stands against this workspace's checkout.",
+      "oneOf": [
+        {
+          "description": "The file differs.",
+          "type": "string",
+          "enum": [
+            "working"
+          ]
+        },
+        {
+          "description": "The version recorded for the next commit differs.",
+          "type": "string",
+          "enum": [
+            "next-commit"
+          ]
+        },
+        {
+          "description": "The file and the version recorded for the next commit differ.",
+          "type": "string",
+          "enum": [
+            "both"
+          ]
+        },
+        {
+          "description": "The backup holds the path and the checkout does not.",
+          "type": "string",
+          "enum": [
+            "absent-here"
+          ]
+        },
+        {
+          "description": "The checkout holds the path and the backup does not.",
+          "type": "string",
+          "enum": [
+            "absent-there"
+          ]
+        }
+      ]
+    },
+    "HeldCommitOutput": {
+      "type": "object",
+      "required": [
+        "sha",
+        "short",
+        "subject"
+      ],
+      "properties": {
+        "sha": {
+          "$ref": "#/definitions/CommitId"
+        },
+        "short": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      }
+    },
+    "ShownBackupOutput": {
+      "description": "One backup `rwv backup show` read.",
+      "type": "object",
+      "required": [
+        "held",
+        "name",
+        "paths"
+      ],
+      "properties": {
+        "held": {
+          "description": "The commits it holds that no branch reaches, newest first.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HeldCommitOutput"
+          }
+        },
+        "name": {
+          "description": "The name `rwv backup list` gives it.",
+          "type": "string"
+        },
+        "paths": {
+          "description": "The paths it holds that differ from what stands; empty where none does.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ShownPathOutput"
+          }
+        }
+      }
+    },
+    "ShownPathOutput": {
+      "description": "One path a backup holds that differs from what stands.",
+      "type": "object",
+      "required": [
+        "carried",
+        "differs",
+        "path"
+      ],
+      "properties": {
+        "carried": {
+          "description": "A carry planned this version for the path.",
+          "type": "boolean"
+        },
+        "differs": {
+          "$ref": "#/definitions/DiffersOutput"
+        },
+        "path": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

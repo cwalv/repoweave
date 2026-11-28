@@ -198,6 +198,61 @@ fn show_lists_what_differs_and_prints_each_version() {
     assert_eq!(next, "staged\n");
 }
 
+/// What `rwv <args> --json` printed, validated against the committed schema
+/// `stem` names.
+fn json_of(args: &[&str], dir: &Path, stem: &str) -> serde_json::Value {
+    let printed = succeed(args, dir);
+    let doc: serde_json::Value = serde_json::from_str(&printed).expect("one JSON document");
+    let (errors, _) =
+        common::json_schema::conform(&doc, &common::json_schema::committed_schema(stem));
+    assert!(errors.is_empty(), "{errors:?}\n{printed}");
+    doc
+}
+
+#[test]
+fn show_json_lists_each_path_with_how_it_differs() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    let doc = json_of(
+        &["backup", "show", ALPHA, &kept, "--json"],
+        &weave.ws,
+        "backup-show",
+    );
+    let paths = &doc["backups"][0]["paths"];
+    assert_eq!(doc["backups"][0]["name"], kept.as_str());
+    assert!(
+        paths
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["path"] == "a.txt" && p["differs"] == "working"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn restore_json_names_the_kept_backup_and_the_paths_written() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q"]);
+    let doc = json_of(
+        &["backup", "restore", ALPHA, &kept, "--json"],
+        &weave.ws,
+        "backup-restore",
+    );
+    assert_eq!(doc["backup"], kept.as_str());
+    assert!(doc["kept"].as_str().is_some_and(|k| k != kept), "{doc}");
+    assert!(
+        doc["wrote"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "a.txt"),
+        "{doc}"
+    );
+    assert_eq!(weave.read("a.txt"), "working\n");
+}
+
 /// A printed version is the stored one, as `git show <rev>:<path>` prints
 /// it: a checkout that writes text CRLF does not change what `show` prints.
 #[test]

@@ -50,6 +50,14 @@ const EMBEDDED_SCHEMAS: &[(&str, &str)] = &[
         include_str!("../docs/reference/schemas/backup.json"),
     ),
     (
+        "backup-restore",
+        include_str!("../docs/reference/schemas/backup-restore.json"),
+    ),
+    (
+        "backup-show",
+        include_str!("../docs/reference/schemas/backup-show.json"),
+    ),
+    (
         "branch",
         include_str!("../docs/reference/schemas/branch.json"),
     ),
@@ -94,6 +102,10 @@ const EMBEDDED_SCHEMAS: &[(&str, &str)] = &[
     ("log", include_str!("../docs/reference/schemas/log.json")),
     ("pull", include_str!("../docs/reference/schemas/pull.json")),
     ("push", include_str!("../docs/reference/schemas/push.json")),
+    (
+        "member-move",
+        include_str!("../docs/reference/schemas/member-move.json"),
+    ),
     (
         "refusal",
         include_str!("../docs/reference/schemas/refusal.json"),

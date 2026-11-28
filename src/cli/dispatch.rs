@@ -1369,6 +1369,7 @@ pub fn run() -> anyhow::Result<()> {
                 do_continue,
                 project,
                 no_materialize,
+                json,
             } => {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
@@ -1383,7 +1384,7 @@ pub fn run() -> anyhow::Result<()> {
                     }
                     _ => crate::member_move::Run::Continue,
                 };
-                crate::member_move::run_move(&ctx, run)?;
+                crate::member_move::run_move(&ctx, run, OutputMode::from_flag(json))?;
             }
             MemberAction::SetRole {
                 repo,
@@ -2067,6 +2068,7 @@ pub fn run() -> anyhow::Result<()> {
                 next_commit,
                 carried,
                 path,
+                json,
                 project,
             } => {
                 let project_override =
@@ -2079,7 +2081,13 @@ pub fn run() -> anyhow::Result<()> {
                 } else {
                     crate::vcs::BackupVersion::Working
                 };
-                crate::backup::run_show(&ctx, &repo, &names, path.map(|p| (p, version)))?;
+                crate::backup::run_show(
+                    &ctx,
+                    &repo,
+                    &names,
+                    path.map(|p| (p, version)),
+                    OutputMode::from_flag(json),
+                )?;
             }
             BackupAction::Restore {
                 repo,
@@ -2089,6 +2097,7 @@ pub fn run() -> anyhow::Result<()> {
                 resolve,
                 whole,
                 paths,
+                json,
                 project,
             } => {
                 let project_override =
@@ -2108,7 +2117,7 @@ pub fn run() -> anyhow::Result<()> {
                         resolve,
                     }
                 };
-                crate::backup::run_restore(&ctx, &repo, &name, what)?;
+                crate::backup::run_restore(&ctx, &repo, &name, what, OutputMode::from_flag(json))?;
             }
             BackupAction::Prune { project } => {
                 let project_override =

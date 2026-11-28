@@ -122,6 +122,27 @@ fn a_member_moves_with_its_role_and_pin_as_a_commit_in_each_project() {
     );
 }
 
+#[test]
+fn a_member_move_json_names_both_projects_and_each_member_with_its_pin() {
+    let w = weave();
+
+    let out = cli::succeed(
+        &["member", "move", &w.member, "--to", "tools", "--json"],
+        &w.ws,
+    );
+
+    let printed = String::from_utf8_lossy(&out.stdout);
+    let doc: serde_json::Value = serde_json::from_str(&printed).expect("one JSON document");
+    let (errors, _) =
+        common::json_schema::conform(&doc, &common::json_schema::committed_schema("member-move"));
+    assert!(errors.is_empty(), "{errors:?}\n{printed}");
+    assert_eq!(doc["from"], "app");
+    assert_eq!(doc["to"], "tools");
+    assert_eq!(doc["moved"][0]["path"], w.member.as_str());
+    assert!(doc["moved"][0]["pin"].as_str().is_some(), "{doc}");
+    assert!(lock(&w.ws, "tools").contains(&w.member));
+}
+
 fn refuse_commits_in(dir: &Path, hooks: &Path) {
     std::fs::create_dir_all(hooks).unwrap();
     common::write_executable(&hooks.join("commit-msg"), "#!/bin/sh\nexit 1\n");

@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "BackupRestoreJsonOutput",
+  "description": "The envelope `rwv backup restore --json` prints.",
+  "type": "object",
+  "required": [
+    "$schema",
+    "backup",
+    "kept",
+    "left",
+    "repo",
+    "wrote"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "backup": {
+      "description": "The backup restored from.",
+      "type": "string"
+    },
+    "detached_at": {
+      "description": "Where a `--whole` restore stands detached; absent for any other.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/CommitId"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "kept": {
+      "description": "The backup that keeps what stood before the restore.",
+      "type": "string"
+    },
+    "left": {
+      "description": "The paths it left as they stand, each with why.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/LeftPathOutput"
+      }
+    },
+    "repo": {
+      "description": "The repo as `rwv backup restore` names it.",
+      "type": "string"
+    },
+    "wrote": {
+      "description": "The paths the restore wrote.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "definitions": {
+    "CommitId": {
+      "description": "A full commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "LeftPathOutput": {
+      "description": "A path a restore left as it stands.",
+      "type": "object",
+      "required": [
+        "path",
+        "why"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "why": {
+          "$ref": "#/definitions/LeftWhyOutput"
+        }
+      }
+    },
+    "LeftWhyOutput": {
+      "description": "Why a restore left a path as it stands.",
+      "oneOf": [
+        {
+          "description": "It changed after the restore kept what stood; both versions are kept.",
+          "type": "string",
+          "enum": [
+            "changed-since"
+          ]
+        },
+        {
+          "description": "The VCS does not compare the file with its entry, so its contents are not known to be kept.",
+          "type": "string",
+          "enum": [
+            "not-compared"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -478,6 +478,21 @@ fn schema_workweave_create() -> String {
     serde_json::to_string_pretty(&schema).expect("workweave create schema serializes")
 }
 
+fn schema_backup_show() -> String {
+    let schema = schema_for!(repoweave::backup::BackupShowJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("backup show schema serializes")
+}
+
+fn schema_backup_restore() -> String {
+    let schema = schema_for!(repoweave::backup::BackupRestoreJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("backup restore schema serializes")
+}
+
+fn schema_member_move() -> String {
+    let schema = schema_for!(repoweave::member_move::MemberMoveJsonOutput);
+    serde_json::to_string_pretty(&schema).expect("member move schema serializes")
+}
+
 fn schema_abort() -> String {
     let schema = schema_for!(repoweave::sync::AbortJsonOutput);
     serde_json::to_string_pretty(&schema).expect("abort schema serializes")
@@ -1095,6 +1110,18 @@ fn build_msg_registry() -> MsgRegistry {
     m.insert(
         "workweave_list_schema",
         schema_reference_line("workweave-list", "workweave"),
+    );
+    m.insert(
+        "backup_show_schema",
+        schema_reference_line("backup-show", "backup"),
+    );
+    m.insert(
+        "backup_restore_schema",
+        schema_reference_line("backup-restore", "backup"),
+    );
+    m.insert(
+        "member_move_schema",
+        schema_reference_line("member-move", "member"),
     );
 
     m.insert(
@@ -5359,6 +5386,31 @@ fn main() -> anyhow::Result<()> {
         schema.push('\n');
         write_if_changed(&schemas_dir.join("workweave-create.json"), &schema)?;
     }
+
+    for (stem, schema) in [
+        ("backup-show", schema_backup_show()),
+        ("backup-restore", schema_backup_restore()),
+        ("member-move", schema_member_move()),
+    ] {
+        let mut schema = flatten_rustdoc_links(&schema);
+        schema.push('\n');
+        write_if_changed(&schemas_dir.join(format!("{stem}.json")), &schema)?;
+    }
+    assert!(
+        repoweave::backup::BACKUP_SHOW_SCHEMA_URL
+            .ends_with("/docs/reference/schemas/backup-show.json"),
+        "BACKUP_SHOW_SCHEMA_URL no longer points at the committed artifact"
+    );
+    assert!(
+        repoweave::backup::BACKUP_RESTORE_SCHEMA_URL
+            .ends_with("/docs/reference/schemas/backup-restore.json"),
+        "BACKUP_RESTORE_SCHEMA_URL no longer points at the committed artifact"
+    );
+    assert!(
+        repoweave::member_move::MEMBER_MOVE_SCHEMA_URL
+            .ends_with("/docs/reference/schemas/member-move.json"),
+        "MEMBER_MOVE_SCHEMA_URL no longer points at the committed artifact"
+    );
 
     // Sanity-check schema URLs the binary embeds match the artifact paths we
     // just wrote. If a URL drifts (e.g. someone changes the crate version

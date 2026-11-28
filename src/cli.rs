@@ -942,6 +942,9 @@ pub enum BackupAction {
         /// The path, relative to the repo's top, whose version to print
         #[arg(last = true, num_args = 0..=1)]
         path: Option<String>,
+        /// Emit one `{ "$schema": ..., "repo": ..., "backups": [...] }` JSON envelope of what each backup holds. Not with a path, whose version is printed as it stands. See `rwv explain backup`.
+        #[arg(long, conflicts_with = "path")]
+        json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
@@ -971,6 +974,9 @@ pub enum BackupAction {
         /// Paths, relative to the repo's top; without them, every path the backup holds that differs
         #[arg(last = true)]
         paths: Vec<String>,
+        /// Emit one JSON envelope of the backup that keeps what stood, the paths written and the paths left. See `rwv explain backup`.
+        #[arg(long)]
+        json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
@@ -1272,6 +1278,9 @@ pub enum MemberAction {
         /// Skip integration install hooks (e.g., `npm install`, `uv sync`); `rwv materialize` runs them later
         #[arg(long, conflicts_with = "do_continue")]
         no_materialize: bool,
+        /// Emit one `{ "$schema": ..., "from": ..., "to": ..., "moved": [...] }` JSON envelope once the move is done. See `rwv explain member`.
+        #[arg(long)]
+        json: bool,
     },
     /// Change a repo's role in the active project, and settle its files for it
     SetRole {

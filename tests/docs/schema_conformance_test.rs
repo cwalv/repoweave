@@ -66,7 +66,9 @@ use crate::common;
 
 use common::json_schema;
 use repoweave::backup::{
-    BackupJsonOutput, BackupOutput, HeldCommitOutput, RepoBackupsOutput, BACKUP_SCHEMA_URL,
+    BackupJsonOutput, BackupOutput, BackupRestoreJsonOutput, BackupShowJsonOutput, DiffersOutput,
+    HeldCommitOutput, LeftPathOutput, LeftWhyOutput, RepoBackupsOutput, ShownBackupOutput,
+    ShownPathOutput, BACKUP_RESTORE_SCHEMA_URL, BACKUP_SCHEMA_URL, BACKUP_SHOW_SCHEMA_URL,
 };
 use repoweave::branch::{
     BranchCreateJsonOutput, BranchDeleteJsonOutput, BranchListJsonOutput, BranchRenameJsonOutput,
@@ -90,6 +92,7 @@ use repoweave::integrations::GoWork;
 use repoweave::integrations::NpmWorkspaces;
 use repoweave::log::{LogCommit, LogEndpoint, LogJsonOutput, LogRepo, LOG_SCHEMA_URL};
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
+use repoweave::member_move::{MemberMoveJsonOutput, MovedMemberOutput, MEMBER_MOVE_SCHEMA_URL};
 use repoweave::op_state::{OpPhase, OpVerb};
 use repoweave::path_spelling::WirePath;
 use repoweave::placement::PlacementOutput;
@@ -277,6 +280,141 @@ fn cases() -> Vec<VerbCase> {
             schema_url: WORKWEAVE_LIST_SCHEMA_URL,
             corpus: workweave_list_corpus,
         },
+        VerbCase {
+            verb: "backup-show",
+            schema_url: BACKUP_SHOW_SCHEMA_URL,
+            corpus: backup_show_corpus,
+        },
+        VerbCase {
+            verb: "backup-restore",
+            schema_url: BACKUP_RESTORE_SCHEMA_URL,
+            corpus: backup_restore_corpus,
+        },
+        VerbCase {
+            verb: "member-move",
+            schema_url: MEMBER_MOVE_SCHEMA_URL,
+            corpus: member_move_corpus,
+        },
+    ]
+}
+
+fn backup_show_corpus() -> Vec<(&'static str, Value)> {
+    let path = |path: &str, differs, carried| ShownPathOutput {
+        path: path.to_owned(),
+        differs,
+        carried,
+    };
+    vec![
+        (
+            "every-difference",
+            value(BackupShowJsonOutput {
+                schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
+                repo: REPO.to_owned(),
+                backups: vec![
+                    ShownBackupOutput {
+                        name: "main/set-aside-ffffffffffff".to_owned(),
+                        paths: vec![
+                            path("a.txt", DiffersOutput::Working, false),
+                            path("b.txt", DiffersOutput::NextCommit, false),
+                            path("c.txt", DiffersOutput::Both, true),
+                            path("d.txt", DiffersOutput::AbsentHere, false),
+                            path("e.txt", DiffersOutput::AbsentThere, false),
+                        ],
+                        held: vec![held('f', "work only this backup holds")],
+                    },
+                    ShownBackupOutput {
+                        name: "proj--old/dddddddddddd".to_owned(),
+                        paths: Vec::new(),
+                        held: Vec::new(),
+                    },
+                ],
+            }),
+        ),
+        (
+            "one-backup",
+            value(BackupShowJsonOutput {
+                schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
+                repo: REPO.to_owned(),
+                backups: vec![ShownBackupOutput {
+                    name: "HEAD/cccccccccccc".to_owned(),
+                    paths: vec![path("a.txt", DiffersOutput::Working, false)],
+                    held: Vec::new(),
+                }],
+            }),
+        ),
+    ]
+}
+
+fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "paths-written-and-left",
+            value(BackupRestoreJsonOutput {
+                schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
+                repo: REPO.to_owned(),
+                backup: "main/set-aside-ffffffffffff".to_owned(),
+                kept: "main/kept-before-restore-999999999999".to_owned(),
+                wrote: vec!["a.txt".to_owned()],
+                left: vec![
+                    LeftPathOutput {
+                        path: "b.txt".to_owned(),
+                        why: LeftWhyOutput::ChangedSince,
+                    },
+                    LeftPathOutput {
+                        path: "c.txt".to_owned(),
+                        why: LeftWhyOutput::NotCompared,
+                    },
+                ],
+                detached_at: None,
+            }),
+        ),
+        (
+            "whole",
+            value(BackupRestoreJsonOutput {
+                schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
+                repo: REPO.to_owned(),
+                backup: "proj--anon/aborted".to_owned(),
+                kept: "main/kept-before-restore-999999999999".to_owned(),
+                wrote: vec!["a.txt".to_owned(), "b.txt".to_owned()],
+                left: Vec::new(),
+                detached_at: Some(
+                    repoweave::vcs::CommitId::parse(&sha('1')).expect("a full commit id"),
+                ),
+            }),
+        ),
+    ]
+}
+
+fn member_move_corpus() -> Vec<(&'static str, Value)> {
+    let moved = |pin: Option<char>| MovedMemberOutput {
+        path: REPO.to_owned(),
+        pin: pin.map(sha),
+    };
+    vec![
+        (
+            "pinned-and-unpinned",
+            value(MemberMoveJsonOutput {
+                schema_url: MEMBER_MOVE_SCHEMA_URL.to_owned(),
+                from: "proj".to_owned(),
+                to: "other".to_owned(),
+                moved: vec![
+                    moved(Some('a')),
+                    MovedMemberOutput {
+                        path: "github/acme/lib".to_owned(),
+                        pin: None,
+                    },
+                ],
+            }),
+        ),
+        (
+            "one-member",
+            value(MemberMoveJsonOutput {
+                schema_url: MEMBER_MOVE_SCHEMA_URL.to_owned(),
+                from: "proj".to_owned(),
+                to: "other".to_owned(),
+                moved: vec![moved(Some('b'))],
+            }),
+        ),
     ]
 }
 
@@ -2838,7 +2976,8 @@ fn records_key(verb: &str) -> Option<&'static str> {
         "workweave-list" => "workweaves",
         "cherry-pick" => "members",
         "abort" | "workweave-create" | "branch-create" | "branch-set-mode"
-        | "branch-set-history" => return None,
+        | "branch-set-history" | "backup-restore" | "member-move" => return None,
+        "backup-show" => "backups",
         "branch-rename" => "left",
         _ => "outcomes",
     })

@@ -68,6 +68,10 @@ rwv backup list [--json] [--project <name>]
 rwv backup drop <repo> <name>... [--project <name>]
 rwv backup drop <repo> --all [--project <name>]
 rwv backup prune [--project <name>]
+rwv backup show <repo> <name>... [--json] [--project <name>]
+rwv backup show <repo> <name> [--next-commit | --carried] [--project <name>] -- <path>
+rwv backup restore <repo> <name> [--next-commit] [--merge] [--resolve] [--json] [--project <name>] [-- <paths>...]
+rwv backup restore <repo> <name> --whole [--json] [--project <name>]
 ```
 
 - `<repo>` is a member's workspace-relative path, or `projects/<name>` for the
@@ -99,6 +103,19 @@ that hold a backup:
 Schema:
 
 https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/backup.json (`rwv explain backup --schema` prints it in full)
+
+`rwv backup show --json` emits one envelope per run: each backup named, the
+paths it holds that differ from what stands, each with how it differs, and the
+commits it holds that no branch reaches. With `-- <path>` the version is
+printed as it stands, so `--json` is refused beside a path.
+
+Backup show schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/backup-show.json (`rwv explain backup --schema` prints it in full)
+
+`rwv backup restore --json` emits one envelope: the backup that keeps what
+stood before the restore, the paths written, the paths left with why, and,
+for `--whole`, the commit the checkout stands detached at.
+
+Backup restore schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/backup-restore.json (`rwv explain backup --schema` prints it in full)
 
 ## Exit codes
 

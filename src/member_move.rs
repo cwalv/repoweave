@@ -28,12 +28,67 @@ pub enum Run {
     Continue,
 }
 
-pub fn run_move(ctx: &WorkspaceContext, run: Run) -> anyhow::Result<()> {
+pub const MEMBER_MOVE_SCHEMA_URL: &str = crate::schema_url::schema_url!("member-move");
+
+/// The envelope `rwv member move --json` prints once the move is done.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+pub struct MemberMoveJsonOutput {
+    #[serde(rename = "$schema")]
+    pub schema_url: String,
+    /// The project the members left.
+    pub from: String,
+    /// The project they are in now.
+    pub to: String,
+    pub moved: Vec<MovedMemberOutput>,
+}
+
+/// One member a move carried.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+pub struct MovedMemberOutput {
+    /// As `rwv.toml` lists it.
+    pub path: String,
+    /// The pin it carried into the destination's lock, as the source's lock
+    /// recorded it; absent where that lock held none for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
+}
+
+pub fn run_move(
+    ctx: &WorkspaceContext,
+    run: Run,
+    output: crate::parallel::OutputMode,
+) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
-    match run {
+    let diverted = output.is_json().then(crate::stdout::Diverted::begin);
+    let moved = match run {
         Run::Fresh(args) => fresh(ctx, views, args),
         Run::Continue => resume(ctx, views),
+    }?;
+    drop(diverted);
+    if output.is_json() {
+        let envelope = MemberMoveJsonOutput {
+            schema_url: MEMBER_MOVE_SCHEMA_URL.to_owned(),
+            from: moved.from.to_string(),
+            to: moved.to.to_string(),
+            moved: moved
+                .repos
+                .into_iter()
+                .map(|(path, pin)| MovedMemberOutput {
+                    path: path.to_string(),
+                    pin,
+                })
+                .collect(),
+        };
+        outln!("{}", serde_json::to_string_pretty(&envelope)?);
     }
+    Ok(())
+}
+
+/// What a finished move moved, and between which projects.
+struct Moved {
+    from: ProjectName,
+    to: ProjectName,
+    repos: Vec<(RepoPath, Option<String>)>,
 }
 
 struct Sides {
@@ -81,7 +136,7 @@ fn fresh(
     ctx: &WorkspaceContext,
     views: &crate::views::Views,
     args: MoveArgs,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Moved> {
     let (from, from_dir) = find_project(ctx)?;
     let to = ProjectName::new(args.to)?;
     let sides = sides(ctx, from.clone(), to.clone())?;
@@ -143,7 +198,7 @@ fn fresh(
     carry_out(views, &op, &sides, &repos, args.no_materialize)
 }
 
-fn resume(ctx: &WorkspaceContext, views: &crate::views::Views) -> anyhow::Result<()> {
+fn resume(ctx: &WorkspaceContext, views: &crate::views::Views) -> anyhow::Result<Moved> {
     let (op, from, take_in) = Op::resume(ctx, OpVerb::MemberMove)?;
     let moving = take_in
         .moving
@@ -159,7 +214,7 @@ fn carry_out(
     sides: &Sides,
     repos: &[RepoPath],
     no_materialize: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Moved> {
     let opts = ActivateOptions {
         no_materialize,
         ..Default::default()
@@ -197,7 +252,20 @@ fn carry_out(
         sides.from,
         sides.to
     );
-    Ok(())
+    Ok(Moved {
+        from: sides.from.clone(),
+        to: sides.to.clone(),
+        repos: repos
+            .iter()
+            .map(|repo| {
+                let pin = source_lock
+                    .as_ref()
+                    .and_then(|lock| lock.get_entry(repo))
+                    .map(|entry| entry.version.as_str().to_owned());
+                (repo.clone(), pin)
+            })
+            .collect(),
+    })
 }
 
 fn committed(views: &crate::views::Views, dir: &std::path::Path) -> anyhow::Result<Manifest> {
