@@ -942,7 +942,7 @@ pub enum BackupAction {
         /// The path, relative to the repo's top, whose version to print
         #[arg(last = true, num_args = 0..=1)]
         path: Option<String>,
-        /// Emit one `{ "$schema": ..., "repo": ..., "backups": [...] }` JSON envelope of what each backup holds. Not with a path, whose version is printed as it stands. See `rwv explain backup`.
+        /// Emit one `{ "$schema": ..., "path": ..., "backups": [...] }` JSON envelope of what each backup holds. Not with a path, whose version is printed as it stands. See `rwv explain backup`.
         #[arg(long, conflicts_with = "path")]
         json: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)

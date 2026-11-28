@@ -8,7 +8,7 @@
     "backup",
     "kept",
     "left",
-    "repo",
+    "path",
     "wrote"
   ],
   "properties": {
@@ -41,8 +41,8 @@
         "$ref": "#/definitions/LeftPathOutput"
       }
     },
-    "repo": {
-      "description": "The repo as `rwv backup restore` names it.",
+    "path": {
+      "description": "The repo as `rwv backup restore` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
       "type": "string"
     },
     "wrote": {

@@ -309,7 +309,7 @@ fn backup_show_corpus() -> Vec<(&'static str, Value)> {
             "every-difference",
             value(BackupShowJsonOutput {
                 schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
-                repo: REPO.to_owned(),
+                path: REPO.to_owned(),
                 backups: vec![
                     ShownBackupOutput {
                         name: "main/set-aside-ffffffffffff".to_owned(),
@@ -334,7 +334,7 @@ fn backup_show_corpus() -> Vec<(&'static str, Value)> {
             "one-backup",
             value(BackupShowJsonOutput {
                 schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
-                repo: REPO.to_owned(),
+                path: REPO.to_owned(),
                 backups: vec![ShownBackupOutput {
                     name: "HEAD/cccccccccccc".to_owned(),
                     paths: vec![path("a.txt", DiffersOutput::Working, false)],
@@ -351,7 +351,7 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
             "paths-written-and-left",
             value(BackupRestoreJsonOutput {
                 schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
-                repo: REPO.to_owned(),
+                path: REPO.to_owned(),
                 backup: "main/set-aside-ffffffffffff".to_owned(),
                 kept: "main/kept-before-restore-999999999999".to_owned(),
                 wrote: vec!["a.txt".to_owned()],
@@ -372,7 +372,7 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
             "whole",
             value(BackupRestoreJsonOutput {
                 schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
-                repo: REPO.to_owned(),
+                path: REPO.to_owned(),
                 backup: "proj--anon/aborted".to_owned(),
                 kept: "main/kept-before-restore-999999999999".to_owned(),
                 wrote: vec!["a.txt".to_owned(), "b.txt".to_owned()],

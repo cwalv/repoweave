@@ -6,7 +6,7 @@
   "required": [
     "$schema",
     "backups",
-    "repo"
+    "path"
   ],
   "properties": {
     "$schema": {
@@ -18,8 +18,8 @@
         "$ref": "#/definitions/ShownBackupOutput"
       }
     },
-    "repo": {
-      "description": "The repo as `rwv backup show` names it.",
+    "path": {
+      "description": "The repo as `rwv backup show` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
       "type": "string"
     }
   },

@@ -83,8 +83,9 @@ pub struct ShownBackupOutput {
 pub struct BackupShowJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
-    /// The repo as `rwv backup show` names it.
-    pub repo: String,
+    /// The repo as `rwv backup show` names it: its workspace-relative path,
+    /// or `projects/<name>` for the project repo.
+    pub path: String,
     pub backups: Vec<ShownBackupOutput>,
 }
 
@@ -111,8 +112,9 @@ pub struct LeftPathOutput {
 pub struct BackupRestoreJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
-    /// The repo as `rwv backup restore` names it.
-    pub repo: String,
+    /// The repo as `rwv backup restore` names it: its workspace-relative
+    /// path, or `projects/<name>` for the project repo.
+    pub path: String,
     /// The backup restored from.
     pub backup: String,
     /// The backup that keeps what stood before the restore.
@@ -565,7 +567,7 @@ pub fn run_show(
     if output.is_json() {
         let envelope = BackupShowJsonOutput {
             schema_url: BACKUP_SHOW_SCHEMA_URL.to_owned(),
-            repo: operand.to_string(),
+            path: operand.to_string(),
             backups: shown,
         };
         outln!("{}", serde_json::to_string_pretty(&envelope)?);
@@ -704,7 +706,7 @@ pub fn run_restore(
     if output.is_json() {
         let envelope = BackupRestoreJsonOutput {
             schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
-            repo: operand.to_string(),
+            path: operand.to_string(),
             backup: name.to_owned(),
             kept: restored.kept.backup().name.to_string(),
             wrote: restored.wrote.clone(),
