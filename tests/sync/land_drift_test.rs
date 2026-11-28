@@ -4041,7 +4041,11 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
         .find(|l| l.contains("can no longer finish"))
         .unwrap_or_else(|| panic!("the abandonment is not printed:\n{said}"));
     assert!(
-        abandoned.contains("github/acme/lib") && abandoned.contains("so it is abandoned"),
+        abandoned.contains(
+            &repoweave::path_spelling::native_relative("github/acme/lib")
+                .display()
+                .to_string()
+        ) && abandoned.contains("so it is abandoned"),
         "{abandoned}"
     );
     let backup = abandoned
