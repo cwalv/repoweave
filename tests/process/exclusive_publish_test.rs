@@ -285,16 +285,18 @@ fn a_takeover_whose_guard_refuses_leaves_the_dead_claim_and_no_guard() {
     let dead: OpId = "1".parse().expect("op id");
     op_state::write_owner(&gone, &owner_record(&gone, &dead)).expect("record");
     let vcs = repoweave::git::git_vcs();
-    let _dead = repoweave::landing_claim::LandingClaim::take(
-        vcs.as_ref(),
-        &repoweave::views::Views::new(),
-        &project,
-        &repoweave::manifest::ProjectName::new("web-app").expect("project"),
-        "main",
-        &dead,
-        &gone,
-    )
-    .expect("the dead op's claim");
+    drop(
+        repoweave::landing_claim::LandingClaim::take(
+            vcs.as_ref(),
+            &repoweave::views::Views::new(),
+            &project,
+            &repoweave::manifest::ProjectName::new("web-app").expect("project"),
+            "main",
+            &dead,
+            &gone,
+        )
+        .expect("the dead op's claim"),
+    );
     op_state::clear_owner(&gone);
     let claims = project.join(".git").join("rwv-landings");
     let [claim_dir] = listing(&claims).try_into().expect("one claim");
