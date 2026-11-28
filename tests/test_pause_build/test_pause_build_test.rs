@@ -23,7 +23,7 @@ const TEST_VARIABLE_PREFIX: &str = "RWV_TEST_";
 fn spawned_rwv_spells_a_test_variable() -> bool {
     let spawned = assert_cmd::cargo::cargo_bin("rwv");
     let canonical = |path: &std::path::Path| {
-        std::fs::canonicalize(path)
+        repoweave::path_spelling::resolve(path)
             .unwrap_or_else(|e| panic!("cannot resolve {}: {e}", path.display()))
     };
     assert_eq!(
