@@ -1607,8 +1607,7 @@ mod tests {
         let elsewhere = tmp.path().join("elsewhere");
         std::fs::create_dir_all(elsewhere.join("projects")).unwrap();
         let path = claim_in(tmp.path());
-        let _held =
-            take_within(path.clone(), &p(), "t", &op(1), &elsewhere, Duration::ZERO).unwrap();
+        drop(take_within(path.clone(), &p(), "t", &op(1), &elsewhere, Duration::ZERO).unwrap());
         std::fs::remove_dir_all(&elsewhere).unwrap();
         let next = tmp.path().join("next");
         std::fs::create_dir_all(next.join("projects")).unwrap();
