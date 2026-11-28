@@ -4,7 +4,12 @@
 //! take in from its declared branch. The same run then aligns the member from
 //! the store view it holds. No operation record: a kill anywhere is finished
 //! by running `rwv update` again, which aligns the member as it finds it,
-//! first finishing a switch a kill cut short from that switch's marker.
+//! first finishing a switch a kill cut short from that switch's marker. That
+//! finish is `recovers_keyless`'s rule: alignment, outside any operation,
+//! finishes the keyless writes of the switch's row before it moves a member,
+//! so an interrupted switch is always finished by the rerun that meets it. A
+//! kill before the switch is marked leaves a clone with no branch and no
+//! marker, which alignment brings onto its branch as any branchless checkout.
 
 use crate::explore::{Budget, Model, Violation};
 

@@ -507,6 +507,10 @@ GB) and kills 2, hand 2 (33.9M states, 1.4 GB).
 - Windows' job objects, filesystems without advisory locks, and leader-pid
   reuse.
 - One file per linked checkout.
+- A member's birth is one member, its clone one step: a clone a kill cuts
+  short, leaving a partial directory, and two members born in parallel are
+  not modeled. The birth's switch is one marked step; its own bracket is
+  `bracket.rs`'s.
 - An integration's contents are one conflicting path; picks are at most
   two per repo, and a merge is one. A merge's or copy's empty pick, a
   rename, a VCS step that fails without a kill (a hook, a refused
