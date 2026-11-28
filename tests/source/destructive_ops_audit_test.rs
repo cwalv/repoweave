@@ -216,12 +216,20 @@ const ALLOWLIST: &[Allowed] = &[
             with remove_dir, which refuses a non-empty one.",
     },
     Allowed {
-        file: "sync.rs",
-        pattern: "remove_dir_all",
+        file: "trash.rs",
+        pattern: "remove_file",
         count: 1,
         callers: &[],
-        justification: "CheckoutRemoval::perform, for the two variants \
-            that delete a directory. A CheckoutRemoval is a sealed type: its \
+        justification: "delete: removes a file inside a trash slot, which \
+            holds only what move_out_and_delete or empty_out_and_delete put \
+            there (the path a tree came from, and the tree itself) after its \
+            caller judged that tree, or empty() of a slot a killed removal \
+            left; a directory there goes through \
+            remove_tree_outlasting_child_handles. The caller that judges a \
+            member clone is CheckoutRemoval::perform, for the two variants \
+            that delete a directory, which also reads the tree again just \
+            before the move and refuses changed-since-judged on any \
+            difference. A CheckoutRemoval is a sealed type: its \
             variants are private to sync.rs and plan_checkout_removal is \
             its only constructor, so every caller of perform (sync's \
             prune_dropped_repo, and rwv member remove --delete, which in the \

@@ -23,7 +23,7 @@ pub fn beside(tree: &Path) -> Option<PathBuf> {
 /// emptying what earlier removals left in that trash first. Where the trash
 /// cannot be made (a parent that cannot be written to), `tree` is deleted
 /// where it stands, and that is said.
-pub fn remove_tree(tree: &Path) -> std::io::Result<()> {
+pub fn move_out_and_delete(tree: &Path) -> std::io::Result<()> {
     if tree.symlink_metadata().is_err() {
         return Ok(());
     }
@@ -37,8 +37,8 @@ pub fn remove_tree(tree: &Path) -> std::io::Result<()> {
     if let Err(e) = made {
         let _ = empty(&trash);
         eprintln!(
-            "rwv: {} could not be made ({e}), so {} is deleted where it stands; a kill during \
-             that delete leaves part of it there",
+            "rwv: {} could not be made ({e:#}), so {} is deleted where it stands; a kill \
+             during that delete leaves part of it there",
             trash.display(),
             tree.display()
         );
@@ -55,7 +55,7 @@ pub fn remove_tree(tree: &Path) -> std::io::Result<()> {
 /// then `dir` itself. A shell standing in `dir` can still step out of it by a
 /// relative path, as it can after an in-place delete, and a kill before the
 /// end leaves `dir` holding `last`, which tells a rerun what it was.
-pub fn remove_dir_keeping_path(dir: &Path, last: &[&str]) -> std::io::Result<()> {
+pub fn empty_out_and_delete(dir: &Path, last: &[&str]) -> std::io::Result<()> {
     if dir.symlink_metadata().is_err() {
         return Ok(());
     }
@@ -69,8 +69,8 @@ pub fn remove_dir_keeping_path(dir: &Path, last: &[&str]) -> std::io::Result<()>
     if let Err(e) = made {
         let _ = empty(&trash);
         eprintln!(
-            "rwv: {} could not be made ({e}), so {} is deleted where it stands; a kill during \
-             that delete leaves part of it there",
+            "rwv: {} could not be made ({e:#}), so {} is deleted where it stands; a kill \
+             during that delete leaves part of it there",
             trash.display(),
             dir.display()
         );

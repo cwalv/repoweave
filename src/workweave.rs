@@ -5645,7 +5645,7 @@ fn delete_workweave_inner_at(
                 let _ = std::env::set_current_dir(parent);
             }
         }
-        crate::trash::remove_dir_keeping_path(
+        crate::trash::empty_out_and_delete(
             &workweave_dir,
             &[crate::workspace::WORKWEAVE_MARKER_FILE],
         )?;

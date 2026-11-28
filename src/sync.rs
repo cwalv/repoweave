@@ -2393,7 +2393,7 @@ impl CheckoutRemoval {
                     judged.as_ref(),
                     "running the removal again",
                 )?;
-                let removed = crate::trash::remove_tree(&dest)
+                let removed = crate::trash::move_out_and_delete(&dest)
                     .with_context(|| format!("failed to remove {}", dest.display()));
                 views.deleted(&dest);
                 removed?;
