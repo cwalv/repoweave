@@ -206,9 +206,10 @@ A violation prints the shortest trace from an initial state, and for
   `rwv member remove --delete` commits the manifest's removal, judges the
   clone again against the first judgment, renames it into a `.rwv-trash`
   slot beside it and deletes the slot; `rwv workweave delete`, its
-  checkouts already gone, renames the workweave's directory into the trash,
-  deletes it, and forgets the index entry last, which is how a rerun finds
-  it. rwv is killed between any two steps; running the verb again deletes a
+  checkouts already gone, moves every entry of the workweave's directory
+  but its marker into the trash, deletes the slot, removes the directory in
+  place, and forgets the index entry last, which with the marker is how a
+  rerun finds it. rwv is killed between any two steps; running the verb again deletes a
   standing slot unjudged and judges afresh what still stands at its path,
   and `rwv doctor --fix` deletes abandoned trash. The operator commits in a
   member's clone, and pushes, at any time before the verb's last read. A

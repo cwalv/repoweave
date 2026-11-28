@@ -1,8 +1,9 @@
 //! A tree removed through the trash: `rwv member remove --delete` (the
 //! manifest's removal committed, then the clone judged again and renamed
 //! into a `.rwv-trash` slot beside it, then deleted) and `rwv workweave
-//! delete` (its checkouts gone, the workweave's directory renamed into the
-//! trash and deleted, then its index entry forgotten). No operation record:
+//! delete` (its checkouts gone, every entry of the workweave's directory
+//! but its marker moved into the trash and deleted, the directory removed
+//! in place, then its index entry forgotten). No operation record:
 //! a kill anywhere is finished by running the verb again, which deletes a
 //! standing trash slot unjudged and judges afresh whatever still stands at
 //! its path, or by `rwv doctor --fix`, which deletes abandoned trash. The
