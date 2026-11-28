@@ -331,6 +331,11 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
         read: BackupRead,
     ) -> Result<BackupReading, VcsError>;
 
+    /// Make again the name of each backup `seen.unanchored` lists, at the
+    /// commit its stop or interrupted write recorded, where no backup of
+    /// that name stands; nothing else is written.
+    fn anchor_backups(&self, seen: &CheckoutView) -> Result<(CheckoutView, Effect), VcsError>;
+
     /// Put back what `what` names from backup `name`, first keeping what
     /// stands as a backup, never writing a path changed since that keep.
     /// `Whole` of the backup an interrupted or stopped operation took is

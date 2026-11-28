@@ -670,6 +670,18 @@ pub enum CheckViolation {
         steps: Vec<u32>,
     },
 
+    /// A carry's stop or interrupted write in a checkout names a backup
+    /// whose name the store no longer holds, while what it kept is still in
+    /// the store, where nothing keeps it from being pruned. `--fix` names it
+    /// again at the commit the carry recorded.
+    UnanchoredBackup {
+        /// The workweave the checkout lives in; `None` for the primary.
+        workweave: Option<WorkweaveId>,
+        /// The checkout's manifest-relative path.
+        repo: RepoPath,
+        backups: Vec<crate::vcs::BackupName>,
+    },
+
     /// A ref under the savepoint namespace that no op id names. rwv filed
     /// none of it: a hand-made ref, a damaged name, or one written by a
     /// different rwv. `--fix` keeps what it points at as a backup where no
@@ -915,6 +927,7 @@ impl CheckViolation {
             },
             CheckViolation::OrphanedRecord { .. } => Auto,
             CheckViolation::UnrecognizedSavepointRef { .. } => Auto,
+            CheckViolation::UnanchoredBackup { .. } => Auto,
             CheckViolation::ConfusableSiblings { .. } => ReportOnly,
         }
     }
@@ -971,6 +984,7 @@ impl CheckViolation {
             | CheckViolation::OrphanedSavepoint { .. }
             | CheckViolation::OrphanedRecord { .. }
             | CheckViolation::UnrecognizedSavepointRef { .. }
+            | CheckViolation::UnanchoredBackup { .. }
             | CheckViolation::ConfusableSiblings { .. }
             | CheckViolation::CargoVersionSkew { .. }
             | CheckViolation::CargoPatchShadowing { .. }
@@ -1070,6 +1084,7 @@ impl CheckViolation {
             CheckViolation::UnrecognizedSavepointRef { .. } => {
                 ViolationKind::UnrecognizedSavepointRef
             }
+            CheckViolation::UnanchoredBackup { .. } => ViolationKind::UnanchoredBackup,
             CheckViolation::ConfusableSiblings { .. } => ViolationKind::ConfusableSiblings,
             CheckViolation::CargoVersionSkew { .. } => ViolationKind::CargoVersionSkew,
             CheckViolation::CargoPatchShadowing { .. } => ViolationKind::CargoPatchShadowing,
@@ -1131,6 +1146,7 @@ pub enum ViolationKind {
     OrphanedSavepoint,
     OrphanedRecord,
     UnrecognizedSavepointRef,
+    UnanchoredBackup,
     ConfusableSiblings,
     CargoVersionSkew,
     CargoPatchShadowing,
@@ -1140,7 +1156,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1187,6 +1203,7 @@ impl ViolationKind {
         Self::OrphanedSavepoint,
         Self::OrphanedRecord,
         Self::UnrecognizedSavepointRef,
+        Self::UnanchoredBackup,
         Self::ConfusableSiblings,
         Self::CargoVersionSkew,
         Self::CargoPatchShadowing,
@@ -3079,6 +3096,15 @@ pub enum ViolationOutput {
         /// The reference, spelled as the VCS spells it.
         ref_name: String,
     },
+    /// A carry's stop or interrupted write names these backups, whose names
+    /// the store no longer holds. `--fix` names them again.
+    UnanchoredBackup {
+        path: String,
+        absolute_path: WirePath,
+        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        workweave: Option<WorkweaveId>,
+        backups: Vec<String>,
+    },
     /// See [`CheckViolation::ConfusableSiblings`].
     ConfusableSiblings {
         /// The namespace the two names share.
@@ -3666,6 +3692,16 @@ impl ViolationOutput {
                 path: repo.to_string(),
                 workweave: workweave.clone(),
                 ref_name,
+            },
+            CheckViolation::UnanchoredBackup {
+                workweave,
+                repo,
+                backups,
+            } => Self::UnanchoredBackup {
+                absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
+                path: repo.to_string(),
+                workweave: workweave.clone(),
+                backups: backups.iter().map(|b| b.as_str().to_owned()).collect(),
             },
             CheckViolation::CargoVersionSkew {
                 crate_name,
@@ -7380,6 +7416,15 @@ fn scan_state_hygiene(
             &repo.abs,
             &mut reported_refs,
         ));
+        if let Ok(view) = views.checkout(vcs, &repo.abs) {
+            if !view.unanchored.is_empty() {
+                violations.push(CheckViolation::UnanchoredBackup {
+                    workweave: repo.workweave.clone(),
+                    repo: repo.repo.clone(),
+                    backups: view.unanchored.clone(),
+                });
+            }
+        }
 
         let listing = match views
             .store(vcs, &repo.abs)
@@ -8186,6 +8231,15 @@ pub fn fix_state_hygiene(
                 })?;
             Ok(true)
         }
+        CheckViolation::UnanchoredBackup { .. } => Ok(!views
+            .anchor_backups(vcs, repo_abs)
+            .with_context(|| {
+                format!(
+                    "could not name the carry's backups again in {}",
+                    repo_abs.display()
+                )
+            })?
+            .is_empty()),
         CheckViolation::UnrecognizedSavepointRef { ref_name, .. } => {
             let Some(unclaimed) = views
                 .store(vcs, repo_abs)?
@@ -9674,6 +9728,25 @@ impl CheckViolation {
                          operation record names; `rwv doctor --fix` keeps what they hold that no \
                          branch reaches as a backup (`rwv backup list`) and releases them",
                     steps.len()
+                )
+            }
+            CheckViolation::UnanchoredBackup {
+                workweave,
+                repo,
+                backups,
+            } => {
+                let location = match workweave {
+                    Some(ww) => format!("{ww}/{repo}"),
+                    None => format!("{repo}"),
+                };
+                let names: Vec<&str> = backups.iter().map(|b| b.as_str()).collect();
+                format!(
+                    "{location}: unanchored-backup {} — a carry's stop or interrupted write \
+                         names it and the store no longer holds its name, though what it kept is \
+                         still there, where nothing keeps it from being pruned. `rwv doctor \
+                         --fix` names it again, as finishing the carry or walking away from it \
+                         does.",
+                    names.join(", ")
                 )
             }
             CheckViolation::UnrecognizedSavepointRef {
@@ -12634,6 +12707,35 @@ fn apply_finding_repairs(
                     ));
                     true
                 }
+            },
+
+            CheckViolation::UnanchoredBackup {
+                workweave,
+                repo,
+                backups,
+            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+                Some(repo_abs) => {
+                    match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
+                        Ok(true) => {
+                            let names: Vec<&str> = backups.iter().map(|b| b.as_str()).collect();
+                            outln!(
+                                "[fixed] core: unanchored-backup for {}: named {} again",
+                                location_of(workweave, repo),
+                                names.join(", ")
+                            );
+                            true
+                        }
+                        Ok(false) => false,
+                        Err(e) => {
+                            fix_errors.push(crate::integration::IssueMessage::failed(
+                                "state-hygiene --fix failed",
+                                &e,
+                            ));
+                            true
+                        }
+                    }
+                }
+                None => false,
             },
 
             CheckViolation::UnrecognizedSavepointRef {

@@ -87,6 +87,24 @@ fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
     VcsError::command_failed(args.iter().map(|a| (*a).to_owned()).collect(), repo, stderr)
 }
 
+/// A backup a marker or checkout record names: its name, and the commit
+/// its ref held when it was taken, so a lost ref can be made again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::git) struct BackupRef {
+    pub(in crate::git) name: String,
+    pub(in crate::git) commit: String,
+}
+
+impl BackupRef {
+    pub(in crate::git) fn of(backup: &Backup) -> Self {
+        Self {
+            name: backup.name.as_str().to_owned(),
+            commit: backup.tip.id().as_str().to_owned(),
+        }
+    }
+}
+
 impl GitVcs {
     pub(super) fn ref_tip(
         repo: &Path,

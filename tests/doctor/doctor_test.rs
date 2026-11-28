@@ -1510,6 +1510,12 @@ mod doctor_json {
             workweave: Option<String>,
             ref_name: String,
         },
+        UnanchoredBackup {
+            path: String,
+            absolute_path: String,
+            workweave: Option<String>,
+            backups: Vec<String>,
+        },
         ConfusableSiblings {
             parent: String,
             first: String,

@@ -5208,6 +5208,103 @@ fn a_word_naming_a_place_is_not_text_an_absence_is_asserted_of() {
     );
 }
 
+/// The carry backup the marker or record in `lib` names, its ref deleted by
+/// hand: the name and the commit the ref held.
+fn backup_unanchored(f: &Fixture) -> (String, String) {
+    let listed = common::git_in(
+        &f.ww_lib,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname)",
+            "refs/rwv/backup/",
+        ],
+    );
+    let (refname, commit) = listed
+        .lines()
+        .find(|l| l.contains("/carry-"))
+        .and_then(|l| l.split_once(' '))
+        .unwrap_or_else(|| panic!("no carry backup stands:\n{listed}"));
+    let (refname, commit) = (refname.to_owned(), commit.to_owned());
+    common::git_in(&f.ww_lib, &["update-ref", "-d", &refname]);
+    let name = refname.trim_start_matches("refs/rwv/backup/").to_owned();
+    (name, commit)
+}
+
+fn backup_tip(f: &Fixture, name: &str) -> String {
+    let out = common::git()
+        .args([
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("refs/rwv/backup/{name}"),
+        ])
+        .current_dir(&f.ww_lib)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// A carry killed with its marker standing, its backup's ref then deleted:
+/// status and doctor name the backup and leave it, and finishing the carry
+/// names it again before anything else, then finishes onto the branch.
+#[test]
+fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    killed_at(&f, &MERGE, "carry-written");
+    let (name, commit) = backup_unanchored(&f);
+
+    let out = common::cli::run(&["status"], &f.ww);
+    let said = common::cli::describe(&out);
+    assert!(
+        said.contains("unanchored") && said.contains(&name),
+        "{said}"
+    );
+    let out = common::cli::run(&["doctor"], &f.ww);
+    let said = common::cli::describe(&out);
+    assert!(
+        said.contains("unanchored-backup") && said.contains(&name),
+        "{said}"
+    );
+    assert_eq!(backup_tip(&f, &name), "", "status and doctor only report");
+
+    let out = common::cli::run(&MERGE, &f.ww);
+    let said = common::cli::describe(&out);
+    assert!(on_branch(&f.ww_lib), "{said}");
+    assert_eq!(backup_tip(&f, &name), commit, "{said}");
+}
+
+/// The same carry, the ref deleted: walking away names the backup again
+/// first, then puts the checkout back as it holds it.
+#[test]
+fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    killed_at(&f, &MERGE, "carry-written");
+    let (name, commit) = backup_unanchored(&f);
+
+    let out = common::cli::run(&["backup", "restore", LIB, &name, "--whole"], &f.ww);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(backup_tip(&f, &name), commit);
+}
+
+/// A carry walked away from leaves the checkout set back, its record naming
+/// the backup; the ref deleted, `rwv doctor --fix` names it again.
+#[test]
+fn doctor_fix_names_a_set_back_carrys_backup_again() {
+    let f = fixture();
+    set_back_by_a_walk_away(&f);
+    let (name, commit) = backup_unanchored(&f);
+
+    let out = common::cli::run(&["doctor", "--fix"], &f.ww);
+    let said = common::cli::describe(&out);
+    assert!(
+        said.contains("[fixed] core: unanchored-backup") && said.contains(&name),
+        "{said}"
+    );
+    assert_eq!(backup_tip(&f, &name), commit, "{said}");
+}
+
 /// A carry killed once it has marked itself writing, before any file is
 /// written: the checkout reads `carry interrupted`, and the flag finishes it
 /// onto the branch, the edit carried.

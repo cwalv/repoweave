@@ -1423,6 +1423,7 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             "unrecognized-savepoint-ref for",
             Findings(&["unrecognized-savepoint-ref"]),
         ),
+        ("unanchored-backup for", Findings(&["unanchored-backup"])),
         // --- apply_workspace_repairs -----------------------------------
         (
             "cleared `.rwv-active`",

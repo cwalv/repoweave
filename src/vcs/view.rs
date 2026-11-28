@@ -28,6 +28,9 @@ pub struct CheckoutView {
     /// Where its store records the checkout, when that is not where it
     /// stands: a checkout whose directory was moved without the VCS.
     pub recorded_elsewhere: Option<std::path::PathBuf>,
+    /// The backups a stop or interrupted write of the checkout names whose
+    /// name the store no longer holds, while what they kept is still in it.
+    pub unanchored: Vec<super::BackupName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

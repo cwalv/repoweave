@@ -482,14 +482,17 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/restore_backup.rs",
         pattern: "\"update-ref\"",
-        count: 1,
+        count: 2,
         callers: &[],
-        justification: "A whole restore's W3: HEAD detached at the commit the backup's \
+        justification: "(1) A whole restore's W3: HEAD detached at the commit the backup's \
             files stood on, by a compare-and-swap naming the tip the restore found \
             (its marker's start), so a HEAD moved since refuses. It runs after the \
             restore kept what stood as a kept-before-restore backup, which holds \
             the files, the next-commit record and the commit HEAD left; the \
-            operator asked for it by name with --whole.",
+            operator asked for it by name with --whole. (2) anchor: a backup ref \
+            made again at the commit a marker or record names, with an empty old \
+            value, so it is created only where no ref of that name stands and \
+            replaces nothing.",
     },
     Allowed {
         file: "git/restore_backup.rs",

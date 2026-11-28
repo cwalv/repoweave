@@ -714,6 +714,7 @@ impl Views {
         plan: BringPlan,
         key: Option<&RecordKey>,
     ) -> Result<Brought, VcsError> {
+        self.anchor_backups(vcs, dir)?;
         let handle = self.handle(vcs, dir)?;
         let brought = handle.bring(plan, key);
         self.forget_record(vcs, dir, key)?;
@@ -851,6 +852,7 @@ impl Views {
 
     /// Continue the stop the held view of the checkout at `dir` shows.
     pub fn resume(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Resumed, VcsError> {
+        self.anchor_backups(vcs, dir)?;
         let handle = self.handle(vcs, dir)?;
         let seen = self.checkout(vcs, dir)?;
         let key = seen.stopped.as_ref().and_then(|s| s.record.clone());
@@ -868,6 +870,22 @@ impl Views {
         }
     }
 
+    /// Make again the name of each backup the held view of the checkout at
+    /// `dir` lists as unanchored, and say which.
+    pub fn anchor_backups(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+    ) -> Result<Vec<crate::vcs::BackupName>, VcsError> {
+        let seen = self.checkout(vcs, dir)?;
+        if seen.unanchored.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (view, effect) = self.handle(vcs, dir)?.anchor_backups(&seen)?;
+        self.wrote(vcs, dir, view, &effect)?;
+        Ok(seen.unanchored.clone())
+    }
+
     /// Finish or put back the interrupted write the held view of the
     /// checkout at `dir` shows.
     pub fn recover(
@@ -876,6 +894,7 @@ impl Views {
         dir: &Path,
         how: RecoverHow,
     ) -> Result<Recovered, VcsError> {
+        self.anchor_backups(vcs, dir)?;
         let handle = self.handle(vcs, dir)?;
         let recovered = handle.recover(&*self.checkout(vcs, dir)?, how);
         let recovered = self.took_refusal(vcs, dir, recovered)?;

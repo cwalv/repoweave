@@ -62,7 +62,12 @@ with, and anywhere else is `Moved`.
 
 A stop of rwv's own reads as stopped only while HEAD is detached where the record says (N for
 a hold, O for a set-back); otherwise the view reads `stopped: None`. The marker names K and J,
-and K's shared backup ref roots both before the marker is published.
+and K's shared backup ref roots both before the marker is published. The marker and the record
+store each backup's commit beside its name (`BackupRef`), as every marker and record that names
+a backup does. A backup so named whose ref is gone while its commit is readable is
+**unanchored**, listed in the view's `unanchored`: core makes it again (`anchor_backups`) before
+`recover`, `resume`, a carry `bring` and the walk-away, `rwv doctor --fix` makes it again as
+`unanchored-backup`, and status and doctor report it.
 
 ## Steps of a first run
 

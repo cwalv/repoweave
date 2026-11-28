@@ -520,6 +520,17 @@ impl CheckoutOps for GitCheckout {
         super::restore_backup::read_backup(self.at()?, seen, name, read)
     }
 
+    fn anchor_backups(&self, _seen: &CheckoutView) -> Result<(CheckoutView, Effect), VcsError> {
+        let at = self.at()?;
+        let made = super::restore_backup::anchor(at.dir, at.private_dir)?;
+        let effect = Effect::Many(
+            made.into_iter()
+                .map(|entry| Effect::Backup { entry, kept: true })
+                .collect(),
+        );
+        Ok((self.view()?, effect))
+    }
+
     fn restore_backup(
         &self,
         seen: &CheckoutView,

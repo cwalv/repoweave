@@ -1194,7 +1194,7 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
         key.cloned(),
         Standpoint::of(&plan.seen),
         Intent::SetAside {
-            backup: backup.backup().name.as_str().to_owned(),
+            backup: super::backup::BackupRef::of(backup.backup()),
             paths: plan.writes.clone(),
             files_at: move_from.clone(),
             tip: t.clone(),
@@ -1220,7 +1220,7 @@ fn set_aside(at: At<'_>, plan: BringPlan, key: Option<&RecordKey>) -> Result<Bro
                 id: super::checkout_record::fresh_id(),
                 stop: None,
                 body: super::checkout_record::RecordBody::SetAside {
-                    backup: backup.backup().name.as_str().to_owned(),
+                    backup: super::backup::BackupRef::of(backup.backup()),
                     stands_on: t.clone(),
                 },
             },
@@ -1639,7 +1639,7 @@ pub(super) fn recover(
                 files_at,
                 tip,
                 ..
-            } => resolve_set_aside(at, bracket, &marker, &backup, &files_at, &tip, &paths),
+            } => resolve_set_aside(at, bracket, &marker, &backup.name, &files_at, &tip, &paths),
             Intent::Commit {
                 parent,
                 tree,
@@ -2292,7 +2292,7 @@ fn checkout_record(dir: &Path, id: crate::vcs::RecordId) -> Result<Option<OpReco
                 stands_on: stands_on.clone(),
                 wrote: Vec::new(),
                 edits: EditsOutcome::SetAside {
-                    backup: BackupName::new(backup.as_str()),
+                    backup: BackupName::new(backup.name.as_str()),
                 },
             })
         }
@@ -3823,7 +3823,10 @@ mod tests {
                     branch: crate::vcs::RawRefName::new("feat"),
                 }),
                 body: super::super::checkout_record::RecordBody::SetAside {
-                    backup: String::new(),
+                    backup: super::super::backup::BackupRef {
+                        name: String::new(),
+                        commit: f.first.as_str().to_owned(),
+                    },
                     stands_on: f.first.clone(),
                 },
             },

@@ -73,6 +73,10 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
         behind,
         left: branch_left(at, reftable)?,
         recorded_elsewhere: recorded_elsewhere(at),
+        unanchored: super::restore_backup::unanchored(at.dir, at.private_dir)?
+            .into_iter()
+            .map(|backup| crate::vcs::BackupName::new(backup.name))
+            .collect(),
     })
 }
 
@@ -934,7 +938,10 @@ mod tests {
         record_set_back(
             &dir,
             RecordBody::RestoredBackup {
-                backup: "main/carry-x".into(),
+                backup: super::super::backup::BackupRef {
+                    name: "main/carry-x".into(),
+                    commit: at.clone(),
+                },
                 at: crate::vcs::CommitId::parse(&at).unwrap(),
                 branch: crate::vcs::RawRefName::new("main"),
             },

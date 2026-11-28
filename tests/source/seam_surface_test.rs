@@ -172,6 +172,13 @@ const SEAM: &[Trait] = &[
                 "next_commit_version",
                 Extra("the next-commit version of one path, read as text"),
             ),
+            (
+                "anchor_backups",
+                Extra(
+                    "the name of a backup a stopped or interrupted write names made again where \
+                     it was lost, which only that write's own record can say where to put",
+                ),
+            ),
         ],
     ),
     (

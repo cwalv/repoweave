@@ -35,12 +35,14 @@ pub(in crate::git) enum Phase {
     PuttingBack,
 }
 
+pub(in crate::git) use crate::git::backup::BackupRef;
+
 /// One carry of a chain: what its report is built from once the chain ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::git) struct CarryDone {
-    pub(in crate::git) backup: String,
+    pub(in crate::git) backup: BackupRef,
     pub(in crate::git) plan: String,
-    pub(in crate::git) finish_backup: Option<String>,
+    pub(in crate::git) finish_backup: Option<BackupRef>,
 }
 
 /// What a carry's marker names: its phase, the branch, the backup K and
@@ -50,9 +52,9 @@ pub(in crate::git) struct CarryDone {
 pub(in crate::git) struct CarryIntent {
     pub(in crate::git) phase: Phase,
     pub(in crate::git) branch: String,
-    pub(in crate::git) backup: String,
+    pub(in crate::git) backup: BackupRef,
     pub(in crate::git) plan: String,
-    pub(in crate::git) finish_backup: Option<String>,
+    pub(in crate::git) finish_backup: Option<BackupRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,7 +388,7 @@ fn files_and_index(
 ) -> Result<Option<Ended>, VcsError> {
     let finishing = frame.recovering();
     let scratch = CarryScratch::new(checkout, !finishing)?;
-    let intent_to_add = intent_to_add(checkout, &marker.backup)?;
+    let intent_to_add = intent_to_add(checkout, &marker.backup.name)?;
     let before = classify(checkout, plan, &intent_to_add)?;
     if let Err(step) = write_files(frame, checkout, &scratch, plan, &before, finishing)? {
         return fail(frame, step.paths, step.vcs_said).map(Some);
@@ -710,7 +712,7 @@ fn readable_plan(checkout: &Path, marker: &CarryIntent) -> Result<Option<Plan>, 
         let (code, _, _) = run_status(checkout, &["cat-file", "-e", &spec], &[], None)?;
         Ok(code == Some(0))
     };
-    let backup_tip = backup_ref_tip(checkout, &marker.backup)?;
+    let backup_tip = backup_ref_tip(checkout, &marker.backup.name)?;
     let backup_ok = match backup_tip {
         Some(tip) => present(tip.as_str())?,
         None => false,
@@ -733,7 +735,7 @@ fn every_component_done(
     plan: &Plan,
     marker: &CarryIntent,
 ) -> Result<bool, VcsError> {
-    let intent_to_add = intent_to_add(checkout, &marker.backup)?;
+    let intent_to_add = intent_to_add(checkout, &marker.backup.name)?;
     let classified = classify(checkout, plan, &intent_to_add)?;
     Ok(classified
         .iter()
@@ -787,7 +789,7 @@ fn standing_stopped_carry_conflict(
 
 /// K and its ref, created only where absent; `None` where an object K
 /// names was pruned before the ref anchored it, the ref then dropped.
-fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<String>, VcsError> {
+fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<BackupRef>, VcsError> {
     let plan = &planned.plan;
     if let Some(name) = kept_already(checkout, planned)? {
         return Ok(Some(name));
@@ -824,12 +826,15 @@ fn keep_backup(checkout: &Path, planned: &super::Planned) -> Result<Option<Strin
             return Ok(None);
         }
     }
-    Ok(Some(backup.name.as_str().to_owned()))
+    Ok(Some(BackupRef {
+        name: backup.name.as_str().to_owned(),
+        commit: kept.commit.as_str().to_owned(),
+    }))
 }
 
 /// The carry backup a run cut short before its marker already kept of this
 /// same plan and whole state.
-fn kept_already(checkout: &Path, planned: &super::Planned) -> Result<Option<String>, VcsError> {
+fn kept_already(checkout: &Path, planned: &super::Planned) -> Result<Option<BackupRef>, VcsError> {
     let prefix = format!(
         "{}/{}/",
         crate::git::RwvRef::Backup.namespace(),
@@ -859,7 +864,10 @@ fn kept_already(checkout: &Path, planned: &super::Planned) -> Result<Option<Stri
             && held.next_commit == whole.next_commit
             && held.intent_to_add == whole.intent_to_add
         {
-            return Ok(Some(name.to_owned()));
+            return Ok(Some(BackupRef {
+                name: name.to_owned(),
+                commit: tip.to_owned(),
+            }));
         }
     }
     Ok(None)
@@ -1237,10 +1245,10 @@ impl Drop for IndexLock {
 /// K2: what C6 is about to replace, as a whole-state backup taken under
 /// its `index.lock`: the record with its stages, and the files as they
 /// stand.
-fn finish_backup(checkout: &Path, plan: &Plan) -> Result<String, VcsError> {
+fn finish_backup(checkout: &Path, plan: &Plan) -> Result<BackupRef, VcsError> {
     let files_at = Head::read(checkout)?.commit(checkout)?;
     let now = crate::git::whole_state::snapshot(checkout, &[])?;
-    let (backup, _) = crate::git::whole_state::keep_whole_state(
+    let (backup, kept) = crate::git::whole_state::keep_whole_state(
         checkout,
         &branch_source(&plan.branch),
         Some(BackupMark::Carry),
@@ -1248,7 +1256,10 @@ fn finish_backup(checkout: &Path, plan: &Plan) -> Result<String, VcsError> {
         &now,
         crate::git::whole_state::Beside::Nothing,
     )?;
-    Ok(backup.name.as_str().to_owned())
+    Ok(BackupRef {
+        name: backup.name.as_str().to_owned(),
+        commit: kept.commit.as_str().to_owned(),
+    })
 }
 
 fn write_index(
@@ -1518,8 +1529,8 @@ pub(in crate::git) fn report(
             stands_on: plan.onto.clone(),
             conflicts,
             kept_in_backup: kept,
-            backup: done.backup.clone(),
-            finish_backup: done.finish_backup.clone(),
+            backup: done.backup.name.clone(),
+            finish_backup: done.finish_backup.as_ref().map(|k2| k2.name.clone()),
         });
     }
     Ok(out)
@@ -1832,7 +1843,16 @@ mod tests {
             CarryIntent {
                 phase: Phase::Planned,
                 branch: "B".into(),
-                backup: list_backups(&fx)[0].clone(),
+                backup: BackupRef {
+                    name: list_backups(&fx)[0].clone(),
+                    commit: git(
+                        &fx.c,
+                        &[
+                            "rev-parse",
+                            &format!("refs/rwv/backup/{}", list_backups(&fx)[0]),
+                        ],
+                    ),
+                },
                 plan: git(
                     &fx.c,
                     &[

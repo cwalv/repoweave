@@ -119,6 +119,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`orphaned-savepoint`](#orphaned-savepoint) / `live` | Warning | Auto-fixable |
 | [`orphaned-record`](#orphaned-record) | Warning | Auto-fixable |
 | [`unrecognized-savepoint-ref`](#unrecognized-savepoint-ref) | Warning | Auto-fixable |
+| [`unanchored-backup`](#unanchored-backup) | Warning | Auto-fixable |
 | [`op-stopped`](#op-stopped) | Warning | Report-only |
 | [`unreadable-op-record`](#unreadable-op-record) | Warning | Report-only |
 | [`dead-op-lease`](#dead-op-lease) (`owner-record-absent`, `owner-op-id-mismatch`) | Warning | Auto-fixable |
@@ -1711,6 +1712,21 @@ checkouts, so one ref is one finding, however many checkouts see it.
 backup where no branch reaches it (`rwv backup list` shows it, `rwv backup drop`
 discards it), then removes the ref. A ref that points at no commit is left and
 reported.
+
+### `unanchored-backup`
+
+**Warning. Auto-fixable.** A checkout's stopped or interrupted write names a
+backup (a carry's, a set-aside's, or a restore's) whose name the store no
+longer holds, though the commit it held is still there: its ref under
+`refs/rwv/backup/` was deleted outside rwv. Nothing keeps that commit from
+being pruned while the backup has no name. The finding carries the
+`backups` and the checkout's `absolute_path`; `rwv status` reports the
+checkout as `unanchored`.
+
+**What to do:** `rwv doctor --fix` names each backup again at the commit the
+write recorded. Finishing the write, walking away from it with `rwv backup
+restore <repo> <backup> --whole`, and continuing its stop each name it again
+before anything else.
 
 ### `op-stopped`
 

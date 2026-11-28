@@ -303,6 +303,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         },
         CheckViolation::OrphanedRecord { .. } => "orphaned-record".into(),
         CheckViolation::UnrecognizedSavepointRef { .. } => "unrecognized-savepoint-ref".into(),
+        CheckViolation::UnanchoredBackup { .. } => "unanchored-backup".into(),
         CheckViolation::CargoVersionSkew { .. } => "cargo-version-skew".into(),
         CheckViolation::CargoPatchShadowing { .. } => "cargo-patch-shadowing".into(),
         CheckViolation::MissingCanonicalClone { .. } => "missing-canonical-clone".into(),
@@ -976,6 +977,11 @@ pub fn corpus() -> Vec<CheckViolation> {
             repo: repo(),
             op: "op-1".parse().unwrap(),
             steps: vec![1, 2],
+        },
+        CheckViolation::UnanchoredBackup {
+            workweave: Some(workweave()),
+            repo: repo(),
+            backups: vec![repoweave::vcs::BackupName::new("main/carry-1")],
         },
         CheckViolation::UnrecognizedSavepointRef {
             workweave: Some(workweave()),

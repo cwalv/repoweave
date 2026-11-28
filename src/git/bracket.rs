@@ -66,7 +66,7 @@ pub(super) enum Intent {
         at: CommitId,
     },
     SetAside {
-        backup: String,
+        backup: super::backup::BackupRef,
         paths: Vec<String>,
         files_at: CommitId,
         tip: CommitId,
@@ -88,7 +88,7 @@ pub(super) enum Intent {
         kept: Option<CommitId>,
     },
     RestoreBackup {
-        backup: String,
+        backup: super::backup::BackupRef,
         keep_first: String,
         /// The keep-first backup's commit: what stood, the compare of every
         /// write.

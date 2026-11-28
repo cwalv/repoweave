@@ -68,8 +68,9 @@ pub struct StatusJsonOutput {
     /// record or it reads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable_op: Option<String>,
-    /// Each checkout another process is writing, or an rwv write was cut
-    /// short in, with what to do. Empty, not absent, when none is.
+    /// Each checkout another process is writing, an rwv write was cut short
+    /// in, or whose stop or cut-short write names a backup that has lost its
+    /// name, with what to do. Empty, not absent, when none is.
     pub holds: Vec<CheckoutHold>,
     /// Each thing status set out to read and could not, with why. Empty,
     /// not absent, when every read succeeded. Status exits 3 when this, or
@@ -116,8 +117,9 @@ impl UnreadReading {
     }
 }
 
-/// A checkout another process is writing (`busy`), or an rwv write was cut
-/// short in (`interrupted`), as `rwv status` reports it.
+/// A checkout another process is writing (`busy`), an rwv write was cut
+/// short in (`interrupted`), or whose stop or cut-short write names a backup
+/// that has lost its name (`unanchored`), as `rwv status` reports it.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CheckoutHold {
     pub absolute_path: WirePath,
@@ -901,6 +903,25 @@ pub fn run_status(
                 restoring: hold.restoring(&repo),
             })
         })
+        .chain(held_dirs.iter().filter_map(|dir| {
+            let names: Vec<String> = views
+                .checkout(crate::vcs::project_vcs().as_ref(), dir)
+                .ok()?
+                .unanchored
+                .iter()
+                .map(|b| b.as_str().to_owned())
+                .collect();
+            (!names.is_empty()).then(|| CheckoutHold {
+                absolute_path: WirePath::of(dir),
+                state: "unanchored".to_owned(),
+                says: format!(
+                    "{}: the carry's backup {} has lost its name though what it kept is still \
+                     in the store; `rwv doctor --fix` names it again",
+                    dir.display(),
+                    names.join(", ")
+                ),
+            })
+        }))
         .collect();
 
     let (op, unreadable_op) = match op_state::resolve_to_owner(&workspace_dir) {

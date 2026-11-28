@@ -7,6 +7,7 @@
 //! keep-first backup's third parent, so a rerun after a kill finishes from
 //! the marker by the same compares.
 
+use super::backup::BackupRef;
 use super::bracket::{Bracket, Intent, Marker, Standpoint, WholeEnd};
 use super::bring::{bracket_failed, effect_between, At};
 use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
@@ -1025,7 +1026,7 @@ pub(super) fn restore_backup(
         else {
             return Err(refused(dir, Why::Moved, Some(at.view()?)));
         };
-        let ours = matches!(&marker.intent, Intent::Carry(c) if c.backup == name.as_str());
+        let ours = matches!(&marker.intent, Intent::Carry(c) if c.backup.name == name.as_str());
         let now = at.view()?;
         if !ours {
             drop(bracket);
@@ -1098,7 +1099,10 @@ pub(super) fn restore_backup(
         None,
         Standpoint::of(&now_view),
         Intent::RestoreBackup {
-            backup: name.as_str().to_owned(),
+            backup: super::backup::BackupRef {
+                name: name.as_str().to_owned(),
+                commit: commit.as_str().to_owned(),
+            },
             keep_first: kf.name.as_str().to_owned(),
             kept: kf_kept.commit,
             target: t_commit,
@@ -1112,14 +1116,23 @@ pub(super) fn restore_backup(
 }
 
 /// The backups a marker's intent names.
-fn named_by_intent(intent: &Intent) -> Vec<&str> {
+fn named_by_intent(intent: &Intent) -> Vec<BackupRef> {
     match intent {
-        Intent::SetAside { backup, .. } => vec![backup.as_str()],
+        Intent::SetAside { backup, .. } => vec![backup.clone()],
         Intent::RestoreBackup {
-            backup, keep_first, ..
-        } => vec![backup.as_str(), keep_first.as_str()],
-        Intent::Carry(carry) => std::iter::once(carry.backup.as_str())
-            .chain(carry.finish_backup.as_deref())
+            backup,
+            keep_first,
+            kept,
+            ..
+        } => vec![
+            backup.clone(),
+            BackupRef {
+                name: keep_first.clone(),
+                commit: kept.as_str().to_owned(),
+            },
+        ],
+        Intent::Carry(carry) => std::iter::once(carry.backup.clone())
+            .chain(carry.finish_backup.clone())
             .collect(),
         Intent::BringUp { .. }
         | Intent::Advance { .. }
@@ -1137,16 +1150,61 @@ fn named_by_intent(intent: &Intent) -> Vec<&str> {
 }
 
 /// The backups a checkout record names.
-fn named_by_record(body: &RecordBody) -> Vec<&str> {
+fn named_by_record(body: &RecordBody) -> Vec<BackupRef> {
     match body {
         RecordBody::SetAside { backup, .. } | RecordBody::RestoredBackup { backup, .. } => {
-            vec![backup.as_str()]
+            vec![backup.clone()]
         }
         RecordBody::Carry { carries, .. } => carries
             .iter()
-            .flat_map(|c| std::iter::once(c.backup.as_str()).chain(c.finish_backup.as_deref()))
+            .flat_map(|c| std::iter::once(c.backup.clone()).chain(c.finish_backup.clone()))
             .collect(),
     }
+}
+
+/// The backups the marker and checkout record in `private_dir` name whose
+/// ref is gone while the commit it held is still in the store.
+pub(super) fn unanchored(dir: &Path, private_dir: &Path) -> Result<Vec<BackupRef>, VcsError> {
+    let mut named = Vec::new();
+    if let Ok(Some(marker)) = super::bracket::read_marker(private_dir) {
+        named.extend(named_by_intent(&marker.intent));
+    }
+    if let Some(record) = checkout_record::read(private_dir)? {
+        named.extend(named_by_record(&record.body));
+    }
+    let mut gone: Vec<BackupRef> = Vec::new();
+    for backup in named {
+        let refname = format!("{}/{}", super::RwvRef::Backup.namespace(), backup.name);
+        if gone.contains(&backup) || GitVcs::ref_tip(dir, &refname)?.is_some() {
+            continue;
+        }
+        let commit = format!("{}^{{commit}}", backup.commit);
+        if GitVcs::run(["cat-file", "-e", commit.as_str()], dir).is_ok() {
+            gone.push(backup);
+        }
+    }
+    Ok(gone)
+}
+
+/// Make the ref of each backup [`unanchored`] finds again, at the commit
+/// the marker or record names, only where no ref of that name stands.
+pub(super) fn anchor(dir: &Path, private_dir: &Path) -> Result<Vec<crate::vcs::Backup>, VcsError> {
+    let mut made = Vec::new();
+    for backup in unanchored(dir, private_dir)? {
+        let commit = CommitId::parse(&backup.commit).map_err(|_| {
+            VcsError::unreadable(
+                dir.to_path_buf(),
+                format!(
+                    "a backup's recorded commit `{}` is no commit id",
+                    backup.commit
+                ),
+            )
+        })?;
+        let refname = format!("{}/{}", super::RwvRef::Backup.namespace(), backup.name);
+        GitVcs::run_trimmed(["update-ref", refname.as_str(), commit.as_str(), ""], dir)?;
+        made.push(GitVcs::backup_named(&backup.name, commit));
+    }
+    Ok(made)
 }
 
 /// Whether the backup `name` is the only home of a version rwv kept for the
@@ -1221,9 +1279,9 @@ pub(super) fn guard_backups(
     let mut held: Vec<(String, BackupHeld)> = Vec::new();
     for (dir, private) in checkouts(&common) {
         if let Some(marker) = super::bracket::read_marker(&private)? {
-            for name in named_by_intent(&marker.intent) {
+            for named in named_by_intent(&marker.intent) {
                 held.push((
-                    name.to_owned(),
+                    named.name,
                     BackupHeld {
                         by: dir.clone(),
                         state: HeldState::Interrupted(marker.operation),
@@ -1233,9 +1291,9 @@ pub(super) fn guard_backups(
         }
         if let Some(record) = checkout_record::read(&private)? {
             if let Some(stop) = &record.stop {
-                for name in named_by_record(&record.body) {
+                for named in named_by_record(&record.body) {
                     held.push((
-                        name.to_owned(),
+                        named.name,
                         BackupHeld {
                             by: dir.clone(),
                             state: HeldState::Stopped(stop.hold()),
@@ -1400,7 +1458,7 @@ mod tests {
                 tip: Some(head.clone()),
             },
             Intent::RestoreBackup {
-                backup: w.backup().name.as_str().to_owned(),
+                backup: BackupRef::of(w.backup()),
                 keep_first: "main/none".to_owned(),
                 kept: head.clone(),
                 target: head,

@@ -694,6 +694,11 @@ pub fn run_restore(
     output: OutputMode,
 ) -> anyhow::Result<()> {
     let (checkout, seen) = checkout_here(&crate::views::Views::new(), ctx, operand)?;
+    let seen = if seen.unanchored.is_empty() {
+        seen
+    } else {
+        checkout.anchor_backups(&seen)?.0
+    };
     let backup = crate::vcs::BackupName::new(name);
     let whole = matches!(what, crate::vcs::BackupRestore::Whole);
     let restored = match checkout.restore_backup(&seen, &backup, what) {
