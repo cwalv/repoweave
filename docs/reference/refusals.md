@@ -1596,9 +1596,9 @@ as `config-rejected`, and turning either one off with the verb clears it.
 ### `starting-state-unfiled`
 
 **Condition.** An operation that moves repos (`rwv land`, `rwv sync`, `rwv pull`,
-`rwv update --remote`, `rwv cherry-pick`, `rwv member move`, `rwv adopt`) could not
-write the starting state it keeps of a repo before moving it, so it did not start, or a
-resumed port did not go on. The message names the repo and what the VCS said.
+`rwv update --remote`, `rwv cherry-pick`, `rwv member move`) could not write the
+starting state it keeps of a repo before moving it, so it did not start, or a resumed
+port did not go on. The message names the repo and what the VCS said.
 
 **Why.** `rwv abort` puts a repo back only from its starting state. An operation
 that moved a repo it holds none of could not be undone, so it moves nothing

@@ -1286,9 +1286,10 @@ impl State {
                 name: "malformed",
                 means: "the project's `rwv.toml` or `rwv.lock` does not parse, listed with the \
                         file that failed and the parser's error",
-                refused_by: "`rwv sync` and `rwv land`, when the project's `rwv.lock` does not \
-                             load after the project repo is replayed; `rwv doctor` reports it \
-                             for every project",
+                refused_by: "`rwv sync` and `rwv land`, when the `rwv.lock` committed at the \
+                             project tip they read does not load, or the project's `rwv.lock` \
+                             does not load after the project repo is replayed; `rwv doctor` \
+                             reports it for every project",
                 offers: &[],
                 verb_offers: &[],
             },

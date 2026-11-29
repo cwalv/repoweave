@@ -606,3 +606,145 @@ fn step_4_rwv_lock_alone_pins_nothing_and_member_pin_restores_it() {
     let left = violations(primary);
     assert!(left.is_empty(), "{left:#?}");
 }
+
+/// Step 4's last line: `rwv member pin` without `--commit` leaves the rewritten
+/// `rwv.lock` uncommitted, which the next landing into the workspace refuses;
+/// with `--commit` it is committed and the landing goes on.
+#[test]
+fn step_4_member_pin_without_commit_leaves_a_lock_the_next_landing_refuses() {
+    let weave = current_weave(&[]);
+    let primary = weave.root.as_path();
+    let primary_lib = common::under(primary, MEMBER);
+    std::fs::write(primary_lib.join("next.txt"), "next\n").unwrap();
+    common::git_in(&primary_lib, &["add", "next.txt"]);
+    common::commit_staged(&primary_lib, "next");
+    succeed(primary, &["member", "pin", MEMBER, "HEAD"]);
+    assert_eq!(
+        common::git_in(weave.project(), &["status", "--porcelain"]),
+        "M rwv.lock"
+    );
+    let seat_lib = common::under(&weave.seat, MEMBER);
+    std::fs::write(seat_lib.join("feature.txt"), "feature\n").unwrap();
+    common::git_in(&seat_lib, &["add", "feature.txt"]);
+    common::commit_staged(&seat_lib, "feature");
+    let refused_on_the_lock = |out: &Output| {
+        String::from_utf8_lossy(&out.stderr).contains(&format!(
+            "projects/{PROJECT} in {}: edits dirty\n    rwv.lock\n",
+            primary.display()
+        ))
+    };
+    let out = rwv(&weave.seat, &["land"]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert!(refused_on_the_lock(&out), "{}", common::cli::describe(&out));
+
+    succeed(primary, &["member", "pin", MEMBER, "HEAD", "--commit"]);
+    assert_eq!(
+        common::git_in(weave.project(), &["status", "--porcelain"]),
+        ""
+    );
+    let out = rwv(&weave.seat, &["land"]);
+    assert!(
+        !refused_on_the_lock(&out),
+        "{}",
+        common::cli::describe(&out)
+    );
+}
+
+/// A checkout v0.26 left set back: HEAD detached at the tip its files hold,
+/// with the reflog subject that release read the set-back from, the branch
+/// moved on and an edit standing. This release reads it as a checkout on no
+/// branch whose edit is a plain edit, and names no set-back.
+#[test]
+fn a_checkout_v0_26_left_set_back_reads_as_on_no_branch_with_plain_edits() {
+    let weave = current_weave(&[]);
+    let primary = weave.root.as_path();
+    let lib = common::under(primary, MEMBER);
+    let held = common::git_in(&lib, &["rev-parse", "HEAD"]);
+    let tree = common::git_in(&lib, &["rev-parse", "HEAD^{tree}"]);
+    let moved = common::git_in(
+        &lib,
+        &[
+            "commit-tree",
+            tree.trim(),
+            "-p",
+            held.trim(),
+            "-m",
+            "the branch moves on",
+        ],
+    );
+    common::git_in(&lib, &["update-ref", "refs/heads/main", moved.trim()]);
+    common::git_in(
+        &lib,
+        &[
+            "update-ref",
+            "--no-deref",
+            "-m",
+            "rwv: set back to the tip its files hold, from main",
+            "HEAD",
+            held.trim(),
+        ],
+    );
+    std::fs::write(lib.join("README.md"), "an edit\n").unwrap();
+    let status = succeed(primary, &["status"]);
+    let row = status
+        .lines()
+        .find(|line| line.starts_with(MEMBER))
+        .unwrap_or_else(|| panic!("{status}"));
+    assert_eq!(row.split_whitespace().nth(1), Some("-"), "{status}");
+    assert!(row.contains("[edits: 1 changed]"), "{status}");
+    assert!(
+        status.contains(&format!("{MEMBER}: alignment detached")),
+        "{status}"
+    );
+    let doctor = said(primary, &["doctor"]);
+    for text in [&status, &doctor] {
+        assert!(!text.contains("set back"), "{text}");
+        assert!(!text.contains("set-back"), "{text}");
+    }
+}
+
+/// Step 4 run in order over a committed lock in an earlier format: a landing
+/// before the step refuses naming the lock that does not parse, and once
+/// `rwv lock` and `rwv member pin <repo> HEAD --commit` have run, the lock the
+/// landing reads parses and the landing refuses nothing over it.
+#[test]
+fn step_4_run_in_order_leaves_a_committed_lock_a_landing_reads() {
+    let weave = current_weave(&[]);
+    let primary = weave.root.as_path();
+    std::fs::write(
+        weave.project().join("rwv.lock"),
+        "repos:\n  local/owner/lib: deadbeef\n",
+    )
+    .unwrap();
+    common::git_in(
+        weave.project(),
+        &["commit", "-qam", "a lock in an earlier format"],
+    );
+    let seat_lib = common::under(&weave.seat, MEMBER);
+    std::fs::write(seat_lib.join("feature.txt"), "feature\n").unwrap();
+    common::git_in(&seat_lib, &["add", "feature.txt"]);
+    common::commit_staged(&seat_lib, "feature");
+
+    let out = rwv(&weave.seat, &["land"]);
+    let stderr = common::cli::refused(
+        &out,
+        repoweave::diagnosis::State::UnparseableProjectMalformed,
+    );
+    assert!(stderr.contains("failed to parse rwv.lock"), "{stderr}");
+
+    succeed(primary, &["lock"]);
+    succeed(primary, &["member", "pin", MEMBER, "HEAD", "--commit"]);
+    assert_eq!(
+        common::git_in(weave.project(), &["status", "--porcelain"]),
+        ""
+    );
+    let out = rwv(&weave.seat, &["land"]);
+    let said = common::cli::describe(&out);
+    assert!(!said.contains("unparseable-project"), "{said}");
+    assert!(!said.contains("failed to parse"), "{said}");
+}

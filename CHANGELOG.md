@@ -325,6 +325,9 @@ released at once, not when the operating system next closes the file.
   --retire`) in a `published:` line, judged landed, carried or unlanded, with
   the lines that delete it; `--json` lists it in `published`.
 - A landing's relock commit names the feature branch that landed.
+- A landing or sync whose project tip holds an `rwv.lock` that does not parse
+  refuses as `unparseable-project` `malformed`, listing the file and the
+  parser's words.
 - `rwv land --retire` no longer lists the weave-root links rwv surfaced as
   entries it did not create.
 - `rwv update --remote` pins a member's branch that is checked out nowhere at

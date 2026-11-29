@@ -7679,13 +7679,26 @@ fn pin_source_snapshot(
                 )
             })?;
         match content {
-            Some(content) => LockFile::from_json_str(&content).with_context(|| {
-                format!(
-                    "failed to parse source lock at revision {} in {}",
-                    source_project_tip,
-                    source_project_dir.display()
-                )
-            })?,
+            Some(content) => match LockFile::from_json_str(&content) {
+                Ok(lock) => lock,
+                Err(e) => {
+                    let failure = e.context(format!(
+                        "failed to parse {} at revision {} in {}",
+                        LockFile::FILE_NAME,
+                        source_project_tip,
+                        source_project_dir.display()
+                    ));
+                    let project = crate::manifest::ProjectName::new(
+                        source_project_dir
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    )?;
+                    return Err(UnparseableProjectKind::refusal(
+                        failure, &project, source_vcs,
+                    ));
+                }
+            },
             None => LockFile::from_json_str("{\"repositories\":{}}")
                 .context("failed to build the lock of a commit that holds none")?,
         }
