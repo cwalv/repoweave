@@ -182,16 +182,20 @@ fn files_without(cfg: &StaticFilesConfig, name: &str) -> String {
 }
 
 fn collision_message(name: &str, cfg: &StaticFilesConfig, links: &[String]) -> String {
-    let other_links: String = links
-        .iter()
-        .filter(|link| link.as_str() != name)
-        .map(|link| format!(" {link}"))
-        .collect();
+    let set_link = std::iter::once("rwv workweave set-link")
+        .chain(
+            links
+                .iter()
+                .map(String::as_str)
+                .filter(|link| *link != name),
+        )
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
         "name '{name}' is declared in both static-files.files and workweave.link; \
          pick one (workweave.link absolutizes to the primary, static-files surfaces project content): \
          `rwv integration set static-files files '{}'` drops it from static-files, \
-         `rwv workweave set-link{other_links}` from workweave.link",
+         `{set_link}` from workweave.link",
         files_without(cfg, name)
     )
 }
