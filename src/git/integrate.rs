@@ -8,9 +8,9 @@ use super::GitVcs;
 use crate::state_file::StateFile;
 use crate::vcs::{
     Annotation, CheckoutView, CommitId, Committed, Conclude, Conflict, ConflictKind,
-    DerivedContentPolicy, EditKind, Effect, Held, HeldWhy, Integrated, Integration, MergeOrder, On,
-    Operation, Outcome, RawRefName, RecordKey, Recovered, Resumed, Rewrites, StoppedKind, VcsError,
-    Why,
+    DerivedContentPolicy, EditKind, Effect, Held, HeldWhy, Hold, Integrated, Integration,
+    MergeOrder, On, Operation, Outcome, RawRefName, RecordKey, Recovered, Resumed, Rewrites,
+    StoppedKind, VcsError, Why,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -875,7 +875,10 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
         return Err(refused(dir, Why::Busy(busy.by.clone()), Some(seen.clone())));
     }
     if stopped.kind == StoppedKind::Carry {
-        return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
+        return match stopped.hold {
+            Some(Hold::SetBack) | None => Err(refused(dir, Why::Unsupported, Some(seen.clone()))),
+            Some(_) => super::bring::resume_carry(at, seen).map(Resumed::Carry),
+        };
     }
     let Some(state) =
         read_state(at.private_dir)?.filter(|s| stopped_kind(s.operation) == stopped.kind)

@@ -2424,6 +2424,17 @@ pub fn carry_holds(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bo
         .is_ok_and(|view| SetBack::of(&view).is_some() || carry_cut_short(&view))
 }
 
+/// Whether a carry stopped on a hold its `resume` carries on from: the
+/// branch moved again with conflicts standing, gone, or checked out
+/// elsewhere.
+pub fn carry_held(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bool {
+    views.checkout(vcs, dir).is_ok_and(|view| {
+        view.stopped.as_ref().is_some_and(|s| {
+            s.kind == StoppedKind::Carry && !matches!(s.hold, None | Some(Hold::SetBack))
+        })
+    })
+}
+
 /// Whether a carry's write in the checkout at `dir` was cut short.
 pub fn carry_interrupted(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> bool {
     views

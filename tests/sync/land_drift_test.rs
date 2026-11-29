@@ -5946,3 +5946,116 @@ c2
     let out = common::cli::run(&["lock"], &f.ww);
     common::cli::refused(&out, State::EditsDirty);
 }
+
+/// The seat's `notes.txt` edited while its branch moved, carried with a
+/// conflict and held at its attach while `hold` acts on the branch: the
+/// carry stops on the hold `hold` makes.
+fn carry_held_by(f: &Fixture, hold: impl FnOnce(&Fixture)) -> String {
+    std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
+    f.move_with("ww/project", |elsewhere| {
+        std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
+    });
+    let held = held_at(f, &f.ww, &MERGE, "carry-attaching");
+    hold(f);
+    common::cli::describe(&held.release())
+}
+
+/// The carry's verb run again, as the hold's advice says, attaches and
+/// carries the edits onto where the branch now stands.
+fn the_same_command_carries_on(f: &Fixture, said: &str, tip: &str) {
+    let out = common::cli::run(&MERGE, &f.ww);
+    let again = common::cli::describe(&out);
+    assert!(
+        !again.contains("rwv explain") && !again.contains("failed"),
+        "{again}\nthe stop:\n{said}"
+    );
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["symbolic-ref", "--short", "HEAD"]),
+        "ww/project",
+        "{again}"
+    );
+    assert_eq!(
+        common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]),
+        tip,
+        "{again}"
+    );
+    assert_eq!(
+        read(&f.ww_lib.join("notes.txt")).as_deref(),
+        Some("resolved\n"),
+        "{again}"
+    );
+}
+
+fn resolve_notes(f: &Fixture) {
+    std::fs::write(f.ww_lib.join("notes.txt"), "resolved\n").unwrap();
+    common::git_in(&f.ww_lib, &["add", "notes.txt"]);
+}
+
+/// A carry whose branch moved again while its conflict stood stops before
+/// moving on; once the conflict is resolved, the same command carries on.
+#[test]
+fn a_carry_held_by_its_branch_moving_again_carries_on_once_resolved() {
+    let f = fixture();
+    let mut tip = String::new();
+    let said = carry_held_by(&f, |f| {
+        tip = f.move_with("ww/project", |elsewhere| {
+            std::fs::write(elsewhere.join("spare.txt"), "moved again\n").unwrap();
+        });
+    });
+    assert!(said.contains("moved again"), "{said}");
+    resolve_notes(&f);
+    the_same_command_carries_on(&f, &said, &tip);
+}
+
+/// A carry whose branch was deleted while it ran stops; once the branch is
+/// created again where the advice says and the conflict is resolved, the
+/// same command carries on.
+#[test]
+fn a_carry_held_by_its_branch_gone_carries_on_once_the_branch_is_back() {
+    let f = fixture();
+    let mut stood = String::new();
+    let said = carry_held_by(&f, |f| {
+        stood = common::git_in(&f.primary_lib, &["rev-parse", "ww/project"]);
+        common::git_in(
+            &f.primary_lib,
+            &["update-ref", "-d", "refs/heads/ww/project"],
+        );
+    });
+    assert!(said.contains("no longer exists"), "{said}");
+    common::git_in(
+        &f.primary_lib,
+        &["update-ref", "refs/heads/ww/project", &stood],
+    );
+    resolve_notes(&f);
+    the_same_command_carries_on(&f, &said, &stood);
+}
+
+/// A carry whose branch was checked out elsewhere while it ran stops; once
+/// the branch is taken out of there and the conflict is resolved, the same
+/// command carries on.
+#[test]
+fn a_carry_held_by_its_branch_checked_out_elsewhere_carries_on_once_freed() {
+    let f = fixture();
+    let other = f.scratch.join("holds-the-branch");
+    let mut stood = String::new();
+    let said = carry_held_by(&f, |f| {
+        stood = common::git_in(&f.primary_lib, &["rev-parse", "ww/project"]);
+        common::git_in(
+            &f.primary_lib,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                other.to_str().unwrap(),
+                "ww/project",
+            ],
+        );
+    });
+    assert!(said.contains("is checked out in"), "{said}");
+    common::git_in(
+        &f.primary_lib,
+        &["worktree", "remove", other.to_str().unwrap()],
+    );
+    resolve_notes(&f);
+    the_same_command_carries_on(&f, &said, &stood);
+}

@@ -11773,6 +11773,31 @@ fn settle_held_drift(
             }
             merged_any |= held.resolving == Some(crate::vcs::EditResolution::Merge);
         }
+        if crate::vcs::carry_held(vcs, views, repo_abs)
+            && held.resolving == Some(crate::vcs::EditResolution::Merge)
+            && held.homes.elsewhere(workweave).is_none()
+        {
+            merged_any = true;
+            let outcome = match views.resume(vcs, repo_abs) {
+                Ok(crate::vcs::Resumed::Carry(brought)) => {
+                    Ok(carry_outcome(brought.edits, &brought.effect))
+                }
+                Ok(crate::vcs::Resumed::Integration(_)) => Err(VcsError::unreadable(
+                    repo_abs.clone(),
+                    "a carry's stop resumed as an integration",
+                )),
+                Err(e) => Err(e),
+            };
+            if !carried(
+                location,
+                repo_abs,
+                outcome.map_err(crate::cause::Cause::from),
+                fix_errors,
+            ) {
+                held_checkouts.insert(repo_abs.clone());
+            }
+            continue;
+        }
         if crate::vcs::carry_interrupted(vcs, views, repo_abs) {
             held_checkouts.insert(repo_abs.clone());
             if held.resolving != Some(crate::vcs::EditResolution::Merge)

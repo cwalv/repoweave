@@ -2555,7 +2555,6 @@ fn recover_carry(
 }
 
 /// `resume(Continue)` of a carry stopped with a hold.
-#[expect(dead_code, reason = "the seam's resume calls it")]
 pub(super) fn resume_carry(at: At<'_>, seen: &CheckoutView) -> Result<Brought, VcsError> {
     let (dir, private_dir) = (at.dir, at.private_dir);
     let read = || at.view();
