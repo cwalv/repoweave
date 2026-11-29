@@ -1044,3 +1044,65 @@ fn clone_over_a_pointer_to_a_missing_project_activates_the_clone() {
         "proj"
     );
 }
+
+/// The line an `rwv update` failure prints for the pin it cannot find,
+/// split into the words to run.
+fn printed_pin_repair(text: &str) -> Vec<String> {
+    let start = text
+        .find("`rwv member pin ")
+        .unwrap_or_else(|| panic!("the failure prints no `rwv member pin` line:\n{text}"));
+    text[start + 1..]
+        .split_once('`')
+        .unwrap()
+        .0
+        .split_whitespace()
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_pin_the_remote_no_longer_holds_is_repaired_by_the_member_pin_update_prints() {
+    let tmp = common::tempdir().unwrap();
+    let (bare, url) = member_remote(tmp.path(), "lib");
+    push_commit(&bare, "main");
+    let gone = unpublished_commit(&bare, "main");
+    let source = publish_project(
+        tmp.path(),
+        "project",
+        &[Member::owned("local/team/lib", &url)],
+        Lock::Pins(&[("local/team/lib", &url, &gone)]),
+    );
+    let ws = empty_workspace(tmp.path(), "ws");
+    clone_output(&source.url, &ws, &[]);
+    common::cli::run(&["doctor", "--fix"], &ws);
+    common::cli::succeed(&["workweave", "create", "feat"], &ws);
+    let seat = tmp.path().join(".workweaves/project--feat");
+
+    let refused = common::cli::run(&["update"], &seat);
+    let said = common::cli::describe(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{said}");
+    assert!(said.contains("rwv explain revision-not-found"), "{said}");
+    assert!(said.contains(&gone), "{said}");
+
+    common::cli::succeed(&["fetch", "--repo", "local/team/lib"], &seat);
+    let still = common::cli::run(&["update"], &seat);
+    assert_eq!(
+        still.status.code(),
+        Some(1),
+        "fetching again does not find a pin the remote lost:\n{}",
+        common::cli::describe(&still)
+    );
+
+    let words = printed_pin_repair(&said);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    common::cli::succeed(&words, &seat);
+    let repaired = common::cli::run(&["update"], &seat);
+    assert!(
+        repaired.status.success(),
+        "{}",
+        common::cli::describe(&repaired)
+    );
+    let doctor = common::cli::describe(&common::cli::run(&["doctor"], &seat));
+    assert!(!doctor.contains("pin/unreachable"), "{doctor}");
+}

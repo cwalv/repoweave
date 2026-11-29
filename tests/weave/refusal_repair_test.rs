@@ -803,3 +803,138 @@ fn an_unknown_registry_to_add_new_is_repaired_by_the_url_add_the_refusal_prints(
     assert!(ran.status.success(), "{}", cli::describe(&ran));
     sole_member(&ws, "demo");
 }
+
+/// A directory in `workweave` this process owns but is told, through the
+/// test-only `RWV_TEST_EUID`, belongs to another user, and that denies this one
+/// every access: what a container's root-owned cache is to a removal. No
+/// unprivileged test can make a directory another user owns.
+#[cfg(unix)]
+fn another_users_directory(workweave: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = workweave.join("cache");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("kept"), "x").unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    dir
+}
+
+#[cfg(unix)]
+fn handed_back(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(unix)]
+fn as_another_user(args: &[&str], dir: &Path) -> Output {
+    let not_me = nix::unistd::geteuid().as_raw() + 1;
+    common::rwv()
+        .env("RWV_TEST_EUID", not_me.to_string())
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+/// The command a refusal prints between backticks after "then run".
+#[cfg(unix)]
+fn printed_rerun(stderr: &str) -> Vec<String> {
+    let at = stderr
+        .split_once("then run `")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("the refusal prints no command to run:\n{stderr}"));
+    at.split_once('`')
+        .unwrap()
+        .0
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_workweave_with_another_users_directory_is_deleted_by_the_rerun_the_refusal_prints() {
+    if !cfg!(feature = "test-pause") {
+        common::report_skip("a stand-in for another user's directory needs a test-pause build");
+        return;
+    }
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    cli::succeed(
+        &["workweave", "create", "--project", "web-app", "hotfix"],
+        &ws,
+    );
+    let ww = tmp.path().join(".workweaves/web-app--hotfix");
+    let cache = another_users_directory(&ww);
+
+    let out = as_another_user(
+        &["workweave", "delete", "hotfix", "--project", "web-app"],
+        &ws,
+    );
+
+    let stderr = cli::refused(&out, RefusalKind::UnremovableEntries);
+    assert!(stderr.contains(&cache.display().to_string()), "{stderr}");
+    assert!(
+        ww.join(".rwv-workweave").exists(),
+        "nothing was removed:\n{stderr}"
+    );
+    let rerun = printed_rerun(&stderr);
+    assert_eq!(rerun[..2], ["rwv", "workweave"], "{rerun:?}");
+
+    handed_back(&cache);
+    let words: Vec<&str> = rerun[1..].iter().map(String::as_str).collect();
+    let out = cli::run(&[&words[..], &["--project", "web-app"]].concat(), &ws);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!ww.exists(), "the rerun removed the workweave");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retire_stopped_by_another_users_directory_is_finished_by_continue_and_ended_by_abort() {
+    if !cfg!(feature = "test-pause") {
+        common::report_skip("a stand-in for another user's directory needs a test-pause build");
+        return;
+    }
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    cli::succeed(
+        &[
+            "member",
+            "pin",
+            "github/org/repo",
+            "HEAD",
+            "--commit",
+            "--project",
+            "web-app",
+        ],
+        &ws,
+    );
+    for name in ["finish", "keep"] {
+        cli::succeed(&["workweave", "create", "--project", "web-app", name], &ws);
+    }
+    let finish = tmp.path().join(".workweaves/web-app--finish");
+    let keep = tmp.path().join(".workweaves/web-app--keep");
+    let finish_cache = another_users_directory(&finish);
+    let keep_cache = another_users_directory(&keep);
+
+    let out = as_another_user(&["land", "--retire"], &finish);
+    let stderr = cli::refused(&out, RefusalKind::UnremovableEntries);
+    let rerun = printed_rerun(&stderr);
+    assert_eq!(rerun, ["rwv", "land", "--continue"], "{stderr}");
+    assert!(finish.exists(), "{stderr}");
+    handed_back(&finish_cache);
+    let out = cli::run(&["land", "--continue"], &finish);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!finish.exists(), "continue finished the retire");
+
+    let out = as_another_user(&["land", "--retire"], &keep);
+    cli::refused(&out, RefusalKind::UnremovableEntries);
+    let out = cli::run(&["abort"], &keep);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(keep.exists(), "abort keeps the workweave");
+    handed_back(&keep_cache);
+    let out = cli::run(
+        &["workweave", "delete", "keep", "--project", "web-app"],
+        &ws,
+    );
+    assert!(out.status.success(), "{}", cli::describe(&out));
+}

@@ -475,7 +475,7 @@ pub(crate) fn remove_tree_outlasting_child_handles(dir: &Path) -> std::io::Resul
 /// is returned unentered when it denies this process read, write or search.
 #[cfg(unix)]
 fn grant_removal_under(dir: &Path) -> Vec<PathBuf> {
-    grant_removal_as(dir, nix::unistd::geteuid().as_raw())
+    grant_removal_as(dir, crate::test_pause::effective_uid())
 }
 
 /// On Windows an entry carrying the read-only attribute refuses deletion, and

@@ -1550,9 +1550,18 @@ fn make_pin_local(
         .and_then(|found| found.ok_or_else(|| crate::refusal::revision_not_found(store, pin)));
     match found {
         Ok(_) => reached,
-        Err(e) => MemberStep::Failed(e.context(format!(
-            "{}: {pin} is not on {url_remote} either",
-            repo_path.as_str(),
-        ))),
+        Err(e) => {
+            let declared = crate::vcs::RawRefName::new(entry.branch.on_remote().branch());
+            let rev = views
+                .store(vcs, store)
+                .ok()
+                .and_then(|view| view.on_remote(&url_remote, &declared))
+                .map_or_else(|| "<rev>".to_owned(), |tip| tip.id().to_string());
+            MemberStep::Failed(e.context(format!(
+                "{repo}: {pin} is not on {url_remote} either; `rwv member pin {repo} {rev} \
+                 --commit` pins a revision it holds",
+                repo = repo_path.as_str(),
+            )))
+        }
     }
 }

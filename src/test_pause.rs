@@ -19,6 +19,9 @@
 //!
 //! `RWV_TEST_GIT_TRACE=<file>` makes every git the process starts append its
 //! arguments to `<file>`, one start per line, so a test can count them.
+//!
+//! `RWV_TEST_EUID=<uid>` names the user id a workweave removal reads as its
+//! own, so a directory the test owns reads as another user's.
 
 pub(crate) fn point(name: &str) {
     #[cfg(feature = "test-pause")]
@@ -60,6 +63,22 @@ pub(crate) fn withheld_at(capability: &str, path: &std::path::Path) -> bool {
         let _ = (capability, path);
         false
     }
+}
+
+/// The user id a removal reads as this process's own: `RWV_TEST_EUID`, where a
+/// test names one so that a directory it owns reads as another user's, and the
+/// real effective user id otherwise. Always the real one unless the crate is
+/// built with the `test-pause` feature.
+#[cfg(unix)]
+pub(crate) fn effective_uid() -> u32 {
+    #[cfg(feature = "test-pause")]
+    if let Some(named) = std::env::var("RWV_TEST_EUID")
+        .ok()
+        .and_then(|text| text.parse().ok())
+    {
+        return named;
+    }
+    nix::unistd::geteuid().as_raw()
 }
 
 #[cfg(feature = "test-pause")]
