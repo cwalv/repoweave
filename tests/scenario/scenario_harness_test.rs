@@ -2094,6 +2094,8 @@ every_scenario!(
     concurrent_landing_merge_upstream,
     records_local_writers,
     a_landing_waits_on_another_landings_claim,
+    an_interrupted_step_is_ended_as_doctor_names("land --continue"),
+    an_interrupted_step_is_ended_as_doctor_names("abort"),
     records_drop_races_create,
     landed_history_pin_no_ref_keeps,
     landed_history_waived_pin_on_a_second_machine,
