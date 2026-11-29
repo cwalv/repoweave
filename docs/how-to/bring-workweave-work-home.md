@@ -144,6 +144,16 @@ git -C github/chatly/extra commit -am "keep this"   # the checkout the refusal n
 rwv land --retire
 ```
 
+## If a delete or a retire was cut short
+
+A `rwv workweave delete`, or `rwv land --retire`, killed partway leaves the workweave half removed. `rwv doctor` reports it as [`workweave-tree-integrity` `unfinished-delete`](../reference/doctor-findings.md#unfinished-delete), and a tree the removal had already moved aside as [`abandoned-trash`](../reference/doctor-findings.md#abandoned-trash). Each finding names its repair, and `rwv doctor --fix` runs both: it finishes the delete the finding names (`rwv workweave delete payments --project web-app`) and empties the trash.
+
+```bash
+rwv doctor --fix
+```
+
+The delete refuses, as it always does, where anything unlanded is at stake, and its refusal names what to do.
+
 ## If `--retire` leaves a branch behind
 
 A branch of the workweave that has not landed on the branch the workweave's record lands into survives the retire. The workweave is gone, `land` exits with status `3`, and the output lists each branch and why (`unlanded`, `pinned`, `open-head`, `members`, `unconfirmed`). Land it, or delete it with `rwv branch delete <branch> --discard-unlanded`, which keeps its tip as a restore point first.
