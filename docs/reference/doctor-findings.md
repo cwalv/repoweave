@@ -2212,12 +2212,16 @@ The config parsed and rwv understood the request; what it names is not
 available. That is the boundary this kind draws: a value rwv could not read at
 all never reached a predicate, so nothing was asked and nothing here applies.
 
-**What to do:** change the declaration so it asks for something that exists, with
-`rwv integration set <name> <key> <value>` for a setting in an integration's table
-or `rwv member set-branch`, `set-url` or `set-role` for a member entry — the
-message names which of the two sides to move. For two rival integrations, turn
-one off with `rwv integration set-enabled <name> false`; the message names both. Never auto-fixed: rwv cannot
-tell whether the declaration or the workspace is the part you meant.
+**What to do:** change the declaration so it asks for something that exists. The
+message prints each command that does, with the value it leaves:
+`rwv integration set <name> <key> <value>` for a setting in an integration's table,
+such as the `static-files` list without a file that is not there or the
+`cargo-workspace` `exclude` list with a repo that declares its own workspace, and
+`rwv workweave set-link` for a name the `[workweave]` `link` list and
+`static-files` both claim. For two rival integrations, turn one off with
+`rwv integration set-enabled <name> false`; the message names both. Never
+auto-fixed: rwv cannot tell whether the declaration or the workspace is the part
+you meant.
 
 ### `malformed-settings`
 

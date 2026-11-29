@@ -72,6 +72,15 @@ struct StaticFileTable {
 }
 
 impl StaticFileEntry {
+    /// The entry as `rwv.toml` spells it.
+    fn spelled(&self) -> String {
+        let path = toml::Value::String(self.path.clone()).to_string();
+        match self.from {
+            None => path,
+            Some(CopyFrom::Primary) => format!("{{ path = {path}, from = \"primary\" }}"),
+        }
+    }
+
     fn reads_primary(&self) -> bool {
         self.from == Some(CopyFrom::Primary)
     }
@@ -134,6 +143,13 @@ pub struct StaticFiles;
 /// the two; the integration refuses to guess. Returns the sorted unique
 /// collision set so callers can emit one Issue per collision or fail with a
 /// single aggregate error message.
+/// The `[workweave]` `link` list of the project `ctx` reads.
+fn links(ctx: &IntegrationContext) -> Vec<String> {
+    ctx.workweave()
+        .map(|workweave| workweave.link.clone())
+        .unwrap_or_default()
+}
+
 fn collision_names(cfg: &StaticFilesConfig, ctx: &IntegrationContext) -> Vec<String> {
     let Some(workweave) = ctx.workweave() else {
         return Vec::new();
@@ -154,10 +170,37 @@ fn collision_names(cfg: &StaticFilesConfig, ctx: &IntegrationContext) -> Vec<Str
 
 /// Human-readable message for a single colliding name. Names both integrations
 /// so the operator can fix the rwv.toml without re-reading the doc string.
-fn collision_message(name: &str) -> String {
+/// The `files` list without `name`, as `rwv integration set` takes it.
+fn files_without(cfg: &StaticFilesConfig, name: &str) -> String {
+    let rest: Vec<String> = cfg
+        .files
+        .iter()
+        .filter(|entry| entry.path != name)
+        .map(StaticFileEntry::spelled)
+        .collect();
+    format!("[{}]", rest.join(", "))
+}
+
+fn collision_message(name: &str, cfg: &StaticFilesConfig, links: &[String]) -> String {
+    let other_links: String = links
+        .iter()
+        .filter(|link| link.as_str() != name)
+        .map(|link| format!(" {link}"))
+        .collect();
     format!(
         "name '{name}' is declared in both static-files.files and workweave.link; \
-         pick one (workweave.link absolutizes to the primary, static-files surfaces project content)"
+         pick one (workweave.link absolutizes to the primary, static-files surfaces project content): \
+         `rwv integration set static-files files '{}'` drops it from static-files, \
+         `rwv workweave set-link{other_links}` from workweave.link",
+        files_without(cfg, name)
+    )
+}
+
+fn missing_message(file: &str, cfg: &StaticFilesConfig) -> String {
+    format!(
+        "declared file '{file}' not found in project directory; add it there, or drop it \
+         from the list with `rwv integration set static-files files '{}'`",
+        files_without(cfg, file)
     )
 }
 
@@ -218,7 +261,7 @@ impl Integration for StaticFiles {
             return Err(crate::untokened!(
                 IntegrationChannel,
                 "{}",
-                collision_message(&collisions[0])
+                collision_message(&collisions[0], &cfg, &links(ctx))
             ));
         }
 
@@ -228,10 +271,7 @@ impl Integration for StaticFiles {
                 .join(crate::path_spelling::native_relative(file))
                 .exists()
             {
-                eprintln!(
-                    "[warning] static-files: declared file '{}' not found in project directory",
-                    file
-                );
+                eprintln!("[warning] static-files: {}", missing_message(file, &cfg));
             }
         }
         Ok(Vec::new())
@@ -261,7 +301,7 @@ impl Integration for StaticFiles {
             issues.push(Issue {
                 source: IssueSource::integration(self.name()),
                 severity: Severity::Error,
-                message: collision_message(&name).into(),
+                message: collision_message(&name, &cfg, &links(ctx)).into(),
                 kind: IssueKind::ConfigRejected,
                 safe_to_fix: true,
             });
@@ -276,8 +316,7 @@ impl Integration for StaticFiles {
                 issues.push(Issue {
                     source: IssueSource::integration(self.name()),
                     severity: Severity::Warning,
-                    message: format!("declared file '{}' not found in project directory", file)
-                        .into(),
+                    message: missing_message(file, &cfg).into(),
                     kind: IssueKind::ConfigRejected,
                     safe_to_fix: true,
                 });

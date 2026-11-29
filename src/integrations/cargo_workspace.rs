@@ -735,7 +735,7 @@ impl Integration for CargoWorkspace {
             return Err(crate::untokened!(
                 IntegrationChannel,
                 "{}",
-                nested_workspace_error(&nested_conflicts)
+                nested_workspace_error(&nested_conflicts, &cfg)
             ));
         }
 
@@ -845,7 +845,7 @@ impl Integration for CargoWorkspace {
             issues.push(Issue {
                 source: IssueSource::integration(self.name()),
                 severity: Severity::Error,
-                message: nested_workspace_error(&nested_conflicts).into(),
+                message: nested_workspace_error(&nested_conflicts, &cfg).into(),
                 kind: IssueKind::ConfigRejected,
                 safe_to_fix: true,
             });
@@ -2962,7 +2962,7 @@ fn declares_workspace(content: &str) -> bool {
 
 /// Build the actionable error message for one or more nested-workspace
 /// conflicts. Pluralized so the wording reads naturally either way.
-fn nested_workspace_error(conflicts: &[String]) -> String {
+fn nested_workspace_error(conflicts: &[String], cfg: &CargoWorkspaceConfig) -> String {
     let mut msg = String::new();
     if conflicts.len() == 1 {
         msg.push_str(&format!(
@@ -2979,17 +2979,27 @@ fn nested_workspace_error(conflicts: &[String]) -> String {
             msg.push_str(&format!("  - {}\n", repo));
         }
     }
+    let excluded: Vec<toml::Value> = cfg
+        .exclude
+        .iter()
+        .chain(conflicts.iter().filter(|repo| !cfg.exclude.contains(repo)))
+        .map(|repo| toml::Value::String(repo.clone()))
+        .collect();
     msg.push_str("\nresolve by one of:\n");
     msg.push_str("  - remove the nested [workspace] from the repo's Cargo.toml\n");
-    msg.push_str("  - disable the cargo-workspace integration entirely in rwv.toml\n");
+    msg.push_str(&format!(
+        "  - opt the repo out of the cargo workspace:\n    \
+         rwv integration set cargo-workspace exclude '{}'\n",
+        toml::Value::Array(excluded)
+    ));
     msg.push_str(
-        "  - opt this repo out (per-repo) by adding its path to\n    \
-         integrations.cargo-workspace.exclude in rwv.toml\n",
+        "  - for a repo with sub-package layouts (no root [workspace] but\n    \
+         multiple sub-crates), contribute the sub-paths instead:\n    \
+         rwv integration set cargo-workspace members '{ \"<repo>\" = { include = [\"<path>\"] } }'\n",
     );
     msg.push_str(
-        "  - for repos with sub-package layouts (no root [workspace] but\n    \
-         multiple sub-crates), use integrations.cargo-workspace.members.<repo>\n    \
-         with an `include:` list to contribute the sub-paths instead\n",
+        "  - turn the cargo-workspace integration off:\n    \
+         rwv integration set-enabled cargo-workspace false\n",
     );
     msg
 }

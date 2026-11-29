@@ -8,6 +8,7 @@ mod cargo_skew_scan_test;
 mod cargo_user_held_repair_test;
 mod cargo_workspace_package_test;
 mod cli_e2e_default_only_test;
+mod config_rejected_repair_test;
 mod deactivate_triggers_test;
 mod derivation_inputs_moved_repair_test;
 mod derived_state_staleness_test;
