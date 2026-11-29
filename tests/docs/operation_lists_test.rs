@@ -53,7 +53,7 @@ fn sentence(text: &str, start: &str, path: &str) -> String {
 
 #[test]
 fn every_operation_list_names_every_operation() {
-    let lists: [List; 9] = [
+    let lists: [List; 8] = [
         (
             "src/cli.rs",
             "A sync, landing, pull or update --remote",
@@ -94,11 +94,6 @@ fn every_operation_list_names_every_operation() {
             "**Condition.** An operation (`rwv sync`",
             verb_words,
         ),
-        (
-            "docs/reference/templates/refusals.md.tmpl",
-            "**Condition.** An operation that moves repos",
-            verb_words,
-        ),
     ];
     let mut missing = Vec::new();
     for (path, start, needle) in lists {
@@ -115,4 +110,22 @@ fn every_operation_list_names_every_operation() {
         }
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// The operations that keep a starting state of each repo they move, which
+/// `starting-state-unfiled` lists: every operation but `adopt`, which moves
+/// whole clones and puts them back by its own plan.
+#[test]
+fn the_starting_state_list_names_every_operation_that_keeps_one() {
+    let path = "docs/reference/templates/refusals.md.tmpl";
+    let said = sentence(
+        &read(path),
+        "**Condition.** An operation that moves repos",
+        path,
+    );
+    for verb in VERBS {
+        exhaustive(verb);
+        let named = said.contains(&format!("`rwv {}`", verb_words(verb)));
+        assert_eq!(named, verb != OpVerb::Adopt, "{path}: {verb:?}: {said}");
+    }
 }
