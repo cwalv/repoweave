@@ -842,7 +842,7 @@ fn reference_member_the_lock_lacks(tmp: &Path) -> String {
 // ============================================================================
 
 #[test]
-fn clone_by_role_leaves_out_the_members_no_selector_names() {
+fn clone_by_role_leaves_out_the_members_no_selector_names_and_update_clones_them() {
     let tmp = common::tempdir().unwrap();
     let workspace = empty_workspace(tmp.path(), "ws");
     let (_, primary_url) = member_remote(tmp.path(), "primary");
@@ -870,6 +870,16 @@ fn clone_by_role_leaves_out_the_members_no_selector_names() {
     assert!(
         !workspace.join("local/team/reference").exists(),
         "the reference member is not one --role owned names"
+    );
+
+    rwv()
+        .args(["update"])
+        .current_dir(&workspace)
+        .assert()
+        .success();
+    assert!(
+        workspace.join("local/team/reference").exists(),
+        "nothing records the selection, so update clones the member it left out"
     );
 }
 

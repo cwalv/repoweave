@@ -11,6 +11,16 @@ cd new-machine
 
 `rwv clone <url> <dir>` creates `new-machine/`, makes it a weave, clones the project into `projects/app/` and every member at the commit `rwv.lock` pins, and makes `app` the active project. A directory that already holds anything is refused. A repository with no `rwv.toml` yet is cloned with `--init-manifest`, which writes the skeleton manifest and commits it first; see [Create a project](./create-a-project.md).
 
+## Clone only some members
+
+`--role` and `--repo` clone only the members they name, in the [selector grammar](../reference/cli.md#selector-grammar), and leave out the rest. A machine that builds the project but never reads its `reference` members clones the others:
+
+```bash
+rwv clone https://github.com/acme/app new-machine --role owned --role dependency
+```
+
+Nothing records the choice: the members left out are missing, and the next `rwv update` clones them. A selector that names no member is refused before anything is cloned, leaving nothing on disk.
+
 ## Install the project's toolchains
 
 A project that pins its toolchains keeps a `.mise.toml` in its repository and surfaces it at the weave root with the `static-files` integration, set up once by whoever maintains the project:
