@@ -168,3 +168,60 @@ fn setup_claude_does_not_create_hooks_dir() {
         "hooks_dir should not be created (scripts not needed with --claude-hook)"
     );
 }
+
+fn install_then_uninstall(settings: &str) -> String {
+    let tmp = common::tempdir().unwrap();
+    let claude_dir = tmp.path().join(".claude");
+    fs::create_dir_all(&claude_dir).unwrap();
+    let path = claude_dir.join("settings.json");
+    fs::write(&path, settings).unwrap();
+    for args in [
+        &["setup", "claude"][..],
+        &["setup", "claude", "--uninstall"][..],
+    ] {
+        Command::cargo_bin("rwv")
+            .unwrap()
+            .args(args)
+            .env("HOME", tmp.path())
+            .env("USERPROFILE", tmp.path())
+            .assert()
+            .success();
+    }
+    fs::read_to_string(&path).unwrap()
+}
+
+fn pretty(value: serde_json::Value) -> String {
+    format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
+}
+
+#[test]
+fn uninstall_after_install_puts_back_settings_that_held_no_hooks() {
+    let before = pretty(serde_json::json!({
+        "permissions": { "defaultMode": "bypassPermissions" },
+        "theme": "dark"
+    }));
+    assert_eq!(install_then_uninstall(&before), before);
+}
+
+#[test]
+fn uninstall_after_install_puts_back_the_operators_own_hooks() {
+    let before = pretty(serde_json::json!({
+        "theme": "dark",
+        "hooks": {
+            "SessionStart": [
+                {
+                    "matcher": "",
+                    "hooks": [{ "type": "command", "command": "my-own-hook" }]
+                }
+            ],
+            "Stop": [
+                {
+                    "matcher": "",
+                    "hooks": [{ "type": "command", "command": "notify-me" }]
+                }
+            ]
+        },
+        "model": "opus"
+    }));
+    assert_eq!(install_then_uninstall(&before), before);
+}

@@ -88,42 +88,36 @@ pub fn claude_uninstall_at(settings_path: &Path) -> anyhow::Result<()> {
     };
 
     let mut removed_count = 0usize;
-
-    // Collect event keys first to avoid borrow issues.
     let event_keys: Vec<String> = hooks_obj.keys().cloned().collect();
-
     for event in &event_keys {
-        if let Some(arr) = hooks_obj.get_mut(event).and_then(|v| v.as_array_mut()) {
-            // For each matcher group, remove rwv hook entries.
-            for group in arr.iter_mut() {
-                if let Some(hook_entries) = group.get_mut("hooks").and_then(|h| h.as_array_mut()) {
-                    let before = hook_entries.len();
-                    hook_entries.retain(|h| {
-                        let cmd = h.get("command").and_then(|c| c.as_str()).unwrap_or("");
-                        !RWV_HOOK_COMMANDS.iter().any(|pat| cmd.contains(pat))
-                    });
+        let Some(arr) = hooks_obj.get_mut(event).and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        let mut emptied_groups = Vec::new();
+        for (at, group) in arr.iter_mut().enumerate() {
+            if let Some(hook_entries) = group.get_mut("hooks").and_then(|h| h.as_array_mut()) {
+                let before = hook_entries.len();
+                hook_entries.retain(|h| {
+                    let cmd = h.get("command").and_then(|c| c.as_str()).unwrap_or("");
+                    !RWV_HOOK_COMMANDS.iter().any(|pat| cmd.contains(pat))
+                });
+                if hook_entries.len() < before {
                     removed_count += before - hook_entries.len();
+                    if hook_entries.is_empty() {
+                        emptied_groups.push(at);
+                    }
                 }
             }
-            // Remove groups whose hooks array is now empty.
-            arr.retain(|group| {
-                group
-                    .get("hooks")
-                    .and_then(|h| h.as_array())
-                    .map(|h| !h.is_empty())
-                    .unwrap_or(true) // keep groups with non-array hooks (unexpected shape)
-            });
+        }
+        for at in emptied_groups.iter().rev() {
+            arr.remove(*at);
+        }
+        if !emptied_groups.is_empty() && arr.is_empty() {
+            hooks_obj.remove(event);
         }
     }
-
-    // Remove event keys whose arrays are now empty.
-    let empty_events: Vec<String> = hooks_obj
-        .iter()
-        .filter(|(_, v)| v.as_array().map(|a| a.is_empty()).unwrap_or(false))
-        .map(|(k, _)| k.clone())
-        .collect();
-    for key in &empty_events {
-        hooks_obj.remove(key);
+    if removed_count > 0 && hooks_obj.is_empty() {
+        root_obj.remove("hooks");
     }
 
     if removed_count > 0 {

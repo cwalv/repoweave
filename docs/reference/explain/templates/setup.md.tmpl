@@ -20,5 +20,6 @@ rwv setup claude --uninstall
   changes nothing.
 - The settings file must already exist, which it does once Claude Code has run;
   without it the verb refuses (`claude-settings-missing`).
-- `--uninstall` removes rwv's hook entries and leaves every other setting as it
-  was.
+- `--uninstall` removes rwv's hook entries, and any hook group, event or
+  `hooks` object that removing them left empty, and leaves every other setting
+  as it was: after `rwv setup claude`, it puts the settings back as they stood.
