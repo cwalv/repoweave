@@ -618,3 +618,87 @@ fn a_refusing_hooks_output_reaches_the_operator_after_git_exits() {
     assert!(text.contains("lint: trailing space in rwv.lock"), "{text}");
     assert!(text.contains("lint: 3 files checked"), "{text}");
 }
+
+/// The violations of `kind` a `doctor --json` run reports, as their sub-kind
+/// and the absolute path they name.
+fn findings(out: &Output, kind: &str) -> Vec<(String, String)> {
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    json["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["kind"] == kind)
+        .map(|v| {
+            (
+                v["sub_kind"].as_str().unwrap_or_default().to_owned(),
+                v["absolute_path"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// A git commit killed while it holds its in-use mark leaves the mark: doctor
+/// reads the checkout busy by it and says to remove it once no VCS command
+/// runs there; removed, the checkout reads free.
+#[cfg(unix)]
+#[test]
+fn a_mark_a_killed_git_leaves_reads_busy_until_it_is_removed_as_doctor_says() {
+    use std::os::unix::process::CommandExt;
+    let w = weave();
+    let project = w.project().to_path_buf();
+    std::fs::write(
+        project.join(".gitignore"),
+        "*.code-workspace\ngita/\nby-hand\n",
+    )
+    .unwrap();
+    let started = w.scratch.join("hook-started");
+    common::write_executable(
+        &w.hooks.join("pre-commit"),
+        format!("#!/bin/sh\ntouch '{}'\nexec sleep 600\n", started.display()),
+    );
+    let mut git = common::git()
+        .args(["commit", "-a", "-qm", "by hand"])
+        .current_dir(&project)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "the hook never ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let group = git.id();
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &format!("-{group}")])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+    git.wait().unwrap();
+    let mark = project.join(".git").join("index.lock");
+    assert!(mark.exists(), "fixture check: the killed git left its mark");
+
+    let busy = findings(&w.run(&["doctor", "--json"]), "checkout-busy");
+    let at = std::fs::canonicalize(&project)
+        .unwrap()
+        .display()
+        .to_string();
+    assert_eq!(busy, vec![("vcs-mark".to_owned(), at)], "{busy:?}");
+    let text = said(&w.run(&["doctor"]));
+    assert!(
+        text.contains("checkout-busy")
+            && text.contains("remove it once no VCS command runs there, then run the same command"),
+        "{text}"
+    );
+
+    std::fs::remove_file(&mark).unwrap();
+
+    let after = w.run(&["doctor", "--json"]);
+    assert!(
+        findings(&after, "checkout-busy").is_empty(),
+        "{}",
+        said(&after)
+    );
+}
