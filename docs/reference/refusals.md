@@ -1563,11 +1563,15 @@ and the file.
 guess another. Most often the lock pins a revision the local clone has never
 fetched, or one rewritten upstream after the lock was written.
 
-**Exits.** Fetch the revision into the clone first, with
-`rwv fetch --repo <repo>`: an unfetched-but-existing revision is the common
-case. If it still names nothing, it is gone rather than absent, and the lock
-has to move: `rwv member pin <repo> <rev>` pins a reachable revision, and
-`rwv lock --repo <repo>` records the working tip.
+**Exits.** `rwv update` fetches before it refuses, so a pin it cannot find is
+gone from the remote rather than absent from the clone: it was rewritten
+upstream or never pushed. The refusal prints the line that pins a revision the
+remote holds, `rwv member pin <repo> <rev> --commit`, and the next `rwv update`
+succeeds. Fetching again does not help there, and `rwv lock --repo <repo>`
+refuses to move the pin backwards onto the working tip. A revision named to
+`rwv member pin` that the clone has never fetched is refused with `rwv fetch` as
+its printed exit. A commit that holds no file is not a state of the
+project: pin a commit that does.
 
 **Where this sits.** [Lock as derived](../explanation/joints/lock-as-derived.md)
 covers why the lock is recorded afresh rather than repaired.
