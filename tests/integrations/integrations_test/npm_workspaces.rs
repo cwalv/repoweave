@@ -993,7 +993,7 @@ fn the_set_enabled_the_tool_missing_finding_names_clears_it() {
         &one_integration_rwv_toml("npm-workspaces"),
     );
     write_file(&ws, ".rwv-active", "app\n");
-    common::make_project_repo(&ws.join("projects/app"));
+    common::make_project_repo(ws.join("projects/app"));
     std::os::unix::fs::symlink(which::which("git").unwrap(), bin.join("git")).unwrap();
     let rwv = |args: &[&str]| {
         common::rwv()
