@@ -457,7 +457,8 @@ fn sync_leaves_the_child_on_its_create_time_attested_lock() {
             &f.ww_dir.join("projects/web-app"),
             "Cargo.lock",
             SOURCE_LOCK.as_bytes(),
-        ),
+        )
+        .unwrap(),
         repoweave::owned_state::OwnedDigestCheck::Matches,
         "the child's ledger must still attest the lock it holds (recorded: \
          {child_recorded}) — lock and ledger stay stale TOGETHER, which is \

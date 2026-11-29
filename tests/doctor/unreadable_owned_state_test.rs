@@ -309,7 +309,7 @@ fn materialize_rebuilds_the_record_and_clears_the_finding() {
         kinds_with_path(&ws, Some(path))
     );
     assert_eq!(
-        repoweave::owned_state::attested_owned_files(&ws.join("projects/app")),
+        repoweave::owned_state::attested_owned_files(&ws.join("projects/app")).unwrap(),
         vec!["Cargo.lock".to_owned()],
         "and it must rebuild the record from the generation it just ran — a \
          repair that cleared the finding by emptying the record would pass the \
@@ -400,7 +400,7 @@ fn the_record_outlives_the_member_whose_generation_it_attests() {
     let (ok, out) = rwv_here(&["member", "remove", "github/acme/lib"], &ws);
     assert!(ok, "{out}");
     assert_eq!(
-        repoweave::owned_state::attested_owned_files(&project_dir),
+        repoweave::owned_state::attested_owned_files(&project_dir).unwrap(),
         vec!["Cargo.lock".to_owned()],
         "the record must survive the member, or this file's other population is \
          unreachable and the arm that drives it is fiction"

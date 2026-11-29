@@ -227,7 +227,7 @@ fn concurrent_processes_keep_every_stamp() {
     let (_tmp, ledger, results) = ledger_dirs();
     let outcomes = run_stampers(&ledger, &results);
     assert_eq!(outcomes, vec!["ok".to_string(); STAMPERS]);
-    let retained = attested_owned_files(&ledger);
+    let retained = attested_owned_files(&ledger).unwrap();
     assert_eq!(
         retained.len(),
         STAMPERS,
