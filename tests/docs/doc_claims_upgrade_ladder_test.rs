@@ -814,7 +814,14 @@ fn step_11_a_workweaves_doctor_reports_its_own_record() {
     let doctor = said(&weave.seat, &["doctor"]);
     assert!(
         doctor.contains("unreadable-owned-state")
-            && doctor.contains(&record.canonicalize().unwrap().display().to_string()),
+            && doctor.contains(
+                &Path::new(&format!("{PROJECT}--feat"))
+                    .join("projects")
+                    .join(PROJECT)
+                    .join(".rwv-owned-digests")
+                    .display()
+                    .to_string()
+            ),
         "{doctor}"
     );
     let primary = said(&weave.root, &["doctor"]);
