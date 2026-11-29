@@ -17,6 +17,23 @@ The new workweave starts from commits, so uncommitted files in the parent, `rwv.
 
 By default the project repo is on a feature named `web-app--payments`, onto the branch the parent has checked out; that name is never published. To name the branch, create it with `--new-branch payments`; to open a branch that already has a record, use `--branch payments`; to look at a branch another workspace has checked out, use `--detach payments`. Running the same `create` again on a clean workweave returns it; any other spelling for that name is refused (`name` taken).
 
+## Carry gitignored files into new workweaves
+
+A new workweave starts from commits, so a file git ignores, such as `.env.local` or a seeded cache, is not in it. Name each such path, relative to the weave root, and every workweave `rwv workweave create` makes from then on gets it from the workspace it is made from:
+
+```bash
+rwv workweave set-copy .env.local
+rwv workweave set-link .cache/seed
+```
+
+`set-copy` gives each new workweave its own copy, which it can change alone; `set-link` gives it a link to the parent's file or directory, so both see one copy. Each verb writes its list in the `[workweave]` table of the project's `rwv.toml` and commits that change alone. The list becomes exactly the paths named, and naming none clears it:
+
+```bash
+rwv workweave set-link
+```
+
+See [`rwv workweave set-link` and `set-copy`](../reference/cli.md#rwv-workweave-set-link-path-and-rwv-workweave-set-copy-path).
+
 ## Start the feature in the workspace you are in
 
 A new workweave is one way to isolate a feature. To start one where you are, create the branch and switch to it:
