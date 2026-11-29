@@ -63,10 +63,10 @@ keeps for itself, written only when something in it changes.
 
 | State | Meaning | What it does |
 |---|---|---|
-| unrecorded | the checked-out project branch has no record | the verbs that align, lock, land or publish refuse; `fetch`, `status`, `switch`, `branch create`, `branch set-mode`, `branch list`, `log`, `restore_point` and `abort` run |
+| unrecorded | the checked-out project branch has no record | the verbs that align, lock, land or publish refuse; `fetch`, `status`, `switch`, `branch create`, `branch set-mode`, `branch list`, `log`, `restore-point` and `abort` run |
 | unaligned | the branch the workspace last aligned for is gone (a raw rename) or none is recorded | reported on `alignment` as `project unaligned`; `rwv update` aligns |
 | moved | the project repo is on another branch than the one the workspace aligned for, which still exists (a raw switch) | a fact, with `rwv switch <aligned>` and `rwv update` as choices; members not aligned for the checked-out branch are refused per member |
-| detached | a detached workspace, or a raw detach | only `fetch`, `status`, `switch`, `branch create`, `branch set-mode`, `branch list`, `log`, `restore_point` and `abort` run; `update` too in a detached workspace |
+| detached | a detached workspace, or a raw detach | only `fetch`, `status`, `switch`, `branch create`, `branch set-mode`, `branch list`, `log`, `restore-point` and `abort` run; `update` too in a detached workspace |
 | checkout | a member's branch is checked out in another workspace | the member sits detached at its pin, naming the checkout; the project repo is never detached this way: a project branch checked out elsewhere refuses `rwv switch` and opening it |
 
 A workspace's marker is checked against the relation it is derived from on every

@@ -2,6 +2,7 @@
 mod common;
 
 mod advice_parse_validity_test;
+mod alignment_state_verbs_test;
 mod cli_ux_error_test;
 mod diagnosis_table_test;
 mod doc_anchor_existence_test;
