@@ -901,12 +901,13 @@ fn pin_of(lock: Option<&LockFile>, path: &RepoPath) -> Option<CommitId> {
 /// The line for a target whose `rwv.toml` at the tip the landing reads does
 /// not parse.
 pub(crate) fn unparseable_target(
+    views: &crate::views::Views,
     landing: &Landing,
     vcs: &dyn Vcs,
     dir: &Path,
     label: &impl fmt::Display,
-) -> Judged {
-    State::UnparseableProjectAt
+) -> anyhow::Result<Judged> {
+    Ok(State::UnparseableProjectAt
         .of(label)
         .project_repo()
         .subject(format!(
@@ -924,8 +925,15 @@ pub(crate) fn unparseable_target(
             crate::vcs::text_at(vcs, dir, &landing.target_tip, Manifest::FILE_NAME).as_deref(),
             &landing.target,
         )
+        .where_checked_out(
+            vcs,
+            views,
+            dir,
+            &landing.target.to_string(),
+            &landing.project,
+        )?
         .checkout(dir)
-        .judge(vcs)
+        .judge(vcs))
 }
 
 fn manifest_error_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {
@@ -994,7 +1002,7 @@ pub fn judge(
     let label = project_rel_path(&landing.project);
     let head = views.head(vcs, &dir)?.id().clone();
     let Some(theirs) = manifest_at(vcs, &dir, &landing.target_tip) else {
-        report.add(unparseable_target(landing, vcs, &dir, &label));
+        report.add(unparseable_target(views, landing, vcs, &dir, &label)?);
         return Ok(Plan::default());
     };
     let mut sides = Sides::read(
@@ -1549,6 +1557,7 @@ pub fn rejudge_resolved(
                 crate::vcs::text_at(vcs, &dir, resumed.target_tip, Manifest::FILE_NAME).as_deref(),
                 resumed.target,
             )
+            .where_checked_out(vcs, views, &dir, resumed.target, resumed.project)?
             .checkout(&dir)
             .judge(vcs)
             .refused());

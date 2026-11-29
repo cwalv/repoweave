@@ -731,3 +731,51 @@ fn one_repair_removes_a_retired_lock_table_and_an_unknown_key_together() {
     );
     Manifest::from_path(&weave.project.join("rwv.toml")).expect("one repair converges");
 }
+
+/// The refused landing's choice run as printed: `rwv doctor --fix` where the
+/// target is checked out rewrites its tip's keys and commits that, and the
+/// landing then lands.
+#[test]
+fn the_doctor_fix_a_refused_landing_names_on_the_target_lets_it_land_again() {
+    let tmp = common::tempdir().unwrap();
+    let (primary, ww, _pinned) = primary_and_workweave(tmp.path());
+    common::cli::run(&["doctor", "--fix"], &ww.root);
+    assert!(Manifest::from_path(&ww.project.join("rwv.toml")).is_ok());
+    let advanced = commit_all(&ww.server, "change.txt", "workweave change\n", "ww: change");
+    common::fixture_lock(&ww.project, &[(SERVER_PATH, SERVER_URL, &advanced)]);
+    common::git_in(&ww.project, &["add", "rwv.lock"]);
+    common::git_in(&ww.project, &["commit", "-m", "lock: ww change"]);
+    let text = common::cli::refused(
+        &common::cli::run(&["land"], &ww.root),
+        State::UnparseableProjectAt,
+    );
+
+    let place = format!("committing only that, in {}", primary.root.display());
+    let choice = text
+        .find(&place)
+        .unwrap_or_else(|| panic!("the choice names where the target is checked out: {text}"));
+    let printed = text[choice..]
+        .lines()
+        .nth(1)
+        .map(str::trim)
+        .unwrap_or_default();
+    assert_eq!(printed, "rwv doctor --fix", "{text}");
+    let args: Vec<&str> = printed["rwv ".len()..].split_whitespace().collect();
+    let fixed = common::cli::run(&args, &primary.root);
+    assert!(
+        common::cli::describe(&fixed).contains("rewrote what an earlier release wrote"),
+        "{}",
+        common::cli::describe(&fixed)
+    );
+
+    assert!(
+        Manifest::from_path(&primary.project.join("rwv.toml")).is_ok(),
+        "the target's tip was rewritten"
+    );
+    common::cli::succeed(&["land", "--history", "linear"], &ww.root);
+    assert_eq!(
+        common::git_in(&primary.server, &["rev-parse", "main"]),
+        advanced,
+        "the landing moved the target's member to the workweave's commit"
+    );
+}

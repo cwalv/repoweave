@@ -4444,6 +4444,32 @@ impl Judging {
 
     /// The directory `placeholder` names, where a choice that runs there is
     /// printed as running.
+    /// Bind `<b-checkout>` to the workspace whose checkout of `project`'s
+    /// repo, in the store of the checkout at `dir`, holds `branch`; left
+    /// unbound where none does.
+    pub fn where_checked_out(
+        self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        dir: &Path,
+        branch: &str,
+        project: &crate::manifest::ProjectName,
+    ) -> anyhow::Result<Self> {
+        let held = views
+            .store(vcs, dir)
+            .map(|view| view.holders(&crate::vcs::RawRefName::new(branch)))?
+            .into_iter()
+            .find_map(|checkout| {
+                let root = checkout.parent()?.parent()?;
+                (crate::workspace::project_dir(root, project) == checkout)
+                    .then(|| root.to_path_buf())
+            });
+        Ok(match held {
+            Some(root) => self.bind_place("<b-checkout>", &root),
+            None => self,
+        })
+    }
+
     pub fn bind_place(mut self, placeholder: &'static str, dir: &Path) -> Self {
         self.places.insert(placeholder, dir.to_path_buf());
         self.bind_path(placeholder, dir)

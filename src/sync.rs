@@ -4480,11 +4480,12 @@ fn run_preconditions_after_acquire(
                 return Err(e);
             }
             report.add(crate::land::unparseable_target(
+                views,
                 landing,
                 project_vcs,
                 cwd_project_dir,
                 &crate::workspace::project_rel_path(cwd_project_name),
-            ));
+            )?);
             report.into_result()?;
             unreachable!("a report holding a refusal does not read as clean");
         }

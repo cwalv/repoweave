@@ -690,12 +690,6 @@ struct Planned {
     members: Vec<Member>,
 }
 
-/// The workspace whose project checkout `checkout` is.
-fn workspace_holding(checkout: &Path, project: &ProjectName) -> Option<PathBuf> {
-    let root = checkout.parent()?.parent()?;
-    (project_dir(root, project) == checkout).then(|| root.to_path_buf())
-}
-
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
     Manifest::from_toml_str(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
@@ -837,22 +831,15 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     {
         Ok(theirs) => Some(theirs),
         Err(e) => {
-            let mut judging = State::UnparseableProjectAt
+            let judging = State::UnparseableProjectAt
                 .of(&label)
                 .project_repo()
                 .subject(sync.source_name())
                 .listing([format!("{e:#}")])
                 .bind("<b>", sync.source_name())
                 .doctor_fix_for(source_text.as_deref(), sync.source_name())
-                .by_verb("sync");
-            if let Some(there) = views
-                .store(vcs, dir)
-                .map(|view| view.holders(&source_branch))?
-                .into_iter()
-                .find_map(|checkout| workspace_holding(&checkout, &sync.project))
-            {
-                judging = judging.bind_place("<b-checkout>", &there);
-            }
+                .by_verb("sync")
+                .where_checked_out(vcs, views, dir, &sync.source_name(), &sync.project)?;
             return Err(judging.judge(vcs).refused());
         }
     };
