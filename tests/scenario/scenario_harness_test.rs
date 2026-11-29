@@ -2179,6 +2179,8 @@ every_scenario!(
     workweave_without_b_given_up_before_publishing,
     dc10_store_destroy,
     store_removal_refuses_edits_set_aside,
+    store_removal_runs_its_printed_untracked_commit,
+    landing_prune_runs_its_printed_untracked_commit,
     the_printed_commit_clears_an_unstaged_edit,
     a_sync_prune_leaves_no_savepoint_in_the_store,
     landing_prune_refuses_a_store_holding(scenarios::StoreHolds::SetAsideEdits),
