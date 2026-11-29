@@ -59,13 +59,15 @@ pub trait Integration {
   `verify` do: read settings through `ctx.settings_or_issue` and return the
   `MalformedSettings` issue it hands back rather than bailing.
 - **`deactivate`** — remove what this integration owns from the project
-  directory `root`. Called from two places: `rwv workweave delete`, for every
-  enabled integration, on the workweave's project checkout before the
-  directory is removed; and `rwv materialize`, for a *disabled* integration
-  whose `owned_paths_on_disk` reports a `MarkedRegion`. On the second path
-  materialize removes the `WholeFile` entries itself and calls `deactivate`
-  only for the region strip, because `deactivate` deletes the files it knows
-  about without asking whether rwv wrote them. Takes a bare `&Path`, not a
+  directory `root`. Called by `rwv materialize` for a *disabled* integration
+  whose `owned_paths_on_disk` reports a `MarkedRegion`: materialize removes the
+  `WholeFile` entries itself and calls `deactivate` only for the region strip,
+  because `deactivate` deletes the files it knows about without asking whether
+  rwv wrote them. A workweave's teardown does not call it: the checkout goes
+  whole, and a strip there would only leave an edit of rwv's own for the
+  removal to keep as a restore point. So `deactivate` may act only inside
+  `root`; an integration holds no state outside the project directory that a
+  teardown would have to release. Takes a bare `&Path`, not a
   context, so owned keys must be static per-integration constants.
 - **`check`** — read-only inspection of preconditions: tool availability
   (`tool_missing_issue(self, ..)`, which reads the declared tool),
