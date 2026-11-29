@@ -20,9 +20,11 @@
 //! `.rwv-active` / `.rwv-op` naming family). Format: a JSON object whose
 //! `generated` map takes each filename to its [`LedgerEntry`], and whose
 //! `surfaced-links` list names the weave-root links rwv surfaced into this
-//! project directory and has not taken away. The file is advisory
-//! bookkeeping: it is wholly rewritten by the next stamp, so corruption is
-//! self-healing and never worth failing a verify pass over.
+//! project directory and has not taken away. A file that does not parse
+//! refuses every reader that decides from it: without it, an edit to a
+//! generated file cannot be told from rwv's own generation. `rwv materialize`
+//! and `rwv activate` replace it with an empty record, saying so, before they
+//! read it.
 //!
 //! The directory every helper here wants is `output_dir`, and no signature
 //! can say so: generated files live in the project dir and are SURFACED at
@@ -136,26 +138,55 @@ impl LedgerEntry {
     }
 }
 
-/// Read the ledger from `state_dir`. Absence and corruption both yield an
-/// empty map, so every caller here answers "nothing is attested".
-///
-/// That is the right answer for absence and the wrong one for corruption, and
-/// the difference is not visible from the map: two doctor axes decide from
-/// what this returns, so an unreadable file takes them silent rather than
-/// leaving them unaffected. [`unreadable_ledger`] is the channel that reports
-/// it, and it is what keeps this total read from being a claim that nothing is
-/// wrong.
-fn read_owned_digests(state_dir: &Path) -> BTreeMap<String, LedgerEntry> {
-    read_ledger(state_dir).generated
+/// The ledger entries of `state_dir`: empty when no ledger is there, and a
+/// refusal naming the rebuild when one is there and does not read.
+fn read_owned_digests(state_dir: &Path) -> anyhow::Result<BTreeMap<String, LedgerEntry>> {
+    Ok(read_ledger(state_dir)?.generated)
 }
 
-/// The whole ledger of `state_dir`: empty when absent or unreadable, as
-/// [`read_owned_digests`] says.
-fn read_ledger(state_dir: &Path) -> Ledger {
-    let Ok(text) = ledger_path(state_dir).read_to_string() else {
-        return Ledger::default();
-    };
-    serde_json::from_str(&text).unwrap_or_default()
+/// The whole ledger of `state_dir`, as [`read_owned_digests`] reads it.
+///
+/// A ledger that does not read refuses rather than reading as empty: every
+/// caller decides from it what rwv vouches for, and an empty answer would let
+/// an operator's edit to a generated file read as rwv's own, or be overwritten
+/// as unattested.
+fn read_ledger(state_dir: &Path) -> anyhow::Result<Ledger> {
+    parse_ledger(state_dir).map_err(|fault| unreadable_refusal(state_dir, &fault))
+}
+
+fn parse_ledger(state_dir: &Path) -> Result<Ledger, String> {
+    match ledger_path(state_dir).read_to_string() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ledger::default()),
+        Err(e) => Err(format!("read failed: {e:#}")),
+        Ok(text) => {
+            serde_json::from_str::<Ledger>(&text).map_err(|e| format!("parse failed: {e:#}"))
+        }
+    }
+}
+
+/// Refuse, before anything is written, a verb that will read `state_dir`'s
+/// ledger part way through.
+pub fn require_readable_ledger(state_dir: &Path) -> anyhow::Result<()> {
+    read_ledger(state_dir).map(drop)
+}
+
+/// The refusal every reader of an unreadable ledger at `state_dir` gives.
+pub fn unreadable_refusal(state_dir: &Path, fault: &str) -> anyhow::Error {
+    crate::refusal::refusal(
+        RefusalKind::UnreadableOwnedState,
+        format!(
+            "{path}: rwv's record of the generated files it accepted here does not \
+             parse ({fault}), so rwv cannot tell which of them were edited since it \
+             generated them. `rwv materialize` rebuilds it, run in the workspace that \
+             presents project `{project}`; where another project is presented, \
+             `rwv activate {project}` rebuilds it as it presents `{project}`",
+            path = ledger_path(state_dir),
+            project = state_dir
+                .file_name()
+                .map(|name| name.to_string_lossy())
+                .unwrap_or_default(),
+        ),
+    )
 }
 
 /// What one directory's ledger holds.
@@ -192,13 +223,7 @@ fn claim_path(dir: &Path) -> StatePath {
 /// A read error other than absence is reported here too. It is the same
 /// situation for the axes downstream: the file's content did not reach them.
 pub fn unreadable_ledger(dir: &Path) -> Option<String> {
-    match ledger_path(dir).read_to_string() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => Some(format!("read failed: {e:#}")),
-        Ok(text) => serde_json::from_str::<Ledger>(&text)
-            .err()
-            .map(|e| format!("parse failed: {e:#}")),
-    }
+    parse_ledger(dir).err()
 }
 
 /// An exclusive claim on one directory's ledger, released when it drops.
@@ -288,7 +313,9 @@ impl LedgerClaim {
 /// let forged = LedgerClaim { dir: PathBuf::from("/ws/projects/p") };
 /// let _entries = read_owned_digests_for_edit(&forged);
 /// ```
-pub fn read_owned_digests_for_edit(claim: &LedgerClaim) -> BTreeMap<String, LedgerEntry> {
+pub fn read_owned_digests_for_edit(
+    claim: &LedgerClaim,
+) -> anyhow::Result<BTreeMap<String, LedgerEntry>> {
     read_owned_digests(claim.dir.as_path())
 }
 
@@ -313,7 +340,7 @@ fn edit_owned_digests(
     edit: impl FnOnce(&mut BTreeMap<String, LedgerEntry>) -> anyhow::Result<LedgerEdit>,
 ) -> anyhow::Result<()> {
     LedgerClaim::hold(dir, |claim| {
-        let mut ledger = read_ledger(claim.dir.as_path());
+        let mut ledger = read_ledger(claim.dir.as_path())?;
         match edit(&mut ledger.generated)? {
             LedgerEdit::Changed => write_owned_digests(claim, &ledger),
             LedgerEdit::Unchanged => Ok(()),
@@ -322,24 +349,21 @@ fn edit_owned_digests(
 }
 
 /// The weave-root links `dir`'s ledger records rwv surfaced into `dir`.
-pub fn surfaced_links(dir: &Path) -> BTreeSet<String> {
-    read_ledger(dir).surfaced_links
+pub fn surfaced_links(dir: &Path) -> anyhow::Result<BTreeSet<String>> {
+    Ok(read_ledger(dir)?.surfaced_links)
 }
 
 /// Record `links` as the weave-root links rwv holds surfaced into `dir`,
 /// replacing what the ledger recorded. Writes nothing when that is already
-/// the record, so a directory rwv never surfaced into gains no ledger, nor
-/// over a ledger that does not read: [`reset_unreadable_ledger`] is the one
+/// the record, so a directory rwv never surfaced into gains no ledger. A
+/// ledger that does not read refuses: [`reset_unreadable_ledger`] is the one
 /// writer that replaces those bytes, and it says so.
 pub fn record_surfaced_links(dir: &Path, links: BTreeSet<String>) -> anyhow::Result<()> {
-    if unreadable_ledger(dir).is_some() || read_ledger(dir).surfaced_links == links {
+    if read_ledger(dir)?.surfaced_links == links {
         return Ok(());
     }
     LedgerClaim::hold(dir, |claim| {
-        if unreadable_ledger_for_edit(claim).is_some() {
-            return Ok(());
-        }
-        let mut ledger = read_ledger(claim.dir.as_path());
+        let mut ledger = read_ledger(claim.dir.as_path())?;
         if ledger.surfaced_links == links {
             return Ok(());
         }
@@ -376,8 +400,7 @@ fn write_owned_digests(claim: &LedgerClaim, ledger: &Ledger) -> anyhow::Result<(
 /// [`check_owned_digest`]'s mismatch axis meaningful: "differs from the last
 /// rwv-accepted generation".
 ///
-/// An unparseable existing state file is replaced wholesale (its entries are
-/// unreadable anyway; the fresh stamp is the only recovery).
+/// An existing state file that does not parse refuses, as every reader does.
 pub fn stamp_owned_digest(dir: &Path, file_name: &str, content: &[u8]) -> anyhow::Result<()> {
     edit_owned_digests(dir, |entries| {
         entries.insert(
@@ -832,8 +855,8 @@ impl HookWindow {
         project_dir: &Path,
         project: &crate::manifest::ProjectName,
         workspace_root: &Path,
-    ) -> Self {
-        let before = attested_owned_files(project_dir)
+    ) -> anyhow::Result<Self> {
+        let before = attested_owned_files(project_dir)?
             .into_iter()
             .map(|name| {
                 let digest = std::fs::read(project_dir.join(&name))
@@ -842,11 +865,11 @@ impl HookWindow {
                 (name, digest)
             })
             .collect();
-        Self {
+        Ok(Self {
             dir: project_dir.to_path_buf(),
             before,
             inputs: ObservedInputs::observe(project_dir, project, workspace_root),
-        }
+        })
     }
 
     /// Record each attested file the hooks rewrote, and that no hook recorded
@@ -859,7 +882,7 @@ impl HookWindow {
             };
             let now = owned_digest(&content);
             if before.as_deref() == Some(now.as_str())
-                || recorded_digest(&self.dir, name).as_deref() == Some(now.as_str())
+                || recorded_digest(&self.dir, name)?.as_deref() == Some(now.as_str())
             {
                 continue;
             }
@@ -870,33 +893,32 @@ impl HookWindow {
 }
 
 /// The files `dir`'s ledger attests, in ledger order.
-pub fn attested_owned_files(dir: &Path) -> Vec<String> {
-    read_owned_digests(dir).into_keys().collect()
+pub fn attested_owned_files(dir: &Path) -> anyhow::Result<Vec<String>> {
+    Ok(read_owned_digests(dir)?.into_keys().collect())
 }
 
 /// The digest `dir`'s ledger records for `file_name`, if any.
-pub(crate) fn recorded_digest(dir: &Path, file_name: &str) -> Option<String> {
-    read_owned_digests(dir)
+pub(crate) fn recorded_digest(dir: &Path, file_name: &str) -> anyhow::Result<Option<String>> {
+    Ok(read_owned_digests(dir)?
         .get(file_name)
-        .map(|entry| entry.digest().to_string())
+        .map(|entry| entry.digest().to_string()))
 }
 
 /// Compare `content` against the digest `dir`'s state file records for
 /// `file_name`.
 ///
-/// Total (never errors): a missing state file, a missing entry, or an
-/// unparseable state file all yield [`OwnedDigestCheck::NotRecorded`] — the
-/// caller skips the axis silently. The first two are the backward-compat
-/// contract for pre-upgrade workspaces that have generated files but no digest
-/// state. The third is a fault, and the silence here is only sound because
-/// [`unreadable_ledger`] reports it once for the ledger rather than once per
-/// file it can no longer enumerate.
-pub fn check_owned_digest(dir: &Path, file_name: &str, content: &[u8]) -> OwnedDigestCheck {
-    match read_owned_digests(dir).get(file_name) {
+/// A missing state file or a missing entry yields
+/// [`OwnedDigestCheck::NotRecorded`]; a state file that does not parse refuses.
+pub fn check_owned_digest(
+    dir: &Path,
+    file_name: &str,
+    content: &[u8],
+) -> anyhow::Result<OwnedDigestCheck> {
+    Ok(match read_owned_digests(dir)?.get(file_name) {
         None => OwnedDigestCheck::NotRecorded,
         Some(recorded) if recorded.digest() == owned_digest(content) => OwnedDigestCheck::Matches,
         Some(_) => OwnedDigestCheck::Differs,
-    }
+    })
 }
 
 /// Reproduce `source_dir`'s attested owned generated files in `dest_dir`:
@@ -919,7 +941,7 @@ pub fn carry_attested_owned_files(
     dest_dir: &Path,
 ) -> anyhow::Result<Vec<String>> {
     let mut carried = BTreeMap::new();
-    for (name, entry) in read_owned_digests(source_dir) {
+    for (name, entry) in read_owned_digests(source_dir)? {
         let Ok(bytes) =
             std::fs::read(source_dir.join(crate::path_spelling::native_relative(&name)))
         else {
@@ -967,8 +989,8 @@ pub struct DriftedOwnedFile {
 /// acceptance is the thing drift is measured against. An entry whose file is
 /// gone is absent from the result — a missing generated file is regenerable
 /// and reports on its own axis.
-pub fn drifted_attested_owned_files(dir: &Path) -> Vec<DriftedOwnedFile> {
-    read_owned_digests(dir)
+pub fn drifted_attested_owned_files(dir: &Path) -> anyhow::Result<Vec<DriftedOwnedFile>> {
+    Ok(read_owned_digests(dir)?
         .into_iter()
         .filter_map(|(name, recorded)| {
             let content =
@@ -976,7 +998,7 @@ pub fn drifted_attested_owned_files(dir: &Path) -> Vec<DriftedOwnedFile> {
             (owned_digest(&content) != recorded.digest())
                 .then_some(DriftedOwnedFile { name, content })
         })
-        .collect()
+        .collect())
 }
 
 /// Generated state whose attested inputs no longer describe the checkout.
@@ -1015,10 +1037,11 @@ pub fn stale_generations(
     project_dir: &Path,
     project: &crate::manifest::ProjectName,
     workspace_root: &Path,
-) -> Vec<StaleGeneration> {
+) -> anyhow::Result<Vec<StaleGeneration>> {
+    let entries = read_owned_digests(project_dir)?;
     let current = generation_inputs(project_dir, project, workspace_root);
     let project_rel = crate::workspace::project_rel_path(project);
-    read_owned_digests(project_dir)
+    Ok(entries
         .into_iter()
         .filter_map(|(name, entry)| {
             let generated = format!("{project_rel}/{name}");
@@ -1034,7 +1057,7 @@ pub fn stale_generations(
                 moved_inputs: moved,
             })
         })
-        .collect()
+        .collect())
 }
 
 /// The canonical DRIFT-state issue for a **fully-owned** generated file whose
@@ -1122,7 +1145,7 @@ mod tests {
     fn check_without_state_file_is_not_recorded() {
         let tmp = crate::tempdir().unwrap();
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"anything"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"anything").unwrap(),
             OwnedDigestCheck::NotRecorded,
             "absent state file must skip silently (backward compat)"
         );
@@ -1133,7 +1156,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         stamp_owned_digest(tmp.path(), "uv.lock", b"other file").unwrap();
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"anything"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"anything").unwrap(),
             OwnedDigestCheck::NotRecorded,
             "state file present but no entry for this file must skip silently"
         );
@@ -1144,7 +1167,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"version = 3\n").unwrap();
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"version = 3\n"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"version = 3\n").unwrap(),
             OwnedDigestCheck::Matches
         );
     }
@@ -1154,7 +1177,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"version = 3\n").unwrap();
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"version = 4\n"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"version = 4\n").unwrap(),
             OwnedDigestCheck::Differs,
             "any byte-level mutation must be visible"
         );
@@ -1166,12 +1189,12 @@ mod tests {
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"old").unwrap();
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"new").unwrap();
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"new"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"new").unwrap(),
             OwnedDigestCheck::Matches,
             "re-stamp must accept the new content"
         );
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"old"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"old").unwrap(),
             OwnedDigestCheck::Differs,
             "the previously-recorded digest must be replaced"
         );
@@ -1183,41 +1206,40 @@ mod tests {
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"cargo bytes").unwrap();
         stamp_owned_digest(tmp.path(), "uv.lock", b"uv bytes").unwrap();
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"cargo bytes"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"cargo bytes").unwrap(),
             OwnedDigestCheck::Matches,
             "stamping a second file must not clobber the first entry"
         );
         assert_eq!(
-            check_owned_digest(tmp.path(), "uv.lock", b"uv bytes"),
+            check_owned_digest(tmp.path(), "uv.lock", b"uv bytes").unwrap(),
             OwnedDigestCheck::Matches
         );
     }
 
     #[test]
-    fn corrupt_state_file_is_reported_and_stamp_recovers() {
+    fn a_corrupt_state_file_refuses_every_reader_until_it_is_reset() {
         let tmp = crate::tempdir().unwrap();
         std::fs::write(tmp.path().join(OWNED_DIGESTS_FILE), "not json {{{").unwrap();
-        assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"x"),
-            OwnedDigestCheck::NotRecorded,
-            "a ledger nobody can parse records no digest for any file, so the \
-             per-file question still has to be total"
-        );
-        assert!(
-            unreadable_ledger(tmp.path()).is_some(),
-            "and the fault has to be visible somewhere — the per-file answer \
-             above is indistinguishable from a weave that never stamped"
-        );
-        // A fresh stamp rewrites the file wholesale — self-healing.
+        let refused = |e: anyhow::Error| {
+            assert_eq!(
+                crate::refusal::kind_of(&e),
+                Some(RefusalKind::UnreadableOwnedState)
+            );
+            assert!(
+                format!("{e:#}").contains("`rwv materialize` rebuilds it"),
+                "{e:#}"
+            );
+        };
+        refused(check_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
+        refused(stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
+        refused(surfaced_links(tmp.path()).unwrap_err());
+        assert!(unreadable_ledger(tmp.path()).is_some());
+        assert!(reset_unreadable_ledger(tmp.path()).unwrap().is_some());
+        assert_eq!(unreadable_ledger(tmp.path()), None);
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap();
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"x"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap(),
             OwnedDigestCheck::Matches
-        );
-        assert_eq!(
-            unreadable_ledger(tmp.path()),
-            None,
-            "and the fault clears with it"
         );
     }
 
@@ -1232,7 +1254,7 @@ mod tests {
             "a readable ledger holding no entry for some other file"
         );
         assert_eq!(
-            check_owned_digest(tmp.path(), "uv.lock", b"y"),
+            check_owned_digest(tmp.path(), "uv.lock", b"y").unwrap(),
             OwnedDigestCheck::NotRecorded
         );
     }
@@ -1297,11 +1319,11 @@ mod tests {
             "and nowhere else — the file's target directory is not the caller's"
         );
         assert_eq!(
-            check_owned_digest(&project_dir, "Cargo.lock", b"version = 3\n"),
+            check_owned_digest(&project_dir, "Cargo.lock", b"version = 3\n").unwrap(),
             OwnedDigestCheck::Matches
         );
         assert_eq!(
-            check_owned_digest(&elsewhere, "Cargo.lock", b"version = 3\n"),
+            check_owned_digest(&elsewhere, "Cargo.lock", b"version = 3\n").unwrap(),
             OwnedDigestCheck::NotRecorded,
             "the check must read the same directory the stamp wrote"
         );
@@ -1338,7 +1360,7 @@ mod tests {
             b"version = 3\n"
         );
         assert_eq!(
-            check_owned_digest(&dest, "Cargo.lock", b"version = 3\n"),
+            check_owned_digest(&dest, "Cargo.lock", b"version = 3\n").unwrap(),
             OwnedDigestCheck::Matches
         );
     }
@@ -1447,7 +1469,7 @@ mod tests {
 
         assert!(!claim.exists());
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"v1"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"v1").unwrap(),
             OwnedDigestCheck::Matches
         );
     }
@@ -1471,7 +1493,7 @@ mod tests {
         });
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"v1"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"v1").unwrap(),
             OwnedDigestCheck::NotRecorded,
             "the stamp did not wait for the claim's holder"
         );
@@ -1479,7 +1501,7 @@ mod tests {
         holder.join().unwrap();
         stamper.join().unwrap().unwrap();
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"v1"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"v1").unwrap(),
             OwnedDigestCheck::Matches
         );
         assert!(!tmp.path().join(OWNED_DIGESTS_CLAIM_FILE).exists());
@@ -1507,7 +1529,7 @@ mod tests {
             "a refusal must surface as Err, not the Ok(()) a bare Unchanged gives"
         );
         assert_eq!(
-            check_owned_digest(tmp.path(), "Cargo.lock", b"before"),
+            check_owned_digest(tmp.path(), "Cargo.lock", b"before").unwrap(),
             OwnedDigestCheck::Matches,
             "the in-memory mutation the closure made before refusing must never \
              reach disk"
@@ -1541,7 +1563,7 @@ mod tests {
             b"accepted bytes"
         );
         assert_eq!(
-            check_owned_digest(&dest, "accepted.lock", b"accepted bytes"),
+            check_owned_digest(&dest, "accepted.lock", b"accepted bytes").unwrap(),
             OwnedDigestCheck::Matches
         );
         assert_eq!(
@@ -1549,7 +1571,7 @@ mod tests {
             b"bytes written behind rwv's back"
         );
         assert_eq!(
-            check_owned_digest(&dest, "drifted.lock", b"bytes written behind rwv's back"),
+            check_owned_digest(&dest, "drifted.lock", b"bytes written behind rwv's back").unwrap(),
             OwnedDigestCheck::Differs,
             "the copy must inherit the source's record, not a fresh stamp of \
              content rwv never accepted"
@@ -1575,7 +1597,7 @@ mod tests {
             "an entry whose file is gone has nothing to reproduce"
         );
         assert_eq!(
-            check_owned_digest(&dest, "deleted.lock", b"gone"),
+            check_owned_digest(&dest, "deleted.lock", b"gone").unwrap(),
             OwnedDigestCheck::NotRecorded,
             "and the copy must not attest a file it does not hold"
         );

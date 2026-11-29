@@ -1657,14 +1657,13 @@ impl CargoWorkspace {
         // The file is valid TOML but may still have been rewritten
         // out-of-band since rwv last accepted a generation. Compare against
         // the digest `activate_hook` stamped, in the same `output_dir` the
-        // stamp named. `NotRecorded` (state file or entry absent, e.g. a
-        // pre-upgrade workspace) skips the axis silently — backward compat,
-        // never an error.
+        // stamp named. `NotRecorded` (no entry) skips the axis; a ledger that
+        // does not read is `unreadable-owned-state`'s to report.
         match check_owned_digest(ctx.output_dir(), "Cargo.lock", text.as_bytes()) {
-            OwnedDigestCheck::Differs => {
+            Ok(OwnedDigestCheck::Differs) => {
                 vec![fully_owned_digest_mismatch_issue(self.name(), &path)]
             }
-            OwnedDigestCheck::Matches | OwnedDigestCheck::NotRecorded => vec![],
+            Ok(OwnedDigestCheck::Matches | OwnedDigestCheck::NotRecorded) | Err(_) => vec![],
         }
     }
 

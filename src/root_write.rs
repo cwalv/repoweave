@@ -44,27 +44,27 @@ pub(crate) fn read(
     root: &Path,
     owner: &ProjectName,
     name: &str,
-) -> std::io::Result<Option<RootWrite>> {
+) -> anyhow::Result<Option<RootWrite>> {
     let path = root.join(crate::path_spelling::native_relative(name));
     match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => {}
         Ok(_) => return Ok(None),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     }
     let bytes = std::fs::read(&path)?;
     let dir = project_dir(root, owner);
     let project_copy = match std::fs::read(dir.join(crate::path_spelling::native_relative(name))) {
         Ok(copy) => Some(copy),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     };
     Ok(Some(RootWrite {
         name: name.to_string(),
         owner: owner.clone(),
         bytes,
         project_copy,
-        recorded: recorded_digest(&dir, name),
+        recorded: recorded_digest(&dir, name)?,
     }))
 }
 

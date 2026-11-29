@@ -2306,6 +2306,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let project_vcs = project_vcs();
     workweave_index::require_clone(primary_root, project)?;
     refuse_symlinked_members(source_root, project)?;
+    crate::owned_state::require_readable_ledger(&project_dir(source_root, project))?;
     let flat = WorkweaveId {
         project: project.clone(),
         name: name.clone(),

@@ -971,6 +971,7 @@ impl CheckViolation {
             | CheckViolation::UnreadableActiveProject { .. }
             | CheckViolation::WeaveRootIdentityConflict { .. }
             | CheckViolation::UnreadableWorkweaveIndex { .. }
+            | CheckViolation::UnreadableOwnedState { .. }
             | CheckViolation::CloneTopology { .. }
             | CheckViolation::CheckoutInterrupted { .. } => Error,
 
@@ -986,7 +987,6 @@ impl CheckViolation {
             | CheckViolation::UnnameableProject { .. }
             | CheckViolation::LockPinnedByName { .. }
             | CheckViolation::LegacyWorkweaveMarker { .. }
-            | CheckViolation::UnreadableOwnedState { .. }
             | CheckViolation::WorkweaveTreeIntegrity { .. }
             | CheckViolation::Alignment { .. }
             | CheckViolation::StaleCheckoutRegistration { .. }
@@ -9128,10 +9128,10 @@ impl CheckViolation {
                 if active {
                     format!(
                         "{}: rwv's record of the generations it accepted does not \
-                         parse ({error}); until it is rebuilt, the managed-file \
-                         drift and derived-state staleness checks report nothing \
-                         for project `{project}` — including for files that had \
-                         already drifted. Run `rwv materialize` to rebuild it: it \
+                         parse ({error}); until it is rebuilt, every verb that decides \
+                         from it refuses, and the managed-file drift and \
+                         derived-state staleness checks report nothing for project \
+                         `{project}`. Run `rwv materialize` to rebuild it: it \
                          re-derives the generated files this project has and \
                          records them afresh, and leaves an empty record where it \
                          has none",
@@ -9140,10 +9140,10 @@ impl CheckViolation {
                 } else {
                     format!(
                         "{}: rwv's record of the generations it accepted does not \
-                         parse ({error}); until it is rebuilt, the managed-file \
-                         drift and derived-state staleness checks report nothing \
-                         for project `{project}` — including for files that had \
-                         already drifted. `{project}` is not the active project \
+                         parse ({error}); until it is rebuilt, every verb that decides \
+                         from it refuses, and the managed-file drift and \
+                         derived-state staleness checks report nothing for project \
+                         `{project}`. `{project}` is not the active project \
                          here, and `rwv materialize` takes no project argument — \
                          it acts only on the active one. Run `rwv activate \
                          {project}`; the repair runs there",
@@ -13359,11 +13359,14 @@ fn stale_generation_findings(world: &DoctorWorld) -> Vec<crate::owned_state::Sta
     let mut findings = Vec::new();
     for project in &world.input.projects {
         let project_dir = crate::workspace::project_dir(&world.workspace_dir, &project.name);
-        findings.extend(crate::owned_state::stale_generations(
-            &project_dir,
-            &project.name,
-            &world.workspace_dir,
-        ));
+        findings.extend(
+            crate::owned_state::stale_generations(
+                &project_dir,
+                &project.name,
+                &world.workspace_dir,
+            )
+            .unwrap_or_default(),
+        );
     }
     findings
 }

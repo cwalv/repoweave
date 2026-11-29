@@ -15,10 +15,11 @@ started it before upgrading. Left in progress, it is refused as
 `unreadable-op-record`, and the refusal prints the lines that end it.
 
 A project directory's `.rwv-owned-digests`, written by an earlier release, is
-in a format this release does not read: `rwv doctor` reports
-`unreadable-owned-state`, and its managed-file drift and staleness checks
-report nothing for the project until `rwv materialize`, run once in the weave
-root and once in each workweave, rebuilds it.
+in a format this release does not read. Every verb that decides from it
+refuses as `unreadable-owned-state`, and `rwv doctor` reports that kind as an
+error, until `rwv materialize`, run once in the weave root and once in each
+workweave, rebuilds it; materialize names each generated file it then records
+as rwv's. A corrupt record refuses the same way.
 
 ### Breaking: spellings that change
 

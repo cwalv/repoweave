@@ -153,6 +153,9 @@ pub enum RefusalKind {
     /// A project's workweave index does not parse; `rwv doctor --fix`
     /// rebuilds it.
     UnreadableWorkweaveIndex,
+    /// A project directory's record of the generated files rwv accepted does
+    /// not parse; `rwv materialize` rebuilds it.
+    UnreadableOwnedState,
     /// A marker-bearing workweave no registry entry records.
     UnregisteredWorkweave,
     /// A recorded name → path that no longer round-trips.

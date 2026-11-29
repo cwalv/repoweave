@@ -646,3 +646,56 @@ fn e2e_cargo_config_surface_reaches_nested_workspace_opt_out() {
          cargo metadata stdout:\n{stdout}"
     );
 }
+
+/// A record that does not parse is rebuilt by `rwv materialize`, which names
+/// the generated `Cargo.lock` it records as rwv's own: the record that did not
+/// parse is what would have told an edit of the operator's from rwv's
+/// generation, so the adoption is said rather than silent.
+#[test]
+fn materialize_over_an_unreadable_record_names_the_lock_it_records() {
+    if common::skip_without_tool("cargo") {
+        return;
+    }
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path();
+    setup_weave(root);
+    {
+        let ctx = repoweave::workspace::WorkspaceContext::resolve_invocation(root, None).unwrap();
+        repoweave::activate::activate_intent(
+            &repoweave::manifest::ProjectName::new("web-app").unwrap(),
+            &ctx,
+        )
+        .expect("activate should succeed");
+    }
+    let lock = root.join("projects/web-app/Cargo.lock");
+    let edited = format!("{}# an edit\n", std::fs::read_to_string(&lock).unwrap());
+    std::fs::write(&lock, &edited).unwrap();
+    std::fs::write(
+        root.join("projects/web-app/.rwv-owned-digests"),
+        "{\"Cargo.lock\": {\"digest\": \"sha256:00\", \"inputs\": {}}}\n",
+    )
+    .unwrap();
+
+    let out = common::rwv()
+        .arg("materialize")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let text = common::cli::describe(&out);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("[reset]"), "{text}");
+    let recorded = text
+        .lines()
+        .find(|line| line.starts_with("[recorded]"))
+        .unwrap_or_else(|| panic!("{text}"));
+    assert!(
+        recorded.contains(
+            &Path::new("web-app")
+                .join("Cargo.lock")
+                .display()
+                .to_string()
+        ),
+        "{recorded}"
+    );
+    assert!(recorded.contains("edit of yours"), "{recorded}");
+}

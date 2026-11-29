@@ -90,7 +90,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`legacy-workweave-marker`](#legacy-workweave-marker) | Warning | Auto-fixable |
 | [`unmigrated-workweave`](#unmigrated-workweave) | Warning | Report-only |
 | [`unreadable-holder`](#unreadable-holder) | Warning | Report-only by default (`--forget-gone-workspace`) |
-| [`unreadable-owned-state`](#unreadable-owned-state) | Warning | Report-only |
+| [`unreadable-owned-state`](#unreadable-owned-state) | Error | Report-only |
 | [`unreadable-workweave-index`](#unreadable-workweave-index) | Error | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `dangling-parent`, `unregistered-workweave`, `stale-registry-entry` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
@@ -773,35 +773,35 @@ claimed under releases nothing, and the run says so.
 
 ### `unreadable-owned-state`
 
-**Warning. Report-only.** A `.rwv-owned-digests` that exists and does not
-parse. It is rwv's record of the generations it accepted for the project, and
-two checks decide from it: `managed-file-drift`, which compares a generated
-file against the content rwv last accepted, and `derived-state-stale`, which
-compares a generation's recorded inputs against the checkout.
+**Error. Report-only.** A `.rwv-owned-digests` that exists and does not
+parse: a corrupt file, or one an earlier release wrote in a format this one
+does not read. It is rwv's record of the generations it accepted for the
+project, and what rwv decides from it is whether a generated file holds an
+edit of yours: `managed-file-drift` compares a generated file against the
+content rwv last accepted, `derived-state-stale` compares a generation's
+recorded inputs against the checkout, and the verbs that surface, generate or
+carry the project's files decide from it what they may overwrite.
 
-Both read an unreadable record as "nothing is attested" and then report
-nothing, so without this finding the project is indistinguishable from a clean
-one — including for files that had already drifted before the record became
-unreadable. This finding is what says the two checks did not run, rather than
-that they ran and found nothing.
+Every verb that decides from the record refuses with this kind until it is
+rebuilt, naming `rwv materialize`. The two checks do not run, and this finding
+is what says so.
 
 An **absent** record is not this finding and is not a problem: a weave that has
 never run a generator has nothing to attest, and a file it has never stamped
-has no entry. Both stay silent, which is what makes a fresh or upgraded weave
-quiet rather than noisy.
+has no entry.
 
-**What to do:** run `rwv materialize` to re-derive the project's generated
-files and record them afresh. `rwv materialize` takes no project argument — it
-acts on whichever project the checkout presents — so this only reaches the
-finding for the active project. For any other project, run `rwv activate
-<project>` first; the repair runs there once it is the active one. Where the
-project generates no attested files, `rwv materialize` writes an empty
-`.rwv-owned-digests` record so subsequent scans see a valid file.
+**What to do:** run `rwv materialize` in the workspace that presents the
+project. It empties the record, saying so, re-derives the project's generated
+files, and names each one it records: the old record is what would have told
+an edit of yours from rwv's own generation, so a generated file you edited is
+recorded as rwv's from then on. To drop such an edit, remove the file and run
+`rwv materialize` again, which regenerates it from its inputs. Where another
+project is presented, `rwv activate <project>` rebuilds the record the same
+way as it presents the project.
 
-`--fix` does not do it for you: rebuilding the record attests whatever is on
-disk at that moment as accepted, and what was accepted before is exactly what
-has been lost, so nothing can check the two against each other first. If the
-current content matters, inspect it before you re-derive.
+`--fix` does not do it for you: rebuilding the record attests what is on disk
+at that moment, and what was accepted before is exactly what has been lost. If
+the current content matters, inspect it before you re-derive.
 
 ### `unreadable-workweave-index`
 

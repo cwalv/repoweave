@@ -266,11 +266,57 @@ pub fn materialize(
 
     refuse_materialize_over_malformed_settings(root, &project)?;
 
+    let rebuilt = rebuild_unreadable_ledger(root, &project)?;
     if undeclared.is_some() {
         remove_undeclared_links(root, &project)?;
     }
 
-    activate_at(root, &project, None, ActivationMode::Materialize(consent))
+    let skipped = activate_at(root, &project, None, ActivationMode::Materialize(consent))?;
+    rebuilt.report_recorded()?;
+    Ok(skipped)
+}
+
+/// A ledger the run replaced with an empty one because it did not parse, so
+/// that what the run then records can be named as recorded without a record
+/// to judge it against.
+struct RebuiltLedger(Option<std::path::PathBuf>);
+
+/// Replace `project`'s ledger under `root` with an empty one when it does not
+/// parse, saying so. The verbs that rebuild the record run this before
+/// anything reads it; every other verb refuses over it.
+fn rebuild_unreadable_ledger(root: &Path, project: &ProjectName) -> anyhow::Result<RebuiltLedger> {
+    let dir = project_dir(root, project);
+    let Some(error) = reset_unreadable_ledger(&dir)? else {
+        return Ok(RebuiltLedger(None));
+    };
+    eprintln!(
+        "[reset] core: {} did not parse ({error}); it is now an empty record, and each \
+         generated file is recorded afresh as it is generated",
+        ledger_path(&dir)
+    );
+    Ok(RebuiltLedger(Some(dir)))
+}
+
+impl RebuiltLedger {
+    /// Name each generated file the run recorded into the rebuilt ledger:
+    /// the record that did not parse is what would have told an edit of the
+    /// operator's from rwv's own generation.
+    fn report_recorded(&self) -> anyhow::Result<()> {
+        let Some(dir) = &self.0 else {
+            return Ok(());
+        };
+        for name in attested_owned_files(dir)? {
+            eprintln!(
+                "[recorded] core: {} is recorded as rwv's generation as it stands now. \
+                 The earlier record did not parse, so rwv cannot tell whether it held an \
+                 edit of yours; if it did, removing the file and running `rwv materialize` \
+                 regenerates it from its inputs",
+                dir.join(crate::path_spelling::native_relative(&name))
+                    .display()
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Refuse materialize, before anything is touched, while an enabled
@@ -715,7 +761,7 @@ fn forget_unproduced_attestations(
     ctx_base: &IntegrationContextBase,
 ) -> anyhow::Result<()> {
     let output_dir = ctx_base.output_dir();
-    let attested = attested_owned_files(output_dir);
+    let attested = attested_owned_files(output_dir)?;
     if attested.is_empty() {
         return Ok(());
     }
@@ -761,7 +807,7 @@ fn forget_unproduced_attestations(
 /// those files is fully owned — whole-write and whole-delete safe by the
 /// declaration that put it in the ledger.
 fn settle_arrived_drift(output_dir: &Path, consent: Option<DriftConsent>) -> anyhow::Result<()> {
-    let drifted = drifted_attested_owned_files(output_dir);
+    let drifted = drifted_attested_owned_files(output_dir)?;
     if drifted.is_empty() {
         return Ok(());
     }
@@ -907,12 +953,14 @@ fn present(
     primary: &crate::workspace::PrimaryIdentity,
     opts: ActivateOptions,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
+    let rebuilt = rebuild_unreadable_ledger(ctx.primary_path(), project)?;
     let skipped = activate_at(
         ctx.primary_path(),
         project,
         opts.skip_reason(),
         ActivationMode::Context,
     )?;
+    rebuilt.report_recorded()?;
 
     // Project SELECTION, after activation rather than inside it. An activate
     // hook that errored bails above, so a partially-activated workspace
@@ -1213,7 +1261,7 @@ fn run_hooks(
             ctx_base.output_dir(),
             ctx_base.project(),
             ctx_base.workspace_root(),
-        );
+        )?;
         let hooks = run_activate_hooks(permit, integrations, manifest, ctx_base);
         hooks.skipped.iter().for_each(SkippedEffect::report);
         skipped.extend(hooks.skipped);
@@ -1266,38 +1314,7 @@ fn run_hooks(
         skipped.push(hooks);
     }
 
-    if matches!(mode, ActivationMode::Materialize(_)) {
-        reset_ledger_no_generator_rebuilt(ctx_base.output_dir())?;
-    }
-
     Ok(skipped)
-}
-
-/// Make `unreadable-owned-state` clearable in a project whose integrations
-/// generate nothing, by emptying a ledger the run just failed to rebuild.
-///
-/// The advised repair for that finding is this verb, and the rebuild it names
-/// is a side effect of stamping: a generator runs, and the stamp rewrites the
-/// whole ledger on its way past. Where nothing here generates a fully-owned
-/// file, no stamp happens, and every earlier step of materialize is gated on
-/// reading the ledger it would have to write. Nothing moves, and the operator
-/// re-runs the one verb the finding names against a finding that never clears.
-///
-/// Last, so the two populations do not collide. A generator that ran has
-/// already written a record of real derivations, which this must not overwrite
-/// with an empty one, and a hook that FAILED returns above this line — leaving
-/// the fault standing, which is correct for a run that rebuilt nothing.
-fn reset_ledger_no_generator_rebuilt(output_dir: &Path) -> anyhow::Result<()> {
-    let Some(error) = reset_unreadable_ledger(output_dir)? else {
-        return Ok(());
-    };
-    eprintln!(
-        "[reset] core: {} did not parse ({error}) and nothing here regenerated \
-         it, so it is now an empty record — rwv attests no generated file for \
-         this project until one is generated again",
-        ledger_path(output_dir)
-    );
-    Ok(())
 }
 
 /// Proof that the install hooks may run: no arrived drift is unsettled, and
@@ -1323,7 +1340,7 @@ fn permit_hooks(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
 ) -> anyhow::Result<Option<HooksPermit>> {
-    if withhold_hooks_over_unsettled_drift(ctx_base.output_dir()) {
+    if withhold_hooks_over_unsettled_drift(ctx_base.output_dir())? {
         return Ok(None);
     }
     refuse_hooks_over_malformed_settings(integrations, manifest, ctx_base)?;
@@ -1356,10 +1373,10 @@ fn permit_hooks(
 /// drifted one does not share, which is a partially regenerated workspace no
 /// verb afterwards can name. The cost is a `npm install` withheld over a
 /// `Cargo.lock`, and it is the accepted one.
-fn withhold_hooks_over_unsettled_drift(output_dir: &Path) -> bool {
-    let drifted = drifted_attested_owned_files(output_dir);
+fn withhold_hooks_over_unsettled_drift(output_dir: &Path) -> anyhow::Result<bool> {
+    let drifted = drifted_attested_owned_files(output_dir)?;
     if drifted.is_empty() {
-        return false;
+        return Ok(false);
     }
     let listed = drifted
         .iter()
@@ -1386,7 +1403,7 @@ fn withhold_hooks_over_unsettled_drift(output_dir: &Path) -> bool {
          inputs. Then re-run this command.",
         drifted.len()
     );
-    true
+    Ok(true)
 }
 
 /// Refuse the install hooks while an `[integrations.<name>]` block does not
@@ -2493,7 +2510,7 @@ fn settle_surfaced_record(
     linked: impl Iterator<Item = String>,
 ) -> anyhow::Result<()> {
     let dir = project_dir(root, project);
-    let mut recorded = crate::owned_state::surfaced_links(&dir);
+    let mut recorded = crate::owned_state::surfaced_links(&dir)?;
     recorded.extend(linked);
     if presents_project {
         let declared: BTreeSet<String> = compute_owned_set(root, project, manifest)
@@ -3279,7 +3296,8 @@ pub fn verify_surfacing_through(
 
     if presents_project {
         let declared: BTreeSet<String> = owned.keys().cloned().collect();
-        let recorded = crate::owned_state::surfaced_links(&project_dir(root, project));
+        let recorded =
+            crate::owned_state::surfaced_links(&project_dir(root, project)).unwrap_or_default();
         for link in undeclared_project_links_in(&session, root, project, manifest, &declared) {
             if recorded.contains(link.name()) {
                 issues.push(Issue {
@@ -3384,7 +3402,7 @@ pub fn verify_surfacing_through(
                         .map(|verdict| (verdict, write))
                         .map_err(anyhow::Error::from),
                 ),
-                Err(e) => Some(Err(e.into())),
+                Err(e) => Some(Err(e)),
             };
             if let Some(judged) = judged {
                 let (severity, message, safe_to_fix) = match judged {
@@ -5427,7 +5445,7 @@ mod tests {
                 "adopting must not rewrite the content it accepts"
             );
             assert_eq!(
-                check_owned_digest(tmp.path(), "Cargo.lock", b"version = 3\n"),
+                check_owned_digest(tmp.path(), "Cargo.lock", b"version = 3\n").unwrap(),
                 OwnedDigestCheck::Matches,
                 "the ledger must now attest what is on disk"
             );

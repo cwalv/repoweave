@@ -57,7 +57,7 @@ For resting state on disk, installing a newer `rwv` does not touch existing file
 | `version` and `submodules` keys in `rwv.toml` | Hand-authored by you | `rwv doctor --fix` renames them to `branch` and `recurse-submodules` and commits only that rename |
 | `rwv.lock` | Generated output | `rwv lock` writes a file that does not parse afresh, pinning nothing; `rwv member pin` gives each member its pin again |
 | What a workspace last aligned its members for | Written by `rwv` itself | `rwv update`, once in the weave root and once in each workweave |
-| `projects/<project>/.rwv-owned-digests` | Written by `rwv` itself | `rwv materialize`, once in the weave root and once in each workweave, rebuilds it (Step 11) |
+| `projects/<project>/.rwv-owned-digests` | Written by `rwv` itself | Every verb that decides from it refuses until `rwv materialize`, once in the weave root and once in each workweave, rebuilds it (Step 11) |
 | A weave branch with no record | Written by `rwv` itself | `rwv branch set-mode main declared` records the trunk; `rwv branch set-mode <project>--<name> feature --target main` records a workweave's branch |
 
 ## Names a machine consumer reads
@@ -292,13 +292,13 @@ A project created from now on records its `history` when it is made: `rwv init <
 
 ## Step 11 — the record of the generated files rwv accepted
 
-Each project directory holds `.rwv-owned-digests`, rwv's record of the generated files it last accepted there, such as the weave `Cargo.lock` of a project with `cargo-workspace` on. The file an earlier release wrote is in a format this release does not read. Until it is rebuilt, `rwv doctor` reports `unreadable-owned-state` for the project, and its managed-file drift and derived-state staleness checks report nothing there. No other verb rebuilds it, `rwv update` included. Run `rwv materialize` once in the weave root, and once from inside each workweave:
+Each project directory holds `.rwv-owned-digests`, rwv's record of the generated files it last accepted there, such as the weave `Cargo.lock` of a project with `cargo-workspace` on. The file an earlier release wrote is in a format this release does not read. Until it is rebuilt, every verb that decides from it refuses as `unreadable-owned-state`, naming `rwv materialize`, and `rwv doctor` reports the same kind as an error. `rwv update` does not read it, and does not rebuild it. Run `rwv materialize` once in the weave root, and once from inside each workweave:
 
 ```bash
 rwv materialize
 ```
 
-It re-derives the generated files the project has and records them afresh, and leaves an empty record where it has none.
+It empties the record, re-derives the generated files the project has, and names each one it records afresh as rwv's. A generated file you had edited is recorded with your edit; to drop the edit, remove the file and run `rwv materialize` again.
 
 ## Ending an operation an earlier release left
 

@@ -830,3 +830,47 @@ fn step_11_a_workweaves_doctor_reports_its_own_record() {
     let doctor = said(&weave.seat, &["doctor"]);
     assert!(!doctor.contains("unreadable-owned-state"), "{doctor}");
 }
+
+/// Step 11's refusal: over the record v0.26 left, a verb that decides from it
+/// refuses naming `rwv materialize`, as does `rwv doctor` with an error, and
+/// once `rwv materialize` has rebuilt the record each runs.
+#[test]
+fn step_11_verbs_that_read_the_record_refuse_until_materialize_rebuilds_it() {
+    let weave = current_weave(&[]);
+    let primary = weave.root.as_path();
+    let upstream = weave.root.parent().unwrap().join("upstream/owner/other");
+    std::fs::create_dir_all(&upstream).unwrap();
+    common::git_in(&upstream, &["init", "-b", "main"]);
+    std::fs::write(upstream.join("README.md"), "other\n").unwrap();
+    common::git_in(&upstream, &["add", "-A"]);
+    common::git_in(&upstream, &["commit", "-m", "initial"]);
+    let url = common::file_url(&upstream);
+    std::fs::write(weave.project().join(".rwv-owned-digests"), LEDGER_OF_V0_26).unwrap();
+
+    let refusing: [&[&str]; 2] = [
+        &["member", "add", &url, "--role", "owned"],
+        &["workweave", "create", "--project", PROJECT, "later"],
+    ];
+    for args in refusing {
+        let stderr = common::cli::refused(
+            &rwv(primary, args),
+            repoweave::refusal::RefusalKind::UnreadableOwnedState,
+        );
+        assert!(stderr.contains("`rwv materialize` rebuilds it"), "{stderr}");
+    }
+    let doctor = rwv(primary, &["doctor"]);
+    let reported = common::cli::describe(&doctor);
+    assert!(!doctor.status.success(), "{reported}");
+    assert!(
+        reported.contains("[error: unreadable-owned-state]")
+            && reported.contains("`rwv materialize`"),
+        "{reported}"
+    );
+
+    let rebuilt = succeed(primary, &["materialize"]);
+    assert!(rebuilt.contains("[reset]"), "{rebuilt}");
+    for args in refusing {
+        succeed(primary, args);
+    }
+    succeed(primary, &["doctor"]);
+}
