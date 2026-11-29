@@ -502,16 +502,23 @@ fn extraction_count_is_nonzero() {
 /// Every operation's resume line, with and without the consent the
 /// `interrupted-write-moved` refusal prints beside it, parses as a command:
 /// the refusal builds those lines from the operation's verb, so no extracted
-/// string reaches them.
+/// string reaches them. An adoption writes inside no checkout, so it has no
+/// such refusal and its resume takes no consent.
 #[test]
 fn every_operations_resume_line_and_its_abandon_parse() {
+    let parses = |line: &str| Cli::try_parse_from(line.split_whitespace()).is_ok();
     for verb in all_op_verbs() {
         let resume = repoweave::op_state::resume_command(verb);
-        for line in [resume.clone(), format!("{resume} --abandon-interrupted")] {
-            let args: Vec<&str> = line.split_whitespace().collect();
-            if let Err(e) = Cli::try_parse_from(&args) {
-                panic!("`{line}` does not parse: {e}");
+        assert!(parses(&resume), "`{resume}` does not parse");
+        let abandon = format!("{resume} --abandon-interrupted");
+        match verb {
+            repoweave::op_state::OpVerb::Adopt => {
+                assert!(
+                    !parses(&abandon),
+                    "`{abandon}` parses, but adopt has no write to abandon"
+                )
             }
+            _ => assert!(parses(&abandon), "`{abandon}` does not parse"),
         }
     }
 }
