@@ -671,12 +671,8 @@ fn a_mark_a_killed_git_leaves_reads_busy_until_it_is_removed_as_doctor_says() {
         assert!(Instant::now() < deadline, "the hook never ran");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let group = git.id();
-    let killed = std::process::Command::new("kill")
-        .args(["-KILL", &format!("-{group}")])
-        .status()
-        .unwrap();
-    assert!(killed.success());
+    let group = nix::unistd::Pid::from_raw(i32::try_from(git.id()).unwrap());
+    nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL).unwrap();
     git.wait().unwrap();
     let mark = project.join(".git").join("index.lock");
     assert!(mark.exists(), "fixture check: the killed git left its mark");
