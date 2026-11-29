@@ -2,7 +2,7 @@
 //! a git that can: reftable arrived in git 2.45, and the git floor is older.
 //!
 //! A file under `src/` or `tests/` that spells `--ref-format` or the word
-//! `reftable` as a format to initialise with must also name one of the gates
+//! `reftable` as a format to initialize with must also name one of the gates
 //! that skips the storage on an older git, so a loop over the formats cannot
 //! run `git init --ref-format=reftable` on a git that does not know it.
 //! `src/git.rs` holds the one gate for unit tests and
@@ -72,7 +72,7 @@ fn every_file_that_makes_a_repository_on_a_named_ref_format_names_its_gate() {
     let strays = ungated(&tree);
     assert!(
         strays.is_empty(),
-        "these files initialise a repository on a named ref format with no gate \
+        "these files initialize a repository on a named ref format with no gate \
          (`ref_storages()` in unit tests, `makes_reftable()` in integration tests): {strays:?}"
     );
 }
