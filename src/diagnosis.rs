@@ -2848,6 +2848,7 @@ pub enum Form {
     AddRemote,
     SetUrl,
     SetReferenceEditsAside,
+    SetReferenceEditsAsideUntracked,
     KeepEditsAsOwned,
     C18,
     C19,
@@ -2963,7 +2964,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 143] = [
+    pub const ALL: [Form; 144] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3021,6 +3022,7 @@ impl Form {
         Self::AddRemote,
         Self::SetUrl,
         Self::SetReferenceEditsAside,
+        Self::SetReferenceEditsAsideUntracked,
         Self::KeepEditsAsOwned,
         Self::C18,
         Self::C19,
@@ -3504,6 +3506,12 @@ impl Form {
             Self::SetReferenceEditsAside => &FormRow {
                 choice: C::SetReferenceEditsAside,
                 steps: &[Do(Action::SetAsideEdits(Including::Nothing))],
+                at: W::Checkout,
+                shipped: true,
+            },
+            Self::SetReferenceEditsAsideUntracked => &FormRow {
+                choice: C::SetReferenceEditsAside,
+                steps: &[Do(Action::SetAsideEdits(Including::Untracked))],
                 at: W::Checkout,
                 shipped: true,
             },
@@ -4158,9 +4166,11 @@ impl Form {
     /// set aside or the member stops being `reference`.
     fn for_reference(self) -> Option<[Self; 2]> {
         match self {
-            Self::C13 | Self::C13Untracked => {
-                Some([Self::SetReferenceEditsAside, Self::KeepEditsAsOwned])
-            }
+            Self::C13 => Some([Self::SetReferenceEditsAside, Self::KeepEditsAsOwned]),
+            Self::C13Untracked => Some([
+                Self::SetReferenceEditsAsideUntracked,
+                Self::KeepEditsAsOwned,
+            ]),
             _ => None,
         }
     }
