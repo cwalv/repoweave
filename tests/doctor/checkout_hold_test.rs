@@ -621,6 +621,7 @@ fn a_refusing_hooks_output_reaches_the_operator_after_git_exits() {
 
 /// The violations of `kind` a `doctor --json` run reports, as their sub-kind
 /// and the absolute path they name.
+#[cfg(unix)]
 fn findings(out: &Output, kind: &str) -> Vec<(String, String)> {
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     json["violations"]
