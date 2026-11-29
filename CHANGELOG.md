@@ -215,9 +215,9 @@ beyond that base onto <tip>`. A sync that merges still refuses.
 - A landing claim whose operation is no longer recorded is waited on while
   its lock is held, not taken over. A claim, a landing's or a state file's,
   whose holder is gone and whose removal leaves its name standing (something
-  holds it open, as a scanner may on Windows) is removed again within the
-  claim budget and then refused as `claim-left-standing`, naming the file,
-  where the takeover tried again without end.
+  holds it open, as a scanner may on Windows) is removed again, backing off,
+  within the claim budget, and then refused as `claim-left-standing`, naming
+  the file and what the last removal met.
 
 ### Restore points
 
@@ -373,13 +373,12 @@ released at once, not when the operating system next closes the file.
 
 New: `adopt-pool-differs`, `adopt-pool-occupied`, `adopt-shared-member`,
 `adopt-source-not-a-project`, `adopt-workweave-unverified`,
-`branch-not-splittable`, `changed-since-judged`, `conflict-markers-left`,
-`init-inside-weave`,
-`integration-swap-unavailable`, `interrupted-write-moved`,
-`repo-already-in-project`, `revision-not-found`,
+`branch-not-splittable`, `changed-since-judged`, `claim-left-standing`,
+`conflict-markers-left`, `init-inside-weave`, `integration-swap-unavailable`,
+`interrupted-write-moved`, `repo-already-in-project`, `revision-not-found`,
 `rival-integrations-enabled`, `selector-matched-nothing` and
-`unremovable-entries`. Removed:
-`ambiguous-workweave-address`, which nothing could reach.
+`unremovable-entries`. Removed: `ambiguous-workweave-address`, which nothing
+could reach.
 
 ## 0.26.1
 
