@@ -971,7 +971,7 @@ fn doctor_text_and_json(ws: &Path) -> (String, String) {
 
 /// A `url` that is neither a URL nor registry shorthand names no remote, so
 /// no clone of the member can be made; doctor reports it whether or not a
-/// clone is on disk, naming the `file://` spelling to write.
+/// clone is on disk, naming the setter that records the `file://` spelling.
 #[test]
 fn a_plain_path_url_is_reported_with_its_file_url() {
     let tmp = common::tempdir().unwrap();
@@ -984,34 +984,10 @@ fn a_plain_path_url_is_reported_with_its_file_url() {
 
     let (text, json) = doctor_text_and_json(&ws);
     assert!(json.contains("unresolvable-url"), "{json}");
-    assert!(
-        text.contains("`file:///srv/repos/acme/x`"),
-        "the finding names the spelling to write: {text}"
-    );
-
-    let spelled = common::advised_command(&text, "file://");
-    let manifest = ws.join("projects/my-project/rwv.toml");
-    let body = std::fs::read_to_string(&manifest).unwrap();
-    let findings_before = common::doctor_findings(&ws);
-    std::fs::write(
-        &manifest,
-        body.replace(
-            "url = \"/srv/repos/acme/x\"",
-            &format!("url = \"{spelled}\""),
-        ),
-    )
-    .unwrap();
-
-    let (_, json) = doctor_text_and_json(&ws);
-    assert!(!json.contains("unresolvable-url"), "{json}");
-    let new: Vec<String> = common::doctor_findings(&ws)
-        .into_iter()
-        .filter(|f| !findings_before.contains(f) && !f.starts_with("incomplete-lock"))
-        .collect();
     assert_eq!(
-        new,
-        ["dangling-reference  local/acme/x"],
-        "once the url names a remote, the missing clone is fetch's to repair"
+        common::advised_command(&text, "rwv member set-url"),
+        "rwv member set-url local/acme/x file:///srv/repos/acme/x",
+        "the finding names the setter and the spelling: {text}"
     );
 }
 

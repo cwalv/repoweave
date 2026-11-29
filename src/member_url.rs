@@ -301,15 +301,12 @@ fn judge_set_url(
     let vcs = crate::vcs::vcs_for(entry.vcs_type);
     let located = loaded.checkout(ctx, member);
     let dir = located.dir.as_path();
-    if !dir.exists() {
-        return Err(crate::untokened!(
-            Owed,
-            "{member}: clone missing on disk; run `rwv update` to re-materialize it, then re-run \
-         `rwv {VERB}`"
-        ));
-    }
-    let same = clone_url(&entry.url)?.names_same_remote(&clone_url(new)?);
-    let relink = if same {
+    let new_clone_url = clone_url(new)?;
+    let old_clone_url = clone_url(&entry.url).ok();
+    let same = old_clone_url
+        .as_ref()
+        .is_some_and(|old| old.names_same_remote(&new_clone_url));
+    let relink = if same || !dir.exists() || old_clone_url.is_none() {
         Relinking::Stays
     } else {
         if let crate::url_remote::Found::Taken(judged) =
@@ -409,6 +406,9 @@ impl SetUrl {
         eprintln!("rwv {VERB}: {member}: url {} -> {}", self.was.url, new);
         if let Some(lines) = self.relink.describe(vcs.as_ref(), member) {
             eprintln!("rwv {VERB}: {lines}");
+        }
+        if !dir.exists() {
+            eprintln!("rwv {VERB}: {member}: no clone on disk; `rwv update` clones it");
         }
         Ok(())
     }

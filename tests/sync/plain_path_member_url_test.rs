@@ -1,7 +1,8 @@
 //! A member whose `url` in `rwv.toml` is a plain path: no clone of it can be
 //! made, `rwv update` names the refusal on the member's own line and in its
-//! `--json` record, and `rwv doctor` names the one repair that works, writing
-//! the `url` as a `file://` URL. Following that repair, `rwv update` clones it.
+//! `--json` record, and `rwv doctor` names the one repair that works,
+//! `rwv member set-url` with the `file://` URL. Run as printed, it lets
+//! `rwv update` clone the member.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -58,6 +59,20 @@ impl Weave {
         .unwrap();
     }
 
+    fn committed(&self) {
+        let project = self.ws.join("projects/app");
+        common::git_in(&project, &["init", "-q", "-b", "main"]);
+        common::set_up_lock_driver(&project);
+        common::git_in(&project, &["add", "rwv.toml", ".gitattributes"]);
+        common::git_in(&project, &["commit", "-q", "-m", "app"]);
+        let out = run(&["branch", "set-mode", "main", "declared"], &self.ws);
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("main is declared"),
+            "the record is written before the member it cannot clone: {}",
+            text(&out)
+        );
+    }
+
     fn doctor_kinds(&self) -> Vec<String> {
         let out = run(&["doctor", "--json"], &self.ws);
         let report: serde_json::Value =
@@ -102,20 +117,31 @@ fn update_names_the_refusal_on_the_members_line_and_in_its_record() {
 }
 
 #[test]
-fn doctor_names_only_the_respelling_and_following_it_lets_update_clone() {
+fn doctor_names_the_setter_and_running_it_lets_update_clone() {
     let weave = Weave::with_url(|bare| bare.to_str().unwrap().to_owned());
+    weave.committed();
+    let refused = run(
+        &["member", "set-url", MEMBER, weave.bare.to_str().unwrap()],
+        &weave.ws,
+    );
+    assert!(
+        !refused.status.success(),
+        "no verb writes a plain path, so the fixture writes it by hand: {}",
+        text(&refused)
+    );
 
     assert_eq!(weave.doctor_kinds(), ["unresolvable-url"]);
     let out = run(&["doctor"], &weave.ws);
     let report = String::from_utf8_lossy(&out.stdout);
-    let file_url = common::file_url(&weave.bare);
+    assert!(!report.contains("dangling-reference"), "{}", text(&out));
+    let advised = common::advised_command(&report, "rwv member set-url");
     assert!(
-        report.contains(&format!("`{file_url}`")) && !report.contains("dangling-reference"),
-        "{}",
-        text(&out)
+        advised.ends_with(&common::file_url(&weave.bare)),
+        "{advised}"
     );
 
-    weave.write_url(&file_url);
+    let out = common::run_advised(&advised, &weave.ws);
+    assert!(out.status.success(), "{advised}: {}", text(&out));
     let out = run(&["update"], &weave.ws);
     assert!(out.status.success(), "{}", text(&out));
     assert!(weave.ws.join(MEMBER).join(".git").exists());

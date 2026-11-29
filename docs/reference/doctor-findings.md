@@ -1479,7 +1479,8 @@ another machine, and `rwv sync` into a weave without it. Doctor reports it wheth
 is on disk; when none is, this is the only finding for the entry, with no
 `dangling-reference` beside it.
 
-**What to do:** `rwv member set-url <path> <url>` records the entry's `url` as a URL. The message names the
+**What to do:** run the `rwv member set-url <path> <url>` the message prints: it records the entry's `url` as a
+URL, whether or not a clone is on disk, and `rwv update` then clones the member. The message names the
 `file://` spelling of an absolute path, which is how a local remote is written.
 `--fix` has no arm here because rwv cannot tell which remote you meant.
 

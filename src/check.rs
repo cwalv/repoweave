@@ -9408,8 +9408,8 @@ impl CheckViolation {
                 ProvenanceKind::UnresolvableUrl { manifest_url } => format!(
                     "{project}: {repo}: url `{manifest_url}` is neither a URL nor registry \
                          shorthand, so it names no remote and no clone of the member can be \
-                         made (report-only; write it in rwv.toml as a URL, `{file_url}` for a \
-                         local remote)",
+                         made (report-only; record it as a URL: `rwv member set-url {repo} \
+                         {file_url}` for a local remote)",
                     file_url = crate::path_spelling::file_url_suggestion(&manifest_url),
                 ),
                 ProvenanceKind::PlacementDisagreement {
