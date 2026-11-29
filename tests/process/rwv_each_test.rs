@@ -1334,6 +1334,13 @@ mod unix {
     fn on_a_terminal(mut cmd: Command) -> (std::process::Child, std::fs::File) {
         use std::os::unix::process::CommandExt;
         let pty = nix::pty::openpty(None, None).expect("a pty");
+        for fd in [&pty.master, &pty.slave] {
+            nix::fcntl::fcntl(
+                fd,
+                nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::FD_CLOEXEC),
+            )
+            .expect("the pty is kept from every other child");
+        }
         cmd.stdin(Stdio::from(pty.slave.try_clone().unwrap()))
             .stdout(Stdio::from(pty.slave.try_clone().unwrap()))
             .stderr(Stdio::from(pty.slave));
@@ -1476,9 +1483,18 @@ mod unix {
         /// everything it wrote: its last output can still be in the
         /// terminal's buffer, unread, when its exit is seen.
         fn wait_for(&mut self, child: &mut std::process::Child, what: &str) {
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
             while !self.shows(what) {
                 if let Some(status) = child.try_wait().unwrap() {
                     if let Some(reader) = self.reader.take() {
+                        while !reader.is_finished() {
+                            assert!(
+                                std::time::Instant::now() < deadline,
+                                "ended ({status}) but the terminal stayed open; it showed {:?}",
+                                self.shown.lock().unwrap()
+                            );
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
                         reader.join().unwrap();
                     }
                     assert!(
@@ -1488,9 +1504,25 @@ mod unix {
                     );
                     return;
                 }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "never showed {what:?}; terminal showed {:?}",
+                    self.shown.lock().unwrap()
+                );
                 std::thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+
+    fn ended_within(child: &mut std::process::Child, bound: Duration) -> bool {
+        let deadline = std::time::Instant::now() + bound;
+        while std::time::Instant::now() < deadline {
+            if child.try_wait().unwrap().is_some() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
     }
 
     #[test]
@@ -1498,7 +1530,19 @@ mod unix {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "printf 'said\\n'"]);
         let (mut child, master) = on_a_terminal(cmd);
-        child.wait().unwrap();
+        // XNU drains a terminal's controlling process's output before that
+        // process's exit completes; Linux lets it exit with the output unread.
+        if cfg!(target_os = "macos") {
+            assert!(
+                !ended_within(&mut child, Duration::from_secs(1)),
+                "a controlling process ended with its output unread"
+            );
+        } else {
+            assert!(
+                ended_within(&mut child, Duration::from_secs(60)),
+                "the command never ended"
+            );
+        }
         let mut screen = Screen::mirror(master);
         screen.wait_for(&mut child, "said");
     }

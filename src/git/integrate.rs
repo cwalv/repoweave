@@ -2019,7 +2019,7 @@ mod tests {
             d,
             &[
                 "-c",
-                "sequence.editor=sed -i 1abreak",
+                "sequence.editor=perl -i -pe '$_ .= \"break\\n\" if $. == 1'",
                 "rebase",
                 "-i",
                 "--onto",
