@@ -161,8 +161,15 @@ drops; nothing reads a tombstone as a restore point before then.
 rwv abort
 rwv abort --leave-target
 rwv abort --discard-unreadable-record
+rwv abort --abandon-interrupted
 rwv abort --json
 ```
+
+`--abandon-interrupted` ends each write the operation began that a kill or a
+failed step cut short and that can no longer be finished, because the checkout
+moved since: that checkout is left as it stands, what the write held is kept as
+a restore point (`rwv restore-point list`), and abort restores everything else.
+Without it, such a write refuses the abort, naming this spelling.
 
 `abort` reads everything else it needs from `.rwv-op`. `--leave-target` ends a landing whose
 target something else moved: the source is restored and the target is left as it
