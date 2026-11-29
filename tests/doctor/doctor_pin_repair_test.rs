@@ -262,3 +262,116 @@ fn pin_diverged_is_cleared_by_the_advised_member_pin() {
 
     assert!(!f.pin_sub_kinds().contains(&"diverged".to_owned()));
 }
+
+/// A checkout behind its pin: the second advised verb, `rwv member pin`
+/// with the checkout's commit already spelled out, pins the commit the
+/// checkout is at. Catches advice that names any other commit.
+#[test]
+fn pin_behind_is_cleared_by_the_advised_member_pin() {
+    let f = fixture();
+    let second = f.commit("second");
+    git_in(&f.repo, &["push", "-q", "origin", "main"]);
+    f.lock_at(&second);
+    git_in(&f.repo, &["reset", "-q", "--hard", &f.first]);
+    assert!(f.pin_sub_kinds().contains(&"behind".to_owned()));
+
+    let command = f.advised("behind", "rwv member pin", &[]);
+    f.run(&command);
+
+    assert_eq!(f.pin_sub_kinds(), Vec::<String>::new());
+    assert_eq!(git_in(&f.repo, &["rev-parse", "HEAD"]), f.first);
+    let lock = std::fs::read_to_string(f.project().join("rwv.lock")).unwrap();
+    assert!(
+        lock.contains(&f.first),
+        "the lock pins the checkout:\n{lock}"
+    );
+}
+
+/// A checkout and a pin that each hold what the other lacks: the second
+/// advised verb takes the remote's branch, which holds the pin, and keeps the
+/// checkout's own commit in a restore point. Catches advice naming a verb
+/// that leaves a diverged checkout where it is, as a bare `rwv update` does.
+#[test]
+fn pin_diverged_is_cleared_by_the_advised_reset_to_upstream() {
+    let f = fixture();
+    let second = f.commit("second");
+    git_in(&f.repo, &["push", "-q", "origin", "main"]);
+    f.lock_at(&second);
+    git_in(&f.repo, &["reset", "-q", "--hard", &f.first]);
+    let third = f.commit("third");
+    assert!(f.pin_sub_kinds().contains(&"diverged".to_owned()));
+
+    let command = f.advised("diverged", "rwv update", &[]);
+    f.run(&command);
+
+    assert_eq!(f.pin_sub_kinds(), Vec::<String>::new());
+    assert_eq!(git_in(&f.repo, &["rev-parse", "HEAD"]), second);
+    let kept = git_in(
+        &f.repo,
+        &["for-each-ref", "--format=%(objectname)", "refs/rwv/"],
+    );
+    assert!(
+        kept.lines().any(|tip| tip == third),
+        "the checkout's own commit is kept in a restore point:\n{kept}"
+    );
+}
+
+/// A commit in a feature workweave's member that nothing else holds: doctor
+/// warns, naming `rwv land`, and the landing, run as printed in the
+/// workweave, records the commit in the target's lock. Catches a land that
+/// leaves the commit unpinned.
+#[test]
+fn pin_unpinned_in_a_feature_is_cleared_by_the_advised_land() {
+    let f = fixture();
+    common::rwv()
+        .args(["workweave", "create", "feat"])
+        .current_dir(f.root())
+        .assert()
+        .success();
+    let seat = f
+        .root()
+        .parent()
+        .unwrap()
+        .join(".workweaves")
+        .join("p--feat");
+    let member = seat.join(OWNED);
+    std::fs::write(member.join("feature"), "feature").unwrap();
+    git_in(&member, &["add", "feature"]);
+    git_in(&member, &["commit", "-qm", "feature"]);
+    let feature = git_in(&member, &["rev-parse", "HEAD"]);
+
+    let out = common::rwv()
+        .arg("doctor")
+        .current_dir(&seat)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let line = text
+        .lines()
+        .find(|l| l.contains("[warning: pin/unpinned]"))
+        .unwrap_or_else(|| panic!("doctor warns of the unpinned commit:\n{text}"));
+    let command = common::advised_command(line, "rwv land");
+    let landed = common::run_advised(&command, &seat);
+    assert!(
+        landed.status.success(),
+        "`{command}` failed:\n{}{}",
+        String::from_utf8_lossy(&landed.stdout),
+        String::from_utf8_lossy(&landed.stderr)
+    );
+
+    let committed = git_in(f.project(), &["show", "HEAD:rwv.lock"]);
+    assert!(
+        committed.contains(&feature),
+        "the target's lock records the landed commit:\n{committed}"
+    );
+    let after = common::rwv()
+        .arg("doctor")
+        .current_dir(&seat)
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&after.stdout).contains("pin/unpinned"),
+        "{}",
+        String::from_utf8_lossy(&after.stdout)
+    );
+}
