@@ -240,3 +240,80 @@ fn a_shared_branch_published_with_the_change_refuses_and_names_a_branch_without_
     assert_eq!(tip(&weave.member, "main"), carried, "main is not moved");
     assert_eq!(tip(&weave.member, "origin/main"), carried);
 }
+
+fn run_printed_set_branch(weave: &Weave, refusal: &str, branch: &str, rev: &str) {
+    let args = common::cli::printed_rwv_command(
+        refusal,
+        "member set-branch",
+        &[("<branch>", branch), ("<rev>", rev)],
+    );
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    ok(&weave.primary, &args);
+}
+
+#[test]
+fn the_printed_set_branch_gives_a_refused_split_a_branch_of_its_own_and_the_lock_then_commits() {
+    let weave = weave();
+    let (_, carried) = on_environment(&weave);
+    common::git_in(&weave.member, &["checkout", "-q", "env-x"]);
+    std::fs::write(weave.member.join("other.txt"), "other").unwrap();
+    common::git_in(&weave.member, &["add", "other.txt"]);
+    common::git_in(
+        &weave.member,
+        &["commit", "-q", "-m", "env-x: something the checkout lacks"],
+    );
+    common::git_in(&weave.member, &["checkout", "-q", "main"]);
+    let out = run(&weave.primary, &["member", "split-branch", MEMBER]);
+    assert_eq!(out.status.code(), Some(1));
+
+    run_printed_set_branch(
+        &weave,
+        &String::from_utf8_lossy(&out.stderr),
+        "env-mine",
+        &carried,
+    );
+
+    assert_eq!(tip(&weave.member, "env-mine"), carried);
+    ok(&weave.primary, &["lock", "--commit"]);
+}
+
+#[test]
+fn the_printed_set_branch_clears_a_published_shared_branch_refusal() {
+    let weave = weave();
+    let (_, carried) = on_environment(&weave);
+    common::git_in(&weave.member, &["push", "-q", "origin", "main"]);
+    let out = run(&weave.primary, &["member", "split-branch", MEMBER]);
+    assert_eq!(out.status.code(), Some(1));
+
+    run_printed_set_branch(
+        &weave,
+        &String::from_utf8_lossy(&out.stderr),
+        "env-mine",
+        &carried,
+    );
+
+    assert_eq!(tip(&weave.member, "env-mine"), carried);
+    assert_eq!(tip(&weave.member, "main"), carried, "main is left as it is");
+    ok(&weave.primary, &["lock", "--commit"]);
+}
+
+#[test]
+fn the_printed_lock_commit_records_what_a_member_with_nothing_to_split_carries() {
+    let weave = weave();
+    commit_in(&weave.member, "main: a change of main's own");
+    let out = run(&weave.primary, &["member", "split-branch", MEMBER]);
+    assert_eq!(out.status.code(), Some(1));
+    let printed = common::cli::printed_rwv_command(
+        &String::from_utf8_lossy(&out.stderr),
+        "lock --commit",
+        &[],
+    );
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    assert!(status(&weave).contains("pin unpinned"));
+
+    ok(&weave.primary, &printed);
+
+    let said = status(&weave);
+    assert!(!said.contains("pin unpinned"), "{said}");
+    ok(&weave.primary, &["lock"]);
+}

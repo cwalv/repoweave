@@ -313,7 +313,7 @@ pub fn run(
                 )),
                 Splitting::Nothing => refused.push(format!(
                     "{member}: carries no commits only {own} holds on a branch another live \
-                     weave branch declares"
+                     weave branch declares; `rwv lock --commit` records its commits where they are"
                 )),
             },
             None => refused.push(format!("{member}: has no pin to split from")),

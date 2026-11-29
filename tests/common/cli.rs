@@ -135,3 +135,23 @@ pub fn refused(out: &Output, expected: impl Into<Refusal>) -> String {
     }
     stderr
 }
+
+/// The `rwv` command a refusal prints in backticks and starts with `verb`,
+/// with each `<placeholder>` in `fills` replaced, as the argument list a run
+/// takes.
+pub fn printed_rwv_command(said: &str, verb: &str, fills: &[(&str, &str)]) -> Vec<String> {
+    let line = said
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|span| span.starts_with(&format!("rwv {verb}")))
+        .unwrap_or_else(|| panic!("no printed `rwv {verb}` command in:\n{said}"));
+    line.split_whitespace()
+        .skip(1)
+        .map(|word| {
+            fills
+                .iter()
+                .fold(word.to_owned(), |word, (from, to)| word.replace(from, to))
+        })
+        .collect()
+}

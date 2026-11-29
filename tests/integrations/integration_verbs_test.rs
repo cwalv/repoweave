@@ -664,3 +664,54 @@ fn swap_of_a_swapped_pair_changes_nothing() {
     assert!(said.contains("already off"), "{said}");
     assert_eq!(commits(&w), before);
 }
+
+#[test]
+fn the_printed_set_enabled_turns_one_of_two_non_rivals_on_by_itself() {
+    let w = weave();
+    let out = run(&w, &["integration", "swap", "npm-workspaces", "go-work"]);
+    let said = common::cli::refused(
+        &out,
+        repoweave::refusal::RefusalKind::IntegrationSwapUnavailable,
+    );
+    assert!(
+        said.contains("`rwv integration set-enabled <name> <true|false>`"),
+        "{said}"
+    );
+
+    succeeded(&run(&w, &["integration", "set-enabled", "go-work", "true"]));
+
+    assert!(committed_manifest(&w).contains("[integrations.go-work]"));
+    assert_eq!(status(&w), "");
+}
+
+#[test]
+fn the_printed_set_enabled_lets_the_refused_swap_then_succeed() {
+    let w = weave();
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "npm-workspaces", "false"],
+    ));
+    let out = run(
+        &w,
+        &["integration", "swap", "npm-workspaces", "pnpm-workspaces"],
+    );
+    let said = common::cli::refused(
+        &out,
+        repoweave::refusal::RefusalKind::IntegrationSwapUnavailable,
+    );
+    assert!(
+        said.contains("`rwv integration set-enabled pnpm-workspaces true`"),
+        "{said}"
+    );
+
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "pnpm-workspaces", "true"],
+    ));
+
+    succeeded(&run(
+        &w,
+        &["integration", "swap", "npm-workspaces", "pnpm-workspaces"],
+    ));
+    assert_eq!(status(&w), "");
+}

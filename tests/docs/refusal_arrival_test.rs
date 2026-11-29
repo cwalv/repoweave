@@ -259,6 +259,43 @@ fn a_missing_creation_param_routes_to_its_token() {
     assert_routes_to(&stderr, "missing-creation-param");
 }
 
+/// The refusal's printed repair, with its placeholder filled, finishes the
+/// create it refused.
+#[test]
+fn the_printed_param_flag_finishes_the_refused_create() {
+    let tmp = common::tempdir().unwrap();
+    let ws = plain_weave(tmp.path());
+    let root = tmp.path().join("local-root");
+    std::fs::create_dir_all(&root).unwrap();
+    let base = [
+        "member",
+        "add",
+        "local",
+        "--new",
+        "--param",
+        "owner=acme",
+        "--param",
+        "repo=fresh",
+    ];
+    let stderr = refusal_stderr(&base, &ws);
+    let words: Vec<&str> = stderr.split_whitespace().collect();
+    let at = words
+        .windows(2)
+        .position(|pair| pair[0] == "--param" && pair[1].starts_with("root=<"))
+        .unwrap_or_else(|| panic!("the refusal prints no `--param root=<..>`:\n{stderr}"));
+    let root_param = words[at + 1].replace("<value>", &root.display().to_string());
+    let out = common::rwv()
+        .args(base)
+        .args(["--param", &root_param])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let manifest = std::fs::read_to_string(ws.join("projects/web-app/rwv.toml")).unwrap();
+    assert!(manifest.contains("fresh"), "{manifest}");
+}
+
 /// A `root` that does not exist — one of several conditions
 /// `unusable-creation-param` covers; this is the one that needs no upstream
 /// state to drive.

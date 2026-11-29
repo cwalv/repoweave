@@ -290,6 +290,36 @@ fn a_destination_that_already_lists_the_member_is_refused_naming_the_remove() {
 }
 
 #[test]
+fn the_printed_remove_leaves_the_member_in_the_destination_alone() {
+    let w = weave();
+    let bare = w._tmp.path().join("origin/acme/util.git");
+    cli::succeed(
+        &[
+            "member",
+            "add",
+            &common::file_url(&bare),
+            "--project",
+            "tools",
+        ],
+        &w.ws,
+    );
+    let said = refused(&w, &["member", "move", &w.member, "--to", "tools"]);
+    let printed = cli::printed_rwv_command(&said, "member remove", &[]);
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+
+    cli::succeed(&printed, &w.ws);
+
+    assert!(!manifest(&w.ws, "app").contains(&w.member));
+    assert!(!lock(&w.ws, "app").contains(&w.member));
+    assert!(manifest(&w.ws, "tools").contains(&w.member));
+    let again = refused(&w, &["member", "move", &w.member, "--to", "tools"]);
+    assert!(
+        again.ends_with("rwv explain repo-not-in-manifest\n"),
+        "{again}"
+    );
+}
+
+#[test]
 fn a_member_moves_back_and_several_move_at_once() {
     let w = weave();
     let bare = w._tmp.path().join("origin/acme/second.git");
