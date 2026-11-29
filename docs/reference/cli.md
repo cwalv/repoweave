@@ -139,8 +139,6 @@ Move projects of another weave into this one, each named by its directory in tha
 
 `rwv abort` puts back what the run moved, in the reverse order: this weave's links, the workweaves' pointers, the clones, the project repo, then the other weave's selection and links.
 
-`rwv adopt --continue --abandon-interrupted` ends each write the adoption began that a kill or a failed step cut short and that can no longer be finished: it leaves the checkout as it stands, keeps what the write held as a restore point, and goes on.
-
 `--json` prints one envelope once the adoption is done, with what its steps print on stderr: the `source` weave, each of the `projects` (`project`, `from`, `to`), each of the `members` with the `clone` this weave now holds (`moved` or `kept`) and where the incoming one stood (`from`), the `workweaves` re-pointed, and the project it `activated`, absent where one was active already. See [JSON envelope convention](#--json-envelope-convention).
 
 ### `rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>] [--json]`
