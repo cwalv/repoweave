@@ -71,8 +71,8 @@ Clones the project repo from a source, reads its `rwv.lock`, and clones
 every member at the recorded SHA.
 
 - *Per-repo policy from role?* Yes — role determines which repos are
-  cloned (`--no-reference` skips `reference` members), and the manifest
-  knows which SHA each one targets.
+  cloned (`--role` selects members by role, and `--repo` names them), and
+  the manifest knows which SHA each one targets.
 - *Cross-repo dependency ordering?* The project repo must come first
   to read the manifest and the lock; member repos follow.
 - *rwv-owned state?* The lock is read; `.rwv-active` and the weave-root
