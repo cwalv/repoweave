@@ -1,0 +1,1 @@
+{"version": "0.27.0", "range": {"from_tag": "v0.25.0", "to_version": "0.27.0"}, "date": "2026-11-29", "items": 658, "findings": {"coverage": 20, "repair_test": 21, "claim": 14, "register": 3, "allowlist": 2}, "open_regression": 0, "filed": 61}
