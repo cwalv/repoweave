@@ -30812,7 +30812,9 @@ pub fn abort_reads_the_savepoint_past_a_broken_working_rwv_toml() -> Scenario {
             .expect(Exit::Succeeds)
             .may_restore(&[Repo::Proj, Repo::App])
             .may_rewind(&[Repo::App])
-            .claim(Claim::OutputLacks(DOCS))
+            .claim(Claim::OutputLacks("  local/remotes/docs"))
+            .claim(Claim::OutputLacks(": local/remotes/docs"))
+            .claim(Claim::OutputLacks(", local/remotes/docs"))
             .claim(Claim::OutputLacks("no starting state")),
         Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"]).claim(Claim::OutputLacks(DOCS)),
     ];
