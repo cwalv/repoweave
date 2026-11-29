@@ -7890,6 +7890,66 @@ fn siblings_at_one_commit_are_carried_to_one_commit_is_green() {
 }
 
 #[test]
+fn siblings_at_one_commit_meet_the_next_second_between_the_first_replay_and_the_rest() {
+    let steps = scenarios::siblings_at_one_commit_are_carried_to_one_commit().steps;
+    let held = steps
+        .iter()
+        .position(|step| {
+            matches!(
+                &step.action,
+                runner::Action::RwvPaused {
+                    point: "carry-composed",
+                    ..
+                }
+            )
+        })
+        .expect("the sync is held after its first replay");
+    let released = steps
+        .iter()
+        .position(|step| matches!(&step.action, runner::Action::Release("carrying")))
+        .expect("the held sync is released");
+    assert!(
+        steps[held..released]
+            .iter()
+            .any(|step| matches!(step.action, runner::Action::NextSecond)),
+        "a second replay made in the first one's second would share its hash, \
+         and the scenario would pass whether or not the sibling's carry was reused"
+    );
+}
+
+#[test]
+fn the_next_second_step_leaves_the_commits_either_side_of_it_in_different_seconds() {
+    let sandbox = Sandbox::new(Seed::default());
+    let primary = Place::Primary(Machine::A);
+    runner::run_in(
+        &sandbox,
+        Scenario {
+            name: "commits either side of the next second",
+            seed: Seed::default(),
+            steps: vec![
+                Step::commit(&primary, Repo::App, "first"),
+                Step::next_second(),
+                Step::commit(&primary, Repo::App, "second"),
+                Step::next_second(),
+                Step::commit(&primary, Repo::App, "third"),
+                Step::next_second(),
+                Step::commit(&primary, Repo::App, "fourth"),
+            ],
+        },
+    )
+    .assert_green();
+    let stamps = sandbox.git_ok(
+        &sandbox.checkout(&primary, Repo::App),
+        &["log", "-4", "--reverse", "--format=%ct"],
+    );
+    let stamps: Vec<u64> = stamps.lines().map(|line| line.parse().unwrap()).collect();
+    assert!(
+        stamps.windows(2).all(|pair| pair[0] < pair[1]),
+        "commits with the step between each are stamped {stamps:?}"
+    );
+}
+
+#[test]
 fn a_project_carry_follows_its_member_recomposed_across_a_stop_is_green() {
     runner::run(scenarios::a_project_carry_follows_its_member_recomposed_across_a_stop())
         .assert_fully_decided_green();

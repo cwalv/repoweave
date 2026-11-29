@@ -243,6 +243,11 @@ pub enum Action {
     /// The held process is killed where it stands, as an interrupted run is:
     /// whatever it left behind is what the next step meets.
     Kill(&'static str),
+    /// Sleeps a whole second, so the wall clock ends in a later whole second
+    /// than the one the step began in, with no clock read. Git stamps a
+    /// commit to the second, so a replay made after this step cannot come
+    /// out with the same hash as one made before.
+    NextSecond,
     /// From here, every rwv spawned writes the points it passes to the
     /// sandbox's point trace, until the step that turns it off.
     TracePoints(bool),
@@ -1218,6 +1223,14 @@ impl Step {
         )
     }
 
+    pub fn next_second() -> Step {
+        Step::new(
+            "the clock passes into the next second",
+            Action::NextSecond,
+            Expect::succeeds(),
+        )
+    }
+
     pub fn kill(handle: &'static str) -> Step {
         Step::new(
             format!("kill {handle}"),
@@ -2074,6 +2087,10 @@ impl Run<'_> {
                 }
                 None => (false, format!("nothing is held as {handle}")),
             },
+            Action::NextSecond => {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                (true, String::new())
+            }
             Action::TracePoints(on) => {
                 sb.trace_points(*on);
                 (true, String::new())

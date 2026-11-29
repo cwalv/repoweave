@@ -28467,7 +28467,7 @@ pub fn siblings_at_one_commit_are_carried_to_one_commit() -> Scenario {
     };
     steps.extend([
         Step::rwv_paused(&ww("w1"), &["sync"], "carry-composed", "carrying"),
-        Step::git(&ww("w1"), Repo::App, &["-c", "alias.nap=!sleep 1.2", "nap"]),
+        Step::next_second(),
         Step::release("carrying")
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("carried 'w3' along")),
