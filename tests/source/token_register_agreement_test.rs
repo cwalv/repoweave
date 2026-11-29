@@ -125,6 +125,11 @@ const INTENDED_REUSE: &[(&str, &[&str], &str)] = &[
         "a project's workweave index does not parse",
     ),
     (
+        "unreadable-owned-state",
+        &["doctor", "refusal"],
+        "a project's record of the generated files rwv accepted does not parse",
+    ),
+    (
         "unreadable-op-record",
         &["doctor", "refusal"],
         "an operation record this rwv cannot read",

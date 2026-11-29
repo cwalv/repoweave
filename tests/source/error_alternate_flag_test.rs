@@ -55,7 +55,7 @@ const EXCEPTIONS: &[Exception] = &[
     },
     Exception {
         file: "activate.rs",
-        function: "reset_ledger_no_generator_rebuilt",
+        function: "rebuild_unreadable_ledger",
         count: 1,
         reason: "`error` is the `String` `reset_unreadable_ledger` returns, already \
                  rendered",
