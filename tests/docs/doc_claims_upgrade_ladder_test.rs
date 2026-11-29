@@ -716,6 +716,7 @@ fn a_checkout_v0_26_left_set_back_reads_as_on_no_branch_with_plain_edits() {
 fn step_4_run_in_order_leaves_a_committed_lock_a_landing_reads() {
     let weave = current_weave(&[]);
     let primary = weave.root.as_path();
+    // raw lock bytes: a lock in a format the builder no longer writes.
     std::fs::write(
         weave.project().join("rwv.lock"),
         "repos:\n  local/owner/lib: deadbeef\n",

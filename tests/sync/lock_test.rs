@@ -2054,6 +2054,7 @@ fn a_lock_commit_that_moves_no_pin_is_summarized_as_no_changes() {
     let project_dir = ws.workspace.join("projects").join(&ws.project_name);
     let lock_path = project_dir.join("rwv.lock");
     let lock = std::fs::read_to_string(&lock_path).unwrap();
+    // raw lock bytes: the builder's own lock with one url altered, bytes it would not write.
     std::fs::write(&lock_path, lock.replace("\"url\": \"", "\"url\": \"x-")).unwrap();
     common::git_in(&project_dir, &["commit", "-qam", "stale url"]);
 
