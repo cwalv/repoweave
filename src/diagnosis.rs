@@ -2179,6 +2179,13 @@ pub struct ChoiceRow {
 }
 
 impl ChoiceId {
+    /// Whether its lines from several repos of one report are one command:
+    /// each repo's flag added to the same verb, which refuses the repos
+    /// whose flags it lacks.
+    fn joins_repos(self) -> bool {
+        matches!(self, Self::Republish)
+    }
+
     pub fn row(self) -> &'static ChoiceRow {
         match self {
             Self::C1 => &ChoiceRow {
@@ -4925,6 +4932,9 @@ impl Judged {
 pub struct Report {
     lines: Vec<Judged>,
     notes: Vec<String>,
+    /// Lines a joining choice's command carries beyond those its judged
+    /// repos offer: the flags the refused run was already given.
+    joined_also: Vec<String>,
 }
 
 impl Report {
@@ -4978,7 +4988,45 @@ impl Report {
                 .map(|line| line.for_project(project))
                 .collect(),
             notes: self.notes,
+            joined_also: self.joined_also,
         }
+    }
+
+    /// Carry `line` in the command of each joining choice this report offers,
+    /// as one more repo's part of it.
+    pub fn join_also(&mut self, line: impl Into<String>) {
+        let line = line.into();
+        if !self.joined_also.contains(&line) {
+            self.joined_also.push(line);
+        }
+    }
+
+    /// Each joining choice this report offers, with the one command its lines
+    /// make together.
+    fn joined(&self) -> Vec<(ChoiceId, String)> {
+        let mut parts: Vec<(ChoiceId, Vec<String>)> = Vec::new();
+        for judged in self.ordered() {
+            for offered in judged.choices.iter().filter(|o| o.choice.joins_repos()) {
+                let slot = match parts
+                    .iter()
+                    .position(|(choice, _)| *choice == offered.choice)
+                {
+                    Some(i) => i,
+                    None => {
+                        parts.push((offered.choice, Vec::new()));
+                        parts.len() - 1
+                    }
+                };
+                parts[slot].1.extend(offered.run.iter().cloned());
+            }
+        }
+        parts
+            .into_iter()
+            .map(|(choice, mut lines)| {
+                lines.extend(self.joined_also.iter().cloned());
+                (choice, joined_command(&lines))
+            })
+            .collect()
     }
 
     pub fn extend(&mut self, judged: Option<Judged>) {
@@ -5012,6 +5060,9 @@ impl Report {
                     self.add(judged);
                 }
                 self.notes.extend(report.notes);
+                for line in report.joined_also {
+                    self.join_also(line);
+                }
                 Ok(())
             }
             Err(err) => Err(err),
@@ -5072,7 +5123,12 @@ impl Report {
                         out.len() - 1
                     }
                 };
-                for line in &offered.run {
+                let joined = self.joined();
+                let run = match joined.iter().find(|(choice, _)| *choice == offered.choice) {
+                    Some((_, command)) => std::slice::from_ref(command),
+                    None => offered.run.as_slice(),
+                };
+                for line in run {
                     if !out[slot].2.contains(line) {
                         out[slot].2.push(line.clone());
                     }
@@ -5153,8 +5209,41 @@ impl Report {
     }
 
     pub fn output(&self) -> Vec<JudgedOutput> {
-        self.ordered().into_iter().map(Judged::output).collect()
+        let joined = self.joined();
+        self.ordered()
+            .into_iter()
+            .map(|judged| {
+                let mut output = judged.output();
+                for (offered, out) in judged.choices.iter().zip(&mut output.choices) {
+                    if let Some((_, command)) = joined.iter().find(|(c, _)| *c == offered.choice) {
+                        out.run = vec![command.clone()];
+                    }
+                }
+                output
+            })
+            .collect()
     }
+}
+
+/// `lines`, each one verb with one repo's flags, as that verb with every
+/// repo's flags once: `rwv push --overwrite a` and `rwv push --overwrite b`
+/// make `rwv push --overwrite a --overwrite b`.
+fn joined_command(lines: &[String]) -> String {
+    let Some(first) = lines.first() else {
+        return String::new();
+    };
+    let verb = &first[..first.find(" --").unwrap_or(first.len())];
+    let mut flags: Vec<&str> = Vec::new();
+    for line in lines {
+        let flag = line.strip_prefix(verb).unwrap_or(line).trim();
+        if !flag.is_empty() && !flags.contains(&flag) {
+            flags.push(flag);
+        }
+    }
+    std::iter::once(verb)
+        .chain(flags)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The choices `forms` print as a report's tail, in the shape a refusal prints

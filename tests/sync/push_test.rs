@@ -1871,6 +1871,150 @@ fn a_member_overwrite_whose_own_project_branch_is_republished_runs() {
     );
 }
 
+/// A workweave whose feature `x` is published, then rebased by `rwv sync` onto
+/// a `main` that moved: its member and its project repo each diverge from
+/// their push branch, a `rebased` restore point holding each published tip.
+/// Returns the workweave.
+fn synced_after_publishing(ws: &common::PushWorkspace) -> std::path::PathBuf {
+    let made = rwv()
+        .args(["workweave", "create", "--project", &ws.project_name, "w1"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let seat = std::path::PathBuf::from(
+        String::from_utf8_lossy(&made.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("workweave w1: "))
+            .expect("the workweave's path is printed")
+            .trim(),
+    );
+    advance(&seat.join("local/org/a"), "feature.txt");
+    for args in [
+        &["lock", "--commit"][..],
+        &["branch", "rename", "x"],
+        &["push"],
+    ] {
+        rwv().args(args).current_dir(&seat).assert().success();
+    }
+    advance(&ws.workspace.join("local/org/a"), "main-moves.txt");
+    rwv()
+        .args(["lock", "--commit"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .success();
+    rwv()
+        .args(["sync", "--history", "linear"])
+        .current_dir(&seat)
+        .assert()
+        .success();
+    seat
+}
+
+/// The one republish command a refused push prints, read from its choices.
+fn printed_republish(stderr: &str) -> String {
+    let mut lines = stderr
+        .lines()
+        .skip_while(|line| !line.contains("republish rwv's own rebase"));
+    lines.next();
+    let printed: Vec<&str> = lines
+        .take_while(|line| line.starts_with("    "))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        printed.len(),
+        1,
+        "one republish command, got {printed:?}:\n{stderr}"
+    );
+    printed[0].to_owned()
+}
+
+/// `line` as printed, run where the refused push ran.
+fn run_as_printed(at: &Path, line: &str) -> std::process::Output {
+    let args: Vec<&str> = line.split_whitespace().collect();
+    assert_eq!(args.first(), Some(&"rwv"), "{line}");
+    rwv().args(&args[1..]).current_dir(at).output().unwrap()
+}
+
+/// Two repos diverged from their push branches need one republish: the push
+/// prints it once, naming both, and that line, run as printed, publishes both
+/// and leaves nothing diverged.
+#[test]
+fn the_republish_a_push_prints_for_two_diverged_repos_runs_as_printed() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let seat = synced_after_publishing(&ws);
+
+    let out = rwv().args(["push"]).current_dir(&seat).output().unwrap();
+    let stderr = common::cli::refused(&out, State::PushBranchDiverged);
+    let line = printed_republish(&stderr);
+    assert!(line.contains("--overwrite local/org/a"), "{line}");
+    assert!(line.contains("--overwrite projects/alpha"), "{line}");
+    let json = rwv()
+        .args(["push", "--json"])
+        .current_dir(&seat)
+        .output()
+        .unwrap();
+    let envelope: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let republish: Vec<&serde_json::Value> = envelope["refused"]
+        .as_array()
+        .expect("refused is an array")
+        .iter()
+        .flat_map(|judged| judged["choices"].as_array().into_iter().flatten())
+        .filter(|choice| {
+            choice["phrase"]
+                .as_str()
+                .is_some_and(|p| p.contains("republish rwv's own rebase"))
+        })
+        .collect();
+    assert_eq!(republish.len(), 2, "{envelope:#}");
+    for choice in republish {
+        assert_eq!(choice["run"], serde_json::json!([line]), "{envelope:#}");
+    }
+
+    let ran = run_as_printed(&seat, &line);
+    assert!(
+        ran.status.success(),
+        "{line}:\n{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(
+        member_tip_on_remote(&ws),
+        common::git_in(seat.join("local/org/a"), &["rev-parse", "HEAD"])
+    );
+    rwv().args(["push"]).current_dir(&seat).assert().success();
+}
+
+/// A push given one repo's `--overwrite` that the other's divergence still
+/// refuses prints the republish with the flag it was given and the one it
+/// lacks, and that line runs.
+#[test]
+fn the_republish_a_push_prints_carries_the_overwrite_it_was_given() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let seat = synced_after_publishing(&ws);
+
+    let out = rwv()
+        .args(["push", "--overwrite", "local/org/a"])
+        .current_dir(&seat)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let line = printed_republish(&stderr);
+    assert!(line.contains("--overwrite local/org/a"), "{line}");
+    assert!(line.contains("--overwrite projects/alpha"), "{line}");
+
+    let ran = run_as_printed(&seat, &line);
+    assert!(
+        ran.status.success(),
+        "{line}:\n{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
 /// The gate judges every pin the project branch's lock holds: a member not
 /// materialized here cannot place its pin, so the branch is withheld.
 #[test]

@@ -877,6 +877,14 @@ fn judge(
             refusals.note(failure);
         }
     }
+    for operand in request.overwrite.named() {
+        let bound = BTreeMap::from([("<repo>", operand.to_string())]);
+        for choice in crate::diagnosis::choices(pvcs, &[Form::Republish], &bound) {
+            for line in choice.run {
+                refusals.join_also(line);
+            }
+        }
+    }
     match (result, refusals.is_empty()) {
         (Err(e), true) => Err((reported, e)),
         (_, false) => {
