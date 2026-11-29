@@ -1763,6 +1763,7 @@ impl Run<'_> {
                 if path.exists() {
                     return (false, format!("{} already exists", path.display()));
                 }
+                // raw lock bytes: a new file the step names, which the VCS does not track; the write is the subject.
                 std::fs::write(&path, content).unwrap();
                 (true, String::new())
             }
