@@ -839,7 +839,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 .bind("<b>", sync.source_name())
                 .doctor_fix_for(source_text.as_deref(), sync.source_name())
                 .by_verb("sync")
-                .where_checked_out(vcs, views, dir, &sync.source_name(), &sync.project)?;
+                .where_checked_out(vcs, views, dir, sync.source_name(), &sync.project)?;
             return Err(judging.judge(vcs).refused());
         }
     };

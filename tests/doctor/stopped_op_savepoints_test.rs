@@ -899,7 +899,7 @@ fn a_gone_registration_held_by_a_stopped_sync_is_judged_once_the_abort_ends_it()
     );
     assert_eq!(
         common::git_in(&stopped.seat.lib, &["rev-parse", "--show-toplevel"]),
-        std::fs::canonicalize(&stopped.seat.lib)
+        repoweave::path_spelling::resolve(&stopped.seat.lib)
             .unwrap()
             .display()
             .to_string()

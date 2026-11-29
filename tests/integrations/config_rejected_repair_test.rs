@@ -86,7 +86,7 @@ fn run_printed(text: &str, prefix: &str, ws: &Path) -> String {
         .or_else(|| text.find(prefix))
         .unwrap_or_else(|| panic!("no `{prefix}` printed: {text}"));
     let rest = &text[at..];
-    let end = rest.find(|c| c == '`' || c == '\n').unwrap_or(rest.len());
+    let end = rest.find(['`', '\n']).unwrap_or(rest.len());
     let line = &rest[..end];
     let args = words(&line["rwv ".len()..]);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();

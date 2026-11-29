@@ -681,7 +681,7 @@ fn a_mark_a_killed_git_leaves_reads_busy_until_it_is_removed_as_doctor_says() {
     assert!(mark.exists(), "fixture check: the killed git left its mark");
 
     let busy = findings(&w.run(&["doctor", "--json"]), "checkout-busy");
-    let at = std::fs::canonicalize(&project)
+    let at = repoweave::path_spelling::resolve(&project)
         .unwrap()
         .display()
         .to_string();
