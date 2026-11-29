@@ -294,6 +294,7 @@ fn the_documented_order_takes_a_v0_25_0_weave_to_a_clean_doctor() {
     succeed(primary, &["branch", "set-mode", "main", "declared"]);
     succeed(primary, &["branch", "set-history", "linear"]);
     succeed(primary, &["update"]);
+    succeed(primary, &["materialize"]);
     let named: Vec<String> = violations(primary)
         .into_iter()
         .filter(|v| v["kind"] == "unmigrated-workweave")
@@ -314,6 +315,7 @@ fn the_documented_order_takes_a_v0_25_0_weave_to_a_clean_doctor() {
         ],
     );
     succeed(primary, &["-C", seat_arg, "update"]);
+    succeed(primary, &["-C", seat_arg, "materialize"]);
 
     succeed(primary, &["doctor", "--fix"]);
     let left = violations(primary);
@@ -748,4 +750,76 @@ fn step_4_run_in_order_leaves_a_committed_lock_a_landing_reads() {
     let said = common::cli::describe(&out);
     assert!(!said.contains("unparseable-project"), "{said}");
     assert!(!said.contains("failed to parse"), "{said}");
+}
+
+/// The generated-file record v0.26 wrote: one entry per file, keyed by name at
+/// the top level.
+const LEDGER_OF_V0_26: &str = r#"{
+  "Cargo.lock": {
+    "digest": "sha256:67b018c6d9bae768c02f33bc53a399234abceff4e7d70cc1479edc96ce0a0c92",
+    "inputs": {
+      "projects/web-app/rwv.toml": "sha256:ba5e1eb4821ef1e762535360f60374fee7ed109b64efcb3cfa5945ac4fbb0067"
+    }
+  }
+}
+"#;
+
+/// Step 11: the record v0.26 left in the primary's project directory and in a
+/// workweave's is reported by `rwv doctor` naming `rwv materialize`, outlives
+/// `rwv update`, and is gone from each once `rwv materialize` runs there.
+#[test]
+fn step_11_materialize_in_each_seat_rebuilds_the_record_v0_26_left() {
+    let weave = current_weave(&[]);
+    let seats = [weave.root.clone(), weave.seat.clone()];
+    for seat in &seats {
+        std::fs::write(
+            seat.join("projects")
+                .join(PROJECT)
+                .join(".rwv-owned-digests"),
+            LEDGER_OF_V0_26,
+        )
+        .unwrap();
+    }
+    let reported = |seat: &Path| said(seat, &["doctor"]).contains("unreadable-owned-state");
+    for seat in &seats {
+        let doctor = said(seat, &["doctor"]);
+        assert!(
+            doctor.contains("unreadable-owned-state") && doctor.contains("`rwv materialize`"),
+            "{doctor}"
+        );
+        succeed(seat, &["update"]);
+        assert!(reported(seat), "rwv update leaves the record unread");
+    }
+    for seat in &seats {
+        succeed(seat, &["materialize"]);
+    }
+    for seat in &seats {
+        let doctor = said(seat, &["doctor"]);
+        assert!(!doctor.contains("unreadable-owned-state"), "{doctor}");
+    }
+}
+
+/// Step 11 in a workweave: the record its own project directory holds is the
+/// one its `rwv doctor` reports and its `rwv materialize` rebuilds, whatever
+/// the primary's holds.
+#[test]
+fn step_11_a_workweaves_doctor_reports_its_own_record() {
+    let weave = current_weave(&[]);
+    let record = weave
+        .seat
+        .join("projects")
+        .join(PROJECT)
+        .join(".rwv-owned-digests");
+    std::fs::write(&record, LEDGER_OF_V0_26).unwrap();
+    let doctor = said(&weave.seat, &["doctor"]);
+    assert!(
+        doctor.contains("unreadable-owned-state")
+            && doctor.contains(&record.canonicalize().unwrap().display().to_string()),
+        "{doctor}"
+    );
+    let primary = said(&weave.root, &["doctor"]);
+    assert!(!primary.contains("unreadable-owned-state"), "{primary}");
+    succeed(&weave.seat, &["materialize"]);
+    let doctor = said(&weave.seat, &["doctor"]);
+    assert!(!doctor.contains("unreadable-owned-state"), "{doctor}");
 }

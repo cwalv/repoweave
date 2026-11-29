@@ -5343,7 +5343,6 @@ pub fn scan_workweave_tree_integrity(
     // checks that follow are unchanged from the pre-registry era except
     // that they now iterate over every recorded container.
     violations.extend(scan_registry_reconciliation(views, ws_root));
-    violations.extend(scan_unreadable_owned_state(ws_root));
 
     // Enumerate every unique container to scan for marker-shape issues.
     let containers = workweave_containers_for_scan(ws_root);
@@ -14829,6 +14828,7 @@ fn collect_doctor_violations(
     }
 
     violations.extend(scan_workweave_tree_integrity(views, ctx.primary_path()));
+    violations.extend(scan_unreadable_owned_state(workspace_dir));
     violations.extend(scan_confusable_siblings(
         ctx.primary_path(),
         &input.projects,

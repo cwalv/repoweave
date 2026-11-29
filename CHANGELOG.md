@@ -14,6 +14,12 @@ finish it with `--continue`, or end it with `rwv abort`, on the release that
 started it before upgrading. Left in progress, it is refused as
 `unreadable-op-record`, and the refusal prints the lines that end it.
 
+A project directory's `.rwv-owned-digests`, written by an earlier release, is
+in a format this release does not read: `rwv doctor` reports
+`unreadable-owned-state`, and its managed-file drift and staleness checks
+report nothing for the project until `rwv materialize`, run once in the weave
+root and once in each workweave, rebuilds it.
+
 ### Breaking: spellings that change
 
 - `rwv status` exits 3 when part of what it reports could not be read: a

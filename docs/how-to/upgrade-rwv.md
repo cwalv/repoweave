@@ -26,6 +26,7 @@ rwv -C <primary> workweave create <name> --project <project> --dir <workweave>
 rwv -C <primary> branch set-mode main declared   # record the trunk (Step 6)
 rwv -C <primary> branch set-history linear       # say how the trunk accepts landings: linear, merge or ff-only (Step 10)
 rwv -C <primary> update                          # record what this workspace aligns its members for (Step 7)
+rwv -C <primary> materialize                     # rebuild the record of the generated files rwv accepted (Step 11)
 rwv -C <primary> doctor --all                    # names each workweave still to migrate, with its line
 rwv -C <primary> materialize --remove-undeclared-links   # optional: unlink retired go.sum root symlink (Step 5)
 
@@ -34,6 +35,7 @@ rwv -C <workweave> doctor --fix                  # its own rwv.toml member keys 
 rwv -C <workweave> branch set-mode feature --target main   # record its branch (Step 6)
 rwv -C <workweave> branch set-history linear     # only a workweave that other workweaves land into: the trunk's value (Step 10)
 rwv -C <workweave> update                        # (Step 7)
+rwv -C <workweave> materialize                   # (Step 11)
 
 # 6. The primary again:
 rwv -C <primary> doctor --fix       # drops the starting states an ended operation left, keeping as a restore point each tip no branch reaches
@@ -55,6 +57,7 @@ For resting state on disk, installing a newer `rwv` does not touch existing file
 | `version` and `submodules` keys in `rwv.toml` | Hand-authored by you | `rwv doctor --fix` renames them to `branch` and `recurse-submodules` and commits only that rename |
 | `rwv.lock` | Generated output | `rwv lock` writes a file that does not parse afresh, pinning nothing; `rwv member pin` gives each member its pin again |
 | What a workspace last aligned its members for | Written by `rwv` itself | `rwv update`, once in the weave root and once in each workweave |
+| `projects/<project>/.rwv-owned-digests` | Written by `rwv` itself | `rwv materialize`, once in the weave root and once in each workweave, rebuilds it (Step 11) |
 | A weave branch with no record | Written by `rwv` itself | `rwv branch set-mode main declared` records the trunk; `rwv branch set-mode <project>--<name> feature --target main` records a workweave's branch |
 
 ## Names a machine consumer reads
@@ -286,6 +289,16 @@ rwv -C <workweave> branch set-history linear
 ```
 
 A project created from now on records its `history` when it is made: `rwv init <name> --history <h>` and `rwv clone <source> --init-manifest --history <h>` both require it, so only projects made by an earlier release need this step.
+
+## Step 11 — the record of the generated files rwv accepted
+
+Each project directory holds `.rwv-owned-digests`, rwv's record of the generated files it last accepted there, such as the weave `Cargo.lock` of a project with `cargo-workspace` on. The file an earlier release wrote is in a format this release does not read. Until it is rebuilt, `rwv doctor` reports `unreadable-owned-state` for the project, and its managed-file drift and derived-state staleness checks report nothing there. No other verb rebuilds it, `rwv update` included. Run `rwv materialize` once in the weave root, and once from inside each workweave:
+
+```bash
+rwv materialize
+```
+
+It re-derives the generated files the project has and records them afresh, and leaves an empty record where it has none.
 
 ## Ending an operation an earlier release left
 
