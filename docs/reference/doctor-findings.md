@@ -917,8 +917,10 @@ machine's absolute path.
 
 **What to do:** if this weave root moved, `rwv doctor --fix` from the new root
 carries the workweave, when the primary's index records it; see
-[`stale-registry-entry`](#stale-registry-entry). A copy on another machine is
-removed, or adopted as a standalone weave by deleting its marker.
+[`stale-registry-entry`](#stale-registry-entry). A copy on another machine
+cannot stand on its own, since a workweave's checkouts are linked to the stores
+its primary holds: copy out the files you need and remove it, and for a weave of
+your own run `rwv clone` with the project's url in an empty directory.
 
 #### `foreign-primary-other-workspace`
 

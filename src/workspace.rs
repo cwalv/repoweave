@@ -2355,11 +2355,13 @@ impl MarkerDefect<PathBuf> {
                 "{} names primary: {}, which is not a weave root. \
                  If the weave moved, run `rwv doctor --fix` from its new location; \
                  the primary's index names this workweave and `--fix` reattaches it. \
-                 A copied or rsync'd workweave tree is the other usual cause: delete \
-                 {} to adopt this tree as a standalone weave.",
+                 If the primary is gone, as it is for a workweave tree copied away from \
+                 it, this tree cannot stand on its own: a workweave's checkouts are \
+                 linked to the stores its primary holds. Its files are still here to copy \
+                 from; for a weave of your own, run `rwv clone <the project's url>` in an \
+                 empty directory.",
                 marker_path,
                 primary.display(),
-                marker_path
             ),
             MarkerDefect::Legacy { primary } => format!(
                 "{} is a legacy workweave marker, written by an earlier release (YAML, or \
@@ -3916,8 +3918,8 @@ mod tests {
             "must offer the repair: {msg}"
         );
         assert!(
-            msg.contains("standalone weave"),
-            "must offer the adopt-as-standalone exit: {msg}"
+            msg.contains("`rwv clone <the project's url>`"),
+            "must offer a weave of the operator's own: {msg}"
         );
     }
 
@@ -4033,8 +4035,8 @@ mod tests {
             "must offer the repair: {msg}"
         );
         assert!(
-            msg.contains("standalone weave"),
-            "must offer the adopt-as-standalone exit: {msg}"
+            msg.contains("`rwv clone <the project's url>`"),
+            "must offer a weave of the operator's own: {msg}"
         );
     }
 
@@ -5612,9 +5614,11 @@ mod tests {
             "the refusal must name the value that does not verify; got: {err}"
         );
         assert!(
-            err.contains("primary:") && err.contains("delete"),
-            "the refusal must name both exits — repair the marker, or delete \
-             it to adopt the tree standalone; got: {err}"
+            err.contains("primary:")
+                && err.contains("rwv doctor --fix")
+                && err.contains("rwv clone"),
+            "the refusal must name both exits — carry the moved weave, or clone \
+             a weave of one's own; got: {err}"
         );
     }
 

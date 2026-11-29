@@ -246,3 +246,79 @@ fn a_weave_with_no_workweave_carries_its_urls_by_the_root_it_remembers() {
     let again = must(&moved, &["doctor", "--fix"]);
     assert!(!again.contains("re-pointed"), "{again}");
 }
+
+/// The refusal's printed repair, `rwv doctor --fix` run from the weave's new
+/// location, is what lets the refused verb run again in the workweave.
+#[test]
+fn a_seat_refused_after_its_weave_moved_runs_again_once_the_printed_fix_runs() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    must(
+        &primary,
+        &["workweave", "create", "--project", "app", "feat"],
+    );
+    let seat = sandbox.join(".workweaves").join("app--feat");
+    let moved = sandbox.join("moved");
+    std::fs::rename(&primary, &moved).unwrap();
+
+    let refused = rwv_in(&seat, &["status"]);
+    let said = common::cli::refused(&refused, repoweave::refusal::RefusalKind::DanglingPrimary);
+    assert!(
+        said.contains("run `rwv doctor --fix` from its new location"),
+        "{said}"
+    );
+
+    must(&moved, &["doctor", "--fix"]);
+    let status = must(&seat, &["status"]);
+    assert!(status.contains("app--feat"), "{status}");
+}
+
+/// The refusal's other exit: a workweave tree copied away from its primary
+/// cannot stand on its own, so the refusal sends the operator to a weave of
+/// their own, made by the `rwv clone` it prints, where the refused verb runs.
+#[test]
+fn a_copied_seat_refused_for_a_missing_primary_is_replaced_by_the_printed_clone() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    must(
+        &primary,
+        &["workweave", "create", "--project", "app", "feat"],
+    );
+    common::git_in(
+        primary.join("projects/app"),
+        &["push", "-q", "origin", "HEAD"],
+    );
+    let seat = sandbox.join(".workweaves").join("app--feat");
+    let copy = sandbox.join("copy");
+    let copied = std::process::Command::new("cp")
+        .args(["-a"])
+        .arg(&seat)
+        .arg(&copy)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    std::fs::remove_dir_all(&primary).unwrap();
+
+    let refused = rwv_in(&copy, &["status"]);
+    let said = common::cli::refused(&refused, repoweave::refusal::RefusalKind::DanglingPrimary);
+    let printed = "rwv clone <the project's url>";
+    assert!(
+        said.contains(&format!("`{printed}` in an empty directory")),
+        "{said}"
+    );
+
+    let own = sandbox.join("own");
+    std::fs::create_dir(&own).unwrap();
+    let url = common::file_url(&ws.project_bare);
+    let clone: Vec<&str> = printed
+        .replace("<the project's url>", &url)
+        .leak()
+        .split_whitespace()
+        .skip(1)
+        .collect();
+    must(&own, &clone);
+    let status = must(&own, &["status"]);
+    assert!(status.contains(MEMBER), "{status}");
+}

@@ -32,7 +32,7 @@ rwv status: could not read the branch records of project app: <sandbox>/.workwea
 $ rwv workweave list
 target: project app (.rwv-active)
 $ rwv status
-Error: <sandbox>/.workweaves/app--feat/.rwv-workweave names primary: <sandbox>/ws, which is not a weave root. If the weave moved, run `rwv doctor --fix` from its new location; the primary's index names this workweave and `--fix` reattaches it. A copied or rsync'd workweave tree is the other usual cause: delete <sandbox>/.workweaves/app--feat/.rwv-workweave to adopt this tree as a standalone weave.
+Error: <sandbox>/.workweaves/app--feat/.rwv-workweave names primary: <sandbox>/ws, which is not a weave root. If the weave moved, run `rwv doctor --fix` from its new location; the primary's index names this workweave and `--fix` reattaches it. If the primary is gone, as it is for a workweave tree copied away from it, this tree cannot stand on its own: a workweave's checkouts are linked to the stores its primary holds. Its files are still here to copy from; for a weave of your own, run `rwv clone <the project's url>` in an empty directory.
 
 rwv explain dangling-primary
 [exit 1]

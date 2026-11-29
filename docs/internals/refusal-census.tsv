@@ -389,7 +389,7 @@ src/views.rs	(untokened:internal-invariant)	-	1
 src/workspace.rs	(untokened:owed)	-	2
 src/workspace.rs	cwd-in-inactive-project	tests/weave/project_and_source_spelling_test.rs	1
 src/workspace.rs	dangling-active-project	-	1
-src/workspace.rs	dangling-primary	-	1
+src/workspace.rs	dangling-primary	tests/weave/weave_moved_test.rs	1
 src/workspace.rs	legacy-workweave-marker	tests/doctor/unreadable_op_record_test.rs	2
 src/workspace.rs	marker-binding-disagreement	tests/weave/refusal_repair_test.rs	1
 src/workspace.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	3

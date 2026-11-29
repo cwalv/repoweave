@@ -330,8 +330,10 @@ cannot tell a moved primary from a deleted one.
 **Exits.** If the weave root moved, run `rwv doctor --fix` from its new
 location: the primary's workweave index still names this workweave, and
 `--fix` reattaches its checkouts to the primary's clones and writes the marker
-anew. If the primary was deleted, this workweave is orphaned: retire the
-directory, or delete the marker to adopt the tree as a standalone weave.
+anew. If the primary is gone, deleted or left behind when the tree was copied,
+the tree cannot stand on its own: a workweave's checkouts are linked to the
+stores its primary holds. Its files are still there to copy from; for a weave
+of your own, run `rwv clone` with the project's url in an empty directory.
 
 **Where this sits.** [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).
 

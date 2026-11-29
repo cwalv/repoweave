@@ -887,6 +887,44 @@ fn a_branch_in_the_pre_flat_shape_refuses_a_create_with_its_route() {
     assert!(!tmp.path().join(".workweaves/web-app--old").exists());
 }
 
+/// The refusal's exit for a branch the operator made in that shape: renamed
+/// out of the way, as the refusal says it may be, the create it refused runs.
+#[test]
+fn a_hand_made_branch_in_the_pre_flat_shape_renamed_away_lets_the_create_run() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    let member = ws.join("github/org/repo");
+    common::git_in(&member, &["branch", "web-app--old/x"]);
+    let out = rwv()
+        .args(["workweave", "create", "--project", "web-app", "old"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, RefusalKind::PreFlatBranchShape);
+    assert!(
+        stderr.contains("a branch you made yourself is yours to rename or delete"),
+        "{stderr}"
+    );
+
+    common::git_in(&member, &["branch", "-m", "web-app--old/x", "mine-x"]);
+    let out = rwv()
+        .args(["workweave", "create", "--project", "web-app", "old"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(tmp.path().join(".workweaves/web-app--old").exists());
+    assert_eq!(
+        common::git_in(&member, &["rev-parse", "mine-x"]),
+        common::git_in(&member, &["rev-parse", "HEAD"]),
+        "the renamed branch is the operator's, kept as it was"
+    );
+}
+
 /// `rwv update` in a workweave, placing a member the workweave lacks on the
 /// workweave's branch, refuses the same way when that member holds a branch
 /// in the pre-flat shape.
