@@ -20,7 +20,7 @@ const USAGE: &str = "usage:
                   [--mut-walkaway-marks-planned] [--mut-finish-overwrites]
                   [--mut-restore-index-unchecked] [--mut-c5-unchecked]
                   [--mut-head-lock-unadvised] [--mut-fix-leaves-ended-outside]
-                  [--mut-fix-from-elsewhere-releases] [COMMON]
+                  [--mut-fix-from-elsewhere-releases] [--mut-held-stop-refused] [COMMON]
   rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--reruns N] [--warrant]
                   [--mut-finish-overwrites] [--mut-backup-unkeyed] [--mut-warrant-unkept]
                   [--mut-no-group-rule] [--mut-recover-ignores-moved] [COMMON]
@@ -180,6 +180,7 @@ fn carry_cfg(a: &Args) -> Result<carry::Cfg, String> {
             restore_names_k_only: a.has("--mut-restore-names-k-only"),
             fix_leaves_ended_outside: a.has("--mut-fix-leaves-ended-outside"),
             fix_from_elsewhere_releases: a.has("--mut-fix-from-elsewhere-releases"),
+            held_stop_refused: a.has("--mut-held-stop-refused"),
         },
     })
 }
@@ -972,6 +973,7 @@ const RELEASE: &[&str] = &[
     "carry --init0 0 --init1 0 --edits 0 --kills 1 --unanchors 1 --mut-recover-skips-reanchor --expect WRONG-WRITE",
     "carry --init0 0 --init1 0 --edits 1 --kills 2 --walkaways 1 --unanchors 1 --mut-restore-names-k-only --expect WRONG-WRITE",
     "carry --init0 0 --init1 0 --edits 0 --resets 1 --mut-fix-leaves-ended-outside --expect RECOVERY-FAILS",
+    "carry --init0 0 --init1 0 --edits 1 --seat 1 --concurrent --kills 0 --mut-held-stop-refused --expect RECOVERY-FAILS",
     "carry --each-init --edits 1 --resets 1 --kills 1 --mut-fix-from-elsewhere-releases --max-states 8000000 --jobs 8",
     "carry --edits 1 --concurrent --resets 1 --kills 1 --init0 0 --init1 0 --mut-fix-from-elsewhere-releases --max-states 8000000",
     "bracket set-aside --edits 0 --moves 0 --kills 1 --unanchors 1 --mut-recover-skips-reanchor --expect WRONG-WRITE",

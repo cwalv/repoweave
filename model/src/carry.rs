@@ -48,6 +48,10 @@ pub struct Mutants {
     /// the checkout's own workspace; this run shows the place is not what
     /// keeps the release safe.
     pub fix_from_elsewhere_releases: bool,
+    /// The carry's verb refuses a stop held on the branch (moved again
+    /// with conflicts standing, gone, or checked out elsewhere) instead of
+    /// resuming it.
+    pub held_stop_refused: bool,
 }
 
 /// What the branch's move does to path 1: path 0 is always edited by it.
@@ -622,6 +626,12 @@ fn start(s: &mut S, cfg: &Cfg) -> String {
                     proc(s).o = r.at;
                     goto(s, Pc::C0);
                     "set back: bring(BranchTip { Carry })".into()
+                }
+                Stop::ConflictsBeforeMovingOn | Stop::BranchGone | Stop::BranchElsewhere
+                    if cfg.mutants.held_stop_refused =>
+                {
+                    end(s);
+                    "held stop: refused Unsupported".into()
                 }
                 Stop::ConflictsBeforeMovingOn | Stop::BranchGone | Stop::BranchElsewhere => {
                     if unmerged(&s.ix) {

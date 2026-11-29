@@ -88,6 +88,11 @@ A violation prints the shortest trace from an initial state, and for
   `--mut-restore-names-k-only`, a restore marker naming its backups by name
   alone). The bracket explorer does the same for a set-aside's backup
   (`bracket set-aside --unanchors`).
+  A carry stopped on a hold (its branch moved again with conflicts
+  standing, gone, or checked out elsewhere, by another seat with `--seat`
+  and `--concurrent`) is resumed by the carry's own verb run again; one
+  that refuses it (`--mut-held-stop-refused`) leaves the advised recovery
+  cycling, `RECOVERY-FAILS`.
   With `--resets`, the operator moves HEAD with git while a stop waits,
   so the checkout's record names a stop the checkout no longer stands at
   (ended outside); `rwv doctor --fix` releases that record, and a fix that
