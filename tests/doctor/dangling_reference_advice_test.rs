@@ -154,6 +154,31 @@ fn a_checkout_gone_from_disk_is_restored_by_update() {
     );
 }
 
+/// A repo that is genuinely gone: the `rwv member remove` the finding prints
+/// drops the entry, and nothing is left reported.
+#[test]
+fn a_checkout_gone_for_good_is_dropped_by_the_advised_member_remove() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _url) = weave_with_misplaced_member(&tmp);
+    std::fs::remove_dir_all(common::under(&ws, "local/acme/old")).unwrap();
+    let advice = dangling_advice(&ws, "local/acme/old");
+    let command = common::advised_command(&advice, "rwv member remove");
+    assert_eq!(command, "rwv member remove local/acme/old");
+
+    let out = common::run_advised(&command, &ws);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    assert!(
+        !kinds(&ws).iter().any(|(k, _)| k == "dangling-reference"),
+        "{:?}",
+        kinds(&ws)
+    );
+}
+
 /// The checkout moved to where its URL places it, and the entry not yet
 /// re-keyed: the clone there is the entry's, not an orphan, and the repair is
 /// the `rwv member place` the finding prints, which keeps the pin and leaves

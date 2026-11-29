@@ -8789,8 +8789,8 @@ impl CheckViolation {
             } => format!(
                 "dangling reference in {project}: {repo} — \
                      listed in rwv.toml but not cloned on disk; \
-                     run `rwv update` from the workspace to re-materialize \
-                     missing manifest members, then re-run `rwv doctor` to verify"
+                     run `rwv update` from the workspace to re-materialize it, or \
+                     `rwv member remove {repo}` drops the entry if the repo is gone"
             ),
             CheckViolation::DanglingReference {
                 project,

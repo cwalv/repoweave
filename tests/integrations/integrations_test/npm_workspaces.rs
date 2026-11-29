@@ -973,3 +973,49 @@ fn s6_npm_4_deactivate_handles_marker_and_lockfile() {
         "hand-written package-lock.json must survive (no marker → no removal)"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn the_set_enabled_the_tool_missing_finding_names_clears_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir_all(ws.join("projects/app")).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    write_file(
+        &ws,
+        "github/acme/server/package.json",
+        "{\"name\": \"server\", \"version\": \"0.1.0\"}\n",
+    );
+    write_file(
+        &ws,
+        "projects/app/rwv.toml",
+        &one_integration_rwv_toml("npm-workspaces"),
+    );
+    write_file(&ws, ".rwv-active", "app\n");
+    common::make_project_repo(&ws.join("projects/app"));
+    std::os::unix::fs::symlink(which::which("git").unwrap(), bin.join("git")).unwrap();
+    let rwv = |args: &[&str]| {
+        common::rwv()
+            .args(args)
+            .current_dir(&ws)
+            .env("PATH", bin.display().to_string())
+            .output()
+            .expect("rwv should run")
+    };
+    let finding = |out: &std::process::Output| {
+        tool_missing_message(&String::from_utf8_lossy(&out.stdout), "npm-workspaces")
+    };
+
+    let message = finding(&rwv(&["doctor", "--json"])).expect("npm is off the path");
+    let advised = common::advised_command(&message, "rwv integration set-enabled");
+    assert_eq!(advised, "rwv integration set-enabled npm-workspaces false");
+    let ran = common::run_advised_with_env(
+        &advised,
+        &ws,
+        &[("PATH".to_owned(), bin.display().to_string())],
+    );
+    assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+
+    assert_eq!(finding(&rwv(&["doctor", "--json"])), None);
+}

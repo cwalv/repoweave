@@ -91,7 +91,13 @@ pub(crate) fn tool_missing_issue<I: crate::integration::DrivesTool>(
     Some(crate::integration::Issue {
         source: crate::integration::IssueSource::integration(integration.name()),
         severity: crate::integration::Severity::Warning,
-        message: format!("{} is not on PATH{consequence}", I::TOOL).into(),
+        message: format!(
+            "{} is not on PATH{consequence}; install it, or `rwv integration set-enabled {} \
+             false` turns this integration off for the project",
+            I::TOOL,
+            integration.name()
+        )
+        .into(),
         kind: crate::integration::IssueKind::ToolMissing,
         safe_to_fix: true,
     })
