@@ -233,7 +233,7 @@ fn still_reads(path: &Path, seen: &[u8]) -> bool {
 }
 
 fn left_standing(path: &Path, removal: Option<std::io::Error>) -> anyhow::Error {
-    let said = removal.map_or_else(String::new, |e| format!(" The last removal said: {e}."));
+    let said = removal.map_or_else(String::new, |e| format!(" The last removal said: {e:#}."));
     crate::refusal::refusal(
         crate::refusal::RefusalKind::ClaimLeftStanding,
         format!(
