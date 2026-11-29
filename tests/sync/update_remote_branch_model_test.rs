@@ -527,3 +527,46 @@ fn a_continue_pins_a_branch_merged_as_refs_before_the_stop_and_its_detached_chec
     .unwrap();
     assert_eq!(lock["repositories"][lib]["version"], main.as_str());
 }
+
+#[test]
+fn an_update_that_cannot_file_a_starting_state_does_not_start() {
+    let lib = "github/acme/a-lib";
+    let ws = common::build_workspace("my-app", &[(lib, "owned")]);
+    let bare = ws.manifest_bares[0].1.clone();
+    let lib_dir = ws.workspace.join(lib);
+    push_from_a_clone_of(&bare, "lib-remote.txt", "remote");
+    commit_file(&lib_dir, "lib-local.txt", "local");
+    let local = common::git_in(&lib_dir, &["rev-parse", "HEAD"]);
+    common::git_in(&lib_dir, &["update-ref", "refs/rwv/pre-op", "HEAD"]);
+
+    let out = rwv()
+        .args(["update", "--remote", "--merge-upstream"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::StartingStateUnfiled);
+    assert!(
+        stderr.contains("so the operation did not start"),
+        "{stderr}"
+    );
+    assert_eq!(common::git_in(&lib_dir, &["rev-parse", "HEAD"]), local);
+    let project = ws.workspace.join("projects").join(&ws.project_name);
+    for repo in [&project, &lib_dir] {
+        assert_eq!(
+            common::git_in(repo, &["for-each-ref", "refs/rwv/pre-op/"]),
+            "",
+            "{}",
+            repo.display()
+        );
+    }
+    assert!(!ws.workspace.join(".rwv-op").exists());
+    assert!(!ws.workspace.join(".rwv-op-lease").exists());
+
+    common::git_in(&lib_dir, &["update-ref", "-d", "refs/rwv/pre-op"]);
+    rwv()
+        .args(["update", "--remote", "--merge-upstream"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .success();
+    assert_ne!(common::git_in(&lib_dir, &["rev-parse", "HEAD"]), local);
+}

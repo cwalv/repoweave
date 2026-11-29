@@ -531,3 +531,38 @@ fn a_pull_that_merges_a_drop_it_cannot_prune_says_which_checkout_it_kept_and_why
     );
     assert!(weave.member().join("scratch.txt").is_file());
 }
+
+#[test]
+fn a_pull_that_cannot_file_a_starting_state_does_not_start() {
+    let weave = weave();
+    std::fs::write(weave.project().join("local.txt"), "mine\n").unwrap();
+    weave.git_project(&["add", "local.txt"]);
+    weave.git_project(&["commit", "-m", "mine"]);
+    let mine = weave.git_project(&["rev-parse", "HEAD"]);
+    let new_member = weave.forge_member_commit("member-work.txt");
+    weave.forge_project_commit(None, Some(&new_member));
+    let member_before = weave.git_member(&["rev-parse", "HEAD"]);
+    weave.git_project(&["update-ref", "refs/rwv/pre-op", "HEAD"]);
+
+    let out = weave.rwv(&["pull", "--merge-upstream"]);
+
+    let err = common::cli::refused(&out, repoweave::refusal::RefusalKind::StartingStateUnfiled);
+    assert!(err.contains("so the operation did not start"), "{err}");
+    assert_eq!(weave.git_project(&["rev-parse", "HEAD"]), mine);
+    assert_eq!(weave.git_member(&["rev-parse", "HEAD"]), member_before);
+    for repo in [weave.project(), weave.member()] {
+        assert_eq!(
+            common::git_in(&repo, &["for-each-ref", "refs/rwv/pre-op/"]),
+            "",
+            "{}",
+            repo.display()
+        );
+    }
+    assert!(!weave.primary.join(".rwv-op").exists());
+    assert!(!weave.primary.join(".rwv-op-lease").exists());
+
+    weave.git_project(&["update-ref", "-d", "refs/rwv/pre-op"]);
+    let again = weave.rwv(&["pull", "--merge-upstream"]);
+    assert!(again.status.success(), "{}", stderr(&again));
+    assert!(weave.project().join("notes.txt").exists());
+}
