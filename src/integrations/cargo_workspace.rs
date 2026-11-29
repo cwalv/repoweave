@@ -818,9 +818,8 @@ impl Integration for CargoWorkspace {
     }
 
     fn deactivate(&self, root: &Path) -> anyhow::Result<()> {
-        // `root` is the project_dir per the framework's deactivate contract
-        // (`integration_runner::run_deactivations`). It is the same path
-        // `output_dir` resolved to during activate.
+        // `root` is the project_dir, the same path `output_dir` resolved to
+        // during activate.
         Self::strip_managed_region(root)
     }
 

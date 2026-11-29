@@ -42,8 +42,8 @@ use crate::integration::{
 };
 use crate::integration_runner::{
     build_detection_cache, disabled_integration_artifacts, enabled_integrations,
-    malformed_settings, run_activate_hooks, run_activations, run_checks, run_deactivations,
-    run_host_fits, run_verifications,
+    malformed_settings, run_activate_hooks, run_activations, run_checks, run_host_fits,
+    run_verifications,
 };
 use crate::integrations::builtin_integrations;
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName, RepoPath};
@@ -919,20 +919,6 @@ fn present(
     // still does not record success.
     primary.select_project(project)?;
     Ok(skipped)
-}
-
-/// Run every enabled integration's `deactivate` against `project_dir`.
-///
-/// The caller is destroying the checkout `project_dir` belongs to. Nothing here
-/// is scoped to a weave root or to selection: a project that is merely not the
-/// selected one keeps its ecosystem files, which are its own repo's content.
-pub fn strip_project_regions(
-    project_dir: &Path,
-    manifest: &Manifest,
-) -> Vec<crate::integration::Issue> {
-    let builtin = builtin_integrations();
-    let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
-    run_deactivations(&integrations, manifest, project_dir)
 }
 
 /// Shared activation logic.

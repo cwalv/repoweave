@@ -40,7 +40,7 @@ Integration work is split across authoring, surfacing, install hooks, and inspec
 | **Project switch** | `rwv activate <project>` | Replaces outgoing project's weave-root symlinks with incoming project's | Verify only on the incoming project; outgoing project's committed files in `projects/<old>/` are untouched | Updated by install hook for incoming project (unless `--no-materialize`) |
 | **Workweave creation** | `rwv workweave create <name>` | Surfaced for the project | Verify only; nothing is authored | Updated by install hook in the new workweave (unless `--no-materialize`) |
 | **Materialization** | `rwv materialize` | Repairs missing symlinks and removes the links `rwv` surfaced at names no longer declared; `--remove-undeclared-links` also removes ones made by hand | Strips disabled-integration regions; settles attested-file drift (`--regenerate-drifted` / `--adopt-drifted`) | Updated by install hook; owned lockfiles of disabled integrations removed |
-| **Workweave teardown** | `rwv workweave delete <name>` | Removed with workweave directory | Each enabled integration strips its marked regions from the workweave's project checkout before the directory is removed | Removed with workweave directory |
+| **Workweave teardown** | `rwv workweave delete <name>` | Removed with workweave directory | Removed with workweave directory, as rwv wrote them; nothing is stripped first | Removed with workweave directory |
 
 For the normative ownership contract (Axis 1 surfacing, Axis 2 content ownership, hybrid-merge invariants, and marker-gated generate-vs-verify dispatch), see [file-ownership](../../explanation/joints/file-ownership.md).
 

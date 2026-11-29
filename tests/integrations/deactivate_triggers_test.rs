@@ -1,32 +1,15 @@
-//! The deactivation hook and the trigger that reaches it.
+//! When the deactivation hook runs, and when it does not.
 //!
-//! `docs/reference/integrations/index.md` publishes when the hook runs. That
-//! claim decayed once already — every integration implemented `deactivate()`
-//! with tested strip logic and nothing in production called any of them — so
-//! what is pinned here is the **call graph**, not the strip bodies. Those have
-//! their own unit tests next to each integration.
-//!
-//! # Why the workweave-deletion pin observes a failure
-//!
-//! Deletion removes the whole workweave directory (`remove_dir_all` at the end
-//! of the delete path), and every file the hook can touch is inside it. So on
-//! the success path the strip has, by construction, no observable effect —
-//! there is no surviving byte a test could assert on. What IS observable is the
-//! hook's report: an integration whose strip fails produces an issue the delete
-//! prints. Poisoning one managed file therefore turns "was the hook reached"
-//! into a question the operator's own output answers, and removing the call
-//! from the delete path makes the assertion fail.
-//!
-//! That is the honest limit of this file: it pins that deletion **reaches** the
-//! hook, and separately that the hook reaches every enabled integration. It
-//! does not — and cannot — pin an effect of a successful strip during deletion,
-//! because there is none.
+//! `docs/reference/integrations/index.md` publishes each lifecycle event's
+//! effect on the files integrations manage. Two are pinned here from the side
+//! that would break them: a workweave's teardown strips nothing, and a project
+//! switch leaves the outgoing project's committed files as they are. The strip
+//! bodies have their own unit tests next to each integration; disabling an
+//! integration is the one event that runs one.
 
 use std::path::{Path, PathBuf};
 
 use crate::common;
-
-use repoweave::manifest::Manifest;
 
 fn git_init_with_commit(dir: &Path) {
     common::git_in(dir, &["init", "--initial-branch=main"]);
@@ -38,17 +21,28 @@ fn git_init_with_commit(dir: &Path) {
 
 /// A primary weave with one Rust member and an authored, committed project.
 fn weave(root: &Path) -> PathBuf {
+    weave_of(root, true)
+}
+
+/// A primary weave with one member, a Rust crate where `rust`, and an
+/// authored, committed project.
+fn weave_of(root: &Path, rust: bool) -> PathBuf {
     let ws = root.join("ws");
     std::fs::create_dir_all(ws.join("projects/app")).unwrap();
 
     let member = ws.join("github/acme/lib");
     std::fs::create_dir_all(member.join("src")).unwrap();
-    std::fs::write(
-        member.join("Cargo.toml"),
-        "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
-    )
-    .unwrap();
-    std::fs::write(member.join("src/lib.rs"), "").unwrap();
+    match rust {
+        true => {
+            std::fs::write(
+                member.join("Cargo.toml"),
+                "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            )
+            .unwrap();
+            std::fs::write(member.join("src/lib.rs"), "").unwrap();
+        }
+        false => std::fs::write(member.join("README"), "lib\n").unwrap(),
+    }
     git_init_with_commit(&member);
 
     std::fs::write(
@@ -75,15 +69,14 @@ fn weave(root: &Path) -> PathBuf {
     ws
 }
 
-/// Published trigger: deleting a workweave runs the deactivation hook in that
-/// checkout.
-///
-/// Read the module docs for why this asserts on the hook's failure report
-/// rather than on a stripped file.
+/// A workweave's teardown leaves the files rwv manages in its project checkout
+/// as rwv wrote them: stripping them there would be an edit of rwv's own to a
+/// checkout about to go, which the removal keeps as a restore point as if it
+/// were the operator's.
 #[test]
-fn deleting_a_workweave_reaches_the_deactivation_hook() {
+fn deleting_a_clean_workweave_strips_nothing_and_keeps_no_restore_point() {
     let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
+    let ws = weave_of(tmp.path(), false);
 
     let out = common::rwv()
         .args(["workweave", "create", "--project", "app", "agent-1"])
@@ -96,28 +89,13 @@ fn deleting_a_workweave_reaches_the_deactivation_hook() {
         String::from_utf8_lossy(&out.stderr)
     );
     let ww = tmp.path().join(".workweaves/app--agent-1");
-    let managed = ww.join("projects/app/Cargo.toml");
     assert!(
-        managed.is_file(),
+        ww.join("projects/app/app.code-workspace").is_file(),
         "fixture: the workweave should carry the managed file"
     );
 
-    // Poison the managed file: a directory where the hook expects a file makes
-    // the strip fail, and a failing strip is the one thing a deletion reports.
-    // Nothing else in the delete path reads this file, so a report naming
-    // cargo-workspace can only have come from the hook.
-    std::fs::remove_file(&managed).unwrap();
-    std::fs::create_dir(&managed).unwrap();
-
     let out = common::rwv()
-        .args([
-            "workweave",
-            "delete",
-            "--project",
-            "app",
-            "agent-1",
-            "--discard-uncommitted",
-        ])
+        .args(["workweave", "delete", "--project", "app", "agent-1"])
         .current_dir(&ws)
         .output()
         .expect("rwv should run");
@@ -126,81 +104,22 @@ fn deleting_a_workweave_reaches_the_deactivation_hook() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-
+    assert!(out.status.success(), "the delete should succeed:\n{report}");
+    assert!(!ww.exists(), "the workweave should be gone:\n{report}");
     assert!(
-        report.contains("cargo-workspace") && report.contains("deactivation failed"),
-        "deleting a workweave must run the deactivation hook in that checkout; \
-         nothing in the delete output shows it ran:\n{report}"
-    );
-    assert!(
-        !ww.exists(),
-        "the deletion should still have completed:\n{report}"
-    );
-}
-
-/// The hook reaches every enabled integration, and stops at rwv's own marker.
-///
-/// This is the half that CAN be observed on the success path, because the
-/// directory it strips is not being deleted.
-#[test]
-fn the_hook_strips_every_enabled_integration_and_keeps_operator_content() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
-    let project_dir = ws.join("projects/app");
-
-    // Operator content in the two hybrid files rwv shares with a user.
-    let cargo_toml = project_dir.join("Cargo.toml");
-    let authored = std::fs::read_to_string(&cargo_toml).unwrap();
-    std::fs::write(
-        &cargo_toml,
-        format!("{authored}\n[profile.release]\nlto = true\n"),
-    )
-    .unwrap();
-
-    let code_workspace = project_dir.join("app.code-workspace");
-    let ws_json = std::fs::read_to_string(&code_workspace).unwrap();
-    std::fs::write(
-        &code_workspace,
-        ws_json.replace(
-            "\"settings\": {",
-            "\"extensions\": { \"recommendations\": [\"rust-lang.rust-analyzer\"] },\n  \"settings\": {",
-        ),
-    )
-    .unwrap();
-
-    assert!(
-        std::fs::read_to_string(&cargo_toml)
-            .unwrap()
-            .contains("managed by rwv"),
-        "precondition: rwv's marker is on the file before the strip"
+        !report.contains("restore point"),
+        "a clean workweave's teardown kept a restore point:\n{report}"
     );
 
-    let manifest = Manifest::from_path(&project_dir.join("rwv.toml")).unwrap();
-    let issues = repoweave::activate::strip_project_regions(&project_dir, &manifest);
+    let listed = common::rwv()
+        .args(["restore-point", "list"])
+        .current_dir(&ws)
+        .output()
+        .expect("rwv should run");
     assert!(
-        issues.is_empty(),
-        "the strip should not report on a healthy project: {:?}",
-        issues.iter().map(|i| &i.message).collect::<Vec<_>>()
-    );
-
-    let stripped = std::fs::read_to_string(&cargo_toml).unwrap();
-    assert!(
-        !stripped.contains("managed by rwv") && !stripped.contains("members"),
-        "cargo-workspace's region should be gone:\n{stripped}"
-    );
-    assert!(
-        stripped.contains("[profile.release]") && stripped.contains("lto = true"),
-        "the operator's profile must survive the strip:\n{stripped}"
-    );
-
-    let stripped_ws = std::fs::read_to_string(&code_workspace).unwrap();
-    assert!(
-        !stripped_ws.contains("rwv.generated"),
-        "vscode-workspace's region should be gone:\n{stripped_ws}"
-    );
-    assert!(
-        stripped_ws.contains("rust-lang.rust-analyzer"),
-        "the operator's extension list must survive the strip:\n{stripped_ws}"
+        String::from_utf8_lossy(&listed.stdout).contains("no restore points"),
+        "{}",
+        String::from_utf8_lossy(&listed.stdout)
     );
 }
 

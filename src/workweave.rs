@@ -5500,21 +5500,6 @@ fn delete_workweave_inner_at(
     };
     let mut kept: Vec<(PathBuf, String)> = Vec::new();
 
-    // Strip the managed regions this checkout's integrations own before the
-    // checkout is taken apart. The regions exist because this workweave
-    // presented the project; that ends here.
-    if workweave_dir.exists() {
-        let project_checkout = workweave_dir.join(project_rel_dir(project));
-        let stripped = crate::activate::strip_project_regions(&project_checkout, &manifest);
-        views.wrote_files(&project_checkout);
-        for issue in stripped {
-            eprintln!(
-                "rwv workweave delete: warning: {}: {}",
-                issue.source, issue.message
-            );
-        }
-    }
-
     // Adopt any living children BEFORE destroying the retiree. This re-points
     // each child's recorded parent to the retiree's own recorded parent (the
     // grandparent; fall back to primary) so a bare `rwv land` from a child

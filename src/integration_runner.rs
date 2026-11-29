@@ -437,24 +437,6 @@ pub fn per_weave_files(
         .collect()
 }
 
-/// Run deactivation for each enabled integration, collecting issues.
-///
-/// Deactivation only needs the root path (no per-integration context).
-/// If an integration's `deactivate()` returns an error, it is captured
-/// as an `Issue` and execution continues.
-pub fn run_deactivations(
-    integrations: &[&dyn Integration],
-    manifest: &Manifest,
-    root: &Path,
-) -> Vec<Issue> {
-    for_each_enabled(integrations, manifest, |integration, _config| {
-        integration
-            .deactivate(root)
-            .map_err(|e| e.context("deactivation failed"))?;
-        Ok(Vec::new())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Unit tests
 // ---------------------------------------------------------------------------
@@ -480,7 +462,6 @@ mod tests {
         activate_err: Option<String>,
         check_issues: Vec<Issue>,
         check_err: Option<String>,
-        deactivate_err: Option<String>,
         lock_err: Option<String>,
         hook_outcome: HookOutcome,
         call_log: Arc<Mutex<Vec<(String, String)>>>,
@@ -494,7 +475,6 @@ mod tests {
                 activate_err: None,
                 check_issues: Vec::new(),
                 check_err: None,
-                deactivate_err: None,
                 lock_err: None,
                 hook_outcome: HookOutcome::Done,
                 call_log: Arc::new(Mutex::new(Vec::new())),
@@ -513,11 +493,6 @@ mod tests {
 
         fn with_check_issues(mut self, issues: Vec<Issue>) -> Self {
             self.check_issues = issues;
-            self
-        }
-
-        fn with_deactivate_err(mut self, msg: &str) -> Self {
-            self.deactivate_err = Some(msg.to_string());
             self
         }
 
@@ -561,9 +536,6 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(("deactivate".into(), format!("root={}", root.display())));
-            if let Some(ref msg) = self.deactivate_err {
-                anyhow::bail!("{msg}");
-            }
             Ok(())
         }
 
@@ -805,61 +777,6 @@ mod tests {
         // Second is the normal issue from "npm"
         assert_eq!(issues[1].source, IssueSource::integration("npm"));
         assert_eq!(issues[1].severity, Severity::Warning);
-    }
-
-    // ========================================================================
-    // run_deactivations tests
-    // ========================================================================
-
-    #[test]
-    fn deactivations_runs_enabled_skips_disabled() {
-        let enabled = MockIntegration::new("cargo", true);
-        let disabled = MockIntegration::new("npm", false);
-        let integrations: Vec<&dyn Integration> = vec![&enabled, &disabled];
-
-        let manifest = make_manifest(BTreeMap::new());
-        let root = Path::new("/workspace");
-
-        let issues = run_deactivations(&integrations, &manifest, root);
-        assert!(issues.is_empty());
-
-        assert_eq!(enabled.calls().len(), 1);
-        assert_eq!(enabled.calls()[0].0, "deactivate");
-        assert!(disabled.calls().is_empty());
-    }
-
-    #[test]
-    fn deactivations_error_captured_others_still_run() {
-        let failing = MockIntegration::new("cargo", true).with_deactivate_err("cleanup failed");
-        let succeeding = MockIntegration::new("npm", true);
-        let integrations: Vec<&dyn Integration> = vec![&failing, &succeeding];
-
-        let manifest = make_manifest(BTreeMap::new());
-        let root = Path::new("/workspace");
-
-        let issues = run_deactivations(&integrations, &manifest, root);
-        assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].source, IssueSource::integration("cargo"));
-        assert!(issues[0].message.to_string().contains("cleanup failed"));
-
-        assert_eq!(succeeding.calls().len(), 1);
-        assert_eq!(succeeding.calls()[0].0, "deactivate");
-    }
-
-    #[test]
-    fn deactivations_passes_root_to_integration() {
-        let integration = MockIntegration::new("cargo", true);
-        let integrations: Vec<&dyn Integration> = vec![&integration];
-
-        let manifest = make_manifest(BTreeMap::new());
-        let root = Path::new("/my/workspace");
-
-        let issues = run_deactivations(&integrations, &manifest, root);
-        assert!(issues.is_empty());
-
-        let calls = integration.calls();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].1, "root=/my/workspace");
     }
 
     // ========================================================================
