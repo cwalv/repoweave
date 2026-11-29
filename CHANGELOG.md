@@ -123,6 +123,9 @@ or any of the project's workweaves.
   verbs: `rwv init <name> --history <h> --adopt-project-repo` makes the
   repository at `projects/<name>/` the project, and `rwv member add --adopt
   <path> --role <role>` declares each member.
+- `rwv member set-url <repo> <url>` for a member with no clone, or whose old
+  url names no remote, records the url and says that `rwv update` clones the
+  member.
 
 ### Integrations
 
@@ -154,6 +157,13 @@ or any of the project's workweaves.
 - A weave-root link rwv surfaced at a name the project no longer declares is
   removed by the next verb that surfaces the project; one made by hand is
   reported, and `rwv materialize --remove-undeclared-links` removes it.
+- `rwv setup claude --uninstall` puts back the settings file install found:
+  it removes rwv's entries, and the groups, events and `hooks` object their
+  removal left empty.
+- Deleting a workweave, by `rwv workweave delete` or a landing's `--retire`,
+  strips no integration's regions from its project checkout first: the files
+  go with the directory as rwv wrote them, so a clean teardown keeps no restore
+  point of rwv's own files.
 
 ### `rwv sync` carries a member's own work onto a target rewritten under it
 
@@ -218,6 +228,13 @@ beyond that base onto <tip>`. A sync that merges still refuses.
   holds it open, as a scanner may on Windows) is removed again, backing off,
   within the claim budget, and then refused as `claim-left-standing`, naming
   the file and what the last removal met.
+- `rwv abort --leave-target` drops the starting states of the landing it
+  ends, as a whole abort does, and abort's summary line names each repo it
+  counts, with its side's prefix.
+- A `rwv doctor --fix --merge-edited-drift` carry that stopped on a hold (its
+  branch moved again while a conflict stood, went, or was checked out
+  elsewhere) carries the edits on to where the branch stands when the same
+  command runs again.
 
 ### Restore points
 
@@ -328,6 +345,10 @@ released at once, not when the operating system next closes the file.
 - A landing or sync whose project tip holds an `rwv.lock` that does not parse
   refuses as `unparseable-project` `malformed`, listing the file and the
   parser's words.
+- A project commit that holds no `rwv.lock` pins none of its members: a
+  landing or sync taking in such a target refuses each of the workspace's own
+  members as pin `none`, with the `rwv member pin` to record, and run as
+  printed that pin lets the landing through and gives the target its lock.
 - `rwv land --retire` no longer lists the weave-root links rwv surfaced as
   entries it did not create.
 - `rwv update --remote` pins a member's branch that is checked out nowhere at
@@ -359,6 +380,44 @@ released at once, not when the operating system next closes the file.
 - On Windows, every path in a command rwv prints for you to run is spelled
   with `/` (`C:/work/weave`), which every shell and git read back as the path,
   and paths in a message's prose are spelled as Windows spells them.
+
+### Printed repairs run as printed
+
+- A refused `rwv push` whose repos diverged from their push branches by rwv's
+  own rebase prints the republish as one `rwv push --overwrite` line naming
+  every repo it needs, in the terminal and in each `--json` record; a push
+  already given `--overwrite` carries those flags into it.
+- A reference member's untracked edits are set aside by the printed `stash
+  push --include-untracked`.
+- `provenance` `unresolvable-url` names `rwv member set-url <repo>
+  file://…`, not an edit of `rwv.toml`.
+- `pin` `diverged` names `rwv update --remote --reset-to-upstream <repo>
+  --commit`, which pins the remote's branch and keeps the checkout's own
+  commits as a restore point.
+- An unreadable workweave marker's refusal offers deleting the marker, so the
+  tree reads as a weave of its own, only where the tree's checkouts hold their
+  own stores. A workweave tree whose checkouts are linked to another weave's
+  stores, with an unreadable marker or copied away from its primary
+  (`dangling-primary`), names that weave and offers `rwv clone` for a weave of
+  the operator's own, or, for the marker, repairing it.
+- A store removal refused over unpublished commits of a repo the project no
+  longer lists prints the VCS's own publish of each branch, to the remote the
+  branch publishes to, takes in from, or the store's only one.
+- A landing refused over a target tip whose `rwv.toml` does not parse names
+  the workspace where the target branch is checked out, as sync's refusal
+  does, so the printed `rwv doctor --fix` runs there.
+- Each `config-rejected` finding prints the setter that ends it with the value
+  it leaves: `rwv integration set static-files files` without a file that is
+  not there, the `files` list or `rwv workweave set-link` without a name both
+  claim, and `rwv integration set cargo-workspace exclude` with a repo that
+  declares its own workspace.
+- `starting-state-unfiled` on a resumed `rwv cherry-pick` names the
+  `--continue` that goes on once its cause is cleared, and the `rwv abort`
+  that rolls it back.
+- A checkout registration an operation holds names its whole repair: end the
+  operation with its abort or `--continue`, then `rwv doctor --fix`.
+- `dangling-reference` also names `rwv member remove <repo>` for a repo that
+  is gone, and `tool-missing` names `rwv integration set-enabled <name> false`.
 
 ### Windows
 
