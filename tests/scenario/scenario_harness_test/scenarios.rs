@@ -8871,6 +8871,58 @@ pub fn records_local_writers() -> Scenario {
     scenario("records local writers", steps)
 }
 
+/// A landing killed after it marked the rebase of `w1`'s `app` and before
+/// the rebase ran: doctor reads that checkout interrupted by a step of the
+/// landing, naming its `--continue` and its abort, and leaves it. `ending`,
+/// the one of those run as printed, ends the operation, and doctor then
+/// reads the checkout as nothing holds it.
+pub fn an_interrupted_step_is_ended_as_doctor_names(ending: &'static str) -> Scenario {
+    scenario(
+        "an interrupted step of an operation is ended as doctor names",
+        vec![
+            create("w1"),
+            Step::commit(&ww("w1"), Repo::App, "w1-app"),
+            Step::commit(&a(), Repo::App, "main-app"),
+            Step::rwv(&a(), &["member", "pin", APP, "HEAD", "--commit"])
+                .expect(Exit::Succeeds)
+                .may_strand(&[Repo::App])
+                .may_rewind(&[Repo::App])
+                .may_restore(&[Repo::App])
+                .may_rewrite(&[Repo::App]),
+            Step::rwv_paused(
+                &ww("w1"),
+                &["land", "--history", "linear"],
+                "integrate-marked",
+                "land-w1",
+            ),
+            Step::kill("land-w1"),
+            Step::rwv(&ww("w1"), &["doctor"])
+                .expect(Exit::Findings)
+                .claim(Claim::OutputContains(
+                    "checkout-interrupted/in-an-operation",
+                ))
+                .claim(Claim::OutputContains(
+                    "its `rwv land --continue` or `rwv abort` finishes it",
+                )),
+            Step::rwv(&ww("w1"), &["doctor", "--fix"])
+                .expect(Exit::Findings)
+                .claim(Claim::OutputContains(
+                    "checkout-interrupted/in-an-operation",
+                )),
+            Step::rwv(&ww("w1"), &["doctor", "--kind", "checkout-interrupted"])
+                .expect(Exit::Findings)
+                .claim(Claim::OutputContains(
+                    "its `rwv land --continue` or `rwv abort` finishes it",
+                ))
+                .claim(Claim::OutputLacks("op-stopped")),
+            Step::rwv_printed_quoted(&ww("w1"), "rwv ", ending).expect(Exit::Succeeds),
+            Step::rwv(&ww("w1"), &["doctor"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLacks("checkout-interrupted")),
+        ],
+    )
+}
+
 /// Two seats land into `main` at once: the first held before its
 /// fast-forward, holding the claim on `main`, the second waiting on that
 /// claim rather than refusing on the first's lease. Released, the first lands;

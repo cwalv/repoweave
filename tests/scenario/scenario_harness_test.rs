@@ -6967,6 +6967,23 @@ holding_rwv! {
 }
 
 holding_rwv! {
+    /// A step of a landing cut short is named by doctor, left by its
+    /// `--fix`, and ended by the landing's `--continue` doctor names.
+    fn an_interrupted_step_is_ended_by_the_continue_doctor_names() {
+        runner::run(scenarios::an_interrupted_step_is_ended_as_doctor_names("land --continue"))
+            .assert_green();
+    }
+}
+
+holding_rwv! {
+    /// The same step ended by the abort doctor names.
+    fn an_interrupted_step_is_ended_by_the_abort_doctor_names() {
+        runner::run(scenarios::an_interrupted_step_is_ended_as_doctor_names("abort"))
+            .assert_green();
+    }
+}
+
+holding_rwv! {
     /// A landing into a target another landing holds waits on the claim on
     /// it, then lands on the tips the first left.
     fn a_landing_into_a_held_target_waits_and_then_lands() {
