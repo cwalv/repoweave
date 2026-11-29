@@ -61,11 +61,15 @@ you choose so a branch reaches it, then drop.
 `drop` and `prune` also refuse while an operation is in progress (`rwv abort`
 or `--continue` first); `list` does not.
 
+`drop` refuses a restore point that is the only home of versions rwv kept for
+you, such as edits set aside, naming `--dropping-kept-versions`, the spelling
+that drops it anyway.
+
 ## Invocation
 
 ```
 rwv restore-point list [--json] [--project <name>]
-rwv restore-point drop <repo> <name>... [--project <name>]
+rwv restore-point drop <repo> <name>... [--dropping-kept-versions] [--project <name>]
 rwv restore-point drop <repo> --all [--project <name>]
 rwv restore-point prune [--project <name>]
 rwv restore-point show <repo> <name>... [--json | --history] [--project <name>]

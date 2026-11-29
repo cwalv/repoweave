@@ -31,7 +31,7 @@ rwv member split-branch <repo>... [--project <name>] [--no-materialize]
 rwv member set-url <repo> <url> [--project <name>] [--no-materialize]
 rwv member place <repo> [--project <name>] [--no-materialize]
 rwv member move <repo>... --to <project> [--project <name>] [--no-materialize] [--json]
-rwv member move --continue [--json]
+rwv member move --continue [--abandon-interrupted] [--json]
 ```
 
 Every member verb commits its own change and nothing else: another uncommitted
@@ -42,6 +42,11 @@ nowhere (else `name` `exists`) and is created at the pin or at `--at`. Entry
 changes are reported as `member-changed` until the push branch carries them.
 `member set-url projects/<name> <url>` records the remote at the url as the
 project repo's url remote, adding the remote when the repo has none for it.
+
+`rwv member move --continue --abandon-interrupted` ends each write the move
+began that a kill or a failed step cut short and that can no longer be
+finished, because the checkout moved since: the checkout is left as it stands,
+what the write held is kept as a restore point, and the move goes on.
 
 `rwv member move --json` prints one envelope once the move is done: the
 project the members left, the one they are in now, and the members moved.

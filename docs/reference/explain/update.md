@@ -252,6 +252,15 @@ rwv update --remote --continue
   of it that a commit of the unpushed range declares and no checkout holds.
   Repeat per repo.
 - `--continue` — with `--remote`: resume the update a conflict stopped.
+- `--allow-conflict-markers <path>` — with `--continue`: accept the
+  conflict-marker lines a file marked resolved holds in this path of a repo, as
+  a file that holds such lines on purpose does. Repeat per path. Without it, a
+  file marked resolved that still holds a marker refuses the resume.
+- `--abandon-interrupted` — with `--continue`: end each write the operation
+  began that a kill or a failed step cut short and that can no longer be
+  finished, because the checkout moved since. The checkout is left as it
+  stands, what the write held is kept as a restore point (`rwv restore-point
+  list`), and the operation goes on.
 - `--dirty` — with `--remote`: allow recording the lock with uncommitted
   changes in repos.
 - `--commit` — with `--remote`: commit the new `rwv.lock` in the project repo,

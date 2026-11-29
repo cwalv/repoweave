@@ -143,6 +143,19 @@ rwv sync --continue
 - `--project <name>` — operate on this project instead of the active project.
 - `--continue` — resume a sync a conflict stopped; every parameter comes from
   the op record.
+- `--take-as-finished` — with `--continue`: take the branch of each repo whose
+  replay result its record cannot account for (`replay-unrecorded`) as the
+  integration's result, as it stands. The relock pins it, and no pin is moved
+  by a guess at which commit became which.
+- `--allow-conflict-markers <path>` — with `--continue`: accept the
+  conflict-marker lines a file marked resolved holds in this path of a repo, as
+  a file that holds such lines on purpose does. Repeat per path. Without it, a
+  file marked resolved that still holds a marker refuses the resume.
+- `--abandon-interrupted` — with `--continue`: end each write the operation
+  began that a kill or a failed step cut short and that can no longer be
+  finished, because the checkout moved since. The checkout is left as it
+  stands, what the write held is kept as a restore point (`rwv restore-point
+  list`), and the operation goes on.
 
 Run `rwv sync --help` for the full clap surface.
 

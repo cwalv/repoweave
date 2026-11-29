@@ -74,6 +74,10 @@ rwv init <name> --history <linear|merge|ff-only> [--provider <registry/owner>] [
   Leaving it out is a usage error naming the three values.
 - `--no-activate` — create the project without selecting it, leaving
   `.rwv-active` and the weave-root links with the project they present.
+- `--adopt-project-repo` — make the repository already at
+  `projects/<name>`, which holds no `rwv.toml`, the project: write the skeleton
+  `rwv.toml` and the lock merge driver's attribute line into it and commit
+  them, as `rwv clone --init-manifest` does for a cloned one.
 - `--provider <registry/owner>` — configure a git remote for the new project
   repo. Format: `<registry>/<owner>` (e.g., `github/myorg`). The remote URL
   is derived from the named registry. Known registries: `github`, `gitlab`,

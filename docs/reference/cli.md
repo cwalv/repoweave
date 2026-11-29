@@ -139,6 +139,8 @@ Move projects of another weave into this one, each named by its directory in tha
 
 `rwv abort` puts back what the run moved, in the reverse order: this weave's links, the workweaves' pointers, the clones, the project repo, then the other weave's selection and links.
 
+`rwv adopt --continue --abandon-interrupted` ends each write the adoption began that a kill or a failed step cut short and that can no longer be finished: it leaves the checkout as it stands, keeps what the write held as a restore point, and goes on.
+
 `--json` prints one envelope once the adoption is done, with what its steps print on stderr: the `source` weave, each of the `projects` (`project`, `from`, `to`), each of the `members` with the `clone` this weave now holds (`moved` or `kept`) and where the incoming one stood (`from`), the `workweaves` re-pointed, and the project it `activated`, absent where one was active already. See [JSON envelope convention](#--json-envelope-convention).
 
 ### `rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--set-branch <m>=<b>]... [--set-new-branch <m>=<b>]... [--pin <m>=<rev>]... [--at <rev>] [--dir <path> | --basedir <path>] [--json]`
@@ -752,6 +754,8 @@ Taking back edits set aside (a `set-aside` restore point) without paths, where t
 
 A restore killed part-way reads as cut short, and the same `rwv restore-point restore` run again finishes it, the rename included; meanwhile its restore points are not dropped.
 
+`--json` prints one envelope once the restore is done: the `restore_point` it put back, the `kept` restore point that holds what stood before, the paths it `wrote`, the paths it `left` with why, and the commit a `--whole` restore stands `detached_at`.
+
 `--project <name>` acts on that project instead of the active one.
 
 ### `rwv restore-point drop <repo> <name>...`
@@ -858,6 +862,8 @@ It runs as an operation: a refused commit or a kill stops it with the repos name
 | `--project <name>` | Move them out of this project instead of the active project (does not change `.rwv-active`) |
 | `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs them later |
 | `--continue` | Finish the move a stop left; takes no other argument |
+| `--abandon-interrupted` | With `--continue`, end each write the move began that a kill or a failed step cut short and that can no longer be finished: leave the checkout as it stands, keep what the write held as a restore point, and go on |
+| `--json` | Print one envelope once the move is done: `from`, `to`, and each member `moved` with its pin. See `rwv explain member` |
 
 ### `rwv member pin <path> <rev> [--commit]`
 

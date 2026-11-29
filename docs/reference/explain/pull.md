@@ -68,6 +68,15 @@ rwv pull --continue
   `min(nproc, 8)`.
 - `--json` — emit machine-readable output (see Output below).
 - `--no-materialize` — as for `rwv update`.
+- `--allow-conflict-markers <path>` — with `--continue`: accept the
+  conflict-marker lines a file marked resolved holds in this path of a repo, as
+  a file that holds such lines on purpose does. Repeat per path. Without it, a
+  file marked resolved that still holds a marker refuses the resume.
+- `--abandon-interrupted` — with `--continue`: end each write the operation
+  began that a kill or a failed step cut short and that can no longer be
+  finished, because the checkout moved since. The checkout is left as it
+  stands, what the write held is kept as a restore point (`rwv restore-point
+  list`), and the operation goes on.
 
 Run `rwv pull --help` for the full clap surface.
 
