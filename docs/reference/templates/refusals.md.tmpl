@@ -1177,7 +1177,9 @@ until every starting state is written.
 **Exits.** Clear what kept the VCS from writing the starting state (the message says;
 a ref named like the starting state namespace, a full disk, a store that cannot be
 written), then rerun the verb. The starting states already written were dropped and
-nothing moved.
+nothing moved. A resumed port keeps its record and what it moved: the message prints
+its `rwv cherry-pick --continue`, which goes on once the cause is cleared, and the
+`rwv abort` that rolls it back.
 
 ### `selector-matched-nothing`
 

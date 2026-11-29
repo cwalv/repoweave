@@ -1837,7 +1837,11 @@ fn ensure_savepoints(
         }) {
             crate::refuse!(
                 RefusalKind::StartingStateUnfiled,
-                "{repo}: its starting state could not be filed again, so the port does not go on: {e:#}"
+                "{repo}: its starting state could not be filed again, so the port does not go on: {e:#}\n\
+                 Clear what kept the VCS from writing it, then go on:\n  {}\n\
+                 or roll the port back:\n  {}",
+                crate::op_state::resume_command_at(OpVerb::CherryPick, &op.workspace),
+                crate::op_state::abort_command_at(&op.workspace)
             );
         }
     }
