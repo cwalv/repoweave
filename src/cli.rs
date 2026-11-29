@@ -254,12 +254,6 @@ pub enum Commands {
         /// Finish the adoption in progress, from the plan its record holds
         #[arg(long = "continue", conflicts_with = "dirs")]
         do_continue: bool,
-        /// With `--continue`, end each write this adoption began that a kill
-        /// or a failed step cut short and that can no longer be finished (the
-        /// checkout moved since): leave the checkout as it stands, keep what
-        /// the write held as a restore point (`rwv restore-point list`), and go on.
-        #[arg(long, requires = "do_continue")]
-        abandon_interrupted: bool,
         /// Emit one `{ "$schema": ..., "source": ..., "projects": [...], "members": [...], "workweaves": [...] }` JSON envelope once the adoption is done. See `rwv explain adopt`.
         #[arg(long)]
         json: bool,

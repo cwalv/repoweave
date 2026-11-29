@@ -734,3 +734,26 @@ fn another_repository_at_the_path_is_settled_by_the_printed_member_place() {
     rwv_ok(&dest, &["status", "--project", "tools"]);
     rwv_ok(&dest, &["status", "--project", "app"]);
 }
+
+/// No step of an adoption writes inside a checkout, so its `--continue` has no
+/// cut-short write to abandon: the flag is refused as one adopt does not take.
+#[test]
+fn adopt_takes_no_abandon_interrupted() {
+    let tmp = common::tempdir().unwrap();
+    let out = rwv_out(
+        tmp.path(),
+        &["adopt", "--continue", "--abandon-interrupted"],
+    );
+
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("--abandon-interrupted"),
+        "{}",
+        common::cli::describe(&out)
+    );
+}

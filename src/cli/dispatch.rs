@@ -642,10 +642,8 @@ fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Opt
                 },
         } => Some((OpVerb::MemberMove, None, *abandon_interrupted)),
         Commands::Adopt {
-            do_continue: true,
-            abandon_interrupted,
-            ..
-        } => Some((OpVerb::Adopt, None, *abandon_interrupted)),
+            do_continue: true, ..
+        } => Some((OpVerb::Adopt, None, false)),
         Commands::Update {
             do_continue: true,
             consent,

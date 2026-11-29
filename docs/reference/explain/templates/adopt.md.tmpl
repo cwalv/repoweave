@@ -48,7 +48,7 @@ links.
 
 ```
 rwv adopt <weave>/projects/<name>... [--json]
-rwv adopt --continue [--abandon-interrupted] [--json]
+rwv adopt --continue [--json]
 ```
 
 - `<weave>/projects/<name>` — a project directory in another weave's primary.
