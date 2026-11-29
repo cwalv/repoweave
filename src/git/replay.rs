@@ -417,18 +417,11 @@ mod tests {
 
     #[test]
     fn a_replay_in_a_reftable_store_records_where_head_stands() {
-        let probe = crate::tempdir().unwrap();
-        let supported = std::process::Command::new("git")
-            .args(["init", "-q", "--ref-format=reftable"])
-            .current_dir(probe.path())
-            .status()
-            .unwrap()
-            .success();
-        if supported {
-            replays_and_records(
-                &["init", "-q", "-b", "main", "--ref-format=reftable"],
-                false,
-            );
+        for storage in crate::git::ref_storages()
+            .into_iter()
+            .filter(|s| !s.is_empty())
+        {
+            replays_and_records(&[&["init", "-q", "-b", "main"], storage].concat(), false);
         }
     }
 

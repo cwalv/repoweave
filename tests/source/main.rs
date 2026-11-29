@@ -64,6 +64,7 @@ mod project_name_separator_is_explicit_test;
 mod push_mode_compile_fail_test;
 mod ref_origin_compile_fail_test;
 mod refs_heads_hand_strip_test;
+mod reftable_is_made_through_the_gate_test;
 mod refusal_census_test;
 mod remote_equality_compile_fail_test;
 mod repin_writers_test;

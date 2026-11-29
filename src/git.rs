@@ -106,6 +106,22 @@ pub(crate) fn git_command_in_test() -> std::process::Command {
     git_command().into_command()
 }
 
+/// The ref storages the installed git can create a repository in, as the
+/// `git init` arguments that choose each: a test that makes a repository on a
+/// ref storage other than the default goes through here, so a git that cannot
+/// make it skips that storage instead of failing.
+#[cfg(test)]
+pub(crate) fn ref_storages() -> Vec<&'static [&'static str]> {
+    let mut storages: Vec<&'static [&'static str]> = vec![&[]];
+    match git_reading() {
+        GitReading::Release { release, .. } if *release >= (2, 45) => {
+            storages.push(&["--ref-format=reftable"]);
+        }
+        _ => crate::report_skip("git before 2.45 creates no reftable repository"),
+    }
+    storages
+}
+
 /// The two line-ending configurations a checkout meets in practice. A fixture
 /// pins one in its repository's own config, so the global config of the
 /// machine running the test cannot choose for it.
@@ -9100,18 +9116,6 @@ mod drift_tests {
         let own = id(&d.worktree, "HEAD");
         git(&d.store, &["update-ref", "refs/heads/feat", start.as_str()]);
         assert_eq!(standing(&d.worktree), Standing::Behind { files_at: own });
-    }
-
-    /// The ref storages the installed git can create a repository in.
-    fn ref_storages() -> Vec<&'static [&'static str]> {
-        let mut storages: Vec<&'static [&'static str]> = vec![&[]];
-        match git_reading() {
-            GitReading::Release { release, .. } if *release >= (2, 45) => {
-                storages.push(&["--ref-format=reftable"]);
-            }
-            _ => crate::report_skip("git before 2.45 creates no reftable repository"),
-        }
-        storages
     }
 
     #[test]

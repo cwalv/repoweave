@@ -791,18 +791,14 @@ mod tests {
 
     #[test]
     fn the_branch_left_is_the_one_the_newest_switch_moved_from() {
-        for format in ["files", "reftable"] {
+        for storage in crate::git::ref_storages() {
+            let format = format!("{storage:?}");
             let tmp = crate::tempdir().unwrap();
             let dir = tmp.path().join("repo");
             std::fs::create_dir(&dir).unwrap();
             git(
                 &dir,
-                &[
-                    "init",
-                    "-q",
-                    "--initial-branch=main",
-                    &format!("--ref-format={format}"),
-                ],
+                &[&["init", "-q", "--initial-branch=main"], storage].concat(),
             );
             git(&dir, &["commit", "-q", "--allow-empty", "-m", "base"]);
             assert_eq!(view(&dir).left, None, "{format}");
