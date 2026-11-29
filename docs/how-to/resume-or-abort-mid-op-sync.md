@@ -30,6 +30,31 @@ An operation killed at any point, not only at a conflict, is finished by its `--
 
 `--continue` loads all parameters (source or target, the landing's plan, `--history`, `--retire`) from the saved op record. Do not re-supply the original flags. Already-converged repositories are skipped, so `--continue` is idempotent.
 
+### A replay its record cannot account for
+
+A `--continue` of `rwv sync` or `rwv land` refuses as `replay-unrecorded` when no record the rebase kept describes a branch's tip: its plan was edited by hand, the record was deleted, or the branch holds commits the rebase did not make. Which commit became which is what the rebase recorded, so no pin is moved by a guess. Either put everything back with `rwv abort`, or take the branch as it stands as the integration's result:
+
+```bash
+rwv land --continue --take-as-finished    # or: rwv sync --continue --take-as-finished
+```
+
+The relock pins the branch as it stands.
+
+### A write cut short in a checkout you have moved since
+
+A kill or a failed step can cut a write short in one checkout, and `--continue` finishes it. Where you switched or committed in that checkout after the kill, finishing it would overwrite what you did, so `--continue` refuses as `interrupted-write-moved`, naming the checkout and the spelling that ends the write; `rwv abort` refuses the same way. Run the spelling the refusal names:
+
+```bash
+rwv sync --continue --abandon-interrupted    # the operation's own --continue
+rwv abort --abandon-interrupted
+```
+
+Either ends the write where the checkout stands and keeps what it held as a restore point (`rwv restore-point list`); the `--continue` then finishes the operation, and the abort puts back the rest.
+
+### A claim whose file is held open
+
+On Windows, a resume or an abort can refuse as `claim-left-standing`: rwv removed a claim whose holder no longer runs, and something, such as an antivirus scanner, an indexer or a backup tool, still holds the file open, so its name stands. Nothing was changed. Close what holds the named file, or wait for it to let go, then run the same command again.
+
 ## Roll back with `rwv abort`
 
 `rwv abort` restores every ref the operation moved to the starting state it took before moving anything: each checkout, onto the branch it was on, and each branch a landing moved without a checkout. It cancels a rebase, merge or cherry-pick left in progress, and clears the op record:
@@ -61,6 +86,17 @@ rwv restore-point show <repo> <name> --history
 The VCS supplies the history, so the listing is as deep as the VCS keeps it.
 
 `rwv restore-point list` shows the slots, and `rwv restore-point drop <repo> <name>` drops one with its history. `rwv restore-point prune` takes a slot only once a branch reaches what it holds; until then the slot stays until the next abort overwrites it or you drop it, the slots of a retired workweave's branch included. A tip another branch or remote-tracking branch reaches is reset without a slot, since nothing would be lost.
+
+### Get back what abort kept
+
+The slot `<branch>/aborted-working-copy` holds the working copy abort discarded, your edits and conflict resolutions included. List what it holds that differs from the checkout now, then put back the paths you want:
+
+```bash
+rwv restore-point show <repo> <branch>/aborted-working-copy
+rwv restore-point restore <repo> <branch>/aborted-working-copy -- <paths>...
+```
+
+The restore first keeps what stands as a new restore point, which it names (`kept-before-restore`), then writes each path. `--whole` instead puts back every file and next-commit version the slot holds; see `rwv explain restore-point`.
 
 Abort does not tell your work from the operation's, so an abort nobody disturbed still keeps the operation's own replayed commits and conflict markers: each repository the operation moved onto commits nothing else reaches, or left stopped, gets a slot and one line, worded the same whichever it holds. A commit you made at a stop that `--continue` then rebased is also in the restore point the operation made before rebasing, which abort names on a line of its own with the command that shows it. A commit that two branches reset by one abort both hold is kept once, in the slot of the branch reset last, and named on that branch's line, which can be another repository's or, under a `land`, the other workspace's.
 

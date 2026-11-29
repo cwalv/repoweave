@@ -499,6 +499,62 @@ fn abort_keeps_what_the_reset_destroys(path: &str, made: &str, text: &str) {
     );
 }
 
+/// The how-to's way back: an edit the operator made at a stop, which abort
+/// keeps in the checkout's slot, is listed by the slot's show and put back
+/// by its restore, which keeps what stood first.
+#[test]
+fn an_edit_abort_kept_is_shown_and_restored_from_its_slot() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_fixture(tmp.path(), "primary");
+    let op_id = "20991231T000015Z";
+    let dir = &ws.server_dir;
+    let savepoint = common::git_in(dir, &["rev-parse", "HEAD"]);
+    let converged = make_commit(dir, "converged.txt", "converged\n", "converged");
+    std::fs::write(dir.join("README.md"), "my edit at the stop\n").unwrap();
+    plant_savepoint(dir, op_id, &savepoint);
+    let project_pre = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
+    plant_savepoint(&ws.project_dir, op_id, &project_pre);
+    plant_owner_record(&ws.root, op_id, "relock", &[(SERVER_PATH, &converged)]);
+    let aborted = common::cli::run(&["abort"], &ws.root);
+    assert!(
+        aborted.status.success(),
+        "{}",
+        common::cli::describe(&aborted)
+    );
+    assert_ne!(
+        std::fs::read_to_string(dir.join("README.md")).unwrap(),
+        "my edit at the stop\n"
+    );
+    let slot = "main/aborted-working-copy";
+
+    let shown = common::cli::run(&["restore-point", "show", SERVER_PATH, slot], &ws.root);
+    assert!(shown.status.success(), "{}", common::cli::describe(&shown));
+    assert!(
+        String::from_utf8_lossy(&shown.stdout).contains("README.md"),
+        "{}",
+        common::cli::describe(&shown)
+    );
+    let restored = common::cli::run(
+        &[
+            "restore-point",
+            "restore",
+            SERVER_PATH,
+            slot,
+            "--",
+            "README.md",
+        ],
+        &ws.root,
+    );
+
+    let said = common::cli::describe(&restored);
+    assert!(restored.status.success(), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("README.md")).unwrap(),
+        "my edit at the stop\n"
+    );
+    assert!(said.contains("kept-before-restore"), "{said}");
+}
+
 /// A change staged, then edited again in the working tree, before abort
 /// resets the checkout the op converged: the restore point holds both, the staged
 /// content as its second parent.
