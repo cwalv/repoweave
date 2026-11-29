@@ -8908,7 +8908,7 @@ impl CheckViolation {
                         "{project}: {repo} {compared}; the checkout has diverged from its \
                          pin: `rwv member pin {repo} {current}` pins its commit by name, or `rwv \
                          update --remote --reset-to-upstream {repo} --commit` takes the remote's \
-                         branch, keeping the checkout's own commits in a restore point"
+                         branch and pins it, keeping the checkout's own commits in a restore point"
                     ),
                 }
             }

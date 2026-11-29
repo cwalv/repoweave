@@ -316,6 +316,42 @@ fn pin_diverged_is_cleared_by_the_advised_reset_to_upstream() {
     );
 }
 
+/// The same diverged checkout where the remote's branch has moved on past the
+/// pin: the advised line takes that branch and pins it, so the checkout and
+/// the pin meet at the remote's tip and doctor reports nothing, not the
+/// checkout ahead of a pin left behind.
+#[test]
+fn pin_diverged_behind_a_moved_upstream_is_cleared_by_the_advised_reset_to_upstream() {
+    let f = fixture();
+    let second = f.commit("second");
+    git_in(&f.repo, &["push", "-q", "origin", "main"]);
+    f.lock_at(&second);
+    let fourth = f.push_commit_from_elsewhere("fourth");
+    git_in(&f.repo, &["fetch", "-q", "origin"]);
+    git_in(&f.repo, &["reset", "-q", "--hard", &f.first]);
+    let third = f.commit("third");
+    assert!(f.pin_sub_kinds().contains(&"diverged".to_owned()));
+
+    let command = f.advised("diverged", "rwv update", &[]);
+    f.run(&command);
+
+    assert_eq!(f.pin_sub_kinds(), Vec::<String>::new());
+    assert_eq!(git_in(&f.repo, &["rev-parse", "HEAD"]), fourth);
+    let committed = git_in(f.project(), &["show", "HEAD:rwv.lock"]);
+    assert!(
+        committed.contains(&fourth),
+        "the project branch pins the remote's tip:\n{committed}"
+    );
+    let kept = git_in(
+        &f.repo,
+        &["for-each-ref", "--format=%(objectname)", "refs/rwv/"],
+    );
+    assert!(
+        kept.lines().any(|tip| tip == third),
+        "the checkout's own commit is kept in a restore point:\n{kept}"
+    );
+}
+
 /// A commit in a feature workweave's member that nothing else holds: doctor
 /// warns, naming `rwv land`, and the landing, run as printed in the
 /// workweave, records the commit in the target's lock. Catches a land that
