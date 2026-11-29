@@ -39,6 +39,11 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "gives that directory back the mode it had",
     ),
     (
+        "tests/weave/refusal_repair_test.rs",
+        "from_mode(0o700)",
+        "gives a directory the test made unreadable its owner's access back, so a removal can empty it",
+    ),
+    (
         "tests/common/mod.rs",
         "&& chmod 555 \\\"$2\\\"",
         "the helper itself: the copy and its mode are made by a child process",
