@@ -595,8 +595,11 @@ another project, or its marker cannot be read.
 **Why.** `rwv adopt` re-points each listed workweave at this weave. One that does
 not verify would be re-pointed on the strength of a stale entry.
 
-**Exits.** Run the printed `rwv -C <source> doctor --fix`, which prunes or
-repairs the entry, then run `rwv adopt` again.
+**Exits.** For a workweave whose directory is gone: if it moved, run `rwv
+doctor --fix` inside it, which records it where it stands; if it is gone, run
+the printed `rwv -C <source> workweave delete <name> --project <project>`. For
+any other, run the printed `rwv -C <source> doctor --fix`, which repairs the
+entry. Then run `rwv adopt` again.
 
 ### `ambiguous-explain-token`
 

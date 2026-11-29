@@ -186,11 +186,18 @@ struct Source {
 }
 
 fn source_of(arg: &Path) -> anyhow::Result<Source> {
+    let lone_clone = arg.is_dir() && !arg.join(Manifest::FILE_NAME).exists();
     let refuse = |why: &str| -> anyhow::Result<Source> {
+        let lone = if lone_clone {
+            format!("`rwv member add --adopt {}`", arg.display())
+        } else {
+            "`rwv member add --adopt <path>`".to_owned()
+        };
         crate::refuse!(
             RefusalKind::AdoptSourceNotAProject,
             "rwv {VERB}: {} {why}; name a project directory of another weave, \
-             `<weave>/projects/<name>`",
+             `<weave>/projects/<name>`. A project on a remote comes from `rwv clone <url>`; \
+             a lone clone joins a project with {lone}",
             arg.display()
         )
     };
@@ -291,15 +298,26 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
                 project,
                 entry.path.as_path(),
             );
-            if !matches!(validation, crate::workweave::RegistryEntryValidation::Valid) {
-                crate::refuse!(
+            let at = entry.path.as_path();
+            match validation {
+                crate::workweave::RegistryEntryValidation::Valid => {}
+                crate::workweave::RegistryEntryValidation::MissingDirectory => crate::refuse!(
+                    RefusalKind::AdoptWorkweaveUnverified,
+                    "rwv {VERB}: workweave `{name}` of project {project} is registered at {}, \
+                     which is gone. If it moved, run `rwv doctor --fix` inside it, which records \
+                     it where it stands; if it is gone, run `rwv -C {} workweave delete {name} \
+                     --project {project}`; then adopt again",
+                    at.display(),
+                    crate::workspace::quoted(&source)
+                ),
+                _ => crate::refuse!(
                     RefusalKind::AdoptWorkweaveUnverified,
                     "rwv {VERB}: workweave `{name}` of project {project} is registered at {}, \
                      which does not verify as it ({validation:?}); run `rwv -C {} doctor --fix`, \
                      then adopt again",
-                    entry.path.as_path().display(),
+                    at.display(),
                     crate::workspace::quoted(&source)
-                );
+                ),
             }
             workweaves.push(entry.path.as_path().to_path_buf());
         }
@@ -354,7 +372,8 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
                 Some((other, url)) => crate::refuse!(
                     RefusalKind::AdoptPoolOccupied,
                     "rwv {VERB}: {path} is {other}'s member here, a clone of {url}, while \
-                     {project} declares {declared}; one path cannot hold both"
+                     {project} declares {declared}; one path cannot hold both. Give one of the two \
+                     members another path, then adopt again"
                 ),
                 None => crate::refuse!(
                     RefusalKind::AdoptPoolOccupied,

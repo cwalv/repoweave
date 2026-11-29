@@ -480,3 +480,226 @@ fn adopt_json_names_each_project_member_and_workweave() {
     assert_eq!(doc["workweaves"].as_array().unwrap().len(), 1, "{printed}");
     assert!(doc.get("activated").is_none(), "{printed}");
 }
+
+/// The lines of `stderr` that run `rwv`, as printed between backticks.
+fn printed_routes(stderr: &str) -> Vec<String> {
+    stderr
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|quoted| quoted.starts_with("rwv "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Run a printed `rwv ...` line in `dir`, split on spaces as a shell would
+/// split it when no argument holds one.
+fn run_printed(dir: &Path, line: &str) -> std::process::Output {
+    let args: Vec<&str> = line.split(' ').skip(1).collect();
+    common::rwv().args(&args).current_dir(dir).output().unwrap()
+}
+
+/// An incoming clone holding an edit this weave's clone lacks: letting the
+/// edit go from the incoming clone, as the refusal offers, lets the adoption
+/// run.
+#[test]
+fn an_incoming_edit_let_go_lets_the_adoption_run() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[(LIB, &url)]);
+    let draft = source.join(LIB).join("draft.txt");
+    std::fs::write(&draft, "theirs\n").unwrap();
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    let stderr = refused(&out, RefusalKind::AdoptPoolDiffers);
+    assert!(stderr.contains("let it go from"), "{stderr}");
+    std::fs::remove_file(&draft).unwrap();
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    rwv_ok(&dest, &["status", "--project", "tools"]);
+}
+
+/// The pool's clone lacking the incoming pin: bringing that commit into it,
+/// as the refusal offers, lets the adoption run.
+#[test]
+fn the_incoming_pin_brought_into_the_pool_lets_the_adoption_run() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[]);
+    let dest = weave(tmp.path(), "dest", "app", &[(LIB, &url)]);
+    common::git_in(&source, &["clone", "--quiet", &url, LIB]);
+    commit_in(&source.join(LIB), "only-here.txt", "x\n");
+    add_member(&source, "tools", LIB, &url);
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    let stderr = refused(&out, RefusalKind::AdoptPoolDiffers);
+    assert!(stderr.contains("Bring that into"), "{stderr}");
+    let incoming = source.join(LIB);
+    common::git_in(
+        dest.join(LIB),
+        &[
+            "fetch",
+            "--quiet",
+            &incoming.to_string_lossy(),
+            "main:refs/remotes/incoming/main",
+        ],
+    );
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    rwv_ok(&dest, &["status", "--project", "tools"]);
+}
+
+/// A directory no project of this weave declares where the incoming project
+/// puts a member: moved aside, as the refusal says, the incoming clone takes
+/// its place.
+#[test]
+fn an_undeclared_occupant_moved_aside_lets_the_adoption_run() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+    common::git_in(&dest, &["clone", "--quiet", &url, LIB]);
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    let stderr = refused(&out, RefusalKind::AdoptPoolOccupied);
+    assert!(
+        stderr.contains("no project of this weave declares it; move it aside"),
+        "{stderr}"
+    );
+    std::fs::rename(dest.join(LIB), tmp.path().join("aside")).unwrap();
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(!source.join(LIB).exists());
+    rwv_ok(&dest, &["status", "--project", "tools"]);
+}
+
+/// A copy across filesystems killed with both copies standing, one then
+/// edited: `--continue` refuses the two as differing, and keeping one and
+/// moving the other aside, then running the printed `--continue`, finishes.
+#[test]
+fn copies_that_differ_after_a_kill_are_settled_by_moving_one_aside() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+
+    let mut cmd = common::rwv_std();
+    cmd.arg("adopt")
+        .arg(source.join("projects/tools"))
+        .current_dir(&dest)
+        .env("RWV_TEST_WITHHOLD", "cross-filesystem-rename");
+    let held = common::pause::Paused::spawn(cmd, "adopt-copied", &tmp.path().join("pause"))
+        .expect("the adoption reaches the copy");
+    held.kill();
+    assert!(source.join(LIB).exists() && dest.join(LIB).exists());
+    std::fs::write(source.join(LIB).join("late.txt"), "late\n").unwrap();
+
+    let out = rwv_out(&dest, &["adopt", "--continue"]);
+    let stderr = refused(&out, RefusalKind::AdoptPoolOccupied);
+    assert!(stderr.contains("stand and differ"), "{stderr}");
+    let route = printed_routes(&stderr)
+        .into_iter()
+        .find(|line| line.ends_with("--continue"))
+        .unwrap_or_else(|| panic!("no --continue route:\n{stderr}"));
+    std::fs::rename(source.join(LIB), tmp.path().join("aside")).unwrap();
+
+    let out = run_printed(&dest, &route);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(!dest.join(".rwv-op").exists());
+    rwv_ok(&dest, &["status", "--project", "tools"]);
+}
+
+/// A lone clone named in place of a project: the refusal prints the
+/// `member add --adopt` that registers it, and that line does.
+#[test]
+fn a_lone_clone_named_to_adopt_is_registered_by_the_printed_member_add() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+    common::git_in(&dest, &["clone", "--quiet", &url, LIB]);
+
+    let out = rwv_out(&dest, &["adopt", LIB]);
+    let stderr = refused(&out, RefusalKind::AdoptSourceNotAProject);
+    assert!(stderr.contains("`rwv clone <url>`"), "{stderr}");
+    let route = printed_routes(&stderr)
+        .into_iter()
+        .find(|line| line.starts_with("rwv member add --adopt"))
+        .unwrap_or_else(|| panic!("no member add route:\n{stderr}"));
+    assert_eq!(route, format!("rwv member add --adopt {LIB}"));
+
+    let out = run_printed(&dest, &route);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let manifest = std::fs::read_to_string(dest.join("projects/app/rwv.toml")).unwrap();
+    assert!(manifest.contains(LIB), "{manifest}");
+}
+
+/// A workweave of the incoming project removed by hand: its entry refuses
+/// the adoption, the printed `workweave delete` in the other weave ends it,
+/// and the adoption then runs.
+#[test]
+fn a_gone_workweave_deleted_by_the_printed_route_lets_the_adoption_run() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+    rwv_ok(
+        &source,
+        &["workweave", "create", "--project", "tools", "seat"],
+    );
+    std::fs::remove_dir_all(tmp.path().join(".workweaves/tools--seat")).unwrap();
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    let stderr = refused(&out, RefusalKind::AdoptWorkweaveUnverified);
+    let route = printed_routes(&stderr)
+        .into_iter()
+        .find(|line| line.contains(" workweave delete seat "))
+        .unwrap_or_else(|| panic!("no workweave delete route:\n{stderr}"));
+    let removed = run_printed(&dest, &route);
+    assert!(
+        removed.status.success(),
+        "{}",
+        common::cli::describe(&removed)
+    );
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    rwv_ok(&dest, &["status", "--project", "tools"]);
+}
+
+/// A workweave whose marker is gone: the printed `doctor --fix` in the other
+/// weave restores it from the index, and the adoption then runs.
+#[test]
+fn a_lost_workweave_marker_restored_by_the_printed_doctor_lets_the_adoption_run() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+    rwv_ok(
+        &source,
+        &["workweave", "create", "--project", "tools", "seat"],
+    );
+    let seat = tmp.path().join(".workweaves/tools--seat");
+    std::fs::remove_file(seat.join(".rwv-workweave")).unwrap();
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    let stderr = refused(&out, RefusalKind::AdoptWorkweaveUnverified);
+    let route = printed_routes(&stderr)
+        .into_iter()
+        .find(|line| line.ends_with("doctor --fix"))
+        .unwrap_or_else(|| panic!("no doctor --fix route:\n{stderr}"));
+    let fixed = run_printed(&dest, &route);
+    assert!(fixed.status.success(), "{}", common::cli::describe(&fixed));
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(
+        out.status.success(),
+        "{}\nthe doctor run:\n{}",
+        common::cli::describe(&out),
+        common::cli::describe(&fixed)
+    );
+    common::git_in(seat.join("projects/tools"), &["status", "--short"]);
+}
