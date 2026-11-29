@@ -59,6 +59,16 @@ rwv doctor --kind tool-missing
 
 It exits non-zero while any enabled integration's tool is not on `PATH`, and 0 once each one is installed.
 
+## Make an existing repository the project
+
+A repository already at `projects/<name>/` that holds no `rwv.toml` is not overwritten: `rwv init <name>` refuses (`project-dir-occupied`), naming `--adopt-project-repo`. Run it with the flag to make that repository the project:
+
+```bash
+rwv init web-app --history linear --adopt-project-repo
+```
+
+It writes the skeleton `rwv.toml` and the `.gitattributes` line for the lock merge driver into the repository, commits them with the integration files on top of the repository's own history, records the branch it is on, and activates the project. Then declare each member with `rwv member add --adopt <path> --role <role>` ([Adopt an existing clone or project](./add-a-repo.md#adopt-an-existing-clone-or-project)). A repository that already holds an `rwv.toml` is a project already, and the flag refuses it (`inapplicable-flag`).
+
 ## Create a second project in the same weave
 
 A single weave can host multiple projects under `projects/` that share canonical member clones under `github/` (`gitlab/`, `local/`):
