@@ -18,8 +18,8 @@
 # Any other failure fails the run, and so does an entry whose test passes here
 # or did not run where the run should have reached it.
 #
-# Needs nix, rustup, curl, unzip, zstd, jq, perl, flock and the x86_64-pc-windows-gnu
-# target. The first run downloads Wine, a mingw-w64 linker, MinGit, a Windows
+# Needs nix, rustup, curl, unzip, zstd, jq, perl, sha256sum or shasum, and the
+# x86_64-pc-windows-gnu target. The first run downloads Wine, a mingw-w64 linker, MinGit, a Windows
 # build of binutils' dlltool and assembler, and a Windows-hosted Rust toolchain
 # into <target-dir>/windows-wine, about 5 GB with the prefixes.
 
@@ -136,9 +136,16 @@ if ! grep -qx "$TARGET" <<<"$installed"; then
     exit 1
 fi
 missing=()
-for tool in nix curl unzip zstd jq perl sha256sum flock; do
+for tool in nix curl unzip zstd jq perl; do
     command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
+if command -v sha256sum >/dev/null 2>&1; then
+    sha256_check=(sha256sum -c --quiet)
+elif command -v shasum >/dev/null 2>&1; then
+    sha256_check=(shasum -a 256 -c --quiet)
+else
+    missing+=("sha256sum or shasum")
+fi
 if [ "${#missing[@]}" -gt 0 ]; then
     printf 'windows-wine: needs %s on PATH\n' "${missing[*]}" >&2
     exit 1
@@ -165,10 +172,19 @@ export PATH="$wine_bin:$mingw_bin:$PATH" WINEDEBUG=-all
 # by its group leaves it holding its prefix, and the next `wineserver -p` there
 # exits 2 without a word. The run holds the cache for its whole length, so a
 # server it finds on one of these prefixes was left by a run that ended. No
-# command that can start a wineserver inherits the lock's descriptor.
+# command that can start a wineserver inherits the lock's descriptor. The lock
+# is flock(1)'s, or perl's flock where flock(1) is missing. bash 3.2 undoes an
+# exec redirection onto an already open descriptor above 9, so an inherited
+# one is closed first.
 run_lock="$cache/.run-lock"
+exec 201>&-
 exec 201>>"$run_lock"
-if ! flock -n 201; then
+if command -v flock >/dev/null 2>&1; then
+    lock_held() { flock -n 201; }
+else
+    lock_held() { perl -MFcntl=:flock -e 'open(my $fd, ">&=", 201) or exit 2; flock($fd, LOCK_EX | LOCK_NB) or exit 1'; }
+fi
+if ! lock_held; then
     printf 'windows-wine: another run holds %s (%s); wait for it, or stop it by its process group\n' \
         "$cache" "$(cat "$run_lock" 2>/dev/null || true)" >&2
     exit 1
@@ -188,12 +204,16 @@ for prefix in "$cache"/prefix-*/; do
     fi
 done
 trap stop_wineservers EXIT
+# bash 3.2 carries on past a foreground job a SIGINT ended, so each stopping
+# signal is an exit of its own.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 mingit="$cache/mingit"
 if [ ! -f "$mingit/cmd/git.exe" ]; then
     curl -fsSL -o "$cache/$MINGIT_ZIP" \
         "https://github.com/git-for-windows/git/releases/download/$MINGIT_TAG/$MINGIT_ZIP"
-    printf '%s  %s\n' "$MINGIT_SHA256" "$cache/$MINGIT_ZIP" | sha256sum -c --quiet
+    printf '%s  %s\n' "$MINGIT_SHA256" "$cache/$MINGIT_ZIP" | "${sha256_check[@]}"
     rm -rf "$mingit.partial"
     unzip -q -d "$mingit.partial" "$cache/$MINGIT_ZIP"
     # The msys runtime prints "Cygwin WARNING: Couldn't compute FAST_CWD
@@ -222,7 +242,7 @@ if [ ! -f "$binutils/dlltool.exe" ]; then
         read -r file sha256 members <<< "$package"
         read -ra members <<< "$members"
         curl -fsSL -o "$cache/$file" "$MSYS2_REPO/$file"
-        printf '%s  %s\n' "$sha256" "$cache/$file" | sha256sum -c --quiet
+        printf '%s  %s\n' "$sha256" "$cache/$file" | "${sha256_check[@]}"
         zstd -dcq "$cache/$file" \
             | tar -x -C "$binutils.partial" --strip-components=2 "${members[@]}"
     done
@@ -244,7 +264,7 @@ fi
 roots=()
 for dir in "$package_dir" "$target_dir"; do
     top="/$(printf '%s' "$dir" | cut -d/ -f2)"
-    [[ " ${roots[*]} " == *" $top "* ]] || roots+=("$top")
+    [[ " ${roots[*]-} " == *" $top "* ]] || roots+=("$top")
 done
 {
     cat "$mingit/etc/fstab.dist"
@@ -299,15 +319,21 @@ run_wine() {
         LANG=C.UTF-8 WINEPREFIX="$WINE_CACHE/prefix-$slot" WINEPATH="$WINE_WINDOWS_PATH" \
         LIBRARY_PATH="$WINE_LIBRARY_PATH" CARGO="$WINE_WINDOWS_CARGO" RUSTC_WRAPPER= "$@" 201>&-
 }
+# xargs starts a binary only once another has ended, so a slot, and the
+# prefix that is its own, is free whenever one is wanted.
 run_one() {
-    local exe=$1
+    local exe=$1 slot=0
     shift
-    run_wine "$SLOT" CARGO_MANIFEST_DIR="$WINE_PACKAGE_DIR" wine "$exe" "$@" \
+    until mkdir "$WINE_RUN_DIR/slot-$slot" 2>/dev/null; do
+        slot=$(((slot + 1) % WINE_JOBS))
+    done
+    run_wine "$slot" CARGO_MANIFEST_DIR="$WINE_PACKAGE_DIR" wine "$exe" "$@" \
         > "$WINE_RUN_DIR/$(basename "$exe" .exe).log" 2>&1 \
         || printf '%s\n' "$exe" >> "$WINE_RUN_DIR/failed"
+    rmdir "$WINE_RUN_DIR/slot-$slot"
 }
 export -f run_wine run_one
-export WINE_CACHE="$cache" WINE_RUN_DIR="$run_dir" WINE_PACKAGE_DIR="$package_dir"
+export WINE_CACHE="$cache" WINE_RUN_DIR="$run_dir" WINE_PACKAGE_DIR="$package_dir" WINE_JOBS="$jobs"
 export WINE_WINDOWS_CARGO="$(winpath "$windows_toolchain/bin/cargo.exe")"
 export WINE_WINDOWS_PATH="$(winpath "$package_dir/scripts/path-tripwire");$(winpath "$mingit/cmd");$(winpath "$mingit/usr/bin");$(winpath "$windows_toolchain/bin");$(winpath "$binutils")"
 export WINE_LIBRARY_PATH="$(winpath "$mingw_lib")"
@@ -354,8 +380,10 @@ for ((slot = 0; slot < jobs; slot++)); do
         exit 1
     fi
 done
-xargs -a "$run_dir/binaries" -d '\n' -n 1 -P "$jobs" --process-slot-var=SLOT \
-    bash -c 'run_one "${@: -1}" "${@:1:$#-1}"' _ "${test_args[@]}" 201>&- || true
+if [ -s "$run_dir/binaries" ]; then
+    tr '\n' '\0' < "$run_dir/binaries" \
+        | xargs -0 -n 1 -P "$jobs" bash -c 'run_one "${@: -1}" "${@:1:$#-1}"' _ ${test_args[@]+"${test_args[@]}"} 201>&- || true
+fi
 stop_wineservers
 
 while read -r exe; do
@@ -364,68 +392,82 @@ while read -r exe; do
 done < "$run_dir/binaries"
 
 touch "$run_dir/failed"
-declare -A outcome=() ran=() listed=()
-unfinished=()
-while read -r exe; do
-    name=$(basename "$exe" .exe)
-    log="$run_dir/$name.log"
-    target=${name%-*}
-    ran[$target]=1
-    exited_nonzero=false
-    if grep -qxF -- "$exe" "$run_dir/failed"; then
-        exited_nonzero=true
-        if ! grep -q '^test result: ' "$log" || ! grep -q '^test .* \.\.\. FAILED$' "$log"; then
-            unfinished+=("$target")
-        fi
-    fi
-    # A failing test's panic message can quote a child run's result lines, and
-    # a passing binary's log can carry a fixture's, so a failure is read only
-    # from a binary that exited non-zero, and it outranks a pass.
-    while read -r test result; do
-        if [ "$result" = FAILED ]; then
-            if "$exited_nonzero"; then outcome["$target $test"]=FAILED; fi
-        elif [ -z "${outcome["$target $test"]:-}" ]; then
-            outcome["$target $test"]=ok
-        fi
-    done < <(sed -n 's/^test \([^ ]*\) \.\.\. \(ok\|FAILED\)$/\1 \2/p' "$log")
-done < "$run_dir/binaries"
-
+printf '%s\n' "$known_reds" > "$run_dir/known-reds"
+# A failing test's panic message can quote a child run's result lines, and a
+# passing binary's log can carry a fixture's, so a failure is read only from a
+# binary that exited non-zero, and it outranks a pass.
+awk -F'\t' -v run_dir="$run_dir" -v filtered="${#test_args[@]}" -v whole_suite="$whole_suite" '
+    FILENAME == ARGV[1] { failed[$0] = 1; next }
+    FILENAME == ARGV[2] {
+        name = $0
+        sub(/.*\//, "", name)
+        sub(/\.exe$/, "", name)
+        target = name
+        sub(/-[^-]*$/, "", target)
+        ran[target] = 1
+        nonzero = ($0 in failed)
+        log_file = run_dir "/" name ".log"
+        has_result = 0
+        has_failed = 0
+        while ((getline line < log_file) > 0) {
+            if (line ~ /^test result: /) has_result = 1
+            if (line !~ /^test [^ ]* \.\.\. (ok|FAILED)$/) {
+                if (line ~ /^test .* \.\.\. FAILED$/) has_failed = 1
+                continue
+            }
+            split(line, word, " ")
+            key = target " " word[2]
+            if (word[4] == "FAILED") {
+                has_failed = 1
+                if (nonzero) outcome[key] = "FAILED"
+            } else if (!(key in outcome)) {
+                outcome[key] = "ok"
+            }
+        }
+        close(log_file)
+        if (nonzero && (!has_result || !has_failed))
+            unfinished[target] = 1
+        next
+    }
+    $1 != "" {
+        key = $1 " " $2
+        listed[key] = 1
+        if (outcome[key] == "FAILED")
+            printf "known\t%s\t%s\t%s\n", key, $3, $4
+        else if (outcome[key] == "ok")
+            printf "stale\t%s passes under Wine\n", key
+        else if (($1 in ran) && filtered == 0)
+            printf "stale\t%s did not run, though %s did\n", key, $1
+        else if (!($1 in ran) && whole_suite == "true")
+            printf "stale\t%s names a target the whole suite does not build\n", key
+    }
+    END {
+        for (key in outcome)
+            if (outcome[key] == "FAILED" && !(key in listed))
+                printf "unlisted\t%s\n", key
+        for (target in unfinished)
+            printf "unlisted\t%s exited non-zero with no failed test or no test result; see its output\n", target
+    }
+' "$run_dir/failed" "$run_dir/binaries" "$run_dir/known-reds" > "$run_dir/classified"
 known=()
 stale=()
-while IFS=$'\t' read -r target test windows reason; do
-    [ -n "$target" ] || continue
-    listed["$target $test"]=1
-    case "${outcome["$target $test"]:-}" in
-        FAILED)
-            known+=("  $target $test")
+unlisted=()
+while IFS=$'\t' read -r kind key windows reason; do
+    case "$kind" in
+        known)
+            known+=("  $key")
             while read -r line; do
                 known+=("      $line")
             done < <(printf '%s\n' "$reason" | fold -s -w 70)
             known+=("      real Windows: $windows")
             ;;
-        ok) stale+=("$target $test passes under Wine") ;;
-        *)
-            if [ -n "${ran[$target]:-}" ] && [ "${#test_args[@]}" -eq 0 ]; then
-                stale+=("$target $test did not run, though $target did")
-            elif [ -z "${ran[$target]:-}" ] && "$whole_suite"; then
-                stale+=("$target $test names a target the whole suite does not build")
-            fi
-            ;;
+        stale) stale+=("$key") ;;
+        unlisted) unlisted+=("$key") ;;
     esac
-done <<< "$known_reds"
-
-unlisted=()
-for key in "${!outcome[@]}"; do
-    if [ "${outcome[$key]}" = FAILED ] && [ -z "${listed[$key]:-}" ]; then
-        unlisted+=("$key")
-    fi
-done
-for target in "${unfinished[@]}"; do
-    unlisted+=("$target exited non-zero with no failed test or no test result; see its output")
-done
+done < "$run_dir/classified"
 
 printf '\nwindows-wine: %s test binaries ran under Wine, %s exited non-zero\n' \
-    "$(wc -l < "$run_dir/binaries")" "$(wc -l < "$run_dir/failed")"
+    "$(awk 'END { print NR }' "$run_dir/binaries")" "$(awk 'END { print NR }' "$run_dir/failed")"
 if [ "${#known[@]}" -gt 0 ]; then
     printf '\nKnown reds, failing for the reason KNOWN_REDS gives:\n'
     printf '%s\n' "${known[@]}"

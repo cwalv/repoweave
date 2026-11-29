@@ -235,6 +235,10 @@ if [ "${RWV_GATE_WATCHED:-}" != "$PPID" ]; then
     fi
     mkdir -p "$target_dir"
     run_lock="$target_dir/.rwv-gate-run"
+    # bash 3.2 undoes an exec redirection onto a descriptor above 9 that is
+    # already open, so the one a run inherits from an outer gate is closed
+    # first.
+    exec 200>&-
     exec 200>>"$run_lock"
     if command -v flock >/dev/null 2>&1; then
         lock_held() { flock -n 200; }
@@ -415,7 +419,7 @@ if [ -n "$test_shard" ] && [ -z "$selector" ] && [ "${test_shard%/*}" != 1 ]; th
 fi
 
 IFS=',' read -ra requested <<< "$stages_csv"
-for s in "${requested[@]}"; do
+for s in ${requested[@]+"${requested[@]}"}; do
     if ! is_one_of "$s" "${KNOWN_STAGES[@]}"; then
         printf 'unknown stage: %s (valid: %s)\n' "$s" "$(join_by_comma "${KNOWN_STAGES[@]}")" >&2
         exit 1
@@ -425,7 +429,7 @@ done
 SHARD_SCRIPT="$(dirname "$0")/test-shard.sh"
 
 run_stage() {
-    is_one_of "$1" "${requested[@]}"
+    is_one_of "$1" ${requested[@]+"${requested[@]}"}
 }
 
 header() {
@@ -714,8 +718,8 @@ if run_stage test-inner; then
         [ -f "$inner_dir/main.rs" ] || continue
         is_one_of "$inner_name" "${INNER_EXCLUDED_BINARIES[@]}" || inner_binaries+=(--test "$inner_name")
     done
-    header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[*]} (inner: without the $(join_by_comma "${INNER_EXCLUDED_BINARIES[@]}") binaries)"
-    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins "${inner_binaries[@]}"
+    header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[*]-} (inner: without the $(join_by_comma "${INNER_EXCLUDED_BINARIES[@]}") binaries)"
+    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[@]+"${inner_binaries[@]}"}
 fi
 
 if run_stage kill-matrix; then
@@ -812,8 +816,8 @@ for s in "${KNOWN_STAGES[@]}"; do
     fi
 done
 
-if [ -z "$test_shard" ] && [ "${ran_stages[*]}" = "${ALL_STAGES[*]}" ]; then
+if [ -z "$test_shard" ] && [ "${ran_stages[*]-}" = "${ALL_STAGES[*]}" ]; then
     printf '\nAll checks passed.\n'
 else
-    printf '\nAll checks passed (%s%s%sstages: %s).\n' "${tier:+tier: $tier; }" "${reused_sha:+the suite result of $reused_sha is reused, not rerun; }" "${test_shard:+test-shard: $test_shard; }" "$(join_by_comma "${ran_stages[@]}")"
+    printf '\nAll checks passed (%s%s%sstages: %s).\n' "${tier:+tier: $tier; }" "${reused_sha:+the suite result of $reused_sha is reused, not rerun; }" "${test_shard:+test-shard: $test_shard; }" "$(join_by_comma ${ran_stages[@]+"${ran_stages[@]}"})"
 fi

@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use nix::sys::signal::{self, Signal};
+use nix::unistd::Pid;
+
 use crate::common;
 
 const JOBS: usize = 2;
@@ -28,8 +31,9 @@ printf '%s %s\n' "$WINEPREFIX" "$*" >> "$WW_LOG"
 case "$1" in
     -p)
         alive && exit 2
-        setsid sh -c 'exec sleep 600' </dev/null >/dev/null 2>&1 &
-        echo $! > "$state"
+        rm -f "$state"
+        perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0].new") or die; print $f "$$\n"; close $f; rename("$ARGV[0].new", $ARGV[0]) or die; exec "sleep", "600"' "$state" </dev/null >/dev/null 2>&1 &
+        while [ ! -f "$state" ]; do sleep 0.02; done
         ;;
     -k)
         alive || { rm -f "$state"; exit 1; }
@@ -137,7 +141,9 @@ impl Fixture {
             .trim()
             .parse()
             .ok()?;
-        Path::new(&format!("/proc/{pid}")).exists().then_some(pid)
+        signal::kill(Pid::from_raw(i32::try_from(pid).unwrap()), None)
+            .is_ok()
+            .then_some(pid)
     }
 
     fn live_servers(&self) -> Vec<usize> {
@@ -211,7 +217,7 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         for slot in 0..JOBS {
             if let Some(pid) = self.server(slot) {
-                let _ = Command::new("kill").arg(pid.to_string()).status();
+                let _ = signal::kill(Pid::from_raw(i32::try_from(pid).unwrap()), Signal::SIGTERM);
             }
         }
     }
@@ -225,12 +231,8 @@ fn stderr_of(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-fn signal_group(child: &Child, signal: &str) {
-    let status = Command::new("kill")
-        .args([signal, "--", &format!("-{}", child.id())])
-        .status()
-        .unwrap();
-    assert!(status.success());
+fn signal_group(child: &Child, signal: Signal) {
+    signal::killpg(Pid::from_raw(i32::try_from(child.id()).unwrap()), signal).unwrap();
 }
 
 fn hold_in(fixture: &Fixture) -> PathBuf {
@@ -249,18 +251,18 @@ fn a_run_that_ends_stops_every_wineserver_it_started() {
 
 #[test]
 fn a_run_stopped_by_its_process_group_leaves_no_wineserver() {
-    for signal in ["-TERM", "-INT"] {
+    for signal in [Signal::SIGTERM, Signal::SIGINT] {
         let fixture = Fixture::new();
         let hold = hold_in(&fixture);
         let run = fixture.start_held(&hold);
         assert_eq!(fixture.live_servers(), vec![0, 1]);
         signal_group(&run, signal);
         let out = run.wait_with_output().unwrap();
-        assert!(!out.status.success(), "{signal}: {}", stderr_of(&out));
+        assert!(!out.status.success(), "{signal:?}: {}", stderr_of(&out));
         assert_eq!(
             fixture.live_servers(),
             Vec::<usize>::new(),
-            "{signal} left a wineserver: {}",
+            "{signal:?} left a wineserver: {}",
             stderr_of(&out)
         );
     }
@@ -288,7 +290,7 @@ fn a_run_killed_outright_leaves_servers_the_next_run_stops() {
     let fixture = Fixture::new();
     let hold = hold_in(&fixture);
     let mut run = fixture.start_held(&hold);
-    signal_group(&run, "-KILL");
+    signal_group(&run, Signal::SIGKILL);
     run.wait().unwrap();
     std::fs::remove_file(&hold).unwrap();
     assert_eq!(fixture.live_servers(), vec![0, 1]);

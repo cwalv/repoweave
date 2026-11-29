@@ -1283,9 +1283,12 @@ fn a_compiler_cache_server_starts_in_its_own_session_away_from_the_gate() {
     let stub = stub_bin_dir();
     common::write_executable(
         &stub.path().join("sccache"),
-        "#!/bin/sh\nprintf '%s %s %s %s\\n' \"$$\" \"$(ps -o sid= -p $$ | tr -d ' ')\" \"$(pwd)\" \"${SCCACHE_IDLE_TIMEOUT:-unset}\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
+        "#!/bin/sh\nprintf '%s %s %s\\n' \"$$\" \"$(pwd)\" \"${SCCACHE_IDLE_TIMEOUT:-unset}\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n\
+         while [ ! -e \"$CI_LOCAL_TEST_SERVER_LOG.go\" ]; do sleep 0.02; done\n",
     );
-    let out = run_ci_local(
+    let go = log.with_extension("go");
+    let run = script_command(
+        &ci_local_sh(),
         fixture.path(),
         stub.path(),
         &["--stages=test"],
@@ -1294,15 +1297,40 @@ fn a_compiler_cache_server_starts_in_its_own_session_away_from_the_gate() {
             ("CI_LOCAL_TEST_SERVER_LOG", log.to_str().unwrap()),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ],
-    );
-    assert!(out.status.success(), "{}", stderr_of(&out));
-    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    )
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped())
+    .spawn()
+    .expect("ci-local.sh should start");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let logged = loop {
+        let logged = std::fs::read_to_string(&log).unwrap_or_default();
+        if logged.ends_with('\n') {
+            break logged;
+        }
+        if std::time::Instant::now() >= deadline {
+            std::fs::write(&go, "").unwrap();
+            panic!("the server never started: {:?}", run.wait_with_output());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
     let fields: Vec<&str> = logged.split_whitespace().collect();
-    assert_eq!(fields.len(), 4, "one start expected, saw {logged:?}");
-    assert_eq!(fields[0], fields[1], "the server must lead its own session");
-    assert_eq!(fields[2], "/", "the server must start with cwd at /");
+    let session = fields
+        .first()
+        .and_then(|pid| pid.parse().ok())
+        .map(|pid| nix::unistd::getsid(Some(nix::unistd::Pid::from_raw(pid))));
+    std::fs::write(&go, "").unwrap();
+    let out = run.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    assert_eq!(fields.len(), 3, "one start expected, saw {logged:?}");
     assert_eq!(
-        fields[3], "14400",
+        session.map(|sid| sid.map(|sid| sid.to_string())),
+        Some(Ok(fields[0].to_owned())),
+        "the server must lead its own session"
+    );
+    assert_eq!(fields[1], "/", "the server must start with cwd at /");
+    assert_eq!(
+        fields[2], "14400",
         "the server must idle out in hours, not the default ten minutes"
     );
 }
@@ -2307,7 +2335,7 @@ fn run_niced_recording(
 #[test]
 fn every_process_of_a_run_runs_at_the_niceness_it_names() {
     let started = (niceness_of(std::process::id()) + 2).min(19);
-    let named = (started + 3).min(19);
+    let named = (started + 3).clamp(0, 19);
     let (out, recorded) = run_niced_recording(
         2,
         &["--stages=fmt,clippy"],
@@ -2931,19 +2959,10 @@ fn a_run_whose_watcher_is_killed_holds_its_target_directory_until_it_ends() {
         .unwrap_or_else(|| panic!("the refusal names no run group: {said}"))
         .to_owned();
     assert!(said.contains(&format!("kill -TERM -- -{group}")), "{said}");
-    let killed = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{group}")])
-        .status()
-        .unwrap();
-    assert!(killed.success());
+    let group = nix::unistd::Pid::from_raw(group.parse().expect("a run group is a pid"));
+    nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while Command::new("kill")
-        .args(["-0", "--", &format!("-{group}")])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
-    {
+    while nix::sys::signal::killpg(group, None).is_ok() {
         assert!(
             std::time::Instant::now() < deadline,
             "run group {group} outlived SIGKILL"
