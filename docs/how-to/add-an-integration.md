@@ -37,6 +37,16 @@ rwv integration set static-files files '["turbo.json", ".eslintrc.json", ".prett
 
 Each listed file must exist in `projects/<project>/`; `rwv doctor` names any that do not. If you later remove a filename from `files`, the next `rwv materialize` removes the weave-root symlink `rwv` made for it. See [Static files integration reference](../reference/integrations/static-files.md) for worked examples.
 
+## Remove a setting
+
+`--unset` removes a key from the integration's table, so its default applies again, and commits the change:
+
+```bash
+rwv integration set cargo-workspace exclude --unset
+```
+
+A key the table does not hold is reported and nothing changes. `enabled` is not one of these keys: turn an integration off with `set-enabled`, as below. See [`rwv integration set`](../reference/cli.md#rwv-integration-set-name-key-value--unset).
+
 ## Disable a default-enabled integration
 
 Turn it off. The setter strips the managed regions and generated files `rwv` authored for that integration, and commits the strip with the `rwv.toml` change:
