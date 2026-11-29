@@ -59,6 +59,17 @@ When `rwv status` shows `unreachable`, the locked SHA is missing from the local 
 1. If the remote still holds the commit, run `rwv fetch` to pull the missing objects into every repository, then `rwv update` to align the checkout. `rwv update` alone leaves that repository where it is and reports `pin` `unreachable`, because it does not fetch into an existing checkout.
 2. If upstream rewrote history and the locked SHA no longer exists on the remote, run `rwv member pin <repo> <rev> --commit` with a reachable revision on the declared branch. `rwv lock` and `rwv update --remote` refuse to replace a pin no ref here reaches, with or without `--repo`.
 
+## Step 4 — finish what a write or a stop left in a checkout
+
+`rwv doctor` names each checkout a write or a stopped operation left behind, with the step that settles it:
+
+- [`checkout-busy`](../reference/doctor-findings.md#checkout-busy): another process is writing the checkout. Nothing writes it meanwhile, `--fix` included; wait for that process to end, then run the same command.
+- [`checkout-interrupted`](../reference/doctor-findings.md#checkout-interrupted): a write was cut short and nothing is left to finish it. Run the verb the finding names, which finishes it; until then a verb that would write the checkout refuses, naming that verb.
+- [`checkout-unrecorded-clean`](../reference/doctor-findings.md#checkout-unrecorded-clean): a checkout with no record of its moves that holds no edit. `rwv doctor --fix` records its files as its tip's, as the next verb that leases its workspace does.
+- A checkout with no record of its moves whose files differ from its tip is held by every verb as `edits` `drift left in place`, with two choices. Where `git diff` shows every difference is yours, `rwv doctor --fix --take-files-as-edits` records that the files stand on the tip, writing nothing to them, and the next verb takes the differences as edits. Otherwise run the `git stash push` it prints, which keeps every difference.
+- [`unanchored-restore-point`](../reference/doctor-findings.md#unanchored-restore-point): a stopped or interrupted write names a restore point whose name was deleted outside rwv. `rwv doctor --fix` names it again at the commit the write recorded.
+- [`ended-outside-record`](../reference/doctor-findings.md#ended-outside-record): HEAD was moved with git while an operation was stopped there. `rwv doctor --fix`, in the workspace the checkout belongs to, releases the record; the files stay as git left them and the operation's restore points stay in `rwv restore-point list`.
+
 ## Related
 
 - [Lock as derived](../explanation/joints/lock-as-derived.md) — why `rwv.lock` is derived output that `rwv update` aligns checkouts to
