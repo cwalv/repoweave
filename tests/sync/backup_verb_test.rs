@@ -910,3 +910,97 @@ fn show_history_lists_the_values_a_slot_has_held_newest_first() {
     );
     assert_eq!(both.status.code(), Some(2), "{}", describe(&both));
 }
+
+/// With no restore point redundant, `prune` says so, exits 0, and leaves a
+/// restore point holding a commit nothing else reaches.
+///
+/// Making `prune` drop restore points regardless of what reaches them removes
+/// the surviving ref, and reddens this test.
+#[test]
+fn prune_with_nothing_redundant_says_so_and_keeps_the_restore_point() {
+    let weave = Weave::new();
+    let alpha = weave.alpha();
+    let main_tip = common::git_in(&alpha, &["rev-parse", "HEAD"]);
+    common::git_in(&alpha, &["config", "user.email", "test@test.com"]);
+    common::git_in(&alpha, &["config", "user.name", "Test"]);
+    std::fs::write(alpha.join("lone.txt"), "lone\n").unwrap();
+    common::git_in(&alpha, &["add", "lone.txt"]);
+    common::git_in(&alpha, &["commit", "-qm", "alone"]);
+    let alone = common::git_in(&alpha, &["rev-parse", "HEAD"]);
+    common::git_in(&alpha, &["reset", "-q", "--hard", &main_tip]);
+    let held = format!("refs/rwv/backup/lone/{}", &alone[..12]);
+    common::git_in(&alpha, &["update-ref", &held, &alone]);
+
+    let out = succeed(&["restore-point", "prune"], &weave.ws);
+
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "nothing to prune",
+        "{}",
+        describe(&out)
+    );
+    assert_eq!(refs_under(&alpha, "refs/rwv/backup/"), vec![(held, alone)]);
+}
+
+/// `list` prints at most 20 unreached commits under a restore point, then an
+/// overflow line; `--json` carries every one.
+///
+/// Raising `LISTED_COMMITS_CAP` or dropping the overflow line reddens the text
+/// assertions; truncating the JSON `held` list reddens the last.
+#[test]
+fn list_caps_the_commits_it_prints_at_twenty_and_json_carries_them_all() {
+    let weave = Weave::new();
+    let alpha = weave.alpha();
+    let main_tip = common::git_in(&alpha, &["rev-parse", "HEAD"]);
+    common::git_in(&alpha, &["config", "user.email", "test@test.com"]);
+    common::git_in(&alpha, &["config", "user.name", "Test"]);
+    for n in 1..=25 {
+        std::fs::write(alpha.join("many.txt"), format!("{n}\n")).unwrap();
+        common::git_in(&alpha, &["add", "many.txt"]);
+        common::git_in(&alpha, &["commit", "-qm", &format!("unreached {n:02}")]);
+    }
+    let tip = common::git_in(&alpha, &["rev-parse", "HEAD"]);
+    common::git_in(&alpha, &["reset", "-q", "--hard", &main_tip]);
+    common::git_in(
+        &alpha,
+        &[
+            "update-ref",
+            &format!("refs/rwv/backup/many/{}", &tip[..12]),
+            &tip,
+        ],
+    );
+
+    let out = succeed(&["restore-point", "list"], &weave.ws);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let printed = text
+        .lines()
+        .filter(|l| l.starts_with("    ") && l.contains("unreached "))
+        .count();
+    assert_eq!(printed, 20, "{text}");
+    assert!(text.contains("unreached 25"), "newest first: {text}");
+    assert!(!text.contains("unreached 05"), "{text}");
+    assert!(
+        text.contains("    ... and 5 more (`rwv restore-point list --json` lists them all)"),
+        "{text}"
+    );
+
+    let json: serde_json::Value = serde_json::from_slice(
+        &succeed(
+            &["restore-point", "list", "--json", "--project", "demo"],
+            &weave.ws,
+        )
+        .stdout,
+    )
+    .unwrap();
+    let repo = json["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == ALPHA)
+        .unwrap();
+    assert_eq!(
+        repo["restore_points"][0]["held"].as_array().unwrap().len(),
+        25,
+        "{json:#}"
+    );
+}

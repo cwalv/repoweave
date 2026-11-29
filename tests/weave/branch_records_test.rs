@@ -781,6 +781,55 @@ fn branch_list_marks_what_no_remote_holds_and_what_is_only_on_a_remote() {
     assert!(line.contains("[unpublished]"), "{line}");
 }
 
+/// A record whose target branch no longer exists is marked `[target gone]` and
+/// carries `target_gone` in `--json`; a branch present only as a remote-tracking
+/// branch is marked `[remote only]` and carries `local: false`.
+///
+/// Computing `target_gone` as always false, or `local` as always true, reddens
+/// the JSON assertions, and dropping either marker reddens the text ones.
+#[test]
+fn branch_list_marks_a_gone_target_and_a_branch_only_a_remote_holds() {
+    let weave = Weave::new();
+    weave.with_origin();
+    weave.branch("base");
+    weave.branch("feat-x");
+    weave.branch("far");
+    succeed(&["branch", "set-mode", "base", "declared"], &weave.ws);
+    succeed(
+        &[
+            "branch", "set-mode", "feat-x", "feature", "--target", "base",
+        ],
+        &weave.ws,
+    );
+    common::git_in(weave.project(), &["push", "-q", "origin", "far"]);
+    common::git_in(weave.project(), &["branch", "-D", "far", "base"]);
+
+    let text = succeed(&["branch", "list"], &weave.ws);
+    let line_of = |name: &str| {
+        text.lines()
+            .find(|l| l.split_whitespace().any(|w| w == name))
+            .unwrap_or_else(|| panic!("{name} is not listed: {text}"))
+    };
+    assert!(line_of("feat-x").contains("[target gone]"), "{text}");
+    assert!(line_of("far").contains("[remote only]"), "{text}");
+    assert!(!line_of("main").contains("[target gone]"), "{text}");
+    assert!(!line_of("main").contains("[remote only]"), "{text}");
+
+    let json = succeed(&["branch", "list", "--json"], &weave.ws);
+    let envelope: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let branches = envelope["branches"].as_array().unwrap();
+    let by_name = |name: &str| {
+        branches
+            .iter()
+            .find(|b| b["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is not listed: {json}"))
+    };
+    assert_eq!(by_name("feat-x")["target_gone"], true, "{json}");
+    assert_eq!(by_name("main")["target_gone"], false, "{json}");
+    assert_eq!(by_name("far")["local"], false, "{json}");
+    assert_eq!(by_name("main")["local"], true, "{json}");
+}
+
 #[test]
 fn entries_changed_on_both_sides_are_stored_as_a_conflict_that_set_mode_settles() {
     let weave = Weave::new();

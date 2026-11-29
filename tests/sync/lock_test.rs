@@ -2010,3 +2010,66 @@ fn a_lock_commit_lists_its_refusals_before_an_absent_member_directory() {
     let stderr = common::cli::refused(&out, repoweave::diagnosis::State::EditsDirty);
     assert!(stderr.contains("local/org/b: edits dirty"), "{stderr}");
 }
+
+/// A second `lock --commit` over an unchanged lock prints the line and makes no
+/// commit.
+///
+/// Making the unchanged case commit anyway (or print another line) reddens it.
+#[test]
+fn a_second_lock_commit_says_the_lock_is_unchanged_and_commits_nothing() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let project_dir = ws.workspace.join("projects").join(&ws.project_name);
+    let commits = || common::git_in(&project_dir, &["rev-list", "--count", "HEAD"]);
+
+    let first = rwv_cmd()
+        .args(["lock", "--commit"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+    assert!(first.status.success());
+    let after_first = commits();
+
+    let second = rwv_cmd()
+        .args(["lock", "--commit"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+
+    assert!(second.status.success());
+    assert!(
+        String::from_utf8_lossy(&second.stderr)
+            .lines()
+            .any(|l| l == "Lock unchanged, nothing to commit."),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert_eq!(commits(), after_first);
+}
+
+/// A lock whose bytes differ from the committed one with no pin moved, none
+/// dropped and `rwv.toml` unchanged is committed under `lock: no changes`.
+#[test]
+fn a_lock_commit_that_moves_no_pin_is_summarized_as_no_changes() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let project_dir = ws.workspace.join("projects").join(&ws.project_name);
+    let lock_path = project_dir.join("rwv.lock");
+    let lock = std::fs::read_to_string(&lock_path).unwrap();
+    std::fs::write(&lock_path, lock.replace("\"url\": \"", "\"url\": \"x-")).unwrap();
+    common::git_in(&project_dir, &["commit", "-qam", "stale url"]);
+
+    let out = rwv_cmd()
+        .args(["lock", "--commit"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        common::git_in(&project_dir, &["log", "-1", "--format=%B"]),
+        "lock: no changes"
+    );
+}

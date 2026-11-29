@@ -2440,6 +2440,56 @@ fn edited_against_a_move(f: &Fixture) {
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
 }
 
+/// A carry's restore point marks each path the carry planned, and `--carried`
+/// prints the version the carry planned for one: what it wrote there, conflict
+/// included.
+#[test]
+fn a_carrys_restore_point_shows_what_the_carry_planned_for_a_path() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    let out = common::cli::run(&MERGE, &f.ww);
+    let backup = carry_backup_named(&common::cli::describe(&out));
+
+    let listed = common::cli::run(&["restore-point", "show", LIB, &backup], &f.ww);
+    assert!(
+        listed.status.success(),
+        "{}",
+        common::cli::describe(&listed)
+    );
+    let listing = String::from_utf8_lossy(&listed.stdout).into_owned();
+    let line = |path: &str| {
+        listing
+            .lines()
+            .find(|line| line.starts_with(&format!("{path}  ")))
+            .unwrap_or_else(|| panic!("{path} is not listed:\n{listing}"))
+            .to_owned()
+    };
+    assert!(line("notes.txt").ends_with(" (carried)"), "{listing}");
+
+    let shown = common::cli::run(
+        &[
+            "restore-point",
+            "show",
+            LIB,
+            &backup,
+            "--carried",
+            "--",
+            "notes.txt",
+        ],
+        &f.ww,
+    );
+    assert!(shown.status.success(), "{}", common::cli::describe(&shown));
+    let planned = String::from_utf8_lossy(&shown.stdout).into_owned();
+    assert_eq!(
+        read(&f.ww_lib.join("notes.txt")).as_deref(),
+        Some(planned.as_str())
+    );
+    assert!(
+        planned.contains("mine") && planned.contains("three"),
+        "{planned}"
+    );
+}
+
 /// A carry left conflicted names the restore point taken first, with the verbs that
 /// show it and put the whole checkout back; run, the walk-away puts the
 /// edits back over the conflict.

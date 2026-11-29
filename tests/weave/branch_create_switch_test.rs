@@ -651,6 +651,28 @@ fn switch_detach_makes_a_detached_workspace_at_the_pins_and_writes_no_record() {
     assert_eq!(head_branch(&project), None);
 }
 
+/// After `switch --detach`, `status` names the project as aligned detached.
+///
+/// Printing `aligned for no branch` for a detached record reddens it.
+#[test]
+fn status_reports_a_detached_workspace_as_aligned_detached() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+    let earlier = tip(&project_dir(ws), "HEAD");
+
+    succeed(&["switch", "--detach", &earlier], ws);
+
+    let out = run(&["status"], ws);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.trim() == format!("projects/{PROJECT} aligned detached")),
+        "{}",
+        describe(&out)
+    );
+}
+
 #[test]
 fn switching_from_a_detached_project_repo_keeps_what_it_held_and_ends_on_a_branch() {
     let w = weave(&[LIB]);

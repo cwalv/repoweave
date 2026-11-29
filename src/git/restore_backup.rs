@@ -334,6 +334,14 @@ pub(super) fn read_backup(
         BackupRead::List => {
             let base = base_files(dir, &held)?;
             let now = state_now(dir)?;
+            let planned: BTreeSet<String> = match &held.plan {
+                Some(plan) => super::carry_plan::read_plan(dir, plan)?
+                    .paths
+                    .into_iter()
+                    .map(|planned| planned.path)
+                    .collect(),
+                None => BTreeSet::new(),
+            };
             let mut out = Vec::new();
             for path in known_paths(&b, &base) {
                 let (bf, br) = (b.files.get(&path), b.recs.get(&path));
@@ -350,9 +358,9 @@ pub(super) fn read_backup(
                     },
                 };
                 out.push(BackupPath {
+                    planned_by_carry: planned.contains(&path),
                     path,
                     differs,
-                    planned_by_carry: false,
                 });
             }
             Ok(BackupReading::Paths(out))
@@ -364,7 +372,12 @@ pub(super) fn read_backup(
                     Some(Rec::Entry(blob) | Rec::IntentToAdd(blob)) => Some(blob.clone()),
                     Some(Rec::Stages(_)) | None => None,
                 },
-                BackupVersion::Carried => return Err(refused(dir, Why::Unsupported, None)),
+                BackupVersion::Carried => {
+                    let Some(plan) = &held.plan else {
+                        return Err(refused(dir, Why::Unsupported, None));
+                    };
+                    tree_entries(dir, &format!("{}^{{tree}}:work", plan.as_str()))?.remove(&path)
+                }
             };
             let Some((_, oid)) = blob else {
                 return Ok(BackupReading::Bytes(None));
