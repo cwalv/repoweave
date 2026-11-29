@@ -144,6 +144,14 @@ pub enum Action {
         from: String,
         to: String,
     },
+    /// Write `file`, which the VCS does not track, as an operator making a
+    /// new file would.
+    WriteUntracked {
+        at: Place,
+        repo: Repo,
+        file: &'static str,
+        content: &'static str,
+    },
     /// Commit `files` over `branch`'s tip without a working tree; see
     /// [`Sandbox::hand_commit`].
     HandCommit {
@@ -870,6 +878,24 @@ impl Step {
                 file,
                 from: from.to_owned(),
                 to: to.to_owned(),
+            },
+            Expect::succeeds(),
+        )
+    }
+
+    pub fn write_untracked(
+        at: &Place,
+        repo: Repo,
+        file: &'static str,
+        content: &'static str,
+    ) -> Step {
+        Step::new(
+            format!("write untracked {} {file}", repo.name()),
+            Action::WriteUntracked {
+                at: at.clone(),
+                repo,
+                file,
+                content,
             },
             Expect::succeeds(),
         )
@@ -1725,6 +1751,19 @@ impl Run<'_> {
                 }
                 // raw lock bytes: a hand edit replaces text in whatever file the step names, a lock included; the edit itself is the subject.
                 std::fs::write(&path, text.replacen(from.as_str(), to, 1)).unwrap();
+                (true, String::new())
+            }
+            Action::WriteUntracked {
+                at,
+                repo,
+                file,
+                content,
+            } => {
+                let path = sb.checkout(at, *repo).join(file);
+                if path.exists() {
+                    return (false, format!("{} already exists", path.display()));
+                }
+                std::fs::write(&path, content).unwrap();
                 (true, String::new())
             }
             Action::HandCommit {

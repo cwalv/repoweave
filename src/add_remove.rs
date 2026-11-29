@@ -1557,7 +1557,9 @@ pub fn run_remove(
             views,
             ctx,
             &repo_path,
-            crate::sync::RemovalCause::RemoveDelete,
+            crate::sync::RemovalCause::RemoveDelete {
+                listed: removed.is_some(),
+            },
             discard,
         )?)
     } else {

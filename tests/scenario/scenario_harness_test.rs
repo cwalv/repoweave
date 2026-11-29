@@ -767,6 +767,18 @@ fn a_clone_holding_a_backup_is_not_destroyed_by_member_remove() {
 }
 
 #[test]
+fn a_store_removal_runs_its_printed_untracked_commit_and_then_goes_through() {
+    runner::run(scenarios::store_removal_runs_its_printed_untracked_commit())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_landing_prune_runs_its_printed_untracked_commit() {
+    runner::run(scenarios::landing_prune_runs_its_printed_untracked_commit())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn a_store_removal_refuses_edits_set_aside_and_never_offers_to_set_them_aside() {
     runner::run(scenarios::store_removal_refuses_edits_set_aside()).assert_fully_decided_green();
 }

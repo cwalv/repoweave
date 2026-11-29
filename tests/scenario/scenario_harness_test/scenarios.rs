@@ -555,6 +555,76 @@ pub fn store_removal_refuses_edits_set_aside() -> Scenario {
     )
 }
 
+/// A removal of a member's only store with only an untracked file in it
+/// prints the commit that keeps the file; run as printed, it clears the
+/// dirty refusal. The removal then refuses the commit no remote has, naming
+/// `rwv push`; that push refuses the commit its lock does not record, naming
+/// the lock's commit; with both run, the removal goes through.
+pub fn store_removal_runs_its_printed_untracked_commit() -> Scenario {
+    scenario(
+        "a store removal runs its printed untracked commit",
+        vec![
+            Step::write_untracked(&a(), Repo::App, "notes.txt", "hours of work\n"),
+            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+                .expect(Exit::refuses(Repo::App, State::EditsDirty))
+                .claim(Claim::OutputContains(" add --all")),
+            Step::rwv_printed_holding(&a(), "git -C", " add --all").expect(Exit::Succeeds),
+            Step::rwv_printed_filling(&a(), "git -C", " commit --all -m", &[("<message>", "kept")])
+                .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+                .claim(Claim::OutputContains("branch main"))
+                .claim(Claim::OutputContains("(`rwv push` for branches)")),
+            Step::rwv_printed_quoted(&a(), "rwv push", "")
+                .expect(Exit::refuses(Repo::App, State::PinUnpinned)),
+            Step::rwv_printed(&a(), "rwv lock --commit").expect(Exit::Succeeds),
+            publishes_records(Step::rwv(&a(), &["push"]))
+                .pushes(Remote::origin(Repo::App), "main")
+                .pushes(Remote::origin(Repo::Proj), "main")
+                .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "remove", APP, "--delete"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
+        ],
+    )
+}
+
+/// A landing into the primary that drops a member prunes the primary's
+/// clone, its repo's only store; an untracked file there skips the prune,
+/// printing the commit that keeps it. Run as printed, the removal it names
+/// refuses the commit no remote has: the project lists the repo no longer,
+/// so the publish it names is the VCS's own, and run as printed, the
+/// removal goes through.
+pub fn landing_prune_runs_its_printed_untracked_commit() -> Scenario {
+    scenario(
+        "a landing's prune runs its printed untracked commit",
+        vec![
+            create("w"),
+            Step::write_untracked(&a(), Repo::App, "notes.txt", "hours of work\n"),
+            Step::rwv(&ww("w"), &["member", "remove", APP, "--delete"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["land", "--allow-member-change", APP])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains(
+                    "prune in the target's workspace skipped",
+                ))
+                .claim(Claim::OutputContains(" add --all")),
+            Step::rwv_printed_holding(&a(), "git -C", " add --all").expect(Exit::Succeeds),
+            Step::rwv_printed_filling(&a(), "git -C", " commit --all -m", &[("<message>", "kept")])
+                .expect(Exit::Succeeds),
+            Step::rwv_printed_quoted(&a(), "rwv -C ", " member remove ")
+                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
+                .claim(Claim::OutputContains("branch main"))
+                .claim(Claim::OutputLacks("`rwv push` for branches")),
+            Step::rwv_printed_quoted(&a(), "git -C", " push -u ")
+                .pushes(Remote::origin(Repo::App), "main")
+                .expect(Exit::Succeeds),
+            Step::rwv_printed_quoted(&a(), "rwv member remove local", "--delete")
+                .expect(Exit::Succeeds)
+                .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
+        ],
+    )
+}
+
 /// A landing that drops a member prunes the target's clone of it only when
 /// that store holds nothing no remote has: edits set aside there, or a commit
 /// only a tag holds, refuse the prune and leave the clone.

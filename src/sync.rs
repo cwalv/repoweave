@@ -2151,7 +2151,11 @@ fn remove_delete_line(workspace: &Path, repo: &str) -> String {
 #[derive(Clone, Copy)]
 pub(crate) enum RemovalCause<'a> {
     DroppedFromLock,
-    RemoveDelete,
+    /// `rwv member remove --delete`; `listed` where the project lists the
+    /// repo the removal names, as against a clone it no longer lists.
+    RemoveDelete {
+        listed: bool,
+    },
     WorkweaveDelete(&'a crate::manifest::WorkweaveName),
     Retire,
 }
@@ -2160,7 +2164,7 @@ impl RemovalCause<'_> {
     fn releaser(self) -> crate::workweave::Releaser {
         match self {
             Self::DroppedFromLock => crate::workweave::Releaser::Prune,
-            Self::RemoveDelete | Self::WorkweaveDelete(_) | Self::Retire => {
+            Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) | Self::Retire => {
                 crate::workweave::Releaser::Remove
             }
         }
@@ -2169,7 +2173,7 @@ impl RemovalCause<'_> {
     fn situation(self) -> String {
         match self {
             Self::DroppedFromLock => "dropped from lock".to_owned(),
-            Self::RemoveDelete => "named for `rwv member remove --delete`".to_owned(),
+            Self::RemoveDelete { .. } => "named for `rwv member remove --delete`".to_owned(),
             Self::WorkweaveDelete(name) => {
                 format!("a checkout of workweave `{name}`, named for `rwv workweave delete`")
             }
@@ -2186,7 +2190,7 @@ impl RemovalCause<'_> {
                 "remove the checkout with `{}`",
                 remove_delete_line(workspace, repo)
             ),
-            Self::RemoveDelete => format!("re-run `rwv member remove {repo} --delete`"),
+            Self::RemoveDelete { .. } => format!("re-run `rwv member remove {repo} --delete`"),
             Self::WorkweaveDelete(name) => format!(
                 "re-run `{}`",
                 crate::workspace::rwv_line(workspace, &format!("workweave delete {name}"))
@@ -2203,7 +2207,7 @@ impl RemovalCause<'_> {
             Self::DroppedFromLock | Self::Retire => {
                 format!("{first}, then {}", self.rerun(workspace, repo))
             }
-            Self::RemoveDelete | Self::WorkweaveDelete(_) => {
+            Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) => {
                 format!("{first} and {}", self.rerun(workspace, repo))
             }
         }
@@ -2213,7 +2217,7 @@ impl RemovalCause<'_> {
     /// hold.
     fn discarding(self, workspace: &Path, repo: &str) -> String {
         let args = match self {
-            Self::DroppedFromLock | Self::RemoveDelete => {
+            Self::DroppedFromLock | Self::RemoveDelete { .. } => {
                 format!("member remove {repo} --delete --discard-unpublished")
             }
             Self::WorkweaveDelete(name) => format!("workweave delete {name} --discard-unpublished"),
@@ -2228,7 +2232,7 @@ impl RemovalCause<'_> {
                 "the landing has landed and the workweave was not deleted; `rwv abort` would \
                  roll the landing back whole. "
             }
-            Self::DroppedFromLock | Self::RemoveDelete | Self::WorkweaveDelete(_) => "",
+            Self::DroppedFromLock | Self::RemoveDelete { .. } | Self::WorkweaveDelete(_) => "",
         }
     }
 
@@ -2240,7 +2244,7 @@ impl RemovalCause<'_> {
                  remote is confirmed to hold: `{discard}`",
                 self.rerun(workspace, repo)
             ),
-            Self::RemoveDelete => format!(
+            Self::RemoveDelete { .. } => format!(
                 "Run it again once the remote answers; or keep the clone: `rwv member remove \
                  {repo}`, without `--delete`, removes the member and leaves its clone on disk; \
                  or remove it with what no remote is confirmed to hold: `{discard}`"
@@ -2823,7 +2827,11 @@ fn judge_stores(
         "{}{repo}: {situation}, but {subject} what no remote has: {listed}; removing \
          {object} removes them. {}; or remove it with them: `{}`",
         cause.preface(),
-        cause.then_rerun(&publish_or_drop(repo, &held), workspace, repo),
+        cause.then_rerun(
+            &publish_or_drop(repo, &held, &publishing(vcs, views, dest, cause, &held)),
+            workspace,
+            repo
+        ),
         cause.discarding(workspace, repo)
     );
 }
@@ -2939,9 +2947,74 @@ fn refresh_remotes(
     unanswered
 }
 
+/// How the branches a store alone holds are published: by `rwv push` where
+/// the project lists the repo, else by the VCS in the store, one line per
+/// branch.
+enum Publishing {
+    RwvPush,
+    ByVcs(Vec<String>),
+}
+
+fn publishing(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    store: &Path,
+    cause: RemovalCause,
+    held: &[Held],
+) -> Publishing {
+    let listed = match cause {
+        RemovalCause::DroppedFromLock => false,
+        RemovalCause::RemoveDelete { listed } => listed,
+        RemovalCause::WorkweaveDelete(_) | RemovalCause::Retire => true,
+    };
+    if listed {
+        return Publishing::RwvPush;
+    }
+    let view = views.store(vcs, store).ok();
+    let lines = held
+        .iter()
+        .filter(|h| h.nested.is_none() && h.held.kind == crate::vcs::HeldKind::Branch)
+        .map(|h| {
+            let remote = view
+                .as_ref()
+                .and_then(|view| {
+                    let facts = view
+                        .branches
+                        .iter()
+                        .find(|(name, _)| name.as_str() == h.held.name)
+                        .map(|(_, facts)| facts);
+                    facts
+                        .and_then(|f| f.publishes_to.clone())
+                        .or_else(|| {
+                            facts
+                                .and_then(|f| f.takes_in_from.as_ref())
+                                .map(|u| u.remote.clone())
+                        })
+                        .or_else(|| view.roles.url_remote.clone())
+                        .or_else(|| match view.remotes.as_slice() {
+                            [only] => Some(only.handle.clone()),
+                            _ => None,
+                        })
+                })
+                .map_or_else(|| "<remote>".to_owned(), |remote| remote.to_string());
+            crate::vcs::spelled_in(
+                vcs,
+                crate::vcs::Action::PublishBranch {
+                    remote: "<remote>",
+                    branch: "<branch>",
+                },
+                store,
+            )
+            .replace("<remote>", &remote)
+            .replace("<branch>", &h.held.name)
+        })
+        .collect();
+    Publishing::ByVcs(lines)
+}
+
 /// The ways to keep or let go of what a store holds that no remote has:
 /// publish it, commit what was set aside, and drop the restore points, named.
-fn publish_or_drop(repo_path: &str, held: &[Held]) -> String {
+fn publish_or_drop(repo_path: &str, held: &[Held], publishing: &Publishing) -> String {
     let own = || held.iter().filter(|h| h.nested.is_none()).map(|h| &h.held);
     let backups: Vec<&str> = own()
         .filter(|h| h.kind == crate::vcs::HeldKind::Backup)
@@ -2949,7 +3022,22 @@ fn publish_or_drop(repo_path: &str, held: &[Held]) -> String {
         .collect();
     let mut ways = Vec::new();
     if own().next().is_some() {
-        ways.push("publish what you keep (`rwv push` for branches)".to_owned());
+        ways.push(match publishing {
+            Publishing::ByVcs(lines) if !lines.is_empty() => format!(
+                "publish what you keep ({}, since the project does not list it for `rwv push`)",
+                lines
+                    .iter()
+                    .map(|line| format!("`{line}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Publishing::ByVcs(_) => {
+                "publish what you keep with the VCS, since the project does not list it for \
+                 `rwv push`"
+                    .to_owned()
+            }
+            Publishing::RwvPush => "publish what you keep (`rwv push` for branches)".to_owned(),
+        });
     }
     if held.iter().any(|h| h.nested.is_some()) {
         ways.push("publish what a submodule store holds to its remote with the VCS".to_owned());
@@ -16184,7 +16272,7 @@ mod tests {
             &crate::views::Views::new(),
             &ctx,
             &dropped(),
-            RemovalCause::RemoveDelete,
+            RemovalCause::RemoveDelete { listed: true },
             Some(DiscardUnpublishedConsent::granted()),
         )
         .expect("consent lets what the submodule store holds go")

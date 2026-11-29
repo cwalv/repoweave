@@ -805,7 +805,11 @@ construction, so they count.
 
 **Exits.** Push the commits to their remote, or merge them somewhere that
 survives; take back edits set aside and commit them; then re-run `rwv member
-remove --delete`. `rwv restore-point list` shows the
+remove --delete`. Where the project lists the repo, `rwv push` publishes its
+branches; where it no longer does (a member dropped from the lock, or a clone
+`rwv member remove --delete` names that the project does not list), `rwv push`
+does not reach it, and the refusal prints the VCS's own line publishing each
+branch it names. `rwv restore-point list` shows the
 restore points and what each holds; `rwv restore-point drop <repo> <name>` drops the ones that are
 not wanted; the refusal prints that line with the restore points it names. `rwv
 doctor --fix` keeps a starting state no operation holds as a restore point. Other
