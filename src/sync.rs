@@ -7686,22 +7686,8 @@ fn pin_source_snapshot(
                     source_project_dir.display()
                 )
             })?,
-            None if source_manifest.is_empty() => LockFile::from_json_str("{\"repositories\":{}}")
-                .context("failed to build the empty lock of a project with no members")?,
-            None => {
-                return Err(crate::refusal::file_not_at(
-                    source_project_dir,
-                    source_project_tip.id(),
-                    LockFile::FILE_NAME,
-                ))
-                .with_context(|| {
-                    format!(
-                        "failed to read source lock at revision {} in {}",
-                        source_project_tip,
-                        source_project_dir.display()
-                    )
-                });
-            }
+            None => LockFile::from_json_str("{\"repositories\":{}}")
+                .context("failed to build the lock of a commit that holds none")?,
         }
     };
 

@@ -1648,3 +1648,62 @@ fn a_sync_and_a_landing_run_each_moved_members_hooks() {
         "the fast-forward ran the member's hook: {ran:?}"
     );
 }
+
+/// A project commit that holds no `rwv.lock` pins none of its members, as a
+/// lock with no entry for them does. A seat made from it is refused `pin
+/// none`, not a missing file, and the pin it prints, run in the seat, lets
+/// the landing through and gives the target its lock. Only a hand edit
+/// removes a lock that rwv wrote, so the fixture removes it by hand.
+#[test]
+fn a_landing_from_a_project_with_no_lock_is_cleared_by_the_pin_it_prints() {
+    let ws = common::build_workspace("app", &[("github/acme/lib", "owned")]);
+    let primary = ws.workspace.clone();
+    let project = primary.join("projects/app");
+    let rwv =
+        |dir: &Path, args: &[&str]| common::rwv().args(args).current_dir(dir).output().unwrap();
+    let said = |out: &std::process::Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+    common::git_in(&project, &["rm", "-q", "rwv.lock"]);
+    common::git_in(&project, &["commit", "-q", "-m", "no lock"]);
+    let out = rwv(&primary, &["branch", "set-history", "linear"]);
+    assert!(out.status.success(), "{}", said(&out));
+    let out = rwv(
+        &primary,
+        &["workweave", "create", "--project", "app", "feat"],
+    );
+    assert!(out.status.success(), "{}", said(&out));
+    let seat = ws._tmp.path().join(".workweaves/app--feat");
+    let lib = seat.join("github/acme/lib");
+    std::fs::write(lib.join("f.txt"), "f\n").unwrap();
+    common::git_in(&lib, &["add", "f.txt"]);
+    common::git_in(&lib, &["commit", "-q", "-m", "feat work"]);
+    let work = common::git_in(&lib, &["rev-parse", "HEAD"]);
+
+    let out = rwv(&seat, &["land"]);
+    let text = said(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("pin none") && !text.contains("holds no rwv.lock"),
+        "{text}"
+    );
+    let printed = text
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("rwv member pin github/acme/lib "))
+        .unwrap_or_else(|| panic!("no pin printed:\n{text}"));
+    let out = common::run_advised(&printed.replace("<rev>", "HEAD"), &seat);
+    assert!(out.status.success(), "{printed}: {}", said(&out));
+
+    let out = rwv(&seat, &["land"]);
+    assert!(out.status.success(), "{}", said(&out));
+    let lock = common::git_in(&project, &["show", "HEAD:rwv.lock"]);
+    assert!(
+        lock.contains(&work),
+        "the target's lock pins the work landed:\n{lock}"
+    );
+}
