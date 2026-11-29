@@ -98,6 +98,22 @@ If the *project repository* itself already exists on a remote and carries an `rw
 rwv clone https://github.com/example/my-project.git
 ```
 
+## Move a clone to the path its URL places it at
+
+A member recorded at a path other than the one its URL places it at, such as a clone adopted where it already sat, is reported by `rwv doctor`:
+
+```text
+[warning: provenance/placement-disagreement] core: web-app: github/acme/util: recorded at `github/acme/util`, but its URL places at `local/remotes/util` under the canonical layout (...)
+```
+
+`rwv member place` moves the clone there and keys its entry at that path:
+
+```bash
+rwv member place github/acme/util
+```
+
+The destination comes from the entry's URL, never from what you type. The entry keeps its URL, role, branch and settings, the lock's pin moves to the new path unchanged, and the entry and the pin are committed together. A member already at its placement changes nothing. Run it in the primary weave; a clone that workweaves hold checkouts of is refused, naming each, until they are landed and retired. See [`placement-disagreement`](../reference/doctor-findings.md#placement-disagreement) and [`rwv member place`](../reference/cli.md#rwv-member-place-path).
+
 ## Remove a repo
 
 ```bash
