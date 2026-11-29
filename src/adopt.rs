@@ -369,12 +369,26 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
             });
             match pooled {
                 Some((_, url)) if url.names_same_remote(&declared) => {}
-                Some((other, url)) => crate::refuse!(
-                    RefusalKind::AdoptPoolOccupied,
-                    "rwv {VERB}: {path} is {other}'s member here, a clone of {url}, while \
-                     {project} declares {declared}; one path cannot hold both. Give one of the two \
-                     members another path, then adopt again"
-                ),
+                Some((other, url)) => {
+                    let route = crate::registry::placement(&entry.url)
+                        .filter(|to| {
+                            to != path && dest.join(to.as_path()).symlink_metadata().is_err()
+                        })
+                        .map(|_| {
+                            format!(
+                                ": `rwv -C {} member place {path} --project {project}` moves the \
+                                 incoming one to where its url places it",
+                                crate::workspace::quoted(&source)
+                            )
+                        })
+                        .unwrap_or_default();
+                    crate::refuse!(
+                        RefusalKind::AdoptPoolOccupied,
+                        "rwv {VERB}: {path} is {other}'s member here, a clone of {url}, while \
+                         {project} declares {declared}; one path cannot hold both. Give one of \
+                         the two members another path{route}, then adopt again"
+                    )
+                }
                 None => crate::refuse!(
                     RefusalKind::AdoptPoolOccupied,
                     "rwv {VERB}: {} stands where {project} puts {path}, and no project of this \

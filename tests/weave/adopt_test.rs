@@ -703,3 +703,34 @@ fn a_lost_workweave_marker_restored_by_the_printed_doctor_lets_the_adoption_run(
     );
     common::git_in(seat.join("projects/tools"), &["status", "--short"]);
 }
+
+/// Another repository at the path the incoming project puts a member: the
+/// printed `member place` in the other weave gives the incoming member the
+/// path its url places it at, and the adoption then runs.
+#[test]
+fn another_repository_at_the_path_is_settled_by_the_printed_member_place() {
+    let tmp = common::tempdir().unwrap();
+    let ours = origin(tmp.path(), "acme/lib");
+    let theirs = origin(tmp.path(), "other/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &theirs)]);
+    let dest = weave(tmp.path(), "dest", "app", &[(LIB, &ours)]);
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    let stderr = refused(&out, RefusalKind::AdoptPoolOccupied);
+    let route = printed_routes(&stderr)
+        .into_iter()
+        .find(|line| line.contains(" member place "))
+        .unwrap_or_else(|| panic!("no member place route:\n{stderr}"));
+    let placed = run_printed(&dest, &route);
+    assert!(
+        placed.status.success(),
+        "{}",
+        common::cli::describe(&placed)
+    );
+
+    let out = adopt(&dest, &[&source.join("projects/tools")]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(dest.join(LIB).join(".git").exists());
+    rwv_ok(&dest, &["status", "--project", "tools"]);
+    rwv_ok(&dest, &["status", "--project", "app"]);
+}
