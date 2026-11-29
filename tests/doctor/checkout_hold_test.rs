@@ -464,6 +464,20 @@ fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
     assert!(!said(&w.run_lockless(&["doctor"])).contains("checkout-"));
 }
 
+/// The release flag's help names each finding it releases.
+#[test]
+fn the_release_flag_help_names_the_checkout_hold_it_releases() {
+    let w = weave();
+    let help = said(&w.run_lockless(&["doctor", "--help"]));
+    let flag = help
+        .split("--release-unreachable-claims")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no release flag in the help:\n{help}"));
+    let flag = flag.split("\n      --").next().unwrap_or(flag);
+    assert!(flag.contains("claim-holder-unreachable"), "{flag}");
+    assert!(flag.contains("checkout-busy other-host"), "{flag}");
+}
+
 /// The writer killed, then two recoverers at once: one ends the write, the
 /// other reads it busy or finds nothing left to do; neither writes over the
 /// other, and no write stands after.

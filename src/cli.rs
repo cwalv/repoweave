@@ -780,9 +780,11 @@ pub enum Commands {
         #[arg(long, requires = "fix", value_name = "TARGET", conflicts_with = "all")]
         release_unreadable_claims_on: Option<String>,
         /// With `--fix`, release every fetch, workweave-index and owned-digest
-        /// claim this run reports as `claim-holder-unreachable`: a holder on
-        /// a host this one cannot reach, which loses its claim if it still
-        /// runs. Without this flag, `--fix` reports them.
+        /// claim this run reports as `claim-holder-unreachable`, and every
+        /// checkout hold it reports as `checkout-busy other-host`: a holder
+        /// on a host this one cannot reach, which loses its claim if it still
+        /// runs. A released checkout write then reads as
+        /// `checkout-interrupted`. Without this flag, `--fix` reports them.
         #[arg(long, requires = "fix")]
         release_unreachable_claims: bool,
         /// With `--fix`, first release what the workspace at this path, which

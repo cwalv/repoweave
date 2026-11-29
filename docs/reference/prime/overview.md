@@ -72,7 +72,7 @@ rwv push
 | `rwv sync` | Take the target's new work into this feature, or `--from BRANCH` to merge a weave branch in (`--continue` to resume) |
 | `rwv land [TARGET]` | Land CWD's work into target workspace (`--retire` deletes workweave after) |
 | `rwv abort` | Roll an in-progress `sync` or `land` back to its starting states, from either workspace it touched |
-| `rwv restore-point <list\|drop\|prune>` | List, drop or prune the restore points kept before a discard (`--json` on `list`); `drop` and `prune` refuse where a live lock pins a commit only the restore point reaches |
+| `rwv restore-point <list\|show\|restore\|drop\|prune>` | List, show, restore, drop or prune the restore points kept before a discard (`--json` on `list`); `restore` keeps what stands as a restore point before it writes; `drop` and `prune` refuse where a live lock pins a commit only the restore point reaches |
 | `rwv branch <set-mode\|list>` | Record how a weave branch is used (`feature --target T` or `declared`), or list the weave branches with their records (`--json` on `list`); the verbs that align, lock, land or publish refuse a branch with no record |
 | `rwv explain [VERB]` | Print per-verb reference bundle and JSON Schema (or error/finding entry) |
 
