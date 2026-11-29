@@ -982,6 +982,7 @@ fn each_marker_defect_refuses_under_the_token_doctor_publishes_for_it() {
     assert_eq!(
         MarkerDefect::<PathBuf>::Unreadable {
             detail: "unparseable".into(),
+            stores: repoweave::workspace::TreeStores::Own,
         }
         .kind()
         .token(),
@@ -1006,4 +1007,87 @@ fn copy_dir(from: &Path, to: &Path) {
             std::fs::copy(&src, &dst).unwrap();
         }
     }
+}
+
+fn run_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    common::rwv().current_dir(dir).args(args).output().unwrap()
+}
+
+fn ran(dir: &Path, args: &[&str]) {
+    let out = run_in(dir, args);
+    assert!(
+        out.status.success(),
+        "rwv {args:?} in {}: {}{}",
+        dir.display(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// An unreadable marker in a weave whose checkouts are stores of their own:
+/// the refusal offers deleting it, and once it is deleted the refused verb
+/// runs in the weave it leaves.
+#[test]
+fn a_stray_unreadable_marker_in_a_primary_is_deleted_as_printed_and_the_verb_runs() {
+    let ws = common::build_workspace("app", &[("github/acme/lib", "owned")]);
+    let primary = ws.workspace.clone();
+    write_unreadable_marker(&primary);
+
+    let refused = run_in(&primary, &["status"]);
+    let said = common::cli::refused(&refused, repoweave::refusal::RefusalKind::UnreadableMarker);
+    assert!(
+        said.contains("or delete it to adopt this tree as a standalone weave"),
+        "{said}"
+    );
+
+    std::fs::remove_file(primary.join(".rwv-workweave")).unwrap();
+    ran(&primary, &["status"]);
+}
+
+/// An unreadable marker in a workweave tree rwv cannot restore it in, a copy
+/// of a seat: its checkouts are the primary's, so the refusal does not offer
+/// adopting it, names whose stores they are, and sends the operator to a
+/// weave of their own, made by the clone it prints, where the verb runs.
+#[test]
+fn an_unreadable_marker_in_a_workweave_tree_is_replaced_by_the_printed_clone() {
+    let ws = common::build_workspace("app", &[("github/acme/lib", "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    common::git_in(
+        primary.join("projects/app"),
+        &["push", "-q", "origin", "HEAD"],
+    );
+    ran(
+        &primary,
+        &["workweave", "create", "--project", "app", "feat"],
+    );
+    let copy = sandbox.join("copy");
+    copy_dir(&sandbox.join(".workweaves").join("app--feat"), &copy);
+    write_unreadable_marker(&copy);
+
+    let refused = run_in(&copy, &["status"]);
+    let said = common::cli::refused(&refused, repoweave::refusal::RefusalKind::UnreadableMarker);
+    assert!(!said.contains("standalone"), "{said}");
+    assert!(
+        said.contains(&format!(
+            "linked to the stores of the weave at {}",
+            repoweave::path_spelling::resolve(&primary)
+                .unwrap()
+                .display()
+        )),
+        "{said}"
+    );
+    let printed = "rwv clone <the project's url>";
+    assert!(
+        said.contains(&format!("`{printed}` in an empty directory")),
+        "{said}"
+    );
+
+    let own = sandbox.join("own");
+    std::fs::create_dir(&own).unwrap();
+    let url = common::file_url(&ws.project_bare);
+    let line = printed.replace("<the project's url>", &url);
+    let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+    ran(&own, &args);
+    ran(&own, &["status"]);
 }

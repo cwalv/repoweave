@@ -2315,9 +2315,53 @@ impl WorkweaveMarker {
 #[serde(rename_all = "kebab-case")]
 #[schemars(rename = "MarkerDefect")]
 pub enum MarkerDefect<P> {
-    DanglingPrimary { primary: P },
-    Legacy { primary: P },
-    Unreadable { detail: String },
+    DanglingPrimary {
+        primary: P,
+    },
+    Legacy {
+        primary: P,
+    },
+    Unreadable {
+        detail: String,
+        #[serde(skip)]
+        #[schemars(skip)]
+        stores: TreeStores,
+    },
+}
+
+/// Where the checkouts of the tree a marker stands in keep their stores: a
+/// tree whose checkouts are linked into stores elsewhere is part of another
+/// weave and cannot be adopted as a weave of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum TreeStores {
+    #[default]
+    Own,
+    /// `weave` is the weave root whose stores they are, where it stands.
+    Linked { weave: Option<PathBuf> },
+}
+
+impl TreeStores {
+    fn of(root: &Path) -> Self {
+        let vcs = crate::vcs::project_vcs();
+        for project in discover_projects(root) {
+            let Ok(checkout) = vcs.open(&project_dir(root, &project)) else {
+                continue;
+            };
+            if checkout.is_store_home() {
+                continue;
+            }
+            let depth = project_rel_dir(&project).components().count();
+            let weave = checkout
+                .store()
+                .view()
+                .ok()
+                .and_then(|view| view.home().map(Path::to_path_buf))
+                .and_then(|home| home.ancestors().nth(depth).map(Path::to_path_buf))
+                .filter(|weave| is_workspace_root(weave));
+            return TreeStores::Linked { weave };
+        }
+        TreeStores::Own
+    }
 }
 
 impl MarkerDefect<PathBuf> {
@@ -2329,7 +2373,9 @@ impl MarkerDefect<PathBuf> {
             MarkerDefect::Legacy { primary } => MarkerDefect::Legacy {
                 primary: crate::path_spelling::WirePath::of(&primary),
             },
-            MarkerDefect::Unreadable { detail } => MarkerDefect::Unreadable { detail },
+            MarkerDefect::Unreadable { detail, stores } => {
+                MarkerDefect::Unreadable { detail, stores }
+            }
         }
     }
 
@@ -2372,11 +2418,29 @@ impl MarkerDefect<PathBuf> {
                 marker_path,
                 quoted(primary)
             ),
-            MarkerDefect::Unreadable { detail } => format!(
+            MarkerDefect::Unreadable {
+                detail,
+                stores: TreeStores::Own,
+            } => format!(
                 "{detail}. Repair {}, or delete it to adopt this tree as a \
                  standalone weave.",
                 marker_path
             ),
+            MarkerDefect::Unreadable {
+                detail,
+                stores: TreeStores::Linked { weave },
+            } => {
+                let whose = match weave {
+                    Some(weave) => format!("the weave at {}", weave.display()),
+                    None => "a weave that is not there".to_owned(),
+                };
+                format!(
+                    "{detail}. This tree cannot be adopted as a weave of its own: its \
+                     checkouts are linked to the stores of {whose}. Repair {marker_path} \
+                     by hand; or copy out the files you need and, for a weave of your own, \
+                     run `rwv clone <the project's url>` in an empty directory."
+                )
+            }
         }
     }
 }
@@ -2407,7 +2471,10 @@ fn observe_marker(marker_path: &StatePath) -> MarkerPresence {
     }
     let unreadable =
         |detail: String, project_hint: Option<ProjectName>| MarkerPresence::Defective {
-            defect: MarkerDefect::Unreadable { detail },
+            defect: MarkerDefect::Unreadable {
+                detail,
+                stores: TreeStores::of(marker_path.dir()),
+            },
             project_hint,
         };
     let content = match marker_path.read_to_string() {
@@ -2504,7 +2571,7 @@ pub(crate) fn legacy_marker_primary(dir: &Path) -> Option<PathBuf> {
 pub(crate) fn unmigratable_marker_detail(dir: &Path) -> Option<String> {
     match observe_marker(&WorkweaveMarker::path_in(dir)) {
         MarkerPresence::Defective {
-            defect: MarkerDefect::Unreadable { detail },
+            defect: MarkerDefect::Unreadable { detail, .. },
             ..
         } => Some(detail),
         _ => None,
@@ -5500,6 +5567,7 @@ mod tests {
             },
             MarkerDefect::Unreadable {
                 detail: "failed to parse .rwv-workweave".to_string(),
+                stores: TreeStores::Own,
             },
         ];
         for defect in &all {

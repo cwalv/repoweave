@@ -942,7 +942,12 @@ marker rwv has ever written carries all three required fields, so this is
 hand-corruption or a truncated write, not a shape upgrading produces.
 
 **What to do:** the finding message names what to write by hand. There is
-nothing here to guess a repair from, so `--fix` leaves the file untouched.
+nothing here to guess a repair from, so `--fix` leaves the file untouched. A
+tree whose checkouts are stores of their own is adopted as a standalone weave
+by deleting the marker. A workweave tree cannot be: its checkouts are linked
+to the stores of the weave it belongs to, so repair the marker by hand, or copy
+out the files you need and run `rwv clone` with the project's url in an empty
+directory for a weave of your own.
 
 #### `misnamed-dir`
 
