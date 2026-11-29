@@ -549,8 +549,11 @@ fn an_edit_abort_kept_is_shown_and_restored_from_its_slot() {
     let said = common::cli::describe(&restored);
     assert!(restored.status.success(), "{said}");
     assert_eq!(
-        std::fs::read_to_string(dir.join("README.md")).unwrap(),
-        "my edit at the stop\n"
+        std::fs::read_to_string(dir.join("README.md"))
+            .unwrap()
+            .replace("\r\n", "\n"),
+        "my edit at the stop\n",
+        "the restore checks the file out as git does, line endings included"
     );
     assert!(said.contains("kept-before-restore"), "{said}");
 }
