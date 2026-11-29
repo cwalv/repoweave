@@ -979,9 +979,8 @@ fn s6_npm_4_deactivate_handles_marker_and_lockfile() {
 fn the_set_enabled_the_tool_missing_finding_names_clears_it() {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
-    let bin = tmp.path().join("bin");
+    let bin = common::tool_only_bin("git");
     std::fs::create_dir_all(ws.join("projects/app")).unwrap();
-    std::fs::create_dir_all(&bin).unwrap();
     write_file(
         &ws,
         "github/acme/server/package.json",
@@ -994,7 +993,6 @@ fn the_set_enabled_the_tool_missing_finding_names_clears_it() {
     );
     write_file(&ws, ".rwv-active", "app\n");
     common::make_project_repo(ws.join("projects/app"));
-    std::os::unix::fs::symlink(which::which("git").unwrap(), bin.join("git")).unwrap();
     let rwv = |args: &[&str]| {
         common::rwv()
             .args(args)
