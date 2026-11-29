@@ -144,7 +144,7 @@ Under `--json`, output is one pretty-printed envelope:
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/cherry-pick.json (`rwv explain cherry-pick --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.27.0/docs/reference/schemas/cherry-pick.json (`rwv explain cherry-pick --schema` prints it in full)
 
 ## Exit codes
 

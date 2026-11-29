@@ -52,7 +52,7 @@ what the write held is kept as a restore point, and the move goes on.
 project the members left, the one they are in now, and the members moved.
 What the move's steps print goes to stderr.
 
-Member move schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.26.1/docs/reference/schemas/member-move.json (`rwv explain member --schema` prints it in full)
+Member move schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.27.0/docs/reference/schemas/member-move.json (`rwv explain member --schema` prints it in full)
 `member place <repo>` moves the clone to the path the entry's url places it at
 and re-keys the entry, carrying its pin; where a clone of the entry's remote
 already stands there it re-keys alone, and where the key is already the
