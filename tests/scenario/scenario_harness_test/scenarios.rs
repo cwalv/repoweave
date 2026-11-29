@@ -2220,7 +2220,9 @@ pub fn an_inactive_projects_landing_leaves_a_dropped_member_the_presented_projec
 }
 
 /// A verb run with `--project` for a project the primary does not present
-/// prints its choices for that project, and they run as printed.
+/// prints its choices for that project, and they run as printed: the
+/// activation the update names presents the project with its members aligned,
+/// so the update it refused then runs.
 pub fn unpresented_project_choices_carry_the_project() -> Scenario {
     Scenario {
         name: "unpresented project choices carry the project",
@@ -2242,6 +2244,7 @@ pub fn unpresented_project_choices_carry_the_project() -> Scenario {
                     at: a(),
                     project: Repo::Proj2,
                 }),
+            Step::rwv(&a(), &["update", "--project", "proj2"]).expect(Exit::Succeeds),
         ],
     }
 }
