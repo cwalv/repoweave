@@ -840,3 +840,68 @@ fn a_gone_registration_kept_under_a_held_workspace_is_reported() {
     });
     assert!(reported, "{json:#}");
 }
+
+/// The repair that finding names, run in turn: the operation's abort ends
+/// it and leaves the checkout gone, and the next `rwv doctor --fix` judges
+/// the registration, bringing the seat's checkout back where it is
+/// registered.
+#[test]
+fn a_gone_registration_held_by_a_stopped_sync_is_judged_once_the_abort_ends_it() {
+    let stopped = stop_a_sync();
+    std::fs::remove_dir_all(&stopped.seat.lib).unwrap();
+    let sub_kinds = |out: &Output| -> Vec<String> {
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        json["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v["kind"] == "stale-checkout-registration")
+            .map(|v| v["sub_kind"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    rwv(&stopped.primary.root, &["doctor", "--fix"]);
+    let kept = rwv(&stopped.primary.root, &["doctor", "--json"]);
+    assert_eq!(
+        sub_kinds(&kept),
+        vec!["held-by-operation"],
+        "{}",
+        common::cli::describe(&kept)
+    );
+    let advice = common::cli::describe(&rwv(&stopped.primary.root, &["doctor"]));
+    assert!(
+        advice.contains("end the operation with its abort or `--continue`, and the next `rwv doctor --fix` judges the registration"),
+        "{advice}"
+    );
+    assert!(!stopped.seat.lib.exists());
+
+    succeed(&stopped.seat.root, &["abort"]);
+
+    assert!(!stopped.seat.root.join(".rwv-op").exists());
+    assert!(
+        !stopped.seat.lib.exists(),
+        "the abort leaves the checkout gone"
+    );
+    let ended = rwv(&stopped.primary.root, &["doctor", "--json"]);
+    assert_eq!(
+        sub_kinds(&ended),
+        vec!["directory-gone"],
+        "{}",
+        common::cli::describe(&ended)
+    );
+
+    succeed(&stopped.primary.root, &["doctor", "--fix"]);
+
+    let after = rwv(&stopped.primary.root, &["doctor", "--json"]);
+    assert!(
+        sub_kinds(&after).is_empty(),
+        "{}",
+        common::cli::describe(&after)
+    );
+    assert_eq!(
+        common::git_in(&stopped.seat.lib, &["rev-parse", "--show-toplevel"]),
+        std::fs::canonicalize(&stopped.seat.lib)
+            .unwrap()
+            .display()
+            .to_string()
+    );
+}

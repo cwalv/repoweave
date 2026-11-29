@@ -9603,8 +9603,9 @@ impl CheckViolation {
                     RegistrationDirectoryKind::HeldByOperation => format!(
                         "{location}: stale-checkout-registration: nothing stands at {}, in a \
                          workspace an operation's record or lease holds, so `rwv doctor --fix` \
-                         keeps the registration while the operation stands; its abort or \
-                         `--continue` reads what is left of the checkout",
+                         keeps the registration while the operation stands; end the operation \
+                         with its abort or `--continue`, and the next `rwv doctor --fix` judges \
+                         the registration",
                         worktree_path.display()
                     ),
                     RegistrationDirectoryKind::DirectoryMoved => format!(
