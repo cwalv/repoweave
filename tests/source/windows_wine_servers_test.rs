@@ -48,8 +48,7 @@ exit 0
 
 const STUB_WINE: &str = r#"#!/bin/sh
 if [ -n "${WW_HOLD:-}" ]; then
-    : > "$WW_HOLD.started"
-    while [ -e "$WW_HOLD" ]; do sleep 0.05; done
+    exec perl -e 'open(my $f, ">", "$ARGV[0].started") or die; close $f; select(undef, undef, undef, 0.05) while -e $ARGV[0]; print "test result: ok. 0 passed; 0 failed\n"' "$WW_HOLD"
 fi
 printf 'test result: ok. 0 passed; 0 failed\n'
 "#;
@@ -193,13 +192,22 @@ impl Fixture {
         self.command(env).output().unwrap()
     }
 
-    fn start_held(&self, hold: &Path) -> Child {
+    fn start_held(&self, hold: &Path) -> HeldRun {
         use std::os::unix::process::CommandExt;
+        let stdout = hold.with_extension("stdout");
+        let stderr = hold.with_extension("stderr");
         let child = self
             .command(&[("WW_HOLD", hold.to_str().unwrap())])
+            .stdout(std::fs::File::create(&stdout).unwrap())
+            .stderr(std::fs::File::create(&stderr).unwrap())
             .process_group(0)
             .spawn()
             .unwrap();
+        let run = HeldRun {
+            child,
+            stdout,
+            stderr,
+        };
         let started = hold.with_extension("started");
         let deadline = Instant::now() + Duration::from_secs(120);
         while !started.exists() {
@@ -209,7 +217,62 @@ impl Fixture {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
-        child
+        run
+    }
+}
+
+/// A run started in a process group of its own, writing to files rather than
+/// pipes, so that waiting on it is bounded even when a process of the run
+/// outlives the run itself.
+struct HeldRun {
+    child: Child,
+    stdout: PathBuf,
+    stderr: PathBuf,
+}
+
+impl HeldRun {
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    fn group(&self) -> Pid {
+        Pid::from_raw(i32::try_from(self.child.id()).unwrap())
+    }
+
+    /// Waits for the run and for every process of its group to end, failing
+    /// in seconds rather than hanging when one does not.
+    fn ended(mut self) -> Output {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = signal::killpg(self.group(), Signal::SIGKILL);
+                let _ = self.child.wait();
+                panic!("the run did not end: {}", self.read(&self.stderr));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        while signal::killpg(self.group(), None).is_ok() {
+            if Instant::now() >= deadline {
+                let _ = signal::killpg(self.group(), Signal::SIGKILL);
+                panic!(
+                    "a process of the run outlived it ({status}): {}",
+                    self.read(&self.stderr)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Output {
+            status,
+            stdout: std::fs::read(&self.stdout).unwrap_or_default(),
+            stderr: std::fs::read(&self.stderr).unwrap_or_default(),
+        }
+    }
+
+    fn read(&self, path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap_or_default()
     }
 }
 
@@ -231,8 +294,8 @@ fn stderr_of(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-fn signal_group(child: &Child, signal: Signal) {
-    signal::killpg(Pid::from_raw(i32::try_from(child.id()).unwrap()), signal).unwrap();
+fn signal_group(run: &HeldRun, signal: Signal) {
+    signal::killpg(run.group(), signal).unwrap();
 }
 
 fn hold_in(fixture: &Fixture) -> PathBuf {
@@ -257,7 +320,7 @@ fn a_run_stopped_by_its_process_group_leaves_no_wineserver() {
         let run = fixture.start_held(&hold);
         assert_eq!(fixture.live_servers(), vec![0, 1]);
         signal_group(&run, signal);
-        let out = run.wait_with_output().unwrap();
+        let out = run.ended();
         assert!(!out.status.success(), "{signal:?}: {}", stderr_of(&out));
         assert_eq!(
             fixture.live_servers(),
@@ -289,9 +352,9 @@ fn a_wineserver_an_ended_run_left_is_stopped_before_the_run_starts_its_own() {
 fn a_run_killed_outright_leaves_servers_the_next_run_stops() {
     let fixture = Fixture::new();
     let hold = hold_in(&fixture);
-    let mut run = fixture.start_held(&hold);
+    let run = fixture.start_held(&hold);
     signal_group(&run, Signal::SIGKILL);
-    run.wait().unwrap();
+    run.ended();
     std::fs::remove_file(&hold).unwrap();
     assert_eq!(fixture.live_servers(), vec![0, 1]);
     let out = fixture.run(&[]);
@@ -352,7 +415,7 @@ fn a_second_run_on_the_cache_is_refused_and_leaves_the_first_runs_servers() {
         servers
     );
     std::fs::remove_file(&hold).unwrap();
-    let out = first.wait_with_output().unwrap();
+    let out = first.ended();
     assert!(out.status.success(), "{}", stderr_of(&out));
     assert_eq!(fixture.live_servers(), Vec::<usize>::new());
 }
