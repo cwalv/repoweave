@@ -4801,6 +4801,36 @@ pub fn branch_delete_of_a_name_nowhere_offers_no_fetch() -> Scenario {
     )
 }
 
+/// A branch whose record is `declared` names no target for its delete to
+/// judge against: the printed set-mode, given the target, records one, and
+/// the delete then runs.
+pub fn branch_delete_of_a_declared_branch_runs_after_the_printed_set_mode() -> Scenario {
+    scenario(
+        "branch delete: a declared branch names no target; the printed set-mode gives it one",
+        vec![
+            Step::rwv(&a(), &["branch", "create", "stable", "--declared"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["switch", "main"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["branch", "delete", "stable"])
+                .expect(Exit::refuses(Repo::Proj, State::TargetNoTarget))
+                .claim(Claim::OutputContains(
+                    "rwv branch set-mode stable feature --target <T>",
+                ))
+                .claim(Claim::LocalStateUnchanged(a())),
+            Step::rwv_printed_filling(
+                &a(),
+                "rwv branch set-mode stable feature",
+                "",
+                &[("<T>", "main")],
+            )
+            .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["branch", "delete", "stable"]).expect(Exit::Succeeds),
+            Step::git(&a(), Repo::Proj, &["branch", "--list", "stable"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLacks("stable")),
+        ],
+    )
+}
+
 pub fn set_branch_new() -> Scenario {
     let lib = "local/remotes/lib";
     scenario(

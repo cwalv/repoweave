@@ -1029,3 +1029,49 @@ fn member_set_url_on_the_project_repo_prints_a_choice_that_clears_a_taken_remote
         "second"
     );
 }
+
+/// A member whose new url's remote name its operator gave another url with
+/// the VCS refuses `restore-point prune` with `name taken`; the printed
+/// line, run with a name filled in, adds the remote, and the prune then
+/// runs.
+#[test]
+fn restore_point_prune_prints_a_choice_that_clears_a_taken_remote_name() {
+    let weave = Weave::new();
+    let first = weave.scratch("team/first.git");
+    let second = weave.scratch("team/second.git");
+    std::fs::create_dir_all(weave.scratch("team")).unwrap();
+    init_bare(&first);
+    init_bare(&second);
+    let set = weave.rwv(&["member", "set-url", MEMBER, &common::file_url(&first)]);
+    assert!(set.status.success(), "{}", text(&set.stderr));
+    common::git_in(
+        weave.member(),
+        &["remote", "add", "team", &common::file_url(&second)],
+    );
+
+    let out = weave.rwv(&["restore-point", "prune"]);
+    let stderr = common::cli::refused(&out, repoweave::diagnosis::State::NameTaken);
+    let printed: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("git "))
+        .collect();
+    assert_eq!(printed.len(), 1, "{stderr}");
+    assert!(printed[0].contains("<r>"), "{stderr}");
+
+    let line = printed[0].replace("<r>", "first");
+    let ran = std::process::Command::new("sh")
+        .args(["-c", &line])
+        .current_dir(weave.root())
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{line}: {}", text(&ran.stderr));
+
+    let again = weave.rwv(&["restore-point", "prune"]);
+    assert!(again.status.success(), "{}", text(&again.stderr));
+    assert!(
+        remotes(&weave.member()).contains(&("first".to_owned(), common::file_url(&first))),
+        "{:?}",
+        remotes(&weave.member())
+    );
+}

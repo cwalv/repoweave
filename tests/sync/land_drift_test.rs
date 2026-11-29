@@ -5892,3 +5892,57 @@ fn a_sync_records_a_clean_unrecorded_checkout_it_may_move() {
     );
     assert_ne!(head_log(&f.ww_lib), "", "{out}");
 }
+
+/// A checkout set back over the tip an earlier set-aside of its branch was
+/// made on: the refusal names that set-aside, and its take-back line, run as
+/// printed once the checkout stands on its branch, brings the edit back, so
+/// the refused verb runs.
+#[test]
+fn a_set_back_refusal_names_the_set_aside_and_its_printed_take_back_brings_the_edit_back() {
+    let f = fixture();
+    commit_file(&f.ww_lib, "u.txt", "a\nm\nm\nm\nb\nm\nm\nm\nc\n", "u");
+    let set_back_at = common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]);
+    f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
+    std::fs::write(f.ww_lib.join("notes.txt"), "first\n").unwrap();
+    walk_away_from_a_carry(&f);
+    let out = common::cli::run(&SET_ASIDE, &f.ww);
+    let kept = set_asides(&f.ww_lib);
+    assert_eq!(kept.len(), 1, "{}", common::cli::describe(&out));
+    common::git_in(&f.ww_lib, &["reset", "-q", "--hard", &set_back_at]);
+    f.move_from_elsewhere("ww/project", "u.txt", "A\nm\nm\nm\nb\nm\nm\nm\nc\n");
+    std::fs::write(f.ww_lib.join("u.txt"), "a\nm\nm\nm\nb\nm\nm\nm\nc2\n").unwrap();
+    walk_away_from_a_carry(&f);
+
+    let out = common::cli::run(&["lock"], &f.ww);
+    let said = common::cli::describe(&out);
+    common::cli::refused(&out, State::EditsSetBack);
+    let take_back = format!("rwv restore-point restore {LIB} {}", kept[0].0);
+    assert!(said.contains(&take_back), "{said}");
+
+    let merged = run_printed(&said, "rwv doctor --fix --merge-edited-drift", &f.ww);
+    assert!(on_branch(&f.ww_lib), "{}", common::cli::describe(&merged));
+    let out = run_printed(&said, &take_back, &f.ww);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(
+        read(&f.ww_lib.join("notes.txt")).as_deref(),
+        Some("first\n")
+    );
+    assert_eq!(
+        read(&f.ww_lib.join("u.txt")).as_deref(),
+        Some(
+            "A
+m
+m
+m
+b
+m
+m
+m
+c2
+"
+        )
+    );
+
+    let out = common::cli::run(&["lock"], &f.ww);
+    common::cli::refused(&out, State::EditsDirty);
+}
