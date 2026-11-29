@@ -5363,6 +5363,38 @@ holding_rwv! {
         bad_steps("a landed branch moved again", steps).assert_fully_decided_green();
     }
 
+    /// A landing killed once it landed, its target's `main` then moved by a
+    /// commit: the `--leave-target` the abort's refusal prints ends the
+    /// operation with nothing of it left for doctor, and its summary names
+    /// each repo it counts.
+    fn a_leave_target_after_a_killed_landing_leaves_no_starting_state() {
+        let mut steps = landing_from("held");
+        steps.extend([
+            Step::rwv_paused(&ww("held"), &["land"], "landed", "landing"),
+            Step::kill("landing"),
+            Step::commit(&a(), Repo::App, "after"),
+            Step::rwv(&ww("held"), &["abort"])
+                .expect(Exit::refuses_kind(RefusalKind::ForeignTip))
+                .claim(Claim::OutputContains("rwv abort --leave-target")),
+            Step::rwv_printed(&ww("held"), "rwv abort --leave-target")
+                .expect(Exit::Succeeds)
+                .may_rewrite(&[Repo::App])
+                .may_rewind(&[Repo::App])
+                .may_restore(&[Repo::App, Repo::Proj])
+                .claim(Claim::OutputLine(
+                    "  summary: needed nothing, each already where the operation found it: \
+                     local/remotes/app, local/remotes/docs, local/remotes/lib",
+                )),
+            Step::rwv(&ww("held"), &["doctor"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["doctor"])
+                .expect(Exit::Findings)
+                .claim(Claim::FindingsOnly("pin")),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["doctor"]).expect(Exit::Succeeds),
+        ]);
+        bad_steps("a leave-target after a killed landing", steps).assert_fully_decided_green();
+    }
+
     /// The retire judges the deletion rule against the branch the plan
     /// recorded the landing went into, whatever the target workspace has
     /// checked out by then: switched onto a branch that lacks the work, or

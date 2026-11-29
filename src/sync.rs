@@ -13364,10 +13364,16 @@ fn abort_leaving_target(
     crate::test_pause::point("abort-begun");
     let take_in = record.take_in.as_ref();
     let plan = plan.source_only();
+    let filed = plan.filed(views);
     let mut tally = AbortTally::default();
     execute_abort_plan(views, plan, &mut tally);
     if tally.clean() {
         leave_target(views, record, standing, stores, &mut tally);
+    }
+    if tally.clean() {
+        for (store, key) in &filed {
+            let _ = store.drop_savepoints(key, crate::vcs::SavepointDrop::All);
+        }
     }
     if tally.clean() {
         for leased in record
@@ -14050,11 +14056,11 @@ fn leave_checkout(
         }
     }
     if !says_where {
-        tally.noise.untouched += 1;
+        tally.noise.untouched.push(label.clone());
     } else if stopped.is_none() {
         match (&saved, head) {
-            (None, _) => tally.noise.no_savepoint += 1,
-            (Some(saved), Some(head)) if saved == head => tally.noise.untouched += 1,
+            (None, _) => tally.noise.no_savepoint.push(label.clone()),
+            (Some(saved), Some(head)) if saved == head => tally.noise.untouched.push(label.clone()),
             (Some(_), head) => outln!(
                 "  {label}: left {}, where something other than this landing moved it",
                 head.map_or_else(
@@ -14071,8 +14077,8 @@ fn leave_checkout(
 /// end rather than one line per boring repo.
 #[derive(Default)]
 struct AbortNoiseSummary {
-    no_savepoint: usize,
-    untouched: usize,
+    no_savepoint: Vec<String>,
+    untouched: Vec<String>,
 }
 
 /// How the operator sets aside what is `in_the_way` in `dir`, `there`
@@ -14247,11 +14253,11 @@ fn report_line(
     let (vcs, label, named, dir) = (at.vcs.as_ref(), &at.label, &at.named, &at.dir);
     match line {
         L::NoSavepoint | L::CheckoutGone => {
-            tally.noise.no_savepoint += 1;
+            tally.noise.no_savepoint.push(label.clone());
             None
         }
         L::Untouched => {
-            tally.noise.untouched += 1;
+            tally.noise.untouched.push(label.clone());
             None
         }
         L::MoveBack { .. } => Some("restored".to_owned()),
@@ -14451,24 +14457,24 @@ fn closing(base: &str, tallies: &[&AbortTally]) -> Vec<String> {
     }
 }
 
-/// Emit a one-line summary of non-actionable (noise) outcomes. Suppressed
-/// when both counts are zero (nothing to say).
+/// Emit a one-line summary of non-actionable (noise) outcomes, naming each
+/// repo it counts. Suppressed when there are none.
 fn print_abort_noise_summary(summary: &AbortNoiseSummary) {
     let mut parts: Vec<String> = Vec::new();
-    if summary.no_savepoint > 0 {
+    if !summary.no_savepoint.is_empty() {
         parts.push(format!(
-            "{} repo(s) skipped (no starting state)",
-            summary.no_savepoint
+            "skipped, with no starting state: {}",
+            summary.no_savepoint.join(", ")
         ));
     }
-    if summary.untouched > 0 {
+    if !summary.untouched.is_empty() {
         parts.push(format!(
-            "{} repo(s) needed nothing: each already stood where the operation found it",
-            summary.untouched
+            "needed nothing, each already where the operation found it: {}",
+            summary.untouched.join(", ")
         ));
     }
     if !parts.is_empty() {
-        outln!("  summary: {}", parts.join(", "));
+        outln!("  summary: {}", parts.join("; "));
     }
 }
 

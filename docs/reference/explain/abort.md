@@ -202,10 +202,11 @@ when `abort` runs in the initiating workspace, `[source]` when it runs in
 the target.
 
 Non-actionable outcomes (`untouched` and `no starting state`) are demoted to a
-single aggregate summary line printed at the end:
+single summary line printed at the end, naming each repo it counts with its
+side's prefix:
 
 ```
-  summary: N repo(s) skipped (no starting state), N repo(s) needed nothing: each already stood where the operation found it
+  summary: skipped, with no starting state: <repo>, ...; needed nothing, each already where the operation found it: <repo>, ...
 ```
 
 The recovery-options block is printed exactly once at the end (to stderr)
