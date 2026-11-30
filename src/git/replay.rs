@@ -402,7 +402,8 @@ mod tests {
     }
 
     /// The git on this process's PATH, by its full path, so it can run with
-    /// PATH emptied.
+    /// PATH naming a directory that holds no program. An empty PATH is not
+    /// that: the git of Git for Windows crashes on one.
     fn git_binary() -> PathBuf {
         std::env::split_paths(&std::env::var_os("PATH").unwrap())
             .map(|dir| dir.join(if cfg!(windows) { "git.exe" } else { "git" }))
@@ -459,8 +460,9 @@ mod tests {
             .args(["--onto", onto.as_str(), base.as_str()])
             .current_dir(d)
             .env("GIT_SEQUENCE_EDITOR", &todo);
+        let no_programs = crate::tempdir().unwrap();
         if no_program {
-            rebase.env("PATH", "");
+            rebase.env("PATH", no_programs.path());
         }
         let out = rebase.output().unwrap();
         assert!(
@@ -468,7 +470,11 @@ mod tests {
             "{} rebase exited {:?} with PATH {}\nstdout: {}\nstderr: {}",
             git_binary().display(),
             out.status.code(),
-            if no_program { "emptied" } else { "kept" },
+            if no_program {
+                "empty of programs"
+            } else {
+                "kept"
+            },
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
