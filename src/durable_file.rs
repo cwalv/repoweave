@@ -37,9 +37,10 @@
 //! the process dies; on Windows a writer holds its temp open without sharing
 //! deletion until just before it publishes, and a sweep holds the temp it
 //! removes the same way, so no writer publishes a temp while a sweep is
-//! removing it. A temp that may still be held is left. The lock never decides anything else: a writer that cannot take it
-//! publishes all the same, and its temp is only the more sweepable. A writer
-//! whose temp vanished before it published it stages it again.
+//! removing it. A temp that may still be held is left. The lock never decides
+//! anything else: a writer that cannot take it publishes all the same, and its
+//! temp is only the more sweepable. A writer whose temp vanished before it
+//! published it stages it again.
 
 use anyhow::Context;
 use std::io::Write as _;
