@@ -3032,7 +3032,9 @@ fn a_carry_held_off_a_file_another_process_locks_finishes_once_it_is_let_go() {
 /// A carry whose move adds a path longer than Windows' `MAX_PATH`, in a
 /// checkout with `core.longpaths` off, names the path and stops; run again
 /// with `core.longpaths` on, it finishes. Git refuses the path itself, so the
-/// row holds under Wine too, whose own calls take any length.
+/// row holds under Wine too, whose own calls take any length. Git names the
+/// first directory past its 248-character limit for creating one, which
+/// moves with the length of the temporary directory's path.
 #[cfg(windows)]
 #[test]
 fn a_carry_held_off_a_path_too_long_finishes_once_core_longpaths_is_set() {
@@ -3056,7 +3058,7 @@ fn a_carry_held_off_a_path_too_long_finishes_once_core_longpaths_is_set() {
 
     let said = common::cli::describe(&out);
     assert!(!out.status.success(), "{said}");
-    assert!(said.contains(&deep[3]), "{said}");
+    assert!(said.contains(&deep[0]), "{said}");
     common::git_in(&f.ww_lib, &["config", "core.longpaths", "true"]);
     let out = common::cli::run(&MERGE, &f.ww);
     let said = common::cli::describe(&out);
