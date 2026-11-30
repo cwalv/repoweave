@@ -465,7 +465,11 @@ mod tests {
         let out = rebase.output().unwrap();
         assert!(
             out.status.success(),
-            "{}",
+            "{} rebase exited {:?} with PATH {}\nstdout: {}\nstderr: {}",
+            git_binary().display(),
+            out.status.code(),
+            if no_program { "emptied" } else { "kept" },
+            String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
 
