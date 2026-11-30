@@ -1055,14 +1055,11 @@ fn remove_if_abandoned(tmp: &Path) {
 #[cfg(windows)]
 fn held_to_remove(tmp: &Path) -> std::io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
-    use windows::Win32::Storage::FileSystem::{
-        DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
-        FILE_SHARE_WRITE,
-    };
+    use windows::Win32::Storage::FileSystem as win;
     std::fs::OpenOptions::new()
-        .access_mode(DELETE.0)
-        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
-        .custom_flags((FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .access_mode(win::DELETE.0)
+        .share_mode((win::FILE_SHARE_READ | win::FILE_SHARE_WRITE).0)
+        .custom_flags((win::FILE_FLAG_DELETE_ON_CLOSE | win::FILE_FLAG_OPEN_REPARSE_POINT).0)
         .open(tmp)
 }
 

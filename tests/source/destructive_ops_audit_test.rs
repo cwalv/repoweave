@@ -46,17 +46,18 @@ struct Allowed {
 /// Patterns that identify destructive call sites. Substring match against
 /// non-comment source lines.
 const TRACKED: &[&str] = &[
-    "\"--hard\"",               // git reset --hard
-    "remove_dir_all",           // recursive directory deletion
-    "remove_file",              // file deletion
-    "symlink::remove(",         // typed symlink unlink (remove_file/remove_dir by link type)
-    "\"-D\"",                   // git branch force-delete
-    "\"worktree\", \"remove\"", // git worktree remove
-    "--force-with-lease=",      // git push --force-with-lease, leased to a tip
-    "\"checkout\"",             // git checkout (worktree overwrite when forced)
-    "\"update-ref\"",           // ref surgery
-    "\"stash\"",                // stash flows hide work; drop and clear lose it
-    "\"read-tree\", \"-m\"",    // a merge into the real index, rewriting files with -u
+    "\"--hard\"",                // git reset --hard
+    "remove_dir_all",            // recursive directory deletion
+    "remove_file",               // file deletion
+    "FILE_FLAG_DELETE_ON_CLOSE", // Windows file deletion, at the close of the handle opened with it
+    "symlink::remove(",          // typed symlink unlink (remove_file/remove_dir by link type)
+    "\"-D\"",                    // git branch force-delete
+    "\"worktree\", \"remove\"",  // git worktree remove
+    "--force-with-lease=",       // git push --force-with-lease, leased to a tip
+    "\"checkout\"",              // git checkout (worktree overwrite when forced)
+    "\"update-ref\"",            // ref surgery
+    "\"stash\"",                 // stash flows hide work; drop and clear lose it
+    "\"read-tree\", \"-m\"",     // a merge into the real index, rewriting files with -u
 ];
 
 /// Patterns that must not appear at all. Each introduces a destruction
@@ -1020,7 +1021,7 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "durable_file.rs",
         pattern: "remove_file",
-        count: 10,
+        count: 9,
         callers: &[],
         justification: "Temp-file cleanup for the two publish modes, never \
             able to name the published file itself, plus the claim release. \
@@ -1046,16 +1047,16 @@ const ALLOWLIST: &[Allowed] = &[
             (9) refuse_without_exclusive_publish, removing the probe's own \
             temp and the temp-shaped name it published that temp onto, both \
             created by this call a moment earlier and never a published \
-            file's name. (6) and \
-            (7) remove_if_abandoned, unix and Windows: the sweep a publish \
+            file's name. (6) \
+            remove_if_abandoned on unix: the sweep a publish \
             runs over temps beside its target named <a name beginning with \
             the target's>.tmp.<pid>.<16 hex digits>.<serial>, a spelling only \
-            staged_temp makes. It removes one only once no writer holds it: \
-            on unix after taking the advisory lock its writer holds for the \
-            whole publish, which the kernel drops when the writer dies; on \
-            Windows the delete itself fails while its writer holds it open \
-            without sharing deletion. A writer whose temp a sweep met in the \
-            instant before it held it stages it again. Sites (1)-(3): every \
+            staged_temp makes. It removes one only once no writer holds it, \
+            after taking the advisory lock its writer holds for the \
+            whole publish, which the kernel drops when the writer dies. \
+            A writer whose temp a sweep met in the \
+            instant before it held it stages it again. The Windows sweep \
+            is this file's FILE_FLAG_DELETE_ON_CLOSE entry. Sites (1)-(3): every \
             site unlinks only the sibling temp this call created moments \
             earlier, named <file>.tmp.<pid>.<key>.<serial>: the pid keeps \
             processes apart, a key drawn once per process keeps a process \
@@ -1068,6 +1069,23 @@ const ALLOWLIST: &[Allowed] = &[
             \"unique\" here must NOT be re-derived from a clock. No waiver \
             needed: an orphan temp is scratch, and leaving it behind is the \
             worse outcome — a later reader trips over it.",
+    },
+    Allowed {
+        file: "durable_file.rs",
+        pattern: "FILE_FLAG_DELETE_ON_CLOSE",
+        count: 1,
+        callers: &[],
+        justification: "held_to_remove, the Windows half of the sweep a \
+            publish runs over temps beside its target named <a name \
+            beginning with the target's>.tmp.<pid>.<16 hex digits>.<serial>, \
+            a spelling only staged_temp makes. The open that carries the \
+            flag asks for delete access and shares none, so it fails while \
+            the temp's writer holds it open, and while it is open no rename \
+            can move the temp to the published name: Windows deletes \
+            through the handle, which would follow the file there, and a \
+            rename needs delete access to its source. So what the close \
+            deletes is still named as a temp. A writer whose temp a sweep \
+            took after it let go stages it again.",
     },
     Allowed {
         file: "integrations/merge.rs",
