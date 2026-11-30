@@ -8,6 +8,9 @@
 # --no-verify or bypassed entirely by tagging through the web UI, and this
 # cannot.
 #
+# It also refuses a tag whose commit lacks a passing release-review record, the
+# check .githooks/pre-push makes before a tag leaves the machine.
+#
 # What it cannot do is stop the release from existing. release.yml's `plan` job
 # runs `dist host --steps=create` on the tag before this job is reached, and
 # `host` accepts a *skipped* dependency — which is what a failed gate produces.
@@ -24,6 +27,14 @@ jobs:
     name: Require green CI on this commit
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require the release-review record
+        shell: bash
+        run: |
+          { cat release-reviews.jsonl 2>/dev/null || true; } \
+            | python3 -I scripts/release-review.py check --floor 0.27.0 "$GITHUB_REF_NAME"
       - name: Check the CI conclusion for this commit
         env:
           GH_TOKEN: ${{ github.token }}

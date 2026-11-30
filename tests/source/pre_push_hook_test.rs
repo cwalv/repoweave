@@ -609,18 +609,39 @@ fn a_line_made_by_the_record_verb_passes_the_check() {
 fn the_release_workflow_enforces_the_same_floor_as_the_hook() {
     let floor_arg = format!("check --floor {FLOOR}");
     let hook = std::fs::read_to_string(pre_push_hook()).unwrap();
-    let workflow =
+    let gate = std::fs::read_to_string(repo_root().join(".github/workflows/require-green-ci.yml"))
+        .unwrap();
+    let release =
         std::fs::read_to_string(repo_root().join(".github/workflows/release.yml")).unwrap();
     assert!(hook.contains(&floor_arg), "hook lost the floor rule");
     assert!(
-        workflow.contains(&floor_arg),
-        "release.yml lost the floor rule"
+        gate.contains(&floor_arg),
+        "require-green-ci.yml lost the floor rule"
     );
-    let plan = workflow.split("\n  plan:").nth(1).expect("plan job");
     assert!(
-        plan.starts_with("\n    needs:\n      - custom-release-review"),
-        "plan must wait on the review check, before anything builds"
+        release.contains("uses: ./.github/workflows/require-green-ci.yml"),
+        "release.yml no longer calls the gate its artifacts wait on"
     );
+}
+
+/// dist refuses to plan a release whose release.yml differs from what it
+/// generates, so a job added there by hand stops every release before it
+/// starts. Custom jobs are declared in dist-workspace.toml instead.
+#[test]
+fn release_yml_holds_only_the_custom_jobs_dist_is_told_of() {
+    let release =
+        std::fs::read_to_string(repo_root().join(".github/workflows/release.yml")).unwrap();
+    let config = std::fs::read_to_string(repo_root().join("dist-workspace.toml")).unwrap();
+    for line in release.lines() {
+        let Some(job) = line.strip_prefix("  custom-") else {
+            continue;
+        };
+        let job = job.trim_end_matches(':');
+        assert!(
+            config.contains(&format!("\"./{job}\"")),
+            "release.yml has a custom job {job} that dist-workspace.toml does not declare"
+        );
+    }
 }
 
 fn items_repo() -> tempfile::TempDir {
