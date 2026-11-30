@@ -35,8 +35,9 @@
 //! can tell no writer still holds it: on unix a writer holds an advisory lock
 //! on its temp for as long as the publish runs, which the kernel drops when
 //! the process dies; on Windows a writer holds its temp open without sharing
-//! deletion until just before it publishes. A temp that may still be held is
-//! left. The lock never decides anything else: a writer that cannot take it
+//! deletion until just before it publishes, and a sweep holds the temp it
+//! removes the same way, so no writer publishes a temp while a sweep is
+//! removing it. A temp that may still be held is left. The lock never decides anything else: a writer that cannot take it
 //! publishes all the same, and its temp is only the more sweepable. A writer
 //! whose temp vanished before it published it stages it again.
 
@@ -1033,11 +1034,36 @@ fn remove_if_abandoned(tmp: &Path) {
     });
 }
 
-/// A delete fails with a sharing violation while the writer holds the temp
-/// open, since it shares no deletion.
 #[cfg(windows)]
 fn remove_if_abandoned(tmp: &Path) {
-    let _ = std::fs::remove_file(tmp);
+    drop(held_to_remove(tmp));
+}
+
+/// Open `tmp` so that closing the handle removes it. The open fails with a
+/// sharing violation while the writer holds the temp, which shares no
+/// deletion.
+///
+/// The handle shares no deletion either, and must not. Windows deletes a file
+/// through a handle to it, never by name, and a handle follows its file
+/// through a rename: a rename made between the open and the delete would have
+/// the sweep delete the published file. A rename opens its source for delete
+/// access, which Windows refuses with a sharing violation while this handle is
+/// open, and this open is refused the same way once a rename has its source
+/// open, so the writer waits out the sweep and then finds its temp gone. A hard
+/// link is not held off and need not be: closing the handle removes only the
+/// name it was opened by.
+#[cfg(windows)]
+fn held_to_remove(tmp: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+    std::fs::OpenOptions::new()
+        .access_mode(DELETE.0)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+        .custom_flags((FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(tmp)
 }
 
 /// fsync the directory so the **publish** is durable, not just the bytes it
@@ -1192,6 +1218,32 @@ mod tests {
         });
         assert_eq!(winners, 1);
         assert_eq!(leftover_temps(tmp.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_temp_a_sweep_holds_to_remove_cannot_be_renamed_to_the_published_name() {
+        let dir = crate::tempdir().unwrap();
+        let path = dir.path().join("f");
+        let tmp = dir.path().join(temp_name("f", u64::MAX));
+        std::fs::write(&tmp, b"staged").unwrap();
+
+        let sweep = held_to_remove(&tmp).unwrap();
+        let renamed = std::fs::rename(&tmp, &path);
+        drop(sweep);
+
+        assert!(
+            renamed.as_ref().is_err_and(held_open),
+            "the sweep's handle followed the temp to its published name: renamed {renamed:?}, \
+             and the published file {}",
+            if path.exists() {
+                "outlived the sweep"
+            } else {
+                "was deleted by it"
+            }
+        );
+        assert!(!tmp.exists());
+        assert!(!path.exists());
     }
 
     #[test]
@@ -1412,7 +1464,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(unix)]
     fn a_temp_its_writer_still_holds_is_left() {
         let tmp = crate::tempdir().unwrap();
         let path = tmp.path().join("f");
