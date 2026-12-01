@@ -38,7 +38,7 @@ A release adds a new lock field only while `rwv.toml` holds a key older releases
 
 ### The verbs that rewrite the lock
 
-`rwv lock` and the `rwv member` verbs that rewrite the lock treat a lock they cannot read as pinning nothing and write it afresh, a newer rwv's lock included, and `rwv lock --commit` commits the result. On a project another machine's newer rwv has locked, upgrade before running them.
+The verbs that write the lock (`rwv lock`, `rwv lock --commit`, and `rwv member pin`, `set-branch`, `add`, `remove` and `move`) refuse a lock holding a field or value they do not know, as every reader does, naming the upgrade: the lock, the project's HEAD and its working tree stay as they were. Only a lock that does not parse for any other reason is written afresh, pinning nothing until each member is pinned again.
 
 ## Branch records
 
