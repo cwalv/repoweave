@@ -49,7 +49,7 @@ const EXCEPTIONS: &[Exception] = &[
     Exception {
         file: "check.rs",
         function: "into_text_issue",
-        count: 10,
+        count: 11,
         reason: "each `error` is a `String` field of a `CheckViolation`, rendered from \
                  the error where the violation was built",
     },

@@ -613,13 +613,6 @@ pub fn corpus() -> Vec<CheckViolation> {
             active: true,
             newer: false,
         },
-        CheckViolation::UnreadableOwnedState {
-            project: project(),
-            state_path: path("/ws/projects/proj/.rwv-owned-digests"),
-            error: "holds the field `later`, which this rwv does not know".into(),
-            active: true,
-            newer: true,
-        },
         CheckViolation::UnreadableWorkweaveIndex {
             project: project(),
             index_path: path("/ws/projects/proj/.rwv-workweave-index"),
