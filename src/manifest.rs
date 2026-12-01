@@ -5828,6 +5828,21 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
     }
 
     #[test]
+    fn removing_a_member_removes_the_keys_listed_in_its_entry() {
+        let text =
+            format!("ignore-if-unknown = [\"repositories.*.mirror\"]\n{MEMBER_APP}mirror = 1\n");
+        let (removed, after) = Manifest::edit_text(&text, |m| {
+            m.remove_repo(&RepoPath::new("github/acme/app").unwrap());
+        })
+        .unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(
+            !removed.contains("mirror") && !removed.contains("github/acme/app"),
+            "{removed}"
+        );
+        assert!(after.ignored.is_empty());
+    }
+
+    #[test]
     fn keeping_anothers_members_keeps_the_keys_listed_in_their_entries() {
         let listed = "ignore-if-unknown = [\"repositories.*.mirror\"]\n";
         for (ours, picked) in [
