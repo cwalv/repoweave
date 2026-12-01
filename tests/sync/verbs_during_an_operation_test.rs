@@ -65,9 +65,6 @@ fn sample(spelling: &str) -> Option<Vec<&'static str>> {
         "workweave set-copy" => vec!["workweave", "set-copy", ".env"],
         "workweave set-link" => vec!["workweave", "set-link", ".env"],
         "workweave set-disposable" => vec!["workweave", "set-disposable", "notes"],
-        "workweave set-discard-unrecognized" => {
-            vec!["workweave", "set-discard-unrecognized", "true"]
-        }
         "workweave set-default-create-basedir" => {
             vec!["workweave", "set-default-create-basedir", "elsewhere"]
         }

@@ -567,20 +567,38 @@ fn land_refuses_the_discard_flag_outside_a_continue() {
 }
 
 #[test]
-fn a_project_that_sets_discard_unrecognized_deletes_without_the_flag() {
+fn a_project_still_setting_discard_unrecognized_refuses_until_doctor_fix_removes_it() {
     let weave = weave();
-    succeed(
-        &weave.root,
-        &["workweave", "set-discard-unrecognized", "true"],
-    );
     let s1 = seat_root_holds_notes(&weave);
+    let manifest = project_dir(&weave.root).join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        format!("{text}\n[workweave]\ndiscard-unrecognized = true\n"),
+    )
+    .unwrap();
+    commit_all(&weave.root, "an earlier release's setting");
 
     let out = delete(&weave, &[]);
+    let said = cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("`discard-unrecognized` in `[workweave]` was retired")
+            && said.contains("`rwv doctor --fix` removes it"),
+        "{said}"
+    );
+    assert!(s1.join("NOTES.md").exists(), "{said}");
 
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{stderr}");
+    succeed(&weave.root, &["doctor", "--fix"]);
+    assert!(
+        !std::fs::read_to_string(&manifest)
+            .unwrap()
+            .contains("discard-unrecognized"),
+        "doctor --fix removes the retired key"
+    );
+    let stderr = refused_unrecognized(&delete(&weave, &[]));
     assert!(stderr.contains("NOTES.md, scratch"), "{stderr}");
-    assert!(!s1.exists());
+    assert!(!stderr.contains("set-discard-unrecognized"), "{stderr}");
 }
 
 #[test]
@@ -922,4 +940,25 @@ fn a_seat_converting_line_endings_holds_the_carried_lock_clean_and_retires() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
     assert!(!s1.exists());
+}
+
+#[test]
+fn the_removed_setter_refuses_naming_the_per_run_flag() {
+    let weave = weave();
+    let out = run(
+        &weave.root,
+        &["workweave", "set-discard-unrecognized", "true"],
+    );
+    let said = cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("`--discard-unrecognized` on `rwv workweave delete`"),
+        "{said}"
+    );
+    assert!(
+        !std::fs::read_to_string(project_dir(&weave.root).join("rwv.toml"))
+            .unwrap()
+            .contains("discard-unrecognized"),
+        "{said}"
+    );
 }

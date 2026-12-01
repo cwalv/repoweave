@@ -33,9 +33,7 @@ moves. Then:
    --discard-unrecognized` to remove those entries, with no backup. For
    scratch every workweave of the project leaves at its root, such as a log
    directory, declare the paths once with `rwv workweave set-disposable
-   <path>...` and the retire removes them without stopping; `rwv workweave
-   set-discard-unrecognized true` makes that the project's default for every
-   entry.
+   <path>...` and the retire removes them without stopping.
 
 To land into another branch for one run, name it: `rwv land --target stable`.
 The record is unchanged.

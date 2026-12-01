@@ -3678,10 +3678,6 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
         &[&["workweave", "set-disposable", "notes"]],
     ),
     (
-        "workweave set-discard-unrecognized",
-        &[&["workweave", "set-discard-unrecognized", "true"]],
-    ),
-    (
         "doctor",
         &[
             &["doctor"],

@@ -5208,8 +5208,6 @@ enum Deleter {
 struct RootJudgment {
     /// The entries of the root, sorted, that no declaration covers.
     unrecognized: Vec<String>,
-    /// The project sets `discard-unrecognized`, so they go without the flag.
-    discarded_by_default: bool,
 }
 
 /// Judge each entry of the workweave's root by declaration alone: the project
@@ -5283,14 +5281,9 @@ fn judge_root_entries(
             );
         }
     }
-    let discarded_by_default = manifests
-        .iter()
-        .filter_map(|m| m.workweave.as_ref())
-        .any(|config| config.discard_unrecognized);
     let Ok(entries) = std::fs::read_dir(workweave_dir) else {
         return RootJudgment {
             unrecognized: Vec::new(),
-            discarded_by_default,
         };
     };
     let names: Vec<String> = entries
@@ -5311,10 +5304,7 @@ fn judge_root_entries(
         .filter(|name| !declared_in_full(workweave_dir, Path::new(name), &declared))
         .collect();
     unrecognized.sort();
-    RootJudgment {
-        unrecognized,
-        discarded_by_default,
-    }
+    RootJudgment { unrecognized }
 }
 
 /// Whether `rel` under `root` is covered by `declared`, each a path and, for a
@@ -5436,8 +5426,7 @@ fn refuse_unrecognized_entries(
              disposable: {}.\n{consequence} Either:\n  - move what you want to keep, then \
              `{resume}`\n  - `{flagged}` removes them, with no backup\n  - \
              `rwv workweave set-disposable <path>...` declares paths this project's workweaves \
-             lose without asking; `rwv workweave set-discard-unrecognized true` does so for \
-             every entry",
+             lose without asking",
             name.as_str(),
             workweave_dir.display(),
             entry_count(entries.len()),
@@ -5581,10 +5570,9 @@ fn delete_workweave_inner_at(
         true => judge_root_entries(&workweave_dir, project, &manifest),
         false => RootJudgment {
             unrecognized: Vec::new(),
-            discarded_by_default: false,
         },
     };
-    let discarding = discard_unrecognized.is_some() || root.discarded_by_default;
+    let discarding = discard_unrecognized.is_some();
     if !discarding && !root.unrecognized.is_empty() {
         return Err(refuse_unrecognized_entries(
             &workweave_dir,

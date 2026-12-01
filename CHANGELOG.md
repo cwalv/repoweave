@@ -4,6 +4,27 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## Unreleased
+
+### Breaking: every `rwv.toml` table is strict, and `rwv.lock` too
+
+A key no table of `rwv.toml` takes is refused at any depth: `[workweave]`, and
+the tables nested in an integration's settings (a `cargo-workspace` `members`
+entry, a `static-files` `files` table entry), accepted any key before. The
+refusal names each key with its line and the key it is nearest to, and says it
+is a typo or was written by a newer rwv than the one running, naming that one's
+version and the upgrade how-to. `rwv.lock` refuses a field it does not read at
+either level the same way, in place of telling you to run `rwv lock`.
+
+### Breaking: the `[workweave]` `discard-unrecognized` setting is retired
+
+`rwv workweave set-discard-unrecognized` is removed and refuses naming its
+successor: `--discard-unrecognized` on `rwv workweave delete` or `rwv land
+--continue` removes what nothing declares disposable, for that run, and `rwv
+workweave set-disposable` declares paths every delete removes. A `rwv.toml`
+still holding `discard-unrecognized` does not load, and `rwv doctor --fix`
+removes the key, committing only that.
+
 ## 0.27.1
 
 ### Breaking: deleting a workweave keeps what nothing declares disposable

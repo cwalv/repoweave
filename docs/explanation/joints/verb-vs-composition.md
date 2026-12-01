@@ -253,7 +253,7 @@ lands; delete one, keeping what has not landed; list them.
 Pass. `git worktree add` in every repo makes the checkouts and nothing that
 ties them together.
 
-### `rwv workweave set-default-create-basedir`, `rwv workweave set-link`, `rwv workweave set-copy`, `rwv workweave set-disposable` and `rwv workweave set-discard-unrecognized`
+### `rwv workweave set-default-create-basedir`, `rwv workweave set-link`, `rwv workweave set-copy` and `rwv workweave set-disposable`
 
 Write where new workweaves go, the `[workweave]` lists of gitignored
 paths a new workweave links or copies from its source, and what deleting a

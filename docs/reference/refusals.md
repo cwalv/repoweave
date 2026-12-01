@@ -1176,7 +1176,7 @@ there.
 
 **Means.** as of the checked-out commit `rwv.lock` is not assigned the `rwv-lock` merge driver, so a merge rwv does not make merges the lock as text
 
-**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`; `rwv doctor` reports it instead
+**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
 
 **Choices.**
 
@@ -1188,7 +1188,7 @@ there.
 
 **Means.** as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours` or `merge=ours`, a driver an earlier release wrote that kept one side of every lock merge
 
-**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`; `rwv doctor` reports it instead
+**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
 
 **Choices.**
 
@@ -1200,7 +1200,7 @@ there.
 
 **Means.** the clone's config does not define the lock merge driver's command, so git merges the lock as text
 
-**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`; `rwv doctor` reports it instead
+**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
 
 **Choices.**
 
@@ -1212,7 +1212,7 @@ there.
 
 **Means.** the clone's config defines a driver that keeps one side: the `merge.rwv-ours` entry an earlier release wrote, or `merge.rwv-lock` naming a command other than `rwv lock --merge-driver %O %A %B`
 
-**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`; `rwv doctor` reports it instead
+**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
 
 **Choices.**
 
@@ -2889,8 +2889,7 @@ list. Age, size and name decide nothing.
 `--discard-unrecognized` (`rwv land --continue --discard-unrecognized` after a
 retire stopped here) removes the listed entries with no backup;
 `rwv workweave set-disposable <path>...` declares paths that go without
-asking, and `rwv workweave set-discard-unrecognized true` makes removing every
-entry the project's default. A refused `rwv land --retire` has landed: the
+asking. A refused `rwv land --retire` has landed: the
 workweave stays.
 
 ### `unremovable-entries`

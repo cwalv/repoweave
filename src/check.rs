@@ -11348,7 +11348,7 @@ fn repair_pre_schema_manifests(
             continue;
         };
         let earlier_release = !crate::manifest::pre_schema_keys(&text).is_empty()
-            || crate::manifest::holds_retired_lock_table(&text);
+            || crate::manifest::holds_retired_keys(&text);
         if earlier_release {
             match fix_pre_schema_manifest(vcs.as_ref(), views, &manifest_path) {
                 Ok(PreSchemaFix::Rewritten { committed }) => {

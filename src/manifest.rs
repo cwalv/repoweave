@@ -917,15 +917,69 @@ impl std::error::Error for PreSchemaManifest {
     }
 }
 
-/// The top-level table an earlier release read, which `rwv doctor --fix`
-/// removes: `rwv.lock` records commit ids, so it configures nothing.
-const RETIRED_LOCK_TABLE: &str = "lock";
+/// Keys an earlier release read and this one does not, each with why it went.
+/// A retired name is never given a new meaning: a release that still reads it
+/// would read the new value with the old one. `rwv doctor --fix` removes them.
+const RETIRED_KEYS: &[(&[&str], &str)] = &[
+    (
+        &["lock"],
+        "the `[lock]` table was retired: rwv.lock always records commit ids, so there is \
+         nothing left to configure",
+    ),
+    (
+        &["workweave", "discard-unrecognized"],
+        "`discard-unrecognized` in `[workweave]` was retired: removing what nothing declares \
+         disposable at a workweave's root is asked for on each run, with \
+         `--discard-unrecognized` on `rwv workweave delete`, or on the continue of a stopped \
+         `rwv land --retire`",
+    ),
+];
 
-/// Whether `content` holds the retired `[lock]` table.
-pub fn holds_retired_lock_table(content: &str) -> bool {
-    content
-        .parse::<toml::Table>()
-        .is_ok_and(|document| document.contains_key(RETIRED_LOCK_TABLE))
+/// The retired keys `content` holds, each with why it went; empty when
+/// `content` is not TOML.
+fn retired_keys(content: &str) -> Vec<&'static str> {
+    let Ok(document) = content.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    RETIRED_KEYS
+        .iter()
+        .filter(|(path, _)| {
+            let Some((last, parents)) = path.split_last() else {
+                return false;
+            };
+            let mut table = &document;
+            for parent in parents {
+                match table.get(*parent) {
+                    Some(toml::Value::Table(inner)) => table = inner,
+                    _ => return false,
+                }
+            }
+            table.contains_key(*last)
+        })
+        .map(|(_, why)| *why)
+        .collect()
+}
+
+/// Whether `content` holds a key an earlier release read and this one retired.
+pub fn holds_retired_keys(content: &str) -> bool {
+    !retired_keys(content).is_empty()
+}
+
+fn remove_retired_keys(document: &mut toml_edit::DocumentMut) -> bool {
+    let mut removed = false;
+    for (path, _) in RETIRED_KEYS {
+        let Some((last, parents)) = path.split_last() else {
+            continue;
+        };
+        let mut item = Some(document.as_item_mut());
+        for parent in parents.iter() {
+            item = item.and_then(|item| item.get_mut(*parent));
+        }
+        if let Some(table) = item.and_then(toml_edit::Item::as_table_like_mut) {
+            removed |= table.remove(last).is_some();
+        }
+    }
+    removed
 }
 
 /// The member entries of `content` that name a key an earlier release wrote,
@@ -1133,10 +1187,6 @@ impl UnknownKey {
                 let verb = match nearest.as_str() {
                     "link" => "set-link",
                     "disposable" => "set-disposable",
-                    "discard-unrecognized" => {
-                        let on = matches!(&self.value, toml::Value::Boolean(true));
-                        return Some(format!("rwv workweave set-discard-unrecognized {}", on));
-                    }
                     "copy" => "set-copy",
                     _ => return None,
                 };
@@ -1331,7 +1381,7 @@ pub fn rewrite_pre_schema_keys(content: &str) -> Result<Option<String>, PreSchem
     let mut document: DocumentMut = content
         .parse()
         .map_err(|e: toml_edit::TomlError| PreSchemaRewriteError::NotToml(format!("{e:#}")))?;
-    let mut rewrote = document.remove(RETIRED_LOCK_TABLE).is_some();
+    let mut rewrote = remove_retired_keys(&mut document);
     let Some(members) = document
         .get_mut("repositories")
         .and_then(Item::as_table_like_mut)
@@ -1980,32 +2030,11 @@ pub struct WorkweaveConfig {
     /// set-disposable`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disposable: Vec<String>,
-
-    /// Whether deleting a workweave removes the entries of its root nothing
-    /// above declares, with no `--discard-unrecognized` (`rwv workweave
-    /// set-discard-unrecognized`).
-    #[serde(
-        default,
-        rename = "discard-unrecognized",
-        skip_serializing_if = "std::ops::Not::not"
-    )]
-    pub discard_unrecognized: bool,
 }
 
 // ---------------------------------------------------------------------------
 // Manifest — the parsed `rwv.toml`
 // ---------------------------------------------------------------------------
-
-/// The sentence for a retired top-level key.
-fn retired_manifest_key_hint(unknown: &str) -> Option<&'static str> {
-    match unknown {
-        "lock" => Some(
-            "the `[lock]` table was retired: rwv.lock always records commit ids, so there is \
-             nothing left to configure; `rwv doctor --fix` removes it, committing only that",
-        ),
-        _ => None,
-    }
-}
 
 /// Return the element of `candidates` closest (by edit distance) to
 /// `unknown`, or `None` when no element is within the threshold.
@@ -2566,15 +2595,14 @@ impl Manifest {
                 cause,
             }));
         }
-        if let Some(hint) = content.parse::<toml::Table>().ok().and_then(|document| {
-            document
-                .keys()
-                .find_map(|key| retired_manifest_key_hint(key))
-        }) {
+        let retired = retired_keys(content);
+        if !retired.is_empty() {
             return Err(crate::untokened!(
                 Owed,
-                "unknown top-level key in {}; {hint}",
-                Self::FILE_NAME
+                "{} holds what an earlier release read: {}; `rwv doctor --fix` removes it, \
+                 committing only that",
+                Self::FILE_NAME,
+                retired.join("; ")
             )
             .context(Self::unparseable_hint()));
         }
@@ -4528,7 +4556,6 @@ role = "owned"
             link: vec!["target/".to_string(), ".cargo/registry".to_string()],
             copy: vec![".env".to_string(), ".vscode/settings.json".to_string()],
             disposable: vec!["notes".to_string()],
-            discard_unrecognized: true,
         };
         let text = toml::to_string(&original).unwrap();
         let restored: WorkweaveConfig = toml::from_str(&text).unwrap();
@@ -5014,7 +5041,6 @@ history = "merge"
 link = [".env"]
 copy = [".cache"]
 disposable = ["scratch"]
-discard-unrecognized = false
 
 [integrations.npm-workspaces]
 locked = true

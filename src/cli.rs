@@ -1636,15 +1636,6 @@ pub enum WorkweaveAction {
         #[arg(long)]
         project: Option<String>,
     },
-    /// Write the `[workweave]` `discard-unrecognized` setting: `true` makes deleting a workweave of this project remove the entries of its root that nothing declares disposable, as `--discard-unrecognized` does, with no backup; `false` (the default) refuses. Commits only this change
-    SetDiscardUnrecognized {
-        /// `true` or `false`
-        #[arg(action = clap::ArgAction::Set)]
-        setting: bool,
-        /// Operate on this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long)]
-        project: Option<String>,
-    },
 }
 
 #[derive(Subcommand)]

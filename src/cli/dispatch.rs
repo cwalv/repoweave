@@ -434,7 +434,6 @@ fn writes_project(command: Option<&Commands>) -> bool {
                 | WorkweaveAction::SetLink { .. }
                 | WorkweaveAction::SetCopy { .. }
                 | WorkweaveAction::SetDisposable { .. }
-                | WorkweaveAction::SetDiscardUnrecognized { .. }
         ),
         _ => false,
     }
@@ -1775,16 +1774,6 @@ pub fn run() -> anyhow::Result<()> {
                             paths,
                         )?;
                     }
-                    WorkweaveAction::SetDiscardUnrecognized { setting, project } => {
-                        let project_override =
-                            project.map(crate::manifest::ProjectName::new).transpose()?;
-                        let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                        crate::workweave_carry::run(
-                            &ctx,
-                            crate::workweave_carry::Carried::DiscardUnrecognized,
-                            setting.then(|| "true".to_owned()).into_iter().collect(),
-                        )?;
-                    }
                 }
             }
         }
@@ -2661,11 +2650,6 @@ mod tests {
             &["workweave", "set-disposable", "p"],
             true,
         ),
-        (
-            "workweave set-discard-unrecognized",
-            &["workweave", "set-discard-unrecognized", "true"],
-            true,
-        ),
         ("doctor", &["doctor"], false),
         ("lock", &["lock"], true),
         ("status", &["status"], false),
@@ -2717,9 +2701,8 @@ mod tests {
                         | "workweave set-link"
                         | "workweave set-copy"
                         | "workweave set-disposable"
-                        | "workweave set-discard-unrecognized"
                 ) && text.contains(
-                    "`rwv workweave create`, `delete`, `set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`",
+                    "`rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`",
                 )
             }
             "update" => spelling == "update --remote" && text.contains("`rwv update --remote`"),

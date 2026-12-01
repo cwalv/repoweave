@@ -54,6 +54,12 @@ pub const REMOVALS: &[Removal] = &[
         "`rwv workweave set-default-create-basedir` records where workweaves are created",
     ),
     verb(&["workweave", "log"], "`rwv log` shows the log"),
+    verb(
+        &["workweave", "set-discard-unrecognized"],
+        "`--discard-unrecognized` on `rwv workweave delete`, or on the continue of a stopped \
+         `rwv land --retire`, removes what nothing declares disposable, for that run; \
+         `rwv workweave set-disposable` declares paths every delete removes",
+    ),
     Removal {
         under: &["init"],
         form: Form::Flag("--adopt"),

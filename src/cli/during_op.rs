@@ -96,7 +96,6 @@ const REFUSED: &[&str] = &[
     "workweave delete",
     "workweave set-copy",
     "workweave set-default-create-basedir",
-    "workweave set-discard-unrecognized",
     "workweave set-disposable",
     "workweave set-link",
 ];
