@@ -604,6 +604,43 @@ fn a_marker_a_newer_rwv_wrote_refuses_and_nothing_rewrites_it() {
     );
 }
 
+/// A malformed index is not rebuilt while a workweave the rebuild would list
+/// holds a marker a newer rwv wrote: the rebuild would drop that workweave.
+#[test]
+fn a_malformed_index_is_not_rebuilt_past_a_marker_a_newer_rwv_wrote() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    for name in ["feat", "other"] {
+        rwv()
+            .args(["workweave", "create", "--project", "web-app", name])
+            .current_dir(&ws)
+            .assert()
+            .success();
+    }
+    let marker = tmp
+        .path()
+        .join(".workweaves")
+        .join("web-app--feat")
+        .join(".rwv-workweave");
+    let mut held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    held["later-field"] = serde_json::json!("kept");
+    std::fs::write(&marker, serde_json::to_string_pretty(&held).unwrap()).unwrap();
+    let idx_p = index_path(&ws, "web-app");
+    std::fs::write(&idx_p, "{ this is not json").unwrap();
+
+    rwv()
+        .args(["doctor", "--fix"])
+        .current_dir(&ws)
+        .assert()
+        .stdout(predicate::str::contains("rebuilt it").not());
+    assert_eq!(
+        std::fs::read_to_string(&idx_p).unwrap(),
+        "{ this is not json",
+        "the index is left for the newer rwv, not rebuilt without `feat`"
+    );
+}
+
 /// A workweave created under `seats`, away from the default basedir, whose
 /// project then holds the index an earlier release kept: at the old path,
 /// recording `container`, with the workweave's marker naming no workweave.

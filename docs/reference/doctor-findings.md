@@ -938,7 +938,9 @@ path: a corrupt file, or one an earlier release wrote. The refusal names
 project's workweaves, rebuilds the index from what the workweaves on disk
 record: each checkout the project clone links, wherever its directory is,
 sits in a workweave whose `.rwv-workweave` marker holds its project, name and
-parent. A workweave without such a marker is not listed. The basedir is the
+parent. A workweave without such a marker is not listed. While a marker the
+rebuild would read was written by a newer rwv, the rebuild refuses, naming it
+and the upgrade, rather than drop that workweave. The basedir is the
 container a file an earlier release kept at the old path records. Where
 nothing records one, the fix names the default basedir new workweaves will be
 created in and, for each other directory the existing workweaves stand in,

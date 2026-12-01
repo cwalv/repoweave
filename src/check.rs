@@ -5014,6 +5014,13 @@ pub fn rebuild_workweave_index(
     ws_root: &Path,
     project: &crate::manifest::ProjectName,
 ) -> anyhow::Result<Option<RebuiltIndex>> {
+    for root in linked_roots(views, ws_root, project) {
+        if let Err(e) = crate::workspace::WorkweaveMarker::read(&root) {
+            if crate::known_schema::is_written_by_newer(&e) {
+                return Err(e);
+            }
+        }
+    }
     let mut found: Vec<_> = linked_workweaves(views, ws_root, project)
         .into_iter()
         .map(|(marker, root)| {
