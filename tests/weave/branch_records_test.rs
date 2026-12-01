@@ -13,8 +13,8 @@
 //! - a clash is stored as a conflict, an entry that does not read is unreadable
 //!   for its branch alone, and a remote added only to fetch contributes
 //!   nothing;
-//! - an entry a newer rwv wrote is not read as declared: alignment refuses on
-//!   it and leaves it as it is;
+//! - an entry that does not read, a newer rwv's or a damaged one, is not read
+//!   as declared: alignment refuses on it and leaves it as it is;
 //! - a target cycle is refused at write, and a name at or below the records
 //!   branch is reserved;
 //! - the records branch is never listed as a weave branch.
@@ -407,6 +407,37 @@ fn a_checked_out_branch_whose_record_a_newer_rwv_wrote_refuses_alignment_and_kee
     assert_routes_to(&stderr, "target");
     assert_eq!(weave.records_tip().as_deref(), Some(hand.as_str()));
     assert_eq!(weave.entry("feat-x"), newer.trim_end());
+}
+
+#[test]
+fn a_checked_out_branch_whose_record_does_not_parse_is_not_read_as_declared() {
+    let weave = Weave::new();
+    weave.branch("feat-x");
+    let tip = weave.records_tip().unwrap();
+    let hand = common::records::commit(
+        &weave.project(),
+        Some(&tip),
+        &[("feat-x", "not toml {")],
+        &[],
+        "by hand",
+    );
+    common::git_in(
+        weave.project(),
+        &["update-ref", &format!("refs/heads/{RECORDS}"), &hand],
+    );
+    common::git_in(weave.project(), &["switch", "-q", "feat-x"]);
+
+    let said = describe(&run(&["status"], &weave.ws));
+    assert!(
+        said.contains("could not read the alignment of project demo")
+            && said.contains("target unreadable (feat-x)"),
+        "status reads no alignment from a record that does not parse: {said}"
+    );
+    assert!(
+        said.contains("rwv branch set-mode feat-x"),
+        "the refusal names the verb that replaces the entry: {said}"
+    );
+    assert_eq!(weave.records_tip().as_deref(), Some(hand.as_str()));
 }
 
 #[test]
