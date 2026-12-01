@@ -347,6 +347,9 @@ pub enum CheckViolation {
         /// `rwv materialize` takes no project argument — it acts on
         /// whichever project that is — so the remedy differs when it is not.
         active: bool,
+        /// A newer rwv wrote it: the remedy is the upgrade, and rebuilding
+        /// would discard what that rwv recorded.
+        newer: bool,
     },
 
     UnreadableWorkweaveIndex {
@@ -3598,6 +3601,7 @@ impl ViolationOutput {
                 state_path,
                 error,
                 active,
+                ..
             } => Self::UnreadableOwnedState {
                 project: project.clone(),
                 state_path: WirePath::of(&state_path),
@@ -4516,13 +4520,14 @@ fn scan_unreadable_owned_state(ws_root: &Path) -> Vec<CheckViolation> {
         .into_iter()
         .filter_map(|project| {
             let project_dir = crate::workspace::project_dir(ws_root, &project);
-            crate::owned_state::unreadable_ledger(&project_dir).map(|error| {
+            crate::owned_state::unreadable_ledger(&project_dir).map(|fault| {
                 let active = presented.as_ref() == Some(&project);
                 CheckViolation::UnreadableOwnedState {
                     state_path: crate::owned_state::ledger_path(&project_dir).reported(),
                     project,
-                    error,
+                    error: fault.cause,
                     active,
+                    newer: fault.newer,
                 }
             })
         })
@@ -9249,7 +9254,21 @@ impl CheckViolation {
                 project,
                 state_path,
                 error,
+                newer: true,
+                ..
+            } => format!(
+                "{}: rwv's record of the generations it accepted for project `{project}` \
+                 {error}: {}; every verb that decides from it refuses, and `rwv materialize` \
+                 does not rebuild it, which would discard what the newer rwv recorded",
+                state_path.display(),
+                crate::manifest::written_by_a_newer_rwv()
+            ),
+            CheckViolation::UnreadableOwnedState {
+                project,
+                state_path,
+                error,
                 active,
+                newer: false,
             } => {
                 if active {
                     format!(

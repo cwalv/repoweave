@@ -331,7 +331,7 @@ Lives in the project repo's private directory for the checkout (`git rev-parse -
 
 Lives at `<workspace>/projects/<project>/.rwv-owned-digests` (with a transient `.rwv-owned-digests.lock` sibling while a write is in flight). Machine-local JSON state (excluded via `.git/info/exclude`) that records SHA-256 digests of ecosystem files produced by integration install hooks (such as `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `uv.lock`) alongside the digests of the manifest inputs that produced them.
 
-Used by `rwv doctor` (`managed-file-drift`, `derived-state-stale`) and by `rwv materialize` (`--regenerate-drifted` / `--adopt-drifted`) to distinguish files last written by `rwv` from files modified out-of-band. It also records the weave-root links `rwv` surfaced into the project directory, so a link `rwv` made at a name the project no longer declares can be told from one you made: the next verb that surfaces the project removes the first, and only reports the second.
+Used by `rwv doctor` (`managed-file-drift`, `derived-state-stale`) and by `rwv materialize` (`--regenerate-drifted` / `--adopt-drifted`) to distinguish files last written by `rwv` from files modified out-of-band. It also records the weave-root links `rwv` surfaced into the project directory, so a link `rwv` made at a name the project no longer declares can be told from one you made: the next verb that surfaces the project removes the first, and only reports the second. One that does not parse refuses every verb that decides from it as `unreadable-owned-state`, and `rwv materialize` rebuilds it; one that names a field or a value this rwv does not know was written by a newer rwv, refuses the same way naming the upgrade, and is not rebuilt.
 
 ## `.rwv-op` — owner op record
 

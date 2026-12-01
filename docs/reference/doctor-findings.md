@@ -893,6 +893,12 @@ Every verb that decides from the record refuses with this kind until it is
 rebuilt, naming `rwv materialize`. The two checks do not run, and this finding
 is what says so.
 
+A record that names a field or a value this rwv does not know beside the
+fields it does was written by a newer rwv. It refuses the same way, naming the
+field and the upgrade instead, and neither `rwv materialize` nor `rwv
+activate` rebuilds it: that would discard what the newer rwv recorded. Run the
+newer rwv.
+
 An **absent** record is not this finding and is not a problem: a weave that has
 never run a generator has nothing to attest, and a file it has never stamped
 has no entry.

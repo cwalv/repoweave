@@ -611,6 +611,14 @@ pub fn corpus() -> Vec<CheckViolation> {
             state_path: path("/ws/projects/proj/.rwv-owned-digests"),
             error: "parse failed: expected value at line 1 column 1".into(),
             active: true,
+            newer: false,
+        },
+        CheckViolation::UnreadableOwnedState {
+            project: project(),
+            state_path: path("/ws/projects/proj/.rwv-owned-digests"),
+            error: "holds the field `later`, which this rwv does not know".into(),
+            active: true,
+            newer: true,
         },
         CheckViolation::UnreadableWorkweaveIndex {
             project: project(),

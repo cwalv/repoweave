@@ -154,12 +154,36 @@ fn read_ledger(state_dir: &Path) -> anyhow::Result<Ledger> {
     parse_ledger(state_dir).map_err(|fault| unreadable_refusal(state_dir, &fault))
 }
 
-fn parse_ledger(state_dir: &Path) -> Result<Ledger, String> {
+/// Why a ledger that is there did not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerFault {
+    pub cause: String,
+    /// It names a field or a value this rwv does not know: a newer rwv wrote
+    /// it, and rebuilding it would discard what that rwv recorded.
+    pub newer: bool,
+}
+
+impl std::fmt::Display for LedgerFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.cause)
+    }
+}
+
+fn parse_ledger(state_dir: &Path) -> Result<Ledger, LedgerFault> {
+    let malformed = |cause: String| LedgerFault {
+        cause,
+        newer: false,
+    };
     match ledger_path(state_dir).read_to_string() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ledger::default()),
-        Err(e) => Err(format!("read failed: {e:#}")),
+        Err(e) => Err(malformed(format!("read failed: {e:#}"))),
         Ok(text) => {
-            serde_json::from_str::<Ledger>(&text).map_err(|e| format!("parse failed: {e:#}"))
+            crate::known_schema::from_json::<Ledger>(&text).map_err(|unread| match unread {
+                crate::known_schema::Unread::Newer(cause) if Ledger::holds_a_field_of(&text) => {
+                    LedgerFault { cause, newer: true }
+                }
+                unread => malformed(format!("parse failed: {}", unread.cause())),
+            })
         }
     }
 }
@@ -171,7 +195,19 @@ pub fn require_readable_ledger(state_dir: &Path) -> anyhow::Result<()> {
 }
 
 /// The refusal every reader of an unreadable ledger at `state_dir` gives.
-pub fn unreadable_refusal(state_dir: &Path, fault: &str) -> anyhow::Error {
+pub fn unreadable_refusal(state_dir: &Path, fault: &LedgerFault) -> anyhow::Error {
+    if fault.newer {
+        return crate::refusal::refusing(
+            RefusalKind::UnreadableOwnedState,
+            anyhow::Error::new(crate::known_schema::WrittenByNewer {
+                file: format!(
+                    "{}, rwv's record of the generated files it accepted,",
+                    ledger_path(state_dir)
+                ),
+                cause: fault.cause.clone(),
+            }),
+        );
+    }
     crate::refusal::refusal(
         RefusalKind::UnreadableOwnedState,
         format!(
@@ -202,6 +238,17 @@ struct Ledger {
     surfaced_links: BTreeSet<String>,
 }
 
+impl Ledger {
+    /// Whether `text` is an object naming a field this ledger has. Every
+    /// ledger since this shape writes `generated`; the flat map of file names
+    /// an earlier release wrote names none, and is no newer rwv's.
+    fn holds_a_field_of(text: &str) -> bool {
+        let fields = crate::integration::settings_struct_keys::<Ledger>();
+        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text)
+            .is_ok_and(|held| held.keys().any(|key| fields.contains(&key.as_str())))
+    }
+}
+
 /// Where `dir`'s ledger lives.
 pub fn ledger_path(dir: &Path) -> StatePath {
     StateFile::OwnedDigests.in_dir(dir)
@@ -222,7 +269,7 @@ fn claim_path(dir: &Path) -> StatePath {
 ///
 /// A read error other than absence is reported here too. It is the same
 /// situation for the axes downstream: the file's content did not reach them.
-pub fn unreadable_ledger(dir: &Path) -> Option<String> {
+pub fn unreadable_ledger(dir: &Path) -> Option<LedgerFault> {
     parse_ledger(dir).err()
 }
 
@@ -319,7 +366,7 @@ pub fn read_owned_digests_for_edit(
     read_owned_digests(claim.dir.as_path())
 }
 
-fn unreadable_ledger_for_edit(claim: &LedgerClaim) -> Option<String> {
+fn unreadable_ledger_for_edit(claim: &LedgerClaim) -> Option<LedgerFault> {
     unreadable_ledger(claim.dir.as_path())
 }
 
@@ -826,15 +873,20 @@ pub fn forget_owned_digest(dir: &Path, file_name: &str) -> anyhow::Result<()> {
 ///
 /// Two reads, and the second is the deciding one: the first is an unclaimed
 /// fast path so a healthy ledger never touches the claim, and by the time the
-/// exclusion is held a peer's stamp may already have rewritten the file.
-pub fn reset_unreadable_ledger(dir: &Path) -> anyhow::Result<Option<String>> {
-    if unreadable_ledger(dir).is_none() {
-        return Ok(None);
+/// exclusion is held a peer's stamp may already have rewritten the file. A
+/// ledger a newer rwv wrote refuses instead.
+pub fn reset_unreadable_ledger(dir: &Path) -> anyhow::Result<Option<LedgerFault>> {
+    match unreadable_ledger(dir) {
+        None => return Ok(None),
+        Some(fault) if fault.newer => return Err(unreadable_refusal(dir, &fault)),
+        Some(_) => {}
     }
     LedgerClaim::hold(dir, |claim| {
         let fault_under_claim = unreadable_ledger_for_edit(claim);
-        if fault_under_claim.is_some() {
-            write_owned_digests(claim, &Ledger::default())?;
+        match &fault_under_claim {
+            Some(fault) if fault.newer => return Err(unreadable_refusal(dir, fault)),
+            Some(_) => write_owned_digests(claim, &Ledger::default())?,
+            None => {}
         }
         Ok(fault_under_claim)
     })
@@ -1214,6 +1266,47 @@ mod tests {
             check_owned_digest(tmp.path(), "uv.lock", b"uv bytes").unwrap(),
             OwnedDigestCheck::Matches
         );
+    }
+
+    #[test]
+    fn a_state_file_a_newer_rwv_wrote_refuses_every_reader_and_the_reset() {
+        let tmp = crate::tempdir().unwrap();
+        stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap();
+        let path = tmp.path().join(OWNED_DIGESTS_FILE);
+        let mut held: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        held["later-field"] = serde_json::json!(1);
+        let newer = serde_json::to_string(&held).unwrap();
+        std::fs::write(&path, &newer).unwrap();
+        let refused = |e: anyhow::Error| {
+            assert_eq!(
+                crate::refusal::kind_of(&e),
+                Some(RefusalKind::UnreadableOwnedState)
+            );
+            let said = format!("{e:#}");
+            assert!(said.contains("later-field"), "{said}");
+            assert!(said.contains("written by a newer rwv"), "{said}");
+            assert!(!said.contains("rebuilds it"), "{said}");
+        };
+        refused(check_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
+        refused(stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
+        refused(surfaced_links(tmp.path()).unwrap_err());
+        assert!(unreadable_ledger(tmp.path()).is_some_and(|fault| fault.newer));
+        refused(reset_unreadable_ledger(tmp.path()).unwrap_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+    }
+
+    #[test]
+    fn the_flat_map_an_earlier_release_wrote_is_rebuilt_not_refused_as_newer() {
+        let tmp = crate::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join(OWNED_DIGESTS_FILE),
+            r#"{"Cargo.lock":"sha256:00"}"#,
+        )
+        .unwrap();
+        assert!(unreadable_ledger(tmp.path()).is_some_and(|fault| !fault.newer));
+        assert!(reset_unreadable_ledger(tmp.path()).unwrap().is_some());
+        assert_eq!(unreadable_ledger(tmp.path()), None);
     }
 
     #[test]
