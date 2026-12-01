@@ -116,7 +116,7 @@ fn git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_acco
 }
 
 fn lock_pinning_a_name_two_refs_answer_to(root: &Path, lib: &Path) -> (String, String) {
-    let url = common::file_url(&common::git_in(lib, &["remote", "get-url", "origin"]));
+    let url = common::file_url(common::git_in(lib, &["remote", "get-url", "origin"]));
     let tag_commit = common::git_in(lib, &["rev-parse", "HEAD"]);
     std::fs::write(lib.join("b"), "b").unwrap();
     common::git_in(lib, &["add", "."]);
