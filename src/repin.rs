@@ -164,7 +164,7 @@ pub(crate) fn commit(
 /// after `write_working` has written the working file: a commit hook that reads
 /// the working tree sees what the commit migrates. A refusal, or any failure
 /// after the working file is written, takes the file back as it was and the
-/// next-commit record back out.
+/// next-commit version back as it stood before.
 pub(crate) fn commit_after_writing(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -178,6 +178,10 @@ pub(crate) fn commit_after_writing(
     let target = dir.join(file);
     let original = std::fs::read(&target).ok();
     let name = file.to_string_lossy().into_owned();
+    let recorded = views
+        .handle(vcs, dir)?
+        .next_commit_version(&name)
+        .with_context(|| format!("failed to read what {name} is marked for the next commit"))?;
     let outcome = (|| {
         write_working()?;
         views.wrote_files(dir);
@@ -207,7 +211,17 @@ pub(crate) fn commit_after_writing(
     let Err(failure) = outcome else {
         return outcome;
     };
-    let unstaged = views.stage(vcs, dir, crate::vcs::Staging::Unstage(&[name.as_str()]));
+    let unstaged = match &recorded {
+        Some(text) => views.stage(
+            vcs,
+            dir,
+            crate::vcs::Staging::Content {
+                path: file,
+                bytes: text.as_bytes(),
+            },
+        ),
+        None => views.stage(vcs, dir, crate::vcs::Staging::Untrack(&[name.as_str()])),
+    };
     let restored = match &original {
         Some(bytes) => crate::durable_file::replace(&target, bytes),
         None => std::fs::remove_file(&target)

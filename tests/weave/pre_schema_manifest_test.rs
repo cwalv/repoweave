@@ -870,3 +870,26 @@ fn a_commit_hook_sees_the_migrated_attribute_file_and_a_refusal_restores_it() {
         "the hook saw the migrated attribute file"
     );
 }
+
+#[test]
+fn a_refused_migration_commit_keeps_the_version_the_operator_had_staged() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_committing(tmp.path(), OLD_MANIFEST);
+    let staged = OLD_MANIFEST.replace("# The members", "# Staged. The members");
+    std::fs::write(weave.project.join("rwv.toml"), &staged).unwrap();
+    project_git(&weave, &["add", "rwv.toml"]);
+    let working = OLD_MANIFEST.replace("# The members", "# Working. The members");
+    std::fs::write(weave.project.join("rwv.toml"), &working).unwrap();
+    hook_reading_the_working_tree(&weave, "rwv.toml", true);
+
+    rwv(&weave).args(["doctor", "--fix"]).assert().failure();
+
+    assert_eq!(
+        project_git(&weave, &["show", ":rwv.toml"]),
+        staged.trim_end()
+    );
+    assert_eq!(
+        std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap(),
+        working
+    );
+}
