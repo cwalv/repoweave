@@ -100,3 +100,57 @@ fn no_removed_verb_is_a_current_verb() {
         }
     }
 }
+
+fn resolve<'a>(root: &'a clap::Command, words: &[&str]) -> Option<&'a clap::Command> {
+    words.iter().try_fold(root, |cmd, word| {
+        cmd.get_subcommands().find(|sub| sub.get_name() == *word)
+    })
+}
+
+fn takes_flag(cmd: &clap::Command, flag: &str) -> bool {
+    let long = flag.trim_start_matches("--");
+    cmd.get_arguments().any(|arg| arg.get_long() == Some(long))
+}
+
+fn any_takes_flag(cmd: &clap::Command, flag: &str) -> bool {
+    takes_flag(cmd, flag) || cmd.get_subcommands().any(|sub| any_takes_flag(sub, flag))
+}
+
+/// Each verb and flag a successor line names is one rwv has, so the line a
+/// removed spelling prints never sends the reader to another removed one.
+#[test]
+fn every_successor_names_a_current_verb_and_flag() {
+    let root = repoweave::cli::Cli::command();
+    for removal in REMOVALS {
+        let spans = removal.successor.split('`').skip(1).step_by(2);
+        for span in spans {
+            let words: Vec<&str> = span.split_whitespace().collect();
+            match words.first() {
+                Some(&"rwv") => {
+                    let verb: Vec<&str> = words[1..]
+                        .iter()
+                        .copied()
+                        .take_while(|w| !w.starts_with('<') && !w.starts_with('-'))
+                        .collect();
+                    let cmd = resolve(&root, &verb)
+                        .unwrap_or_else(|| panic!("`{span}` names no verb rwv has"));
+                    for flag in words.iter().filter(|w| w.starts_with("--")) {
+                        assert!(takes_flag(cmd, flag), "`{span}`: no {flag}");
+                    }
+                }
+                Some(flag) if flag.starts_with("--") => {
+                    let known = match resolve(&root, removal.under) {
+                        Some(cmd) if !removal.under.is_empty() => takes_flag(cmd, flag),
+                        _ => any_takes_flag(&root, flag),
+                    };
+                    assert!(
+                        known,
+                        "`{span}` under {:?} is no flag rwv has",
+                        removal.under
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+}
