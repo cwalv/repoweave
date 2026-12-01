@@ -1128,7 +1128,7 @@ there.
 
 ### `unparseable-project/unknown key`
 
-**Means.** the project's `rwv.toml` holds keys it does not take, and would load without them; each is listed where it stands, with the verb that writes the key it is nearest to, filled with the value written under it
+**Means.** the project's `rwv.toml` holds keys it does not take, in any table at any depth, and would load without them: each a typo, or written by a newer rwv; each is listed where it stands, with the verb that writes the key it is nearest to, filled with the value written under it
 
 **Refused by.** every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip the project with a warning
 

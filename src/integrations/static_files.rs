@@ -64,7 +64,6 @@ enum CopyFrom {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct StaticFileTable {
     path: String,
     #[serde(default)]
@@ -227,8 +226,8 @@ impl Integration for StaticFiles {
         "static-files"
     }
 
-    fn settings_keys(&self) -> &'static [&'static str] {
-        crate::integration::settings_struct_keys::<StaticFilesConfig>()
+    fn settings_schema(&self) -> crate::integration::SettingsSchema {
+        crate::integration::SettingsSchema::of::<StaticFilesConfig>()
     }
 
     fn default_enabled(&self) -> bool {
@@ -368,10 +367,15 @@ mod tests {
 
     #[test]
     fn a_misspelt_key_or_value_is_refused_rather_than_read_as_plain() {
-        let key = parse("files = [{ path = \".beads\", form = \"primary\" }]")
-            .err()
-            .expect("an unknown key must not parse");
-        assert!(key.to_string().contains("form"), "{key}");
+        let key = crate::manifest::Manifest::from_toml_str(
+            "[repositories]\n[integrations.static-files]\n\
+             files = [{ path = \".beads\", form = \"primary\" }]\n",
+        )
+        .expect_err("an unknown key must not load");
+        assert!(
+            format!("{key:#}").contains("`form` in `integrations.static-files.files[0]`"),
+            "{key:#}"
+        );
         let value = parse("files = [{ path = \".beads\", from = \"primry\" }]")
             .err()
             .expect("an unknown value must not parse");

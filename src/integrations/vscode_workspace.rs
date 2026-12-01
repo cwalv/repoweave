@@ -258,8 +258,8 @@ impl Integration for VscodeWorkspace {
         "vscode-workspace"
     }
 
-    fn settings_keys(&self) -> &'static [&'static str] {
-        crate::integration::settings_struct_keys::<VscodeConfig>()
+    fn settings_schema(&self) -> crate::integration::SettingsSchema {
+        crate::integration::SettingsSchema::of::<VscodeConfig>()
     }
 
     fn default_enabled(&self) -> bool {

@@ -433,11 +433,13 @@ A commit other than the checked-out one that names the old keys is not reported 
 refused. It declares nothing to the verbs that read it, and its `rwv.lock` is read as any lock \
 is.";
 
-const UNKNOWN_KEY_ENTRY: &str = "The project's `rwv.toml` holds keys it does not take, at the \
-top level, in a member entry, in an `[integrations]` table (a table no built-in integration is \
-named by counts whole) or in `[workweave]`, and would load without them. Every verb that reads \
-the manifest refuses, listing each key and, where it is nearest to a key a verb writes, that verb \
-filled with the value written under it.
+const UNKNOWN_KEY_ENTRY: &str = "The project's `rwv.toml` holds keys it does not take, in any table \
+at any depth: the top level, a member entry, `[workweave]`, an `[integrations]` table (a table no \
+built-in integration is named by counts whole) or a table nested in an integration's settings, \
+and would load without them. Every verb that reads the manifest refuses, listing each key with its \
+line and the key it is nearest to, and, where that key is one a verb writes, that verb filled with \
+the value written under it. Each such key is a typo, or was written by a newer rwv than the one \
+reading it, which [Upgrade rwv](../how-to/upgrade-rwv.md) answers.
 
 `--fix` keeps the checkout as a restore point, then removes the keys from the working file and from \
 HEAD's, committing only that removal; it renames nothing. Where the file also holds what an \
@@ -451,7 +453,9 @@ then pins nothing until `rwv member pin` or `rwv update --remote` gives each mem
 repository entry with no \
 `role` and an `enabled` that is not `true` or `false` are parse failures of this kind, each \
 naming the line and what was expected; keys the file does not take, where nothing else keeps it \
-from loading, are `unknown-key` instead. `rwv sync` and `rwv land` refuse with it when the \
+from loading, are `unknown-key` instead. A field `rwv.lock` holds that this rwv does not read, at \
+the top level or in a member's entry, is named with the remedy of a lock a newer rwv wrote: \
+upgrade, as [Upgrade rwv](../how-to/upgrade-rwv.md) says. `rwv sync` and `rwv land` refuse with it when the \
 project's `rwv.lock` does not load after the project repo is replayed, and `rwv abort` rolls \
 that operation back; an `rwv.toml` the replay or merge produced that does not parse stops as \
 `mid-operation` instead.
@@ -1272,9 +1276,10 @@ impl State {
             Self::UnparseableProjectUnknownKey => &StateRow {
                 axis: Axis::UnparseableProject,
                 name: "unknown key",
-                means: "the project's `rwv.toml` holds keys it does not take, and would load \
-                        without them; each is listed where it stands, with the verb that writes \
-                        the key it is nearest to, filled with the value written under it",
+                means: "the project's `rwv.toml` holds keys it does not take, in any table at \
+                        any depth, and would load without them: each a typo, or written by a \
+                        newer rwv; each is listed where it stands, with the verb that writes the \
+                        key it is nearest to, filled with the value written under it",
                 refused_by: "every verb that reads the project's `rwv.toml`; `rwv doctor` \
                              reports it instead, and `rwv status` and `rwv prime` skip the \
                              project with a warning",

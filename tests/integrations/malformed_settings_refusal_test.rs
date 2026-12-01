@@ -2,7 +2,7 @@
 //! cannot say what it generates or surfaces, and nothing may read that silence
 //! as "it generates nothing".
 //!
-//! The regression pinned here: an unknown key inside a cargo `members` entry
+//! The regression pinned here: a value of the wrong type inside a cargo `members` entry
 //! made `rwv materialize` drop the `Cargo.lock` attestation ("[forgot] … rwv no
 //! longer vouches for it") and only then refuse, and made `rwv doctor` report
 //! the settings error twice and the integration's own weave-root links as
@@ -38,8 +38,8 @@ fn rwv(args: &[&str], cwd: &Path) -> (bool, String) {
     )
 }
 
-/// A cargo weave authored and attested, then given an unknown key inside its
-/// `members` entry.
+/// A cargo weave authored and attested, then given a value of the wrong type
+/// inside its `members` entry.
 fn weave_with_malformed_member_spec(root: &Path) -> PathBuf {
     let ws = root.join("ws");
     let project_dir = ws.join("projects/app");
@@ -82,7 +82,7 @@ fn weave_with_malformed_member_spec(root: &Path) -> PathBuf {
         project_dir.join("rwv.toml"),
         format!(
             "{manifest}\n[integrations.cargo-workspace.members.\"github/acme/lib\"]\n\
-             incldue = [\"core\"]\n"
+             include = 5\n"
         ),
     )
     .unwrap();
@@ -121,7 +121,7 @@ fn materialize_refuses_over_a_malformed_member_spec_and_changes_nothing() {
         "nothing may be forgotten:\n{out}"
     );
     assert!(
-        out.contains("nothing here was changed") && out.contains("incldue"),
+        out.contains("nothing here was changed") && out.contains("include"),
         "the refusal names the field and that nothing moved:\n{out}"
     );
 

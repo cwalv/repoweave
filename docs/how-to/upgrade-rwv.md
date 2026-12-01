@@ -344,6 +344,16 @@ A `.rwv-op` an earlier release wrote carries no record schema, so this release n
 
 The first is printed while the marker of the workspace holding the record is unmigrated, and the second while that workspace's `rwv.toml` names keys an earlier release wrote and its project repo is stopped in no rebase or merge. The last removes the record and releases the lease and claims the operation held; it moves nothing back, since without its record which tips are the operation's own cannot be told, and lists what it leaves: each repo stopped in a rebase or merge, and each starting state. While the record stands, no `rwv doctor --fix` anywhere in the weave drops its starting states. Finish or cancel a stopped rebase with the VCS, as the discard prints (for git, `git -C <checkout> rebase --abort`); the primary's `rwv doctor --fix` then keeps each starting state tip no branch reaches as a restore point and drops the starting states.
 
+## A project a newer rwv wrote
+
+Every table of `rwv.toml` and both levels of `rwv.lock` are strict: an `rwv` that meets a key it does not read refuses to load the project, so a setting a newer release added is never read by an older one as if it were absent. The refusal names the key, its line and the key it is nearest to, and says it is a typo or was written by a newer rwv than the one running, naming that one's version:
+
+```text
+rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; …
+```
+
+When another machine's newer rwv wrote the project, upgrade this machine's `rwv` (see [Install the new binaries](#install-the-new-binaries)) rather than removing the key: `rwv doctor --fix` removes every key the running rwv does not read, and the next commit carries the removal to every machine. An unknown field in `rwv.lock` is refused the same way, and the same upgrade answers it; `rwv lock` would write the lock afresh without the field.
+
 ## Branches in the pre-flat shape
 
 A release drops the repair arms for on-disk states older than some version. The one state whose absence of repair is not silent is a workweave's branch name occupied by branches of the shape `<project>--<name>/<segment>`: `rwv workweave create` and `rwv update` refuse with `pre-flat-branch-shape` and name the bridge version, the newest release that still migrates them. Install it, run `rwv doctor --fix --all` until `rwv doctor --all` reports clean, then install the newer rwv again.

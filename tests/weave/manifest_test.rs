@@ -85,14 +85,14 @@ const MINIMAL_LOCK_JSON: &str = r#"{
 
 #[test]
 fn parse_full_manifest() {
-    let m: Manifest = toml::from_str(FULL_MANIFEST).unwrap();
+    let m: Manifest = Manifest::from_toml_str(FULL_MANIFEST).unwrap();
     assert_eq!(m.len(), 4);
     assert_eq!(m.integrations.len(), 2);
 }
 
 #[test]
 fn manifest_repo_paths_are_btreemap_keys() {
-    let m: Manifest = toml::from_str(FULL_MANIFEST).unwrap();
+    let m: Manifest = Manifest::from_toml_str(FULL_MANIFEST).unwrap();
 
     // BTreeMap iterates in sorted order — verify keys come out sorted.
     let keys: Vec<&RepoPath> = m.iter_repo_paths().collect();
@@ -104,7 +104,7 @@ fn manifest_repo_paths_are_btreemap_keys() {
 
 #[test]
 fn manifest_repo_entry_fields() {
-    let m: Manifest = toml::from_str(FULL_MANIFEST).unwrap();
+    let m: Manifest = Manifest::from_toml_str(FULL_MANIFEST).unwrap();
     let server = m
         .get_entry(&RepoPath::new("github/acme/server").expect("known-safe literal"))
         .unwrap();
@@ -153,7 +153,7 @@ fn a_branch_that_reads_as_a_revision_is_refused_at_load() {
 
 #[test]
 fn role_deserialization_all_variants() {
-    let m: Manifest = toml::from_str(FULL_MANIFEST).unwrap();
+    let m: Manifest = Manifest::from_toml_str(FULL_MANIFEST).unwrap();
     let role_of = |key: &str| {
         m.get_entry(&RepoPath::new(key).expect("test helper: forward-slash paths only"))
             .unwrap()
@@ -180,7 +180,7 @@ fn role_is_active() {
 
 #[test]
 fn vcs_type_git() {
-    let m: Manifest = toml::from_str(FULL_MANIFEST).unwrap();
+    let m: Manifest = Manifest::from_toml_str(FULL_MANIFEST).unwrap();
     for (_, entry) in m.iter_entries() {
         assert_eq!(entry.vcs_type, VcsType::Git);
     }
@@ -192,7 +192,7 @@ fn vcs_type_git() {
 
 #[test]
 fn manifest_without_integrations() {
-    let m: Manifest = toml::from_str(MINIMAL_MANIFEST).unwrap();
+    let m: Manifest = Manifest::from_toml_str(MINIMAL_MANIFEST).unwrap();
     assert!(m.integrations.is_empty());
     assert_eq!(m.len(), 1);
 }
@@ -206,7 +206,7 @@ fn an_empty_integration_block_leaves_enablement_to_the_integration() {
 
 [integrations.gita]
 "#;
-    let m: Manifest = toml::from_str(manifest_toml).unwrap();
+    let m: Manifest = Manifest::from_toml_str(manifest_toml).unwrap();
     assert!(is_enabled(
         &CargoWorkspace,
         &m.integrations["cargo-workspace"]
@@ -248,10 +248,10 @@ fn lock_repo_paths_sorted() {
 
 #[test]
 fn manifest_round_trip() {
-    let original: Manifest = toml::from_str(FULL_MANIFEST).unwrap();
+    let original: Manifest = Manifest::from_toml_str(FULL_MANIFEST).unwrap();
     let (serialized, _) =
         Manifest::edit_text("[repositories]\n", |m| *m = original.clone()).unwrap();
-    let deserialized: Manifest = toml::from_str(&serialized).unwrap();
+    let deserialized: Manifest = Manifest::from_toml_str(&serialized).unwrap();
 
     assert_eq!(original.len(), deserialized.len());
     for (key, orig_entry) in original.iter_entries() {

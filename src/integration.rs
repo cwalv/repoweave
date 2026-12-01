@@ -869,13 +869,17 @@ pub trait Integration {
         &[]
     }
 
-    /// The keys this integration reads from its `[integrations.<name>]` table,
-    /// besides the framework's own `enabled`, and `install` where it has an
-    /// install hook. Parsing `rwv.toml` refuses any
-    /// other key in that table, so an integration that reads settings returns
-    /// [`settings_struct_keys`] of the type it deserializes them into.
+    /// The type this integration reads its `[integrations.<name>]` settings
+    /// into, besides the framework's own `enabled`, and `install` where it has
+    /// an install hook. Loading `rwv.toml` reads every table through it and
+    /// refuses a key it does not take, at any depth.
+    fn settings_schema(&self) -> SettingsSchema {
+        SettingsSchema::NONE
+    }
+
+    /// The keys [`Integration::settings_schema`] takes at the top of the table.
     fn settings_keys(&self) -> &'static [&'static str] {
-        &[]
+        self.settings_schema().keys()
     }
 
     /// Generate config files and run install commands.
@@ -1115,6 +1119,46 @@ pub trait Integration {
     ) -> anyhow::Result<Option<MemberIncompatibility>> {
         Ok(None)
     }
+}
+
+/// An integration's settings type, as loading `rwv.toml` reads it.
+#[derive(Clone, Copy)]
+pub struct SettingsSchema {
+    keys: fn() -> &'static [&'static str],
+    read: for<'a> fn(
+        crate::manifest::census::Walk<'a>,
+    ) -> Result<(), crate::manifest::census::WalkError>,
+}
+
+impl SettingsSchema {
+    pub const NONE: Self = Self::of::<NoSettings>();
+
+    pub const fn of<T: serde::de::DeserializeOwned>() -> Self {
+        Self {
+            keys: settings_struct_keys::<T>,
+            read: read_into::<T>,
+        }
+    }
+
+    pub fn keys(self) -> &'static [&'static str] {
+        (self.keys)()
+    }
+
+    pub(crate) fn read(
+        self,
+        walk: crate::manifest::census::Walk<'_>,
+    ) -> Result<(), crate::manifest::census::WalkError> {
+        (self.read)(walk)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct NoSettings {}
+
+fn read_into<T: serde::de::DeserializeOwned>(
+    walk: crate::manifest::census::Walk<'_>,
+) -> Result<(), crate::manifest::census::WalkError> {
+    T::deserialize(walk).map(drop)
 }
 
 /// The keys a derived settings struct accepts, as serde spells them on the

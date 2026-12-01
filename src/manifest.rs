@@ -15,6 +15,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+pub(crate) mod census;
 mod edit;
 
 // ---------------------------------------------------------------------------
@@ -733,12 +734,7 @@ impl VcsType {
 }
 
 /// A single repo entry in an `rwv.toml` manifest.
-///
-/// `deny_unknown_fields` for the reason [`Manifest`] has it: `recurse-submodules`
-/// is an opt-out, and a misspelling of it read as absent would populate what
-/// the operator declined.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RepoEntry {
     #[serde(rename = "type")]
     pub vcs_type: VcsType,
@@ -864,7 +860,7 @@ pub struct PreSchemaManifest {
     pub keys: Vec<PreSchemaKey>,
     /// The file it was read from; none for text that was not read from one.
     pub path: Option<PathBuf>,
-    cause: toml::de::Error,
+    cause: Option<toml::de::Error>,
 }
 
 impl PreSchemaManifest {
@@ -915,7 +911,9 @@ impl fmt::Display for PreSchemaManifest {
 
 impl std::error::Error for PreSchemaManifest {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.cause)
+        self.cause
+            .as_ref()
+            .map(|cause| cause as &(dyn std::error::Error + 'static))
     }
 }
 
@@ -981,19 +979,6 @@ impl fmt::Display for PreSchemaRewriteError {
 
 impl std::error::Error for PreSchemaRewriteError {}
 
-/// The keys a member entry takes.
-const MEMBER_KEYS: &[&str] = &[
-    "type",
-    "url",
-    "branch",
-    "role",
-    "recurse-submodules",
-    "history",
-];
-
-/// The keys `[workweave]` takes.
-const WORKWEAVE_KEYS: &[&str] = &["link", "copy", "disposable", "discard-unrecognized"];
-
 /// A key `rwv.toml` does not take, where it stood, and the value written
 /// under it.
 #[derive(Debug, Clone, PartialEq)]
@@ -1001,6 +986,9 @@ pub struct UnknownKey {
     pub place: KeyPlace,
     pub key: String,
     pub value: toml::Value,
+    path: census::KeyPath,
+    known: Vec<String>,
+    line: Option<usize>,
 }
 
 /// The table an unknown key stood in.
@@ -1011,9 +999,79 @@ pub enum KeyPlace {
     Integration(String),
     Integrations,
     Workweave,
+    /// A table nested in an integration's settings, spelled as a TOML path.
+    Nested(String),
 }
 
 impl UnknownKey {
+    fn at(
+        path: census::KeyPath,
+        fields: &BTreeMap<census::KeyPath, &'static [&'static str]>,
+        document: &toml::Table,
+        spans: Option<&toml_edit::ImDocument<&str>>,
+    ) -> Self {
+        use census::Segment;
+
+        let (parent, key) = match path.split_last() {
+            Some((Segment::Key(key), parent)) => (parent, key.clone()),
+            _ => (&path[..0], census::spelled(&path)),
+        };
+        let fields_of = |at: &[Segment]| -> Vec<String> {
+            fields
+                .get(at)
+                .map(|keys| keys.iter().map(|k| (*k).to_owned()).collect())
+                .unwrap_or_default()
+        };
+        let name = |segment: &Segment| match segment {
+            Segment::Key(name) => name.clone(),
+            Segment::Index(index) => index.to_string(),
+        };
+        let (place, known) = match parent {
+            [] => (KeyPlace::TopLevel, fields_of(parent)),
+            [Segment::Key(table), member] if table == "repositories" => {
+                (KeyPlace::Member(name(member)), fields_of(parent))
+            }
+            [Segment::Key(table)] if table == "workweave" => {
+                (KeyPlace::Workweave, fields_of(parent))
+            }
+            [Segment::Key(table)] if table == "integrations" => (
+                KeyPlace::Integrations,
+                crate::integrations::builtin_integrations()
+                    .iter()
+                    .map(|i| i.name().to_owned())
+                    .collect(),
+            ),
+            [Segment::Key(table), integration] if table == "integrations" => {
+                let integration = name(integration);
+                let known = integration_keys(&integration)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                (KeyPlace::Integration(integration), known)
+            }
+            _ => (KeyPlace::Nested(census::spelled(parent)), fields_of(parent)),
+        };
+        let value = value_at(document, &path).unwrap_or(toml::Value::Boolean(true));
+        let line = spans.and_then(|spans| line_of(spans, &path));
+        Self {
+            place,
+            key,
+            value,
+            path,
+            known,
+            line,
+        }
+    }
+
+    /// [`Self::spelled`], with the line it stands at where the text is known.
+    pub fn located(&self) -> String {
+        match self.line {
+            Some(line) => format!("{} at line {line}", self.spelled()),
+            None => self.spelled(),
+        }
+    }
+
     /// The key as the table it stood in spells it.
     pub fn spelled(&self) -> String {
         match &self.place {
@@ -1021,24 +1079,19 @@ impl UnknownKey {
             KeyPlace::Member(member) => format!("`{}` in member {member}", self.key),
             KeyPlace::Integration(name) => format!("`{}` in `[integrations.{name}]`", self.key),
             KeyPlace::Workweave => format!("`{}` in `[workweave]`", self.key),
+            KeyPlace::Nested(table) => format!("`{}` in `{table}`", self.key),
         }
+    }
+
+    /// The keys the table it stood in takes.
+    pub fn known(&self) -> &[String] {
+        &self.known
     }
 
     /// The key this one is the nearest misspelling of, where one is near.
     pub fn nearest(&self) -> Option<String> {
-        Some(match &self.place {
-            KeyPlace::TopLevel => nearest_key(&self.key, MANIFEST_TOP_LEVEL_KEYS)?.to_owned(),
-            KeyPlace::Member(_) => nearest_key(&self.key, MEMBER_KEYS)?.to_owned(),
-            KeyPlace::Integration(name) => {
-                nearest_key(&self.key, &integration_keys(name)?)?.to_owned()
-            }
-            KeyPlace::Integrations => {
-                let integrations = crate::integrations::builtin_integrations();
-                let names: Vec<&str> = integrations.iter().map(|i| i.name()).collect();
-                nearest_key(&self.key, &names)?.to_owned()
-            }
-            KeyPlace::Workweave => nearest_key(&self.key, WORKWEAVE_KEYS)?.to_owned(),
-        })
+        let known: Vec<&str> = self.known.iter().map(String::as_str).collect();
+        nearest_key(&self.key, &known).map(str::to_owned)
     }
 
     /// The verb that writes the key this one is the nearest misspelling of,
@@ -1050,12 +1103,13 @@ impl UnknownKey {
             other => other.to_string(),
         };
         let value = word(&self.value);
+        let nearest = self.nearest()?;
         match &self.place {
-            KeyPlace::TopLevel => match nearest_key(&self.key, MANIFEST_TOP_LEVEL_KEYS)? {
+            KeyPlace::TopLevel => match nearest.as_str() {
                 "history" => Some(format!("rwv branch set-history {value}")),
                 _ => None,
             },
-            KeyPlace::Member(member) => Some(match nearest_key(&self.key, MEMBER_KEYS)? {
+            KeyPlace::Member(member) => Some(match nearest.as_str() {
                 "url" => format!("rwv member set-url {member} {value}"),
                 "branch" => format!("rwv member set-branch {member} {value}"),
                 "role" => format!("rwv member set-role {member} {value}"),
@@ -1065,28 +1119,26 @@ impl UnknownKey {
                 "history" => format!("rwv branch set-history {value} --repo {member}"),
                 _ => return None,
             }),
-            KeyPlace::Integration(name) => {
-                let keys = integration_keys(name)?;
-                match nearest_key(&self.key, &keys)? {
-                    IntegrationConfig::ENABLED_KEY => {
-                        Some(format!("rwv integration set-enabled {name} {}", self.value))
-                    }
-                    key => Some(format!(
-                        "rwv integration set {name} {key} '{}'",
-                        self.value.to_string().replace('\'', "'\\''")
-                    )),
+            KeyPlace::Integration(name) => match nearest.as_str() {
+                IntegrationConfig::ENABLED_KEY => {
+                    Some(format!("rwv integration set-enabled {name} {}", self.value))
                 }
-            }
-            KeyPlace::Integrations => None,
+                key => Some(format!(
+                    "rwv integration set {name} {key} '{}'",
+                    self.value.to_string().replace('\'', "'\\''")
+                )),
+            },
+            KeyPlace::Integrations | KeyPlace::Nested(_) => None,
             KeyPlace::Workweave => {
-                let verb = match nearest_key(&self.key, WORKWEAVE_KEYS)? {
+                let verb = match nearest.as_str() {
                     "link" => "set-link",
                     "disposable" => "set-disposable",
                     "discard-unrecognized" => {
                         let on = matches!(&self.value, toml::Value::Boolean(true));
                         return Some(format!("rwv workweave set-discard-unrecognized {}", on));
                     }
-                    _ => "set-copy",
+                    "copy" => "set-copy",
+                    _ => return None,
                 };
                 let paths: Vec<String> = match &self.value {
                     toml::Value::Array(items) => items.iter().map(word).collect(),
@@ -1102,6 +1154,36 @@ impl UnknownKey {
     }
 }
 
+fn line_of(spans: &toml_edit::ImDocument<&str>, path: &[census::Segment]) -> Option<usize> {
+    let (census::Segment::Key(key), parents) = path.split_last()? else {
+        return None;
+    };
+    let mut item = spans.as_item();
+    for segment in parents {
+        item = match segment {
+            census::Segment::Key(name) => item.get(name.as_str())?,
+            census::Segment::Index(index) => item.get(*index)?,
+        };
+    }
+    let (key, value) = item.as_table_like()?.get_key_value(key)?;
+    let start = key.span().or_else(|| value.span())?.start;
+    Some(spans.raw()[..start].matches('\n').count() + 1)
+}
+
+fn value_at(document: &toml::Table, path: &[census::Segment]) -> Option<toml::Value> {
+    let mut value = toml::Value::Table(document.clone());
+    for segment in path {
+        value = match (segment, value) {
+            (census::Segment::Key(key), toml::Value::Table(mut table)) => table.remove(key)?,
+            (census::Segment::Index(index), toml::Value::Array(mut items)) => {
+                (*index < items.len()).then(|| items.swap_remove(*index))?
+            }
+            _ => return None,
+        };
+    }
+    Some(value)
+}
+
 /// The keys the built-in integration `name` reads, `enabled` first; `None`
 /// for a name no built-in integration has.
 fn integration_keys(name: &str) -> Option<Vec<&'static str>> {
@@ -1109,120 +1191,70 @@ fn integration_keys(name: &str) -> Option<Vec<&'static str>> {
         .iter()
         .find(|integration| integration.name() == name)
         .map(|integration| {
-            std::iter::once(IntegrationConfig::ENABLED_KEY)
-                .chain(integration.settings_keys().iter().copied())
+            IntegrationConfig::framework_keys(integration.has_install_hook())
+                .iter()
+                .chain(integration.settings_keys())
+                .copied()
                 .collect()
         })
 }
 
-/// `content` with every key `rwv.toml` does not take removed, and the keys
-/// removed: at the top level, in a member entry, in an `[integrations]` table
-/// (a table no built-in integration is named by goes whole), and in
-/// `[workweave]`. `None` unless something was removed and what is left is a
+/// `content` with every key `rwv.toml` does not take removed, at any depth,
+/// and the keys removed; a table no built-in integration is named by goes
+/// whole. `None` unless something was removed and what is left is a
 /// manifest: a file broken some other way is not touched.
 pub fn drop_unknown_keys(content: &str) -> Option<(String, Vec<UnknownKey>)> {
-    use toml_edit::{DocumentMut, Item};
-
-    let mut document: DocumentMut = content.parse().ok()?;
+    let mut document: toml_edit::DocumentMut = content.parse().ok()?;
     let plain: toml::Table = content.parse().ok()?;
-    let mut removed = Vec::new();
-    let mut drop_from = |table: &mut dyn toml_edit::TableLike,
-                         plain: &toml::Table,
-                         place: KeyPlace,
-                         keep: &dyn Fn(&str) -> bool| {
-        let unknown: Vec<String> = table
-            .iter()
-            .map(|(key, _)| key.to_owned())
-            .filter(|key| !keep(key))
-            .collect();
-        for key in unknown {
-            table.remove(&key);
-            removed.push(UnknownKey {
-                place: place.clone(),
-                value: plain
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or(toml::Value::Boolean(true)),
-                key,
-            });
-        }
-    };
-    drop_from(
-        document.as_table_mut(),
-        &plain,
-        KeyPlace::TopLevel,
-        &|key| MANIFEST_TOP_LEVEL_KEYS.contains(&key),
-    );
-    if let (Some(members), Some(toml::Value::Table(plain_members))) = (
-        document
-            .get_mut("repositories")
-            .and_then(Item::as_table_like_mut),
-        plain.get("repositories"),
-    ) {
-        for (member, entry) in members.iter_mut() {
-            let member = member.get().to_owned();
-            if let (Some(entry), Some(toml::Value::Table(plain_entry))) =
-                (entry.as_table_like_mut(), plain_members.get(&member))
-            {
-                drop_from(
-                    entry,
-                    plain_entry,
-                    KeyPlace::Member(member.clone()),
-                    &|key| MEMBER_KEYS.contains(&key),
-                );
-            }
-        }
-    }
-    if let (Some(integrations), Some(toml::Value::Table(plain_integrations))) = (
-        document
-            .get_mut("integrations")
-            .and_then(Item::as_table_like_mut),
-        plain.get("integrations"),
-    ) {
-        drop_from(
-            integrations,
-            plain_integrations,
-            KeyPlace::Integrations,
-            &|name| integration_keys(name).is_some(),
-        );
-        for (name, table) in integrations.iter_mut() {
-            let name = name.get().to_owned();
-            let keys = integration_keys(&name).unwrap_or_default();
-            if let (Some(table), Some(toml::Value::Table(plain_table))) =
-                (table.as_table_like_mut(), plain_integrations.get(&name))
-            {
-                drop_from(
-                    table,
-                    plain_table,
-                    KeyPlace::Integration(name.clone()),
-                    &|key| keys.contains(&key),
-                );
-            }
-        }
-    }
-    if let (Some(workweave), Some(toml::Value::Table(plain_workweave))) = (
-        document
-            .get_mut("workweave")
-            .and_then(Item::as_table_like_mut),
-        plain.get("workweave"),
-    ) {
-        drop_from(workweave, plain_workweave, KeyPlace::Workweave, &|key| {
-            WORKWEAVE_KEYS.contains(&key)
-        });
+    Manifest::deserialize(toml::Deserializer::new(content)).ok()?;
+    let removed = unknown_keys(content, &plain);
+    for key in &removed {
+        remove_at(document.as_item_mut(), &key.path);
     }
     let text = document.to_string();
     (!removed.is_empty() && Manifest::from_toml_str(&text).is_ok()).then_some((text, removed))
 }
 
+fn remove_at(mut item: &mut toml_edit::Item, path: &[census::Segment]) {
+    use census::Segment;
+
+    let Some((Segment::Key(key), parents)) = path.split_last() else {
+        return;
+    };
+    for segment in parents {
+        let next = match segment {
+            Segment::Key(name) => item.get_mut(name.as_str()),
+            Segment::Index(index) => item.get_mut(*index),
+        };
+        let Some(next) = next else {
+            return;
+        };
+        item = next;
+    }
+    if let Some(table) = item.as_table_like_mut() {
+        table.remove(key);
+    }
+}
+
 /// `rwv.toml` holds keys it does not take, and nothing else keeps it from
-/// loading. `rwv doctor --fix` removes them, keeping the checkout as a restore point
-/// first; the verb that writes what each was meant to say is named beside it.
+/// loading. Each is a typo, or written by a newer rwv; `rwv doctor --fix`
+/// removes them, keeping the checkout as a restore point first, and the verb
+/// that writes what each was meant to say is named beside it.
 #[derive(Debug)]
 pub struct UnknownManifestKeys {
     pub keys: Vec<UnknownKey>,
     /// The file it was read from; none for text that was not read from one.
     pub path: Option<PathBuf>,
-    cause: toml::de::Error,
+}
+
+/// What the refusal of a key this binary does not know says of a file a newer
+/// release may have written: the remedy is this one's upgrade.
+pub fn written_by_a_newer_rwv() -> String {
+    format!(
+        "written by a newer rwv than this one ({}): upgrade, as \"Upgrade to a new rwv on an \
+         existing weave\" says",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 impl UnknownManifestKeys {
@@ -1232,10 +1264,14 @@ impl UnknownManifestKeys {
         self.keys
             .iter()
             .map(|key| match (key.setter(), key.nearest()) {
-                (Some(setter), _) => format!("{}: once it is removed, `{setter}`", key.spelled()),
-                (None, Some(nearest)) => format!("{}: did you mean `{nearest}`?", key.spelled()),
-                (None, None) => key.spelled(),
+                (Some(setter), _) => format!("{}: once it is removed, `{setter}`", key.located()),
+                (None, Some(nearest)) => format!("{}: did you mean `{nearest}`?", key.located()),
+                (None, None) => key.located(),
             })
+            .chain(std::iter::once(format!(
+                "each is a typo, or {}",
+                written_by_a_newer_rwv()
+            )))
             .collect()
     }
 }
@@ -1252,18 +1288,18 @@ impl fmt::Display for UnknownManifestKeys {
         }
         write!(
             f,
-            "{} takes no {}; `rwv doctor --fix` removes it, keeping the checkout as a restore point",
+            "{} takes no {}: a typo, or {}; `rwv doctor --fix` removes it, keeping the checkout \
+             as a restore point",
             Manifest::FILE_NAME,
             self.keys
                 .iter()
-                .map(|key| match (key.setter(), key.nearest()) {
-                    (None, Some(nearest)) => {
-                        format!("{} (did you mean `{nearest}`?)", key.spelled())
-                    }
-                    _ => key.spelled(),
+                .map(|key| match key.nearest() {
+                    Some(nearest) => format!("{} (did you mean `{nearest}`?)", key.located()),
+                    None => key.located(),
                 })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join(", "),
+            written_by_a_newer_rwv()
         )?;
         let setters: Vec<String> = self.keys.iter().filter_map(UnknownKey::setter).collect();
         if !setters.is_empty() {
@@ -1281,11 +1317,7 @@ impl fmt::Display for UnknownManifestKeys {
     }
 }
 
-impl std::error::Error for UnknownManifestKeys {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.cause)
-    }
-}
+impl std::error::Error for UnknownManifestKeys {}
 
 /// `content` with every pre-schema member-entry key rewritten in place, its
 /// comments and order kept: `version` becomes `branch`, `submodules = "skip"`
@@ -1536,7 +1568,6 @@ impl IntegrationConfig {
 /// otherwise fully-listed include. Entries that do not appear in `include` are
 /// silently ignored.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MemberSpec {
     /// Sub-paths under the repo root to add as workspace members.
     /// e.g. `["daemon", "client", "common"]`
@@ -1964,14 +1995,6 @@ pub struct WorkweaveConfig {
 // Manifest — the parsed `rwv.toml`
 // ---------------------------------------------------------------------------
 
-/// The accepted top-level keys of an `rwv.toml` manifest.
-///
-/// Listed once so that [`nearest_manifest_key`] and serde's
-/// `deny_unknown_fields` error both name the same set. When a new top-level
-/// table is added to [`Manifest`], add its TOML key here too.
-pub(crate) const MANIFEST_TOP_LEVEL_KEYS: &[&str] =
-    &["history", "repositories", "integrations", "workweave"];
-
 /// The sentence for a retired top-level key.
 fn retired_manifest_key_hint(unknown: &str) -> Option<&'static str> {
     match unknown {
@@ -1981,12 +2004,6 @@ fn retired_manifest_key_hint(unknown: &str) -> Option<&'static str> {
         ),
         _ => None,
     }
-}
-
-/// Return the element of [`MANIFEST_TOP_LEVEL_KEYS`] closest (by edit
-/// distance) to `unknown`, or `None` when no element is within the threshold.
-fn nearest_manifest_key(unknown: &str) -> Option<&'static str> {
-    nearest_key(unknown, MANIFEST_TOP_LEVEL_KEYS)
 }
 
 /// Return the element of `candidates` closest (by edit distance) to
@@ -2077,13 +2094,13 @@ fn nearest_key<'a>(unknown: &str, candidates: &[&'a str]) -> Option<&'a str> {
 /// The `repositories` field is `pub(crate)`; external callers must use the
 /// accessor methods above.
 ///
-/// `deny_unknown_fields` because every top-level key is a policy table
-/// (e.g. `[workweave]`): a misspelling accepted as "absent" would leave an
-/// operator believing a guarantee they do not have. The error names the
-/// offending key and its line; [`Manifest::from_toml_str`] appends the
-/// nearest accepted spelling so the operator can fix it immediately.
+/// Only [`Manifest::from_toml_str`] reads one, and it refuses a key no table
+/// takes, at any depth: a misspelling accepted as absent would leave an
+/// operator believing a guarantee they do not have. `remote = "Self"` keeps
+/// the derived reader off the `Deserialize` trait, so nothing reads one past
+/// that refusal.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct Manifest {
     /// The top-level `history`: the project branch's, and every member's
     /// that has none of its own.
@@ -2096,18 +2113,16 @@ pub struct Manifest {
     pub workweave: Option<WorkweaveConfig>,
 }
 
-/// One built-in integration's `[integrations.<name>]` vocabulary.
+/// One built-in integration's `[integrations.<name>]` framework keys.
 struct IntegrationKeys {
     name: String,
-    keys: Vec<&'static str>,
+    has_install_hook: bool,
 }
 
-/// Read `[integrations]`, refusing a table no built-in integration is named by
-/// and a key the named integration does not read — the same strictness
-/// `deny_unknown_fields` gives the top level, for the same reason.
-///
-/// The refusal is raised while each key is read, so the TOML parser locates it
-/// at that key exactly as it locates an unknown top-level key.
+/// Read `[integrations]`. A table no built-in integration is named by, and a
+/// key the named integration does not read, are passed over here and refused
+/// by [`Manifest::from_toml_str`], which reads each table's settings through
+/// its integration's [`crate::integration::SettingsSchema`].
 fn deserialize_integrations<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<String, IntegrationConfig>, D::Error> {
@@ -2115,32 +2130,10 @@ fn deserialize_integrations<'de, D: serde::Deserializer<'de>>(
         .iter()
         .map(|integration| IntegrationKeys {
             name: integration.name().to_string(),
-            keys: IntegrationConfig::framework_keys(integration.has_install_hook())
-                .iter()
-                .chain(integration.settings_keys())
-                .copied()
-                .collect(),
+            has_install_hook: integration.has_install_hook(),
         })
         .collect();
     deserializer.deserialize_map(IntegrationsVisitor(&vocabulary))
-}
-
-fn unknown_key_message(what: &str, key: &str, table: &str, accepted: &[&str]) -> String {
-    let expected = match accepted {
-        [only] => format!("expected `{only}`"),
-        _ => format!(
-            "expected one of {}",
-            accepted
-                .iter()
-                .map(|k| format!("`{k}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    };
-    let hint = nearest_key(key, accepted)
-        .map(|nearest| format!("; did you mean `{nearest}`?"))
-        .unwrap_or_default();
-    format!("unknown {what} `{key}` in `{table}`, {expected}{hint}")
 }
 
 struct IntegrationsVisitor<'a>(&'a [IntegrationKeys]);
@@ -2154,33 +2147,18 @@ impl<'de, 'a> serde::de::Visitor<'de> for IntegrationsVisitor<'a> {
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         let mut integrations = BTreeMap::new();
-        while let Some(integration) = map.next_key_seed(IntegrationNameSeed(self.0))? {
-            let config = map.next_value_seed(IntegrationTableSeed(integration))?;
-            integrations.insert(integration.name.clone(), config);
+        while let Some(name) = map.next_key::<String>()? {
+            match self.0.iter().find(|i| i.name == name) {
+                Some(integration) => {
+                    let config = map.next_value_seed(IntegrationTableSeed(integration))?;
+                    integrations.insert(name, config);
+                }
+                None => {
+                    map.next_value::<serde::de::IgnoredAny>()?;
+                }
+            }
         }
         Ok(integrations)
-    }
-}
-
-struct IntegrationNameSeed<'a>(&'a [IntegrationKeys]);
-
-impl<'de, 'a> serde::de::DeserializeSeed<'de> for IntegrationNameSeed<'a> {
-    type Value = &'a IntegrationKeys;
-
-    fn deserialize<D: serde::Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
-        let name = String::deserialize(deserializer)?;
-        self.0.iter().find(|i| i.name == name).ok_or_else(|| {
-            let names: Vec<&str> = self.0.iter().map(|i| i.name.as_str()).collect();
-            serde::de::Error::custom(unknown_key_message(
-                "integration",
-                &name,
-                "[integrations]",
-                &names,
-            ))
-        })
     }
 }
 
@@ -2206,10 +2184,10 @@ impl<'de, 'a> serde::de::Visitor<'de> for IntegrationTableSeed<'a> {
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
         let mut config = IntegrationConfig::default();
-        while let Some(key) = map.next_key_seed(SettingsKeySeed(self.0))? {
+        while let Some(key) = map.next_key::<String>()? {
             if key == IntegrationConfig::ENABLED_KEY {
                 config.enablement = map.next_value_seed(EnablementSeed(&self.0.name))?;
-            } else if key == IntegrationConfig::INSTALL_KEY {
+            } else if key == IntegrationConfig::INSTALL_KEY && self.0.has_install_hook {
                 config.install = Some(map.next_value_seed(InstallSeed(&self.0.name))?);
             } else {
                 let value: toml::Value = map.next_value()?;
@@ -2260,40 +2238,40 @@ impl<'de, 'a> serde::de::DeserializeSeed<'de> for InstallSeed<'a> {
     }
 }
 
-struct SettingsKeySeed<'a>(&'a IntegrationKeys);
+/// The keys `rwv.toml` does not take, each where it stands, read off what the
+/// deserializer passed over in `document`: every table, the settings of each
+/// `[integrations.<name>]` read through its integration's settings type
+/// included. A value of the wrong type stops the read where it stands, so a
+/// key past it is not found until the value is corrected.
+fn unknown_keys(content: &str, document: &toml::Table) -> Vec<UnknownKey> {
+    use census::{Census, Segment, Walk};
 
-impl<'de, 'a> serde::de::DeserializeSeed<'de> for SettingsKeySeed<'a> {
-    type Value = String;
-
-    fn deserialize<D: serde::Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
-        let key = String::deserialize(deserializer)?;
-        if self.0.keys.contains(&key.as_str()) {
-            return Ok(key);
+    let census = std::cell::RefCell::new(Census::default());
+    let whole = Walk::new(toml::Value::Table(document.clone()), Vec::new(), &census);
+    let Ok(manifest) = Manifest::deserialize(whole) else {
+        return Vec::new();
+    };
+    let builtin = crate::integrations::builtin_integrations();
+    for (name, config) in &manifest.integrations {
+        if let Some(integration) = builtin.iter().find(|i| i.name() == name) {
+            let settings = Walk::new(
+                toml::Value::Table(config.settings.clone()),
+                vec![
+                    Segment::Key("integrations".to_owned()),
+                    Segment::Key(name.clone()),
+                ],
+                &census,
+            );
+            let _ = integration.settings_schema().read(settings);
         }
-        Err(serde::de::Error::custom(unknown_key_message(
-            "key",
-            &key,
-            &format!("[integrations.{}]", self.0.name),
-            &self.0.keys,
-        )))
     }
-}
-
-/// Extract the offending key from a TOML `deny_unknown_fields` error message.
-///
-/// The toml crate formats these as:
-/// `unknown field \`KEY\`, expected one of ...`
-/// We pull out `KEY` so [`Manifest::from_toml_str`] can look up the
-/// nearest valid spelling.
-fn extract_unknown_key(msg: &str) -> Option<&str> {
-    // Pattern: unknown field `KEY`, expected …
-    let after = msg.find("unknown field `")?;
-    let start = after + "unknown field `".len();
-    let end = msg[start..].find('`')? + start;
-    Some(&msg[start..end])
+    let census = census.into_inner();
+    let spans = toml_edit::ImDocument::parse(content).ok();
+    census
+        .ignored
+        .into_iter()
+        .map(|path| UnknownKey::at(path, &census.fields, document, spans.as_ref()))
+        .collect()
 }
 
 impl Manifest {
@@ -2541,68 +2519,64 @@ impl Manifest {
     ///
     /// A rejected `role` value carries [`Role::legacy_spelling_hint`] through
     /// [`RoleParseError`], located at the offending line by the TOML parser.
-    /// An unknown top-level key carries the offending key name, its line, and
-    /// the nearest accepted spelling.
+    /// A file that would load but for keys no table takes fails as
+    /// [`UnknownManifestKeys`], each key named where it stands with the
+    /// nearest accepted spelling.
     /// Any failure carries [`Self::unparseable_hint`] as its context, with the
     /// parser's own error kept as the source — the remedy is the same however
     /// the file broke, but only the parser can say where. A file naming
     /// member-entry keys an earlier release wrote fails as
     /// [`PreSchemaManifest`] instead, whose remedy is `rwv doctor --fix`.
     pub fn from_toml_str(content: &str) -> anyhow::Result<Self> {
-        toml::from_str(content).map_err(|e| {
-            let keys = pre_schema_keys(content);
-            if !keys.is_empty() {
-                return anyhow::Error::new(PreSchemaManifest {
-                    keys,
-                    path: None,
-                    cause: e,
-                });
-            }
-            if let Some((_, keys)) =
-                drop_unknown_keys(content).filter(|_| !holds_retired_lock_table(content))
-            {
-                return anyhow::Error::new(UnknownManifestKeys {
-                    keys,
-                    path: None,
-                    cause: e,
-                });
-            }
-            let msg = format!("{e:#}");
-            // When the error is an unknown top-level field, append a
-            // "did you mean?" hint.  The TOML error already names the key and
-            // its line; we add the nearest accepted spelling so the operator
-            // can fix it in one read.
-            let unknown_key = extract_unknown_key(&msg);
-            let suggestion = unknown_key
-                .and_then(retired_manifest_key_hint)
-                .map(|hint| format!("; {hint}"))
-                .or_else(|| {
-                    unknown_key
-                        .and_then(nearest_manifest_key)
-                        .map(|nearest| format!("; did you mean `{nearest}`?"))
-                })
-                .unwrap_or_default();
-            let annotated = if msg.contains("missing field `repositories`") {
-                anyhow::Error::new(e).context(format!(
-                    "{} holds no `repositories` table, which every manifest declares: where \
-                     every member was removed, add the line `[repositories]`, as `rwv init` \
-                     writes it for a project with no members; an emptied or truncated file is no \
-                     manifest: put back the content of a commit whose rwv.toml parses",
-                    Self::FILE_NAME
-                ))
-            } else if suggestion.is_empty() {
-                anyhow::Error::new(e)
-            } else {
-                // Wrap with the suggestion so it appears in the error chain
-                // alongside the TOML location.
-                anyhow::Error::new(e).context(format!(
-                    "unknown top-level key in {}{}",
-                    Self::FILE_NAME,
-                    suggestion
-                ))
-            };
-            annotated.context(Self::unparseable_hint())
-        })
+        let read = Self::deserialize(toml::Deserializer::new(content));
+        let unknown = match &read {
+            Ok(_) => content
+                .parse::<toml::Table>()
+                .map(|document| unknown_keys(content, &document))
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let cause = match read {
+            Ok(manifest) if unknown.is_empty() => return Ok(manifest),
+            Ok(_) => None,
+            Err(e) => Some(e),
+        };
+        let keys = pre_schema_keys(content);
+        if !keys.is_empty() {
+            return Err(anyhow::Error::new(PreSchemaManifest {
+                keys,
+                path: None,
+                cause,
+            }));
+        }
+        if let Some(hint) = content.parse::<toml::Table>().ok().and_then(|document| {
+            document
+                .keys()
+                .find_map(|key| retired_manifest_key_hint(key))
+        }) {
+            return Err(
+                anyhow::anyhow!("unknown top-level key in {}; {hint}", Self::FILE_NAME)
+                    .context(Self::unparseable_hint()),
+            );
+        }
+        let Some(e) = cause else {
+            return Err(anyhow::Error::new(UnknownManifestKeys {
+                keys: unknown,
+                path: None,
+            }));
+        };
+        let annotated = if format!("{e:#}").contains("missing field `repositories`") {
+            anyhow::Error::new(e).context(format!(
+                "{} holds no `repositories` table, which every manifest declares: where \
+                 every member was removed, add the line `[repositories]`, as `rwv init` \
+                 writes it for a project with no members; an emptied or truncated file is no \
+                 manifest: put back the content of a commit whose rwv.toml parses",
+                Self::FILE_NAME
+            ))
+        } else {
+            anyhow::Error::new(e)
+        };
+        Err(annotated.context(Self::unparseable_hint()))
     }
 
     /// Parse `rwv.toml` as read at a commit other than the checked-out tip.
@@ -2684,6 +2658,7 @@ impl Manifest {
 ///
 /// Use [`LockFile::resolve_versions`] to upgrade to [`ResolvedLockEntry`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LockEntry {
     #[serde(rename = "type")]
     pub vcs_type: VcsType,
@@ -2713,10 +2688,9 @@ pub struct LockEntry {
 /// The `repositories` field is `pub(crate)`; external callers must use the
 /// accessor methods above.
 ///
-/// `deny_unknown_fields` rejects any key besides `repositories` — a lock
-/// carrying a field this version no longer knows how to interpret is a
-/// hand-edit or a lock from a different `rwv` era, and silently dropping
-/// the key would make either indistinguishable from a clean parse.
+/// `deny_unknown_fields` here and on [`LockEntry`]: every field is derived
+/// from the members, so a binary that does not know one can neither keep it
+/// current nor drop it without loss, and refuses the lock instead.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockFile {
@@ -2896,8 +2870,46 @@ impl LockFile {
     /// means regenerating it will not help, and then the cause is the only
     /// thing that tells you so.
     pub fn from_json_str(content: &str) -> anyhow::Result<Self> {
-        serde_json::from_str(content)
-            .map_err(|e| anyhow::Error::new(e).context(Self::unparseable_hint()))
+        serde_json::from_str(content).map_err(|e| {
+            let unknown = Self::unknown_fields(content);
+            let remedy = match unknown.as_slice() {
+                [] => Self::unparseable_hint(),
+                _ => format!(
+                    "rwv.lock holds {}, which this rwv does not read: {}",
+                    unknown.join(", "),
+                    written_by_a_newer_rwv()
+                ),
+            };
+            anyhow::Error::new(e).context(remedy)
+        })
+    }
+
+    /// The fields of `content` no lock this binary writes holds, each spelled
+    /// where it stands; empty when `content` is not a JSON object.
+    fn unknown_fields(content: &str) -> Vec<String> {
+        let Ok(serde_json::Value::Object(top)) = serde_json::from_str(content) else {
+            return Vec::new();
+        };
+        let lock_fields = crate::integration::settings_struct_keys::<LockFile>();
+        let entry_fields = crate::integration::settings_struct_keys::<LockEntry>();
+        let mut unknown: Vec<String> = top
+            .keys()
+            .filter(|key| !lock_fields.contains(&key.as_str()))
+            .map(|key| format!("`{key}`"))
+            .collect();
+        if let Some(serde_json::Value::Object(entries)) = top.get("repositories") {
+            for (member, entry) in entries {
+                if let serde_json::Value::Object(fields) = entry {
+                    unknown.extend(
+                        fields
+                            .keys()
+                            .filter(|key| !entry_fields.contains(&key.as_str()))
+                            .map(|key| format!("`{key}` in the entry for {member}")),
+                    );
+                }
+            }
+        }
+        unknown
     }
 
     /// Consume the raw lock file and resolve each entry's `version`
@@ -3639,9 +3651,9 @@ role = "owned"
 
     #[test]
     fn manifest_serde_round_trip() {
-        let original: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let original: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         let (text, _) = Manifest::edit_text("[repositories]\n", |m| *m = original.clone()).unwrap();
-        let restored: Manifest = toml::from_str(&text).unwrap();
+        let restored: Manifest = Manifest::from_toml_str(&text).unwrap();
 
         assert_eq!(original.repositories.len(), restored.repositories.len());
         for (key, orig) in &original.repositories {
@@ -4379,7 +4391,7 @@ role = "owned"
 
     #[test]
     fn manifest_empty_repositories() {
-        let m: Manifest = toml::from_str("[repositories]\n").unwrap();
+        let m: Manifest = Manifest::from_toml_str("[repositories]\n").unwrap();
         assert!(m.repositories.is_empty());
         assert!(m.integrations.is_empty());
     }
@@ -4416,7 +4428,7 @@ role = "owned"
         std::fs::write(&path, MINIMAL_MANIFEST).unwrap();
         let first_inode = std::fs::metadata(&path).unwrap().ino();
 
-        let second: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let second: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         Manifest::edit_file(&path, |m| *m = second).unwrap();
         assert_ne!(
             std::fs::metadata(&path).unwrap().ino(),
@@ -4470,7 +4482,7 @@ role = "owned"
         let writable_perms = std::fs::metadata(dir.path()).unwrap().permissions();
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
 
-        let next: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let next: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         let result = Manifest::edit_file(&path, |m| *m = next);
 
         std::fs::set_permissions(dir.path(), writable_perms).unwrap();
@@ -4516,7 +4528,7 @@ role = "owned"
 link = ["target/"]
 copy = [".env"]
 "#;
-        let m: Manifest = toml::from_str(text).unwrap();
+        let m: Manifest = Manifest::from_toml_str(text).unwrap();
         let ww = m.workweave.expect("workweave should be Some");
         assert_eq!(ww.link, vec!["target/"]);
         assert_eq!(ww.copy, vec![".env"]);
@@ -4524,7 +4536,7 @@ copy = [".env"]
 
     #[test]
     fn manifest_without_workweave_section() {
-        let m: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         assert!(m.workweave.is_none());
     }
 
@@ -4571,14 +4583,14 @@ copy = [".env"]
 
     #[test]
     fn iter_repo_paths_empty_manifest() {
-        let m: Manifest = toml::from_str("[repositories]\n").unwrap();
+        let m: Manifest = Manifest::from_toml_str("[repositories]\n").unwrap();
         let paths: Vec<_> = m.iter_repo_paths().collect();
         assert!(paths.is_empty());
     }
 
     #[test]
     fn iter_repo_paths_single_repo() {
-        let m: Manifest = toml::from_str(MINIMAL_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(MINIMAL_MANIFEST).unwrap();
         let paths: Vec<_> = m.iter_repo_paths().collect();
         assert_eq!(paths.len(), 1);
         assert_eq!(
@@ -4590,7 +4602,7 @@ copy = [".env"]
     #[test]
     fn iter_repo_paths_multi_repo_sorted() {
         // VALID_MANIFEST has two repos; BTreeMap keeps them in sorted order.
-        let m: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         let paths: Vec<_> = m.iter_repo_paths().collect();
         assert_eq!(paths.len(), 2);
         // BTreeMap guarantees ascending key order.
@@ -4605,14 +4617,14 @@ copy = [".env"]
 
     #[test]
     fn get_entry_empty_manifest_returns_none() {
-        let m: Manifest = toml::from_str("[repositories]\n").unwrap();
+        let m: Manifest = Manifest::from_toml_str("[repositories]\n").unwrap();
         let result = m.get_entry(&RepoPath::new("github/acme/server").expect("known-safe literal"));
         assert!(result.is_none());
     }
 
     #[test]
     fn get_entry_present_returns_some() {
-        let m: Manifest = toml::from_str(MINIMAL_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(MINIMAL_MANIFEST).unwrap();
         let entry = m.get_entry(&RepoPath::new("github/acme/server").expect("known-safe literal"));
         assert!(entry.is_some());
         let entry = entry.unwrap();
@@ -4625,7 +4637,7 @@ copy = [".env"]
 
     #[test]
     fn get_entry_absent_path_returns_none() {
-        let m: Manifest = toml::from_str(MINIMAL_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(MINIMAL_MANIFEST).unwrap();
         let result =
             m.get_entry(&RepoPath::new("github/acme/nonexistent").expect("known-safe literal"));
         assert!(result.is_none());
@@ -4633,7 +4645,7 @@ copy = [".env"]
 
     #[test]
     fn get_entry_multi_repo_each_lookup() {
-        let m: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         let server = m.get_entry(&RepoPath::new("github/acme/server").expect("known-safe literal"));
         let client = m.get_entry(&RepoPath::new("github/acme/client").expect("known-safe literal"));
         assert!(server.is_some());
@@ -4646,14 +4658,14 @@ copy = [".env"]
 
     #[test]
     fn iter_entries_empty_manifest() {
-        let m: Manifest = toml::from_str("[repositories]\n").unwrap();
+        let m: Manifest = Manifest::from_toml_str("[repositories]\n").unwrap();
         let entries: Vec<_> = m.iter_entries().collect();
         assert!(entries.is_empty());
     }
 
     #[test]
     fn iter_entries_single_repo() {
-        let m: Manifest = toml::from_str(MINIMAL_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(MINIMAL_MANIFEST).unwrap();
         let entries: Vec<_> = m.iter_entries().collect();
         assert_eq!(entries.len(), 1);
         let (path, entry) = entries[0];
@@ -4666,7 +4678,7 @@ copy = [".env"]
 
     #[test]
     fn iter_entries_multi_repo_all_present() {
-        let m: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         let entries: Vec<_> = m.iter_entries().collect();
         assert_eq!(entries.len(), 2);
         // Paths reported by iter_entries must match iter_repo_paths.
@@ -4678,7 +4690,7 @@ copy = [".env"]
     #[test]
     fn iter_entries_consistent_with_get_entry() {
         // Every (path, entry) pair from iter_entries must agree with get_entry.
-        let m: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         for (path, entry) in m.iter_entries() {
             let looked_up = m
                 .get_entry(path)
@@ -4693,42 +4705,42 @@ copy = [".env"]
 
     #[test]
     fn len_empty_manifest() {
-        let m: Manifest = toml::from_str("[repositories]\n").unwrap();
+        let m: Manifest = Manifest::from_toml_str("[repositories]\n").unwrap();
         assert_eq!(m.len(), 0);
     }
 
     #[test]
     fn len_single_repo() {
-        let m: Manifest = toml::from_str(MINIMAL_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(MINIMAL_MANIFEST).unwrap();
         assert_eq!(m.len(), 1);
     }
 
     #[test]
     fn len_multi_repo() {
-        let m: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         assert_eq!(m.len(), 2);
     }
 
     #[test]
     fn is_empty_empty_manifest() {
-        let m: Manifest = toml::from_str("[repositories]\n").unwrap();
+        let m: Manifest = Manifest::from_toml_str("[repositories]\n").unwrap();
         assert!(m.is_empty());
     }
 
     #[test]
     fn is_empty_single_repo() {
-        let m: Manifest = toml::from_str(MINIMAL_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(MINIMAL_MANIFEST).unwrap();
         assert!(!m.is_empty());
     }
 
     #[test]
     fn is_empty_multi_repo() {
-        let m: Manifest = toml::from_str(VALID_MANIFEST).unwrap();
+        let m: Manifest = Manifest::from_toml_str(VALID_MANIFEST).unwrap();
         assert!(!m.is_empty());
     }
 
     // ========================================================================
-    // Manifest deny_unknown_fields — top-level key rejection
+    // Unknown keys at every depth
     // ========================================================================
 
     /// A misspelled top-level table is rejected with the offending key name,
@@ -4806,7 +4818,7 @@ link = ["target/"]
         let err = Manifest::from_toml_str(text).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("unknown key `hide-dotfile` in `[integrations.vscode-workspace]`"),
+            msg.contains("`hide-dotfile` in `[integrations.vscode-workspace]` at line 4"),
             "refusal must name the key and its table, got: {msg}"
         );
         assert!(
@@ -4877,7 +4889,8 @@ link = ["target/"]
         let err = Manifest::from_toml_str(text).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("unknown key `groups` in `[integrations.gita]`, expected `enabled`"),
+            msg.contains("`groups` in `[integrations.gita]` at line 5")
+                && msg.contains("a typo, or written by a newer rwv"),
             "got: {msg}"
         );
     }
@@ -4890,7 +4903,7 @@ link = ["target/"]
         let err = Manifest::from_toml_str(text).unwrap_err();
         let msg = format!("{err:#}");
         assert!(
-            msg.contains("unknown integration `vscode-workspaces` in `[integrations]`"),
+            msg.contains("`vscode-workspaces` at line 3"),
             "refusal must name the table, got: {msg}"
         );
         assert!(msg.contains("line 3"), "got: {msg}");
@@ -4950,46 +4963,291 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
         assert_eq!(cargo.members["github/acme/multi"].include, vec!["daemon"]);
     }
 
-    /// A misspelled key inside a cargo `members` entry does not deserialize,
-    /// which reaches the operator as `malformed-settings`.
     #[test]
-    fn an_unknown_key_in_a_cargo_member_spec_does_not_deserialize() {
+    fn an_unknown_key_in_a_cargo_member_spec_refuses_the_load_naming_the_key_it_is_near() {
         let text = "[repositories]\n\n\
                     [integrations.cargo-workspace.members.\"github/acme/multi\"]\n\
                     incldue = [\"daemon\"]\n";
-        let m = Manifest::from_toml_str(text).unwrap_or_else(|e| panic!("{e:#}"));
-        let err = m.integrations["cargo-workspace"]
-            .settings::<CargoWorkspaceConfig>()
-            .unwrap_err();
-        assert!(err.to_string().contains("incldue"), "got: {err}");
+        let err = Manifest::from_toml_str(text).unwrap_err();
+        let unknown = err
+            .downcast_ref::<UnknownManifestKeys>()
+            .unwrap_or_else(|| panic!("{err:#}"));
+        assert_eq!(
+            unknown.keys[0].place,
+            KeyPlace::Nested("integrations.cargo-workspace.members.\"github/acme/multi\"".into())
+        );
+        assert_eq!(unknown.keys[0].nearest().as_deref(), Some("include"));
     }
 
-    // ========================================================================
-    // nearest_manifest_key — unit tests for the edit-distance helper
-    // ========================================================================
+    const EVERY_TABLE: &str = r#"
+history = "linear"
+
+[repositories."github/acme/app"]
+type = "git"
+url = "https://github.com/acme/app.git"
+branch = "main"
+role = "owned"
+recurse-submodules = false
+history = "merge"
+
+[workweave]
+link = [".env"]
+copy = [".cache"]
+disposable = ["scratch"]
+discard-unrecognized = false
+
+[integrations.npm-workspaces]
+locked = true
+
+[integrations.pnpm-workspaces]
+locked = true
+
+[integrations.go-work]
+go-version = "1.22"
+
+[integrations.uv-workspace]
+locked = true
+
+[integrations.cargo-workspace]
+exclude = ["github/acme/nested"]
+
+[integrations.cargo-workspace.members."github/acme/multi"]
+include = ["daemon"]
+
+[integrations.gita]
+enabled = true
+
+[integrations.vscode-workspace]
+hide-dotfiles = false
+
+[integrations.static-files]
+files = ["turbo.json", { path = ".beads", from = "primary" }]
+"#;
+
+    fn table_paths(item: &toml_edit::Item, at: census::KeyPath, out: &mut Vec<census::KeyPath>) {
+        if let Some(table) = item.as_table_like() {
+            out.push(at.clone());
+            for (key, child) in table.iter() {
+                let mut below = at.clone();
+                below.push(census::Segment::Key(key.to_owned()));
+                table_paths(child, below, out);
+            }
+        } else if let Some(items) = item.as_array() {
+            for (index, value) in items.iter().enumerate() {
+                let mut below = at.clone();
+                below.push(census::Segment::Index(index));
+                table_paths(&toml_edit::Item::Value(value.clone()), below, out);
+            }
+        }
+    }
+
+    /// Every table of a manifest that holds every table the schema has, a
+    /// struct or a map, given one key nothing reads: none of them loads.
+    #[test]
+    fn a_key_nothing_reads_refuses_the_load_in_every_table_at_every_depth() {
+        let builtin = crate::integrations::builtin_integrations();
+        let full = Manifest::from_toml_str(EVERY_TABLE).unwrap_or_else(|e| panic!("{e:#}"));
+        for integration in &builtin {
+            assert!(
+                full.integrations.contains_key(integration.name()),
+                "the fixture must hold a table for {}",
+                integration.name()
+            );
+        }
+        let document: toml_edit::DocumentMut = EVERY_TABLE.parse().unwrap();
+        let mut paths = Vec::new();
+        table_paths(document.as_item(), Vec::new(), &mut paths);
+        let mut named = 0;
+        for path in &paths {
+            let mut probed = document.clone();
+            let mut item = probed.as_item_mut();
+            for segment in path {
+                item = match segment {
+                    census::Segment::Key(key) => item.get_mut(key.as_str()).unwrap(),
+                    census::Segment::Index(index) => item.get_mut(*index).unwrap(),
+                };
+            }
+            item.as_table_like_mut()
+                .unwrap()
+                .insert("bogus-key", toml_edit::value(true));
+            let text = probed.to_string();
+            let err = match Manifest::from_toml_str(&text) {
+                Err(err) => err,
+                Ok(loaded) => {
+                    let [census::Segment::Key(top), census::Segment::Key(name), _, ..] =
+                        path.as_slice()
+                    else {
+                        panic!("`bogus-key` in `{}` loaded:\n{text}", census::spelled(path));
+                    };
+                    assert_eq!(top, "integrations");
+                    let integration = builtin.iter().find(|i| i.name() == name).unwrap();
+                    let census = std::cell::RefCell::new(census::Census::default());
+                    let settings = toml::Value::Table(loaded.integrations[name].settings.clone());
+                    assert!(
+                        integration
+                            .settings_schema()
+                            .read(census::Walk::new(settings, Vec::new(), &census))
+                            .is_err(),
+                        "`bogus-key` in `{}` loaded and its settings read:\n{text}",
+                        census::spelled(path)
+                    );
+                    continue;
+                }
+            };
+            if err
+                .downcast_ref::<UnknownManifestKeys>()
+                .is_some_and(|unknown| unknown.keys.iter().any(|key| key.key == "bogus-key"))
+            {
+                named += 1;
+            }
+        }
+        assert!(
+            named + 3 >= paths.len(),
+            "only the maps may refuse it as something else: {named} of {}",
+            paths.len()
+        );
+    }
+
+    #[test]
+    fn a_typo_in_workweave_names_the_key_and_the_verb_it_meant() {
+        let text = "[repositories]\n\n[workweave]\nlinkk = [\".env\"]\n";
+        let err = Manifest::from_toml_str(text).unwrap_err();
+        let unknown = err
+            .downcast_ref::<UnknownManifestKeys>()
+            .unwrap_or_else(|| panic!("{err:#}"));
+        assert_eq!(unknown.keys[0].place, KeyPlace::Workweave);
+        assert_eq!(unknown.keys[0].nearest().as_deref(), Some("link"));
+        assert_eq!(
+            unknown.keys[0].setter().as_deref(),
+            Some("rwv workweave set-link .env")
+        );
+        let said = format!("{err:#}");
+        assert!(
+            said.contains("`linkk` in `[workweave]` at line 4 (did you mean `link`?)")
+                && said.contains("a typo, or written by a newer rwv than this one"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_typo_in_a_member_entry_names_the_verb_it_meant() {
+        let text = "[repositories.\"github/acme/app\"]\ntype = \"git\"\n\
+                    url = \"https://github.com/acme/app.git\"\nbranch = \"main\"\n\
+                    role = \"owned\"\nbranh = \"dev\"\n";
+        let err = Manifest::from_toml_str(text).unwrap_err();
+        let unknown = err
+            .downcast_ref::<UnknownManifestKeys>()
+            .unwrap_or_else(|| panic!("{err:#}"));
+        assert_eq!(
+            unknown.keys[0].place,
+            KeyPlace::Member("github/acme/app".into())
+        );
+        assert_eq!(
+            unknown.keys[0].setter().as_deref(),
+            Some("rwv member set-branch github/acme/app dev")
+        );
+    }
+
+    #[test]
+    fn install_is_refused_for_an_integration_with_no_install_hook() {
+        let text = "[repositories]\n\n[integrations.gita]\ninstall = false\n";
+        let err = Manifest::from_toml_str(text).unwrap_err();
+        let unknown = err
+            .downcast_ref::<UnknownManifestKeys>()
+            .unwrap_or_else(|| panic!("{err:#}"));
+        assert_eq!(unknown.keys[0].key, "install");
+        assert_eq!(unknown.keys[0].place, KeyPlace::Integration("gita".into()));
+    }
+
+    #[test]
+    fn dropping_unknown_keys_reaches_a_table_nested_in_an_array_and_keeps_the_rest() {
+        let text = "[repositories]\n\n[integrations.static-files]\n\
+                    files = [\"a.md\", { path = \".beads\", frm = \"primary\" }]\n";
+        let (dropped, removed) = drop_unknown_keys(text).expect("the key is dropped");
+        assert_eq!(removed.len(), 1);
+        assert_eq!(
+            removed[0].place,
+            KeyPlace::Nested("integrations.static-files.files[1]".into())
+        );
+        assert_eq!(
+            dropped,
+            "[repositories]\n\n[integrations.static-files]\n\
+             files = [\"a.md\", { path = \".beads\"}]\n"
+        );
+        Manifest::from_toml_str(&dropped).unwrap_or_else(|e| panic!("{e:#}"));
+    }
+
+    #[test]
+    fn a_lock_field_this_rwv_does_not_read_is_refused_as_a_newer_rwvs_at_either_level() {
+        let entry = r#""github/acme/app": {"type": "git", "url": "https://github.com/acme/app.git", "version": "0123456789012345678901234567890123456789""#;
+        for (text, named) in [
+            (
+                format!(r#"{{"repositories": {{{entry}, "shallow": true}}}}}}"#),
+                "`shallow` in the entry for github/acme/app",
+            ),
+            (
+                format!(r#"{{"repositories": {{{entry}}}}}, "format": 2}}"#),
+                "`format`",
+            ),
+        ] {
+            let said = format!("{:#}", LockFile::from_json_str(&text).unwrap_err());
+            assert!(
+                said.contains(&format!(
+                    "rwv.lock holds {named}, which this rwv does not read"
+                )) && said.contains("written by a newer rwv than this one"),
+                "{said}"
+            );
+            assert!(!said.contains("rwv lock`"), "{said}");
+        }
+    }
+
+    fn nearest_manifest_key(unknown: &str) -> Option<String> {
+        let census = std::cell::RefCell::new(census::Census::default());
+        let document: toml::Table = "[repositories]".parse().unwrap();
+        let walk = census::Walk::new(toml::Value::Table(document), Vec::new(), &census);
+        Manifest::deserialize(walk).unwrap();
+        let top: Vec<&str> = census.borrow().fields[&Vec::new()].to_vec();
+        nearest_key(unknown, &top).map(str::to_owned)
+    }
 
     #[test]
     fn nearest_key_exact_match_returns_itself() {
-        assert_eq!(nearest_manifest_key("repositories"), Some("repositories"));
-        assert_eq!(nearest_manifest_key("integrations"), Some("integrations"));
-        assert_eq!(nearest_manifest_key("workweave"), Some("workweave"));
+        assert_eq!(
+            nearest_manifest_key("repositories").as_deref(),
+            Some("repositories")
+        );
+        assert_eq!(
+            nearest_manifest_key("integrations").as_deref(),
+            Some("integrations")
+        );
+        assert_eq!(
+            nearest_manifest_key("workweave").as_deref(),
+            Some("workweave")
+        );
     }
 
     #[test]
     fn nearest_key_transposition_counts_as_one_edit() {
-        // `wrokweave` is a transposition of `workweave` — OSA counts this as 1 op.
-        assert_eq!(nearest_manifest_key("wrokweave"), Some("workweave"));
+        assert_eq!(
+            nearest_manifest_key("wrokweave").as_deref(),
+            Some("workweave")
+        );
     }
 
     #[test]
     fn nearest_key_one_char_typo() {
-        assert_eq!(nearest_manifest_key("integrationz"), Some("integrations"));
-        assert_eq!(nearest_manifest_key("workweve"), Some("workweave"));
+        assert_eq!(
+            nearest_manifest_key("integrationz").as_deref(),
+            Some("integrations")
+        );
+        assert_eq!(
+            nearest_manifest_key("workweve").as_deref(),
+            Some("workweave")
+        );
     }
 
     #[test]
     fn nearest_key_completely_unrelated_returns_none() {
-        // A key with no resemblance to any accepted spelling should not match.
         assert_eq!(nearest_manifest_key("xyzzy"), None);
         assert_eq!(nearest_manifest_key("metadata"), None);
     }

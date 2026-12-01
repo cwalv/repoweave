@@ -54,6 +54,14 @@ fn judge_setting(name: &str, key: &str, value: &toml::Value) -> anyhow::Result<(
     root.insert("integrations".to_owned(), toml::Value::Table(integrations));
     let text = toml::to_string(&root).context("failed to spell the setting")?;
     if let Err(e) = Manifest::from_toml_str(&text) {
+        if let Some(unknown) = e.downcast_ref::<crate::manifest::UnknownManifestKeys>() {
+            let refused: Vec<String> = unknown.keys.iter().map(refused_key).collect();
+            crate::refuse!(
+                RefusalKind::UnknownIntegrationSetting,
+                "`[integrations.{name}] {key}`: {}",
+                refused.join("; ")
+            );
+        }
         let said = format!("{e:#}");
         let reason = said
             .lines()
@@ -75,6 +83,27 @@ fn judge_setting(name: &str, key: &str, value: &toml::Value) -> anyhow::Result<(
 /// setting. A value `rwv.toml` already holds is not
 /// rewritten, but the generated files are regenerated, so a hand edit of the
 /// key is finished by re-running this.
+fn refused_key(key: &crate::manifest::UnknownKey) -> String {
+    let what = match key.place {
+        crate::manifest::KeyPlace::Integrations => "integration",
+        _ => "key",
+    };
+    let accepted = key
+        .known()
+        .iter()
+        .map(|known| format!("`{known}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let nearest = key
+        .nearest()
+        .map(|nearest| format!("; did you mean `{nearest}`?"))
+        .unwrap_or_default();
+    format!(
+        "unknown {what} {}, expected one of {accepted}{nearest}",
+        key.spelled()
+    )
+}
+
 pub fn run_set_enabled(
     name: &str,
     enabled: bool,

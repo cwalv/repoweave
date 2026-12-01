@@ -706,8 +706,8 @@ impl Integration for CargoWorkspace {
         Some(Self::TOOL)
     }
 
-    fn settings_keys(&self) -> &'static [&'static str] {
-        crate::integration::settings_struct_keys::<CargoWorkspaceConfig>()
+    fn settings_schema(&self) -> crate::integration::SettingsSchema {
+        crate::integration::SettingsSchema::of::<CargoWorkspaceConfig>()
     }
 
     fn default_enabled(&self) -> bool {

@@ -191,7 +191,7 @@ fn a_name_both_lists_claim_is_dropped_by_the_printed_setter(drops: &str) {
     let text = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(
         &manifest,
-        format!("[workweave]\nlink = [\"SHARED.md\", \"node_modules\"]\n\n{text}"),
+        format!("{text}\n[workweave]\nlink = [\"SHARED.md\", \"node_modules\"]\n"),
     )
     .unwrap();
 

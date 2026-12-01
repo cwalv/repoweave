@@ -548,7 +548,10 @@ fn a_misspelled_opt_out_is_refused_rather_than_ignored() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "a misspelled key must not parse");
-    assert!(stderr.contains("unknown field `submodule`"), "{stderr}");
+    assert!(
+        stderr.contains("takes no `submodule` in member"),
+        "{stderr}"
+    );
 
     for verb in [&["lock"][..], &["update"][..]] {
         let output = common::rwv()

@@ -51,7 +51,7 @@ A YAML manifest at `projects/<name>/rwv.yaml` is not read. A project directory h
 
 There is no `--fix` arm. The manifest is yours — the comments and the key order in it are things you wrote, and neither has a mechanical translation between the two formats. A conversion that guessed at them would hand back a file you would have to audit line by line anyway.
 
-`rwv.toml` accepts only the top-level key `history` and three top-level tables: `repositories`, `integrations`, and `workweave` (unknown top-level keys are rejected). Project identity comes from the `projects/<name>/` directory path rather than a `[project]` table, and the legacy `[lock]` table is retired because `rwv.lock` always records 40-character commit SHAs: a file holding one does not load, and `rwv doctor --fix` removes the table, committing only that.
+`rwv.toml` accepts only the top-level key `history` and three top-level tables: `repositories`, `integrations`, and `workweave`. Every table is strict at every depth: a key no table takes is refused wherever it stands (see [Unknown keys](#unknown-keys)). Project identity comes from the `projects/<name>/` directory path rather than a `[project]` table, and the legacy `[lock]` table is retired because `rwv.lock` always records 40-character commit SHAs: a file holding one does not load, and `rwv doctor --fix` removes the table, committing only that.
 
 ### `repositories` entries
 
@@ -114,13 +114,11 @@ files = ["turbo.json", ".eslintrc.json"]
 
 Per-integration config keys vary; see [reference/integrations](./integrations/index.md). `rwv integration set-enabled <name> <true|false>` writes `enabled`, and `rwv integration set <name> <key> <value>` any other key, `--unset` removing one.
 
-The block is as strict as the rest of the file. An `[integrations.<name>]` table whose `<name>` is not a built-in integration, or that holds a key its integration does not read, fails to parse. Where the file would load without such keys, every verb that reads it refuses with [`unparseable-project`](./doctor-findings.md#unparseable-project) `unknown-key`, naming the repair and, where the key is nearest one a verb writes, that verb filled with the value written under it:
+The block is as strict as the rest of the file. An `[integrations.<name>]` table whose `<name>` is not a built-in integration, a key its integration does not read, and an unknown key in a table nested in its settings (inside `[integrations.cargo-workspace.members."<repo>"]`, or a `{ path = "..." }` entry of `static-files` `files`) are refused as [Unknown keys](#unknown-keys) are:
 
 ```
-rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]`; `rwv doctor --fix` removes it, keeping the checkout as a restore point, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
+rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]` at line 4 (did you mean `hide-dotfiles`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix` removes it, keeping the checkout as a restore point, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
 ```
-
-`rwv doctor --fix` keeps the checkout as a restore point (`rwv restore-point list`), removes the keys and commits only that removal; it never renames a key. The same holds for an unknown top-level key, a member-entry key (`branh = "dev"` names `rwv member set-branch <member> dev`) and a key in `[workweave]`.
 
 So does an `enabled` that is not `true` or `false`, such as `enabled = "false"`, which names the table and the line of the value:
 
@@ -128,7 +126,7 @@ So does an `enabled` that is not `true` or `false`, such as `enabled = "false"`,
 `enabled` in `[integrations.cargo-workspace]`: invalid type: string "false", expected `true` or `false`
 ```
 
-Like any manifest parse error, these stop every verb that loads the manifest: `rwv doctor` reports the project as [`unparseable-project`](./doctor-findings.md#unparseable-project), and `rwv status` and `rwv prime` skip it with a warning. A value of the wrong type for a `cargo-workspace`, `go-work`, `static-files` or `vscode-workspace` key the integration does read, and an unknown key nested deeper (inside `[integrations.cargo-workspace.members."<repo>"]`), are reported by `rwv doctor` as [`malformed-settings`](./doctor-findings.md#malformed-settings) instead.
+Like any manifest parse error, these stop every verb that loads the manifest: `rwv doctor` reports the project as [`unparseable-project`](./doctor-findings.md#unparseable-project), and `rwv status` and `rwv prime` skip it with a warning. A value of the wrong type for a `cargo-workspace`, `go-work`, `static-files` or `vscode-workspace` key the integration does read is reported by `rwv doctor` as [`malformed-settings`](./doctor-findings.md#malformed-settings) instead; an unknown key in that same table may go unreported until the value is corrected.
 
 ### `workweave` block
 
@@ -150,6 +148,16 @@ copy = [".cache/build-seed"]
 `rwv workweave set-link [<path>...]`, `rwv workweave set-copy [<path>...]` and `rwv workweave set-disposable [<path>...]` write each list, naming none to clear it; `rwv workweave set-discard-unrecognized <true|false>` writes the setting.
 
 Both lists default to empty and only apply to gitignored artifacts (secrets, local caches, local overrides). Tracked files inside member repositories do not need to be listed here: `rwv workweave create` provisions every member as a git worktree and automatically shares file storage with the source checkout via copy-on-write reflinks (or hardlinks for read-only `reference` files on Linux) when the filesystem supports them.
+
+### Unknown keys
+
+A key no table of `rwv.toml` takes is refused wherever it stands: at the top level, in a member entry, in `[workweave]`, in an `[integrations]` table, or in a table nested in an integration's settings. Where the file would load without such keys, every verb that reads it refuses with [`unparseable-project`](./doctor-findings.md#unparseable-project) `unknown-key`, naming each key with its line and the key it is nearest to:
+
+```
+rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix` removes it, keeping the checkout as a restore point, then `rwv workweave set-link .env` writes what was meant
+```
+
+Each such key is a typo, or was written by a newer rwv than the one reading the file: a setting a newer release added is refused by an older one, never read as absent. Where another machine's newer rwv wrote it, the remedy is to upgrade (see [Upgrade rwv](../how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote)). `rwv doctor --fix` keeps the checkout as a restore point (`rwv restore-point list`), removes the keys and commits only that removal; it never renames a key. Where a key is nearest one a verb writes, the refusal names that verb filled with the value written under it (`branh = "dev"` in a member entry names `rwv member set-branch <member> dev`).
 
 ## `rwv.lock` — pinned revisions
 
@@ -178,6 +186,8 @@ Written by `rwv lock`, `rwv member add`, `rwv member pin` and `rwv update --remo
 ```
 
 An older or hand-edited lock may still carry an entry pinned by a tag or branch name. Verbs that read the lock resolve it to wherever the name points now. `rwv clone`, `rwv update` and `rwv sync` warn, naming the entry; `rwv status` marks it and `rwv doctor` reports it as [`lock-pinned-by-name`](./doctor-findings.md#lock-pinned-by-name), in `--json` too. The next `rwv lock`, or a sync's relock, records the commit id.
+
+Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote. Upgrade rather than run `rwv lock`, which would write the lock afresh without the field.
 
 `rwv.lock` is derived state. Do not hand-edit; it is recorded by `rwv lock` and the verbs that name a commit, by `rwv sync`, and by `rwv land`. See [lock-as-derived](../explanation/joints/lock-as-derived.md).
 

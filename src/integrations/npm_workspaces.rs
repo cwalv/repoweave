@@ -141,8 +141,8 @@ impl Integration for NpmWorkspaces {
         Some(Self::TOOL)
     }
 
-    fn settings_keys(&self) -> &'static [&'static str] {
-        crate::integration::settings_struct_keys::<crate::manifest::LockedInstallConfig>()
+    fn settings_schema(&self) -> crate::integration::SettingsSchema {
+        crate::integration::SettingsSchema::of::<crate::manifest::LockedInstallConfig>()
     }
 
     fn default_enabled(&self) -> bool {
