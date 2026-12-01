@@ -1596,7 +1596,7 @@ impl IntegrationConfig {
         toml::Value::Table(self.settings.clone())
             .try_into()
             .map_err(|e: toml::de::Error| {
-                match unknown_value_remedy(Manifest::FILE_NAME, &e.to_string()) {
+                match unknown_value_remedy(Manifest::FILE_NAME, &format!("{e:#}")) {
                     Some(remedy) => serde::de::Error::custom(format!("{}; {remedy}", e.message())),
                     None => e,
                 }
@@ -2948,7 +2948,7 @@ impl LockFile {
         serde_json::from_str(content).map_err(|e| {
             let unknown = Self::unknown_fields(content);
             let remedy = match unknown.as_slice() {
-                [] => unknown_value_remedy("rwv.lock", &e.to_string())
+                [] => unknown_value_remedy("rwv.lock", &format!("{e:#}"))
                     .unwrap_or_else(Self::unparseable_hint),
                 _ => format!(
                     "rwv.lock holds {}, which this rwv does not read: {}",
