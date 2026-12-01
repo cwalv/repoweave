@@ -1,1 +1,2 @@
 {"version": "0.27.0", "range": {"from_tag": "v0.25.0", "to_version": "0.27.0"}, "date": "2026-11-29", "items": 658, "findings": {"coverage": 20, "repair_test": 21, "claim": 14, "register": 3, "allowlist": 2}, "open_regression": 0, "filed": 61}
+{"version": "0.27.1", "range": {"from_tag": "v0.27.0", "to_version": "0.27.1"}, "date": "2026-12-01", "items": 87, "findings": {"coverage": 3, "repair_test": 2, "claim": 4, "register": 1, "allowlist": 0}, "open_regression": 0, "filed": 10}

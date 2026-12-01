@@ -4,6 +4,113 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## 0.27.1
+
+### Breaking: deleting a workweave keeps what nothing declares disposable
+
+`rwv workweave delete`, and the retire of `rwv land --retire`, refuse while the
+workweave's root holds entries nothing declares disposable
+(`unrecognized-root-entries`), listing them, and remove nothing. Disposable by
+declaration alone: rwv's own files, the paths an enabled integration's tool
+generates at the root where it governs a member (cargo's `target`,
+`node_modules`, `.venv`), the `[workweave]` `link` entries, `copy` entries
+still byte-identical to their source, the new `disposable` list, and a
+directory tree that holds no file. Age, size and name decide nothing.
+
+- `rwv workweave delete --discard-unrecognized` removes them, with no restore
+  point.
+- A refused `rwv land --retire` has landed and keeps the workweave; `rwv land
+  --continue` retires it once nothing refuses, and `rwv land --continue
+  --discard-unrecognized` removes the entries and retires it. `rwv land` takes
+  the flag only there and refuses it anywhere else (`inapplicable-flag`).
+- `rwv workweave set-disposable [<path>...]` writes the `[workweave]`
+  `disposable` list, the paths a project's workweaves lose without asking.
+  `rwv workweave set-discard-unrecognized <true|false>` writes the
+  `discard-unrecognized` setting: `true` makes every delete of the project's
+  workweaves remove such entries, as the flag does. Each commits only its
+  change.
+
+### Removed spellings name what replaced them
+
+Each verb, flag and operand rwv removed (`add`, `remove`, `role`,
+`sync-to`, `backup`, `run`, `entry-point`, `retire`, `workweave
+set-container`, `workweave log`, `init --adopt`, `fetch <source>`, `sync
+<operand>`, `--strategy`, `fetch --no-reference`, `clone --no-reference`)
+refuses with one line naming its successor, and never runs. A removed verb
+refuses as `unknown-verb`; a removed sub-verb, flag or operand refuses as
+`inapplicable-flag` and exits 1, where it was a usage error exiting 2.
+
+### `rwv init`
+
+- `rwv init` commits an `rwv.lock` with `rwv.toml` in the project's first
+  commit, so a new project always has a lock; `--adopt-project-repo` does the
+  same.
+- `rwv init`, and `--adopt-project-repo`, activate the new project only when
+  no project is active, as `rwv clone` does. With one active, `.rwv-active`
+  stays as it was and `init` prints `rwv init: skipping auto-activate (project
+  '<active>' already active)` and `rwv activate <name>` as the first next step.
+
+### `rwv doctor --fix` migration commits
+
+The commits `rwv doctor --fix` makes to migrate `rwv.toml` (member keys an
+earlier release wrote, a retired `[lock]` table, unknown keys) and to declare
+the lock merge driver's attribute write the working file first, so a commit
+hook that reads the working tree sees what the commit migrates. A commit a
+hook refuses leaves `rwv.toml` or `.gitattributes`, and what is marked for the
+next commit, as `rwv doctor --fix` found them.
+
+### `rwv member place` leaves the clone holding the entry's url
+
+`rwv member place` leaves the clone with a remote at the entry's url, added
+beside its other remotes when none has it, and says so; a key already at its
+placement gains the remote the same way. `rwv member set-url` then `rwv member
+place` is a whole rename. A remote name the added remote would take, held by
+another url, refuses as `name` `taken` before the clone moves.
+
+### `rwv explain` serves axis states
+
+`rwv explain <axis>/<state>` (`rwv explain edits/dirty`) prints what a state
+`rwv status` or a refusal names means, the verbs it stops and the choices it
+prints. A bare state name serves the entry where one axis has it, and refuses
+as `ambiguous-explain-token` where several do, naming each `<axis>/<state>`.
+[Refusals](docs/reference/refusals.md#states) lists them.
+
+### Output
+
+- `rwv push` prints `publishing the record of <W>`, and `--dry-run` `would
+  publish the record`, only where the remote's records lack what this push
+  would publish. A records merge where only one side changed anything since
+  their merge base takes that side and writes no merge commit.
+- `rwv branch list`, `rwv status` and `rwv branch create` print a feature's
+  record as `feature onto <T>, a <mode> branch`.
+- A landing whose target's push branch lacks it says so in one line with `rwv
+  push --branch <T>`, rather than as a `push-branch` `ahead` state; `--json`
+  still reports `push-branch-ahead`.
+- `rwv log --against <W> --diff` says `<n> commit(s) beyond <W> change no
+  file` where a repo's commits beyond the pin change nothing, rather than
+  that nothing is beyond it.
+- A sync line for a member that holds work and has nothing to replay reads
+  `replays nothing, keeps its commits`.
+- The `config-rejected` findings of `static-files` and `cargo-workspace` no
+  longer say they are safe to `--fix`; no fix clears them.
+
+### Windows
+
+- Two rwv processes writing the same file at once no longer let one's sweep of
+  its temporary files delete the file the other has just put in place.
+
+### Documentation
+
+- New how-tos: [Recover work an abort, a delete or a reset
+  discarded](docs/how-to/recover-discarded-work.md) and [Release a hold nothing
+  can end](docs/how-to/release-a-hold-nothing-can-end.md).
+- [Upgrade to a new rwv](docs/how-to/upgrade-rwv.md#install-the-new-binaries)
+  upgrades through the channel the running `rwv` came from, and finds a copy
+  another channel left shadowing it on `PATH`.
+- How-tos cover submodule recursion, where workweaves are placed, `rwv lock
+  --repo`, a diverged project branch at `rwv pull`, and a dropped member's
+  checkout a landing kept.
+
 ## 0.27.0
 
 ### Upgrade: finish or abort an operation in progress first
