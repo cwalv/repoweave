@@ -293,24 +293,21 @@ pub(crate) fn refuse_taken_url_remote(
     Ok(())
 }
 
-/// Make `dir`'s clone hold a remote for `url`, adding one when it has none.
-///
-/// Called by `member place` and not by `member set-url`, which adds nothing
-/// until a fetch finds the new remote holding the branch (and runs from
-/// workweaves, whose checkouts share the canonical clone's config). Place runs
-/// in the primary with no linked checkout left to strand, so the clone is
-/// settled there, converging whatever set-url left. The remote is added beside
-/// the old url's, never re-pointed: tracking state, fetched copies and push
-/// targets recorded against the old remote stay true to it.
+/// Adds a remote for `url` beside any existing one, never re-pointing one; returns it when added.
 pub(crate) fn ensure_url_remote(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     member: &RepoPath,
     dir: &Path,
     url: &RepoUrl,
-) -> anyhow::Result<()> {
-    crate::url_remote::ensure(vcs, views, member, VERB, dir, &clone_url(url)?)?;
-    Ok(())
+) -> anyhow::Result<Option<RemoteHandle>> {
+    let url = clone_url(url)?;
+    match crate::url_remote::find(vcs, views, member, VERB, dir, &url)? {
+        crate::url_remote::Found::Present(_) => Ok(None),
+        _ => Ok(Some(crate::url_remote::ensure(
+            vcs, views, member, VERB, dir, &url,
+        )?)),
+    }
 }
 
 pub(crate) struct SetUrl {

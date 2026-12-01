@@ -55,10 +55,16 @@ pub fn run_place(
     let vcs = crate::vcs::vcs_for(entry.vcs_type);
     if from == to {
         let dir = ctx.primary_path().join(from.as_path());
-        if views.handle(vcs.as_ref(), &dir).is_ok() {
-            crate::member_url::ensure_url_remote(vcs.as_ref(), views, &from, &dir, &entry.url)?;
+        let added = if dir.exists() {
+            views.handle(vcs.as_ref(), &dir)?;
+            crate::member_url::ensure_url_remote(vcs.as_ref(), views, &from, &dir, &entry.url)?
+        } else {
+            None
+        };
+        match added {
+            Some(remote) => report_remote(&from, &remote, &entry.url),
+            None => eprintln!("rwv {VERB}: {from} is already at its placement; nothing to change"),
         }
-        eprintln!("rwv {VERB}: {from} is already at its placement; nothing to change");
         return Ok(());
     }
     if loaded.manifest.get_entry(&to).is_some() {
@@ -156,8 +162,9 @@ pub fn run_place(
             )
         })?;
         remove_empty_parents(&from_dir, ctx.primary_path());
-        crate::member_url::ensure_url_remote(vcs.as_ref(), views, &to, &to_dir, &entry.url)?;
     }
+    let added =
+        crate::member_url::ensure_url_remote(vcs.as_ref(), views, &to, &to_dir, &entry.url)?;
 
     let mut manifest = loaded.manifest.clone();
     manifest.remove_repo(&from);
@@ -213,7 +220,14 @@ pub fn run_place(
         },
     )?;
     eprintln!("rwv {VERB}: {from} -> {to}");
+    if let Some(remote) = added {
+        report_remote(&to, &remote, &entry.url);
+    }
     Ok(())
+}
+
+fn report_remote(member: &RepoPath, remote: &crate::vcs::RemoteHandle, url: &RepoUrl) {
+    eprintln!("rwv {VERB}: {member}: remote {remote} added at {url}");
 }
 
 fn refuse_foreign(

@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use repoweave::diagnosis::State;
 use repoweave::refusal::RefusalKind;
 
 use crate::common;
@@ -240,20 +241,17 @@ fn a_url_that_places_nowhere_is_refused() {
     assert_untouched(&ws, &before);
 }
 
-/// set-url then place is a whole rename: the clone ends holding a remote at
-/// the new url beside the old one, and doctor finds no origin-url-mismatch.
-#[test]
-fn set_url_then_place_ends_with_a_remote_at_the_new_url() {
-    let tmp = common::tempdir().unwrap();
-    let ws = tmp.path().join("ws");
+/// A weave holding `OLD`, a clone of the acme/old remote, with the entry's url set to the acme/new remote.
+fn renamed_weave(tmp: &Path) -> (PathBuf, String, String) {
+    let ws = tmp.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
     common::rwv()
         .args(["init", "demo", "--history", "linear"])
         .current_dir(&ws)
         .assert()
         .success();
-    let old_url = origin(tmp.path(), "acme/old");
-    let new_url = origin(tmp.path(), "acme/new");
+    let old_url = origin(tmp, "acme/old");
+    let new_url = origin(tmp, "acme/new");
     common::git_in(&ws, &["clone", "--quiet", &old_url, OLD]);
     for args in [
         vec!["member", "add", "--adopt", OLD],
@@ -266,25 +264,83 @@ fn set_url_then_place_ends_with_a_remote_at_the_new_url() {
             .assert()
             .success();
     }
-    let out = place(&ws, OLD);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    (ws, old_url, new_url)
+}
 
-    let remotes = common::git_in(common::under(&ws, NEW), &["remote", "-v"]);
-    assert!(remotes.contains(&new_url), "{remotes}");
-    assert!(remotes.contains(&old_url), "{remotes}");
+fn stderr(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn doctor_text(ws: &Path) -> String {
     let doctor = common::rwv()
         .arg("doctor")
-        .current_dir(&ws)
+        .current_dir(ws)
         .output()
         .unwrap();
-    let text = format!(
+    format!(
         "{}{}",
         String::from_utf8_lossy(&doctor.stdout),
-        String::from_utf8_lossy(&doctor.stderr)
-    );
+        stderr(&doctor)
+    )
+}
+
+/// set-url then place is a whole rename: the clone ends holding a remote at
+/// the new url beside the old one, doctor finds no origin-url-mismatch, and
+/// the verb says it added the remote.
+#[test]
+fn set_url_then_place_ends_with_a_remote_at_the_new_url() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, old_url, new_url) = renamed_weave(tmp.path());
+    let out = place(&ws, OLD);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stderr(&out).contains(&format!("remote acme added at {new_url}")));
+
+    let remotes = common::git_in(&common::under(&ws, NEW), &["remote", "-v"]);
+    assert!(remotes.contains(&new_url), "{remotes}");
+    assert!(remotes.contains(&old_url), "{remotes}");
+    let text = doctor_text(&ws);
     assert!(!text.contains("origin-url-mismatch"), "{text}");
+}
+
+/// A key already at its placement whose clone has no remote at its url
+/// converges: the remote is added and said, and a second run changes nothing.
+#[test]
+fn a_key_at_its_placement_gains_the_url_remote_once() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _, new_url) = renamed_weave(tmp.path());
+    assert!(place(&ws, OLD).status.success());
+    let clone = common::under(&ws, NEW);
+    common::git_in(&clone, &["remote", "remove", "acme"]);
+
+    let again = place(&ws, NEW);
+    assert!(again.status.success(), "{}", stderr(&again));
+    assert!(stderr(&again).contains(&format!("remote acme added at {new_url}")));
+    assert!(!stderr(&again).contains("nothing to change"));
+    assert!(common::git_in(&clone, &["remote", "-v"]).contains(&new_url));
+
+    let settled = place(&ws, NEW);
+    assert!(settled.status.success(), "{}", stderr(&settled));
+    assert!(stderr(&settled).contains("nothing to change"));
+    assert!(!stderr(&settled).contains("added at"));
+}
+
+/// A remote name another url holds refuses before the clone moves: the clone
+/// stays at its old path and gains nothing.
+#[test]
+fn a_taken_remote_name_refuses_before_the_clone_moves() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _, _) = renamed_weave(tmp.path());
+    let clone = common::under(&ws, OLD);
+    common::git_in(
+        &clone,
+        &["remote", "add", "acme", "file:///elsewhere/other.git"],
+    );
+    let remotes = common::git_in(&clone, &["remote", "-v"]);
+    let before = manifest(&ws);
+
+    refused(&place(&ws, OLD), State::NameTaken);
+
+    assert_untouched(&ws, &before);
+    assert!(!common::under(&ws, NEW).exists());
+    assert_eq!(common::git_in(&clone, &["remote", "-v"]), remotes);
 }
