@@ -2288,6 +2288,10 @@ impl JudgedTree {
     }
 }
 
+const CHANGED_AFTER_JUDGED: &str =
+    "changed after it was judged and before it was removed (a commit, a \
+     branch or an edit made meanwhile)";
+
 /// Refuse when `dir` no longer stands as `judged` read it.
 pub(crate) fn refuse_changed_since_judged(
     vcs: &dyn Vcs,
@@ -2303,8 +2307,7 @@ pub(crate) fn refuse_changed_since_judged(
     }
     crate::refuse!(
         RefusalKind::ChangedSinceJudged,
-        "{} changed after it was judged and before it was removed (a commit, a branch or an \
-         edit made meanwhile), so nothing of it was removed; {rerun} judges it as it stands",
+        "{} {CHANGED_AFTER_JUDGED}, so nothing of it was removed; {rerun} judges it as it stands",
         dir.display()
     );
 }
@@ -2372,7 +2375,20 @@ impl CheckoutRemoval {
                     releaser,
                     step.as_ref(),
                 )
-                .with_context(|| format!("removing the checkout of {repo_path} failed"))?;
+                .map_err(|e| match &e {
+                    VcsError::Refused { refusal, .. } if refusal.why == crate::vcs::Why::Moved => {
+                        crate::refusal::refusing(
+                            RefusalKind::ChangedSinceJudged,
+                            anyhow::anyhow!(
+                                "{} {CHANGED_AFTER_JUDGED}, so nothing of it was removed; running \
+                                 the removal again judges it as it stands",
+                                checkout.path().display()
+                            ),
+                        )
+                    }
+                    _ => anyhow::Error::new(e)
+                        .context(format!("removing the checkout of {repo_path} failed")),
+                })?;
                 if let (Some(workspace), Some(step)) = (journal_in, &step) {
                     crate::op_state::linked_done(workspace, step)?;
                 }

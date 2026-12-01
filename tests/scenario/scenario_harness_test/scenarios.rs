@@ -33763,40 +33763,60 @@ pub fn abort_over_a_half_made_member_checkout() -> Scenario {
 pub enum MadeMeanwhile {
     AnEdit,
     ABranch,
+    ACommitInAWorkweave,
+    AnEditInAWorkweave,
 }
 
-/// An edit or a branch made in a clone a removal judged, before it reaches
-/// it, refuses the removal: nothing of the clone is removed and the change
-/// stays.
+/// An edit, a branch or a commit made in a clone or a workweave's member
+/// checkout a removal judged, before it reaches it, refuses the removal:
+/// nothing of it is removed and the change stays.
 pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scenario {
     use MadeMeanwhile as M;
-    let steps = vec![
+    let in_a_workweave = matches!(what, M::ACommitInAWorkweave | M::AnEditInAWorkweave);
+    let at = if in_a_workweave { ww("w") } else { a() };
+    let mut steps = Vec::new();
+    if in_a_workweave {
+        steps.push(create("w"));
+    }
+    steps.extend([
         Step::rwv_paused(
-            &a(),
+            &at,
             &["member", "remove", DOCS, "--delete"],
             "commit-made",
             "held",
         ),
         match what {
-            M::AnEdit => Step::hand_edit(&a(), Repo::Docs, "README", "docs", "edited meanwhile"),
-            M::ABranch => Step::git(&a(), Repo::Docs, &["branch", "meanwhile"]),
+            M::AnEdit | M::AnEditInAWorkweave => {
+                Step::hand_edit(&at, Repo::Docs, "README", "docs", "edited meanwhile")
+            }
+            M::ABranch => Step::git(&at, Repo::Docs, &["branch", "meanwhile"]),
+            M::ACommitInAWorkweave => Step::commit(&at, Repo::Docs, "made-meanwhile"),
         },
         Step::release("held")
             .expect(Exit::refuses_kind(RefusalKind::ChangedSinceJudged))
             .claim(Claim::OutputContains("changed after it was judged")),
         match what {
-            M::AnEdit => Step::git(&a(), Repo::Docs, &["diff", "--stat"])
+            M::AnEdit | M::AnEditInAWorkweave => Step::git(&at, Repo::Docs, &["diff", "--stat"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("README")),
-            M::ABranch => Step::git(&a(), Repo::Docs, &["branch", "--list", "meanwhile"])
+            M::ABranch => Step::git(&at, Repo::Docs, &["branch", "--list", "meanwhile"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("meanwhile")),
+            M::ACommitInAWorkweave => Step::git(&at, Repo::Docs, &["log", "--format=%s", "-1"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLine("made-meanwhile")),
         },
-    ];
+    ]);
     scenario(
         match what {
             M::AnEdit => "an edit made after a delete judged the clone keeps it",
             M::ABranch => "a branch made after a delete judged the clone keeps it",
+            M::ACommitInAWorkweave => {
+                "a commit made after a delete judged a workweave's checkout keeps it"
+            }
+            M::AnEditInAWorkweave => {
+                "an edit made after a delete judged a workweave's checkout keeps it"
+            }
         },
         steps,
     )

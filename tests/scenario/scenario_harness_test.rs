@@ -1310,6 +1310,8 @@ every_scenario!(
     a_commit_made_after_a_delete_judged_the_clone_keeps_it,
     a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::AnEdit),
     a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::ABranch),
+    a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::ACommitInAWorkweave),
+    a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::AnEditInAWorkweave),
     j01_two_repo_change,
     j02_pick_up_a_colleagues_landing,
     j03_a_landing_stops_on_a_conflict_and_is_finished,
@@ -9970,6 +9972,8 @@ fn a_change_made_after_a_delete_judged_keeps_it() {
     for what in [
         scenarios::MadeMeanwhile::AnEdit,
         scenarios::MadeMeanwhile::ABranch,
+        scenarios::MadeMeanwhile::ACommitInAWorkweave,
+        scenarios::MadeMeanwhile::AnEditInAWorkweave,
     ] {
         runner::run(scenarios::a_change_made_after_a_delete_judged_keeps_it(
             what,
