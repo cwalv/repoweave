@@ -775,7 +775,7 @@ fn retire_beside_rwvs_surfaced_links_refuses_only_over_what_the_operator_left() 
 
     assert!(
         stderr.contains(
-            "holds 1 entries at its root that nothing declares disposable: NOTE-AT-ROOT.md."
+            "holds 1 entry at its root that nothing declares disposable: NOTE-AT-ROOT.md."
         ),
         "{stderr}"
     );

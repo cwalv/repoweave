@@ -5380,6 +5380,13 @@ fn same_tree(a: &Path, b: &Path) -> bool {
 
 const ENTRIES_SHOWN: usize = 20;
 
+fn entry_count(n: usize) -> String {
+    match n {
+        1 => "1 entry".to_owned(),
+        n => format!("{n} entries"),
+    }
+}
+
 fn listed_entries(entries: &[String]) -> String {
     let more = match entries.len().saturating_sub(ENTRIES_SHOWN) {
         0 => String::new(),
@@ -5425,7 +5432,7 @@ fn refuse_unrecognized_entries(
     crate::refusal::refusal(
         RefusalKind::UnrecognizedRootEntries,
         format!(
-            "workweave `{}` ({}) holds {} entries at its root that nothing declares \
+            "workweave `{}` ({}) holds {} at its root that nothing declares \
              disposable: {}.\n{consequence} Either:\n  - move what you want to keep, then \
              `{resume}`\n  - `{flagged}` removes them, with no backup\n  - \
              `rwv workweave set-disposable <path>...` declares paths this project's workweaves \
@@ -5433,7 +5440,7 @@ fn refuse_unrecognized_entries(
              every entry",
             name.as_str(),
             workweave_dir.display(),
-            entries.len(),
+            entry_count(entries.len()),
             listed_entries(entries),
         ),
     )
@@ -5838,9 +5845,9 @@ fn delete_workweave_inner_at(
     if workweave_dir.exists() {
         if !root.unrecognized.is_empty() {
             eprintln!(
-                "rwv: discarding {} entries of {} that nothing declares disposable, with no \
+                "rwv: discarding {} of {} that nothing declares disposable, with no \
                  backup: {}",
-                root.unrecognized.len(),
+                entry_count(root.unrecognized.len()),
                 workweave_dir.display(),
                 listed_entries(&root.unrecognized)
             );
