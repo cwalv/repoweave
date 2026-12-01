@@ -2794,8 +2794,7 @@ impl Manifest {
                  committing only that",
                 Self::FILE_NAME,
                 retired.join("; ")
-            )
-            .context(Self::unparseable_hint()));
+            ));
         }
         let Some(e) = cause else {
             return Err(anyhow::Error::new(UnknownManifestKeys {
@@ -2814,11 +2813,10 @@ impl Manifest {
         } else {
             anyhow::Error::new(e)
         };
-        let annotated = match unknown_value_remedy(Self::FILE_NAME, &format!("{annotated:#}")) {
-            Some(remedy) => annotated.context(remedy),
-            None => annotated,
-        };
-        Err(annotated.context(Self::unparseable_hint()))
+        match unknown_value_remedy(Self::FILE_NAME, &format!("{annotated:#}")) {
+            Some(remedy) => Err(annotated.context(remedy)),
+            None => Err(annotated.context(Self::unparseable_hint())),
+        }
     }
 
     /// Parse `rwv.toml` as read at a commit other than the checked-out tip.
@@ -4083,6 +4081,10 @@ role = "primary"
                 msg.contains("`[lock]` table was retired")
                     && msg.contains("`rwv doctor --fix` removes it"),
                 "refusal should say the table was retired and to delete it, got: {msg}"
+            );
+            assert!(
+                !msg.contains("will not rewrite"),
+                "a refusal that names its own repair does not say rwv will not rewrite, got: {msg}"
             );
         }
     }
@@ -5586,6 +5588,16 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
             ),
             "{said}"
         );
+    }
+
+    #[test]
+    fn an_unknown_value_names_the_upgrade_and_not_a_file_rwv_will_not_rewrite() {
+        let text = "[repositories.\"github/acme/app\"]\ntype = \"git\"\n\
+                    url = \"https://github.com/acme/app.git\"\nbranch = \"main\"\n\
+                    role = \"shared\"\n";
+        let said = format!("{:#}", Manifest::from_toml_str(text).unwrap_err());
+        assert!(said.contains("upgrade"), "{said}");
+        assert!(!said.contains("will not rewrite"), "{said}");
     }
 
     #[test]
