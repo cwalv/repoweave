@@ -325,7 +325,8 @@ fn a_key_at_its_placement_gains_the_url_remote_once() {
 }
 
 /// A remote name another url holds refuses before the clone moves: the clone
-/// stays at its old path and gains nothing.
+/// stays at its old path and gains nothing. The one line it prints, run with a
+/// name filled in, clears it, and the place then runs.
 #[test]
 fn a_taken_remote_name_refuses_before_the_clone_moves() {
     let tmp = common::tempdir().unwrap();
@@ -338,9 +339,27 @@ fn a_taken_remote_name_refuses_before_the_clone_moves() {
     let remotes = common::git_in(&clone, &["remote", "-v"]);
     let before = manifest(&ws);
 
-    refused(&place(&ws, OLD), State::NameTaken);
+    let refusal = refused(&place(&ws, OLD), State::NameTaken);
 
     assert_untouched(&ws, &before);
     assert!(!common::under(&ws, NEW).exists());
     assert_eq!(common::git_in(&clone, &["remote", "-v"]), remotes);
+
+    let printed: Vec<&str> = refusal
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("git "))
+        .collect();
+    assert_eq!(printed.len(), 1, "{refusal}");
+    let line = printed[0].replace("<r>", "renamed");
+    let ran = std::process::Command::new("sh")
+        .args(["-c", &line])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{line}: {}", stderr(&ran));
+
+    let again = place(&ws, OLD);
+    assert!(again.status.success(), "{}", stderr(&again));
+    assert!(common::under(&ws, NEW).join(".git").exists());
 }

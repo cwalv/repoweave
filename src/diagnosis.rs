@@ -1095,8 +1095,8 @@ impl State {
                         its url remote would take, with another url",
                 refused_by: "`rwv workweave create`; for a url remote, `rwv fetch`, \
                              `rwv pull`, `rwv update`, `rwv update --remote`, \
-                             `rwv restore-point prune`, `rwv init`, `rwv member add` and \
-                             `rwv member set-url`",
+                             `rwv restore-point prune`, `rwv init`, `rwv member add`, \
+                             `rwv member set-url` and `rwv member place`",
                 offers: &[],
                 verb_offers: &[
                     ("workweave create", Form::AnotherName),
