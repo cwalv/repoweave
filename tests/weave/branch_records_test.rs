@@ -391,6 +391,14 @@ fn a_checked_out_branch_whose_record_a_newer_rwv_wrote_refuses_alignment_and_kee
     );
     common::git_in(weave.project(), &["switch", "-q", "feat-x"]);
 
+    let status = run(&["status"], &weave.ws);
+    let said = describe(&status);
+    assert!(
+        said.contains("could not read the alignment of project demo")
+            && said.contains("from-a-later-release"),
+        "status reads no alignment from a newer rwv's record: {said}"
+    );
+
     let stderr = refused(&["update"], &weave.ws);
     assert!(stderr.contains("target unreadable (feat-x)"), "{stderr}");
     assert!(stderr.contains("from-a-later-release"), "{stderr}");
