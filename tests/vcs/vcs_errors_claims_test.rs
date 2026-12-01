@@ -76,9 +76,13 @@ fn an_unreadable_git_entry_stops_update_and_removing_the_member_directory_clears
 #[cfg(unix)]
 #[test]
 fn git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_account() {
-    let git = which::which("git").expect("git on PATH");
-    let rm = which::which("rm").expect("rm on PATH");
-    let chmod = which::which("chmod").expect("chmod on PATH");
+    let (Some(git), Some(rm), Some(chmod)) = (
+        common::resolve_tool_or_skip("git"),
+        common::resolve_tool_or_skip("rm"),
+        common::resolve_tool_or_skip("chmod"),
+    ) else {
+        return;
+    };
     for (after_first_call, detail) in [
         (
             format!("{} -f \"$0\"", rm.display()),
