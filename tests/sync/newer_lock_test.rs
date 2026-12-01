@@ -16,8 +16,6 @@ struct Fixture {
     weave: PathBuf,
     lib: PathBuf,
     project: PathBuf,
-    two: String,
-    scratch: PathBuf,
 }
 
 fn commit_file(repo: &Path, file: &str, content: &str, msg: &str) -> String {
@@ -62,15 +60,11 @@ fn fixture() -> Fixture {
     std::fs::write(weave.join(".rwv-active"), format!("{PROJECT}\n")).unwrap();
     commit_file(&lib, "notes.txt", "three\n", "three");
 
-    let scratch = tmp.path().join("scratch");
-    std::fs::create_dir_all(&scratch).unwrap();
     Fixture {
         _tmp: tmp,
         weave,
         lib,
         project,
-        two,
-        scratch,
     }
 }
 
