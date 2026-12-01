@@ -698,6 +698,10 @@ impl Integration for CargoWorkspace {
         "cargo-workspace"
     }
 
+    fn tool_outputs(&self) -> &'static [&'static str] {
+        &["target"]
+    }
+
     fn tool(&self) -> Option<Tool> {
         Some(Self::TOOL)
     }

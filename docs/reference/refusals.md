@@ -2870,6 +2870,28 @@ that can clear it.
 the directory came from the workweave's name, another name chooses another
 directory too.
 
+### `unrecognized-root-entries`
+
+**Condition.** A workweave being removed, by `rwv workweave delete` or by
+`rwv land --retire`, holds at its root entries nothing declares disposable, and
+neither `--discard-unrecognized` nor the project's `discard-unrecognized`
+setting consents to losing them.
+
+**Why.** A seat's root is where briefs, reports and logs end up, content held
+nowhere else, and removing the directory would lose them with no way back.
+Only a declaration makes an entry disposable: rwv's own files, the paths an
+enabled integration generates at the root, the `[workweave]` `link` entries,
+`copy` entries still byte-identical to their source, and the `disposable`
+list. Age, size and name decide nothing.
+
+**Exits.** Move what you want to keep and run the verb again;
+`--discard-unrecognized` (`rwv land --continue --discard-unrecognized` after a
+retire stopped here) removes the listed entries with no backup;
+`rwv workweave set-disposable <path>...` declares paths that go without
+asking, and `rwv workweave set-discard-unrecognized true` makes removing every
+entry the project's default. A refused `rwv land --retire` has landed: the
+workweave stays.
+
 ### `unremovable-entries`
 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by

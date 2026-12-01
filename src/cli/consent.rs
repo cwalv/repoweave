@@ -160,6 +160,22 @@ impl DiscardUnpublishedConsent {
     }
 }
 
+/// Proof that the operator consented to deleting the entries of a workweave's
+/// root that nothing declares disposable. Minted from `--discard-unrecognized`.
+///
+/// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
+#[derive(Debug, Clone, Copy)]
+pub struct DiscardUnrecognizedConsent(());
+
+impl DiscardUnrecognizedConsent {
+    /// Mint from the parsed `--discard-unrecognized` value: `Some` iff the
+    /// operator passed it. `pub(in crate::cli)`: see
+    /// [`DiscardUnlandedConsent::from_flag`]'s doc comment.
+    pub(in crate::cli) fn from_flag(discard_unrecognized: bool) -> Option<Self> {
+        discard_unrecognized.then_some(Self(()))
+    }
+}
+
 /// Proof that the operator consented to giving up a workweave member's
 /// pinned commits that are in no clone, relinking its checkout onto the
 /// workweave's branch created at the canonical clone's HEAD. Minted from

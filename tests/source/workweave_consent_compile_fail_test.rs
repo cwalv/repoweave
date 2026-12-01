@@ -23,7 +23,7 @@ fn the_harness_can_delete_and_create_without_consent() {
         };
         use std::path::Path;
         pub fn delete(ws: &Path, p: &ProjectName, n: &WorkweaveName) {
-            let _ = delete_workweave(ws, p, n, None, None, None, None, &RemoteDeletes::default());
+            let _ = delete_workweave(ws, p, n, None, None, None, None, None, &RemoteDeletes::default());
         }
         pub fn create(ws: &Path, p: &ProjectName, n: &WorkweaveName) {
             let _ = create_workweave(CreateWorkweave {
@@ -56,7 +56,7 @@ fn delete_does_not_take_a_bool_for_discarding_uncommitted_work() {
         use repoweave::workweave::delete_workweave;
         use std::path::Path;
         pub fn delete(ws: &Path, p: &ProjectName, n: &WorkweaveName) {
-            let _ = delete_workweave(ws, p, n, None, true, None, None, &RemoteDeletes::default());
+            let _ = delete_workweave(ws, p, n, None, true, None, None, None, &RemoteDeletes::default());
         }
         "#,
     );

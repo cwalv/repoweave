@@ -241,6 +241,7 @@ fn activate_fails_when_name_collides_with_workweave_link() {
     let workweave = WorkweaveConfig {
         link: vec![".beads".to_string()],
         copy: vec![],
+        ..Default::default()
     };
     project_on_disk(root, "test-project");
     let session = WorkspaceSession::new(root);
@@ -272,6 +273,7 @@ fn check_emits_error_for_workweave_link_collision() {
     let workweave = WorkweaveConfig {
         link: vec![".beads".to_string()],
         copy: vec![],
+        ..Default::default()
     };
     project_on_disk(root, "test-project");
     let session = WorkspaceSession::new(root);
@@ -319,6 +321,7 @@ fn check_emits_one_error_per_collision() {
     let workweave = WorkweaveConfig {
         link: vec![".beads".to_string(), ".secrets".to_string()],
         copy: vec![],
+        ..Default::default()
     };
     project_on_disk(root, "test-project");
     let session = WorkspaceSession::new(root);
@@ -356,6 +359,7 @@ fn check_no_collision_when_workweave_link_empty() {
     let workweave = WorkweaveConfig {
         link: vec![],
         copy: vec![],
+        ..Default::default()
     };
     project_on_disk(root, "test-project");
     let session = WorkspaceSession::new(root);
@@ -387,6 +391,7 @@ fn check_no_collision_when_names_disjoint() {
     let workweave = WorkweaveConfig {
         link: vec![".beads".to_string()],
         copy: vec![],
+        ..Default::default()
     };
     let session = WorkspaceSession::new(root);
     let base = IntegrationContextBase::new(&session, &project, &cache, Some(&workweave));

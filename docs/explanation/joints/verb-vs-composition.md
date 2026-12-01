@@ -253,10 +253,11 @@ lands; delete one, keeping what has not landed; list them.
 Pass. `git worktree add` in every repo makes the checkouts and nothing that
 ties them together.
 
-### `rwv workweave set-default-create-basedir`, `rwv workweave set-link` and `rwv workweave set-copy`
+### `rwv workweave set-default-create-basedir`, `rwv workweave set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`
 
-Write where new workweaves go, and the `[workweave]` lists of gitignored
-paths a new workweave links or copies from its source.
+Write where new workweaves go, the `[workweave]` lists of gitignored
+paths a new workweave links or copies from its source, and what deleting a
+workweave may remove from its root without asking.
 
 - *rwv-owned state?* The workweave index and `rwv.toml` are written.
 

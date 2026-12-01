@@ -12696,6 +12696,7 @@ fn apply_finding_repairs(
                 None,
                 None,
                 None,
+                None,
                 &crate::deletion::RemoteDeletes::default(),
             ) {
                 Ok(_) => {

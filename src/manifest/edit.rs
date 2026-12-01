@@ -695,7 +695,7 @@ mod tests {
                 Box::new(|m: &mut Manifest| {
                     m.workweave = Some(WorkweaveConfig {
                         link: vec![".env".to_owned()],
-                        copy: Vec::new(),
+                        ..Default::default()
                     })
                 }),
             ),

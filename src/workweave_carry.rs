@@ -1,8 +1,8 @@
-//! `rwv workweave set-link` and `set-copy`: write the `[workweave]` lists of
-//! paths a new workweave takes from the workspace it is made from, and commit
+//! `rwv workweave set-link`, `set-copy`, `set-disposable` and
+//! `set-discard-unrecognized`: write the `[workweave]` settings, and commit
 //! only that change.
 
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, WorkweaveConfig};
 use crate::member_branch::Loaded;
 use crate::workspace::WorkspaceContext;
 
@@ -11,6 +11,9 @@ use crate::workspace::WorkspaceContext;
 pub enum Carried {
     Link,
     Copy,
+    Disposable,
+    /// The one setting that is not a list: `["true"]` or none.
+    DiscardUnrecognized,
 }
 
 impl Carried {
@@ -18,6 +21,8 @@ impl Carried {
         match self {
             Self::Link => "link",
             Self::Copy => "copy",
+            Self::Disposable => "disposable",
+            Self::DiscardUnrecognized => "discard-unrecognized",
         }
     }
 
@@ -25,6 +30,8 @@ impl Carried {
         match self {
             Self::Link => "workweave set-link",
             Self::Copy => "workweave set-copy",
+            Self::Disposable => "workweave set-disposable",
+            Self::DiscardUnrecognized => "workweave set-discard-unrecognized",
         }
     }
 
@@ -35,6 +42,12 @@ impl Carried {
             .map(|config| match self {
                 Self::Link => config.link.clone(),
                 Self::Copy => config.copy.clone(),
+                Self::Disposable => config.disposable.clone(),
+                Self::DiscardUnrecognized => config
+                    .discard_unrecognized
+                    .then(|| "true".to_owned())
+                    .into_iter()
+                    .collect(),
             })
             .unwrap_or_default()
     }
@@ -44,20 +57,25 @@ impl Carried {
         match self {
             Self::Link => config.link = paths.to_vec(),
             Self::Copy => config.copy = paths.to_vec(),
+            Self::Disposable => config.disposable = paths.to_vec(),
+            Self::DiscardUnrecognized => config.discard_unrecognized = !paths.is_empty(),
         }
-        manifest.workweave = (!config.link.is_empty() || !config.copy.is_empty()).then_some(config);
+        manifest.workweave = (config != WorkweaveConfig::default()).then_some(config);
     }
 }
 
-fn spelled(paths: &[String]) -> String {
-    match paths {
-        [] => "none".to_owned(),
+fn spelled(carried: Carried, paths: &[String]) -> String {
+    match (carried, paths) {
+        (Carried::DiscardUnrecognized, []) => "false".to_owned(),
+        (Carried::DiscardUnrecognized, _) => "true".to_owned(),
+        (_, []) => "none".to_owned(),
         _ => paths.join(", "),
     }
 }
 
-/// Execute `rwv workweave set-link|set-copy [<path>...]`: the list becomes
-/// exactly `paths`, none clearing it.
+/// Execute `rwv workweave set-link|set-copy|set-disposable [<path>...]` and
+/// `set-discard-unrecognized true|false`: the list becomes exactly `paths`, none
+/// clearing it; the setting is true for any path given.
 ///
 /// The working `rwv.toml` takes the change beside whatever else it holds, and
 /// one commit carries HEAD's file with only this change, so a list a hand edit
@@ -105,9 +123,12 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
             authored: &authored,
             message: &format!(
                 "{verb} {}\n\n  - workweave: {key} {} -> {}",
-                paths.join(" "),
-                spelled(&committed_was),
-                spelled(&paths)
+                match carried {
+                    Carried::DiscardUnrecognized => spelled(carried, &paths),
+                    _ => paths.join(" "),
+                },
+                spelled(carried, &committed_was),
+                spelled(carried, &paths)
             ),
             naming: crate::repin::Naming::Unnamed,
         },
@@ -115,13 +136,13 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
     if was == paths && !committed {
         eprintln!(
             "rwv {verb}: [workweave] {key} is already {}; nothing to change",
-            spelled(&paths)
+            spelled(carried, &paths)
         );
     } else {
         eprintln!(
             "rwv {verb}: [workweave] {key} {} -> {}",
-            spelled(&committed_was),
-            spelled(&paths)
+            spelled(carried, &committed_was),
+            spelled(carried, &paths)
         );
     }
     Ok(())

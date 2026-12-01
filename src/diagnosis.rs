@@ -411,7 +411,7 @@ const LOCK_DRIVER_REFUSED_BY: &str = "every verb that writes the project repo or
 before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it \
 composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` \
 and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, \
-`delete`, `set-link` and `set-copy`; `rwv doctor` reports it instead";
+`delete`, `set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`; `rwv doctor` reports it instead";
 
 const PRE_SCHEMA_ENTRY: &str = "The project's `rwv.toml` names member-entry keys an earlier \
 release wrote: `version` where `branch` is now expected, or `submodules` where \

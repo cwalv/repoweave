@@ -433,6 +433,8 @@ fn writes_project(command: Option<&Commands>) -> bool {
                 | WorkweaveAction::Delete { .. }
                 | WorkweaveAction::SetLink { .. }
                 | WorkweaveAction::SetCopy { .. }
+                | WorkweaveAction::SetDisposable { .. }
+                | WorkweaveAction::SetDiscardUnrecognized { .. }
         ),
         _ => false,
     }
@@ -1605,6 +1607,7 @@ pub fn run() -> anyhow::Result<()> {
                         discard_uncommitted,
                         discard_unlanded,
                         discard_unpublished,
+                        discard_unrecognized,
                         delete_remote,
                         delete_remote_unlanded,
                         json,
@@ -1627,6 +1630,7 @@ pub fn run() -> anyhow::Result<()> {
                             consent::DiscardUncommittedConsent::from_flag(discard_uncommitted),
                             consent::DiscardUnlandedConsent::from_flag(discard_unlanded),
                             consent::DiscardUnpublishedConsent::from_flag(discard_unpublished),
+                            consent::DiscardUnrecognizedConsent::from_flag(discard_unrecognized),
                             &crate::deletion::RemoteDeletes {
                                 landed: delete_remote,
                                 unlanded: delete_remote_unlanded,
@@ -1760,6 +1764,26 @@ pub fn run() -> anyhow::Result<()> {
                             project.map(crate::manifest::ProjectName::new).transpose()?;
                         let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
                         crate::workweave_carry::run(&ctx, carried, paths)?;
+                    }
+                    WorkweaveAction::SetDisposable { paths, project } => {
+                        let project_override =
+                            project.map(crate::manifest::ProjectName::new).transpose()?;
+                        let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                        crate::workweave_carry::run(
+                            &ctx,
+                            crate::workweave_carry::Carried::Disposable,
+                            paths,
+                        )?;
+                    }
+                    WorkweaveAction::SetDiscardUnrecognized { setting, project } => {
+                        let project_override =
+                            project.map(crate::manifest::ProjectName::new).transpose()?;
+                        let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+                        crate::workweave_carry::run(
+                            &ctx,
+                            crate::workweave_carry::Carried::DiscardUnrecognized,
+                            setting.then(|| "true".to_owned()).into_iter().collect(),
+                        )?;
                     }
                 }
             }
@@ -2214,16 +2238,22 @@ pub fn run() -> anyhow::Result<()> {
             jobs,
             project,
             discard_unpublished,
+            discard_unrecognized,
             do_continue,
             consent: _,
             take_as_finished: _,
         }) => {
-            if discard_unpublished && !do_continue {
-                crate::refuse!(
-                    RefusalKind::InapplicableFlag,
-                    "`--discard-unpublished` applies only with `--continue`, where a landing's \
-                     retire stopped over what the stores it removes hold, which that stop lists"
-                );
+            for (flag, given) in [
+                ("--discard-unpublished", discard_unpublished),
+                ("--discard-unrecognized", discard_unrecognized),
+            ] {
+                if given && !do_continue {
+                    crate::refuse!(
+                        RefusalKind::InapplicableFlag,
+                        "`{flag}` applies only with `--continue`, where a landing's retire \
+                         stopped over what that flag consents to, which that stop lists"
+                    );
+                }
             }
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override.clone(), binding)?;
@@ -2235,6 +2265,9 @@ pub fn run() -> anyhow::Result<()> {
                     allow_member_change,
                     discard_unpublished: consent::DiscardUnpublishedConsent::from_flag(
                         discard_unpublished,
+                    ),
+                    discard_unrecognized: consent::DiscardUnrecognizedConsent::from_flag(
+                        discard_unrecognized,
                     ),
                 }
             } else {
@@ -2621,6 +2654,16 @@ mod tests {
         ),
         ("workweave set-link", &["workweave", "set-link", "p"], true),
         ("workweave set-copy", &["workweave", "set-copy", "p"], true),
+        (
+            "workweave set-disposable",
+            &["workweave", "set-disposable", "p"],
+            true,
+        ),
+        (
+            "workweave set-discard-unrecognized",
+            &["workweave", "set-discard-unrecognized", "true"],
+            true,
+        ),
         ("doctor", &["doctor"], false),
         ("lock", &["lock"], true),
         ("status", &["status"], false),
@@ -2671,7 +2714,11 @@ mod tests {
                         | "workweave delete"
                         | "workweave set-link"
                         | "workweave set-copy"
-                ) && text.contains("`rwv workweave create`, `delete`, `set-link` and `set-copy`")
+                        | "workweave set-disposable"
+                        | "workweave set-discard-unrecognized"
+                ) && text.contains(
+                    "`rwv workweave create`, `delete`, `set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`",
+                )
             }
             "update" => spelling == "update --remote" && text.contains("`rwv update --remote`"),
             _ => text.contains(&format!("`rwv {spelling}`")),

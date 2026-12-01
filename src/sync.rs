@@ -6,7 +6,7 @@
 //! starting states.
 
 use crate::check::UnparseableProjectKind;
-use crate::cli::consent::DiscardUnpublishedConsent;
+use crate::cli::consent::{DiscardUnpublishedConsent, DiscardUnrecognizedConsent};
 use crate::diagnosis::{Report, State};
 use crate::manifest::{
     LockFile, Manifest, Project, ProjectName, RepoKey, RepoOperand, RepoPath, WorkweaveName,
@@ -3388,6 +3388,7 @@ struct OpContext<'a> {
     /// branches of it.
     retire_left: std::sync::atomic::AtomicBool,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
+    discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     jobs: usize,
     handler: &'a dyn OutputHandler,
     /// The landing's claim on its target, held until the target's workspace
@@ -3716,6 +3717,9 @@ pub enum SyncRequest {
         /// Consent to the retire removing stores with what no remote is
         /// confirmed to hold, for this run.
         discard_unpublished: Option<DiscardUnpublishedConsent>,
+        /// Consent to the retire removing the entries of the workweave's
+        /// root that nothing declares disposable, for this run.
+        discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     },
 }
 
@@ -3741,25 +3745,31 @@ fn run_machine(
     request: SyncRequest,
     handler: &dyn OutputHandler,
 ) -> anyhow::Result<()> {
-    let discard_unpublished = match &request {
+    let (discard_unpublished, discard_unrecognized) = match &request {
         SyncRequest::Continue {
             discard_unpublished,
+            discard_unrecognized,
             op,
             ..
         } => {
-            if discard_unpublished.is_some() && op.record.phase != op_state::OpPhase::Retire {
-                crate::refuse!(
-                    RefusalKind::InapplicableFlag,
-                    "`--discard-unpublished` applies only where this landing's retire stopped \
-                     over what the stores it removes hold, which that stop lists; this landing \
-                     is mid `{}`, and `{}` resumes it",
-                    op.record.phase,
-                    op_state::resume_command(op_state::OpVerb::Land)
-                );
+            for (flag, given) in [
+                ("--discard-unpublished", discard_unpublished.is_some()),
+                ("--discard-unrecognized", discard_unrecognized.is_some()),
+            ] {
+                if given && op.record.phase != op_state::OpPhase::Retire {
+                    crate::refuse!(
+                        RefusalKind::InapplicableFlag,
+                        "`{flag}` applies only where this landing's retire stopped over what \
+                         it consents to, which that stop lists; this landing is mid `{}`, and \
+                         `{}` resumes it",
+                        op.record.phase,
+                        op_state::resume_command(op_state::OpVerb::Land)
+                    );
+                }
             }
-            *discard_unpublished
+            (*discard_unpublished, *discard_unrecognized)
         }
-        SyncRequest::Fresh { .. } => None,
+        SyncRequest::Fresh { .. } => (None, None),
     };
     let mut ctx = match request {
         SyncRequest::Fresh {
@@ -3808,6 +3818,7 @@ fn run_machine(
         )?,
     };
     ctx.discard_unpublished = discard_unpublished;
+    ctx.discard_unrecognized = discard_unrecognized;
 
     // Reported before the first phase, so a run that fails partway still
     // describes the op it was running rather than the arguments it was
@@ -5397,6 +5408,7 @@ fn guard_and_mark<'a>(
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
         discard_unpublished: None,
+        discard_unrecognized: None,
         jobs,
         handler,
         project_vcs,
@@ -5733,6 +5745,7 @@ fn load_continuing_context<'a>(
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
         discard_unpublished: None,
+        discard_unrecognized: None,
         jobs: 1,
         handler,
         project_vcs,
@@ -9540,6 +9553,7 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 &ctx.cwd_project_dir,
                 landed_into(ctx, project)?,
                 ctx.discard_unpublished,
+                ctx.discard_unrecognized,
                 || release_records(views, ctx),
             )?;
             views.waited();
@@ -9864,6 +9878,7 @@ fn retire_workweave_after_landing(
     cwd_project_dir: &Path,
     landed_into: crate::records::BranchName,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
+    discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     before_delete: impl FnOnce(),
 ) -> anyhow::Result<RetiredWorkweave> {
     let resume = op_state::resume_command(op_state::OpVerb::Land);
@@ -9898,6 +9913,7 @@ fn retire_workweave_after_landing(
         workweave_dir,
         landed_into,
         discard_unpublished,
+        discard_unrecognized,
     )
     .context("--retire: workweave delete failed")?;
 

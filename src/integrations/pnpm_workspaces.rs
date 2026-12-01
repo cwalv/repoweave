@@ -326,7 +326,7 @@ impl Integration for PnpmWorkspaces {
         Ok(issues)
     }
 
-    fn install_outputs(&self) -> &'static [&'static str] {
+    fn tool_outputs(&self) -> &'static [&'static str] {
         &["node_modules"]
     }
 

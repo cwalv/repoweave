@@ -14,7 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::common;
+use repoweave::refusal::RefusalKind;
+
+use crate::common::{self, cli};
 
 const PROJECT: &str = "app";
 const LIB: &str = "local/owner/lib";
@@ -492,8 +494,8 @@ fn retire_refuses_over_untracked_work_in_a_checkout_no_member_covers() {
     );
 }
 
-/// The seat's root is removed whole: entries rwv did not create there are
-/// named in one line before they go, and nothing is refused for them.
+/// The seat's root holds entries nothing declares: a notes file and a
+/// directory.
 fn seat_root_holds_notes(weave: &Weave) -> PathBuf {
     let s1 = weave.seat("s1");
     std::fs::write(s1.join("NOTES.md"), "mine\n").unwrap();
@@ -502,31 +504,142 @@ fn seat_root_holds_notes(weave: &Weave) -> PathBuf {
     s1
 }
 
-const NAMED: &str = "with 2 entries rwv did not create: NOTES.md, scratch";
+fn refused_unrecognized(out: &Output) -> String {
+    cli::refused(out, RefusalKind::UnrecognizedRootEntries)
+}
 
 #[test]
-fn delete_names_the_root_entries_rwv_did_not_create_before_it_removes_them() {
+fn delete_refuses_root_entries_nothing_declares_and_the_flag_removes_them() {
     let weave = weave();
+    let s1 = seat_root_holds_notes(&weave);
+
+    let stderr = refused_unrecognized(&delete(&weave, &[]));
+    assert!(stderr.contains("NOTES.md, scratch"), "{stderr}");
+    assert!(
+        stderr.contains("rwv workweave delete s1 --discard-unrecognized"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(s1.join("NOTES.md")).ok(),
+        Some("mine\n".to_owned()),
+        "a refused delete removes nothing"
+    );
+    assert!(project_dir(&s1).join("rwv.toml").is_file());
+
+    let out = delete(&weave, &["--discard-unrecognized"]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
+#[test]
+fn retire_lands_then_refuses_root_entries_nothing_declares_and_continue_with_the_flag_retires() {
+    let weave = weave();
+    let s1 = seat_root_holds_notes(&weave);
+    let lib = common::under(&s1, LIB);
+    std::fs::write(lib.join("landed.txt"), "landed\n").unwrap();
+    common::git_in(&lib, &["add", "landed.txt"]);
+    common::git_in(&lib, &["commit", "-qm", "seat work"]);
+
+    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+    assert!(stderr.contains("the landing is done"), "{stderr}");
+    assert!(
+        stderr.contains("rwv land --continue --discard-unrecognized"),
+        "{stderr}"
+    );
+    assert!(s1.join("NOTES.md").exists(), "the seat stays");
+    assert!(
+        common::under(&weave.root, LIB).join("landed.txt").exists(),
+        "the landing completed"
+    );
+
+    let out = run(&s1, &["land", "--continue", "--discard-unrecognized"]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
+#[test]
+fn land_refuses_the_discard_flag_outside_a_continue() {
+    let weave = weave();
+    let s1 = seat_root_holds_notes(&weave);
+    let out = run(&s1, &["land", "--retire", "--discard-unrecognized"]);
+    cli::refused(&out, RefusalKind::InapplicableFlag);
+    assert!(s1.join("NOTES.md").exists());
+}
+
+#[test]
+fn a_project_that_sets_discard_unrecognized_deletes_without_the_flag() {
+    let weave = weave();
+    succeed(
+        &weave.root,
+        &["workweave", "set-discard-unrecognized", "true"],
+    );
     let s1 = seat_root_holds_notes(&weave);
 
     let out = delete(&weave, &[]);
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
-    assert!(stderr.contains(NAMED), "{stderr}");
+    assert!(stderr.contains("NOTES.md, scratch"), "{stderr}");
     assert!(!s1.exists());
 }
 
 #[test]
-fn retire_names_the_root_entries_rwv_did_not_create_before_it_removes_them() {
+fn a_declared_disposable_path_goes_without_the_flag_and_the_rest_still_refuses() {
     let weave = weave();
+    succeed(&weave.root, &["workweave", "set-disposable", "scratch"]);
     let s1 = seat_root_holds_notes(&weave);
 
-    let out = run(&s1, &["land", "--retire"]);
+    let stderr = refused_unrecognized(&delete(&weave, &[]));
+    assert!(stderr.contains("NOTES.md"), "{stderr}");
+    assert!(!stderr.contains("scratch,"), "{stderr}");
+    std::fs::remove_file(s1.join("NOTES.md")).unwrap();
 
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{stderr}");
-    assert!(stderr.contains(NAMED), "{stderr}");
+    let out = delete(&weave, &[]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
+#[test]
+fn a_linked_entry_goes_and_its_source_stays() {
+    let weave = weave();
+    let shared = weave.root.join("shared-cache");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("blob"), "x\n").unwrap();
+    succeed(&weave.root, &["workweave", "set-link", "shared-cache"]);
+    let s1 = weave.seat("s1");
+    assert!(std::fs::symlink_metadata(s1.join("shared-cache")).is_ok());
+
+    let out = delete(&weave, &[]);
+
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+    assert!(
+        shared.join("blob").exists(),
+        "the link's target is untouched"
+    );
+}
+
+#[test]
+fn a_copied_entry_goes_while_identical_to_its_source_and_refuses_once_modified() {
+    let weave = weave();
+    std::fs::create_dir_all(weave.root.join("seed")).unwrap();
+    std::fs::write(weave.root.join("seed").join("a"), "1\n").unwrap();
+    std::fs::write(weave.root.join(".env"), "K=1\n").unwrap();
+    succeed(&weave.root, &["workweave", "set-copy", "seed", ".env"]);
+    let s1 = weave.seat("s1");
+    assert_eq!(
+        std::fs::read_to_string(s1.join("seed").join("a")).ok(),
+        Some("1\n".to_owned())
+    );
+
+    std::fs::write(s1.join("seed").join("a"), "changed\n").unwrap();
+    let stderr = refused_unrecognized(&delete(&weave, &[]));
+    assert!(stderr.contains("seed"), "{stderr}");
+    assert!(!stderr.contains(".env"), "{stderr}");
+
+    std::fs::write(s1.join("seed").join("a"), "1\n").unwrap();
+    let out = delete(&weave, &[]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(!s1.exists());
 }
 
@@ -539,7 +652,7 @@ fn delete_of_a_root_holding_only_what_rwv_made_names_nothing() {
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
-    assert!(!stderr.contains("rwv did not create"), "{stderr}");
+    assert!(!stderr.contains("nothing declares"), "{stderr}");
     assert!(!s1.exists());
 }
 
@@ -616,24 +729,73 @@ fn retire_names_none_of_the_links_rwv_surfaced_or_what_its_install_hooks_made() 
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
-    assert!(!stderr.contains("rwv did not create"), "{stderr}");
+    assert!(!stderr.contains("nothing declares"), "{stderr}");
     assert!(!s1.exists());
 }
 
 #[test]
-fn retire_beside_rwvs_surfaced_links_names_only_what_the_operator_left() {
+fn retire_beside_rwvs_surfaced_links_refuses_only_over_what_the_operator_left() {
     let weave = weave();
     let s1 = cargo_seat(&weave);
     std::fs::write(s1.join("NOTE-AT-ROOT.md"), "mine\n").unwrap();
 
-    let out = run(&s1, &["land", "--retire"]);
+    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
 
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("with 1 entries rwv did not create: NOTE-AT-ROOT.md\n"),
+        stderr.contains(
+            "holds 1 entries at its root that nothing declares disposable: NOTE-AT-ROOT.md."
+        ),
         "{stderr}"
     );
+}
+
+/// Classification is by declaration alone: a directory named like a build
+/// directory is unrecognized unless an enabled integration declares it.
+#[test]
+fn a_build_looking_directory_nothing_declares_still_refuses() {
+    let weave = weave();
+    for integration in [
+        "cargo-workspace",
+        "npm-workspaces",
+        "pnpm-workspaces",
+        "uv-workspace",
+    ] {
+        succeed(
+            &weave.root,
+            &["integration", "set-enabled", integration, "false"],
+        );
+    }
+    let s1 = weave.seat("s1");
+    for name in ["target", "target2", "build", "node_modules"] {
+        std::fs::create_dir_all(s1.join(name)).unwrap();
+        std::fs::write(s1.join(name).join("x"), "x\n").unwrap();
+    }
+
+    let stderr = refused_unrecognized(&delete(&weave, &[]));
+
+    assert!(
+        stderr.contains("build, node_modules, target, target2."),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_cargo_target_directory_goes_where_the_cargo_integration_owns_it_and_target2_does_not() {
+    let weave = weave();
+    let s1 = cargo_seat(&weave);
+    std::fs::create_dir_all(s1.join("target").join("debug")).unwrap();
+    std::fs::create_dir_all(s1.join("target2")).unwrap();
+
+    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+    assert!(
+        stderr.contains("nothing declares disposable: target2."),
+        "{stderr}"
+    );
+
+    std::fs::remove_dir_all(s1.join("target2")).unwrap();
+    let out = run(&s1, &["land", "--continue"]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
 }
 
 /// The cargo-config surface, written for a compiler wrapper on `PATH`: rwv
@@ -659,7 +821,7 @@ fn retire_names_no_directory_rwv_made_only_to_hold_links_it_surfaced() {
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
-    assert!(!stderr.contains("rwv did not create"), "{stderr}");
+    assert!(!stderr.contains("nothing declares"), "{stderr}");
     assert!(!s1.exists());
 }
 
@@ -675,22 +837,20 @@ fn a_retire_whose_landing_relocks_names_none_of_the_cargo_files_rwv_surfaced() {
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
-    assert!(!stderr.contains("rwv did not create"), "{stderr}");
+    assert!(!stderr.contains("nothing declares"), "{stderr}");
     assert!(!s1.exists());
 }
 
 #[test]
-fn retire_names_a_directory_of_surfaced_links_holding_an_operator_file() {
+fn retire_refuses_a_directory_of_surfaced_links_holding_an_operator_file() {
     let weave = weave();
     let s1 = cargo_config_seat(&weave);
     std::fs::write(s1.join(".cargo").join("notes.txt"), "mine\n").unwrap();
 
-    let out = run(&s1, &["land", "--retire"]);
+    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
 
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("with 1 entries rwv did not create: .cargo\n"),
+        stderr.contains("nothing declares disposable: .cargo."),
         "{stderr}"
     );
 }

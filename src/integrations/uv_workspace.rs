@@ -599,7 +599,7 @@ impl Integration for UvWorkspace {
         ))
     }
 
-    fn install_outputs(&self) -> &'static [&'static str] {
+    fn tool_outputs(&self) -> &'static [&'static str] {
         &[".venv"]
     }
 

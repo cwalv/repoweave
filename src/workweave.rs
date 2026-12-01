@@ -34,6 +34,7 @@ const PRE_FLAT_BRIDGE: &str = "0.25.0";
 
 use crate::cli::consent::{
     DiscardUncommittedConsent, DiscardUnlandedConsent, DiscardUnpublishedConsent,
+    DiscardUnrecognizedConsent,
 };
 use crate::manifest::{
     LockFile, Manifest, ProjectName, RepoPath, Role, SubmoduleRecursion, WorkweaveId, WorkweaveName,
@@ -4729,6 +4730,7 @@ pub fn delete_workweave(
     discard_uncommitted: Option<DiscardUncommittedConsent>,
     discard_unlanded: Option<DiscardUnlandedConsent>,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
+    discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     remote_deletes: &crate::deletion::RemoteDeletes,
 ) -> anyhow::Result<WorkweaveDeletion> {
     let views = &crate::views::Views::new();
@@ -4775,6 +4777,7 @@ pub fn delete_workweave(
         discard_uncommitted,
         discard_unlanded,
         discard_unpublished,
+        discard_unrecognized,
         remote_deletes,
         Deleter::Operator,
     )
@@ -5097,6 +5100,7 @@ pub(crate) fn delete_workweave_for_retire(
     workweave_dir: &Path,
     landed_into: crate::records::BranchName,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
+    discard_unrecognized: Option<DiscardUnrecognizedConsent>,
 ) -> anyhow::Result<WorkweaveDeletion> {
     crate::workspace::require_agreement(
         views,
@@ -5113,6 +5117,7 @@ pub(crate) fn delete_workweave_for_retire(
         None,
         None,
         discard_unpublished,
+        discard_unrecognized,
         &crate::deletion::RemoteDeletes::default(),
         Deleter::RetiringOp { landed_into },
     )
@@ -5198,42 +5203,85 @@ enum Deleter {
     },
 }
 
-/// Say, before the workweave's root goes whole, which of its entries rwv did
-/// not create: none of the project, a member's first path component, a file
-/// an integration owns, a link rwv surfaced, what an enabled integration's
-/// install hook makes, or rwv's own state.
-fn name_foreign_root_entries(workweave_dir: &Path, project: &ProjectName, primary: &Manifest) {
+/// What deleting a workweave's root removes that nothing declares disposable.
+struct RootJudgment {
+    /// The entries of the root, sorted, that no declaration covers.
+    unrecognized: Vec<String>,
+    /// The project sets `discard-unrecognized`, so they go without the flag.
+    discarded_by_default: bool,
+}
+
+/// Judge each entry of the workweave's root by declaration alone: the project
+/// itself, a member's first path component, a file an integration owns, a
+/// link rwv surfaced, what an enabled integration's tools generate at the
+/// root, rwv's own state, a `[workweave]` `link` or `disposable` entry, and a
+/// `copy` entry still identical to the copy of it its source holds. Nothing
+/// is judged by age, size or name.
+fn judge_root_entries(
+    workweave_dir: &Path,
+    project: &ProjectName,
+    primary: &Manifest,
+) -> RootJudgment {
     let own = load_manifest(workweave_dir, project).ok();
+    let manifests: Vec<&Manifest> = [Some(primary), own.as_ref()]
+        .into_iter()
+        .flatten()
+        .collect();
     let mut made: std::collections::BTreeSet<String> =
         std::collections::BTreeSet::from([crate::workspace::PROJECTS_DIR.to_owned()]);
+    let mut declared: Vec<(PathBuf, Option<PathBuf>)> = Vec::new();
     let builtin = crate::integrations::builtin_integrations();
     let integrations: Vec<&dyn crate::integration::Integration> =
         builtin.iter().map(|b| b.as_ref()).collect();
     let default_config = crate::manifest::IntegrationConfig::default();
-    for manifest in [Some(primary), own.as_ref()].into_iter().flatten() {
+    for manifest in &manifests {
         made.extend(
             crate::integration_runner::enabled_integrations(
                 &integrations,
                 manifest,
                 &default_config,
             )
-            .flat_map(|(integration, _)| integration.install_outputs().iter())
+            .flat_map(|(integration, _)| integration.tool_outputs().iter())
             .map(|name| (*name).to_owned()),
         );
-        made.extend(manifest.iter_entries().filter_map(|(path, _)| {
-            path.as_path()
-                .components()
-                .next()
-                .map(|first| first.as_os_str().to_string_lossy().into_owned())
-        }));
-        made.extend(
-            crate::activate::owned_paths(workweave_dir, project, manifest)
+        declared.extend(
+            manifest
+                .iter_entries()
+                .map(|(path, _)| (path.as_path().to_path_buf(), None)),
+        );
+        declared.extend(
+            member_depth_checkouts(workweave_dir, manifest)
                 .into_iter()
-                .filter_map(|path| path.split('/').next().map(str::to_owned)),
+                .flatten()
+                .map(|checkout| (checkout.repo_path.as_path().to_path_buf(), None)),
         );
     }
+    let copy_source = crate::workspace::WorkweaveMarker::read(workweave_dir)
+        .ok()
+        .flatten()
+        .map(|marker| marker.parent().as_path().to_path_buf());
+    for config in manifests.iter().filter_map(|m| m.workweave.as_ref()) {
+        for path in config.link.iter().chain(&config.disposable) {
+            declared.push((PathBuf::from(path), None));
+        }
+        if let Some(source) = &copy_source {
+            declared.extend(
+                config
+                    .copy
+                    .iter()
+                    .map(|path| (PathBuf::from(path), Some(source.join(path)))),
+            );
+        }
+    }
+    let discarded_by_default = manifests
+        .iter()
+        .filter_map(|m| m.workweave.as_ref())
+        .any(|config| config.discard_unrecognized);
     let Ok(entries) = std::fs::read_dir(workweave_dir) else {
-        return;
+        return RootJudgment {
+            unrecognized: Vec::new(),
+            discarded_by_default,
+        };
     };
     let names: Vec<String> = entries
         .flatten()
@@ -5247,30 +5295,135 @@ fn name_foreign_root_entries(workweave_dir: &Path, project: &ProjectName, primar
             .cloned()
             .collect::<Vec<_>>(),
     );
-    let mut foreign: Vec<String> = names
+    let mut unrecognized: Vec<String> = names
         .into_iter()
         .filter(|name| !made.contains(name) && !name.starts_with(".rwv"))
+        .filter(|name| !declared_in_full(workweave_dir, Path::new(name), &declared))
         .collect();
-    if foreign.is_empty() {
-        return;
+    unrecognized.sort();
+    RootJudgment {
+        unrecognized,
+        discarded_by_default,
     }
-    foreign.sort();
-    const SHOWN: usize = 5;
-    let more = match foreign.len().saturating_sub(SHOWN) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
+}
+
+/// Whether `rel` under `root` is covered by `declared`, each a path and, for a
+/// copy, the source it must still equal: itself declared, or a directory every
+/// entry of which is covered.
+fn declared_in_full(root: &Path, rel: &Path, declared: &[(PathBuf, Option<PathBuf>)]) -> bool {
+    if let Some((_, source)) = declared.iter().find(|(path, _)| path == rel) {
+        return source
+            .as_ref()
+            .is_none_or(|source| same_tree(&root.join(rel), source));
+    }
+    if !declared.iter().any(|(path, _)| path.starts_with(rel)) {
+        return false;
+    }
+    let at = root.join(rel);
+    if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(&at) else {
+        return false;
     };
-    eprintln!(
-        "rwv: removing {} whole, with {} entries rwv did not create: {}{more}",
-        workweave_dir.display(),
-        foreign.len(),
-        foreign
+    entries
+        .flatten()
+        .all(|entry| declared_in_full(root, &rel.join(entry.file_name()), declared))
+}
+
+/// Whether `a` and `b` hold the same bytes at every path, link targets
+/// included.
+fn same_tree(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) else {
+        return false;
+    };
+    if ma.is_dir() && mb.is_dir() {
+        let names = |dir: &Path| -> Option<std::collections::BTreeSet<std::ffi::OsString>> {
+            Some(
+                std::fs::read_dir(dir)
+                    .ok()?
+                    .flatten()
+                    .map(|e| e.file_name())
+                    .collect(),
+            )
+        };
+        return match (names(a), names(b)) {
+            (Some(left), Some(right)) => {
+                left == right
+                    && left
+                        .iter()
+                        .all(|name| same_tree(&a.join(name), &b.join(name)))
+            }
+            _ => false,
+        };
+    }
+    if ma.is_symlink() || mb.is_symlink() {
+        return ma.is_symlink()
+            && mb.is_symlink()
+            && std::fs::read_link(a).ok() == std::fs::read_link(b).ok();
+    }
+    ma.is_file() && mb.is_file() && std::fs::read(a).ok() == std::fs::read(b).ok()
+}
+
+const ENTRIES_SHOWN: usize = 20;
+
+fn listed_entries(entries: &[String]) -> String {
+    let more = match entries.len().saturating_sub(ENTRIES_SHOWN) {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
+    format!(
+        "{}{more}",
+        entries
             .iter()
-            .take(SHOWN)
+            .take(ENTRIES_SHOWN)
             .map(String::as_str)
             .collect::<Vec<_>>()
             .join(", ")
-    );
+    )
+}
+
+/// The refusal for entries of a workweave's root that nothing declares
+/// disposable: it removes nothing, and names each way forward.
+fn refuse_unrecognized_entries(
+    workweave_dir: &Path,
+    name: &WorkweaveName,
+    entries: &[String],
+    deleter: &Deleter,
+) -> anyhow::Error {
+    let (consequence, resume, flagged) = match deleter {
+        Deleter::Operator => (
+            "Nothing was removed.",
+            format!("rwv workweave delete {}", name.as_str()),
+            format!(
+                "rwv workweave delete {} --discard-unrecognized",
+                name.as_str()
+            ),
+        ),
+        Deleter::RetiringOp { .. } => {
+            let resume = crate::op_state::resume_command(crate::op_state::OpVerb::Land);
+            (
+                "--retire: the landing is done and the workweave was not deleted.",
+                resume.clone(),
+                format!("{resume} --discard-unrecognized"),
+            )
+        }
+    };
+    crate::refusal::refusal(
+        RefusalKind::UnrecognizedRootEntries,
+        format!(
+            "workweave `{}` ({}) holds {} entries at its root that nothing declares \
+             disposable: {}.\n{consequence} Either:\n  - move what you want to keep, then \
+             `{resume}`\n  - `{flagged}` removes them, with no backup\n  - \
+             `rwv workweave set-disposable <path>...` declares paths this project's workweaves \
+             lose without asking; `rwv workweave set-discard-unrecognized true` does so for \
+             every entry",
+            name.as_str(),
+            workweave_dir.display(),
+            entries.len(),
+            listed_entries(entries),
+        ),
+    )
 }
 
 /// Whether `name` at `root` is a directory holding files, every one of them,
@@ -5319,6 +5472,7 @@ fn delete_workweave_inner_at(
     discard_uncommitted: Option<DiscardUncommittedConsent>,
     discard_unlanded: Option<DiscardUnlandedConsent>,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
+    discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     remote_deletes: &crate::deletion::RemoteDeletes,
     deleter: Deleter,
 ) -> anyhow::Result<WorkweaveDeletion> {
@@ -5402,6 +5556,22 @@ fn delete_workweave_inner_at(
         }
     }
     refusals.into_result()?;
+    let root = match workweave_dir.exists() {
+        true => judge_root_entries(&workweave_dir, project, &manifest),
+        false => RootJudgment {
+            unrecognized: Vec::new(),
+            discarded_by_default: false,
+        },
+    };
+    let discarding = discard_unrecognized.is_some() || root.discarded_by_default;
+    if !discarding && !root.unrecognized.is_empty() {
+        return Err(refuse_unrecognized_entries(
+            &workweave_dir,
+            name,
+            &root.unrecognized,
+            &deleter,
+        ));
+    }
     judge_nested_stores(
         views,
         ws_root,
@@ -5652,7 +5822,15 @@ fn delete_workweave_inner_at(
     // cannot be proven outside, and stepping out of it is harmless. The live cwd — not the resolved origin — is the subject on
     // purpose: `-C` points the origin elsewhere while the handle stays put.
     if workweave_dir.exists() {
-        name_foreign_root_entries(&workweave_dir, project, &manifest);
+        if !root.unrecognized.is_empty() {
+            eprintln!(
+                "rwv: discarding {} entries of {} that nothing declares disposable, with no \
+                 backup: {}",
+                root.unrecognized.len(),
+                workweave_dir.display(),
+                listed_entries(&root.unrecognized)
+            );
+        }
         let cwd_inside = match (
             std::env::current_dir().and_then(|d| CanonicalPath::existing(&d)),
             CanonicalPath::existing(&workweave_dir),
@@ -6088,6 +6266,7 @@ pub fn handle_claude_hook() -> anyhow::Result<()> {
                         marker.project(),
                         &name,
                         Some(Path::new(&worktree_path)),
+                        None,
                         None,
                         None,
                         None,

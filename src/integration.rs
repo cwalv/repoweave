@@ -945,9 +945,11 @@ pub trait Integration {
         Ok(false)
     }
 
-    /// The entries [`Integration::activate_hook`]'s tool makes at the
-    /// workspace root, which rwv therefore counts as its own there.
-    fn install_outputs(&self) -> &'static [&'static str] {
+    /// The entries this integration's tool generates at the weave root,
+    /// which deleting a workweave removes without asking. The one
+    /// declaration that judgment needs from an integration, so it widens
+    /// this method rather than adding one.
+    fn tool_outputs(&self) -> &'static [&'static str] {
         &[]
     }
 

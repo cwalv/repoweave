@@ -992,7 +992,7 @@ const MEMBER_KEYS: &[&str] = &[
 ];
 
 /// The keys `[workweave]` takes.
-const WORKWEAVE_KEYS: &[&str] = &["link", "copy"];
+const WORKWEAVE_KEYS: &[&str] = &["link", "copy", "disposable", "discard-unrecognized"];
 
 /// A key `rwv.toml` does not take, where it stood, and the value written
 /// under it.
@@ -1081,6 +1081,11 @@ impl UnknownKey {
             KeyPlace::Workweave => {
                 let verb = match nearest_key(&self.key, WORKWEAVE_KEYS)? {
                     "link" => "set-link",
+                    "disposable" => "set-disposable",
+                    "discard-unrecognized" => {
+                        let on = matches!(&self.value, toml::Value::Boolean(true));
+                        return Some(format!("rwv workweave set-discard-unrecognized {}", on));
+                    }
                     _ => "set-copy",
                 };
                 let paths: Vec<String> = match &self.value {
@@ -1937,6 +1942,22 @@ pub struct WorkweaveConfig {
     /// Paths to copy from primary to workweave (local config).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub copy: Vec<String>,
+
+    /// Paths at a workweave's root that deleting the workweave may remove
+    /// without asking, though rwv did not make them (`rwv workweave
+    /// set-disposable`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disposable: Vec<String>,
+
+    /// Whether deleting a workweave removes the entries of its root nothing
+    /// above declares, with no `--discard-unrecognized` (`rwv workweave
+    /// set-discard-unrecognized`).
+    #[serde(
+        default,
+        rename = "discard-unrecognized",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub discard_unrecognized: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -4474,6 +4495,8 @@ role = "owned"
         let original = WorkweaveConfig {
             link: vec!["target/".to_string(), ".cargo/registry".to_string()],
             copy: vec![".env".to_string(), ".vscode/settings.json".to_string()],
+            disposable: vec!["notes".to_string()],
+            discard_unrecognized: true,
         };
         let text = toml::to_string(&original).unwrap();
         let restored: WorkweaveConfig = toml::from_str(&text).unwrap();

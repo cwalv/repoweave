@@ -155,6 +155,21 @@ from the workspace a new workweave is made from. The list becomes exactly the
 paths named; naming none clears it. Commits only this change. Takes
 `--project <name>`.
 
+### `rwv workweave set-disposable [<path>...]` and `set-discard-unrecognized <true|false>`
+
+`set-disposable` writes the `[workweave]` `disposable` list of the project's
+`rwv.toml`: the paths, relative to the weave root, that deleting a workweave
+removes without asking though rwv did not make them. The list becomes exactly
+the paths named; naming none clears it.
+
+`set-discard-unrecognized` writes the `[workweave]` `discard-unrecognized`
+setting. `true` makes deleting a workweave of the project remove every entry of
+its root that nothing declares disposable, as `--discard-unrecognized` does,
+with no backup; `false`, the default, refuses them. There is no setting for
+every project.
+
+Each commits only its change and takes `--project <name>`.
+
 ### `rwv workweave set-default-create-basedir <path>`
 
 Record the default basedir for the project — the directory `create` places
@@ -178,7 +193,7 @@ project the verb resolves to; another project's address is refused
 Delete a workweave, and apply the deletion rule to its branches.
 
 ```
-rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
+rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--discard-unrecognized] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
 ```
 
 Refuses, before it changes anything, if:
@@ -190,13 +205,21 @@ Refuses, before it changes anything, if:
   commits`).
 - The workweave's branch is a feature other branches' records land into
   (`target` `dependents`), or is checked out in another workspace (`checkout`).
+- The workweave's root holds entries nothing declares disposable
+  (`unrecognized-root-entries`). Disposable by declaration alone: rwv's own
+  files, the paths an enabled integration generates at the root (cargo's
+  `target`, `node_modules`, `.venv`), the `[workweave]` `link` entries, `copy`
+  entries still byte-identical to their source, and the `disposable` list. The
+  refusal lists the rest. `--discard-unrecognized` removes them, with no
+  backup, and the project's `discard-unrecognized` setting makes that the
+  default; `rwv land --retire` lands, then stops with the workweave in place,
+  and `rwv land --continue --discard-unrecognized` finishes it.
 
 It then removes the worktrees, prunes their registrations and removes the
-workweave directory whole: what its root holds outside the repos is scratch
-that goes with the workweave, and ignored files in a checkout go with it, as
-they do when the VCS removes a working tree. Before it removes the directory
-it names, in one line, the entries of its root rwv did not create (how many,
-and the first few); nothing there refuses the delete. The workweave's own branches are the rule's: the branch
+workweave directory whole: ignored files in a checkout go with it, as they do
+when the VCS removes a working tree, and the entries of the root that
+`--discard-unrecognized` or the project's setting consents to, named in one line
+before they go. The workweave's own branches are the rule's: the branch
 the workweave is aligned for, when its record is a feature, and the branch of
 that name in each member that lists it.
 
@@ -268,11 +291,13 @@ path of the directory it is in, one per line.
 
 ```
 rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--at <rev>] [--dir <path> | --basedir <path>] [--project <name>] [--no-materialize]
-rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
+rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--discard-unrecognized] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
 rwv workweave list [--json] [--project <name>]
 rwv workweave set-default-create-basedir <path> [--project <name>]
 rwv workweave set-link [<path>...] [--project <name>]
 rwv workweave set-copy [<path>...] [--project <name>]
+rwv workweave set-disposable [<path>...] [--project <name>]
+rwv workweave set-discard-unrecognized <true|false> [--project <name>]
 rwv workweave --hook-mode create <name> [...]
 rwv workweave --claude-hook
 ```

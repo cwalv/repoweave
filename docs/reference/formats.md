@@ -4,7 +4,7 @@ Reference for the on-disk files repoweave reads and writes.
 
 ## `rwv.toml` — project manifest
 
-The source of truth for which repos belong to a project. Committed in the project repo at `projects/<name>/rwv.toml`. Every change to it has a verb (`rwv member …`, `rwv integration …`, `rwv workweave set-link` and `set-copy`, `rwv branch set-history`, `rwv lock --commit`), and the file stays plain enough to read and edit: a hand edit is recoverable, and the next verb converges whatever it left. rwv writes the rest.
+The source of truth for which repos belong to a project. Committed in the project repo at `projects/<name>/rwv.toml`. Every change to it has a verb (`rwv member …`, `rwv integration …`, `rwv workweave set-link`, `set-copy`, `set-disposable` and `set-discard-unrecognized`, `rwv branch set-history`, `rwv lock --commit`), and the file stays plain enough to read and edit: a hand edit is recoverable, and the next verb converges whatever it left. rwv writes the rest.
 
 ```toml
 history = "linear"
@@ -144,8 +144,10 @@ copy = [".cache/build-seed"]
 |---|---|---|
 | `link` | no | Gitignored paths to symlink from the source workspace into the new workweave. |
 | `copy` | no | Gitignored paths to deep-copy from the source workspace into the new workweave. |
+| `disposable` | no | Paths at a workweave's root that deleting it removes without asking, though rwv did not make them. |
+| `discard-unrecognized` | no | `true` makes deleting a workweave of the project remove the entries of its root nothing declares disposable, with no backup. Default `false`: they refuse the delete. |
 
-`rwv workweave set-link [<path>...]` and `rwv workweave set-copy [<path>...]` write each list, naming none to clear it.
+`rwv workweave set-link [<path>...]`, `rwv workweave set-copy [<path>...]` and `rwv workweave set-disposable [<path>...]` write each list, naming none to clear it; `rwv workweave set-discard-unrecognized <true|false>` writes the setting.
 
 Both lists default to empty and only apply to gitignored artifacts (secrets, local caches, local overrides). Tracked files inside member repositories do not need to be listed here: `rwv workweave create` provisions every member as a git worktree and automatically shares file storage with the source checkout via copy-on-write reflinks (or hardlinks for read-only `reference` files on Linux) when the filesystem supports them.
 

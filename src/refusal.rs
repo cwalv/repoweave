@@ -147,6 +147,9 @@ pub enum RefusalKind {
     /// A directory inside a workspace being removed belongs to another user
     /// and denies this one the access emptying it needs.
     UnremovableEntries,
+    /// A workweave's root holds entries nothing declares disposable, no
+    /// consent given to discard them.
+    UnrecognizedRootEntries,
     /// Two paths both claim to be this workweave.
     RegistryPathDisagreement,
 

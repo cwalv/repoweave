@@ -1,5 +1,5 @@
 //! The `rwv.toml` changes whose verbs are `rwv workweave set-link`, `rwv
-//! workweave set-copy` and `rwv integration set --unset`: each writes its key,
+//! workweave set-copy`, `set-disposable`, `set-discard-unrecognized` and `rwv integration set --unset`: each writes its key,
 //! commits only that, and running it again over the same value changes
 //! nothing.
 
@@ -65,6 +65,36 @@ fn set_link_and_set_copy_write_the_workweave_lists_and_none_clears_them() {
     assert!(
         !committed(ws).contains_key("workweave"),
         "both lists cleared leave no [workweave] table"
+    );
+}
+
+#[test]
+fn set_disposable_and_set_discard_unrecognized_write_their_keys_and_clear_them() {
+    let w = common::build_workspace(PROJECT, &[(LIB, "owned")]);
+    let ws = &w.workspace;
+
+    rwv(ws, &["workweave", "set-disposable", "notes", "scratch"]);
+    rwv(ws, &["workweave", "set-discard-unrecognized", "true"]);
+    clean(ws);
+    let table = committed(ws);
+    assert_eq!(
+        table["workweave"]["disposable"],
+        toml::Value::Array(vec!["notes".into(), "scratch".into()])
+    );
+    assert_eq!(
+        table["workweave"]["discard-unrecognized"],
+        toml::Value::Boolean(true)
+    );
+
+    let again = rwv(ws, &["workweave", "set-discard-unrecognized", "true"]);
+    assert!(again.contains("nothing to change"), "{again}");
+
+    rwv(ws, &["workweave", "set-disposable"]);
+    rwv(ws, &["workweave", "set-discard-unrecognized", "false"]);
+    clean(ws);
+    assert!(
+        !committed(ws).contains_key("workweave"),
+        "both cleared leave no [workweave] table"
     );
 }
 

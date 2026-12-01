@@ -30,7 +30,8 @@ teach the hand edit as the workflow.
 | the top-level `history`, or a member's | `rwv branch set-history [--repo <path>]` |
 | `[integrations.<name>]` `enabled` | `rwv integration set-enabled` |
 | any other integration key | `rwv integration set`, `--unset` to remove it |
-| `[workweave]` `link` and `copy` | `rwv workweave set-link`, `rwv workweave set-copy` |
+| `[workweave]` `link`, `copy` and `disposable` | `rwv workweave set-link`, `rwv workweave set-copy`, `rwv workweave set-disposable` |
+| `[workweave]` `discard-unrecognized` | `rwv workweave set-discard-unrecognized` |
 | a hand edit of any of these, committed | `rwv lock --commit` |
 | member-entry keys an earlier release wrote, and the retired `[lock]` table | `rwv doctor --fix` |
 

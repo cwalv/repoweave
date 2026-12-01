@@ -615,6 +615,11 @@ pub enum Commands {
         /// --discard-unpublished` does
         #[arg(long)]
         discard_unpublished: bool,
+        /// With `--continue`, retire the workweave even if its root holds entries nothing
+        /// declares disposable, as `rwv workweave delete --discard-unrecognized` does; no
+        /// restore point is kept
+        #[arg(long)]
+        discard_unrecognized: bool,
         /// With `--continue`, take the branch of each repo whose replay result its record cannot account for (a plan edited by hand, a record file deleted, commits the replay did not make) as the integration's result, as it stands: the relock pins it, and no pin is moved by a guess at which commit became which. Journaled per repo with the tip it took
         #[arg(long, requires = "do_continue")]
         take_as_finished: bool,
@@ -1552,6 +1557,13 @@ pub enum WorkweaveAction {
         /// restore point is kept: it would go with the store
         #[arg(long)]
         discard_unpublished: bool,
+        /// Delete the entries of the workweave's root that nothing declares
+        /// disposable (rwv's own files, what an integration generates, the
+        /// `[workweave]` `link` entries, `copy` entries still identical to
+        /// their source, and the `disposable` list), which the delete
+        /// otherwise refuses over, listing them. No restore point is kept
+        #[arg(long)]
+        discard_unrecognized: bool,
         /// Also delete each push branch of what belongs to the workweave that
         /// has landed on the target's remote-tracking branch
         #[arg(long)]
@@ -1605,6 +1617,23 @@ pub enum WorkweaveAction {
     SetCopy {
         /// The paths, relative to the weave root
         paths: Vec<String>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Write the `[workweave]` `disposable` list: the paths, relative to the weave root, that deleting a workweave removes without asking, though rwv did not make them. Every other entry at a workweave's root that rwv did not make refuses the delete, listed, until `--discard-unrecognized`. The list becomes exactly the paths named; none clears it. Commits only this change
+    SetDisposable {
+        /// The paths, relative to the weave root
+        paths: Vec<String>,
+        /// Operate on this project instead of the active project (does not change `.rwv-active`)
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Write the `[workweave]` `discard-unrecognized` setting: `true` makes deleting a workweave of this project remove the entries of its root that nothing declares disposable, as `--discard-unrecognized` does, with no backup; `false` (the default) refuses. Commits only this change
+    SetDiscardUnrecognized {
+        /// `true` or `false`
+        #[arg(action = clap::ArgAction::Set)]
+        setting: bool,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
