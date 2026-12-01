@@ -18821,6 +18821,70 @@ pub fn a_landing_killed_while_it_waits(how: KilledWaiter) -> Scenario {
     scenario("a landing killed while it waits", steps)
 }
 
+/// A landing killed after it took its claim, whose workspace then records no
+/// operation, leaves a claim nothing holds: the next landing into the target
+/// takes it over and lands.
+pub fn a_claim_whose_operation_is_not_recorded_is_taken_over() -> Scenario {
+    scenario(
+        "a claim whose operation is not recorded is taken over",
+        vec![
+            create("w1"),
+            create("w2"),
+            Step::commit(&ww("w1"), Repo::App, "w1-app"),
+            Step::commit(&ww("w2"), Repo::Lib, "w2-lib"),
+            Step::rwv_paused(
+                &ww("w1"),
+                &["land", "--history", "linear", "--retire"],
+                "claimed",
+                "first",
+            ),
+            Step::kill("first"),
+            Step::tamper("drop w1's op record", Tamper::DeleteOpRecord(ww("w1"))),
+            Step::rwv(&ww("w2"), &["land", "--history", "linear", "--retire"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::WorkweaveGone(ww("w2")))
+                .claim(Claim::Contains {
+                    at: a(),
+                    repo: Repo::Lib,
+                    rev: "main",
+                    mark: "w2-lib",
+                }),
+        ],
+    )
+}
+
+/// The same claim while a process still holds its lock, though its record is
+/// gone: the next landing waits on it and never takes it over.
+pub fn a_claim_whose_lock_is_held_is_waited_on_though_its_operation_is_not_recorded() -> Scenario {
+    scenario(
+        "a claim whose lock is held is waited on though its operation is not recorded",
+        vec![
+            create("w1"),
+            create("w2"),
+            Step::commit(&ww("w1"), Repo::App, "w1-app"),
+            Step::commit(&ww("w2"), Repo::Lib, "w2-lib"),
+            Step::rwv_paused(
+                &ww("w1"),
+                &["land", "--history", "linear", "--retire"],
+                "claimed",
+                "first",
+            ),
+            Step::tamper("drop w1's op record", Tamper::DeleteOpRecord(ww("w1"))),
+            Step::rwv_paused(
+                &ww("w2"),
+                &["land", "--history", "linear", "--retire"],
+                "landing-claim-held",
+                "waiter",
+            ),
+            Step::git(&a(), Repo::Lib, &["log", "--format=%s", "main"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputLacks("w2-lib")),
+            Step::kill("waiter"),
+            Step::kill("first"),
+        ],
+    )
+}
+
 /// A landing killed while it waits, continued once the claim is free: it
 /// lands under its own op.
 pub fn a_landing_killed_while_it_waits_continues_once_free() -> Scenario {
@@ -27664,6 +27728,70 @@ pub fn a_continue_refuses_staged_conflict_markers(which: StoppedOnApp, consent: 
     )
 }
 
+/// The continue reads the file as it is recorded as resolved, not as the
+/// working tree holds it: `README` staged with its markers refuses the
+/// continue though the working file was since made clean, and the same
+/// continue finishes once the recorded file is resolved.
+pub fn a_continue_reads_the_recorded_file_not_the_working_one() -> Scenario {
+    let (mut steps, at, resume, _, side) = stopped_on_app(StoppedOnApp::LandLinear);
+    steps.extend([
+        Step::git(&at, Repo::App, &["add", "README"]),
+        Step::git(
+            &at,
+            Repo::App,
+            &["restore", "--worktree", "--source=HEAD", "--", "README"],
+        ),
+        Step::git(&at, Repo::App, &["diff", "--quiet", "--", "README"]).expect(Exit::Code(1)),
+        Step::rwv(&at, resume)
+            .expect(Exit::refuses_kind(RefusalKind::ConflictMarkersLeft))
+            .claim(Claim::OutputContains("README:")),
+        Step::git(&at, Repo::App, &["checkout", "--merge", "README"]),
+        Step::git(&at, Repo::App, &["checkout", side, "README"]),
+        Step::git(&at, Repo::App, &["add", "README"]),
+        Step::rwv(&at, resume)
+            .expect(Exit::Succeeds)
+            .may_strand(&[Repo::App, Repo::Lib, Repo::Proj])
+            .may_rewind(&[Repo::App]),
+    ]);
+    scenario(
+        "a continue reads the recorded file not the working one",
+        steps,
+    )
+}
+
+/// `--allow-conflict-markers` accepts a path for the run it is given to and
+/// no other: a landing finished over staged markers in `README`, then a later
+/// landing stopped on `README` again and continued with markers staged,
+/// refuses again.
+pub fn a_consent_to_conflict_markers_covers_one_run() -> Scenario {
+    let (mut steps, at, resume, _, _) = stopped_on_app(StoppedOnApp::LandLinear);
+    let mut allowed = resume.to_vec();
+    allowed.extend(["--allow-conflict-markers", "README"]);
+    steps.extend([
+        Step::git(&at, Repo::App, &["add", "README"]),
+        Step::rwv(&at, &allowed)
+            .expect(Exit::Succeeds)
+            .may_strand(&[Repo::App, Repo::Lib, Repo::Proj])
+            .may_rewind(&[Repo::App]),
+        Step::hand_edit(&at, Repo::App, "README", "app on main\n", "second w\n"),
+        Step::git(&at, Repo::App, &["commit", "-qam", "second-w"]),
+        Step::rwv(&at, &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::hand_edit(&a(), Repo::App, "README", "app on main\n", "second main\n"),
+        Step::git(&a(), Repo::App, &["commit", "-qam", "second-main"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&at, &["land"])
+            .expect(Exit::refuses_kind(RefusalKind::OpParked))
+            .may_strand(&[Repo::Proj])
+            .may_rewind(&[Repo::App]),
+        Step::git(&at, Repo::App, &["add", "README"]),
+        Step::rwv(&at, resume)
+            .expect(Exit::refuses_kind(RefusalKind::ConflictMarkersLeft))
+            .claim(Claim::OutputContains("README:"))
+            .claim(Claim::OutputContains("--allow-conflict-markers")),
+    ]);
+    scenario("a consent to conflict markers covers one run", steps)
+}
+
 /// Which stopped operation [`continue_after_another_seat_moves`] resumes,
 /// and which of its repos another seat moves during the stop.
 #[derive(Debug, Clone, Copy)]
@@ -33627,6 +33755,51 @@ pub fn abort_over_a_half_made_member_checkout() -> Scenario {
             .claim(Claim::OutputLacks("orphaned-clone")),
     ];
     scenario("abort over a half-made member checkout", steps)
+}
+
+/// What is made in a clone `rwv member remove --delete` judged, between its
+/// judging and its removing the clone.
+#[derive(Debug, Clone, Copy)]
+pub enum MadeMeanwhile {
+    AnEdit,
+    ABranch,
+}
+
+/// An edit or a branch made in a clone a removal judged, before it reaches
+/// it, refuses the removal: nothing of the clone is removed and the change
+/// stays.
+pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scenario {
+    use MadeMeanwhile as M;
+    let steps = vec![
+        Step::rwv_paused(
+            &a(),
+            &["member", "remove", DOCS, "--delete"],
+            "commit-made",
+            "held",
+        ),
+        match what {
+            M::AnEdit => Step::hand_edit(&a(), Repo::Docs, "README", "docs", "edited meanwhile"),
+            M::ABranch => Step::git(&a(), Repo::Docs, &["branch", "meanwhile"]),
+        },
+        Step::release("held")
+            .expect(Exit::refuses_kind(RefusalKind::ChangedSinceJudged))
+            .claim(Claim::OutputContains("changed after it was judged")),
+        match what {
+            M::AnEdit => Step::git(&a(), Repo::Docs, &["diff", "--stat"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("README")),
+            M::ABranch => Step::git(&a(), Repo::Docs, &["branch", "--list", "meanwhile"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("meanwhile")),
+        },
+    ];
+    scenario(
+        match what {
+            M::AnEdit => "an edit made after a delete judged the clone keeps it",
+            M::ABranch => "a branch made after a delete judged the clone keeps it",
+        },
+        steps,
+    )
 }
 
 /// A commit made in a clone `rwv member remove --delete` judged, before the

@@ -295,6 +295,9 @@ pub enum Tamper {
     RepointMarkerParent(Place),
     /// Overwrite the operation record with text no parser reads.
     CorruptOpRecord(Place),
+    /// Remove the operation record, leaving every other trace of the
+    /// operation, as a workspace that lost its record does.
+    DeleteOpRecord(Place),
     /// Rewrite the operation record as a release that stamped no schema
     /// wrote it.
     OldSchemaOpRecord(Place),
@@ -2386,6 +2389,13 @@ impl Run<'_> {
                     return Err(format!("{}: no operation record", record.display()));
                 }
                 std::fs::write(&record, "{ not a record").map_err(|e| io(&record, e))
+            }
+            Tamper::DeleteOpRecord(at) => {
+                let record = sb.place_root(at).join(".rwv-op");
+                if !record.is_file() {
+                    return Err(format!("{}: no operation record", record.display()));
+                }
+                std::fs::remove_file(&record).map_err(|e| io(&record, e))
             }
             Tamper::OldSchemaOpRecord(at) => {
                 let record = sb.place_root(at).join(".rwv-op");

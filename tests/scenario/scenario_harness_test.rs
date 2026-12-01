@@ -1308,6 +1308,8 @@ macro_rules! every_scenario {
 
 every_scenario!(
     a_commit_made_after_a_delete_judged_the_clone_keeps_it,
+    a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::AnEdit),
+    a_change_made_after_a_delete_judged_keeps_it(scenarios::MadeMeanwhile::ABranch),
     j01_two_repo_change,
     j02_pick_up_a_colleagues_landing,
     j03_a_landing_stops_on_a_conflict_and_is_finished,
@@ -1877,6 +1879,8 @@ every_scenario!(
     a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::UpdateRemote, false),
     a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::Pull, true),
     a_continue_refuses_staged_conflict_markers(scenarios::StoppedOnApp::LandLinear, true),
+    a_continue_reads_the_recorded_file_not_the_working_one,
+    a_consent_to_conflict_markers_covers_one_run,
     continue_after_another_seat_moves(scenarios::StoppedMoved::PullMember),
     continue_after_another_seat_moves(scenarios::StoppedMoved::CherryPickProject),
     continue_after_another_seat_moves(scenarios::StoppedMoved::CherryPickMember),
@@ -1950,6 +1954,8 @@ every_scenario!(
     a_landing_killed_while_it_waits(scenarios::KilledWaiter::Continued),
     a_landing_killed_while_it_waits(scenarios::KilledWaiter::Aborted),
     a_landing_killed_while_it_waits_continues_once_free,
+    a_claim_whose_operation_is_not_recorded_is_taken_over,
+    a_claim_whose_lock_is_held_is_waited_on_though_its_operation_is_not_recorded,
     landing_as_refs,
     landing_as_refs_unpinned,
     lost_race_abort,
@@ -4955,6 +4961,18 @@ fn a_merge_sync_continue_refuses_staged_conflict_markers() {
         false,
     ))
     .assert_fully_decided_green();
+}
+
+#[test]
+fn a_continue_reads_the_recorded_file_not_the_working_one() {
+    runner::run(scenarios::a_continue_reads_the_recorded_file_not_the_working_one())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_consent_to_conflict_markers_covers_one_run() {
+    runner::run(scenarios::a_consent_to_conflict_markers_covers_one_run())
+        .assert_fully_decided_green();
 }
 
 #[test]
@@ -9943,6 +9961,33 @@ fn a_landing_whose_project_replay_is_killed_names_the_interrupted_write() {
 fn a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write() {
     runner::run(
         scenarios::a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write(),
+    )
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_change_made_after_a_delete_judged_keeps_it() {
+    for what in [
+        scenarios::MadeMeanwhile::AnEdit,
+        scenarios::MadeMeanwhile::ABranch,
+    ] {
+        runner::run(scenarios::a_change_made_after_a_delete_judged_keeps_it(
+            what,
+        ))
+        .assert_fully_decided_green();
+    }
+}
+
+#[test]
+fn a_claim_whose_operation_is_not_recorded_is_taken_over() {
+    runner::run(scenarios::a_claim_whose_operation_is_not_recorded_is_taken_over())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_claim_whose_lock_is_held_is_waited_on_though_its_operation_is_not_recorded() {
+    runner::run(
+        scenarios::a_claim_whose_lock_is_held_is_waited_on_though_its_operation_is_not_recorded(),
     )
     .assert_fully_decided_green();
 }

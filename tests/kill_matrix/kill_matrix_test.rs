@@ -4117,6 +4117,65 @@ fn a_write_the_operator_moved_after_a_kill_is_named_and_abandoned() {
     assert!(failed.is_empty(), "{failed}");
 }
 
+/// The same kill with only `app` moved by the operator: the abort that
+/// refuses over it has already restored every other checkout and keeps the
+/// operation's record, and the abort with `--abandon-interrupted` keeps what
+/// the write held as a restore point that `rwv restore-point list` shows.
+#[test]
+fn a_refused_abort_restores_the_rest_and_an_abandon_keeps_a_restore_point() {
+    let shape = shape("land_linear");
+    let mut steps = (shape.setup)();
+    steps.push(Step::capture("before"));
+    steps.push(settled(
+        shape,
+        Step::rwv_paused(&seat_w1(), LAND, "advance-marked", "held"),
+    ));
+    steps.push(Step::kill("held"));
+    steps.push(Step::git(
+        &a(),
+        Repo::App,
+        &["switch", "-q", "-c", "hotfix"],
+    ));
+    steps.push(settled(
+        shape,
+        Step::rwv(&seat_w1(), &["abort"])
+            .expect(Exit::refuses_kind(RefusalKind::InterruptedWriteMoved))
+            .claim(Claim::BranchesAsCaptured("before")),
+    ));
+    steps.push(
+        Step::rwv(&a(), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("land in progress"))
+            .claim(Claim::OutputContains("write was cut short there")),
+    );
+    steps.push(settled(
+        shape,
+        Step::rwv(&seat_w1(), &["abort", "--abandon-interrupted"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains(
+                "ended the interrupted write of the checkout",
+            ))
+            .claim(Claim::OutputContains(
+                "what that write held is kept as restore point",
+            )),
+    ));
+    steps.push(
+        Step::rwv(&a(), &["restore-point", "list"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputInOrder(&["local/remotes/app", "main/"]))
+            .claim(Claim::OutputContains(
+                "rwv restore-point of the working copy",
+            )),
+    );
+    let report = scenario_runner::run(Scenario {
+        name: "a refused abort restores the rest and an abandon keeps a restore point",
+        seed: default_seed(),
+        steps,
+    });
+    let failed = failures(&report);
+    assert!(failed.is_empty(), "{failed}");
+}
+
 /// The shape's verb killed inside a bracketed write in `repo`'s checkout at
 /// `at`, which the operator then switches to a branch of their own: the
 /// write cannot be finished, so the `--continue` refuses naming

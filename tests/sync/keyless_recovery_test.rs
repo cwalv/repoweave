@@ -234,6 +234,26 @@ fn a_detach_killed_once_moved_is_finished_by_detaching_again() {
     a_switch_detach_killed_at("detach-moved", &["switch", "--detach", "HEAD"]);
 }
 
+/// `rwv lock` without `--commit` meeting a detach of the project cut short
+/// refuses naming `rwv switch` before it writes `rwv.lock`, though a member
+/// has advanced since and a lock would move its pin.
+#[test]
+fn a_lock_without_commit_meeting_an_interrupted_detach_refuses_before_writing() {
+    let f = fixture();
+    f.killed_at(&["switch", "--detach", "HEAD"], "detach-moved");
+    let lock_before = std::fs::read_to_string(f.project.join("rwv.lock")).unwrap();
+
+    let said = refused(&f.run(&["lock"]));
+
+    assert!(said.contains("rwv switch"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(f.project.join("rwv.lock")).unwrap(),
+        lock_before,
+        "{said}"
+    );
+    assert!(marked(&f.project), "{said}");
+}
+
 /// Alignment outside any operation, killed while it switches or advances a
 /// member, is finished by the next alignment: the member on its branch,
 /// nothing left marked.

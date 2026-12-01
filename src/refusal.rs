@@ -276,8 +276,8 @@ pub enum RefusalKind {
     SelectorMatchedNothing,
     /// The object `--fix` re-observed before acting is gone or moved.
     RepairTargetChanged,
-    /// A clone or workweave a removal judged changed before the removal
-    /// reached it: a commit, a branch or an edit made meanwhile.
+    /// A clone a removal judged changed before the removal reached it: a
+    /// commit, a branch or an edit made meanwhile.
     ChangedSinceJudged,
     /// A branch carries the shape an earlier release minted for a workweave's
     /// branches, which this release does not read.
