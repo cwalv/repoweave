@@ -22,6 +22,7 @@ use std::path::Path;
 /// `name`, is a legacy marker, migrated by `rwv doctor --fix` or by the
 /// first verb run inside a workweave its project's index lists.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorkweaveMarker {
     primary: CanonicalPath,
     project: ProjectName,

@@ -174,6 +174,9 @@ pub enum RegistryEntryValidation {
     /// `MissingMarker` so callers can distinguish "file absent" from
     /// "file present but broken".
     MarkerUnreadable { detail: String },
+    /// The marker names a field or a value this rwv does not know: a newer
+    /// rwv wrote it, and nothing restores it from the index.
+    MarkerNewer { detail: String },
 }
 
 /// Validate a registry entry against its on-disk `.rwv-workweave` marker.
@@ -192,6 +195,11 @@ pub fn validate_registry_entry(
     let marker = match WorkweaveMarker::read(path) {
         Ok(Some(m)) => m,
         Ok(None) => return RegistryEntryValidation::MissingMarker,
+        Err(e) if crate::known_schema::is_written_by_newer(&e) => {
+            return RegistryEntryValidation::MarkerNewer {
+                detail: format!("{e:#}"),
+            }
+        }
         Err(e) => {
             return RegistryEntryValidation::MarkerUnreadable {
                 detail: format!("{e:#}"),
@@ -369,6 +377,9 @@ pub fn ensure_registered_workweave(
             actual.as_str(),
             project.as_str()
         ),
+        RegistryEntryValidation::MarkerNewer { detail } => {
+            crate::refuse!(RefusalKind::UnreadableMarker, "{detail}")
+        }
         RegistryEntryValidation::MarkerUnreadable { detail } => crate::refuse!(
             RefusalKind::StaleRegistryEntry,
             "workweave `{}` is recorded at {} but its marker could not be \

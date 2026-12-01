@@ -1057,11 +1057,16 @@ otherwise repeat this about every other sibling. It is still enumerated under
 
 **Warning. Report-only.** A `.rwv-workweave` marker that parses as neither
 current JSON nor a legacy shape `rwv doctor --fix` can migrate — most often
-YAML with no `primary:` field for the migration to backfill from. Every
-marker rwv has ever written carries all three required fields, so this is
-hand-corruption or a truncated write, not a shape upgrading produces.
+YAML with no `primary:` field for the migration to backfill from — or JSON
+naming a field or a value this rwv does not know. Every marker rwv has ever
+written carries all three required fields, so the first is hand-corruption or
+a truncated write, not a shape upgrading produces. The second was written by a
+newer rwv: the message names the field and says to upgrade, every verb run in
+that workweave refuses as `unreadable-marker`, and nothing restores the marker
+from the index.
 
-**What to do:** the finding message names what to write by hand. There is
+**What to do:** for a newer rwv's marker, run the newer rwv. Otherwise the
+finding message names what to write by hand. There is
 nothing here to guess a repair from, so `--fix` leaves the file untouched. A
 tree whose checkouts are stores of their own is adopted as a standalone weave
 by deleting the marker. A workweave tree cannot be: its checkouts are linked

@@ -4613,6 +4613,13 @@ fn scan_registry_reconciliation(
                 }
                 crate::workweave::RegistryEntryValidation::MissingDirectory
                     if registers_under(views, &primary, &project, path.as_path()) => {}
+                crate::workweave::RegistryEntryValidation::MarkerNewer { detail } => {
+                    recorded_valid_paths.insert((project.as_str().to_string(), path.clone()));
+                    violations.push(CheckViolation::WorkweaveTreeIntegrity {
+                        workweave_dir: path.as_path().to_path_buf(),
+                        sub_kind: WorkweaveTreeIntegrityKind::UnreadableMarker { detail },
+                    });
+                }
                 other => {
                     let reason = match other {
                         crate::workweave::RegistryEntryValidation::MissingDirectory => {
@@ -4634,7 +4641,10 @@ fn scan_registry_reconciliation(
                         crate::workweave::RegistryEntryValidation::MarkerUnreadable { detail } => {
                             format!("marker is unreadable ({detail})")
                         }
-                        crate::workweave::RegistryEntryValidation::Valid => unreachable!(),
+                        crate::workweave::RegistryEntryValidation::Valid
+                        | crate::workweave::RegistryEntryValidation::MarkerNewer { .. } => {
+                            unreachable!()
+                        }
                     };
                     violations.push(CheckViolation::WorkweaveTreeIntegrity {
                         workweave_dir: path.as_path().to_path_buf(),

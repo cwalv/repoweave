@@ -2143,10 +2143,7 @@ impl WorkweaveMarker {
         match observe_marker(&path) {
             MarkerPresence::Absent => Ok(None),
             MarkerPresence::Usable(marker) => Ok(Some(marker)),
-            MarkerPresence::Defective { defect, .. } => Err(crate::refusal::refusal(
-                defect.kind(),
-                defect.refusal(&path),
-            )),
+            MarkerPresence::Defective { defect, .. } => Err(defect.refused(&path)),
         }
     }
 
@@ -2188,8 +2185,12 @@ impl WorkweaveMarker {
         let content = path
             .read_to_string()
             .with_context(|| format!("failed to read {path} for --fix"))?;
-        if serde_json::from_str::<Self>(&content).is_ok() {
-            return Ok(false);
+        match crate::known_schema::from_json::<Self>(&content) {
+            Ok(_) => return Ok(false),
+            Err(crate::known_schema::Unread::Newer(cause)) => {
+                return Err(MarkerDefect::<PathBuf>::Newer { cause }.refused(&path));
+            }
+            Err(crate::known_schema::Unread::Malformed(_)) => {}
         }
         let docs = YamlOwned::load_from_str(&content)
             .with_context(|| format!("failed to parse .rwv-workweave at {path}"))?;
@@ -2327,6 +2328,11 @@ pub enum MarkerDefect<P> {
         #[schemars(skip)]
         stores: TreeStores,
     },
+    /// JSON naming a field or a value this rwv does not know: a newer rwv
+    /// wrote it, and nothing here rewrites it.
+    Newer {
+        cause: String,
+    },
 }
 
 /// Where the checkouts of the tree a marker stands in keep their stores: a
@@ -2376,6 +2382,7 @@ impl MarkerDefect<PathBuf> {
             MarkerDefect::Unreadable { detail, stores } => {
                 MarkerDefect::Unreadable { detail, stores }
             }
+            MarkerDefect::Newer { cause } => MarkerDefect::Newer { cause },
         }
     }
 
@@ -2388,7 +2395,25 @@ impl MarkerDefect<PathBuf> {
         match self {
             MarkerDefect::DanglingPrimary { .. } => RefusalKind::DanglingPrimary,
             MarkerDefect::Legacy { .. } => RefusalKind::LegacyWorkweaveMarker,
-            MarkerDefect::Unreadable { .. } => RefusalKind::UnreadableMarker,
+            MarkerDefect::Unreadable { .. } | MarkerDefect::Newer { .. } => {
+                RefusalKind::UnreadableMarker
+            }
+        }
+    }
+
+    /// The refusal of a verb that met this defect in the marker at
+    /// `marker_path`; for [`MarkerDefect::Newer`] it carries
+    /// [`crate::known_schema::WrittenByNewer`].
+    pub fn refused(&self, marker_path: &impl std::fmt::Display) -> anyhow::Error {
+        match self {
+            MarkerDefect::Newer { cause } => crate::refusal::refusing(
+                self.kind(),
+                anyhow::Error::new(crate::known_schema::WrittenByNewer {
+                    file: marker_path.to_string(),
+                    cause: cause.clone(),
+                }),
+            ),
+            _ => crate::refusal::refusal(self.kind(), self.refusal(marker_path)),
         }
     }
 
@@ -2441,6 +2466,11 @@ impl MarkerDefect<PathBuf> {
                      run `rwv clone <the project's url>` in an empty directory."
                 )
             }
+            MarkerDefect::Newer { cause } => crate::known_schema::WrittenByNewer {
+                file: marker_path.to_string(),
+                cause: cause.clone(),
+            }
+            .to_string(),
         }
     }
 }
@@ -2483,8 +2513,19 @@ fn observe_marker(marker_path: &StatePath) -> MarkerPresence {
             return unreadable(format!("failed to read {marker_path}: {e:#}"), None);
         }
     };
-    if let Ok(marker) = serde_json::from_str::<WorkweaveMarker>(&content) {
-        return MarkerPresence::Usable(marker);
+    match crate::known_schema::from_json::<WorkweaveMarker>(&content) {
+        Ok(marker) => return MarkerPresence::Usable(marker),
+        Err(crate::known_schema::Unread::Newer(cause)) => {
+            let project_hint = serde_json::from_str::<serde_json::Value>(&content)
+                .ok()
+                .and_then(|held| held.get("project")?.as_str().map(str::to_owned))
+                .and_then(|project| ProjectName::new(project).ok());
+            return MarkerPresence::Defective {
+                defect: MarkerDefect::Newer { cause },
+                project_hint,
+            };
+        }
+        Err(crate::known_schema::Unread::Malformed(_)) => {}
     }
     let docs = match YamlOwned::load_from_str(&content) {
         Ok(docs) => docs,
@@ -2574,6 +2615,10 @@ pub(crate) fn unmigratable_marker_detail(dir: &Path) -> Option<String> {
             defect: MarkerDefect::Unreadable { detail, .. },
             ..
         } => Some(detail),
+        MarkerPresence::Defective {
+            defect: defect @ MarkerDefect::Newer { .. },
+            ..
+        } => Some(defect.refusal(&WorkweaveMarker::path_in(dir))),
         _ => None,
     }
 }
@@ -5569,12 +5614,16 @@ mod tests {
                 detail: "failed to parse .rwv-workweave".to_string(),
                 stores: TreeStores::Own,
             },
+            MarkerDefect::Newer {
+                cause: "holds the field `later`".to_string(),
+            },
         ];
         for defect in &all {
             match defect {
                 MarkerDefect::DanglingPrimary { .. }
                 | MarkerDefect::Legacy { .. }
-                | MarkerDefect::Unreadable { .. } => {}
+                | MarkerDefect::Unreadable { .. }
+                | MarkerDefect::Newer { .. } => {}
             }
         }
         all

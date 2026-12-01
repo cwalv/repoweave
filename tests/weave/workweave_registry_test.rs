@@ -562,6 +562,48 @@ fn an_index_a_newer_rwv_wrote_is_reported_and_not_rebuilt() {
     );
 }
 
+/// A marker naming a field this rwv does not know was written by a newer rwv:
+/// a verb run in the workweave refuses naming the upgrade rather than
+/// restoring the marker from the index, and `rwv doctor --fix` reports it and
+/// leaves it as it is.
+#[test]
+fn a_marker_a_newer_rwv_wrote_refuses_and_nothing_rewrites_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    rwv()
+        .args(["workweave", "create", "--project", "web-app", "feat"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let seat = tmp.path().join(".workweaves").join("web-app--feat");
+    let marker = seat.join(".rwv-workweave");
+    let mut held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    held["later-field"] = serde_json::json!("kept");
+    let newer = serde_json::to_string_pretty(&held).unwrap();
+    std::fs::write(&marker, &newer).unwrap();
+
+    rwv()
+        .arg("status")
+        .current_dir(&seat)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("later-field"))
+        .stderr(predicate::str::contains("written by a newer rwv"));
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), newer);
+
+    rwv()
+        .args(["doctor", "--fix"])
+        .current_dir(&ws)
+        .assert()
+        .stdout(predicate::str::contains("written by a newer rwv"));
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap(),
+        newer,
+        "`rwv doctor --fix` leaves a newer rwv's marker as it is"
+    );
+}
+
 /// A workweave created under `seats`, away from the default basedir, whose
 /// project then holds the index an earlier release kept: at the old path,
 /// recording `container`, with the workweave's marker naming no workweave.

@@ -199,6 +199,13 @@ pub fn disagreement_at(
     root: &Path,
 ) -> anyhow::Result<Option<Disagreement>> {
     let presence = observe_marker(&WorkweaveMarker::path_in(root));
+    if let MarkerPresence::Defective {
+        defect: MarkerDefect::Newer { .. },
+        ..
+    } = presence
+    {
+        return Ok(None);
+    }
     for project in candidate_projects(root, &presence)? {
         let Some(primary) = relation_primary(root, &project)? else {
             continue;
