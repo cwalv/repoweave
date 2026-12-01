@@ -75,6 +75,7 @@ fn newer_lock(f: &Fixture) {
     for entry in lock["repositories"].as_object_mut().unwrap().values_mut() {
         entry["shallow"] = serde_json::Value::Bool(true);
     }
+    // raw lock bytes: a field this rwv's builder cannot write is the subject.
     std::fs::write(&path, serde_json::to_string_pretty(&lock).unwrap()).unwrap();
     common::git_in(&f.project, &["commit", "-qam", "newer lock"]);
 }
@@ -142,6 +143,7 @@ fn a_member_move_refuses_a_newer_rwvs_lock_on_either_side() {
         let mut lock: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         lock["format"] = serde_json::json!(2);
+        // raw lock bytes: a field this rwv's builder cannot write is the subject.
         std::fs::write(&path, serde_json::to_string_pretty(&lock).unwrap()).unwrap();
         common::git_in(&dir, &["commit", "-qam", "newer lock"]);
         refused_as_newer(&f, &["member", "move", LIB, "--to", "other"]);
@@ -171,6 +173,7 @@ fn a_member_add_refuses_a_newer_rwvs_lock_before_it_registers_anything() {
 #[test]
 fn a_lock_corrupt_otherwise_is_still_written_afresh_saying_so_once() {
     let f = fixture();
+    // raw lock bytes: a lock that is not JSON is the subject.
     std::fs::write(f.project.join("rwv.lock"), "{ not json").unwrap();
     common::git_in(&f.project, &["commit", "-qam", "corrupt lock"]);
     let out = run(&f, &["lock"]);
