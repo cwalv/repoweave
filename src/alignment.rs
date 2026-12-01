@@ -248,7 +248,8 @@ fn state_path(
 }
 
 /// The workspace state of the project repo at `project_dir`. A file that
-/// cannot be read or does not parse reads as absent, and the reading says so.
+/// cannot be read or does not parse reads as absent, and the reading says so;
+/// one that names a field or a value this rwv does not know refuses.
 pub fn read_state(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -266,13 +267,25 @@ pub fn read_state(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(absent(None)),
         Err(e) => return Ok(absent(Some(format!("it could not be read: {e:#}")))),
     };
-    Ok(match serde_json::from_slice(&bytes) {
-        Ok(state) => StateReading {
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Ok(absent(Some("it is not UTF-8".to_owned())));
+    };
+    match crate::known_schema::from_json(text) {
+        Ok(state) => Ok(StateReading {
             state,
             corrupt: None,
-        },
-        Err(e) => absent(Some(format!("it does not parse: {e:#}"))),
-    })
+        }),
+        Err(crate::known_schema::Unread::Malformed(cause)) => {
+            Ok(absent(Some(format!("it does not parse: {cause}"))))
+        }
+        Err(crate::known_schema::Unread::Newer(cause)) => Err(crate::refusal::refusing(
+            crate::refusal::RefusalKind::NewerWorkspaceState,
+            anyhow::Error::new(crate::known_schema::WrittenByNewer {
+                file: format!("the workspace state at {path}"),
+                cause,
+            }),
+        )),
+    }
 }
 
 /// Make `next` the workspace state, writing the file only when its bytes

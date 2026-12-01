@@ -5,6 +5,7 @@
 //!
 //! - workspace state is written only when it changes
 //! - a corrupt state file reads as absent, is reported, and `update` restores it
+//! - a state file a newer rwv wrote refuses, and nothing rewrites it
 //! - `dependency` and `reference` members never get the workweave's branch
 //! - a member whose branch is checked out elsewhere is detached at its pin,
 //!   naming where, and the branch is never moved
@@ -153,6 +154,42 @@ fn a_corrupt_workspace_state_reads_as_absent_is_reported_and_update_restores_it(
         sound,
         "update records the state again"
     );
+}
+
+#[test]
+fn a_workspace_state_a_newer_rwv_wrote_refuses_update_and_switch_and_is_left_as_it_is() {
+    let w = weave(&[(OWNED, "owned")]);
+    let project = project_dir(&w.workspace);
+    let state = state_file(&project);
+    rwv()
+        .arg("update")
+        .current_dir(&w.workspace)
+        .assert()
+        .success();
+    let mut held: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    held["renaming"] = serde_json::json!({"from": "main", "to": "trunk"});
+    held["later-field"] = serde_json::json!(true);
+    let newer = serde_json::to_vec_pretty(&held).unwrap();
+    std::fs::write(&state, &newer).unwrap();
+    let head = common::git_in(&project, &["rev-parse", "HEAD"]);
+
+    for args in [vec!["update"], vec!["switch", "--detach", head.as_str()]] {
+        rwv()
+            .args(&args)
+            .current_dir(&w.workspace)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("later-field"))
+            .stderr(predicate::str::contains("written by a newer rwv"))
+            .stderr(predicate::str::contains("reads as absent").not());
+        assert_eq!(
+            std::fs::read(&state).unwrap(),
+            newer,
+            "`rwv {}` leaves a newer rwv's workspace state as it is",
+            args.join(" ")
+        );
+    }
 }
 
 #[test]

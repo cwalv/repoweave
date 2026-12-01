@@ -159,6 +159,9 @@ pub enum RefusalKind {
     /// A project directory's record of the generated files rwv accepted does
     /// not parse; `rwv materialize` rebuilds it.
     UnreadableOwnedState,
+    /// A project repo's workspace state names a field or a value this rwv
+    /// does not know: a newer rwv wrote it.
+    NewerWorkspaceState,
     /// A marker-bearing workweave no registry entry records.
     UnregisteredWorkweave,
     /// A recorded name → path that no longer round-trips.
