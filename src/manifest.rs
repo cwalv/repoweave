@@ -2554,10 +2554,12 @@ impl Manifest {
                 .keys()
                 .find_map(|key| retired_manifest_key_hint(key))
         }) {
-            return Err(
-                anyhow::anyhow!("unknown top-level key in {}; {hint}", Self::FILE_NAME)
-                    .context(Self::unparseable_hint()),
-            );
+            return Err(crate::untokened!(
+                Owed,
+                "unknown top-level key in {}; {hint}",
+                Self::FILE_NAME
+            )
+            .context(Self::unparseable_hint()));
         }
         let Some(e) = cause else {
             return Err(anyhow::Error::new(UnknownManifestKeys {
