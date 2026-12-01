@@ -341,7 +341,7 @@ fn diff_anchors_at_the_merge_base_so_a_moved_pin_shows_no_reversals() {
 #[test]
 fn an_empty_commit_beyond_the_branch_is_not_reported_as_nothing_beyond_it() {
     let (w, _) = feature_world();
-    common::git_in(&w.lib(), &["commit", "--allow-empty", "-m", "lib: empty"]);
+    common::git_in(w.lib(), &["commit", "--allow-empty", "-m", "lib: empty"]);
     let lib_commits = |text: &str| section(text, LIB).to_owned();
 
     let listing = stdout(&w.rwv(&["log", "--against", "main"]));
@@ -351,9 +351,9 @@ fn an_empty_commit_beyond_the_branch_is_not_reported_as_nothing_beyond_it() {
     let diffed = lib_commits(&diffed);
     assert!(diffed.contains("feat.txt"), "{diffed}");
 
-    common::git_in(&w.lib(), &["reset", "--hard", "HEAD~2"]);
+    common::git_in(w.lib(), &["reset", "--hard", "HEAD~2"]);
     common::git_in(
-        &w.lib(),
+        w.lib(),
         &["commit", "--allow-empty", "-m", "lib: only empty"],
     );
     let diffed = stdout(&w.rwv(&["log", "--against", "main", "--diff"]));
