@@ -1136,7 +1136,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| remove the keys it does not take, committing only that | `rwv doctor --fix` | here | keeps the checkout as a restore point first; other edits stay uncommitted |
+| remove the keys it does not take, committing only that | `rwv doctor --fix --drop-unknown-keys` | here | keeps the checkout as a restore point first; other edits stay uncommitted |
 
 ### `unparseable-project/at`
 

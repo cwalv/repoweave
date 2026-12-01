@@ -441,8 +441,10 @@ line and the key it is nearest to, and, where that key is one a verb writes, tha
 the value written under it. Each such key is a typo, or was written by a newer rwv than the one \
 reading it, which [Upgrade rwv](../how-to/upgrade-rwv.md) answers.
 
-`--fix` keeps the checkout as a restore point, then removes the keys from the working file and from \
-HEAD's, committing only that removal; it renames nothing. Where the file also holds what an \
+Plain `--fix` leaves them where they stand: a key may be one a newer rwv wrote, and removing it \
+discards what it said. `--fix --drop-unknown-keys` keeps the checkout as a restore point, then \
+removes the keys from the working file and from HEAD's, committing only that removal; it renames \
+nothing. Where the file also holds what an \
 earlier release wrote, the same run rewrites that first, in a commit of its own. Run the verb each \
 key's line names to write what was meant.";
 
@@ -3793,7 +3795,7 @@ impl Form {
             },
             Self::RemoveUnknownKeys => &FormRow {
                 choice: C::RemoveUnknownKeys,
-                steps: &[Rwv("rwv doctor --fix")],
+                steps: &[Rwv("rwv doctor --fix --drop-unknown-keys")],
                 at: W::Here,
                 shipped: true,
             },

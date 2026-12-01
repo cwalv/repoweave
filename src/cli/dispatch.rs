@@ -1802,6 +1802,7 @@ pub fn run() -> anyhow::Result<()> {
             set_aside_edited_drift,
             take_files_as_edits,
             abandon_interrupted,
+            drop_unknown_keys,
             kind,
             project,
         }) => {
@@ -1863,6 +1864,7 @@ pub fn run() -> anyhow::Result<()> {
                             abandon_interrupted,
                         ),
                     },
+                    consent::DropUnknownKeysConsent::from_flag(drop_unknown_keys),
                     kind_filter.as_ref(),
                 )?
             };

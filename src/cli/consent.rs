@@ -281,6 +281,20 @@ impl AbandonInterruptedConsent {
     }
 }
 
+/// Proof that the operator consented to `rwv doctor --fix` removing the keys
+/// `rwv.toml` does not take, committing only that removal. Minted from
+/// `--drop-unknown-keys`.
+#[derive(Debug, Clone, Copy)]
+pub struct DropUnknownKeysConsent(());
+
+impl DropUnknownKeysConsent {
+    /// `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s doc
+    /// comment.
+    pub(in crate::cli) fn from_flag(drop: bool) -> Option<Self> {
+        drop.then_some(Self(()))
+    }
+}
+
 /// What `--fix` may do to a checkout's drift beyond refreshing it, each
 /// minted from its flag.
 #[derive(Debug, Clone, Copy, Default)]

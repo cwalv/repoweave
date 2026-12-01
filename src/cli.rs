@@ -830,6 +830,13 @@ pub enum Commands {
         /// flag, `--fix` finishes what it can and names the rest.
         #[arg(long, requires = "fix")]
         abandon_interrupted: bool,
+        /// With `--fix`, remove each key the project's `rwv.toml` holds that
+        /// this rwv does not take, keeping the checkout as a restore point
+        /// first and committing only that removal. A key may be one a newer
+        /// rwv wrote: removing it discards what it said. Without this flag,
+        /// `--fix` leaves every such key where it stands and names it.
+        #[arg(long, requires = "fix")]
+        drop_unknown_keys: bool,
         /// Filter the report to the named finding kind (repeatable). Kind names are the wire spellings `--json` emits for violations and integration issues (e.g. `alignment`, `orphaned-starting-state`, `tool-missing`); an unknown name refuses, listing the valid set. Kinds whose classes normally collapse to a per-class count line render itemized under the filter — this is the drill-down. With `--fix`, only findings of the named kinds are repaired. The exit code reflects the filtered view; with `--json`, any finding in it exits non-zero, warnings included.
         #[arg(long = "kind", value_name = "KIND", conflicts_with = "locked")]
         kind: Vec<String>,

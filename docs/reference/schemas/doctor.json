@@ -1304,7 +1304,7 @@
           ]
         },
         {
-          "description": "`rwv.toml` holds keys it does not take, and nothing else. `--fix` removes them, keeping the checkout as a restore point first, and commits only that removal.",
+          "description": "`rwv.toml` holds keys it does not take, and nothing else. `--fix` with `--drop-unknown-keys` removes them, keeping the checkout as a restore point first, and commits only that removal.",
           "type": "string",
           "enum": [
             "unknown-key"

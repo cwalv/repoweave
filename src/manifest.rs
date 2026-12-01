@@ -1237,9 +1237,10 @@ fn remove_at(mut item: &mut toml_edit::Item, path: &[census::Segment]) {
 }
 
 /// `rwv.toml` holds keys it does not take, and nothing else keeps it from
-/// loading. Each is a typo, or written by a newer rwv; `rwv doctor --fix`
-/// removes them, keeping the checkout as a restore point first, and the verb
-/// that writes what each was meant to say is named beside it.
+/// loading. Each is a typo, or written by a newer rwv; `rwv doctor --fix
+/// --drop-unknown-keys` removes them, keeping the checkout as a restore point
+/// first, and the verb that writes what each was meant to say is named beside
+/// it.
 #[derive(Debug)]
 pub struct UnknownManifestKeys {
     pub keys: Vec<UnknownKey>,
@@ -1288,8 +1289,8 @@ impl fmt::Display for UnknownManifestKeys {
         }
         write!(
             f,
-            "{} takes no {}: a typo, or {}; `rwv doctor --fix` removes it, keeping the checkout \
-             as a restore point",
+            "{} takes no {}: a typo, or {}; `rwv doctor --fix --drop-unknown-keys` removes it, \
+             keeping the checkout as a restore point",
             Manifest::FILE_NAME,
             self.keys
                 .iter()
@@ -4832,7 +4833,7 @@ link = ["target/"]
             "refusal must suggest the nearest accepted spelling, got: {msg}"
         );
         assert!(
-            msg.contains("`rwv doctor --fix` removes it")
+            msg.contains("`rwv doctor --fix --drop-unknown-keys` removes it")
                 && msg.contains("`rwv integration set vscode-workspace hide-dotfiles 'false'`"),
             "refusal must name the repair and the setter filled with the value written, got: {msg}"
         );

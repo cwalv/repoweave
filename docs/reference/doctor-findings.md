@@ -69,7 +69,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unknown-segment-clone`](#unknown-segment-clone) | Error | Report-only |
 | [`dangling-reference`](#dangling-reference) | Error | Report-only |
 | [`unparseable-project`](#unparseable-project) / `pre-schema` | Error | Auto-fixable |
-| [`unparseable-project`](#unparseable-project) / `unknown-key` | Error | Auto-fixable |
+| [`unparseable-project`](#unparseable-project) / `unknown-key` | Error | Report-only by default (`--drop-unknown-keys`) |
 | [`unparseable-project`](#unparseable-project) / `malformed` | Error | Report-only |
 | [`legacy-manifest-format`](#legacy-manifest-format) | Error | Report-only |
 | [`pin`](#pin) / `none`, `unreachable`, `behind`, `unpinned`, `diverged` | Error | Report-only |
@@ -301,7 +301,7 @@ A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` f
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
 | `here` | rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | here | commits only the rewrite; other edits stay uncommitted |
-| `unknown key` | remove the keys it does not take, committing only that | `rwv doctor --fix` | here | keeps the checkout as a restore point first; other edits stay uncommitted |
+| `unknown key` | remove the keys it does not take, committing only that | `rwv doctor --fix --drop-unknown-keys` | here | keeps the checkout as a restore point first; other edits stay uncommitted |
 | `at` | rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | where `<b>` is checked out | commits only the rewrite; other edits stay uncommitted |
 | `mid-operation` | edit rwv.toml until it parses, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working file resolved as it stands; the operation is still in progress |
 | `mid-operation` | let the operation go on with the resolved rwv.toml | the stopped operation's `--continue` | here | a merge commits it in the merge; a replay makes it part of the replayed tip; it stops again while the resolved file does not parse |
@@ -321,7 +321,7 @@ A commit other than the checked-out one that names the old keys is not reported 
 
 **Error. Auto-fixable.** The project's `rwv.toml` holds keys it does not take, in any table at any depth: the top level, a member entry, `[workweave]`, an `[integrations]` table (a table no built-in integration is named by counts whole) or a table nested in an integration's settings, and would load without them. Every verb that reads the manifest refuses, listing each key with its line and the key it is nearest to, and, where that key is one a verb writes, that verb filled with the value written under it. Each such key is a typo, or was written by a newer rwv than the one reading it, which [Upgrade rwv](../how-to/upgrade-rwv.md) answers.
 
-`--fix` keeps the checkout as a restore point, then removes the keys from the working file and from HEAD's, committing only that removal; it renames nothing. Where the file also holds what an earlier release wrote, the same run rewrites that first, in a commit of its own. Run the verb each key's line names to write what was meant.
+Plain `--fix` leaves them where they stand: a key may be one a newer rwv wrote, and removing it discards what it said. `--fix --drop-unknown-keys` keeps the checkout as a restore point, then removes the keys from the working file and from HEAD's, committing only that removal; it renames nothing. Where the file also holds what an earlier release wrote, the same run rewrites that first, in a commit of its own. Run the verb each key's line names to write what was meant.
 
 #### `malformed`
 

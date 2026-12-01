@@ -1285,8 +1285,8 @@ pub enum UnparseableProjectKind {
     /// renames them in place and commits only that rewrite.
     PreSchema,
     /// `rwv.toml` holds keys it does not take, and nothing else. `--fix`
-    /// removes them, keeping the checkout as a restore point first, and commits only
-    /// that removal.
+    /// with `--drop-unknown-keys` removes them, keeping the checkout as a
+    /// restore point first, and commits only that removal.
     UnknownKey,
     /// Anything else: a file that is not TOML, a value the schema does not
     /// take, or a lock that is not JSON. The file is the operator's to edit,
@@ -1307,7 +1307,8 @@ impl UnparseableProjectKind {
 
     pub fn fix_disposition(self) -> FixDisposition {
         match self {
-            Self::PreSchema | Self::UnknownKey => FixDisposition::Auto,
+            Self::PreSchema => FixDisposition::Auto,
+            Self::UnknownKey => FixDisposition::Consented("--drop-unknown-keys"),
             Self::Malformed => FixDisposition::ReportOnly,
         }
     }
@@ -4384,7 +4385,7 @@ fn fix_unknown_manifest_keys(
         &|text| Ok(crate::manifest::drop_unknown_keys(text).map(|(text, _)| text)),
         &format!("{} holds no key it does not take", Manifest::FILE_NAME),
         &format!(
-            "chore: remove {} rwv.toml does not take (rwv doctor --fix)",
+            "chore: remove {} rwv.toml does not take (rwv doctor --fix --drop-unknown-keys)",
             named.join(", ")
         ),
         true,
@@ -11335,6 +11336,7 @@ fn repair_pre_schema_manifests(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
+    dropping_unknown_keys: Option<crate::cli::consent::DropUnknownKeysConsent>,
 ) {
     let vcs = crate::vcs::project_vcs();
     for project in crate::workspace::discover_projects(ctx.active_path()) {
@@ -11355,7 +11357,9 @@ fn repair_pre_schema_manifests(
                 _ => continue,
             }
         }
-        let _ = remove_unknown_keys(vcs.as_ref(), views, &project, &manifest_path);
+        if let Some(consent) = dropping_unknown_keys {
+            let _ = remove_unknown_keys(vcs.as_ref(), views, &project, &manifest_path, consent);
+        }
     }
 }
 
@@ -11367,6 +11371,7 @@ fn remove_unknown_keys(
     views: &crate::views::Views,
     project: &ProjectName,
     manifest_path: &Path,
+    _consent: crate::cli::consent::DropUnknownKeysConsent,
 ) -> Result<bool, String> {
     let Ok(text) = std::fs::read_to_string(manifest_path) else {
         return Ok(false);
@@ -11589,6 +11594,7 @@ struct HeldDrift {
     taking: Option<crate::cli::consent::TakeFilesAsEditsConsent>,
     refused: crate::diagnosis::Report,
     abandoning: Option<crate::cli::consent::AbandonInterruptedConsent>,
+    dropping_unknown_keys: Option<crate::cli::consent::DropUnknownKeysConsent>,
     merge_found: bool,
     unread: bool,
     /// Whether this run refreshed a checkout's drift, which is where a held
@@ -13241,17 +13247,23 @@ fn apply_finding_repairs(
                 manifest_path,
                 sub_kind: UnparseableProjectKind::UnknownKey,
                 ..
-            } => {
-                match remove_unknown_keys(world.project_vcs.as_ref(), views, project, manifest_path)
-                {
+            } => match held.dropping_unknown_keys {
+                None => false,
+                Some(consent) => match remove_unknown_keys(
+                    world.project_vcs.as_ref(),
+                    views,
+                    project,
+                    manifest_path,
+                    consent,
+                ) {
                     Ok(true) => true,
                     Ok(false) => false,
                     Err(reason) => {
                         fix_errors.push(format!("{project}: rwv.toml not rewritten: {reason}"));
                         false
                     }
-                }
-            }
+                },
+            },
 
             CheckViolation::UnparseableProject {
                 project,
@@ -13261,14 +13273,17 @@ fn apply_finding_repairs(
             } => match fix_pre_schema_manifest(world.project_vcs.as_ref(), views, manifest_path) {
                 Ok(PreSchemaFix::Rewritten { committed }) => {
                     announce_pre_schema_rewrite(project, committed);
-                    match remove_unknown_keys(
-                        world.project_vcs.as_ref(),
-                        views,
-                        project,
-                        manifest_path,
-                    ) {
-                        Ok(_) => true,
-                        Err(reason) => {
+                    match held.dropping_unknown_keys.map(|consent| {
+                        remove_unknown_keys(
+                            world.project_vcs.as_ref(),
+                            views,
+                            project,
+                            manifest_path,
+                            consent,
+                        )
+                    }) {
+                        None | Some(Ok(_)) => true,
+                        Some(Err(reason)) => {
                             fix_errors.push(format!("{project}: rwv.toml not rewritten: {reason}"));
                             false
                         }
@@ -13978,6 +13993,7 @@ pub fn run_check(
     abandon_lost_pins: Option<crate::cli::consent::AbandonLostPinsConsent>,
     claim_releases: crate::cli::consent::ClaimReleases,
     drift: crate::cli::consent::DriftConsents,
+    dropping_unknown_keys: Option<crate::cli::consent::DropUnknownKeysConsent>,
     kind_filter: Option<&KindFilter>,
 ) -> anyhow::Result<Verdict> {
     use crate::integration::Severity;
@@ -13995,6 +14011,7 @@ pub fn run_check(
         abandoning: drift
             .abandon_interrupted
             .filter(|_| repair == Repair::Apply),
+        dropping_unknown_keys: dropping_unknown_keys.filter(|_| repair == Repair::Apply),
         merge_found: false,
         unread: false,
         refreshed: false,
@@ -14060,7 +14077,7 @@ pub fn run_check(
             repair_interrupted_checkout_writes(views, ctx, &mut fix_errors);
         }
         if repairs(ViolationKind::UnparseableProject) {
-            repair_pre_schema_manifests(views, ctx, project_scope);
+            repair_pre_schema_manifests(views, ctx, project_scope, dropping_unknown_keys);
         }
         if repairs(ViolationKind::WorkweaveDrift) {
             repair_member_gaps(

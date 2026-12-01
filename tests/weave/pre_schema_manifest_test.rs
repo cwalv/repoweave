@@ -605,8 +605,8 @@ fn a_retired_lock_table_is_removed_by_the_repair_its_refusal_names() {
     Manifest::from_path(&weave.project.join("rwv.toml")).expect("the repaired file loads");
 }
 
-/// Keys `rwv.toml` does not take refuse every verb, naming `rwv doctor --fix`
-/// and, for a key nearest one a verb writes, that verb filled with the value
+/// Keys `rwv.toml` does not take refuse every verb, naming `rwv doctor --fix
+/// --drop-unknown-keys` and, for a key nearest one a verb writes, that verb filled with the value
 /// written under it. The repair keeps the checkout as a restore point, removes the
 /// keys and commits only that, and the named verbs then write what was meant.
 #[test]
@@ -632,14 +632,17 @@ fn unknown_keys_are_removed_by_the_repair_and_the_named_setters_write_what_was_m
         "{stderr}"
     );
     for line in [
-        "rwv doctor --fix",
+        "rwv doctor --fix --drop-unknown-keys",
         "rwv member set-branch github/acme/lib dev",
         "rwv branch set-history merge --repo github/acme/server",
     ] {
         assert!(stderr.contains(line), "missing `{line}`:\n{stderr}");
     }
 
-    let fixed = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
+    let fixed = rwv(&weave)
+        .args(["doctor", "--fix", "--drop-unknown-keys"])
+        .output()
+        .unwrap();
     let said = String::from_utf8_lossy(&fixed.stdout);
     assert!(said.contains("rwv.toml does not take"), "{said}");
     assert!(
@@ -689,7 +692,10 @@ fn an_uncommitted_unknown_key_is_kept_in_a_backup_before_it_is_removed() {
     )
     .unwrap();
 
-    let fixed = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
+    let fixed = rwv(&weave)
+        .args(["doctor", "--fix", "--drop-unknown-keys"])
+        .output()
+        .unwrap();
     let said = String::from_utf8_lossy(&fixed.stdout);
     assert!(said.contains("kept as restore point"), "{said}");
     assert_eq!(
@@ -713,7 +719,10 @@ fn one_repair_removes_a_retired_lock_table_and_an_unknown_key_together() {
     let weave = weave_committing(tmp.path(), &both);
     let before = commits(&weave);
 
-    let fixed = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
+    let fixed = rwv(&weave)
+        .args(["doctor", "--fix", "--drop-unknown-keys"])
+        .output()
+        .unwrap();
     let said = String::from_utf8_lossy(&fixed.stdout);
     assert!(
         said.contains("rewrote what an earlier release wrote"),
@@ -730,6 +739,58 @@ fn one_repair_removes_a_retired_lock_table_and_an_unknown_key_together() {
         NEW_MANIFEST.trim_end()
     );
     Manifest::from_path(&weave.project.join("rwv.toml")).expect("one repair converges");
+}
+
+/// Plain `rwv doctor --fix` never removes a key `rwv.toml` does not take: it
+/// may be one a newer rwv wrote. The file, the commits and the report stand as
+/// they were, and the report names the flag that removes it.
+#[test]
+fn plain_doctor_fix_leaves_an_unknown_key_where_it_stands() {
+    let tmp = common::tempdir().unwrap();
+    let typos = NEW_MANIFEST.replace(
+        "branch = \"develop\"\n",
+        "branch = \"develop\"\nbranh = \"dev\"\n",
+    );
+    let weave = weave_committing(tmp.path(), &typos);
+    let before = commits(&weave);
+    let text_before = std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap();
+
+    let fixed = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&fixed.stdout),
+        String::from_utf8_lossy(&fixed.stderr)
+    );
+    assert!(!fixed.status.success(), "{said}");
+    assert!(!said.contains("[fixed]"), "{said}");
+    assert!(said.contains("branh"), "{said}");
+    assert!(said.contains("--drop-unknown-keys"), "{said}");
+    assert_eq!(commits(&weave), before);
+    assert_eq!(
+        std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap(),
+        text_before
+    );
+    assert_eq!(
+        project_git(&weave, &["show", "HEAD:rwv.toml"]),
+        typos.trim_end()
+    );
+}
+
+/// What an earlier release wrote is rewritten by plain `--fix`, and an unknown
+/// key beside it is left.
+#[test]
+fn plain_doctor_fix_rewrites_the_old_keys_and_leaves_an_unknown_key() {
+    let tmp = common::tempdir().unwrap();
+    let both = OLD_MANIFEST.replace(
+        "version = \"develop\"\n",
+        "version = \"develop\"\nbranh = \"dev\"\n",
+    );
+    let weave = weave_committing(tmp.path(), &both);
+
+    rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
+    let kept = std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap();
+    assert!(kept.contains("branh = \"dev\""), "{kept}");
+    assert!(!kept.contains("version"), "{kept}");
 }
 
 /// The refused landing's choice run as printed: `rwv doctor --fix` where the

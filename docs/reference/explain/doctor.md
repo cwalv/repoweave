@@ -18,7 +18,7 @@ follow-up actions.
 rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
            [--merge-edited-drift | --set-aside-edited-drift]
            [--take-files-as-edits]
-           [--abandon-interrupted] [--release-unreadable-claims]
+           [--abandon-interrupted] [--drop-unknown-keys] [--release-unreadable-claims]
            [--release-unreadable-claims-on <target>] [--release-unreachable-claims]
            [--forget-gone-workspace <dir>] [--kind <kind>]...
 ```
@@ -72,6 +72,11 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   it stands, everything it holds is kept as a restore point first (`rwv restore-point
   list`), and the next reading takes it from there. Nothing is lost. Without
   it, `--fix` finishes what it can and names the rest with this flag.
+- `--drop-unknown-keys` (refused without `--fix`) removes each key the
+  project's `rwv.toml` holds that this rwv does not take, keeping the checkout
+  as a restore point first and committing only that removal. A key it does not
+  take may be one a newer rwv wrote, so plain `--fix` leaves every such key
+  where it stands and names it; the flag is named for what it destroys.
 - `--set-aside-edited-drift` (refused without `--fix`) is the other choice for the same checkouts. It
   points the checkout's HEAD at the tip its files hold, has the VCS set the
   listed files' edits aside (for git, `git stash push` of those files), and
