@@ -40,6 +40,14 @@ fn every_removed_spelling_refuses_naming_its_successor() {
             first_line.contains(removal.successor),
             "{args:?} must name its successor on its first line; got: {stderr}"
         );
+        let token = match (removal.form, removal.under) {
+            (Form::Verb, [_]) => "unknown-verb",
+            _ => "inapplicable-flag",
+        };
+        assert!(
+            stderr.contains(&format!("rwv explain {token}")),
+            "{args:?} refuses as {token}; got: {stderr}"
+        );
     }
 }
 
