@@ -155,6 +155,26 @@ fn a_member_move_refuses_a_newer_rwvs_lock_on_either_side() {
 }
 
 #[test]
+fn a_member_add_refuses_a_newer_rwvs_lock_before_it_registers_anything() {
+    let f = fixture();
+    newer_lock(&f);
+    let other = common::under(&f.weave, "github/acme/other");
+    init_repo(&other);
+    commit_file(&other, "README.md", "other\n", "other");
+    common::git_in(
+        &other,
+        &["remote", "add", "origin", &common::file_url(&other)],
+    );
+    refused_as_newer(&f, &["member", "add", "--adopt", "github/acme/other"]);
+    assert!(
+        !std::fs::read_to_string(f.project.join("rwv.toml"))
+            .unwrap()
+            .contains("other"),
+        "the manifest was edited"
+    );
+}
+
+#[test]
 fn a_lock_corrupt_otherwise_is_still_written_afresh_saying_so_once() {
     let f = fixture();
     std::fs::write(f.project.join("rwv.lock"), "{ not json").unwrap();
