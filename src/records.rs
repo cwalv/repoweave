@@ -709,6 +709,36 @@ impl<'a> Store<'a> {
         Ok(None)
     }
 
+    /// The head whose snapshot is `merged`, the local tip first: a merge that
+    /// adds nothing to a side keeps that side. Heads sharing no history are
+    /// merged, so the commit records that the one came from the other and a
+    /// later change merges against it rather than against nothing.
+    fn head_holding(
+        &self,
+        heads: &[CommitId],
+        merged: &Snapshot,
+        local: Option<&CommitId>,
+    ) -> Result<Option<CommitId>, VcsError> {
+        let ordered = heads
+            .iter()
+            .filter(|head| Some(*head) == local)
+            .chain(heads.iter().filter(|head| Some(*head) != local));
+        for head in ordered {
+            if &self.snapshot_at(head)? == merged {
+                for other in heads.iter().filter(|other| *other != head) {
+                    if self
+                        .merge_base_against(other, std::slice::from_ref(head))?
+                        .is_none()
+                    {
+                        return Ok(None);
+                    }
+                }
+                return Ok(Some(head.clone()));
+            }
+        }
+        Ok(None)
+    }
+
     fn fold(&self, local: Option<CommitId>, remotes: &RemoteTips) -> Result<Fold, VcsError> {
         let mut heads: Vec<CommitId> = local.iter().cloned().collect();
         for tip in remotes.distinct() {
@@ -888,6 +918,13 @@ impl<'a> Store<'a> {
             let mut tip = match fold.heads.as_slice() {
                 [] => None,
                 [only] if fold.snapshot == first_snapshot => Some(only.clone()),
+                heads
+                    if self
+                        .head_holding(heads, &fold.snapshot, local.as_ref())?
+                        .is_some() =>
+                {
+                    self.head_holding(heads, &fold.snapshot, local.as_ref())?
+                }
                 heads => Some(self.project.write_records(
                     &self.handle,
                     heads,
@@ -1014,6 +1051,55 @@ impl<'a> Store<'a> {
         )
     }
 
+    /// Whether publishing `branch`'s record to `remote` would change what
+    /// `remote`'s records branch, as last fetched, holds. The comparison is of
+    /// content, so local commits the remote lacks do not count. Nothing is
+    /// written.
+    pub fn would_publish(
+        &self,
+        branch: &BranchName,
+        remote: &RemoteHandle,
+    ) -> anyhow::Result<bool> {
+        let tips = self.remote_tips()?;
+        let fold = self.fold(self.local_tip()?, &tips)?;
+        let view = View {
+            snapshot: fold.snapshot,
+        };
+        let (base, next, _) = self.publication(&view, &tips, remote, branch)?;
+        Ok(next != base)
+    }
+
+    fn publication(
+        &self,
+        settled: &View,
+        tips: &RemoteTips,
+        remote: &RemoteHandle,
+        branch: &BranchName,
+    ) -> Result<(Snapshot, Snapshot, Vec<String>), VcsError> {
+        let base = match tips.of(remote) {
+            Some(tip) => self.snapshot_at(tip)?,
+            None => Snapshot::new(),
+        };
+        let mut next = base.clone();
+        let dropped: Vec<String> = base
+            .keys()
+            .filter(|name| !settled.snapshot.contains_key(*name))
+            .cloned()
+            .collect();
+        for name in &dropped {
+            next.remove(name);
+        }
+        if let (Some(Entry::Value(_)), Some(mine)) = (settled.entry(branch), settled.raw(branch)) {
+            if !base
+                .get(branch.as_str())
+                .is_some_and(|held| same_entry(held, mine))
+            {
+                next.insert(branch.as_str().to_owned(), mine.to_vec());
+            }
+        }
+        Ok((base, next, dropped))
+    }
+
     /// Publish `branch`'s record, and the drops this machine has made, to
     /// `remote`: one commit on the tip of `remote`'s records branch as last
     /// fetched, pushed as a fast-forward. The tip the commit is built on is the
@@ -1043,29 +1129,7 @@ impl<'a> Store<'a> {
             let settled = SettledView { view: settled };
             crate::test_pause::point("records-publish-settled");
             let remote_tip = tips.of(remote).cloned();
-            let base = match &remote_tip {
-                Some(tip) => self.snapshot_at(tip)?,
-                None => Snapshot::new(),
-            };
-            let mut next = base.clone();
-            let dropped: Vec<String> = base
-                .keys()
-                .filter(|name| !settled.view.snapshot.contains_key(*name))
-                .cloned()
-                .collect();
-            for name in &dropped {
-                next.remove(name);
-            }
-            if let (Some(Entry::Value(_)), Some(mine)) =
-                (settled.view.entry(branch), settled.view.raw(branch))
-            {
-                if !base
-                    .get(branch.as_str())
-                    .is_some_and(|held| same_entry(held, mine))
-                {
-                    next.insert(branch.as_str().to_owned(), mine.to_vec());
-                }
-            }
+            let (base, next, dropped) = self.publication(&settled.view, &tips, remote, branch)?;
             if next == base {
                 return Ok(Published::AlreadyThere);
             }

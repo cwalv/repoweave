@@ -1132,3 +1132,64 @@ fn a_remote_forked_from_another_merges_against_their_shared_history() {
 
     assert_eq!(weave.entry("x"), feature("b", "declared").trim_end());
 }
+
+fn stdout_and_stderr(args: &[&str], dir: &Path) -> String {
+    let out = run(args, dir);
+    assert!(
+        out.status.success(),
+        "`rwv {}`; {}",
+        args.join(" "),
+        describe(&out)
+    );
+    describe(&out)
+}
+
+#[test]
+fn a_push_after_a_push_has_no_record_to_publish_and_neither_has_its_dry_run() {
+    let weave = Weave::new();
+    let bare = weave.with_origin();
+
+    let first = stdout_and_stderr(&["push"], &weave.ws);
+    assert!(first.contains("publishing the record of main"), "{first}");
+    let published = common::git_in(&bare, &["rev-parse", RECORDS]);
+
+    let dry = stdout_and_stderr(&["push", "--dry-run"], &weave.ws);
+    assert!(!dry.contains("would publish the record"), "{dry}");
+    let second = stdout_and_stderr(&["push"], &weave.ws);
+    assert!(!second.contains("publishing the record"), "{second}");
+    assert_eq!(common::git_in(&bare, &["rev-parse", RECORDS]), published);
+}
+
+#[test]
+fn a_record_that_changed_since_the_push_is_published_again() {
+    let weave = Weave::new();
+    weave.with_origin();
+    weave.branch("other");
+    common::git_in(weave.project(), &["push", "-q", "origin", "other"]);
+    succeed(&["branch", "set-mode", "other", "declared"], &weave.ws);
+    stdout_and_stderr(&["push"], &weave.ws);
+    succeed(
+        &["branch", "set-mode", "main", "feature", "--target", "other"],
+        &weave.ws,
+    );
+
+    let dry = stdout_and_stderr(&["push", "--dry-run"], &weave.ws);
+    assert!(dry.contains("would publish the record of main"), "{dry}");
+    let real = stdout_and_stderr(&["push"], &weave.ws);
+    assert!(real.contains("publishing the record of main"), "{real}");
+}
+
+#[test]
+fn a_merge_that_adds_nothing_to_this_machines_records_makes_no_commit() {
+    let weave = Weave::new();
+    weave.with_origin();
+    let base = weave.records_tip().unwrap();
+    weave.branch("other");
+    succeed(&["branch", "set-mode", "other", "declared"], &weave.ws);
+    let local = weave.records_tip().unwrap();
+    weave.remote_records("origin", Some(&base), &[]);
+
+    succeed(&["branch", "set-mode", "main", "declared"], &weave.ws);
+
+    assert_eq!(weave.records_tip().unwrap(), local);
+}

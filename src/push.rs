@@ -795,6 +795,8 @@ struct ProjectPlan {
     target: RemoteHandle,
     /// The branch has something the push branch lacks.
     push_branch: bool,
+    /// The remote's records lack content the push would publish.
+    publish_record: bool,
     replace: Replace,
 }
 
@@ -816,12 +818,14 @@ impl Plan {
             );
         }
         if let (true, Some(project)) = (push_project, &self.project) {
-            outln!(
-                "  projects/{}: would publish the record of {} -> {}",
-                pushed.project,
-                pushed.branch,
-                project.target,
-            );
+            if project.publish_record {
+                outln!(
+                    "  projects/{}: would publish the record of {} -> {}",
+                    pushed.project,
+                    pushed.branch,
+                    project.target,
+                );
+            }
             if project.push_branch {
                 outln!(
                     "  projects/{}: would push {} -> {} (last)",
@@ -1898,9 +1902,12 @@ fn judge_project(
             pushed, members, pvcs, views, &standing, &target, refusals, reported,
         )?;
     }
+    let publish_record =
+        Store::open(pvcs, views, &pushed.project_dir)?.would_publish(&pushed.branch, &target)?;
     plan.project = Some(ProjectPlan {
         target,
         push_branch,
+        publish_record,
         replace,
     });
     Ok(())
@@ -2234,7 +2241,7 @@ fn publish(
         )
         .map(|_| ())
     };
-    if output == OutputMode::Text {
+    if output == OutputMode::Text && project_plan.publish_record {
         outln!(
             "rwv push: publishing the record of {} ({})",
             pushed.branch,
