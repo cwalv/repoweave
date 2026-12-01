@@ -550,7 +550,7 @@ fn init_activates_project() {
 }
 
 #[test]
-fn init_last_project_wins_activation() {
+fn init_while_another_project_is_active_skips_activation_as_clone_does() {
     let tmp = common::tempdir().unwrap();
     let ws = make_empty_workspace(tmp.path());
 
@@ -564,15 +564,14 @@ fn init_last_project_wins_activation() {
         .args(["init", "second-proj", "--history", "linear"])
         .current_dir(&ws)
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains(
+            "rwv init: skipping auto-activate (project 'first-proj' already active); \
+             `rwv activate second-proj` selects it",
+        ));
 
-    // The second init should have activated second-proj, overwriting first-proj.
     let active = std::fs::read_to_string(ws.join(".rwv-active")).unwrap();
-    assert_eq!(
-        active.trim(),
-        "second-proj",
-        ".rwv-active should reflect the last project initialized"
-    );
+    assert_eq!(active.trim(), "first-proj");
 }
 
 // ============================================================================
@@ -892,9 +891,8 @@ fn init_existing_workspace_unaffected_by_bootstrap_path() {
 
     assert!(ws.join("projects/first").is_dir());
     assert!(ws.join("projects/second").is_dir());
-    // .rwv-active was updated by the second init.
     let active = std::fs::read_to_string(ws.join(".rwv-active")).unwrap();
-    assert_eq!(active.trim(), "second");
+    assert_eq!(active.trim(), "first");
 }
 
 /// `rwv clone` in an empty directory must also bootstrap the workspace
@@ -961,7 +959,12 @@ fn init_commits_exactly_the_files_it_wrote_and_leaves_the_tree_clean() {
     assert_eq!(commit_count(&project), "1");
     assert_eq!(
         tree_at(&project, "HEAD"),
-        [".gitattributes", "my-app.code-workspace", "rwv.toml"]
+        [
+            ".gitattributes",
+            "my-app.code-workspace",
+            "rwv.lock",
+            "rwv.toml"
+        ]
     );
     let attrs = common::git_in(&project, &["show", "HEAD:.gitattributes"]);
     assert!(attrs.contains("rwv.lock merge=rwv-lock"), "{attrs}");
@@ -1200,7 +1203,7 @@ fn clone_of_a_repo_with_no_manifest_refuses_leaves_nothing_and_its_printed_line_
     assert_eq!(commit_count(&project), "3");
     assert_eq!(
         common::git_in(&project, &["diff", "--name-only", "HEAD~1", "HEAD"]),
-        ".gitattributes\nplain.code-workspace\nrwv.toml"
+        ".gitattributes\nplain.code-workspace\nrwv.lock\nrwv.toml"
     );
     assert_eq!(
         common::git_in(&project, &["show", "HEAD:.gitattributes"]),
@@ -1276,7 +1279,12 @@ fn clone_of_an_empty_repo_refuses_and_its_printed_line_makes_the_first_commit() 
     assert_eq!(commit_count(&project), "1");
     assert_eq!(
         tree_at(&project, "HEAD"),
-        [".gitattributes", "rwv.toml", "unborn.code-workspace"]
+        [
+            ".gitattributes",
+            "rwv.lock",
+            "rwv.toml",
+            "unborn.code-workspace"
+        ]
     );
 }
 

@@ -906,6 +906,36 @@ pub fn activate_with_options(
     present(project, ctx, primary, opts)
 }
 
+/// Activate `project` when no project is active; otherwise say so in one line
+/// naming `rwv activate <project>`, and return that skip as a record.
+pub fn activate_unless_active(
+    views: &crate::views::Views,
+    project: &ProjectName,
+    ctx: &WorkspaceContext,
+    opts: ActivateOptions,
+    json: bool,
+    verb: &str,
+) -> anyhow::Result<Vec<SkippedEffect>> {
+    let active = match ctx.primary_identity() {
+        Some(primary) => primary
+            .pointer()
+            .selection()?
+            .filter(|active| project_dir(ctx.primary_path(), active).is_dir())
+            .cloned(),
+        None => None,
+    };
+    let Some(active) = active else {
+        return activate_with_options(views, project, ctx, opts);
+    };
+    let skip = SkippedEffect::activation_while_active(&active, project);
+    if json {
+        eprintln!("{}", skip.line_for(verb));
+    } else {
+        outln!("{}", skip.line_for(verb));
+    }
+    Ok(vec![skip])
+}
+
 /// Activate `project` after aligning its members as `rwv update` does, the
 /// members it shares with the project the root presents included. The ones
 /// holding edits refuse before anything moves, and one the alignment leaves

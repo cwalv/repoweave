@@ -7,7 +7,7 @@ remote comes from `rwv clone <source>`, the one verb that takes a project from
 a remote. `init` is the day-0 verb: it bootstraps the workspace (if needed), creates
 `projects/<name>/`, writes a skeletal `rwv.toml`, authors the integration
 files it implies, commits exactly the files it wrote as the project's first
-commit, and auto-activates the project. It records the branch the
+commit, and auto-activates the project when none is active. It records the branch the
 project repo is on as `declared` (`rwv branch list` shows it).
 
 `rwv init <name>` authors what an empty manifest implies — with the default
@@ -49,12 +49,17 @@ project directory inside the existing workspace.
    pattern and records it as the project repo's url remote, the remote `rwv
    push` publishes the project repo to.
 9. Authors the integration files the empty manifest implies into
-   `projects/<name>/`.
-10. Commits `rwv.toml`, `.gitattributes` and the authored integration files
-    as the project repo's first commit, and nothing else. It does not push.
-11. Activates the project (writes `.rwv-active`, surfaces symlinks), unless
-    `--no-activate` is given; then it prints `rwv activate <name>` as the
-    first next step instead.
+   `projects/<name>/`, and writes the `rwv.lock` of a project with no
+   members, so the project is never without one.
+10. Commits `rwv.toml`, `rwv.lock`, `.gitattributes` and the authored
+    integration files as the project repo's first commit, and nothing else. It
+    does not push.
+11. Activates the project (writes `.rwv-active`, surfaces symlinks) when no
+    project is active. Where one is, it prints `rwv init: skipping
+    auto-activate (project '<active>' already active)` with `rwv activate
+    <name>` as the command that selects the new one, and leaves `.rwv-active`
+    alone. With `--no-activate` it prints `rwv activate <name>` as the first
+    next step instead.
 
 Before anything is written, `init` refuses when no commit author is
 configured, naming the setting. A commit refused after the files are written
@@ -72,7 +77,7 @@ rwv init <name> --history <linear|merge|ff-only> [--provider <registry/owner>] [
 - `--history <linear|merge|ff-only>` — required: how a repo holding new work
   takes in when it lands, recorded as the project's top-level `history`.
   Leaving it out is a usage error naming the three values.
-- `--no-activate` — create the project without selecting it, leaving
+- `--no-activate` — create the project without selecting it even when none is active, leaving
   `.rwv-active` and the weave-root links with the project they present.
 - `--adopt-project-repo` — make the repository already at
   `projects/<name>`, which holds no `rwv.toml`, the project: write the skeleton
@@ -99,7 +104,8 @@ A hook whose tool is not on `PATH` is skipped with its `tool-missing` warning.
 
 ## Exit codes
 
-- `0` — project created, committed and activated successfully.
+- `0` — project created and committed, and activated when no project was
+  active.
 - non-zero — CWD is a non-empty non-workspace directory; project already
   exists at `projects/<name>/`; the provider registry is unknown; no commit
   author is configured; the commit failed; or activation returned

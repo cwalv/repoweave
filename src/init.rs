@@ -241,6 +241,12 @@ pub fn init(
             .map(PathBuf::from)
             .collect();
     written.insert(PathBuf::from(Manifest::FILE_NAME));
+    written.insert(write_first_lock(
+        views,
+        ctx.primary_path(),
+        &project_dir,
+        &manifest,
+    )?);
     written.extend(declaration_file);
     views.wrote_files(&project_dir);
     commit_written(
@@ -251,8 +257,19 @@ pub fn init(
         &format!("init {name}"),
     )?;
     let select = if activate {
-        crate::activate::activate(views, name, &ctx)?;
-        String::new()
+        let skipped = crate::activate::activate_unless_active(
+            views,
+            name,
+            &ctx,
+            crate::activate::ActivateOptions::default(),
+            false,
+            "init",
+        )?;
+        if skipped.is_empty() {
+            String::new()
+        } else {
+            format!("rwv activate {name}\n  ")
+        }
     } else {
         format!("rwv activate {name}\n  ")
     };
@@ -321,7 +338,14 @@ fn adopt(
         project_dir.display()
     );
     if activate {
-        crate::activate::activate(views, name, ctx)?;
+        crate::activate::activate_unless_active(
+            views,
+            name,
+            ctx,
+            crate::activate::ActivateOptions::default(),
+            false,
+            "init",
+        )?;
     }
     Ok(())
 }
@@ -380,6 +404,7 @@ pub(crate) fn make_repo_a_project(
     }
     crate::activate::author_integration_files(root, name)?;
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
+    written.insert(write_first_lock(views, root, project_dir, &manifest)?);
     written.extend(
         crate::activate::owned_paths(root, name, &manifest)
             .into_iter()
@@ -387,6 +412,19 @@ pub(crate) fn make_repo_a_project(
     );
     views.wrote_files(project_dir);
     commit_written(vcs, views, project_dir, &written, message)
+}
+
+/// Write the lock `manifest` implies into `project_dir`, so a new project is
+/// never lockless; the path written, relative to `project_dir`.
+fn write_first_lock(
+    views: &crate::views::Views,
+    root: &Path,
+    project_dir: &Path,
+    manifest: &Manifest,
+) -> anyhow::Result<PathBuf> {
+    let lock = crate::lock::generate_lock(views, manifest, root, None, true)?;
+    crate::lock::write_lock_in(views, &lock, project_dir)?;
+    Ok(PathBuf::from(crate::manifest::LockFile::FILE_NAME))
 }
 
 /// Commit `written` (relative to `project_dir`) and nothing else, as far as

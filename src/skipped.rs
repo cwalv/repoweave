@@ -175,6 +175,12 @@ impl SkippedEffect {
 
     /// The one line an operator reads for this skip.
     pub fn line(&self) -> String {
+        self.line_for("clone")
+    }
+
+    /// [`Self::line`] for a skipped activation of the verb `verb`; every other
+    /// skip reads the same whichever verb it is.
+    pub fn line_for(&self, verb: &str) -> String {
         let remedy = &self.remedy;
         let why = match &self.reason {
             SkipReason::ToolMissing { tool } => {
@@ -205,7 +211,7 @@ impl SkippedEffect {
             }
             SkipReason::ProjectAlreadyActive { project } if self.effect == Effect::Activation => {
                 return format!(
-                    "rwv clone: skipping auto-activate (project '{project}' already active); \
+                    "rwv {verb}: skipping auto-activate (project '{project}' already active); \
                      `{remedy}` selects it and runs its install hooks"
                 )
             }

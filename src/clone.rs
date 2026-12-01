@@ -304,32 +304,16 @@ pub fn run_clone(
     crate::alignment::record(views, workspace_root, &name)?;
 
     let ctx = crate::workspace::WorkspaceContext::resolve_unbound(workspace_root)?;
-    let active = match ctx.primary_identity() {
-        Some(primary) => primary
-            .pointer()
-            .selection()?
-            .filter(|active| crate::workspace::project_dir(workspace_root, active).is_dir())
-            .cloned(),
-        None => None,
-    };
-    match active {
-        Some(active) => {
-            let skip = SkippedEffect::activation_while_active(&active, &name);
-            if output.is_json() {
-                eprintln!("{}", skip.line());
-            } else {
-                outln!("{}", skip.line());
-            }
-            report.skipped.push(skip);
-        }
-        None => {
-            report
-                .skipped
-                .extend(crate::activate::activate_with_options(
-                    views, &name, &ctx, activation,
-                )?);
-        }
-    }
+    report
+        .skipped
+        .extend(crate::activate::activate_unless_active(
+            views,
+            &name,
+            &ctx,
+            activation,
+            output.is_json(),
+            "clone",
+        )?);
 
     let remainder = !left.is_empty();
     if output.is_json() {
