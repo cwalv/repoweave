@@ -402,13 +402,40 @@ mod tests {
     }
 
     /// The git on this process's PATH, by its full path, so it can run with
-    /// PATH naming a directory that holds no program. An empty PATH is not
-    /// that: the git of Git for Windows crashes on one.
+    /// a PATH that holds no program.
     fn git_binary() -> PathBuf {
         std::env::split_paths(&std::env::var_os("PATH").unwrap())
             .map(|dir| dir.join(if cfg!(windows) { "git.exe" } else { "git" }))
             .find(|candidate| candidate.is_file())
             .expect("git on PATH")
+    }
+
+    /// A directory for PATH where a shell is all that git can find. Git for
+    /// Windows locates `sh` by PATH and dereferences a null when it finds
+    /// none, so the directory holds the checkout's own `usr/bin/sh.exe` and
+    /// the runtime libraries it loads, and no other program.
+    #[cfg(windows)]
+    fn path_holding_only_a_shell(git: &Path, dir: &Path) -> PathBuf {
+        let usr_bin = git
+            .ancestors()
+            .map(|root| root.join("usr").join("bin"))
+            .find(|bin| bin.join("sh.exe").is_file())
+            .expect("usr/bin/sh.exe in the checkout of the git on PATH");
+        let only = dir.join("usr").join("bin");
+        std::fs::create_dir_all(&only).unwrap();
+        for entry in std::fs::read_dir(&usr_bin).unwrap() {
+            let from = entry.unwrap().path();
+            let name = from.file_name().unwrap().to_string_lossy().to_lowercase();
+            if name == "sh.exe" || (name.starts_with("msys-") && name.ends_with(".dll")) {
+                std::fs::copy(&from, only.join(from.file_name().unwrap())).unwrap();
+            }
+        }
+        only
+    }
+
+    #[cfg(not(windows))]
+    fn path_holding_only_a_shell(_git: &Path, dir: &Path) -> PathBuf {
+        dir.to_path_buf()
     }
 
     #[test]
@@ -462,7 +489,13 @@ mod tests {
             .env("GIT_SEQUENCE_EDITOR", &todo);
         let no_programs = crate::tempdir().unwrap();
         if no_program {
-            rebase.env("PATH", no_programs.path());
+            rebase.env(
+                "PATH",
+                path_holding_only_a_shell(&git_binary(), no_programs.path()),
+            );
+            if cfg!(windows) {
+                rebase.env("MSYSTEM", "MINGW64");
+            }
         }
         let out = rebase.output().unwrap();
         assert!(
@@ -471,7 +504,7 @@ mod tests {
             git_binary().display(),
             out.status.code(),
             if no_program {
-                "empty of programs"
+                "holding no program but a shell"
             } else {
                 "kept"
             },
