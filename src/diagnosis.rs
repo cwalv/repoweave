@@ -433,7 +433,8 @@ A commit other than the checked-out one that names the old keys is not reported 
 refused. It declares nothing to the verbs that read it, and its `rwv.lock` is read as any lock \
 is.";
 
-const UNKNOWN_KEY_ENTRY: &str = "The project's `rwv.toml` holds keys it does not take, in any table \
+const UNKNOWN_KEY_ENTRY: &str =
+    "The project's `rwv.toml` holds keys it does not take, in any table \
 at any depth: the top level, a member entry, `[workweave]`, an `[integrations]` table (a table no \
 built-in integration is named by counts whole) or a table nested in an integration's settings, \
 and would load without them. Every verb that reads the manifest refuses, listing each key with its \
