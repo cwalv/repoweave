@@ -220,6 +220,16 @@ const ALLOWLIST: &[Allowed] = &[
             with remove_dir, which refuses a non-empty one.",
     },
     Allowed {
+        file: "repin.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "commit_after_writing: after a refused migration \
+            commit, removes the working file the migration itself created \
+            because none stood before it, restoring the state it found; \
+            a file that stood before is put back with its bytes instead.",
+    },
+    Allowed {
         file: "trash.rs",
         pattern: "remove_file",
         count: 1,
