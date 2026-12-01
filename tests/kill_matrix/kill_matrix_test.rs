@@ -4148,6 +4148,13 @@ fn a_refused_abort_restores_the_rest_and_an_abandon_keeps_a_restore_point() {
             .claim(Claim::OutputContains("land in progress"))
             .claim(Claim::OutputContains("write was cut short there")),
     );
+    steps.push(
+        Step::rwv(&seat_w1(), LAND_CONTINUE)
+            .expect(Exit::refuses_kind(RefusalKind::InterruptedWriteMoved))
+            .claim(Claim::OutputContains(
+                "land --continue --abandon-interrupted",
+            )),
+    );
     steps.push(settled(
         shape,
         Step::rwv(&seat_w1(), &["abort", "--abandon-interrupted"])
