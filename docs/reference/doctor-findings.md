@@ -42,6 +42,7 @@ These kinds carry a `sub_kind`: `alignment`, `checkout-busy`,
 `dead-op-lease`, `interrupted-checkout-write`, `record-drift`, `member-permissions`,
 `missing-lock-merge-driver`, `orphaned-starting-state`, `pin`, `provenance`,
 `stale-checkout-registration`, `unparseable-project`, `uninitialized-submodule`,
+`unreadable-workweave-index`,
 `weave-root-identity-conflict`,
 `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`. Where the
 sub-kind decides the disposition the entry has a sub-heading per `sub_kind`;
@@ -93,7 +94,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unmigrated-workweave`](#unmigrated-workweave) | Warning | Report-only |
 | [`unreadable-holder`](#unreadable-holder) | Warning | Report-only by default (`--forget-gone-workspace`) |
 | [`unreadable-owned-state`](#unreadable-owned-state) | Error | Report-only |
-| [`unreadable-workweave-index`](#unreadable-workweave-index) / `malformed` | Error | Auto-fixable |
+| [`unreadable-workweave-index`](#unreadable-workweave-index) / `rebuildable` | Error | Auto-fixable |
 | [`unreadable-workweave-index`](#unreadable-workweave-index) / `newer` | Error | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `dangling-parent`, `unregistered-workweave`, `stale-registry-entry` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
@@ -921,7 +922,7 @@ While the index cannot be read, `unregistered-workweave` and
 `stale-registry-entry` are suppressed for the project because attempting to
 adopt or prune against an unreadable index would fail on the same error.
 
-#### `malformed`
+#### `rebuildable`
 
 **Error. Auto-fixable.** The index does not parse, or it stands at the old
 path: a corrupt file, or one an earlier release wrote. The refusal names

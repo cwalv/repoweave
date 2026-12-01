@@ -1314,7 +1314,7 @@ impl UnmigratedPart {
 pub enum UnreadableIndexKind {
     /// It does not parse, or it stands at the path an earlier release kept
     /// it at.
-    Malformed,
+    Rebuildable,
     /// It names a field or a value this rwv does not know: a newer rwv wrote
     /// it, and rebuilding it would discard what that rwv recorded.
     Newer,
@@ -1323,7 +1323,7 @@ pub enum UnreadableIndexKind {
 impl UnreadableIndexKind {
     pub fn fix_disposition(self) -> FixDisposition {
         match self {
-            Self::Malformed => FixDisposition::Auto,
+            Self::Rebuildable => FixDisposition::Auto,
             Self::Newer => FixDisposition::ReportOnly,
         }
     }
@@ -4554,7 +4554,7 @@ fn scan_registry_reconciliation(
                 error: "it is at the path an earlier release kept the index, which this \
                         release does not read"
                     .to_owned(),
-                sub_kind: UnreadableIndexKind::Malformed,
+                sub_kind: UnreadableIndexKind::Rebuildable,
             });
             continue;
         }
@@ -4571,7 +4571,7 @@ fn scan_registry_reconciliation(
                         sub_kind: if crate::known_schema::is_written_by_newer(&e) {
                             UnreadableIndexKind::Newer
                         } else {
-                            UnreadableIndexKind::Malformed
+                            UnreadableIndexKind::Rebuildable
                         },
                     });
                 }
@@ -9291,7 +9291,7 @@ impl CheckViolation {
                 project,
                 index_path,
                 error,
-                sub_kind: UnreadableIndexKind::Malformed,
+                sub_kind: UnreadableIndexKind::Rebuildable,
             } => format!(
                 "{}: workweave index does not parse ({error}); the recorded \
                      workweaves for project `{project}` are unevaluated. `rwv doctor \

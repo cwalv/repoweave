@@ -196,7 +196,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::UnreadableHolder { .. } => "unreadable-holder".into(),
         CheckViolation::UnreadableOwnedState { .. } => "unreadable-owned-state".into(),
         CheckViolation::UnreadableWorkweaveIndex { sub_kind, .. } => match sub_kind {
-            UnreadableIndexKind::Malformed => "unreadable-workweave-index/malformed".into(),
+            UnreadableIndexKind::Rebuildable => "unreadable-workweave-index/rebuildable".into(),
             UnreadableIndexKind::Newer => "unreadable-workweave-index/newer".into(),
         },
         CheckViolation::UnparseableProject { sub_kind, .. } => match sub_kind {
@@ -616,7 +616,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             project: project(),
             index_path: path("/ws/projects/proj/.rwv-workweave-index"),
             error: "expected value at line 1 column 1".into(),
-            sub_kind: UnreadableIndexKind::Malformed,
+            sub_kind: UnreadableIndexKind::Rebuildable,
         },
         CheckViolation::UnreadableWorkweaveIndex {
             project: project(),

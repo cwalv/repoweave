@@ -1498,7 +1498,7 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         ),
         (
             "unreadable-workweave-index of project",
-            Findings(&["unreadable-workweave-index/malformed"]),
+            Findings(&["unreadable-workweave-index/rebuildable"]),
         ),
         (
             "adopted workweave",

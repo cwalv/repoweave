@@ -719,9 +719,12 @@ pub fn store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds() -> Scenario 
                 .may_rewrite(&[Repo::App]),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
                 .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-                .claim(Claim::OutputContains("(`rwv doctor --fix`)"))
+                .claim(Claim::OutputContains(
+                    "(`rwv doctor --fix --drop-unrecognized-refs`)",
+                ))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
-            Step::rwv_printed_quoted(&a(), "rwv doctor --fix", "").expect(Exit::Succeeds),
+            Step::rwv_printed_quoted(&a(), "rwv doctor --fix --drop-unrecognized-refs", "")
+                .expect(Exit::Succeeds),
             Step::rwv(&a(), &["member", "remove", APP, "--delete"])
                 .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
                 .claim(Claim::OutputContains(

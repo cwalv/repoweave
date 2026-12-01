@@ -3065,7 +3065,7 @@ fn publish_or_drop(repo_path: &str, held: &[Held], publishing: &Publishing) -> S
     } else if own().any(|h| h.kind == crate::vcs::HeldKind::Unclaimed) {
         ways.push(
             "keep a ref in rwv's namespace that rwv did not file as a restore point \
-             (`rwv doctor --fix`)"
+             (`rwv doctor --fix --drop-unrecognized-refs`)"
                 .to_owned(),
         );
     }

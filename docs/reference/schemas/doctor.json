@@ -1347,7 +1347,7 @@
           "description": "It does not parse, or it stands at the path an earlier release kept it at.",
           "type": "string",
           "enum": [
-            "malformed"
+            "rebuildable"
           ]
         },
         {

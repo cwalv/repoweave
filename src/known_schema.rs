@@ -78,7 +78,7 @@ pub fn is_written_by_newer(err: &anyhow::Error) -> bool {
 
 pub fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {
     let value: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| Unread::Malformed(e.to_string()))?;
+        serde_json::from_str(text).map_err(|e| Unread::Malformed(format!("{e:#}")))?;
     from_value(value)
 }
 
