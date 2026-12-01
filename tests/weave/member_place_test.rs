@@ -295,7 +295,7 @@ fn set_url_then_place_ends_with_a_remote_at_the_new_url() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(stderr(&out).contains(&format!("remote acme added at {new_url}")));
 
-    let remotes = common::git_in(&common::under(&ws, NEW), &["remote", "-v"]);
+    let remotes = common::git_in(common::under(&ws, NEW), &["remote", "-v"]);
     assert!(remotes.contains(&new_url), "{remotes}");
     assert!(remotes.contains(&old_url), "{remotes}");
     let text = doctor_text(&ws);
