@@ -925,19 +925,15 @@ impl<'a> Store<'a> {
             let mut tip = match fold.heads.as_slice() {
                 [] => None,
                 [only] if fold.snapshot == first_snapshot => Some(only.clone()),
-                heads
-                    if self
-                        .head_holding(heads, &fold.snapshot, local.as_ref())?
-                        .is_some() =>
-                {
-                    self.head_holding(heads, &fold.snapshot, local.as_ref())?
-                }
-                heads => Some(self.project.write_records(
-                    &self.handle,
-                    heads,
-                    &changes_between(&first_snapshot, &fold.snapshot),
-                    &commit_message("merge records"),
-                )?),
+                heads => match self.head_holding(heads, &fold.snapshot, local.as_ref())? {
+                    Some(held) => Some(held),
+                    None => Some(self.project.write_records(
+                        &self.handle,
+                        heads,
+                        &changes_between(&first_snapshot, &fold.snapshot),
+                        &commit_message("merge records"),
+                    )?),
+                },
             };
             let mut after = fold.snapshot;
             if !writes.is_empty() || !drops.is_empty() {
