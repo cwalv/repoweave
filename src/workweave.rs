@@ -5092,6 +5092,7 @@ pub fn report_deletion(
 /// `--retire` has no waiver flag, so it holds neither consent: uncommitted
 /// work and a detached HEAD holding unlanded commits refuse, and a branch
 /// that has not landed survives the rule.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn delete_workweave_for_retire(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -5316,7 +5317,10 @@ fn declared_in_full(root: &Path, rel: &Path, declared: &[(PathBuf, Option<PathBu
             .as_ref()
             .is_none_or(|source| same_tree(&root.join(rel), source));
     }
-    if !declared.iter().any(|(path, _)| path.starts_with(rel)) {
+    if !declared.iter().any(|(path, _)| {
+        path.components().zip(rel.components()).count() == rel.components().count()
+            && path.components().zip(rel.components()).all(|(a, b)| a == b)
+    }) {
         return false;
     }
     let at = root.join(rel);
