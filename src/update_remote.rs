@@ -1700,7 +1700,6 @@ fn settle_diverged(
     let elsewhere = declared_elsewhere(views, items, &project_dir, &named_branches)?;
     let mut report = crate::diagnosis::Report::default();
     let mut acting: Vec<(&Divergence, bool)> = Vec::new();
-    let mut dependents_judged = std::collections::BTreeSet::new();
     let lineage = if state.flags.merge_upstream && !found.is_empty() {
         crate::feature_sync::feature_lineage(views, ctx, project)?
     } else {
@@ -1758,15 +1757,13 @@ fn settle_diverged(
                     .unwrap_or_default(),
                 Site::Refs(_) => Vec::new(),
             };
-            if dependents_judged.insert(branch.as_str().to_owned()) {
-                crate::merge_upstream::judge_dependents(
-                    project_vcs.as_ref(),
-                    views,
-                    &project_dir,
-                    branch.as_str(),
-                    &mut report,
-                )?;
-            }
+            crate::merge_upstream::judge_dependents(
+                project_vcs.as_ref(),
+                views,
+                &project_dir,
+                branch.as_str(),
+                &mut report,
+            )?;
             crate::merge_upstream::judge_reset(
                 item.repo_path.as_str(),
                 Some(tip),

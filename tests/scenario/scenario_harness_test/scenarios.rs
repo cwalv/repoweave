@@ -5724,9 +5724,9 @@ pub fn reset_acts_only_on_the_named_repo() -> Scenario {
     )
 }
 
-/// A reset of two members on `main` while a feature lands into `main` names
-/// that feature once, and says which branch it lands into.
-pub fn reset_of_two_members_names_a_dependent_once() -> Scenario {
+/// A reset refused for a feature that lands into `main` names that feature
+/// once, with the branch it lands into rather than "this branch".
+pub fn reset_refused_for_a_dependent_names_the_branch() -> Scenario {
     let mut steps = vec![create("w1")];
     for (repo, local, remote) in [
         (Repo::App, "app-local", "app-remote"),
@@ -5759,7 +5759,7 @@ pub fn reset_of_two_members_names_a_dependent_once() -> Scenario {
         .claim(Claim::OutputLacks("this branch")),
     );
     scenario(
-        "a reset of two members names a feature landing into their branch once",
+        "a reset refused for a dependent names the branch it lands into",
         steps,
     )
 }
