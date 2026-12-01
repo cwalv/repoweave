@@ -26,7 +26,7 @@ Where your repos share a language (Rust + Rust, TS + TS, Go + Go, ...), the gene
 
 ### Status
 
-repoweave is in **active alpha** (`0.x`): core workflows are heavily tested, and minor releases may refine CLI flags or on-disk formats as the design settles. When an upgrade introduces a format change, `rwv doctor` reports a named finding and [upgrade-rwv](docs/how-to/upgrade-rwv.md) covers migrating existing workspaces (`rwv doctor --fix` handles mechanical migrations).
+repoweave is in **active alpha** (`0.x`): core workflows are heavily tested, and minor releases may refine CLI flags or on-disk formats as the design settles. When an upgrade introduces a format change, `rwv doctor` reports a named finding and [upgrade-rwv](docs/how-to/upgrade-rwv.md) covers migrating existing workspaces (`rwv doctor --fix` handles mechanical migrations). The other direction holds even in alpha: an older `rwv` never reads a project a newer one wrote as if it said less, refusing what it does not know and naming the upgrade, so machines on different releases can share a project; [Releases across machines](docs/explanation/joints/releases-across-machines.md) states the promise and where it ends.
 
 ### Install
 

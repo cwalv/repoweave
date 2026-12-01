@@ -440,7 +440,9 @@ built-in integration is named by counts whole) or a table nested in an integrati
 and would load without them. Every verb that reads the manifest refuses, listing each key with its \
 line and the key it is nearest to, and, where that key is one a verb writes, that verb filled with \
 the value written under it. Each such key is a typo, or was written by a newer rwv than the one \
-reading it, which [Upgrade rwv](../how-to/upgrade-rwv.md) answers.
+reading it, which [Upgrade rwv](../how-to/upgrade-rwv.md) answers. A key the file's \
+`ignore-if-unknown` list names is not this finding: it is read as absent and reported as \
+`ignored-manifest-key` ([Releases across machines](../explanation/joints/releases-across-machines.md)).
 
 Plain `--fix` leaves them where they stand: a key may be one a newer rwv wrote, and removing it \
 discards what it said. `--fix --drop-unknown-keys` keeps the checkout as a restore point, then \

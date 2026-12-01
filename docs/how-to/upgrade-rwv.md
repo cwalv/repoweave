@@ -346,17 +346,15 @@ The first is printed while the marker of the workspace holding the record is unm
 
 ## A project a newer rwv wrote
 
-Every table of `rwv.toml` and both levels of `rwv.lock` are strict: an `rwv` that meets a key it does not read refuses to load the project, so a setting a newer release added is never read by an older one as if it were absent. The refusal names the key, its line and the key it is nearest to, and says it is a typo or was written by a newer rwv than the one running, naming that one's version:
+An `rwv` that meets a key, field or value it does not read in `rwv.toml` or `rwv.lock` refuses to load the project, naming it and saying it is a typo or was written by a newer rwv than the one running ([Releases across machines](../explanation/joints/releases-across-machines.md) states what an older rwv promises, and where it stops):
 
 ```text
 rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; …
 ```
 
-When another machine's newer rwv wrote the project, upgrade this machine's `rwv` (see [Install the new binaries](#install-the-new-binaries)) rather than removing the key: `rwv doctor --fix --drop-unknown-keys` removes every key the running rwv does not read, and the next commit carries the removal to every machine. An unknown field in `rwv.lock` is refused the same way, and the same upgrade answers it; `rwv lock` would write the lock afresh without the field.
+When another machine's newer rwv wrote the project, upgrade this machine's `rwv` (see [Install the new binaries](#install-the-new-binaries)). Do not remove what it does not read: `rwv doctor --fix --drop-unknown-keys` removes every such key, and the next commit carries the loss to every machine. Do not run `rwv lock` or a `rwv member` verb on such a project either: they write a lock they cannot read afresh, pinning nothing.
 
-A key a newer release adds that is safe to ignore is named in the file's `ignore-if-unknown` list (see [the list](../reference/formats.md#ignore-if-unknown)), and an rwv that reads the list reads such a key as absent, reporting it in `rwv status` and `rwv doctor`, rather than refusing. The list binds only a release that reads it. An earlier one refuses `ignore-if-unknown` itself, and its `rwv doctor --fix` removes the list together with every key it names, committing that: the first time a project's file lists a key, every machine sharing it must already run a release that reads the list. Upgrade them all first; until then no verb writes the list, as no key is listed.
-
-A value this rwv has no spelling for, in a key it does read (a `role`, `type` or `history` a newer release added, in `rwv.toml` or `rwv.lock`, or an integration setting), is refused the same way: the message says the file holds a value this rwv does not know, a typo or written by a newer rwv than the one running, and the same upgrade answers it.
+A key listed in `rwv.toml`'s [`ignore-if-unknown`](../reference/formats.md#ignore-if-unknown) is read as absent rather than refused, but only by a release that reads the list. An earlier release refuses `ignore-if-unknown` itself, and its plain `rwv doctor --fix` removes the list together with every key it names, committing that. Before any project you share lists a key, upgrade every machine that shares it to a release that reads the list.
 
 ## Branches in the pre-flat shape
 

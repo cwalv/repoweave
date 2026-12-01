@@ -54,6 +54,7 @@
   - [Weave root as presentation](./explanation/joints/weave-root.md)
   - [Symlinks as structure](./explanation/joints/symlinks-as-structure.md)
   - [File ownership](./explanation/joints/file-ownership.md)
+  - [Releases across machines](./explanation/joints/releases-across-machines.md)
   - [Destructive operations](./explanation/destructive-operations.md)
 - [Lock & sync]()
   - [Lock-as-derived](./explanation/joints/lock-as-derived.md)

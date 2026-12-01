@@ -66,7 +66,7 @@ Keyed by canonical local path (`<registry>/<owner>/<repo>`). Each entry:
 | `recurse-submodules` | no | `true` (the default, and not written when rwv writes the file) or `false`. See [Submodules](#submodules). |
 | `history` | no | `linear`, `merge` or `ff-only`: how this branch accepts landings of this member, overriding the top-level `history`. See [`history`](#history). |
 
-Any other key in an entry is rejected, naming it. `version` and `submodules`, the retired spellings of `branch` and `recurse-submodules`, are rejected too: a project whose entries name one does not load, and `rwv doctor` reports it as [`unparseable-project`](./doctor-findings.md#unparseable-project) / `pre-schema`. `rwv doctor --fix` renames the keys in place and commits only that rename; see [Upgrade rwv](../how-to/upgrade-rwv.md).
+Any other key in an entry is refused as an [unknown key](#unknown-keys) unless [`ignore-if-unknown`](#ignore-if-unknown) lists it. `version` and `submodules`, the retired spellings of `branch` and `recurse-submodules`, are rejected too: a project whose entries name one does not load, and `rwv doctor` reports it as [`unparseable-project`](./doctor-findings.md#unparseable-project) / `pre-schema`. `rwv doctor --fix` renames the keys in place and commits only that rename; see [Upgrade rwv](../how-to/upgrade-rwv.md).
 
 `branch` is branch-only by design: the manifest declares which branch to *track*, while `rwv.lock` records the exact commit SHA you *are* on. Specifically:
 
@@ -179,7 +179,7 @@ Each entry is a dotted key path, quoted where a bare key cannot spell a name, wi
 
 The list is derived: no verb edits it, and a verb that writes `rwv.toml` leaves it naming exactly the keys present that are safe to ignore. A release lists a key it adds only when ignoring it keeps what the operator meant (a key whose absence loosens what rwv guards is never listed, so an older rwv refuses it), and only for a key added after the first release that reads the list. Each write keeps an entry naming a key present that this rwv does not know, and removes an entry naming nothing present or naming a key this rwv knows and does not list. The list is written one entry per line, sorted, and only while it names something; a merge of `rwv.toml` merges it entry by entry, so two branches that each add one keep both.
 
-The list binds only an rwv that reads it. A release before it refuses `ignore-if-unknown` itself as an unknown top-level key, and its `rwv doctor --fix` removes the list with the keys it names (see [Upgrade rwv](../how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote)). No key is listed yet.
+The list binds only an rwv that reads it: see [Releases across machines](../explanation/joints/releases-across-machines.md) for what each release promises a project a newer one wrote. No key is listed yet.
 
 ## `rwv.lock` — pinned revisions
 
@@ -209,7 +209,7 @@ Written by `rwv lock`, `rwv member add`, `rwv member pin` and `rwv update --remo
 
 An older or hand-edited lock may still carry an entry pinned by a tag or branch name. Verbs that read the lock resolve it to wherever the name points now. `rwv clone`, `rwv update` and `rwv sync` warn, naming the entry; `rwv status` marks it and `rwv doctor` reports it as [`lock-pinned-by-name`](./doctor-findings.md#lock-pinned-by-name), in `--json` too. The next `rwv lock`, or a sync's relock, records the commit id.
 
-Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote. Upgrade rather than run `rwv lock`, which would write the lock afresh without the field.
+Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote. Upgrade rather than run `rwv lock`, which writes a lock it cannot read afresh, pinning nothing.
 
 `rwv.lock` is derived state. Do not hand-edit; it is recorded by `rwv lock` and the verbs that name a commit, by `rwv sync`, and by `rwv land`. See [lock-as-derived](../explanation/joints/lock-as-derived.md).
 
