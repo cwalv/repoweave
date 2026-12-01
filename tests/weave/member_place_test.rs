@@ -239,3 +239,52 @@ fn a_url_that_places_nowhere_is_refused() {
     refused(&place(&ws, OLD), RefusalKind::UnresolvableRepoSource);
     assert_untouched(&ws, &before);
 }
+
+/// set-url then place is a whole rename: the clone ends holding a remote at
+/// the new url beside the old one, and doctor finds no origin-url-mismatch.
+#[test]
+fn set_url_then_place_ends_with_a_remote_at_the_new_url() {
+    let tmp = common::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    std::fs::create_dir_all(ws.join("projects")).unwrap();
+    common::rwv()
+        .args(["init", "demo", "--history", "linear"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let old_url = origin(tmp.path(), "acme/old");
+    let new_url = origin(tmp.path(), "acme/new");
+    common::git_in(&ws, &["clone", "--quiet", &old_url, OLD]);
+    for args in [
+        vec!["member", "add", "--adopt", OLD],
+        vec!["lock"],
+        vec!["member", "set-url", OLD, new_url.as_str()],
+    ] {
+        common::rwv()
+            .args(&args)
+            .current_dir(&ws)
+            .assert()
+            .success();
+    }
+    let out = place(&ws, OLD);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let remotes = common::git_in(&common::under(&ws, NEW), &["remote", "-v"]);
+    assert!(remotes.contains(&new_url), "{remotes}");
+    assert!(remotes.contains(&old_url), "{remotes}");
+    let doctor = common::rwv()
+        .arg("doctor")
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&doctor.stdout),
+        String::from_utf8_lossy(&doctor.stderr)
+    );
+    assert!(!text.contains("origin-url-mismatch"), "{text}");
+}

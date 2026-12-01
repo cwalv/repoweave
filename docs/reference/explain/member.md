@@ -56,7 +56,9 @@ Member move schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.27.0/do
 `member place <repo>` moves the clone to the path the entry's url places it at
 and re-keys the entry, carrying its pin; where a clone of the entry's remote
 already stands there it re-keys alone, and where the key is already the
-placement it changes nothing. It runs in the primary weave and refuses a path
+placement it changes nothing. Either way the clone is left holding a remote at
+the entry's url, added beside the old one when it has none, so `member set-url`
+then `member place` is a whole rename. It runs in the primary weave and refuses a path
 another entry or clone holds, a url that places nowhere, and a clone workweaves
 hold worktrees of.
 `member split-branch <repo>...` keeps commits only the checked-out declared

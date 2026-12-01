@@ -277,6 +277,42 @@ pub(crate) fn merge_refusal(refusals: &mut Report, error: anyhow::Error) -> anyh
     }
 }
 
+pub(crate) fn refuse_taken_url_remote(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    member: &RepoPath,
+    dir: &Path,
+    url: &RepoUrl,
+    refusals: &mut Report,
+) -> anyhow::Result<()> {
+    if let crate::url_remote::Found::Taken(judged) =
+        crate::url_remote::find(vcs, views, member, VERB, dir, &clone_url(url)?)?
+    {
+        refusals.add(judged);
+    }
+    Ok(())
+}
+
+/// Make `dir`'s clone hold a remote for `url`, adding one when it has none.
+///
+/// Called by `member place` and not by `member set-url`, which adds nothing
+/// until a fetch finds the new remote holding the branch (and runs from
+/// workweaves, whose checkouts share the canonical clone's config). Place runs
+/// in the primary with no linked checkout left to strand, so the clone is
+/// settled there, converging whatever set-url left. The remote is added beside
+/// the old url's, never re-pointed: tracking state, fetched copies and push
+/// targets recorded against the old remote stay true to it.
+pub(crate) fn ensure_url_remote(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    member: &RepoPath,
+    dir: &Path,
+    url: &RepoUrl,
+) -> anyhow::Result<()> {
+    crate::url_remote::ensure(vcs, views, member, VERB, dir, &clone_url(url)?)?;
+    Ok(())
+}
+
 pub(crate) struct SetUrl {
     was: RepoEntry,
     relink: Relinking,
@@ -309,11 +345,7 @@ fn judge_set_url(
     let relink = if same || !dir.exists() || old_clone_url.is_none() {
         Relinking::Stays
     } else {
-        if let crate::url_remote::Found::Taken(judged) =
-            crate::url_remote::find(vcs.as_ref(), views, member, VERB, dir, &clone_url(new)?)?
-        {
-            refusals.add(judged);
-        }
+        refuse_taken_url_remote(vcs.as_ref(), views, member, dir, new, refusals)?;
         judge_relink(
             vcs.as_ref(),
             views,

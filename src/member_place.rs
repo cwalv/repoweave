@@ -52,7 +52,12 @@ pub fn run_place(
             entry.url
         );
     };
+    let vcs = crate::vcs::vcs_for(entry.vcs_type);
     if from == to {
+        let dir = ctx.primary_path().join(from.as_path());
+        if views.handle(vcs.as_ref(), &dir).is_ok() {
+            crate::member_url::ensure_url_remote(vcs.as_ref(), views, &from, &dir, &entry.url)?;
+        }
         eprintln!("rwv {VERB}: {from} is already at its placement; nothing to change");
         return Ok(());
     }
@@ -76,7 +81,6 @@ pub fn run_place(
         );
     }
 
-    let vcs = crate::vcs::vcs_for(entry.vcs_type);
     let (from_dir, to_dir) = (
         ctx.primary_path().join(from.as_path()),
         ctx.primary_path().join(to.as_path()),
@@ -111,6 +115,16 @@ pub fn run_place(
                         .join(", ")
                 );
             }
+            let mut refusals = crate::diagnosis::Report::default();
+            crate::member_url::refuse_taken_url_remote(
+                vcs.as_ref(),
+                views,
+                &from,
+                &from_dir,
+                &entry.url,
+                &mut refusals,
+            )?;
+            refusals.into_result()?;
             Placement::MoveFrom
         }
         (false, true) => {
@@ -142,6 +156,7 @@ pub fn run_place(
             )
         })?;
         remove_empty_parents(&from_dir, ctx.primary_path());
+        crate::member_url::ensure_url_remote(vcs.as_ref(), views, &to, &to_dir, &entry.url)?;
     }
 
     let mut manifest = loaded.manifest.clone();
