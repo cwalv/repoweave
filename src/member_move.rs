@@ -143,6 +143,8 @@ fn fresh(
     let to_dir = sides.destination_dir();
     crate::diagnosis::settle_project_drift(views, &from, &from_dir)?;
     crate::diagnosis::settle_project_drift(views, &to, &to_dir)?;
+    crate::lock::refuse_newer_lock(&from_dir, &from)?;
+    crate::lock::refuse_newer_lock(&to_dir, &to)?;
 
     let source = Manifest::from_path(&from_dir.join(Manifest::FILE_NAME))?;
     let destination = Manifest::from_path(&to_dir.join(Manifest::FILE_NAME))?;
@@ -221,7 +223,8 @@ fn carry_out(
     };
     let from_dir = sides.source_dir();
     let source = committed(views, &from_dir)?;
-    let source_lock = crate::lock::read_old_lock(&LockFile::path_in(&from_dir), "member move");
+    let source_lock =
+        crate::lock::read_old_lock(&LockFile::path_in(&from_dir), &sides.from, "member move")?;
     let carried: Vec<(RepoPath, Option<RepoEntry>)> = repos
         .iter()
         .map(|repo| (repo.clone(), source.get_entry(repo).cloned()))
@@ -319,18 +322,21 @@ fn enter_destination(
     let carries_a_pin = pending
         .iter()
         .any(|(repo, _)| source_lock.is_some_and(|l| l.repositories.contains_key(repo)));
-    let lock = carries_a_pin.then(|| {
-        let mut lock = crate::lock::read_old_lock(&LockFile::path_in(&to_dir), "member move")
-            .unwrap_or(LockFile {
-                repositories: Default::default(),
-            });
+    let lock = if carries_a_pin {
+        let mut lock =
+            crate::lock::read_old_lock(&LockFile::path_in(&to_dir), &sides.to, "member move")?
+                .unwrap_or(LockFile {
+                    repositories: Default::default(),
+                });
         for (repo, _) in &pending {
             if let Some(pin) = source_lock.and_then(|l| l.repositories.get(repo)) {
                 lock.repositories.insert(repo.clone(), pin.clone());
             }
         }
-        lock
-    });
+        Some(lock)
+    } else {
+        None
+    };
     let restore = RestorePoint::take(sides.ctx_to.active_path(), &sides.to, &[&before, &manifest])?;
     let settled = settle_manifest_and_lock(
         &sides.ctx_to,
@@ -410,12 +416,14 @@ fn leave_source(
         manifest.remove_repo(repo);
     }
     let lock =
-        crate::lock::read_old_lock(&LockFile::path_in(&from_dir), "member move").map(|mut lock| {
-            for repo in &pending {
-                lock.repositories.remove(repo);
-            }
-            lock
-        });
+        crate::lock::read_old_lock(&LockFile::path_in(&from_dir), &sides.from, "member move")?.map(
+            |mut lock| {
+                for repo in &pending {
+                    lock.repositories.remove(repo);
+                }
+                lock
+            },
+        );
     let restore = RestorePoint::take(
         sides.ctx_from.active_path(),
         &sides.from,

@@ -115,7 +115,7 @@ pub fn run(
 ) -> anyhow::Result<()> {
     let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx, VERB)?;
+    let loaded = Loaded::open(views, ctx, Some(VERB))?;
     let key = key_of(&loaded.project, &loaded.manifest, request.repo.as_ref())?;
     let authored =
         crate::manifest_commit::authored_across(views, ctx, &loaded.project, &[&loaded.manifest]);

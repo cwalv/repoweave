@@ -829,23 +829,72 @@ pub(crate) fn scope(
 }
 
 /// The lock as it stands: `None` where there is none, and where it does not
-/// parse, which pins nothing.
+/// parse, which pins nothing and is written afresh. A lock whose only defect
+/// is a field or a value this rwv does not know is a newer rwv's, which this
+/// one cannot recompute: that refuses, naming the upgrade.
 pub(crate) fn read_old_lock(
     lock_path: &crate::state_file::StatePath,
+    project: &crate::manifest::ProjectName,
     verb: &str,
-) -> Option<LockFile> {
+) -> anyhow::Result<Option<LockFile>> {
+    read_old_lock_saying(lock_path, project, Some(verb))
+}
+
+/// [`read_old_lock`] for a reader the verb's own read follows: it says nothing
+/// of a lock it will write afresh, the verb's own read says it once.
+pub(crate) fn read_old_lock_silently(
+    lock_path: &crate::state_file::StatePath,
+    project: &crate::manifest::ProjectName,
+) -> anyhow::Result<Option<LockFile>> {
+    read_old_lock_saying(lock_path, project, None)
+}
+
+fn read_old_lock_saying(
+    lock_path: &crate::state_file::StatePath,
+    project: &crate::manifest::ProjectName,
+    verb: Option<&str>,
+) -> anyhow::Result<Option<LockFile>> {
     if !lock_path.exists() {
-        return None;
+        return Ok(None);
     }
     match LockFile::from_state(lock_path) {
-        Ok(lock) => Some(lock),
+        Ok(lock) => Ok(Some(lock)),
+        Err(e) if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() => Err(
+            crate::check::UnparseableProjectKind::refusal(e, project, project_vcs().as_ref()),
+        ),
         Err(e) => {
-            eprintln!(
-                "rwv {verb}: {lock_path} does not parse, so it pins nothing and is written \
-                 afresh: {e:#}"
-            );
-            None
+            let hint = LockFile::unparseable_hint();
+            let cause = e
+                .chain()
+                .map(ToString::to_string)
+                .filter(|link| *link != hint)
+                .collect::<Vec<_>>()
+                .join(": ");
+            if let Some(verb) = verb {
+                eprintln!(
+                    "rwv {verb}: {lock_path} does not parse, so it pins nothing and is written \
+                     afresh: {cause}"
+                );
+            }
+            Ok(None)
         }
+    }
+}
+
+/// Refuse, before a verb writes anything, a lock a newer rwv wrote.
+pub(crate) fn refuse_newer_lock(
+    project_dir: &Path,
+    project: &crate::manifest::ProjectName,
+) -> anyhow::Result<()> {
+    let lock_path = LockFile::path_in(project_dir);
+    if !lock_path.exists() {
+        return Ok(());
+    }
+    match LockFile::from_state(&lock_path) {
+        Err(e) if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() => Err(
+            crate::check::UnparseableProjectKind::refusal(e, project, project_vcs().as_ref()),
+        ),
+        _ => Ok(()),
     }
 }
 
@@ -885,7 +934,7 @@ pub(crate) fn relock(
     let project = Project::from_dir_skip_lock(&project_dir, project_name.clone())
         .with_context(|| format!("failed to load project '{}'", project_name))?;
     let lock_path = LockFile::path_in(&project_dir);
-    let old = read_old_lock(&lock_path, relocking.verb);
+    let old = read_old_lock(&lock_path, &project_name, relocking.verb)?;
 
     let aligner = Aligner::open(
         views,

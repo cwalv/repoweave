@@ -232,7 +232,7 @@ pub(crate) fn command<'a>(members: impl IntoIterator<Item = &'a RepoPath>) -> St
 /// `rwv member split-branch` would keep on the checked-out branch instead.
 pub(crate) fn note(ctx: &WorkspaceContext, acting: &RepoFilter, committing: bool) {
     let views = &crate::views::Views::new();
-    let Ok(loaded) = crate::member_branch::Loaded::open(views, ctx, "lock") else {
+    let Ok(loaded) = crate::member_branch::Loaded::open(views, ctx, None) else {
         return;
     };
     let Ok(found) = survey(views, ctx, &loaded, &|member, role| {
@@ -278,7 +278,7 @@ pub fn run(
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
-    let loaded = crate::member_branch::Loaded::open(views, ctx, VERB)?;
+    let loaded = crate::member_branch::Loaded::open(views, ctx, Some(VERB))?;
     let named: Vec<RepoPath> = repos
         .iter()
         .map(|repo| RepoPath::new(repo.as_str()))

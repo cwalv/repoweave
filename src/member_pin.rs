@@ -87,7 +87,7 @@ pub fn run_pin(
     };
 
     let lock_path = LockFile::path_in(&dir_of_project);
-    let old = lock::read_old_lock(&lock_path, "member pin");
+    let old = lock::read_old_lock(&lock_path, &project_name, "member pin")?;
     let aligner = Aligner::open(
         views,
         ctx.active_path(),

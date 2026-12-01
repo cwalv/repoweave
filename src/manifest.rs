@@ -1411,6 +1411,18 @@ pub fn written_by_a_newer_rwv() -> String {
     )
 }
 
+/// Why an `rwv.lock` does not load when its only defect is a field or a value
+/// this rwv does not know: another release wrote it, and this one cannot
+/// recompute what it does not read.
+#[derive(Debug)]
+pub struct NewerRwvLock(pub String);
+
+impl fmt::Display for NewerRwvLock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// What a parse failure says when its cause is a value this binary has no
 /// spelling for: serde's unknown-variant text, a role or a patch mode that
 /// names no variant. The retired role spelling has its own migration sentence
@@ -3210,16 +3222,18 @@ impl LockFile {
     pub fn from_json_str(content: &str) -> anyhow::Result<Self> {
         serde_json::from_str(content).map_err(|e| {
             let unknown = Self::unknown_fields(content);
-            let remedy = match unknown.as_slice() {
-                [] => unknown_value_remedy("rwv.lock", &format!("{e:#}"))
-                    .unwrap_or_else(Self::unparseable_hint),
-                _ => format!(
+            let newer = match unknown.as_slice() {
+                [] => unknown_value_remedy("rwv.lock", &format!("{e:#}")),
+                _ => Some(format!(
                     "rwv.lock holds {}, which this rwv does not read: {}",
                     unknown.join(", "),
                     written_by_a_newer_rwv()
-                ),
+                )),
             };
-            anyhow::Error::new(e).context(remedy)
+            match newer {
+                Some(remedy) => anyhow::Error::new(e).context(NewerRwvLock(remedy)),
+                None => anyhow::Error::new(e).context(Self::unparseable_hint()),
+            }
         })
     }
 

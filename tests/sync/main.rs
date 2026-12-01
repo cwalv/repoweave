@@ -38,6 +38,7 @@ mod lock_merge_driver_test;
 mod lock_pinned_by_name_test;
 mod lock_test;
 mod log_test;
+mod newer_lock_test;
 mod phase_reentry_test;
 mod pin_test;
 mod plain_path_member_url_test;

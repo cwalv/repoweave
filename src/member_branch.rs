@@ -99,7 +99,7 @@ impl Loaded {
     pub(crate) fn open(
         views: &crate::views::Views,
         ctx: &WorkspaceContext,
-        verb: &str,
+        verb: Option<&str>,
     ) -> anyhow::Result<Self> {
         crate::branch::require_recorded(views, ctx)?;
         let (project, workweave_dir) = crate::lock::scope(ctx)?;
@@ -108,7 +108,11 @@ impl Loaded {
         let Project { manifest, .. } =
             Project::from_dir_skip_lock(&project_dir, project.clone())
                 .with_context(|| format!("failed to load project '{project}'"))?;
-        let old = crate::lock::read_old_lock(&LockFile::path_in(&project_dir), verb);
+        let lock_path = LockFile::path_in(&project_dir);
+        let old = match verb {
+            Some(verb) => crate::lock::read_old_lock(&lock_path, &project, verb)?,
+            None => crate::lock::read_old_lock_silently(&lock_path, &project)?,
+        };
         let aligner = Aligner::open(
             views,
             ctx.active_path(),
@@ -827,7 +831,7 @@ pub(crate) fn apply_entries(
     if steps.is_empty() {
         return Ok(());
     }
-    let loaded = Loaded::open(views, ctx, verb)?;
+    let loaded = Loaded::open(views, ctx, Some(verb))?;
     let mut manifest = loaded.manifest.clone();
     let mut lock = loaded.old.clone().unwrap_or(LockFile {
         repositories: Default::default(),
@@ -1014,7 +1018,7 @@ pub(crate) fn set_branch_as(
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx, verb)?;
+    let loaded = Loaded::open(views, ctx, Some(verb))?;
     let entry_request = BranchEntry {
         member: RepoPath::new(request.repo)?,
         branch: request.branch.to_owned(),
