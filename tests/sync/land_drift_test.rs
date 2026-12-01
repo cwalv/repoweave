@@ -5771,8 +5771,11 @@ fn a_carry_killed_once_its_backup_is_kept_keeps_one_backup_when_run_again() {
 fn keyless_interrupted_report(dir: &Path) -> String {
     let out = common::cli::run(&["doctor"], dir);
     let said = common::cli::describe(&out);
-    assert!(said.contains("checkout-interrupted keyless"), "{said}");
-    said
+    let at = said
+        .find("checkout-interrupted keyless")
+        .unwrap_or_else(|| panic!("{said}"));
+    let finding = &said[at..];
+    finding.split("\n[").next().unwrap().to_owned()
 }
 
 fn reads_interrupted(dir: &Path) -> bool {
