@@ -20732,7 +20732,7 @@ pub fn a_continued_landing_reports_the_push_branch_once() -> Scenario {
             Step::rwv(&ww("w"), &["land", "--continue"])
                 .expect(Exit::Succeeds)
                 .may_strand(&[Repo::App, Repo::Proj])
-                .claim(Claim::OutputOnce("push-branch ahead")),
+                .claim(Claim::OutputOnce("its push branch does not")),
         ],
     )
 }
