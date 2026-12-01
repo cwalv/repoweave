@@ -1860,7 +1860,7 @@ pub fn tombstone_to_backup() -> Scenario {
                 &["update-ref", "refs/rwv/pre-op/1779769917405921588", "HEAD"],
             ),
             Step::git(&a(), Repo::Proj, &["reset", "--hard", "HEAD~1"]).may_rewrite(&[Repo::Proj]),
-            Step::rwv(&a(), &["doctor", "--fix"])
+            Step::rwv(&a(), &["doctor", "--fix", "--drop-unrecognized-refs"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
                     "unrecognized-starting-state-ref for projects/proj: kept as a restore point",
@@ -32018,7 +32018,7 @@ pub fn dc26_migration() -> Scenario {
             Step::git(&a(), Repo::Proj, &["reset", "--hard", "HEAD~1"])
                 .may_rewrite(&[Repo::Proj])
                 .may_strand(&[Repo::Proj]),
-            Step::rwv(&a(), &["doctor", "--fix"])
+            Step::rwv(&a(), &["doctor", "--fix", "--drop-unrecognized-refs"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
                     "unrecognized-starting-state-ref for projects/proj: kept as a restore point",

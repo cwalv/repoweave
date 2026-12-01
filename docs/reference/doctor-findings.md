@@ -124,7 +124,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`orphaned-starting-state`](#orphaned-starting-state) / `live` | Warning | Auto-fixable |
 | [`orphaned-record`](#orphaned-record) | Warning | Auto-fixable |
 | [`ended-outside-record`](#ended-outside-record) | Warning | Auto-fixable |
-| [`unrecognized-starting-state-ref`](#unrecognized-starting-state-ref) | Warning | Auto-fixable |
+| [`unrecognized-starting-state-ref`](#unrecognized-starting-state-ref) | Warning | Report-only by default (`--drop-unrecognized-refs`) |
 | [`unanchored-restore-point`](#unanchored-restore-point) | Warning | Auto-fixable |
 | [`op-stopped`](#op-stopped) | Warning | Report-only |
 | [`unreadable-op-record`](#unreadable-op-record) | Warning | Report-only |
@@ -1901,17 +1901,20 @@ listed in `rwv restore-point list`: nothing is lost.
 
 ### `unrecognized-starting-state-ref`
 
-**Warning. Auto-fixable.** A ref below `refs/rwv/` in no namespace rwv writes
-(`pre-op`, `restore_point`), or one under `refs/rwv/pre-op/` that no op id names.
-rwv did not file it: it is a hand-made ref, a damaged name, or one written by
-a different rwv. The finding carries the `ref_name` and the holding repo's
+**Warning. Report-only by default.** A ref below `refs/rwv/` in no namespace
+rwv writes (`pre-op`, `restore_point`), or one under `refs/rwv/pre-op/` that
+no op id names. This rwv did not file it: it is
+a hand-made ref, a damaged name, or one a newer rwv filed, which this one
+cannot tell apart. The finding carries the `ref_name` and the holding repo's
 `absolute_path`. Refs live in the store a clone shares with its workweave
 checkouts, so one ref is one finding, however many checkouts see it.
 
-**What to do:** `rwv doctor --fix` keeps the commit the ref points at as a
-restore point where no branch reaches it (`rwv restore-point list` shows it, `rwv restore-point drop`
-discards it), then removes the ref. A ref that points at no commit is left and
-reported.
+**What to do:** if a newer rwv may have filed it, run the newer rwv. Plain
+`rwv doctor --fix` leaves the ref. `rwv doctor --fix --drop-unrecognized-refs`
+keeps the commit the ref points at as a restore point where no branch reaches
+it (`rwv restore-point list` shows it, `rwv restore-point drop` discards it),
+then removes the ref, and with it whatever a newer rwv recorded in it. A ref
+that points at no commit is left and reported.
 
 ### `unanchored-restore-point`
 

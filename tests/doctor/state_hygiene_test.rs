@@ -1088,23 +1088,42 @@ fn a_ref_in_the_savepoint_namespace_that_names_no_op_is_reported_and_fixed_away(
         "a ref that is no starting state is not an orphaned one; got: {violations:#?}"
     );
 
+    let names = [
+        "not.a.key",
+        "nested/leaf",
+        "1700000000000000000/elsewhere/main",
+    ];
+    let held = |name: &str| {
+        common::git()
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(format!("refs/rwv/pre-op/{name}"))
+            .current_dir(&repo_abs)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
     rwv_cmd()
         .args(["doctor", "--fix"])
         .current_dir(&root)
         .output()
         .unwrap();
-    for name in [
-        "not.a.key",
-        "nested/leaf",
-        "1700000000000000000/elsewhere/main",
-    ] {
-        let held = common::git()
-            .args(["rev-parse", "--verify", "--quiet"])
-            .arg(format!("refs/rwv/pre-op/{name}"))
-            .current_dir(&repo_abs)
-            .output()
-            .unwrap();
-        assert!(!held.status.success(), "--fix removes the ref {name}");
+    for name in names {
+        assert!(
+            held(name),
+            "plain --fix leaves {name}: a newer rwv may have filed it"
+        );
+    }
+    rwv_cmd()
+        .args(["doctor", "--fix", "--drop-unrecognized-refs"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    for name in names {
+        assert!(
+            !held(name),
+            "--fix --drop-unrecognized-refs removes the ref {name}"
+        );
     }
 }
 
@@ -1240,9 +1259,20 @@ fn doctor_fix_keeps_what_an_unrecognized_ref_alone_reaches_as_a_backup_and_remov
         found, 2,
         "the primary and the workweave share one ref store:\n{report}"
     );
-    assert!(report.contains("rwv doctor --fix"), "{report}");
+    assert!(
+        report.contains("rwv doctor --fix --drop-unrecognized-refs"),
+        "{report}"
+    );
 
-    let fixed = doctor(&["doctor", "--fix"]);
+    let plain = doctor(&["doctor", "--fix"]);
+    assert!(
+        !plain.contains("[fixed] core: unrecognized-starting-state-ref"),
+        "{plain}"
+    );
+    assert!(savepoint_exists(&repo_abs, "not.a.key"));
+    assert!(savepoint_exists(&repo_abs, "also.not.a.key"));
+
+    let fixed = doctor(&["doctor", "--fix", "--drop-unrecognized-refs"]);
     assert!(
         fixed.contains("[fixed] core: unrecognized-starting-state-ref"),
         "{fixed}"

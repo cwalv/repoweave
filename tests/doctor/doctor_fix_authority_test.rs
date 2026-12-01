@@ -341,8 +341,8 @@ fn the_page_walk_actually_reads_the_page() {
         "only {auto} findings are auto-fixable; the register has stopped classifying"
     );
     assert_eq!(
-        consented, 7,
-        "the findings repaired behind a consent flag are pinned at 7; got {consented}"
+        consented, 8,
+        "the findings repaired behind a consent flag are pinned at 8; got {consented}"
     );
     for expected in [
         "record-drift/safe-to-fix",

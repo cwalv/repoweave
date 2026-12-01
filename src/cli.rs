@@ -837,6 +837,13 @@ pub enum Commands {
         /// `--fix` leaves every such key where it stands and names it.
         #[arg(long, requires = "fix")]
         drop_unknown_keys: bool,
+        /// With `--fix`, remove each ref below `refs/rwv/` that this rwv
+        /// did not file, keeping the commit it points at as a restore point
+        /// where no branch reaches it. A ref may be one a newer rwv filed:
+        /// removing it discards what it recorded. Without this flag, `--fix`
+        /// leaves every such ref where it stands and names it.
+        #[arg(long, requires = "fix")]
+        drop_unrecognized_refs: bool,
         /// Filter the report to the named finding kind (repeatable). Kind names are the wire spellings `--json` emits for violations and integration issues (e.g. `alignment`, `orphaned-starting-state`, `tool-missing`); an unknown name refuses, listing the valid set. Kinds whose classes normally collapse to a per-class count line render itemized under the filter — this is the drill-down. With `--fix`, only findings of the named kinds are repaired. The exit code reflects the filtered view; with `--json`, any finding in it exits non-zero, warnings included.
         #[arg(long = "kind", value_name = "KIND", conflicts_with = "locked")]
         kind: Vec<String>,

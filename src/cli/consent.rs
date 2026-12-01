@@ -295,6 +295,20 @@ impl DropUnknownKeysConsent {
     }
 }
 
+/// Proof that the operator consented to `rwv doctor --fix` removing the refs
+/// below `refs/rwv/` this rwv did not file, keeping what they point at as
+/// restore points. Minted from `--drop-unrecognized-refs`.
+#[derive(Debug, Clone, Copy)]
+pub struct DropUnrecognizedRefsConsent(());
+
+impl DropUnrecognizedRefsConsent {
+    /// `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s doc
+    /// comment.
+    pub(in crate::cli) fn from_flag(drop: bool) -> Option<Self> {
+        drop.then_some(Self(()))
+    }
+}
+
 /// What `--fix` may do to a checkout's drift beyond refreshing it, each
 /// minted from its flag.
 #[derive(Debug, Clone, Copy, Default)]

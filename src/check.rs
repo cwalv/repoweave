@@ -717,8 +717,8 @@ pub enum CheckViolation {
 
     /// A ref under the starting state namespace that no op id names. rwv filed
     /// none of it: a hand-made ref, a damaged name, or one written by a
-    /// different rwv. `--fix` keeps what it points at as a restore point where no
-    /// branch reaches it, then removes the ref.
+    /// different rwv. `--fix --drop-unrecognized-refs` keeps what it points at as
+    /// a restore point where no branch reaches it, then removes the ref.
     UnrecognizedStartingStateRef {
         /// The workweave the holding repo lives in; `None` for the primary.
         workweave: Option<WorkweaveId>,
@@ -964,7 +964,9 @@ impl CheckViolation {
             },
             CheckViolation::OrphanedRecord { .. } => Auto,
             CheckViolation::EndedOutsideRecord { .. } => Auto,
-            CheckViolation::UnrecognizedStartingStateRef { .. } => Auto,
+            CheckViolation::UnrecognizedStartingStateRef { .. } => {
+                Consented("--drop-unrecognized-refs")
+            }
             CheckViolation::UnanchoredRestorePoint { .. } => Auto,
             CheckViolation::ConfusableSiblings { .. } => ReportOnly,
         }
@@ -10028,10 +10030,11 @@ impl CheckViolation {
                 };
                 format!(
                     "{location}: unrecognized-starting-state-ref {ref_name} — it sits in the \
-                         starting state namespace but no op id names it, so rwv did not file it. \
-                         `rwv doctor --fix` keeps what it points at as a restore point (`rwv restore-point \
-                         list`, `rwv restore-point drop`) where no branch reaches it, and removes the \
-                         ref."
+                         starting state namespace but no op id names it, so this rwv did not file \
+                         it: a hand-made ref, a damaged name, or one a newer rwv filed. `rwv doctor \
+                         --fix` leaves it; `rwv doctor --fix --drop-unrecognized-refs` keeps what it \
+                         points at as a restore point (`rwv restore-point list`, `rwv restore-point \
+                         drop`) where no branch reaches it, and removes the ref."
                 )
             }
             CheckViolation::CargoVersionSkew {
@@ -11741,6 +11744,7 @@ struct HeldDrift {
     refused: crate::diagnosis::Report,
     abandoning: Option<crate::cli::consent::AbandonInterruptedConsent>,
     dropping_unknown_keys: Option<crate::cli::consent::DropUnknownKeysConsent>,
+    dropping_unrecognized_refs: Option<crate::cli::consent::DropUnrecognizedRefsConsent>,
     merge_found: bool,
     unread: bool,
     /// Whether this run refreshed a checkout's drift, which is where a held
@@ -13157,7 +13161,10 @@ fn apply_finding_repairs(
                 repo,
                 ref_name,
                 ..
-            } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
+            } => match held
+                .dropping_unrecognized_refs
+                .and(repo_locations.get(&(workweave.clone(), repo.clone())))
+            {
                 Some(repo_abs) => {
                     match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs) {
                         Ok(true) => {
@@ -14141,6 +14148,7 @@ pub fn run_check(
     claim_releases: crate::cli::consent::ClaimReleases,
     drift: crate::cli::consent::DriftConsents,
     dropping_unknown_keys: Option<crate::cli::consent::DropUnknownKeysConsent>,
+    dropping_unrecognized_refs: Option<crate::cli::consent::DropUnrecognizedRefsConsent>,
     kind_filter: Option<&KindFilter>,
 ) -> anyhow::Result<Verdict> {
     use crate::integration::Severity;
@@ -14159,6 +14167,7 @@ pub fn run_check(
             .abandon_interrupted
             .filter(|_| repair == Repair::Apply),
         dropping_unknown_keys: dropping_unknown_keys.filter(|_| repair == Repair::Apply),
+        dropping_unrecognized_refs: dropping_unrecognized_refs.filter(|_| repair == Repair::Apply),
         merge_found: false,
         unread: false,
         refreshed: false,
