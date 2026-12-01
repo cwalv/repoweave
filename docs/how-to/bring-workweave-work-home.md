@@ -30,7 +30,12 @@ moves. Then:
    project declares disposable; any other entry stops the retire after the
    landing, listed, and the workweave stays. Move what you want to keep and
    run `rwv land --continue`, or run `rwv land --continue
-   --discard-unrecognized` to remove those entries, with no backup.
+   --discard-unrecognized` to remove those entries, with no backup. For
+   scratch every workweave of the project leaves at its root, such as a log
+   directory, declare the paths once with `rwv workweave set-disposable
+   <path>...` and the retire removes them without stopping; `rwv workweave
+   set-discard-unrecognized true` makes that the project's default for every
+   entry.
 
 To land into another branch for one run, name it: `rwv land --target stable`.
 The record is unchanged.

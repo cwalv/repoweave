@@ -28,7 +28,7 @@ rwv workweave create experiment --dir /mnt/big/web-app-exp   # exactly this path
 rwv workweave list                                           # name and path of each workweave of the project
 ```
 
-`set-default-create-basedir` records the directory and changes no workweave that exists; a relative path resolves against the directory you run `rwv` in. `--basedir` replaces the recorded one for one invocation and `--dir` names the workweave's own path, so the two are refused together. The absolute path of each is recorded in the index, so `rwv workweave list`, `rwv workweave delete` and a bare workweave name given to `rwv sync` find a workweave wherever it stands; nothing needs it under the default basedir. Use `--dir` for a big-disk workweave or a tmpfs experiment. `rwv workweave list --json` carries each workweave's name, path and branch.
+`set-default-create-basedir` records the directory and changes no workweave that exists; a relative path resolves against the directory you run `rwv` in. `--basedir` replaces the recorded one for one invocation and `--dir` names the workweave's own path, so the two are refused together. The absolute path of each is recorded in the index, so `rwv workweave list` and `rwv workweave delete` find a workweave wherever it stands; nothing needs it under the default basedir. Use `--dir` for a big-disk workweave or a tmpfs experiment. `rwv workweave list --json` carries each workweave's name, path and branch.
 
 ## Carry gitignored files into new workweaves
 

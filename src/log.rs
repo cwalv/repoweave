@@ -135,6 +135,9 @@ impl From<CommitSummary> for LogCommit {
 struct Section {
     repo: LogRepo,
     refused: Option<Judged>,
+    /// Under `--diff`, the line saying the commits beyond the pin change no
+    /// file; text only, since `note` means the repo was not read in full.
+    unchanging_beyond: Option<String>,
 }
 
 impl Section {
@@ -152,6 +155,7 @@ impl Section {
                 refused: Vec::new(),
             },
             refused: None,
+            unchanging_beyond: None,
         }
     }
 
@@ -395,7 +399,7 @@ fn read_repo(
                                 })
                                 .map_or(0, |commits| commits.len());
                             if beyond > 0 {
-                                section.repo.note = Some(format!(
+                                section.unchanging_beyond = Some(format!(
                                     "{beyond} commit(s) beyond {branch} change no file"
                                 ));
                             }
@@ -545,8 +549,10 @@ fn print_text(query: &LogQuery, sections: &[Section]) {
             outln!("  {}", judged.state_line());
         } else if let Some(diff) = &repo.diff {
             if diff.is_empty() {
-                if repo.note.is_none() {
-                    outln!("  {}", query.nothing());
+                match &section.unchanging_beyond {
+                    Some(line) => outln!("  {line}"),
+                    None if repo.note.is_none() => outln!("  {}", query.nothing()),
+                    None => {}
                 }
             } else {
                 if let Some(base) = &repo.diff_base {

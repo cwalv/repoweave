@@ -102,7 +102,11 @@ nothing could be landed into. Then, under an op record:
    nothing is removed, and the rule applies to the branches of the feature
    it landed. When the workweave
    was the directory the verb ran in, the last line names the workspace to
-   continue in.
+   continue in. Entries of the workweave's root that nothing declares
+   disposable stop the retire after the landing, listed, with the workweave
+   in place (`unrecognized-root-entries`); so does a submodule store holding
+   what no remote is confirmed to have. `rwv land --continue` retires it once
+   nothing refuses, or with the flag the stop names.
 
 Before anything is judged, `rwv land` reads the checked-out branch's record,
 with the records remotes' as last fetched merged in. A record that differs from
@@ -256,6 +260,9 @@ the landing.
 | `checkout` | `in another workspace` | a receiving branch, or from the primary the target, is checked out elsewhere |
 | `alignment` | any | a member here, or in the target's workspace, is not where its branch expects it |
 
+At the retire, after the landing, `unrecognized-root-entries` stops it where
+the workweave's root holds entries nothing declares disposable.
+
 `missing-lock-merge-driver` refuses where
 the project repo's lock merge driver is absent or was set up by an earlier
 release, in this workspace or in the target's;
@@ -344,6 +351,15 @@ rwv land --continue [--allow-member-change <repo>]... [--json] [--project <name>
   finished, because the checkout moved since. The checkout is left as it
   stands, what the write held is kept as a restore point (`rwv restore-point
   list`), and the operation goes on.
+- `--discard-unrecognized` — with `--continue`, only at a retire stopped over
+  entries of the workweave's root that nothing declares disposable: retire it
+  and remove them, with no restore point, as `rwv workweave delete
+  --discard-unrecognized` does. Anywhere else it is refused
+  (`inapplicable-flag`).
+- `--discard-unpublished` — with `--continue`, only at a retire stopped over
+  what a submodule store of its checkouts holds that no remote is confirmed to
+  have: retire it anyway, as `rwv workweave delete --discard-unpublished` does.
+  Anywhere else it is refused (`inapplicable-flag`).
 
 Run `rwv land --help` for the full clap surface.
 

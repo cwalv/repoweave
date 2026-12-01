@@ -363,6 +363,15 @@ fn an_empty_commit_beyond_the_branch_is_not_reported_as_nothing_beyond_it() {
         "{diffed}"
     );
     assert!(!diffed.contains("nothing beyond main"), "{diffed}");
+
+    let out = w.rwv(&["log", "--against", "main", "--diff", "--json"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let lib = repo_record(&json(&out), LIB).clone();
+    assert_eq!(lib["diff"], "", "{lib}");
+    assert!(
+        lib.get("note").is_none(),
+        "`note` says a repo was not read in full, and this one was: {lib}"
+    );
 }
 
 #[test]
