@@ -10,6 +10,7 @@ mod porcelain_columns_test;
 mod remote_roles_test;
 mod shared_file_conformance_test;
 mod snapshot_reads_test;
+mod vcs_errors_claims_test;
 mod vcs_io_cause_arrival_test;
 mod vcs_test;
 mod vcs_tool_floor_test;

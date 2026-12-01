@@ -154,7 +154,11 @@ pub fn run_pin(
         to.id().short(),
         was.as_ref().map_or("none", |was| was.short_display())
     );
-    if let Pin::At(was) = crate::alignment::pin_of(vcs.as_ref(), views, dir, old.as_ref(), &path)? {
+    let old_pin = match crate::alignment::pin_of(vcs.as_ref(), views, dir, old.as_ref(), &path) {
+        Err(e) if matches!(e.why(), Some(crate::vcs::Why::Ambiguous { .. })) => Pin::Unreachable,
+        other => other?,
+    };
+    if let Pin::At(was) = old_pin {
         lock::report_backward_repin(vcs.as_ref(), views, dir, "member pin", &path, &was, &to)?;
     }
 

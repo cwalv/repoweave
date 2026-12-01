@@ -72,8 +72,10 @@ read.
 either cannot read it or answers for an enclosing checkout instead: an empty or
 damaged `.git` directory, or a `.git` file naming a directory that is gone.
 
-**Exits.** Repair the entry, or remove it and let `rwv update` clone the member
-again; then run the rwv command again.
+**Exits.** Repair the entry, or remove the member's whole directory (after
+saving anything in it you want) and let `rwv update` clone the member again;
+removing only the entry leaves files with no records, which `rwv update` does
+not clone over. Then run the rwv command again.
 
 ### `checkout-unrecorded`
 

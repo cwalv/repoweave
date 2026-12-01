@@ -623,7 +623,10 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
         ],
         dir,
     )
-    .map_err(|e| unreadable(format!("{e:#}")))?;
+    .map_err(|e| match e {
+        VcsError::Failed { ran: false, .. } => e,
+        e => unreadable(format!("{e:#}")),
+    })?;
     let [top, private_dir, common_dir] = answer.lines().collect::<Vec<_>>()[..] else {
         return Err(unreadable(format!("git answered {answer:?}")));
     };
@@ -655,9 +658,10 @@ pub(in crate::git) fn open_store(at: &Path) -> Result<Store, VcsError> {
         ["rev-parse", "--path-format=absolute", "--git-common-dir"],
         &run_in,
     )
-    .map_err(|e| match at.exists() {
-        true => VcsError::unreadable(at.to_path_buf(), format!("{e:#}")),
-        false => VcsError::not_a_checkout(at.to_path_buf()),
+    .map_err(|e| match (e, at.exists()) {
+        (e @ VcsError::Failed { ran: false, .. }, _) => e,
+        (e, true) => VcsError::unreadable(at.to_path_buf(), format!("{e:#}")),
+        (_, false) => VcsError::not_a_checkout(at.to_path_buf()),
     })?;
     Ok(registered(&printed_path(&common_dir), &run_in, false)?)
 }
