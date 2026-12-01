@@ -709,10 +709,11 @@ impl<'a> Store<'a> {
         Ok(None)
     }
 
-    /// The head whose snapshot is `merged`, the local tip first: a merge that
-    /// adds nothing to a side keeps that side. Heads sharing no history are
-    /// merged, so the commit records that the one came from the other and a
-    /// later change merges against it rather than against nothing.
+    /// The head whose snapshot is `merged`, the local tip first, when every
+    /// other head changed nothing from its merge base with it: such a merge
+    /// adds no content and no later three-way merge needs it as a base. Where
+    /// the other head made a change `merged` already holds, the merge commit
+    /// is kept: it is the base that later merges of that entry settle against.
     fn head_holding(
         &self,
         heads: &[CommitId],
@@ -724,15 +725,21 @@ impl<'a> Store<'a> {
             .filter(|head| Some(*head) == local)
             .chain(heads.iter().filter(|head| Some(*head) != local));
         for head in ordered {
-            if &self.snapshot_at(head)? == merged {
-                for other in heads.iter().filter(|other| *other != head) {
-                    if self
-                        .merge_base_against(other, std::slice::from_ref(head))?
-                        .is_none()
-                    {
-                        return Ok(None);
-                    }
+            if &self.snapshot_at(head)? != merged {
+                continue;
+            }
+            let mut idle = true;
+            for other in heads.iter().filter(|other| *other != head) {
+                let base = match self.merge_base_against(other, std::slice::from_ref(head))? {
+                    Some(base) => self.snapshot_at(&base)?,
+                    None => Snapshot::new(),
+                };
+                if self.snapshot_at(other)? != base {
+                    idle = false;
+                    break;
                 }
+            }
+            if idle {
                 return Ok(Some(head.clone()));
             }
         }
