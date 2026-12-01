@@ -627,6 +627,27 @@
             }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "JSON naming a field or a value this rwv does not know: a newer rwv wrote it, and nothing here rewrites it.",
+          "type": "object",
+          "required": [
+            "newer"
+          ],
+          "properties": {
+            "newer": {
+              "type": "object",
+              "required": [
+                "cause"
+              ],
+              "properties": {
+                "cause": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
         }
       ]
     },
@@ -1315,6 +1336,25 @@
           "type": "string",
           "enum": [
             "malformed"
+          ]
+        }
+      ]
+    },
+    "UnreadableIndexKind": {
+      "description": "Why a project's workweave index did not read, controlling `--fix` policy.",
+      "oneOf": [
+        {
+          "description": "It does not parse, or it stands at the path an earlier release kept it at.",
+          "type": "string",
+          "enum": [
+            "malformed"
+          ]
+        },
+        {
+          "description": "It names a field or a value this rwv does not know: a newer rwv wrote it, and rebuilding it would discard what that rwv recorded.",
+          "type": "string",
+          "enum": [
+            "newer"
           ]
         }
       ]
@@ -2135,7 +2175,8 @@
             "error",
             "index_path",
             "kind",
-            "project"
+            "project",
+            "sub_kind"
           ],
           "properties": {
             "error": {
@@ -2152,6 +2193,9 @@
             },
             "project": {
               "type": "string"
+            },
+            "sub_kind": {
+              "$ref": "#/definitions/UnreadableIndexKind"
             }
           }
         },
