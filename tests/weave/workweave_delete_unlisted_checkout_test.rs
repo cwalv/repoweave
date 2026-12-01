@@ -599,6 +599,25 @@ fn a_declared_disposable_path_goes_without_the_flag_and_the_rest_still_refuses()
     assert!(!s1.exists());
 }
 
+/// An integration's outputs count only where it governs a member: with
+/// cargo-workspace enabled by default but no Cargo member, a `target/` holding
+/// a file is someone's content.
+#[test]
+fn a_target_directory_refuses_in_a_weave_with_no_cargo_member() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    std::fs::create_dir_all(s1.join("target")).unwrap();
+    std::fs::write(s1.join("target").join("notes"), "mine\n").unwrap();
+
+    let stderr = refused_unrecognized(&delete(&weave, &[]));
+
+    assert!(
+        stderr.contains("nothing declares disposable: target."),
+        "{stderr}"
+    );
+    assert!(s1.join("target").join("notes").exists());
+}
+
 /// A directory tree holding no file holds nothing to lose.
 #[test]
 fn a_directory_tree_holding_no_file_goes_without_the_flag() {
@@ -797,6 +816,7 @@ fn a_cargo_target_directory_goes_where_the_cargo_integration_owns_it_and_target2
     let weave = weave();
     let s1 = cargo_seat(&weave);
     std::fs::create_dir_all(s1.join("target").join("debug")).unwrap();
+    std::fs::write(s1.join("target").join("debug").join("out"), "x\n").unwrap();
     std::fs::create_dir_all(s1.join("target2")).unwrap();
     std::fs::write(s1.join("target2").join("out"), "x\n").unwrap();
 

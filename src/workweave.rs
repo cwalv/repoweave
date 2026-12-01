@@ -5242,6 +5242,15 @@ fn judge_root_entries(
                 manifest,
                 &default_config,
             )
+            .filter(|(integration, _)| {
+                crate::integration_runner::build_detection_cache(
+                    &[*integration],
+                    workweave_dir,
+                    manifest.iter_entries(),
+                )
+                .values()
+                .any(|members| !members.is_empty())
+            })
             .flat_map(|(integration, _)| integration.tool_outputs().iter())
             .map(|name| (*name).to_owned()),
         );
