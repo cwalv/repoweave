@@ -5830,12 +5830,18 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
     #[test]
     fn keeping_anothers_members_keeps_the_keys_listed_in_their_entries() {
         let listed = "ignore-if-unknown = [\"repositories.*.mirror\"]\n";
-        let ours = Manifest::from_toml_str(&format!("{listed}{MEMBER_APP}")).unwrap();
-        let mut picked =
-            Manifest::from_toml_str(&format!("{listed}{MEMBER_APP}mirror = 1\n")).unwrap();
-        assert!(!picked.declares_same(&ours));
-        picked.keep_repositories_of(&ours);
-        assert!(picked.declares_same(&ours));
+        for (ours, picked) in [
+            ("mirror = 2\n", "mirror = 1\n"),
+            ("", "mirror = 1\n"),
+            ("mirror = 2\n", ""),
+        ] {
+            let ours = Manifest::from_toml_str(&format!("{listed}{MEMBER_APP}{ours}")).unwrap();
+            let mut picked =
+                Manifest::from_toml_str(&format!("{listed}{MEMBER_APP}{picked}")).unwrap();
+            assert!(!picked.declares_same(&ours));
+            picked.keep_repositories_of(&ours);
+            assert!(picked.declares_same(&ours));
+        }
     }
 
     fn nearest_manifest_key(unknown: &str) -> Option<String> {
