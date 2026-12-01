@@ -1820,7 +1820,7 @@ fn a_seat_list_that_is_not_a_subsequence_of_the_defaults_is_refused() {
         std::fs::remove_file(&ci_local).unwrap();
         common::write_executable(
             &ci_local,
-            &text.replace(line, &format!("SEAT_STAGES=({seat_list})")),
+            text.replace(line, &format!("SEAT_STAGES=({seat_list})")),
         );
         let out = run_script(
             &ci_local,
