@@ -62,7 +62,14 @@ pub(super) fn edit(text: &str, before: &Manifest, after: &Manifest) -> anyhow::R
         .parse()
         .map_err(|e| crate::untokened!(InternalInvariant, "rwv.toml does not parse: {e:#}"))?;
 
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        renames: after
+            .renamed
+            .iter()
+            .map(|(from, to)| (from.to_string(), to.to_string()))
+            .collect(),
+        ..Plan::default()
+    };
     edit_table(
         Tbl::Std(doc.as_table_mut()),
         &mut Vec::new(),
@@ -202,32 +209,13 @@ fn strip_declared_table(table: &mut dyn toml_edit::TableLike, declared: &toml::T
     table.is_empty()
 }
 
-/// The removed keys of `was` that `wanted` holds again, under another name,
-/// with the very value they held: the entry moved, and moves in the text.
-fn renames(was: &toml::Table, wanted: &toml::Table) -> Vec<(String, String)> {
-    let mut taken = Vec::new();
-    let mut renames = Vec::new();
-    for (from, value) in was.iter().filter(|(k, _)| !wanted.contains_key(*k)) {
-        if !value.is_table() {
-            continue;
-        }
-        let to = wanted
-            .iter()
-            .find(|(k, v)| !was.contains_key(*k) && !taken.contains(k) && *v == value);
-        if let Some((to, _)) = to {
-            taken.push(to);
-            renames.push((from.clone(), to.clone()));
-        }
-    }
-    renames
-}
-
 /// Where each new standard table goes: after the table holding position `.1`,
 /// in the order the tables were planned.
 #[derive(Default)]
 struct Plan {
     placed: Vec<(Vec<Seg>, usize)>,
     revealed: Vec<(Vec<Seg>, usize)>,
+    renames: Vec<(String, String)>,
 }
 
 impl Plan {
@@ -403,8 +391,14 @@ fn edit_table(
     parent_position: Option<usize>,
 ) {
     let mut moved = was.clone();
-    for (from, to) in renames(was, wanted) {
-        if doc.rename(&from, &to) {
+    let members = matches!(path.as_slice(), [Seg::Key(k)] if k == "repositories");
+    let renames = if members {
+        plan.renames.clone()
+    } else {
+        Vec::new()
+    };
+    for (from, to) in renames {
+        if was.contains_key(&from) && !was.contains_key(&to) && doc.rename(&from, &to) {
             if let Some(value) = moved.remove(&from) {
                 moved.insert(to, value);
             }
@@ -1461,8 +1455,7 @@ repositories."github/a/lib".history = "merge"
         for (layout, clean) in layouts() {
             let dirty = with_foreign_key_in_app(&clean);
             let edited = edit_holding_foreign(&clean, &dirty, |m| {
-                let held = m.remove_repo(&path(APP)).unwrap();
-                m.insert_repo(path(RENAMED), held);
+                assert!(m.rename_repo(&path(APP), path(RENAMED)));
             });
             assert!(edited.contains(RENAMED), "{layout}:\n{edited}");
             assert!(!edited.contains(APP), "{layout}:\n{edited}");
@@ -1494,5 +1487,18 @@ repositories."github/a/lib".history = "merge"
         let clean = "[repositories]\n\n[workweave]\nlink = [\".env\"]\n";
         let edited = edit_holding_foreign(clean, clean, |m| m.workweave = None);
         assert!(!edited.contains("workweave"), "{edited}");
+    }
+
+    #[test]
+    fn a_removal_and_an_unrelated_insert_of_an_equal_entry_do_not_carry_unknown_keys() {
+        for (layout, clean) in layouts() {
+            let dirty = with_foreign_key_in_app(&clean);
+            let edited = edit_holding_foreign(&clean, &dirty, |m| {
+                let held = m.remove_repo(&path(APP)).unwrap();
+                m.insert_repo(path("github/a/zeta"), held);
+            });
+            assert!(edited.contains("github/a/zeta"), "{layout}:\n{edited}");
+            assert!(!edited.contains("foreign"), "{layout}:\n{edited}");
+        }
     }
 }

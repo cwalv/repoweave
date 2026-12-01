@@ -2112,6 +2112,8 @@ pub struct Manifest {
     pub integrations: BTreeMap<String, IntegrationConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workweave: Option<WorkweaveConfig>,
+    #[serde(skip)]
+    pub(crate) renamed: Vec<(RepoPath, RepoPath)>,
 }
 
 /// One built-in integration's `[integrations.<name>]` framework keys.
@@ -2415,6 +2417,20 @@ impl Manifest {
         self.repositories.insert(path, entry)
     }
 
+    /// Move the entry at `from` to `to`; false, changing nothing, when there
+    /// is none at `from` or one already at `to`. The file's writer moves the
+    /// entry's text whole, so keys, comments and position it holds come along.
+    pub fn rename_repo(&mut self, from: &RepoPath, to: RepoPath) -> bool {
+        if !self.repositories.contains_key(from) || self.repositories.contains_key(&to) {
+            return false;
+        }
+        if let Some(entry) = self.repositories.remove(from) {
+            self.repositories.insert(to.clone(), entry);
+        }
+        self.renamed.push((from.clone(), to));
+        true
+    }
+
     /// Remove the entry at `path`, returning it when one was present.
     pub fn remove_repo(&mut self, path: &RepoPath) -> Option<RepoEntry> {
         self.repositories.remove(path)
@@ -2599,6 +2615,7 @@ impl Manifest {
             repositories: BTreeMap::new(),
             integrations: BTreeMap::new(),
             workweave: None,
+            renamed: Vec::new(),
         }
     }
 

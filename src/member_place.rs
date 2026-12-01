@@ -167,8 +167,7 @@ pub fn run_place(
         crate::member_url::ensure_url_remote(vcs.as_ref(), views, &to, &to_dir, &entry.url)?;
 
     let mut manifest = loaded.manifest.clone();
-    manifest.remove_repo(&from);
-    manifest.insert_repo(to.clone(), entry.clone());
+    manifest.rename_repo(&from, to.clone());
     let pin = loaded
         .old
         .as_ref()
@@ -194,10 +193,9 @@ pub fn run_place(
         &loaded.project,
         &[&loaded.manifest, &manifest],
     );
-    let (manifest_from, manifest_to, manifest_entry) = (from.clone(), to.clone(), entry.clone());
+    let (manifest_from, manifest_to) = (from.clone(), to.clone());
     let edit_manifest = move |m: &mut crate::manifest::Manifest| {
-        m.remove_repo(&manifest_from);
-        m.insert_repo(manifest_to.clone(), manifest_entry.clone());
+        m.rename_repo(&manifest_from, manifest_to.clone());
     };
     let (lock_from, lock_to) = (from.clone(), to.clone());
     let edit_lock = move |l: &mut crate::manifest::LockFile| {
