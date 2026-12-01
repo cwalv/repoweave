@@ -160,6 +160,74 @@ pub(crate) fn commit(
     commit_annotated(vcs, views, dir, paths, message, lock, naming, Vec::new())
 }
 
+/// Commit `committed` as the content of `file` in the project repo at `dir`,
+/// after `write_working` has written the working file: a commit hook that reads
+/// the working tree sees what the commit migrates. A refusal, or any failure
+/// after the working file is written, takes the file back as it was and the
+/// next-commit record back out.
+pub(crate) fn commit_after_writing(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    file: &Path,
+    committed: &[u8],
+    message: &str,
+    write_working: &mut dyn FnMut() -> anyhow::Result<()>,
+) -> anyhow::Result<bool> {
+    use anyhow::Context;
+    let target = dir.join(file);
+    let original = std::fs::read(&target).ok();
+    let name = file.to_string_lossy().into_owned();
+    let outcome = (|| {
+        write_working()?;
+        views.wrote_files(dir);
+        views
+            .stage(
+                vcs,
+                dir,
+                crate::vcs::Staging::Content {
+                    path: file,
+                    bytes: committed,
+                },
+            )
+            .with_context(|| {
+                format!("failed to mark {name} for the commit in {}", dir.display())
+            })?;
+        commit(
+            vcs,
+            views,
+            dir,
+            &[name.as_str()],
+            message,
+            None,
+            &Naming::Unnamed,
+        )
+        .with_context(|| format!("failed to commit in {}", dir.display()))
+    })();
+    let Err(failure) = outcome else {
+        return outcome;
+    };
+    let unstaged = views.stage(vcs, dir, crate::vcs::Staging::Unstage(&[name.as_str()]));
+    let restored = match &original {
+        Some(bytes) => crate::durable_file::replace(&target, bytes),
+        None => std::fs::remove_file(&target)
+            .or_else(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Ok(()),
+                _ => Err(e),
+            })
+            .map_err(anyhow::Error::from),
+    };
+    views.wrote_files(dir);
+    let mut failure = failure;
+    if let Err(e) = unstaged {
+        failure = failure.context(format!("{name} is left marked for the commit ({e:#})"));
+    }
+    if let Err(e) = restored {
+        failure = failure.context(format!("{name} could not be put back as it was ({e:#})"));
+    }
+    Err(failure)
+}
+
 /// [`commit`], recording `annotations` too, after the re-pins.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn commit_annotated(

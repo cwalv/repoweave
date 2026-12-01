@@ -779,3 +779,97 @@ fn the_doctor_fix_a_refused_landing_names_on_the_target_lets_it_land_again() {
         "the landing moved the target's member to the workweave's commit"
     );
 }
+
+fn hook_reading_the_working_tree(weave: &Weave, file: &str, refuse: bool) -> PathBuf {
+    let hooks = weave.root.parent().unwrap().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let seen = weave.root.parent().unwrap().join(format!("seen-{file}"));
+    let verdict = if refuse { "exit 1" } else { "exit 0" };
+    common::write_executable(
+        &hooks.join("commit-msg"),
+        format!(
+            "#!/bin/sh\nunset GIT_INDEX_FILE\ncat '{file}' > '{}'\n{verdict}\n",
+            seen.display()
+        ),
+    );
+    common::git_in(
+        &weave.project,
+        &["config", "core.hooksPath", &hooks.to_string_lossy()],
+    );
+    seen
+}
+
+#[test]
+fn a_commit_hook_reading_the_working_tree_sees_the_migrated_manifest() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_committing(tmp.path(), OLD_MANIFEST);
+    let seen = hook_reading_the_working_tree(&weave, "rwv.toml", false);
+
+    rwv(&weave)
+        .args(["doctor", "--fix"])
+        .assert()
+        .stdout(predicates::str::contains("committing only that rewrite"));
+
+    assert_eq!(
+        std::fs::read_to_string(seen).unwrap(),
+        NEW_MANIFEST,
+        "the working file already holds the migration when the hook runs"
+    );
+    assert_eq!(
+        project_git(&weave, &["log", "--format=%s", "-1"]).contains("rewrite"),
+        true
+    );
+}
+
+#[test]
+fn a_refused_migration_commit_leaves_the_index_and_the_working_file_as_found() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_committing(tmp.path(), OLD_MANIFEST);
+    let hand_edited = OLD_MANIFEST.replace("# The members", "# Hand-edited. The members");
+    std::fs::write(weave.project.join("rwv.toml"), &hand_edited).unwrap();
+    let before = commits(&weave);
+    hook_reading_the_working_tree(&weave, "rwv.toml", true);
+
+    rwv(&weave).args(["doctor", "--fix"]).assert().failure();
+
+    assert_eq!(commits(&weave), before);
+    assert_eq!(
+        project_git(&weave, &["status", "--porcelain", "--", "rwv.toml"]),
+        "M rwv.toml",
+        "modified in the working tree only, nothing staged"
+    );
+    assert_eq!(
+        std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap(),
+        hand_edited
+    );
+}
+
+#[test]
+fn a_commit_hook_sees_the_migrated_attribute_file_and_a_refusal_restores_it() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_committing(tmp.path(), NEW_MANIFEST);
+    let legacy = "rwv.lock merge=rwv-ours\n";
+    std::fs::write(weave.project.join(".gitattributes"), legacy).unwrap();
+    project_git(&weave, &["add", ".gitattributes"]);
+    project_git(&weave, &["commit", "-m", "the earlier release's driver"]);
+    project_git(&weave, &["config", "--unset", "merge.rwv-lock.driver"]);
+    let before = commits(&weave);
+
+    hook_reading_the_working_tree(&weave, ".gitattributes", true);
+    rwv(&weave).args(["doctor", "--fix"]).assert().failure();
+    assert_eq!(commits(&weave), before);
+    assert_eq!(
+        project_git(&weave, &["status", "--porcelain", "--", ".gitattributes"]),
+        ""
+    );
+    assert_eq!(
+        std::fs::read_to_string(weave.project.join(".gitattributes")).unwrap(),
+        legacy
+    );
+    let seen = weave.root.parent().unwrap().join("seen-.gitattributes");
+    assert_ne!(
+        std::fs::read_to_string(&seen).unwrap(),
+        legacy,
+        "the hook saw the migrated attribute file"
+    );
+}

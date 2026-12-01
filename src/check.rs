@@ -4343,36 +4343,24 @@ fn fix_manifest(
             .map(|witness| witness.backup().name.to_string()),
         false => None,
     };
-    if let Some(committed_rewritten) = &committed_rewritten {
-        views
-            .stage(
+    let mut write_working = || {
+        crate::durable_file::replace(manifest_path, working_rewritten.as_bytes())
+            .with_context(|| format!("failed to write {}", manifest_path.display()))
+    };
+    match &committed_rewritten {
+        Some(committed_rewritten) => {
+            crate::repin::commit_after_writing(
                 vcs,
+                views,
                 project_dir,
-                crate::vcs::Staging::Content {
-                    path: file,
-                    bytes: committed_rewritten.as_bytes(),
-                },
-            )
-            .with_context(|| {
-                format!(
-                    "failed to mark {} for the commit in {}",
-                    file.display(),
-                    project_dir.display()
-                )
-            })?;
-        crate::repin::commit(
-            vcs,
-            views,
-            project_dir,
-            &[Manifest::FILE_NAME],
-            message,
-            None,
-            &crate::repin::Naming::Unnamed,
-        )
-        .with_context(|| format!("failed to commit in {}", project_dir.display()))?;
+                file,
+                committed_rewritten.as_bytes(),
+                message,
+                &mut write_working,
+            )?;
+        }
+        None => write_working()?,
     }
-    crate::durable_file::replace(manifest_path, working_rewritten.as_bytes())
-        .with_context(|| format!("failed to write {}", manifest_path.display()))?;
     Ok(ManifestFix::Rewritten {
         committed: committed_rewritten.is_some(),
         kept,

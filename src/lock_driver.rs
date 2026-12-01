@@ -153,32 +153,26 @@ pub(crate) fn migrate(
                 ))
             }
             (Some(declared), None) => {
-                views.stage(
-                    vcs,
-                    dir,
-                    crate::vcs::Staging::Content {
-                        path: &declared.file,
-                        bytes: declared.text.as_bytes(),
-                    },
-                )?;
-                let file = declared.file.to_string_lossy();
-                migrated.committed = crate::repin::commit(
+                let mut working = None;
+                migrated.committed = crate::repin::commit_after_writing(
                     vcs,
                     views,
                     dir,
-                    &[file.as_ref()],
+                    &declared.file,
+                    declared.text.as_bytes(),
                     "chore: set up the rwv.lock merge driver (rwv doctor --fix)",
-                    None,
-                    &crate::repin::Naming::Unnamed,
-                )
-                .with_context(|| format!("failed to commit in {}", dir.display()))?;
+                    &mut || {
+                        working = Some(driver.declare(&checkout, DeclareIn::WorkingCopy)?);
+                        Ok(())
+                    },
+                )?;
+                migrated.declared = working.is_some_and(|declared| declared.is_some());
             }
-            (None, _) => {}
-        }
-        if migrated.withheld.is_none() {
-            let declared = driver.declare(&checkout, DeclareIn::WorkingCopy);
-            views.wrote_files(dir);
-            migrated.declared = declared?.is_some();
+            (None, _) => {
+                let declared = driver.declare(&checkout, DeclareIn::WorkingCopy);
+                views.wrote_files(dir);
+                migrated.declared = declared?.is_some();
+            }
         }
     }
     if setup.definition != LockDriverPart::Current {
