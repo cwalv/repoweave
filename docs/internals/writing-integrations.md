@@ -24,7 +24,7 @@ pub trait Integration {
     fn default_enabled(&self) -> bool;
     fn tool(&self) -> Option<Tool> { None }
     fn detection_manifests(&self) -> &[&str] { &[] }
-    fn settings_keys(&self) -> &'static [&'static str] { &[] }
+    fn settings_schema(&self) -> SettingsSchema { SettingsSchema::NONE }
 
     fn activate(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>>;
     fn deactivate(&self, root: &Path) -> anyhow::Result<()>;
@@ -97,11 +97,12 @@ defense, never the only report.
   but not declared here misses the cache and falls back to a live filesystem
   scan on every call. Ecosystem-tool output the integration never scans for
   (`go.work.sum`, `Cargo.lock`) does not belong here.
-- **`settings_keys`** — the keys the integration reads from its
-  `[integrations.<name>]` table, besides the framework's own `enabled`.
-  Parsing `rwv.toml` refuses any other key in that table, so an integration
-  that reads settings returns `settings_struct_keys::<T>()` of the type it
-  deserializes them into. The default, empty, means only `enabled` parses.
+- **`settings_schema`** — the type the integration reads its
+  `[integrations.<name>]` table into, besides the framework's own `enabled`
+  (and `install` where it has an install hook): `SettingsSchema::of::<T>()`.
+  Loading `rwv.toml` reads every table through it and refuses a key `T` does
+  not take, at any depth; its keys are `settings_schema().keys()`. The
+  default, `SettingsSchema::NONE`, means only the framework's keys parse.
 - **`activate_hook`** — run install commands (`npm install`, `uv sync`,
   `cargo fetch`) after the config files are in place. Run the tool through
   `run_install_tool` (`src/integrations/mod.rs`), which looks it up once as a
@@ -263,7 +264,7 @@ For a new integration:
 
 - **Fully rwv-owned:** implement `activate` as a whole-write, `deactivate` as a whole-delete, list the file in `generated_files()`, report it from `verify` (`missing_issue` / `fully_owned_drift_issue`), and return it from `owned_paths_on_disk()` as `OwnedPath::WholeFile` only where its bytes are what `activate` would write now.
 - **Hybrid:** implement via `ManagedDoc`, never whole-write or whole-delete a user file, land both `merge_activate` and `strip_deactivate` in the same change, return the file from `owned_paths_on_disk()` as `OwnedPath::MarkedRegion` where `holds_owned_region` finds the marker, and cover the three regression test shapes (`activate-preserves`, `deactivate-strips-keeps`, `deactivate-deletes-if-empty`).
-- **Either:** if the integration reads settings, return `settings_struct_keys::<T>()` from `settings_keys()` and deserialize them in `check` through `ctx.settings_or_issue`.
+- **Either:** if the integration reads settings, return `SettingsSchema::of::<T>()` from `settings_schema()` and deserialize them in `check` through `ctx.settings_or_issue`.
 
 ## Registration
 
@@ -271,7 +272,7 @@ New integrations are registered in `builtin_integrations()` in
 `src/integrations/mod.rs`. Add a `Box::new(YourIntegration)` entry alongside the
 existing built-ins; the rest of `rwv` picks it up automatically, including the
 manifest parser, which builds the accepted `[integrations.<name>]` names and
-keys from this list and each entry's `settings_keys()`. The returned order is
+keys from this list and each entry's `settings_schema()`. The returned order is
 the order everything runs in.
 
 ## Style guidelines

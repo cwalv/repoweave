@@ -35,7 +35,7 @@
       }
     },
     "ignored_keys": {
-      "description": "Each key a project's `rwv.toml` lists in `ignore-if-unknown` that this release does not know and read as absent. Empty, not absent, when none.",
+      "description": "Each key a project's `rwv.toml` lists in `ignore-if-unknown`: one this release does not know and read as absent, or one it reads, whose entry the next write removes. Empty, not absent, when none.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/IgnoredKey"

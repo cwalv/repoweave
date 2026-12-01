@@ -76,6 +76,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`pin`](#pin) / `ahead` | Warning | Report-only |
 | [`lock-pinned-by-name`](#lock-pinned-by-name) | Warning | Report-only |
 | [`ignored-manifest-key`](#ignored-manifest-key) | Warning | Report-only |
+| [`listed-known-key`](#listed-known-key) | Warning | Report-only |
 | [`head-unreadable`](#head-unreadable) | Error | Report-only |
 | [`projects-dir-unreadable`](#projects-dir-unreadable) | Error | Report-only |
 | [`projectless-dir`](#projectless-dir) | Warning | Auto-fixable |
@@ -549,6 +550,18 @@ line.
 **What to do:** a key a newer rwv wrote is that rwv's to read: upgrade to read
 it. A typo is corrected by renaming the key in `rwv.toml` to the one meant;
 the next verb that writes the file drops the list's entry for it.
+
+### `listed-known-key`
+
+**Warning. Report-only.** The project's `rwv.toml` lists in `ignore-if-unknown`
+an entry naming a key this rwv reads. This rwv reads the key as ever, but a
+release that reads the list and not the key would ignore it, which a key rwv
+writes for itself never asks for. `project` names the project, `entry` the
+entry as the file spells it, and `key` the path of the key it names. `rwv
+status` prints the same line.
+
+**What to do:** nothing by hand: the next verb that writes `rwv.toml` removes
+the entry.
 
 ### `head-unreadable`
 

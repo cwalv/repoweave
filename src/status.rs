@@ -29,8 +29,9 @@ pub struct StatusJsonOutput {
     /// Projects whose `rwv.toml` or `rwv.lock` did not load: none of their
     /// repos is in `repos`.
     pub unreadable_projects: Vec<UnreadableProject>,
-    /// Each key a project's `rwv.toml` lists in `ignore-if-unknown` that this
-    /// release does not know and read as absent. Empty, not absent, when none.
+    /// Each key a project's `rwv.toml` lists in `ignore-if-unknown`: one this
+    /// release does not know and read as absent, or one it reads, whose entry
+    /// the next write removes. Empty, not absent, when none.
     pub ignored_keys: Vec<IgnoredKey>,
     /// Each project's checked-out branch with its record and the branches that
     /// land into it, read in memory from the records as last fetched. A
@@ -499,6 +500,16 @@ pub fn run_status(
             project: pname.clone(),
             key: key.listed_path(),
             line: format!("{pname}: {}", key.ignored_line()),
+        }));
+        ignored_keys.extend(project.manifest.listed_known().iter().map(|(entry, key)| {
+            IgnoredKey {
+                project: pname.clone(),
+                key: key.clone(),
+                line: format!(
+                    "{pname}: {}",
+                    crate::manifest::listed_known_line(entry, key)
+                ),
+            }
         }));
         if ctx.active_project() == Some(&pname) {
             unsurfaced |= crate::activate::verify_surfacing_through(

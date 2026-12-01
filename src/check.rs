@@ -202,6 +202,15 @@ pub enum CheckViolation {
         key: crate::manifest::UnknownKey,
     },
 
+    /// An `ignore-if-unknown` entry naming a key this release reads: an older
+    /// release that reads the list ignores the key. Report-only: the next
+    /// write of `rwv.toml` removes the entry.
+    ListedKnownKey {
+        project: ProjectName,
+        entry: String,
+        key: String,
+    },
+
     /// A project directory holds the pre-TOML manifest and no
     /// [`Manifest::FILE_NAME`], so nothing in the project loads. Report-only:
     /// the file is hand-authored, and the comments and key order in it do not
@@ -856,6 +865,7 @@ impl CheckViolation {
             | CheckViolation::UnnameableProject { .. }
             | CheckViolation::LockPinnedByName { .. }
             | CheckViolation::IgnoredManifestKey { .. }
+            | CheckViolation::ListedKnownKey { .. }
             | CheckViolation::UnreadableOwnedState { .. }
             | CheckViolation::PhantomMergeDriver { .. } => ReportOnly,
 
@@ -996,6 +1006,7 @@ impl CheckViolation {
             | CheckViolation::UnnameableProject { .. }
             | CheckViolation::LockPinnedByName { .. }
             | CheckViolation::IgnoredManifestKey { .. }
+            | CheckViolation::ListedKnownKey { .. }
             | CheckViolation::LegacyWorkweaveMarker { .. }
             | CheckViolation::WorkweaveTreeIntegrity { .. }
             | CheckViolation::Alignment { .. }
@@ -1072,6 +1083,7 @@ impl CheckViolation {
             CheckViolation::UnnameableProject { .. } => ViolationKind::UnnameableProject,
             CheckViolation::LockPinnedByName { .. } => ViolationKind::LockPinnedByName,
             CheckViolation::IgnoredManifestKey { .. } => ViolationKind::IgnoredManifestKey,
+            CheckViolation::ListedKnownKey { .. } => ViolationKind::ListedKnownKey,
             CheckViolation::LegacyManifestFormat { .. } => ViolationKind::LegacyManifestFormat,
             CheckViolation::DanglingActiveProject { .. } => ViolationKind::DanglingActiveProject,
             CheckViolation::UnreadableActiveProject { .. } => {
@@ -1151,6 +1163,7 @@ pub enum ViolationKind {
     UnnameableProject,
     LockPinnedByName,
     IgnoredManifestKey,
+    ListedKnownKey,
     LegacyManifestFormat,
     DanglingActiveProject,
     UnreadableActiveProject,
@@ -1191,7 +1204,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 57] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1211,6 +1224,7 @@ impl ViolationKind {
         Self::UnnameableProject,
         Self::LockPinnedByName,
         Self::IgnoredManifestKey,
+        Self::ListedKnownKey,
         Self::LegacyManifestFormat,
         Self::DanglingActiveProject,
         Self::UnreadableActiveProject,
@@ -2900,6 +2914,13 @@ pub enum ViolationOutput {
         /// The key this release knows that it is nearest to, if any.
         nearest: Option<String>,
     },
+    ListedKnownKey {
+        project: ProjectName,
+        /// The `ignore-if-unknown` entry, as the file spells it.
+        entry: String,
+        /// The path of the key it names, which this release reads.
+        key: String,
+    },
     LegacyManifestFormat {
         project: ProjectName,
         legacy_path: WirePath,
@@ -3481,6 +3502,15 @@ impl ViolationOutput {
                 project: project.clone(),
                 key: key.listed_path(),
                 nearest: key.nearest(),
+            },
+            CheckViolation::ListedKnownKey {
+                project,
+                entry,
+                key,
+            } => Self::ListedKnownKey {
+                project: project.clone(),
+                entry: entry.clone(),
+                key: key.clone(),
             },
             CheckViolation::LegacyManifestFormat {
                 project,
@@ -6649,14 +6679,23 @@ fn scan_ignored_manifest_keys(projects: &[Project]) -> Vec<CheckViolation> {
     projects
         .iter()
         .flat_map(|project| {
-            project
-                .manifest
-                .ignored
-                .iter()
-                .map(|key| CheckViolation::IgnoredManifestKey {
+            let ignored =
+                project
+                    .manifest
+                    .ignored()
+                    .iter()
+                    .map(|key| CheckViolation::IgnoredManifestKey {
+                        project: project.name.clone(),
+                        key: key.clone(),
+                    });
+            let known = project.manifest.listed_known().iter().map(|(entry, key)| {
+                CheckViolation::ListedKnownKey {
                     project: project.name.clone(),
+                    entry: entry.clone(),
                     key: key.clone(),
-                })
+                }
+            });
+            ignored.chain(known).collect::<Vec<_>>()
         })
         .collect()
 }
@@ -9113,6 +9152,14 @@ impl CheckViolation {
             CheckViolation::IgnoredManifestKey { project, key } => {
                 format!("{project}: {}", key.ignored_line())
             }
+            CheckViolation::ListedKnownKey {
+                project,
+                entry,
+                key,
+            } => format!(
+                "{project}: {}",
+                crate::manifest::listed_known_line(&entry, &key)
+            ),
             CheckViolation::LegacyManifestFormat {
                 project,
                 legacy_path,

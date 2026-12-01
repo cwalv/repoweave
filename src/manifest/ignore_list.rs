@@ -95,6 +95,44 @@ impl Pattern {
         &self.spelled
     }
 
+    /// This entry with the member key `from` renamed `to`, where it names
+    /// that member by its key rather than by `*`.
+    pub fn with_member_renamed(&self, from: &str, to: &str) -> Self {
+        let renames = |at: usize, part: &Part| {
+            at == 1
+                && matches!(self.parts.first(), Some(Part::Key(table)) if table == "repositories")
+                && matches!(part, Part::Key(member) if member == from)
+        };
+        if !self
+            .parts
+            .iter()
+            .enumerate()
+            .any(|(at, part)| renames(at, part))
+        {
+            return self.clone();
+        }
+        let parts: Vec<Part> = self
+            .parts
+            .iter()
+            .enumerate()
+            .map(|(at, part)| match renames(at, part) {
+                true => Part::Key(to.to_owned()),
+                false => part.clone(),
+            })
+            .collect();
+        let spelled = parts
+            .iter()
+            .map(|part| match part {
+                Part::Any => "*".to_owned(),
+                Part::Key(key) => toml_edit::Key::new(key.as_str())
+                    .display_repr()
+                    .into_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join(".");
+        Self { spelled, parts }
+    }
+
     pub fn matches(&self, path: &[Segment]) -> bool {
         self.parts.len() == path.len()
             && self
@@ -111,7 +149,7 @@ impl Pattern {
 
 /// Every key path `document` holds, tables and the keys of tables inside
 /// arrays included.
-pub fn present_paths(document: &toml::Table) -> Vec<KeyPath> {
+fn present_paths(document: &toml::Table) -> Vec<KeyPath> {
     fn walk(value: &toml::Value, at: &mut KeyPath, out: &mut Vec<KeyPath>) {
         match value {
             toml::Value::Table(table) => {
@@ -145,7 +183,7 @@ pub fn present_paths(document: &toml::Table) -> Vec<KeyPath> {
 /// key present that this release does not know, and every schema path of
 /// `ignorable` naming a key present that it does. An entry naming nothing
 /// present, or a known key `ignorable` does not hold, goes. Sorted.
-pub fn converged(
+fn converged(
     listed: &[Pattern],
     present: &[KeyPath],
     unknown: &[KeyPath],
@@ -177,6 +215,64 @@ pub fn converged(
     kept
 }
 
+/// `text`, whose parse is `document` and whose keys this release does not
+/// know stand at `unknown`, with its list as [`converged`] leaves it.
+pub(super) fn converge(
+    text: &str,
+    document: &toml::Table,
+    unknown: &[KeyPath],
+    ignorable: &[&str],
+) -> String {
+    let listed: Vec<Pattern> = document
+        .get(KEY)
+        .and_then(toml::Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .filter_map(|entry| Pattern::parse(entry).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let present = present_paths(document);
+    written(text, &converged(&listed, &present, unknown, ignorable))
+}
+
+/// Each entry of `listed` naming a key `document` holds that this release
+/// knows, with that key's path: an entry no binary that knows the key needs,
+/// and which an older one would read as leave to ignore it.
+pub(super) fn naming_known(
+    listed: &[Pattern],
+    document: &toml::Table,
+    unknown: &[KeyPath],
+    ignorable: &[&str],
+) -> Vec<(String, KeyPath)> {
+    let present = present_paths(document);
+    listed
+        .iter()
+        .filter(|pattern| !ignorable.contains(&pattern.spelled()))
+        .flat_map(|pattern| {
+            present
+                .iter()
+                .filter(|path| !unknown.contains(path) && pattern.matches(path))
+                .map(|path| (pattern.spelled().to_owned(), path.clone()))
+        })
+        .collect()
+}
+
+/// The list as rwv writes it: one entry per line.
+pub(super) fn array(list: &[String]) -> toml_edit::Value {
+    let mut array = toml_edit::Array::new();
+    for entry in list {
+        let mut value = toml_edit::Value::from(entry.as_str());
+        value.decor_mut().set_prefix("\n    ");
+        array.push_formatted(value);
+    }
+    array.set_trailing("\n");
+    array.set_trailing_comma(true);
+    toml_edit::Value::Array(array)
+}
+
 /// `text` with its list replaced by `list`, one entry per line, or removed
 /// when `list` is empty; `text` itself where the list already reads so.
 pub fn written(text: &str, list: &[String]) -> String {
@@ -198,25 +294,18 @@ pub fn written(text: &str, list: &[String]) -> String {
         document.remove(KEY);
         return document.to_string();
     }
-    let mut array = toml_edit::Array::new();
-    for entry in list {
-        let mut value = toml_edit::Value::from(entry.as_str());
-        value.decor_mut().set_prefix("\n    ");
-        array.push_formatted(value);
-    }
-    array.set_trailing("\n");
-    array.set_trailing_comma(true);
+    let array = array(list);
     match document
         .get_mut(KEY)
         .and_then(toml_edit::Item::as_value_mut)
     {
         Some(value) => {
             let decor = value.decor().clone();
-            *value = toml_edit::Value::Array(array);
+            *value = array;
             *value.decor_mut() = decor;
         }
         None => {
-            document.insert(KEY, toml_edit::Item::Value(toml_edit::Value::Array(array)));
+            document.insert(KEY, toml_edit::Item::Value(array));
         }
     }
     document.to_string()

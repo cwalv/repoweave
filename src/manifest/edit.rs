@@ -44,19 +44,86 @@ fn serializer_text(manifest: &Manifest) -> anyhow::Result<String> {
     })
 }
 
-/// `text`, which declares `before`, edited to declare `after`.
-pub(super) fn edit(text: &str, before: &Manifest, after: &Manifest) -> anyhow::Result<String> {
-    let was = declared(before)?;
-    let wanted = declared(after)?;
-    if was == wanted {
-        return Ok(text.to_owned());
-    }
-    let canon: DocumentMut = serializer_text(after)?.parse().map_err(|e| {
+/// The file `manifest` describes as the serializer writes it: its declared
+/// tables, then its `ignore-if-unknown` list and each key that names which
+/// this release read as absent, at its path.
+fn canon_of(manifest: &Manifest) -> anyhow::Result<DocumentMut> {
+    let mut canon: DocumentMut = serializer_text(manifest)?.parse().map_err(|e| {
         crate::untokened!(
             InternalInvariant,
             "the serialized manifest does not parse: {e:#}"
         )
     })?;
+    if !manifest.ignore_if_unknown.is_empty() {
+        let list: Vec<String> = manifest
+            .ignore_if_unknown
+            .iter()
+            .map(|pattern| pattern.spelled().to_owned())
+            .collect();
+        canon.insert(
+            super::ignore_list::KEY,
+            Item::Value(super::ignore_list::array(&list)),
+        );
+    }
+    for key in manifest
+        .ignored
+        .iter()
+        .filter(|key| manifest.holds_entry_of(&key.path))
+    {
+        put_canon(canon.as_item_mut(), &key.path, &key.value);
+    }
+    Ok(canon)
+}
+
+fn put_canon(mut item: &mut Item, path: &[super::census::Segment], value: &toml::Value) {
+    use super::census::Segment;
+    let Some((Segment::Key(last), parents)) = path.split_last() else {
+        return;
+    };
+    for segment in parents {
+        let next = match segment {
+            Segment::Key(name) => {
+                let inline = item.is_value();
+                let Some(table) = item.as_table_like_mut() else {
+                    return;
+                };
+                if table.get(name).is_none() {
+                    let empty = match inline {
+                        true => Item::Value(Value::InlineTable(InlineTable::new())),
+                        false => Item::Table(Table::new()),
+                    };
+                    table.insert(name, empty);
+                }
+                table.get_mut(name)
+            }
+            Segment::Index(index) => item.get_mut(*index),
+        };
+        let Some(next) = next else {
+            return;
+        };
+        item = next;
+    }
+    let Some(written) = format!("v = {value}")
+        .parse::<DocumentMut>()
+        .ok()
+        .and_then(|mut document| document.remove("v"))
+    else {
+        return;
+    };
+    if let Some(table) = item.as_table_like_mut() {
+        table.insert(last, written);
+    }
+}
+
+/// `text`, which declares `before`, edited to declare `after`: every key of
+/// the file this release reads, and each `ignore-if-unknown` lists.
+pub(super) fn edit(text: &str, before: &Manifest, after: &Manifest) -> anyhow::Result<String> {
+    let was = before.whole()?;
+    let wanted = after.whole()?;
+    if was == wanted {
+        return Ok(text.to_owned());
+    }
+    let canon = canon_of(after)?;
     let (header, rest) = split_header(text.strip_prefix('\u{feff}').unwrap_or(text));
     let mut doc: DocumentMut = format!("\n{rest}")
         .parse()

@@ -11,7 +11,7 @@
 //! not run, and not read, until it is.
 //!
 //! The population is derived: every built-in integration, and every key its
-//! `settings_keys` declares, so a setting added later is held to the same
+//! `settings_schema` declares, so a setting added later is held to the same
 //! route without anyone remembering to list it. An integer is the probe value
 //! because no setting reads one: they are strings, booleans, lists, tables, or
 //! a boolean-or-name.
@@ -72,7 +72,7 @@ fn a_setting_of_the_wrong_type_is_reported_for_every_key_of_every_integration() 
     let mut failures = Vec::new();
 
     for integration in &builtin {
-        for key in integration.settings_keys() {
+        for key in integration.settings_schema().keys() {
             probed += 1;
             let tmp = common::tempdir().unwrap();
             let ws = weave_with_setting(tmp.path(), integration.name(), key);
@@ -109,7 +109,7 @@ fn a_setting_of_the_wrong_type_is_reported_for_every_key_of_every_integration() 
         probed
             >= builtin
                 .iter()
-                .filter(|i| !i.settings_keys().is_empty())
+                .filter(|i| !i.settings_schema().keys().is_empty())
                 .count(),
         "the probe must reach every integration that reads settings"
     );
@@ -126,7 +126,7 @@ fn materialize_refuses_over_a_setting_of_the_wrong_type_for_every_key_of_every_i
     let mut failures = Vec::new();
 
     for integration in &builtin {
-        for key in integration.settings_keys() {
+        for key in integration.settings_schema().keys() {
             let tmp = common::tempdir().unwrap();
             let ws = weave_with_setting(tmp.path(), integration.name(), key);
 
@@ -205,7 +205,7 @@ fn activate_withholds_its_install_hooks_over_a_setting_of_the_wrong_type_for_eve
     let mut failures = Vec::new();
 
     for integration in &builtin_integrations() {
-        for key in integration.settings_keys() {
+        for key in integration.settings_schema().keys() {
             let tmp = common::tempdir().unwrap();
             let ws = weave_with_setting(tmp.path(), integration.name(), key);
 
@@ -235,7 +235,7 @@ fn an_intent_verb_refuses_over_a_setting_of_the_wrong_type_for_every_key_and_lea
     let mut failures = Vec::new();
 
     for integration in &builtin_integrations() {
-        for key in integration.settings_keys() {
+        for key in integration.settings_schema().keys() {
             let tmp = common::tempdir().unwrap();
             let ws = weave_with_setting(tmp.path(), integration.name(), key);
             let manifest_path = ws.join("projects/app/rwv.toml");

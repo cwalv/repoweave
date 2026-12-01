@@ -76,13 +76,6 @@ fn judge_setting(name: &str, key: &str, value: &toml::Value) -> anyhow::Result<(
     Ok(())
 }
 
-/// Execute `rwv integration set-enabled <name> <true|false>`.
-///
-/// Enabling authors the managed files the integration declares; disabling
-/// strips what it authored. Either way the commit carries the files with the
-/// setting. A value `rwv.toml` already holds is not
-/// rewritten, but the generated files are regenerated, so a hand edit of the
-/// key is finished by re-running this.
 fn refused_key(key: &crate::manifest::UnknownKey) -> String {
     let what = match key.place {
         crate::manifest::KeyPlace::Integrations => "integration",
@@ -104,6 +97,13 @@ fn refused_key(key: &crate::manifest::UnknownKey) -> String {
     )
 }
 
+/// Execute `rwv integration set-enabled <name> <true|false>`.
+///
+/// Enabling authors the managed files the integration declares; disabling
+/// strips what it authored. Either way the commit carries the files with the
+/// setting. A value `rwv.toml` already holds is not
+/// rewritten, but the generated files are regenerated, so a hand edit of the
+/// key is finished by re-running this.
 pub fn run_set_enabled(
     name: &str,
     enabled: bool,

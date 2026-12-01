@@ -2262,13 +2262,13 @@ fn commit_project(
             }
         };
         resolved.history = ours.history;
-        resolved.repositories = ours.repositories.clone();
+        resolved.keep_repositories_of(ours);
         if resolved.declares_same(ours) {
             crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
         } else {
             Manifest::edit_file(&manifest_path, |m| {
                 m.history = ours.history;
-                m.repositories = ours.repositories.clone();
+                m.keep_repositories_of(ours);
             })?;
         }
         views.stage(vcs, dir, crate::vcs::Staging::Add(&[Manifest::FILE_NAME]))?;

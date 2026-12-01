@@ -117,7 +117,7 @@ Per-integration config keys vary; see [reference/integrations](./integrations/in
 The block is as strict as the rest of the file. An `[integrations.<name>]` table whose `<name>` is not a built-in integration, a key its integration does not read, and an unknown key in a table nested in its settings (inside `[integrations.cargo-workspace.members."<repo>"]`, or a `{ path = "..." }` entry of `static-files` `files`) are refused as [Unknown keys](#unknown-keys) are:
 
 ```
-rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]` at line 4 (did you mean `hide-dotfiles`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix` removes it, keeping the checkout as a restore point, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
+rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]` at line 4 (did you mean `hide-dotfiles`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix --drop-unknown-keys` removes it, keeping the checkout as a restore point, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
 ```
 
 So does an `enabled` that is not `true` or `false`, such as `enabled = "false"`, which names the table and the line of the value:
@@ -171,7 +171,7 @@ ignore-if-unknown = [
 
 Each entry is a dotted key path, quoted where a bare key cannot spell a name, with an unquoted `*` standing for any one member, integration, map key or array element. It names one key, and whatever the key holds goes with it. An rwv reading the file:
 
-- reads a key it knows as it always does, listed or not: the list never hides a known key;
+- reads a key it knows as it always does, listed or not: the list never hides a known key. An entry naming one is reported, by `rwv status` and as the doctor warning [`listed-known-key`](./doctor-findings.md#listed-known-key), since a release that reads the list but not the key would ignore it, and the next write removes the entry;
 - refuses a retired key, listed or not, naming `rwv doctor --fix`;
 - reads a key it does not know that an entry matches as absent, and reports it: `rwv status` prints one line, and `rwv doctor` a warning, [`ignored-manifest-key`](./doctor-findings.md#ignored-manifest-key), naming the key and the known key it is nearest to;
 - refuses a key it does not know that no entry matches, as [Unknown keys](#unknown-keys) says;

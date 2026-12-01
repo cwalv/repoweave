@@ -241,3 +241,50 @@ fn a_listed_key_this_release_does_not_know_is_reported_and_kept_by_a_write() {
         "{said}"
     );
 }
+
+/// An entry naming a key this release reads is reported, and the next write
+/// drops it.
+#[test]
+fn a_listed_known_key_is_reported_and_the_next_write_drops_its_entry() {
+    let w = common::build_workspace(PROJECT, &[(LIB, "owned")]);
+    let ws = &w.workspace;
+    let path = project(ws).join("rwv.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            "ignore-if-unknown = [\"workweave.link\"]\n{text}\n[workweave]\nlink = [\".env\"]\n"
+        ),
+    )
+    .unwrap();
+    common::git_in(project(ws), &["commit", "-qam", "a hand-listed known key"]);
+
+    let status = common::rwv()
+        .arg("status")
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        said.contains("lists \"workweave.link\", which names `workweave.link`"),
+        "{said}"
+    );
+    let doctor = common::rwv()
+        .args(["doctor", "--json"])
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert!(
+        report["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "listed-known-key" && v["entry"] == "workweave.link"),
+        "{report:#}"
+    );
+
+    rwv(ws, &["workweave", "set-copy", ".cache"]);
+    clean(ws);
+    assert!(!committed(ws).contains_key("ignore-if-unknown"));
+}

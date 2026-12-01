@@ -176,6 +176,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::UnnameableProject { .. } => "unnameable-project".into(),
         CheckViolation::LockPinnedByName { .. } => "lock-pinned-by-name".into(),
         CheckViolation::IgnoredManifestKey { .. } => "ignored-manifest-key".into(),
+        CheckViolation::ListedKnownKey { .. } => "listed-known-key".into(),
         CheckViolation::LegacyManifestFormat { .. } => "legacy-manifest-format".into(),
         CheckViolation::DanglingActiveProject { .. } => "dangling-active-project".into(),
         CheckViolation::UnreadableActiveProject { .. } => "unreadable-active-project".into(),
@@ -542,6 +543,11 @@ pub fn corpus() -> Vec<CheckViolation> {
             .unwrap()
             .ignored()[0]
             .clone(),
+        },
+        CheckViolation::ListedKnownKey {
+            project: project(),
+            entry: "repositories.*.history".into(),
+            key: "repositories.\"local/lib\".history".into(),
         },
         CheckViolation::LegacyManifestFormat {
             project: project(),

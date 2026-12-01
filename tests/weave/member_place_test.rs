@@ -109,8 +109,7 @@ fn the_move_carries_the_role_and_commits_entry_and_pin_together() {
 
 /// A key of the member's entry this release does not know, which
 /// `ignore-if-unknown` lists, moves with the entry, and its entry stays listed.
-#[test]
-fn the_move_carries_a_listed_key_this_release_does_not_know() {
+fn the_move_carries_a_key_listed_as(entry: &str, moved_entry: &str) {
     let tmp = common::tempdir().unwrap();
     let (ws, _) = weave(tmp.path());
     let project = ws.join("projects/demo");
@@ -120,7 +119,7 @@ fn the_move_carries_a_listed_key_this_release_does_not_know() {
     std::fs::write(
         project.join("rwv.toml"),
         format!(
-            "ignore-if-unknown = [\"repositories.*.mirror\"]\n{}",
+            "ignore-if-unknown = [{entry:?}]\n{}",
             text.replacen(
                 role,
                 &format!("{role}mirror = \"https://mirror.example/new\"\n"),
@@ -148,11 +147,25 @@ fn the_move_carries_a_listed_key_this_release_does_not_know() {
     assert!(!text.contains(OLD), "{text}");
     assert_eq!(
         held["ignore-if-unknown"].as_array().unwrap()[0].as_str(),
-        Some("repositories.*.mirror"),
+        Some(moved_entry),
         "{text}"
     );
     let committed = common::git_in(&project, &["show", "HEAD:rwv.toml"]);
     assert_eq!(committed.trim_end(), text.trim_end());
+}
+
+#[test]
+fn the_move_carries_a_listed_key_this_release_does_not_know() {
+    the_move_carries_a_key_listed_as("repositories.*.mirror", "repositories.*.mirror");
+}
+
+/// An entry naming the member by its key moves with it.
+#[test]
+fn the_move_renames_an_entry_naming_the_member_by_its_key() {
+    the_move_carries_a_key_listed_as(
+        &format!("repositories.\"{OLD}\".mirror"),
+        &format!("repositories.\"{NEW}\".mirror"),
+    );
 }
 
 /// An entry the manifest does not list is refused by name.

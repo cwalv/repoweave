@@ -1891,6 +1891,34 @@
         {
           "type": "object",
           "required": [
+            "entry",
+            "key",
+            "kind",
+            "project"
+          ],
+          "properties": {
+            "entry": {
+              "description": "The `ignore-if-unknown` entry, as the file spells it.",
+              "type": "string"
+            },
+            "key": {
+              "description": "The path of the key it names, which this release reads.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "listed-known-key"
+              ]
+            },
+            "project": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
             "kind",
             "legacy_path",
             "project"

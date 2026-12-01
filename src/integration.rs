@@ -877,11 +877,6 @@ pub trait Integration {
         SettingsSchema::NONE
     }
 
-    /// The keys [`Integration::settings_schema`] takes at the top of the table.
-    fn settings_keys(&self) -> &'static [&'static str] {
-        self.settings_schema().keys()
-    }
-
     /// Generate config files and run install commands.
     /// Called during `rwv activate`, workweave creation, `rwv sync`, `rwv member add`, and `rwv member remove`.
     ///

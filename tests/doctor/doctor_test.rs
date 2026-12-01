@@ -1372,6 +1372,11 @@ mod doctor_json {
             key: String,
             nearest: Option<String>,
         },
+        ListedKnownKey {
+            project: String,
+            entry: String,
+            key: String,
+        },
         LegacyManifestFormat {
             project: String,
             legacy_path: String,

@@ -14,15 +14,27 @@ entry, a `static-files` `files` table entry), accepted any key before. The
 refusal names each key with its line and the key it is nearest to, and says it
 is a typo or was written by a newer rwv than the one running, naming that one's
 version and the upgrade how-to. `rwv.lock` refuses a field it does not read at
-either level the same way, in place of telling you to run `rwv lock`.
+either level the same way, in place of telling you to run `rwv lock`. A value
+of a known key that this rwv has no spelling for (a `role`, `history` or `type`
+a newer release added) is refused the same way, as a typo or a newer rwv's.
+
+### Breaking: `rwv doctor --fix` no longer removes an unknown `rwv.toml` key
+
+A key this rwv does not know may be one a newer rwv wrote, and removing it
+discards what it said. Plain `rwv doctor --fix` reports it and leaves it;
+`rwv doctor --fix --drop-unknown-keys` removes it, keeping the checkout as a
+restore point and committing only that. Every verb that rewrites `rwv.toml`
+keeps a key it does not know where it stands, through a table emptied of its
+known keys and a member move.
 
 ### `ignore-if-unknown`: keys an older rwv may read as absent
 
 `rwv.toml` takes a top-level `ignore-if-unknown` list of dotted key paths
 (`*` for any one map key or array element). An rwv that does not know a
 listed key reads it as absent, reporting it in `rwv status` and as the doctor
-warning `ignored-manifest-key`; a known key is read as ever, a retired one
-still refuses, and an unlisted unknown key still refuses. No verb edits the
+warning `ignored-manifest-key`; a known key is read as ever (an entry naming
+one is reported as `listed-known-key`, and the next write drops it), a retired
+one still refuses, and an unlisted unknown key still refuses. No verb edits the
 list: each write leaves it naming the keys present that are safe to ignore,
 and a merge of `rwv.toml` merges it entry by entry. No key is listed yet. The
 first release that lists one breaks every 0.27.x reader of that project once:

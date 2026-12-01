@@ -22,13 +22,26 @@ pub(crate) struct WholeChanges {
     other_tables: bool,
 }
 
-fn other_tables(manifest: &Manifest) -> (toml::Value, Vec<(String, &toml::Value)>) {
-    let mut value = toml::Value::Table(manifest.declared().unwrap_or_default());
-    if let Some(table) = value.as_table_mut() {
-        table.remove("repositories");
-        table.remove("history");
+/// What the file says besides its members' declared entries and `history`:
+/// every other table, and the keys `ignore-if-unknown` names in a member's
+/// entry, which a member's own change does not carry.
+fn other_tables(manifest: &Manifest) -> toml::Table {
+    let declared = manifest.declared().unwrap_or_default();
+    let mut whole = manifest.whole().unwrap_or_default();
+    whole.remove("history");
+    if let (Some(toml::Value::Table(members)), Some(toml::Value::Table(declared))) =
+        (whole.get_mut("repositories"), declared.get("repositories"))
+    {
+        for (member, entry) in members.iter_mut() {
+            if let (toml::Value::Table(entry), Some(toml::Value::Table(declared))) =
+                (entry, declared.get(member))
+            {
+                entry.retain(|key, _| !declared.contains_key(key));
+            }
+        }
+        members.retain(|_, entry| entry.as_table().is_some_and(|entry| !entry.is_empty()));
     }
-    (value, manifest.ignored_values())
+    whole
 }
 
 /// The changes the whole-file commit carries, or `None` where the working

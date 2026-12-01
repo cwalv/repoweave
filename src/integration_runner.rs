@@ -585,6 +585,7 @@ mod tests {
             renamed: Vec::new(),
             ignore_if_unknown: Vec::new(),
             ignored: Vec::new(),
+            listed_known: Vec::new(),
         }
     }
 

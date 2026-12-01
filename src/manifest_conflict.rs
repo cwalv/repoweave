@@ -180,8 +180,53 @@ impl Sides {
         taking: Taking,
     ) -> anyhow::Result<String> {
         let merged = self.settled(regions, other, taking)?;
-        let edited = Manifest::edit_text(text, |m| *m = merged.clone())?.0;
-        Manifest::with_ignored_of(&edited, &merged)
+        Ok(Manifest::edit_text(&self.listing_every_side(text), |m| *m = merged)?.0)
+    }
+
+    /// `text` listing in `ignore-if-unknown` every entry any side lists: a
+    /// file taking one side in each region in conflict holds the keys the
+    /// other side added and listed, which only the union lets it read.
+    fn listing_every_side(&self, text: &str) -> String {
+        let mut union: Vec<String> = [self.base.as_ref(), Some(&self.yours), Some(&self.incoming)]
+            .into_iter()
+            .flatten()
+            .flat_map(|side| side.ignore_if_unknown.iter())
+            .map(|pattern| pattern.spelled().to_owned())
+            .collect();
+        union.sort();
+        union.dedup();
+        crate::manifest::ignore_list::written(text, &union)
+    }
+
+    /// The reading of a stop whose region-taking files are `yours` and
+    /// `incoming`, as the VCS's picks give them.
+    fn conflicted(&self, yours: &str, incoming: &str) -> anyhow::Result<Reading> {
+        let parsed = |side: &str, text: &str| {
+            Manifest::from_toml_str(&self.listing_every_side(text))
+                .and_then(|m| m.whole())
+                .map_err(|e| {
+                    format!(
+                        "rwv.toml taking {side} in each region in conflict does not read as a \
+                         manifest ({e:#})"
+                    )
+                })
+        };
+        let (yours_table, incoming_table) =
+            match (parsed("yours", yours), parsed("incoming", incoming)) {
+                (Ok(y), Ok(i)) => (y, i),
+                (Err(what), _) | (_, Err(what)) => return Ok(Reading::Unreadable { what }),
+            };
+        let settle = |taking, text: &str, regions, other| {
+            self.settled_text(text, regions, other, taking)
+                .map_err(|e| format!("{e:#}"))
+        };
+        Ok(Reading::Conflicted {
+            conflicts: self.in_conflict(&yours_table, &incoming_table)?,
+            taking: [
+                settle(Taking::Yours, yours, &yours_table, &incoming_table),
+                settle(Taking::Incoming, incoming, &incoming_table, &yours_table),
+            ],
+        })
     }
 
     /// `on`, with each entry of `only` (every entry where it is `None`) set
@@ -441,33 +486,7 @@ pub(crate) fn reading(
                 .to_owned(),
         }));
     };
-    let parsed = |side: &str, text: &str| {
-        Manifest::from_toml_str(text)
-            .and_then(|m| m.whole())
-            .map_err(|e| {
-                format!(
-                    "rwv.toml taking {side} in each region in conflict does not read as a \
-                     manifest ({e:#})"
-                )
-            })
-    };
-    let (yours_table, incoming_table) =
-        match (parsed("yours", &yours), parsed("incoming", &incoming)) {
-            (Ok(y), Ok(i)) => (y, i),
-            (Err(what), _) | (_, Err(what)) => return Ok(Some(Reading::Unreadable { what })),
-        };
-    let settle = |taking, text: &str, regions, other| {
-        sides
-            .settled_text(text, regions, other, taking)
-            .map_err(|e| format!("{e:#}"))
-    };
-    Ok(Some(Reading::Conflicted {
-        conflicts: sides.in_conflict(&yours_table, &incoming_table)?,
-        taking: [
-            settle(Taking::Yours, &yours, &yours_table, &incoming_table),
-            settle(Taking::Incoming, &incoming, &incoming_table, &yours_table),
-        ],
-    }))
+    sides.conflicted(&yours, &incoming).map(Some)
 }
 
 /// How `text_merge`, a text merge of `rwv.toml`, differs from the merge of
@@ -586,7 +605,7 @@ pub(crate) fn check_ported_text_merge(
     let hold = |text: &str| -> anyhow::Result<String> {
         Ok(Manifest::edit_text(text, |m| {
             m.history = ours.history;
-            m.repositories = ours.repositories.clone();
+            m.keep_repositories_of(ours);
         })?
         .0)
     };
@@ -1488,6 +1507,77 @@ mod tests {
             .local_counterpart()
             .as_str()
             .to_owned()
+    }
+
+    /// Each side's file taking it in every region in conflict, as git's
+    /// merge of the three texts leaves them.
+    fn region_texts(base: &str, ours: &str, theirs: &str) -> [String; 2] {
+        let dir = crate::tempdir().unwrap();
+        for (name, text) in [("base", base), ("ours", ours), ("theirs", theirs)] {
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let out = std::process::Command::new("git")
+            .args(["merge-file", "-p", "ours", "base", "theirs"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let conflicted = String::from_utf8(out.stdout).unwrap();
+        assert!(conflicted.contains("<<<<<<<"), "{conflicted}");
+        [true, false].map(|taking_ours| {
+            let mut kept = String::new();
+            let mut region = 0;
+            for line in conflicted.split_inclusive('\n') {
+                if line.starts_with("<<<<<<<") {
+                    region = 1;
+                } else if line.starts_with("=======") && region == 1 {
+                    region = 2;
+                } else if line.starts_with(">>>>>>>") && region == 2 {
+                    region = 0;
+                } else if region == 0 || (region == 1) == taking_ours {
+                    kept.push_str(line);
+                }
+            }
+            kept
+        })
+    }
+
+    #[test]
+    fn a_stop_where_each_side_listed_a_key_reads_and_either_side_keeps_both() {
+        let base = format!(
+            "{}\n[workweave]\nlink = [\".env\"]\n",
+            member("lib", "main")
+        );
+        let ours = format!("ignore-if-unknown = [\n    \"workweave.mine\",\n]\n{base}mine = 1\n");
+        let theirs = format!(
+            "ignore-if-unknown = [\n    \"repositories.*.theirs\",\n]\n{}",
+            base.replace("role = \"owned\"\n", "role = \"owned\"\ntheirs = 2\n")
+        );
+        let sides = sides(&base, &ours, &theirs);
+        let [yours, incoming] = region_texts(&base, &ours, &theirs);
+        let Reading::Conflicted { conflicts, taking } =
+            sides.conflicted(&yours, &incoming).unwrap()
+        else {
+            panic!("the stop does not read");
+        };
+        assert!(conflicts.is_empty());
+        for written in taking {
+            let written = written.unwrap_or_else(|e| panic!("{e}"));
+            let read = Manifest::from_toml_str(&written).unwrap_or_else(|e| panic!("{e:#}"));
+            let listed: Vec<&str> = read
+                .ignore_if_unknown
+                .iter()
+                .map(|pattern| pattern.spelled())
+                .collect();
+            assert_eq!(
+                listed,
+                ["repositories.*.theirs", "workweave.mine"],
+                "{written}"
+            );
+            assert!(
+                written.contains("mine = 1") && written.contains("theirs = 2"),
+                "{written}"
+            );
+        }
     }
 
     #[test]
