@@ -5507,6 +5507,15 @@ pub fn scan_workweave_tree_integrity(
                 continue;
             }
             Err(_) => {
+                let reported = violations.iter().any(|v| {
+                    matches!(v, CheckViolation::WorkweaveTreeIntegrity {
+                        workweave_dir,
+                        sub_kind: WorkweaveTreeIntegrityKind::UnreadableMarker { .. },
+                    } if CanonicalPath::of(workweave_dir) == CanonicalPath::of(dir))
+                });
+                if reported {
+                    continue;
+                }
                 if let Some(detail) = crate::workspace::unmigratable_marker_detail(dir) {
                     violations.push(CheckViolation::WorkweaveTreeIntegrity {
                         workweave_dir: dir.clone(),

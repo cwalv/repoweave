@@ -592,11 +592,28 @@ fn a_marker_a_newer_rwv_wrote_refuses_and_nothing_rewrites_it() {
         .stderr(predicate::str::contains("written by a newer rwv"));
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), newer);
 
+    let out = rwv()
+        .args(["doctor", "--json"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let unreadable = doc["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| {
+            v["kind"] == "workweave-tree-integrity"
+                && v["sub_kind"].get("unreadable-marker").is_some()
+        })
+        .count();
+    assert_eq!(unreadable, 1, "one finding per marker: {doc:#}");
+
     rwv()
         .args(["doctor", "--fix"])
         .current_dir(&ws)
         .assert()
-        .stdout(predicate::str::contains("written by a newer rwv"));
+        .stdout(predicate::str::contains("written by a newer rwv").count(1));
     assert_eq!(
         std::fs::read_to_string(&marker).unwrap(),
         newer,
