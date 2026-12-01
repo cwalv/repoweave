@@ -5,7 +5,7 @@
 //! working tree the push happened from — a tree that proves nothing about
 //! the commit being pushed, and whose surroundings (a weave root's
 //! `[workspace]` manifest above the checkout) could red a green commit. It
-//! now checks out each pushed commit into a throwaway detached worktree
+//! now checks out the tip of each pushed ref into a throwaway detached worktree
 //! under the temp dir and gates that.
 //!
 //! The first test pins the delegation at the source-text level: no bare

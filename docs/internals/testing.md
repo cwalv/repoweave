@@ -112,7 +112,8 @@ members, clone, init, activation and project resolution; `integrations` the
 ecosystem integrations, hooks and surfacing; `scenario` the scenario harness;
 `kill_matrix` the matrix that kills every verb at every pause point it passes and
 continues or aborts it, in a binary of its own because it runs as long as the rest
-of the scenario binary and the gate runs binaries side by side; `tool_matrix` the
+of the scenario binary and cargo runs test binaries in sequence, so the
+binary's time adds to the stage's wall time; `tool_matrix` the
 matrix that runs each ecosystem tool's mutating verbs for real in a weave and a
 workweave and checks the surfacing invariants after, in a binary of its own
 because its rows need every tool installed and the gate runs it only as a stage.
@@ -460,7 +461,7 @@ binary. A test that moves itself into a group of its own is outside the cut.
 `scripts/ci-local.sh --test-shard=K/N` runs the K-th of N shares of the suite in
 every stage that runs it (`test`, `test-ambient-autocrlf`, `git-floor`), for a
 host too slow to run the whole suite inside the bound; CI's macOS job runs it
-as eight jobs. `scripts/test-shard.sh` draws the shares from what cargo lists:
+as shards, the count set in `ci-checks.yml`. `scripts/test-shard.sh` draws the shares from what cargo lists:
 `cargo test --no-run --message-format=json` names every test target and each
 target's executable lists its tests, so a new target or test is in some share
 without anyone editing a list. The unit of a share is one test, hashed by
@@ -519,7 +520,11 @@ builds with nothing logged above INFO, and a book whose build logs an error
 fails. A missing tool fails the stage; CI's book job runs it.
 
 `--tier=release` is every default stage, `kill-matrix`, `tool-matrix`, `git-floor`,
-`model-check` and `book`, the gate to run before a release. The source test that `POINTS` matches
+`model-check`, `book` and `dist`, the gate to run before a release. The `dist`
+stage runs `dist generate --mode=ci --check` with the cargo-dist release
+`dist-workspace.toml` pins, which `scripts/dist-pinned.sh` fetches into a cache
+outside the repository; a `release.yml` that differs from what dist generates
+fails it, and `dist generate` is the fix. CI's `dist` job runs it. The source test that `POINTS` matches
 the source, and the test that every point a shape passes has a cell or a
 `same_as` entry, stay in the `test` stage.
 
