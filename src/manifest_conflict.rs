@@ -169,6 +169,21 @@ impl Sides {
         })
     }
 
+    /// `text`, the file taking `taking`'s side in each region in conflict,
+    /// rewritten to [`Self::settled`]'s merge, the keys `ignore-if-unknown`
+    /// names and the list itself included.
+    fn settled_text(
+        &self,
+        text: &str,
+        regions: &toml::Table,
+        other: &toml::Table,
+        taking: Taking,
+    ) -> anyhow::Result<String> {
+        let merged = self.settled(regions, other, taking)?;
+        let edited = Manifest::edit_text(text, |m| *m = merged.clone())?.0;
+        Manifest::with_ignored_of(&edited, &merged)
+    }
+
     /// `on`, with each entry of `only` (every entry where it is `None`) set
     /// to the merge of its values: the side that changed it, or
     /// `in_conflict` where both changed it differently.
@@ -443,11 +458,7 @@ pub(crate) fn reading(
         };
     let settle = |taking, text: &str, regions, other| {
         sides
-            .settled(regions, other, taking)
-            .and_then(|merged| {
-                let edited = Manifest::edit_text(text, |m| *m = merged.clone())?.0;
-                Manifest::with_ignored_of(&edited, &merged)
-            })
+            .settled_text(text, regions, other, taking)
             .map_err(|e| format!("{e:#}"))
     };
     Ok(Some(Reading::Conflicted {
@@ -1510,11 +1521,13 @@ mod tests {
                 ["repositories.\"local/lib\".theirs", "workweave.mine"],
                 "take_incoming {take_incoming}"
             );
-            let text = if take_incoming { &theirs } else { &ours };
-            let edited = Manifest::edit_text(text, |m| *m = merged.clone())
-                .unwrap()
-                .0;
-            let written = Manifest::with_ignored_of(&edited, &merged).unwrap();
+            let [yours_table, incoming_table] = whole(&sides);
+            let written = if take_incoming {
+                sides.settled_text(&theirs, &incoming_table, &yours_table, Taking::Incoming)
+            } else {
+                sides.settled_text(&ours, &yours_table, &incoming_table, Taking::Yours)
+            }
+            .unwrap();
             let read = Manifest::from_toml_str(&written).unwrap_or_else(|e| panic!("{e:#}"));
             assert!(read.declares_same(&merged), "{written}");
             assert!(
