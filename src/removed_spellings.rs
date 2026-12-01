@@ -80,9 +80,14 @@ pub const REMOVALS: &[Removal] = &[
                     set-history` and overridden for one run with `--history`",
     },
     Removal {
-        under: &[],
+        under: &["fetch"],
         form: Form::Flag("--no-reference"),
-        successor: "`--role` selects the roles to take",
+        successor: "`--role` selects the roles to fetch",
+    },
+    Removal {
+        under: &["clone"],
+        form: Form::Flag("--no-reference"),
+        successor: "`--role` selects the roles to clone",
     },
 ];
 

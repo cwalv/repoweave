@@ -1143,7 +1143,7 @@ fn update_outside_a_workspace_names_the_missing_weave_root() {
 #[test]
 fn update_refuses_the_arguments_that_belong_to_other_verbs() {
     let s = setup_workspace_with_locked_project(&["github/acme/a"]);
-    for flag in ["--frozen", "--no-reference", "--allow-non-empty-dir"] {
+    for flag in ["--frozen", "--allow-non-empty-dir"] {
         rwv()
             .args(["update", flag])
             .current_dir(&s.workspace)

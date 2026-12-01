@@ -559,20 +559,17 @@ fn a_diff_without_against_and_a_range_with_it_are_usage_errors() {
 }
 
 #[test]
-fn the_workweave_log_is_gone_and_names_no_replacement() {
+fn the_workweave_log_is_gone_and_names_rwv_log() {
     let (w, _f) = feature_world();
 
     let out = w.rwv(&["workweave", "log"]);
-    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.status.code(), Some(1));
     assert_eq!(stdout(&out), "");
     let err = stderr(&out);
-    assert!(err.contains("unrecognized subcommand 'log'"), "{err}");
-    for mapping in ["rwv log", "--against", "moved", "replaced", "renamed"] {
-        assert!(
-            !err.contains(mapping),
-            "the retired spelling gets clap's refusal and no mapping ({mapping:?}):\n{err}"
-        );
-    }
+    assert!(
+        err.contains("rwv has no `workweave log` verb: `rwv log`"),
+        "{err}"
+    );
 }
 
 #[test]

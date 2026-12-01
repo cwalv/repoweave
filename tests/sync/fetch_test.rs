@@ -203,8 +203,8 @@ fn moves_of<'a>(doc: &'a Value, path: &str) -> &'a Vec<Value> {
 }
 
 /// `fetch` has no `--no-reference`: `--role` is the one spelling that
-/// narrows by role, so the second spelling is a usage error (exit 2) and
-/// fetches nothing.
+/// narrows by role, so the second spelling is refused naming it, and fetches
+/// nothing.
 #[test]
 fn fetch_refuses_no_reference_as_an_unknown_argument() {
     let weave = weave();
@@ -214,12 +214,12 @@ fn fetch_refuses_no_reference_as_an_unknown_argument() {
 
     assert_eq!(
         out.status.code(),
-        Some(2),
+        Some(1),
         "{}",
         common::cli::describe(&out)
     );
     assert!(
-        String::from_utf8_lossy(&out.stderr).contains("unexpected argument '--no-reference'"),
+        String::from_utf8_lossy(&out.stderr).contains("`--role` selects the roles to fetch"),
         "{}",
         common::cli::describe(&out)
     );
@@ -435,7 +435,8 @@ fn fetch_refuses_arguments_that_belong_to_other_verbs() {
         assert_eq!(out.status.code(), Some(2), "{flag}");
     }
     let out = weave.rwv(&["fetch", "file:///elsewhere"]);
-    assert_eq!(out.status.code(), Some(2), "fetch takes no source");
+    assert_eq!(out.status.code(), Some(1), "fetch takes no source");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("`rwv clone <source>`"));
 }
 
 #[cfg(feature = "test-pause")]

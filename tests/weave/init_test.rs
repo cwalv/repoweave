@@ -1125,7 +1125,7 @@ fn init_takes_no_adopt_flag() {
         .current_dir(&ws)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("unexpected argument '--adopt'"));
+        .stderr(predicate::str::contains("`rwv clone <source>`"));
     assert!(!ws.join("projects/foo").exists());
 }
 
