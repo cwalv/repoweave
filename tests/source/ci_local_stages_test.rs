@@ -174,6 +174,7 @@ fn script_command(
     cmd.env_remove("CI_LOCAL_TEST_DRIFT_FILE");
     cmd.env_remove("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED");
     cmd.env_remove("CI_LOCAL_TEST_WINE_EXIT");
+    cmd.env_remove("CI_LOCAL_TEST_DIST_EXIT");
     // The ambient-autocrlf stage sets this for the suite running this test;
     // inherited, it would read as the script setting it for a stage that
     // does not.
@@ -1497,6 +1498,14 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
             ),
         ),
         (
+            scripts.join("dist-pinned.sh"),
+            format!("#!/bin/sh\necho '{}'\n", bin.display()),
+        ),
+        (
+            bin.join("dist"),
+            "#!/bin/sh\necho \"STUB_DIST: $*\"\nexit \"${CI_LOCAL_TEST_DIST_EXIT:-0}\"\n".to_owned(),
+        ),
+        (
             bin.join("git"),
             "#!/bin/sh\necho \"git version ${CI_LOCAL_TEST_FLOOR_GIT:-2.43.0}\"\n".to_owned(),
         ),
@@ -1602,6 +1611,75 @@ fn ci_runs_the_git_floor_stage() {
     assert!(
         workflow.contains("run: ./scripts/ci-local.sh --stages=git-floor"),
         "ci-checks.yml runs no git-floor stage"
+    );
+}
+
+const DIST_HEADER: &str =
+    "==> dist generate --mode=ci --check (the cargo-dist release dist-workspace.toml pins)";
+
+/// The stage fetches a binary on first use, so no default run and no tier but
+/// release reaches it.
+#[test]
+fn only_the_named_stage_and_the_release_tier_run_the_dist_stage() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=landing"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=dist"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        assert_eq!(stdout_of(&out).contains(DIST_HEADER), runs, "{args:?}");
+        if runs {
+            assert!(
+                stdout_of(&out).contains("STUB_DIST: generate --mode=ci --check"),
+                "{args:?}: {}",
+                stdout_of(&out)
+            );
+        }
+    }
+}
+
+/// A red names `dist generate` as the fix and keeps dist's own exit status.
+#[test]
+fn a_red_dist_stage_names_dist_generate_as_the_fix() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+    let out = run_script(
+        &ci_local,
+        fixture.path(),
+        stub.path(),
+        &["--stages=dist"],
+        &[("CI_LOCAL_TEST_DIST_EXIT", "3")],
+    );
+    assert_eq!(out.status.code(), Some(3), "{}", stderr_of(&out));
+    assert!(
+        stderr_of(&out).contains("run `dist generate`"),
+        "{}",
+        stderr_of(&out)
+    );
+}
+
+/// CI runs the dist stage, and the version it checks against is the one
+/// dist-workspace.toml pins, read by the fetch script, never a copy here.
+#[test]
+fn ci_runs_the_dist_stage() {
+    let workflow =
+        std::fs::read_to_string(repo_root().join(".github/workflows/ci-checks.yml")).unwrap();
+    assert!(
+        workflow.contains("run: ./scripts/ci-local.sh --stages=dist"),
+        "ci-checks.yml runs no dist stage"
     );
 }
 
@@ -1774,7 +1852,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,git-floor,model-check,book).",
+            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,git-floor,model-check,book,dist).",
         ),
     ] {
         let fixture = fixture_repo();

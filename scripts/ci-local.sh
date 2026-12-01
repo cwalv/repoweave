@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,windows-wine,git-floor,model-check,book] [--reuses=<sha>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,windows-wine,git-floor,model-check,book,dist] [--reuses=<sha>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -12,7 +12,7 @@
 # the example binary included, which no test stage builds: a model that stops
 # compiling cannot land unseen.
 # kill-matrix runs only when named, or by --tier=release, which is every default
-# stage, kill-matrix, tool-matrix, git-floor and model-check: kill-matrix runs tests/kill_matrix's cells,
+# stage, kill-matrix, tool-matrix, git-floor, model-check, book and dist: kill-matrix runs tests/kill_matrix's cells,
 # each verb killed at each pause point it passes and then continued and
 # aborted, which take about a quarter of an hour. Run it before a release and when a change touches an
 # operation's steps, pause points or abort. The test stages do not run those
@@ -41,6 +41,14 @@
 # book with scripts/build-book.sh's pinned mdbook pair and runs the tests of
 # that script, which the test stages leave ignored so the suite needs no
 # mdbook. A missing tool fails the stage. CI's book job runs it.
+#
+# dist runs only when named, or by --tier=release: it runs `dist generate
+# --mode=ci --check` with the cargo-dist release dist-workspace.toml pins, which
+# scripts/dist-pinned.sh downloads into a cache outside the repository on
+# first use. dist host refuses a release.yml that differs from what dist
+# generates, so a hand edit, or a change to dist-workspace.toml with no
+# regeneration, fails the tag push; this finds it at the commit. A red is fixed
+# by `dist generate` (the same pinned release) and committing release.yml.
 #
 # --tier=inner runs fmt, clippy, model-build, doc, drift and test-inner: the
 # suite without the scenario, kill_matrix and tool_matrix binaries, the first
@@ -314,7 +322,7 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner kill-matrix tool-matrix windows-wine git-floor model-check book)
+OPT_IN_STAGES=(test-inner kill-matrix tool-matrix windows-wine git-floor model-check book dist)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift test no-test-pause)
 TIERS=(fixup inner seat landing release)
@@ -354,7 +362,7 @@ if [ "${#seat_unplaced[@]}" -ne 0 ]; then
     exit 2
 fi
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix git-floor model-check book)
+RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix git-floor model-check book dist)
 
 usage() {
     printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
@@ -820,6 +828,16 @@ fi
 if run_stage book; then
     header "book: scripts/build-book.sh's tests, the published book's build among them"
     cargo test --release --no-fail-fast --features test-pause --test source -- book_build_test:: --ignored
+fi
+
+if run_stage dist; then
+    header "dist generate --mode=ci --check (the cargo-dist release dist-workspace.toml pins)"
+    dist_dir="$("$(dirname "$0")/dist-pinned.sh")"
+    "$dist_dir/dist" generate --mode=ci --check || {
+        status=$?
+        printf 'dist: .github/workflows/release.yml differs from what dist generates from dist-workspace.toml; run `dist generate` with the pinned release (%s/dist) and commit the result\n' "$dist_dir" >&2
+        exit "$status"
+    }
 fi
 
 ran_stages=()
