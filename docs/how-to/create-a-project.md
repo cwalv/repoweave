@@ -82,7 +82,7 @@ rwv member add https://github.com/chatly/shared-types.git --role dependency
 rwv member add https://github.com/chatly/billing.git
 ```
 
-`rwv init billing-service --history linear` leaves `web-app` active, and prints the `rwv activate billing-service` that selects the new project; once it is active, the `rwv member add` commands that follow write to its `rwv.toml`. Because `github/chatly/shared-types/` is already cloned in the weave, `rwv member add` reuses the existing canonical clone without re-downloading it, and warns that the clone is now shared between two projects. Switch between projects at the weave root with [`rwv activate`](./switch-projects.md) or open both simultaneously in separate [workweaves](./create-feature-workweave.md).
+`rwv init billing-service --history linear` leaves `web-app` active, and prints the `rwv activate billing-service` that selects the new project; once `billing-service` is active, the `rwv member add` commands that follow write to its `rwv.toml`. Because `github/chatly/shared-types/` is already cloned in the weave, `rwv member add` reuses the existing canonical clone without re-downloading it, and warns that the clone is now shared between two projects. Switch between projects at the weave root with [`rwv activate`](./switch-projects.md) or open both simultaneously in separate [workweaves](./create-feature-workweave.md).
 
 ## Related
 

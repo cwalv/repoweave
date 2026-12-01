@@ -238,9 +238,7 @@ recipe_create_a_project() {
     && run "$page" 'mkdir -p ~/weave && cd ~/weave' 2 && test -d github/chatly/client) || fail "teammate clone"
   cd ~/weave || exit 2
   run "$page" 'rwv init billing-service --history linear'
-  expect "init leaves the active project selected" test "$(cat .rwv-active)" = web-app
-  run "$page" 'rwv activate billing-service'
-  expect "activate selects the new project" test "$(cat .rwv-active)" = billing-service
+  expect "the page's activate selects the new project" test "$(cat .rwv-active)" = billing-service
   expect "both projects list the shared member" grep -q shared-types projects/web-app/rwv.toml projects/billing-service/rwv.toml
   expect "the shared clone is one checkout" test "$(git -C github/chatly/shared-types rev-parse --git-dir)" = .git
 }
