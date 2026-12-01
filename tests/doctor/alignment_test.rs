@@ -182,6 +182,9 @@ fn a_workspace_state_a_newer_rwv_wrote_refuses_update_and_switch_and_is_left_as_
             .failure()
             .stderr(predicate::str::contains("later-field"))
             .stderr(predicate::str::contains("written by a newer rwv"))
+            .stderr(predicate::str::contains(
+                "rwv explain newer-workspace-state",
+            ))
             .stderr(predicate::str::contains("reads as absent").not());
         assert_eq!(
             std::fs::read(&state).unwrap(),

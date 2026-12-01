@@ -51,6 +51,7 @@ src/alignment.rs	alignment on branch with stray commits	tests/doctor/benign_stal
 src/alignment.rs	alignment project detached	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/alignment.rs	alignment unaligned	-	1
 src/alignment.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/alignment.rs	newer-workspace-state	-	1
 src/alignment.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/alignment.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
@@ -398,7 +399,6 @@ src/workspace.rs	no-weave-root	tests/weave/cwd_flag_test.rs	1
 src/workspace.rs	occupied-bootstrap-dir	tests/weave/init_test.rs	1
 src/workspace.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	2
 src/workspace.rs	unreadable-active-project	tests/doctor/unreadable_active_project_test.rs	1
-src/workspace.rs	unreadable-marker	tests/weave/weave_root_identity_test.rs	1
 src/workspace.rs	unregistered-workweave	-	1
 src/workspace/reconcile.rs	stale-registry-entry	tests/doctor/state_hygiene_test.rs	2
 src/workspace/root_identity.rs	weave-root-identity-conflict	-	1
@@ -422,10 +422,11 @@ src/workweave.rs	repo-without-commits	tests/weave/refusal_repair_test.rs	1
 src/workweave.rs	stale-registry-entry	tests/doctor/state_hygiene_test.rs	4
 src/workweave.rs	standalone-in-workweave	tests/weave/workweave_idempotent_test.rs	3
 src/workweave.rs	target-dir-occupied	tests/weave/workweave_idempotent_test.rs	2
+src/workweave.rs	unreadable-marker	tests/weave/weave_root_identity_test.rs	1
 src/workweave.rs	unrecognized-root-entries	tests/weave/workweave_delete_unlisted_checkout_test.rs	1
 src/workweave.rs	unregistered-workweave	-	1
 src/workweave.rs	unremovable-entries	tests/weave/refusal_repair_test.rs	1
 src/workweave.rs	workweave-drift	tests/integrations/symlinked_member_migration_test.rs	3
 src/workweave_index.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	1
 src/workweave_index.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/workweave_index.rs	unreadable-workweave-index	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/workweave_index.rs	unreadable-workweave-index	tests/scenario/scenario_harness_test/scenarios.rs	3

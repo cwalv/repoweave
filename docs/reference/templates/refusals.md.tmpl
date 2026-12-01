@@ -729,6 +729,24 @@ would be ambiguous.
 
 **Exits.** Choose a name that does not traverse into an existing project.
 
+### `newer-workspace-state`
+
+**Condition.** The project repo's workspace state, the file in its private
+directory that records what the workspace last aligned its members for, names
+a field or a value this rwv does not know: a newer rwv wrote it. Every verb
+that reads it refuses, naming the field; `rwv status` reports the project's
+alignment as unread and runs.
+
+**Why.** What the newer rwv recorded there, such as a branch rename it began,
+would be lost if this rwv read the file as absent and wrote it again. A file
+that does not parse at all still reads as absent, and the next `rwv update` or
+`rwv switch` writes it again.
+
+**Exits.** Run the newer rwv, which reads the file: see [Upgrade to a new rwv
+on an existing weave](../how-to/upgrade-rwv.md). This rwv writes nothing to it.
+
+**Where this sits.** [Formats](formats.md#rwv-workspace-state--what-the-workspace-last-aligned-for).
+
 ### `no-active-project`
 
 **Condition.** No project was supplied and none is selected here.
