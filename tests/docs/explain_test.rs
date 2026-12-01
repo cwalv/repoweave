@@ -587,6 +587,14 @@ fn every_core_verb_has_an_explain_entry() {
 fn guessed_publish_record_and_backup_verbs_name_the_verbs_that_do_it() {
     for (guess, named) in [
         ("publish", vec!["`rwv push`"]),
+        (
+            "project",
+            vec![
+                "`rwv init`",
+                "`rwv clone --init-manifest`",
+                "`rwv integration`",
+            ],
+        ),
         ("backup", vec!["`rwv restore-point`"]),
         (
             "record",

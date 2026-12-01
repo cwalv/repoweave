@@ -412,3 +412,60 @@ fn c_flag_after_subcommand_name_is_accepted() {
         .assert()
         .success();
 }
+
+/// With no workspace above the starting directory, `rwv resolve` refuses
+/// with `no-weave-root` and leaves the directory as it found it.
+#[test]
+fn resolve_outside_a_workspace_refuses_and_writes_nothing() {
+    let tmp = common::tempdir().unwrap();
+    let out = rwv()
+        .arg("resolve")
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+
+    common::cli::refused(&out, repoweave::refusal::RefusalKind::NoWeaveRoot);
+    assert!(out.stdout.is_empty(), "{}", common::cli::describe(&out));
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+}
+
+/// Inside a workspace, `rwv resolve` prints the root and writes nothing
+/// beside it.
+#[test]
+fn resolve_inside_a_workspace_prints_the_root_and_writes_nothing() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_minimal_workspace(tmp.path(), "myproj");
+    let listing = |dir: &Path| {
+        let mut all = Vec::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(d) = pending.pop() {
+            for entry in std::fs::read_dir(&d).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path.clone());
+                }
+                all.push((
+                    path.clone(),
+                    std::fs::metadata(&path).unwrap().modified().unwrap(),
+                ));
+            }
+        }
+        all.sort();
+        all
+    };
+    let before = listing(tmp.path());
+
+    rwv()
+        .arg("resolve")
+        .current_dir(ws.join("github"))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            repoweave::path_spelling::resolve(&ws)
+                .unwrap()
+                .to_string_lossy()
+                .as_ref(),
+        ));
+
+    assert_eq!(listing(tmp.path()), before);
+}

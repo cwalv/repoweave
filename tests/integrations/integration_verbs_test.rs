@@ -128,6 +128,41 @@ fn materialize_commits_the_strip_of_an_integration_disabled_by_hand() {
     assert_eq!(status(&w), "M rwv.toml", "{said}");
 }
 
+/// A strip of a file that also holds the operator's own uncommitted edit
+/// removes rwv's region, keeps the edit, and leaves the file for the
+/// operator's commit.
+#[test]
+fn materialize_leaves_the_strip_of_a_file_holding_operator_edits_uncommitted() {
+    let w = weave();
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "vscode-workspace", "true"],
+    ));
+    let file = project(&w).join(WORKSPACE_FILE);
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    doc["settings"]["editor.tabSize"] = 7.into();
+    std::fs::write(&file, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+    let manifest = project(&w).join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let disabled = text.replace(
+        "[integrations.vscode-workspace]\nenabled = true",
+        "[integrations.vscode-workspace]\nenabled = false",
+    );
+    assert_ne!(text, disabled, "{text}");
+    std::fs::write(&manifest, disabled).unwrap();
+
+    let said = succeeded(&run(&w, &["materialize"]));
+
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        kept.contains("editor.tabSize") && !kept.contains("rwv.generated"),
+        "{said}\n{kept}"
+    );
+    assert!(tracked(&w).contains(WORKSPACE_FILE), "{}", tracked(&w));
+    assert!(status(&w).contains(WORKSPACE_FILE), "{}", status(&w));
+}
+
 #[test]
 fn set_commits_one_key_and_leaves_another_hand_edit_uncommitted() {
     let w = weave();
