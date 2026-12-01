@@ -78,13 +78,13 @@ pub(super) fn edit(text: &str, before: &Manifest, after: &Manifest) -> anyhow::R
         text,
         format!("{header}{}", doc.to_string().trim_start_matches('\n')),
     );
-    let reread = Manifest::from_toml_str(&edited).map_err(|e| {
+    let reread: toml::Table = edited.parse().map_err(|e| {
         crate::untokened!(
             InternalInvariant,
             "the edited rwv.toml does not parse: {e:#}"
         )
     })?;
-    if declared(&reread)? != wanted {
+    if !declares(&reread, &was, &wanted) {
         return Err(crate::untokened!(
             InternalInvariant,
             "the edited rwv.toml does not declare the change made to it"
@@ -111,6 +111,115 @@ impl Tbl<'_> {
             Tbl::Inline(t) => t.remove(key).map(Item::Value),
         }
     }
+
+    fn holds_unknown(&self, key: &str, declared: &toml::Value) -> bool {
+        match self {
+            Tbl::Std(t) => t.get(key).is_some_and(|item| holds_unknown(item, declared)),
+            Tbl::Inline(t) => t
+                .get(key)
+                .is_some_and(|value| holds_unknown(&Item::Value(value.clone()), declared)),
+        }
+    }
+
+    fn strip_declared(&mut self, key: &str, declared: &toml::Value) {
+        let emptied = match self {
+            Tbl::Std(t) => t
+                .get_mut(key)
+                .is_some_and(|item| strip_declared(item, declared)),
+            Tbl::Inline(t) => {
+                t.get_mut(key)
+                    .is_some_and(|value| match (value.as_inline_table_mut(), declared) {
+                        (Some(sub), toml::Value::Table(declared)) => {
+                            strip_declared_table(sub, declared)
+                        }
+                        _ => true,
+                    })
+            }
+        };
+        if emptied {
+            self.remove(key);
+        }
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> bool {
+        match self {
+            Tbl::Std(t) => match t.remove_entry(from) {
+                Some((old, item)) => {
+                    t.insert_formatted(&renamed_key(&old, to), item);
+                    true
+                }
+                None => false,
+            },
+            Tbl::Inline(t) => match t.remove_entry(from) {
+                Some((old, value)) => {
+                    t.insert_formatted(&renamed_key(&old, to), value);
+                    true
+                }
+                None => false,
+            },
+        }
+    }
+}
+
+fn renamed_key(old: &Key, to: &str) -> Key {
+    let mut key = Key::new(to);
+    *key.leaf_decor_mut() = old.leaf_decor().clone();
+    *key.dotted_decor_mut() = old.dotted_decor().clone();
+    key
+}
+
+/// Whether `item` holds a key that `declared`, what the typed manifest said it
+/// held, does not name.
+fn holds_unknown(item: &Item, declared: &toml::Value) -> bool {
+    let (Some(table), toml::Value::Table(declared)) = (item.as_table_like(), declared) else {
+        return false;
+    };
+    table.iter().any(|(key, sub)| match declared.get(key) {
+        Some(declared) => holds_unknown(sub, declared),
+        None => true,
+    })
+}
+
+/// `item` with every key `declared` names removed, however deep; whether
+/// nothing is left of it.
+fn strip_declared(item: &mut Item, declared: &toml::Value) -> bool {
+    match (item.as_table_like_mut(), declared) {
+        (Some(table), toml::Value::Table(declared)) => strip_declared_table(table, declared),
+        _ => true,
+    }
+}
+
+fn strip_declared_table(table: &mut dyn toml_edit::TableLike, declared: &toml::Table) -> bool {
+    for (key, declared) in declared {
+        let emptied = match table.get_mut(key) {
+            Some(sub) => strip_declared(sub, declared),
+            None => false,
+        };
+        if emptied {
+            table.remove(key);
+        }
+    }
+    table.is_empty()
+}
+
+/// The removed keys of `was` that `wanted` holds again, under another name,
+/// with the very value they held: the entry moved, and moves in the text.
+fn renames(was: &toml::Table, wanted: &toml::Table) -> Vec<(String, String)> {
+    let mut taken = Vec::new();
+    let mut renames = Vec::new();
+    for (from, value) in was.iter().filter(|(k, _)| !wanted.contains_key(*k)) {
+        if !value.is_table() {
+            continue;
+        }
+        let to = wanted
+            .iter()
+            .find(|(k, v)| !was.contains_key(*k) && !taken.contains(k) && *v == value);
+        if let Some((to, _)) = to {
+            taken.push(to);
+            renames.push((from.clone(), to.clone()));
+        }
+    }
+    renames
 }
 
 /// Where each new standard table goes: after the table holding position `.1`,
@@ -254,6 +363,35 @@ fn rank(canon: &Table, key: &str) -> Option<usize> {
     canon.iter().position(|(k, _)| k == key)
 }
 
+/// Whether `text` holds every key of `wanted` with its value, and no key of
+/// `was` that `wanted` lacks; a key it holds that neither names is not looked at.
+fn declares(text: &toml::Table, was: &toml::Table, wanted: &toml::Table) -> bool {
+    wanted
+        .iter()
+        .all(|(key, value)| match (text.get(key), value) {
+            (Some(toml::Value::Table(held)), toml::Value::Table(value)) => declares(
+                held,
+                was.get(key)
+                    .and_then(toml::Value::as_table)
+                    .unwrap_or(&toml::Table::new()),
+                value,
+            ),
+            (Some(held), value) => held == value,
+            (None, toml::Value::Table(value)) => value.is_empty(),
+            (None, _) => false,
+        })
+        && was.iter().all(|(key, value)| {
+            wanted.contains_key(key)
+                || match (text.get(key), value) {
+                    (None, _) => true,
+                    (Some(toml::Value::Table(held)), toml::Value::Table(value)) => {
+                        declares(held, value, &toml::Table::new())
+                    }
+                    (Some(_), _) => false,
+                }
+        })
+}
+
 /// `parent_position` is the position of `doc`'s own header when it has one.
 fn edit_table(
     mut doc: Tbl<'_>,
@@ -264,8 +402,21 @@ fn edit_table(
     plan: &mut Plan,
     parent_position: Option<usize>,
 ) {
+    let mut moved = was.clone();
+    for (from, to) in renames(was, wanted) {
+        if doc.rename(&from, &to) {
+            if let Some(value) = moved.remove(&from) {
+                moved.insert(to, value);
+            }
+        }
+    }
+    let was = &moved;
     for key in was.keys().filter(|k| !wanted.contains_key(*k)) {
-        if let Some(removed) = doc.remove(key) {
+        let entry_removed =
+            matches!(path.as_slice(), [Seg::Key(k)] if k == "repositories" || k == "integrations");
+        if !entry_removed && doc.holds_unknown(key, &was[key]) {
+            doc.strip_declared(key, &was[key]);
+        } else if let Some(removed) = doc.remove(key) {
             reveal_emptied(&mut doc, path, removed, plan);
         }
     }
@@ -1261,5 +1412,87 @@ repositories."github/a/lib".history = "merge"
                 assert!(reread.declares_same(&wanted), "{layout}/{name}:\n{edited}");
             }
         }
+    }
+
+    fn with_foreign_key_in_app(text: &str) -> String {
+        let end = text.find("app.git\"").unwrap() + "app.git\"".len();
+        let line_start = text[..end].rfind('\n').map_or(0, |at| at + 1);
+        let prefix = &text[line_start..end];
+        let prefix = &prefix[..prefix.find("url").unwrap()];
+        let (at, eol) = match text[end..].chars().next() {
+            Some(',') => (end, None),
+            Some('\r') => (end, Some("\r\n")),
+            _ => (end, Some("\n")),
+        };
+        let insert = match eol {
+            None => ", foreign = \"x\"".to_owned(),
+            Some(eol) => format!("{eol}{prefix}foreign = \"x\""),
+        };
+        format!("{}{insert}{}", &text[..at], &text[at..])
+    }
+
+    fn edit_holding_foreign(clean: &str, dirty: &str, change: impl Fn(&mut Manifest)) -> String {
+        let before = Manifest::from_toml_str(clean).unwrap();
+        let mut after = before.clone();
+        change(&mut after);
+        edit(dirty, &before, &after).unwrap()
+    }
+
+    #[test]
+    fn a_key_rwv_does_not_know_survives_every_change_that_leaves_its_member() {
+        for (layout, clean) in layouts() {
+            let dirty = with_foreign_key_in_app(&clean);
+            assert_eq!(dirty.matches("foreign").count(), 1, "{layout}:\n{dirty}");
+            for (name, change) in changes() {
+                let edited = edit_holding_foreign(&clean, &dirty, &change);
+                let leaves = !matches!(name, "remove-app" | "remove-all");
+                assert_eq!(
+                    edited.contains("foreign = \"x\""),
+                    leaves,
+                    "{layout}/{name}:\n{edited}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_member_renamed_takes_its_unknown_keys_with_it() {
+        const RENAMED: &str = "github/a/zeta";
+        for (layout, clean) in layouts() {
+            let dirty = with_foreign_key_in_app(&clean);
+            let edited = edit_holding_foreign(&clean, &dirty, |m| {
+                let held = m.remove_repo(&path(APP)).unwrap();
+                m.insert_repo(path(RENAMED), held);
+            });
+            assert!(edited.contains(RENAMED), "{layout}:\n{edited}");
+            assert!(!edited.contains(APP), "{layout}:\n{edited}");
+            assert_eq!(
+                edited.matches("foreign = \"x\"").count(),
+                1,
+                "{layout}:\n{edited}"
+            );
+            let reread: toml::Table = edited.parse().unwrap();
+            let moved = &reread["repositories"][RENAMED];
+            assert_eq!(moved["foreign"].as_str(), Some("x"), "{layout}:\n{edited}");
+        }
+    }
+
+    #[test]
+    fn a_table_emptied_of_its_known_keys_stays_while_an_unknown_key_is_in_it() {
+        let clean = "[repositories]\n\n[workweave]\nlink = [\".env\"]\n";
+        let dirty = "[repositories]\n\n[workweave]\nlink = [\".env\"]\nfuture = 1\n";
+        let edited = edit_holding_foreign(clean, dirty, |m| m.workweave = None);
+        assert_eq!(edited, "[repositories]\n\n[workweave]\nfuture = 1\n");
+
+        let inline = "workweave = { link = [\".env\"], future = 1 }\n\n[repositories]\n";
+        let edited = edit_holding_foreign(clean, inline, |m| m.workweave = None);
+        assert_eq!(edited, "workweave = { future = 1 }\n\n[repositories]\n");
+    }
+
+    #[test]
+    fn a_table_emptied_of_known_keys_alone_still_goes_whole() {
+        let clean = "[repositories]\n\n[workweave]\nlink = [\".env\"]\n";
+        let edited = edit_holding_foreign(clean, clean, |m| m.workweave = None);
+        assert!(!edited.contains("workweave"), "{edited}");
     }
 }
