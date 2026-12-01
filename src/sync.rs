@@ -2377,9 +2377,9 @@ impl CheckoutRemoval {
                 )
                 .map_err(|e| match &e {
                     VcsError::Refused { refusal, .. } if refusal.why == crate::vcs::Why::Moved => {
-                        crate::refusal::refusing(
+                        crate::refusal::refusal(
                             RefusalKind::ChangedSinceJudged,
-                            anyhow::anyhow!(
+                            format!(
                                 "{} {CHANGED_AFTER_JUDGED}, so nothing of it was removed; running \
                                  the removal again judges it as it stands",
                                 checkout.path().display()

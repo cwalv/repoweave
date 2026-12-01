@@ -346,7 +346,6 @@ src/switch.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios
 src/switch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/switch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/symlink.rs	(untokened:environment-passthrough)	-	1
-src/sync.rs	(bare)	-	1
 src/sync.rs	(untokened:environment-passthrough)	-	9
 src/sync.rs	(untokened:internal-invariant)	-	16
 src/sync.rs	(untokened:tally)	-	3
