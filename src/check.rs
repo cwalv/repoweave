@@ -13986,6 +13986,7 @@ fn doctor_verdict(
 /// `ctx` is the already-resolved invocation context (with `--project` baked
 /// in when passed). Handlers must not re-resolve.
 ///
+#[allow(clippy::too_many_arguments)]
 pub fn run_check(
     ctx: &crate::workspace::WorkspaceContext,
     repair: Repair,

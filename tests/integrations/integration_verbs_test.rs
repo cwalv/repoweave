@@ -279,7 +279,7 @@ fn a_manifest_holding_install_on_a_hookless_integration_is_named_by_doctor_and_f
     assert!(doctor.contains("install"), "{doctor}");
     assert!(doctor.contains("doctor --fix"), "{doctor}");
 
-    succeeded(&run(&w, &["doctor", "--fix"]));
+    succeeded(&run(&w, &["doctor", "--fix", "--drop-unknown-keys"]));
     assert!(!committed_manifest(&w).contains("install = false"));
     assert_eq!(
         git_in(project(&w), &["status", "--porcelain", "rwv.toml"]),
