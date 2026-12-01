@@ -13,6 +13,8 @@
 //! - a clash is stored as a conflict, an entry that does not read is unreadable
 //!   for its branch alone, and a remote added only to fetch contributes
 //!   nothing;
+//! - an entry a newer rwv wrote is not read as declared: alignment refuses on
+//!   it and leaves it as it is;
 //! - a target cycle is refused at write, and a name at or below the records
 //!   branch is reserved;
 //! - the records branch is never listed as a weave branch.
@@ -361,6 +363,42 @@ fn an_entry_that_does_not_read_is_unreadable_for_its_branch_alone() {
 
     succeed(&["branch", "set-mode", "odd", "declared"], &weave.ws);
     assert_eq!(weave.entry("odd"), DECLARED.trim_end());
+}
+
+#[test]
+fn a_checked_out_branch_whose_record_a_newer_rwv_wrote_refuses_alignment_and_keeps_the_record() {
+    let weave = Weave::new();
+    weave.branch("feat-x");
+    succeed(
+        &[
+            "branch", "set-mode", "feat-x", "feature", "--target", "main",
+        ],
+        &weave.ws,
+    );
+    let tip = weave.records_tip().unwrap();
+    let newer =
+        "mode = \"feature\"\ntarget = \"main\"\nas = \"declared\"\nfrom-a-later-release = 1\n";
+    let hand = common::records::commit(
+        &weave.project(),
+        Some(&tip),
+        &[("feat-x", newer)],
+        &[],
+        "a later release\n\nRwv-Writer: 9.9.9\n",
+    );
+    common::git_in(
+        weave.project(),
+        &["update-ref", &format!("refs/heads/{RECORDS}"), &hand],
+    );
+    common::git_in(weave.project(), &["switch", "-q", "feat-x"]);
+
+    let stderr = refused(&["update"], &weave.ws);
+    assert!(stderr.contains("target unreadable (feat-x)"), "{stderr}");
+    assert!(stderr.contains("from-a-later-release"), "{stderr}");
+    assert!(stderr.contains("written by a newer rwv"), "{stderr}");
+    assert!(stderr.contains("written by rwv 9.9.9"), "{stderr}");
+    assert_routes_to(&stderr, "target");
+    assert_eq!(weave.records_tip().as_deref(), Some(hand.as_str()));
+    assert_eq!(weave.entry("feat-x"), newer.trim_end());
 }
 
 #[test]

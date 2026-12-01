@@ -81,14 +81,6 @@ impl Mode {
             Self::Declared => "declared",
         }
     }
-
-    fn from_token(text: &str) -> Option<Self> {
-        match text {
-            "feature" => Some(Self::Feature),
-            "declared" => Some(Self::Declared),
-            _ => None,
-        }
-    }
 }
 
 /// A branch's mode and, for a feature, its landing record: the branch it
@@ -132,27 +124,28 @@ pub enum Entry {
     Value(Record),
     /// Two writers recorded the branch differently; neither is chosen.
     Conflict(Record, Record),
-    /// The file does not read as an entry; why.
-    Unreadable(String),
+    /// The file does not read as an entry; why, and whether a newer rwv
+    /// wrote it.
+    Unreadable(crate::known_schema::Unread),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Wire {
-    mode: Option<String>,
+    mode: Option<Mode>,
     target: Option<String>,
     #[serde(rename = "as")]
-    as_mode: Option<String>,
+    as_mode: Option<Mode>,
     conflict: Option<Vec<WireValue>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireValue {
-    mode: Option<String>,
+    mode: Option<Mode>,
     target: Option<String>,
     #[serde(rename = "as")]
-    as_mode: Option<String>,
+    as_mode: Option<Mode>,
 }
 
 impl WireValue {
@@ -162,13 +155,11 @@ impl WireValue {
             target,
             as_mode,
         } = self;
-        match (mode.as_deref().and_then(Mode::from_token), target, as_mode) {
+        match (mode, target, as_mode) {
             (Some(Mode::Declared), None, None) => Ok(Record::Declared),
             (Some(Mode::Feature), Some(target), Some(as_mode)) => {
                 crate::naming::validate_ref_name(&target)
                     .map_err(|e| format!("`target` is not a branch name: {e:#}"))?;
-                let as_mode = Mode::from_token(&as_mode)
-                    .ok_or_else(|| format!("`as` is {as_mode:?}, not `feature` or `declared`"))?;
                 Ok(Record::Feature {
                     target: BranchName(target),
                     as_mode,
@@ -184,12 +175,13 @@ impl WireValue {
 
 impl Entry {
     pub fn parse(bytes: &[u8]) -> Self {
+        use crate::known_schema::Unread;
         let Ok(text) = std::str::from_utf8(bytes) else {
-            return Self::Unreadable("it is not UTF-8".to_owned());
+            return Self::Unreadable(Unread::Malformed("it is not UTF-8".to_owned()));
         };
-        let wire: Wire = match toml::from_str(text) {
+        let wire: Wire = match crate::known_schema::from_toml(text) {
             Ok(wire) => wire,
-            Err(e) => return Self::Unreadable(e.message().to_owned()),
+            Err(unread) => return Self::Unreadable(unread),
         };
         let Wire {
             mode,
@@ -218,7 +210,7 @@ impl Entry {
             .record()
             .map(Self::Value),
         };
-        outcome.unwrap_or_else(Self::Unreadable)
+        outcome.unwrap_or_else(|why| Self::Unreadable(Unread::Malformed(why)))
     }
 
     /// The file this entry is stored as; `None` for an unreadable one, which
@@ -381,7 +373,7 @@ pub enum Lookup {
     Unrecorded,
     Value(Record),
     Conflict(Record, Record),
-    Unreadable(String),
+    Unreadable(crate::known_schema::Unread),
     /// The branch's target chain returns to it: the branches on the cycle,
     /// starting with this one.
     Cycle(Vec<BranchName>),
@@ -1570,6 +1562,29 @@ mod tests {
         let record = feature("we\"ird", Mode::Declared);
         let bytes = file(&record);
         assert_eq!(Entry::parse(&bytes), Entry::Value(record));
+    }
+
+    #[test]
+    fn an_entry_naming_a_key_or_a_mode_this_rwv_does_not_know_is_a_newer_rwvs() {
+        let newer = |text: &[u8]| {
+            matches!(
+                Entry::parse(text),
+                Entry::Unreadable(crate::known_schema::Unread::Newer(_))
+            )
+        };
+        assert!(newer(b"mode = \"declared\"\nfuture = 1\n"));
+        assert!(newer(
+            b"mode = \"feature\"\ntarget = \"main\"\nas = \"both\"\n"
+        ));
+        assert!(newer(b"mode = \"sideways\"\n"));
+        assert!(newer(
+            b"conflict = [{ mode = \"declared\" }, { mode = \"declared\", future = 1 }]\n"
+        ));
+        assert!(!newer(b"mode = \"declared\"\ntarget = \"main\"\n"));
+        assert!(!newer(b"mode = \"feature\"\n"));
+        assert!(!newer(b"not toml {"));
+        assert!(!newer(&[0xff, 0xfe]));
+        assert!(!newer(b"mode = 3\n"));
     }
 
     #[test]

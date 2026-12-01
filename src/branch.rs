@@ -233,7 +233,7 @@ pub(crate) fn judge_lookup(
             .listing([first.to_string(), second.to_string()])
             .judge(vcs),
         Lookup::Unreadable(why) => judging(State::TargetUnreadable)
-            .listing([why, writer_text(store, branch)?])
+            .listing([why.to_string(), writer_text(store, branch)?])
             .judge(vcs),
         Lookup::Cycle(chain) => judging(State::TargetCycle)
             .listing([chain_text(&chain)])
@@ -1747,7 +1747,7 @@ fn record_output(lookup: &Lookup) -> RecordOutput {
             values: vec![value_output(first), value_output(second)],
         },
         Lookup::Unreadable(why) => RecordOutput::Unreadable {
-            reason: why.clone(),
+            reason: why.to_string(),
         },
         Lookup::Cycle(chain) => RecordOutput::Cycle {
             chain: chain.iter().map(ToString::to_string).collect(),

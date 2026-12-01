@@ -954,6 +954,20 @@ impl Aligner {
                 })?;
                 let store = Store::open(vcs.as_ref(), views, &project_dir)?;
                 let lookup = store.view()?.lookup(&name);
+                if let Lookup::Unreadable(unread) = &lookup {
+                    if unread.is_newer() {
+                        return Err(crate::branch::judge_lookup(
+                            vcs.as_ref(),
+                            views,
+                            &store,
+                            project,
+                            &project_dir,
+                            &name,
+                            lookup,
+                        )?
+                        .refused());
+                    }
+                }
                 let mode = match &lookup {
                     Lookup::Value(Record::Feature { .. }) => Mode::Feature {
                         branch: branch.clone(),
