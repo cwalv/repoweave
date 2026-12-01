@@ -2835,7 +2835,8 @@ impl Manifest {
     /// trailing comment.
     ///
     /// A text the change edits also gets its `ignore-if-unknown` converged:
-    /// see [`ignore_list::converged`].
+    /// it names each key present that this release does not know, and each
+    /// it knows that is safe for an older one to ignore.
     pub fn edit_text(
         text: &str,
         change: impl FnOnce(&mut Manifest),
