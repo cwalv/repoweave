@@ -282,6 +282,32 @@ fn an_alignment_killed_once_it_marked_an_advance_is_finished_by_the_next() {
     an_update_killed_at("advance-marked");
 }
 
+/// `rwv doctor` names a move killed outside any operation with `rwv switch`
+/// or `rwv update`, and each of the two clears the finding.
+#[test]
+fn a_killed_move_is_named_by_doctor_and_cleared_by_each_verb_it_names() {
+    for finish in [&["switch", "main"][..], &["update"][..]] {
+        let f = fixture();
+        common::git_in(&f.lib, &["checkout", "-q", "--detach", &f.two]);
+        f.killed_at(&["update"], "switch-moved");
+
+        let report = common::cli::describe(&f.run(&["doctor"]));
+        assert!(report.contains("checkout-interrupted keyless"), "{report}");
+        assert!(
+            report.contains("`rwv switch`, or aligning outside an operation (`rwv update`)"),
+            "{report}"
+        );
+
+        let said = ok(&f.run(finish));
+        assert!(!marked(&f.lib), "{finish:?}: {said}");
+        let after = common::cli::describe(&f.run(&["doctor"]));
+        assert!(
+            !after.contains("checkout-interrupted"),
+            "{finish:?}: {after}"
+        );
+    }
+}
+
 /// The fixture again as a primary weave, with a workweave whose `lib` and
 /// project checkouts are worktrees of the primary's on `ww/project`, and
 /// `lib` committed there once: the primary and its workweave.

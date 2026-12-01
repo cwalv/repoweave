@@ -5480,6 +5480,34 @@ fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
     assert_eq!(backup_tip(&f, &name), commit);
 }
 
+/// A carry held by its branch moving again, its restore point's ref then
+/// deleted: doctor reports the restore point, and once the conflict is
+/// resolved the flag run again continues the stop and names it again first.
+#[test]
+fn continuing_a_carrys_stop_names_its_backup_again() {
+    let f = fixture();
+    let mut tip = String::new();
+    let said = carry_held_by(&f, |f| {
+        tip = f.move_with("ww/project", |elsewhere| {
+            std::fs::write(elsewhere.join("spare.txt"), "moved again\n").unwrap();
+        });
+    });
+    assert!(said.contains("moved again"), "{said}");
+    let (name, commit) = backup_unanchored(&f);
+    let out = common::cli::run(&["doctor"], &f.ww);
+    let reported = common::cli::describe(&out);
+    assert!(
+        reported.contains("unanchored-restore-point") && reported.contains(&name),
+        "{reported}"
+    );
+    assert_eq!(backup_tip(&f, &name), "", "doctor only reports");
+    resolve_notes(&f);
+
+    the_same_command_carries_on(&f, &said, &tip);
+
+    assert_eq!(backup_tip(&f, &name), commit);
+}
+
 /// A carry walked away from leaves the checkout set back, its record naming
 /// the restore point; the ref deleted, `rwv doctor --fix` names it again.
 #[test]
@@ -5739,6 +5767,76 @@ fn a_carry_killed_once_its_backup_is_kept_keeps_one_backup_when_run_again() {
         "{backups}\n{said}"
     );
 }
+/// The `checkout-interrupted keyless` report `rwv doctor` prints in `dir`.
+fn keyless_interrupted_report(dir: &Path) -> String {
+    let out = common::cli::run(&["doctor"], dir);
+    let said = common::cli::describe(&out);
+    assert!(said.contains("checkout-interrupted keyless"), "{said}");
+    said
+}
+
+fn reads_interrupted(dir: &Path) -> bool {
+    let out = common::cli::run(&["doctor"], dir);
+    common::cli::describe(&out).contains("checkout-interrupted")
+}
+
+/// A write no operation owns, killed, is named by `rwv doctor` with the verb
+/// its table row gives, and running that verb clears the finding.
+fn keyless_write_is_finished_by_the_verb_the_finding_names(
+    f: &Fixture,
+    verb: &str,
+    finish: &[&str],
+) {
+    let said = keyless_interrupted_report(&f.ww);
+    assert!(said.contains(verb), "the finding names {verb}: {said}");
+    let out = common::cli::run(finish, &f.ww);
+    assert!(
+        !common::cli::describe(&out).contains("checkout-interrupted") && !reads_interrupted(&f.ww),
+        "{verb} finishes it: {}",
+        common::cli::describe(&out)
+    );
+}
+
+#[test]
+fn a_killed_carry_is_named_with_its_flag_and_that_flag_clears_it() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    killed_at(&f, &MERGE, "carry-marked");
+
+    keyless_write_is_finished_by_the_verb_the_finding_names(
+        &f,
+        "`rwv doctor --fix --merge-edited-drift`",
+        &MERGE,
+    );
+}
+
+#[test]
+fn a_killed_set_aside_is_named_with_its_flag_and_that_flag_clears_it() {
+    let f = fixture();
+    f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
+    std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
+    killed_at(&f, &SET_ASIDE, "setaside-marked");
+
+    keyless_write_is_finished_by_the_verb_the_finding_names(
+        &f,
+        "`rwv doctor --fix --set-aside-edited-drift`",
+        &SET_ASIDE,
+    );
+}
+
+#[test]
+fn a_killed_bring_up_is_named_with_doctor_fix_and_that_clears_it() {
+    let f = fixture();
+    f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
+    killed_at(&f, &["doctor", "--fix"], "bringup-marked");
+
+    keyless_write_is_finished_by_the_verb_the_finding_names(
+        &f,
+        "`rwv doctor --fix`",
+        &["doctor", "--fix"],
+    );
+}
+
 /// A set-aside killed at `point`, then run again: every version stands, the
 /// moved file holds the moved tip's content, the edit is in the set-aside
 /// restore point the run names, and the checkout is clean and on its branch.

@@ -310,6 +310,24 @@ impl Unreadable {
     }
 }
 
+/// The `withholds` of each `unreadable-holder` `rwv doctor --json` reports at `root`.
+fn holders_withhold(root: &Path) -> Vec<bool> {
+    let out = rwv(root, &["doctor", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "doctor --json must parse ({e}):\n{}",
+            common::cli::describe(&out)
+        )
+    });
+    report["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["kind"] == "unreadable-holder")
+        .map(|v| v["withholds"].as_bool().expect("withholds is a bool"))
+        .collect()
+}
+
 /// A starting state no readable record claims while a workspace that may hold its
 /// operation cannot be read: `--fix` keeps it and says why, with the line
 /// that ends the doubt; that line, run as printed, lets the next `--fix`
@@ -322,6 +340,13 @@ fn each_unreadable_holder_keeps_unclaimed_savepoints_and_prints_the_line_that_en
         reason.make(&stopped);
         let before = savepoints(&stopped.primary.lib);
         assert!(!before.is_empty());
+        if !matches!(reason, Unreadable::IndexDoesNotParse) {
+            assert_eq!(
+                holders_withhold(&stopped.primary.root),
+                vec![true],
+                "{reason:?}: starting states no record claims stand, so the finding withholds"
+            );
+        }
 
         let fixed = rwv(&stopped.primary.root, &["doctor", "--fix"]);
         let report = common::cli::describe(&fixed);
@@ -470,6 +495,11 @@ fn a_seat_that_is_away_keeps_its_lease_claim_registrations_and_savepoints() {
 
         let away = ready._tmp.path().join("unmounted");
         std::fs::rename(&ready.seat.root, &away).unwrap();
+        assert_eq!(
+            holders_withhold(&ready.primary.root),
+            vec![true],
+            "{recorded}: starting states stand beside a seat that is away"
+        );
         for _ in 0..2 {
             let fixed = rwv(&ready.primary.root, &["doctor", "--fix"]);
             let report = common::cli::describe(&fixed);
@@ -792,6 +822,11 @@ fn an_away_unrecorded_seat_keeps_its_registrations_before_any_savepoint() {
     let project = worktrees(&ready.primary.project);
     let away = ready._tmp.path().join("unmounted");
     std::fs::rename(&ready.seat.root, &away).unwrap();
+    assert_eq!(
+        holders_withhold(&ready.primary.root),
+        vec![false],
+        "no starting state stands, so the finding withholds none"
+    );
     for _ in 0..2 {
         let fixed = rwv(&ready.primary.root, &["doctor", "--fix"]);
         let report = common::cli::describe(&fixed);
