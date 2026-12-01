@@ -161,6 +161,7 @@ pub mod land;
 pub mod landing_claim;
 pub(crate) mod lineage;
 pub(crate) mod liveness;
+pub mod removed_spellings;
 #[cfg(feature = "test-pause")]
 pub use liveness::pid_reads_gone;
 pub mod lock;

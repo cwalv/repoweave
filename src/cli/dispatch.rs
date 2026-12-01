@@ -1014,6 +1014,12 @@ pub fn run() -> anyhow::Result<()> {
                      the verb without `--force` and read the refusal it prints."
                 );
             }
+            if let Some(line) = crate::removed_spellings::for_parse_error(
+                &err,
+                &std::env::args_os().collect::<Vec<_>>(),
+            ) {
+                crate::refuse!(RefusalKind::InapplicableFlag, "{line}");
+            }
             let help_requested = std::env::args().any(|a| a == "--help" || a == "-h");
             if help_requested && err.use_stderr() {
                 let rendered = err.render().to_string();

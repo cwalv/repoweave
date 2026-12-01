@@ -371,7 +371,8 @@ fn schema_refusal() -> String {
 fn render_refusals_page(template: &str) -> anyhow::Result<String> {
     const KINDS: &str = "{{KINDS}}";
     const FINDING_KINDS: &str = "{{FINDING_KINDS}}";
-    for placeholder in [KINDS, FINDING_KINDS] {
+    const STATES: &str = "{{STATES}}";
+    for placeholder in [KINDS, FINDING_KINDS, STATES] {
         if template.matches(placeholder).count() != 1 {
             anyhow::bail!("the refusals template must hold `{placeholder}` exactly once");
         }
@@ -384,6 +385,10 @@ fn render_refusals_page(template: &str) -> anyhow::Result<String> {
         .replace(
             FINDING_KINDS,
             &repoweave::diagnosis::finding_kind_links_markdown(),
+        )
+        .replace(
+            STATES,
+            &repoweave::diagnosis::state_entries_markdown(repoweave::manifest::VcsType::Git),
         );
     if !page.ends_with('\n') {
         page.push('\n');

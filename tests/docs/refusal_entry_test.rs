@@ -66,8 +66,14 @@ fn every_minted_token_has_an_entry() {
 /// section nothing can reach, and it outlives the code silently.
 #[test]
 fn every_entry_names_a_minted_token() {
-    let minted: std::collections::BTreeSet<String> =
-        minted_tokens().into_iter().chain(kind_tokens()).collect();
+    let states = repoweave::diagnosis::State::ALL
+        .into_iter()
+        .map(|state| format!("{}/{}", state.axis().token(), state.name()));
+    let minted: std::collections::BTreeSet<String> = minted_tokens()
+        .into_iter()
+        .chain(kind_tokens())
+        .chain(states)
+        .collect();
     let documented = repoweave::explain::documented_tokens();
     for witness in ["op-in-progress", "orphaned-clone"] {
         assert!(

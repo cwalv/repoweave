@@ -31,7 +31,7 @@ fn a_bare_add_names_member_add() {
     let (code, stderr) = run(&["add", "https://example.com/o/r.git"]);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
-        stderr.contains("unknown verb `add`") && stderr.contains("Did you mean `rwv member add`?"),
+        stderr.contains("unknown verb `add`") && stderr.contains("`rwv member add`"),
         "{stderr}"
     );
 }
@@ -44,15 +44,12 @@ fn every_noun_that_has_the_verb_is_named() {
     assert!(stderr.contains("`rwv workweave list`"), "{stderr}");
 }
 
-/// The suggestion is read from the verbs the CLI has, not from a list of what
-/// it used to call them: `role` is no subcommand of any noun, so it gets none.
 #[test]
-fn a_retired_name_that_is_no_subcommand_gets_no_suggestion() {
+fn a_removed_role_verb_names_member_set_role() {
     let (code, stderr) = run(&["role", "github/o/r", "owned"]);
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stderr.contains("unknown verb `role`"), "{stderr}");
-    assert!(!stderr.contains("Did you mean"), "{stderr}");
-    assert!(!stderr.contains("set-role"), "{stderr}");
+    assert!(stderr.contains("`rwv member set-role`"), "{stderr}");
 }
 
 /// The project operand `workweave` once took is gone with no message of its
@@ -74,14 +71,13 @@ fn the_retired_workweave_project_operand_is_an_unrecognized_subcommand() {
 }
 
 #[test]
-fn the_retired_set_container_is_an_unrecognized_subcommand() {
+fn the_removed_set_container_names_set_default_create_basedir() {
     let (code, stderr) = run(&["workweave", "set-container", "/some/path"]);
-    assert_eq!(code, Some(2), "{stderr}");
+    assert_eq!(code, Some(1), "{stderr}");
     assert!(
-        stderr.contains("unrecognized subcommand 'set-container'"),
+        stderr.contains("`rwv workweave set-default-create-basedir`"),
         "{stderr}"
     );
-    assert!(!stderr.contains("has been"), "{stderr}");
 }
 
 /// `push --force` gets the one generic refusal: rwv has no blanket force, and

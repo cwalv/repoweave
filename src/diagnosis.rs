@@ -6219,6 +6219,12 @@ pub fn finding_entries_markdown(vcs_type: crate::manifest::VcsType) -> Vec<(Axis
                     fix_text(sub_kind.fix),
                     consent_note(sub_kind.fix, sub_kind.entry)
                 ));
+                if let Some(state) = State::ALL
+                    .into_iter()
+                    .find(|state| state.axis() == axis && state.name() == sub_kind.token)
+                {
+                    out.push_str(&format!("\n{}", state_body(state, vcs.as_ref(), &vcs_name)));
+                }
             }
             (axis, out)
         })
@@ -6285,30 +6291,7 @@ fn kind_sections(axis: Axis, vcs: &dyn Vcs, vcs_name: &str) -> String {
         "| State | Choice | Spelled | Where | Keeps work because |\n|---|---|---|---|---|\n",
     );
     for state in &states {
-        let state_row = state.row();
-        let every = state_row.offers.iter().map(|form| (None, form));
-        let by_verb = state_row
-            .verb_offers
-            .iter()
-            .map(|(verb, form)| (Some(*verb), *form));
-        let by_store_removal = state_row
-            .offers
-            .iter()
-            .filter(|form| form.for_store_removal() != **form)
-            .map(|form| (Some(STORE_REMOVAL), form.for_store_removal()));
-        let by_reference = state_row
-            .offers
-            .iter()
-            .filter_map(|form| form.for_reference())
-            .flatten()
-            .map(|form| (Some(REFERENCE_MEMBER), form));
-        for (verb, form) in every
-            .map(|(verb, form)| (verb, *form))
-            .chain(by_verb)
-            .chain(by_store_removal)
-            .chain(by_reference)
-            .filter(|(_, f)| f.printable())
-        {
+        for (verb, form) in state_choices(*state) {
             let row = form.row();
             let choice = row.choice.row();
             let label = match choice.id {
@@ -6340,6 +6323,106 @@ fn kind_sections(axis: Axis, vcs: &dyn Vcs, vcs_name: &str) -> String {
         out.push_str(&format!("\n**Where this sits.** {}\n", kind.sits));
     }
     out
+}
+
+/// Every printable choice a state offers, in the order they print, with the
+/// verb or situation that alone offers it.
+fn state_choices(state: State) -> Vec<(Option<&'static str>, Form)> {
+    let state_row = state.row();
+    let every = state_row.offers.iter().map(|form| (None, form));
+    let by_verb = state_row
+        .verb_offers
+        .iter()
+        .map(|(verb, form)| (Some(*verb), *form));
+    let by_store_removal = state_row
+        .offers
+        .iter()
+        .filter(|form| form.for_store_removal() != **form)
+        .map(|form| (Some(STORE_REMOVAL), form.for_store_removal()));
+    let by_reference = state_row
+        .offers
+        .iter()
+        .filter_map(|form| form.for_reference())
+        .flatten()
+        .map(|form| (Some(REFERENCE_MEMBER), form));
+    every
+        .map(|(verb, form)| (verb, *form))
+        .chain(by_verb)
+        .chain(by_store_removal)
+        .chain(by_reference)
+        .filter(|(_, f)| f.printable())
+        .collect()
+}
+
+/// What `rwv explain <axis>/<state>` prints for one state: what it means,
+/// which verbs refuse on it, and the choices it prints.
+fn state_body(state: State, vcs: &dyn Vcs, vcs_name: &str) -> String {
+    let row = state.row();
+    let mut out = format!(
+        "**Means.** {}\n\n**Refused by.** {}\n\n",
+        row.means, row.refused_by
+    );
+    let choices = state_choices(state);
+    if choices.is_empty() {
+        out.push_str("**Choices.** None: the state prints no choice.\n");
+        return out;
+    }
+    out.push_str(
+        "**Choices.**\n\n| Choice | Spelled | Where | Keeps work because |\n|---|---|---|---|\n",
+    );
+    for (verb, form) in choices {
+        let choice_row = form.row();
+        let choice = choice_row.choice.row();
+        let label = match choice.id {
+            Some(id) => format!("{id}: {}", choice.phrase),
+            None => choice.phrase.to_owned(),
+        };
+        let label = match verb {
+            None => label,
+            Some(STORE_REMOVAL) => {
+                format!("{label} (for a removal of a clone that is the repo's only store)")
+            }
+            Some(REFERENCE_MEMBER) => format!("{label} (for a member whose role is `reference`)"),
+            Some(verb) => format!("{label} (for `rwv {verb}`)"),
+        };
+        out.push_str(&format!(
+            "| {label} | {} | {} | {} |\n",
+            spelled(form, vcs, vcs_name),
+            choice_row.at.describe(),
+            choice.keeps_work
+        ));
+    }
+    out
+}
+
+/// The entries of the refusals page's states: one for each state, headed by
+/// the `<axis>/<state>` spelling `rwv explain` takes, except a state its
+/// axis's findings entry already carries as a sub-kind.
+pub fn state_entries_markdown(vcs_type: crate::manifest::VcsType) -> String {
+    let vcs = crate::vcs::vcs_for(vcs_type);
+    let vcs_name = crate::wire_token::wire_token(&vcs_type);
+    State::ALL
+        .into_iter()
+        .filter(|state| !carried_as_sub_kind(*state))
+        .map(|state| {
+            format!(
+                "### `{}/{}`\n\n{}",
+                state.axis().token(),
+                state.name(),
+                state_body(state, vcs.as_ref(), &vcs_name)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn carried_as_sub_kind(state: State) -> bool {
+    state.axis().finding().is_some_and(|finding| {
+        finding
+            .sub_kinds
+            .iter()
+            .any(|sub| sub.token == state.name())
+    })
 }
 
 const STORE_REMOVAL: &str = "";

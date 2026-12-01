@@ -98,8 +98,11 @@ pub fn noun_spellings_of(verb: &str) -> Vec<String> {
 /// Where a project is set up, for a reader who typed `project` as a verb: rwv
 /// has no project verb group, and the three places that create or configure
 /// a project are named instead.
-pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
-    match name {
+pub fn project_verb_pointer(name: &str) -> Option<String> {
+    if let Some(removed) = crate::removed_spellings::verb_pointer(name) {
+        return Some(removed);
+    }
+    let pointer = match name {
         "project" => Some(
             "rwv has no `project` verb: `rwv init` creates a project, `rwv clone \
              --init-manifest` starts one from a repo, and `rwv integration` sets its \
@@ -108,10 +111,6 @@ pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
         "restore-point" => Some(
             "rwv has no `restore_point` verb: `rwv restore-point` lists, shows, restores, drops \
              and prunes the copies rwv keeps",
-        ),
-        "backup" => Some(
-            "rwv has no `backup` verb: `rwv restore-point` lists, shows, restores, drops \
-             and prunes the restore points rwv keeps",
         ),
         "publish" => Some(
             "rwv has no `publish` verb: `rwv push` publishes the checked-out weave branch, \
@@ -122,7 +121,8 @@ pub fn project_verb_pointer(name: &str) -> Option<&'static str> {
              stand at, and `rwv branch set-mode` records how a branch is used",
         ),
         _ => None,
-    }
+    };
+    pointer.map(str::to_owned)
 }
 
 /// The verbs `rwv --help` lists, under the workflow step each serves, in the

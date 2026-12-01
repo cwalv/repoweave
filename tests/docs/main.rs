@@ -46,6 +46,7 @@ mod refusal_arrival_test;
 mod refusal_decoration_test;
 mod refusal_entry_test;
 mod remedy_hints_test;
+mod removed_spellings_test;
 mod scenarios_test;
 mod schema_conformance_test;
 mod schema_conformance_wire_test;

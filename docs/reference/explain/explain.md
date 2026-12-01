@@ -47,6 +47,10 @@ rwv explain <kind>/<sub-kind>
   from.
 - With a finding's `<kind>/<sub-kind>`, prints the sub-kind's entry, or the
   kind's entry where one entry covers all its sub-kinds.
+- With a state a refusal or `rwv status` prints (`dirty`, `ahead`), or its
+  `<kind>/<state>` (`edits/dirty`), prints what the state means, which verbs
+  refuse on it, and the choices it prints. A bare state name that more than one
+  kind has is refused, listing each `<kind>/<state>`.
 - A name that is no verb, token or plugin returns non-zero and says there is
   no entry for it, lists the verbs, and points at `rwv explain <token>` for
   tokens.

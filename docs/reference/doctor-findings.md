@@ -329,6 +329,12 @@ A commit other than the checked-out one that names the old keys is not reported 
 
 `--fix` has no arm for it. Rewriting a manifest rwv could not parse would be guesswork, and choosing the commits a lock pins is a decision about state, not a repair.
 
+**Means.** the project's `rwv.toml` or `rwv.lock` does not parse, listed with the file that failed and the parser's error
+
+**Refused by.** `rwv sync` and `rwv land`, when the `rwv.lock` committed at the project tip they read does not load, or the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project
+
+**Choices.** None: the state prints no choice.
+
 ### `legacy-manifest-format`
 
 **Error. Report-only.** A project directory holds an `rwv.yaml`, the name the
@@ -423,25 +429,97 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 **Error. Report-only.** The lock has no entry for a member the manifest lists. Only raised for a project that has a lock file; a project with no lock yet is a separate, unlocked state. **What to do:** `rwv member pin <repo> <rev> --commit` gives the member its pin, or `rwv update --remote --repo <repo> --commit` pins its upstream's tip. `rwv lock` gives a member no first pin.
 
+**Means.** the lock has no entry for the member, or there is no lock file; the checkout is on the declared branch at the tip of the remote's branch, or where it was found
+
+**Refused by.** `rwv push`; `rwv land` and `rwv sync`, for a member of the workspace they run in; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv lock`, `rwv update` and `rwv status` report it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| C1: take in the incoming commits | `rwv update --remote --repo <m> --commit` | any workspace | fast-forward only |
+
 #### `unreachable`
 
 **Error. Report-only.** The lock pins a commit this clone cannot resolve: a lock written against history that was never fetched here. The entry is kept as a finding rather than dropped, because dropping it would leave the repo with no pin to compare against, which reads as healthy. **What to do:** `rwv fetch` brings in the history that may hold it, or `rwv member pin <repo> <rev>` pins a reachable commit if the lock is the stale side.
+
+**Means.** the lock pins a commit that no ref in the clone reaches; the checkout is on the declared branch at the tip of the remote's branch
+
+**Refused by.** `rwv push`; `rwv land`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
+| C33: look for what may be published but not yet fetched (for `rwv land`) | `rwv fetch` | any workspace | downloads only |
 
 #### `behind`
 
 **Error. Report-only.** The checkout is at an ancestor of its pin: the lock records commits the checkout lacks. **What to do:** `rwv update` moves the checkout to the pin, or `rwv member pin <repo> <rev>` with the checkout's commit pins it by name, moving the pin back.
 
+**Means.** the checkout's commit is an ancestor of the commit the lock pins: the lock records commits the checkout lacks
+
+**Refused by.** `rwv push`; `rwv status` reports it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
+| C1: take in the incoming commits | `rwv update --remote --repo <m>` | any workspace | fast-forward only |
+
 #### `ahead`
 
 **Warning. Report-only.** The checkout holds commits beyond its pin, and each is pushed or pinned by another project's live lock: the ordinary state between committing and `rwv lock`, so `rwv doctor` warns and exits as it does for any warning. **What to do:** `rwv lock` records the checkout's commit.
+
+**Means.** the checkout holds commits beyond the commit the lock pins, and each is pushed or pinned by another live lock, which the facts name; the commits are published with `rwv push` only where none is pushed yet
+
+**Refused by.** `rwv status` reports it; `rwv push` reports it and goes on; `rwv cherry-pick` refuses it for a member it would copy onto
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
+| C7: publish it | `rwv push --repo <m>` | here | adds only |
 
 #### `unpinned`
 
 **Error. Report-only.** The checkout holds commits beyond its pin that no remote-tracking branch and no live lock reaches, listed: nothing but this checkout holds them. An error, except for an `owned` or `fork` member on a branch in a feature checked out, whose landing records the checkout's commit: there it is a warning. **What to do:** `rwv lock --commit` records them; in a feature, `rwv land` records them as it lands.
 
+**Means.** the checkout holds the commits listed beyond the commit the lock pins, which no remote-tracking branch and no live lock reaches
+
+**Refused by.** `rwv push`; `rwv cherry-pick`, for a member it would copy onto; `rwv land`, in the target's workspace, or for a branch the target declares and nothing has checked out; `rwv status` reports it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C5: record it: the lock, and `rwv.toml` as it stands | `rwv lock --commit` | a workspace with the branch checked out | records only |
+| keep them on this branch: give the member a branch of its own, and put the shared one back where something else holds it | `rwv member split-branch <m>` | a workspace with the branch checked out | moves no commit out of reach; the shared branch's tip stays on the new one |
+| C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
+| open it (for `rwv land`) | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
+
 #### `diverged`
 
 **Error. Report-only.** Neither the checkout nor its pin is an ancestor of the other. **What to do:** `rwv member pin <repo> <rev>` pins the checkout's commit, or another commit you choose, by name, or `rwv update` moves the checkout to the pin once its own commits are kept on a branch.
+
+**Means.** neither the checkout's commit nor the commit the lock pins is an ancestor of the other
+
+**Refused by.** `rwv push`; `rwv status` reports it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
+| C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 
 ### `lock-pinned-by-name`
 
@@ -1592,6 +1670,17 @@ A member's checkout, or the project repo's, is not where the checked-out project
 
 **Warning. Report-only.** The checkout is detached where the workspace expects it on a branch, or at another commit than its pin, and no commit reaches it that a branch lacks. **What to do:** `rwv update`, which returns it.
 
+**Means.** the checkout is detached where it is not expected to be, and no commit reaches it that a branch lacks
+
+**Refused by.** `rwv update` reports it for a checkout it did not move; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it as `on branch` is refused
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
+| C6: align members for the checked-out branch (for `rwv activate`) | `rwv activate <project> --update` | here | moves only what alignment moves |
+
 #### `detached-with-unpushed-commits`
 
 **Warning. Report-only.** The checkout is detached and holds commits no branch or remote-tracking branch reaches, listed. `rwv update` leaves it. **What to do:** keep the commits on a branch, then run `rwv update`; the message names the command.
@@ -1599,6 +1688,17 @@ A member's checkout, or the project repo's, is not where the checked-out project
 #### `unaligned`
 
 **Warning. Report-only.** The lock has no entry for the member and its expected branch exists nowhere, so it stays where it is. **What to do:** pin it at a commit you choose, or start its branch at one.
+
+**Means.** the lock has no entry for the member and its expected branch is found nowhere, so it stays where it is and its pin stays out of the lock
+
+**Refused by.** `rwv update` and `rwv status` report it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| C18: start `<m>`'s `<b>` at a commit you choose | VCS action (git: `git -C <checkout> branch <name> <sha>`); then `rwv update` | any workspace | creates only |
 
 #### `project-detached`
 
@@ -2050,11 +2150,31 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 **What to do:** `rwv doctor --fix`. It writes each file the create had not yet written and leaves every file that stands there as it is; anything there that differs from the commit the create was making is kept first as a restore point it names. A checkout whose HEAD has moved since the create started is left as it stands and reported again: the commit made there is not the create's to finish over.
 
+**Means.** a create of this checkout stopped after registering it and before writing every file
+
+**Refused by.** every verb that makes, removes or writes a checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a restore point what was written there since; a checkout whose HEAD moved is left |
+
 #### `remove`
 
 **Error. Auto-fixable.** A remove of a checkout stopped part way: rwv was killed, or the VCS failed, after it kept the checkout's work and began deleting it. Its marker stands in the store's shared state.
 
 **What to do:** `rwv doctor --fix`. It finishes the removal, first keeping as a restore point it names anything written there since the remove kept its own. A checkout whose HEAD has moved since the remove started is left as it stands and reported again: a commit made there after the remove began is not the remove's to delete.
+
+**Means.** a remove of this checkout stopped after keeping its work and before deleting all of it
+
+**Refused by.** every verb that makes, removes or writes a checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| finish the interrupted create or remove as its marker records | `rwv doctor --fix` | here | writes no file over one that stands and keeps first as a restore point what was written there since; a checkout whose HEAD moved is left |
 
 #### `create-in-an-operation`
 

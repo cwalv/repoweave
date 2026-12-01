@@ -245,6 +245,28 @@ struct Entry {
 /// shallower level opens with; that is how a page nests a sub-kind under its
 /// kind, including under a heading that goes on to qualify the kind in words.
 fn entries_headed(token: &str) -> Vec<Entry> {
+    entries_where(|heading| heading == token)
+}
+
+/// Every entry of a state, headed `<axis>/<state>`, for a bare state name:
+/// the kind is the axis.
+fn state_entries_named(state: &str) -> Vec<Entry> {
+    let suffix = format!("/{state}");
+    let mut found = entries_where(|heading| {
+        heading
+            .strip_suffix(&suffix)
+            .is_some_and(|axis| !axis.is_empty() && !axis.contains('/'))
+    });
+    for entry in &mut found {
+        let heading = entry.text.lines().next().unwrap_or_default();
+        entry.kind = opening_token(heading.trim_start_matches('#'))
+            .and_then(|token| token.split_once('/'))
+            .map(|(axis, _)| axis);
+    }
+    found
+}
+
+fn entries_where(matches: impl Fn(&str) -> bool) -> Vec<Entry> {
     let mut found = Vec::new();
     for page in ENTRY_PAGES {
         let headings: Vec<(usize, usize, &'static str)> = line_offsets(page)
@@ -254,7 +276,11 @@ fn entries_headed(token: &str) -> Vec<Entry> {
             })
             .collect();
         for (i, &(start, level, title)) in headings.iter().enumerate() {
-            if level < 2 || title.trim() != format!("`{token}`") {
+            let heading = title
+                .trim()
+                .strip_prefix('`')
+                .and_then(|t| t.strip_suffix('`'));
+            if level < 2 || !heading.is_some_and(&matches) {
                 continue;
             }
             let end = headings[i + 1..]
@@ -311,7 +337,11 @@ pub fn lookup(name: &str) -> Lookup {
             .get(kind)
             .is_some_and(|sub_kinds| sub_kinds.contains(sub_kind));
         if !carried {
-            return Lookup::Unknown;
+            let mut entries = entries_headed(name);
+            return match entries.len() {
+                1 => Lookup::Entry(entries.remove(0).text),
+                _ => Lookup::Unknown,
+            };
         }
         return match entries_headed(sub_kind)
             .into_iter()
@@ -325,6 +355,9 @@ pub fn lookup(name: &str) -> Lookup {
         };
     }
     let mut entries = entries_headed(name);
+    if entries.iter().all(|entry| entry.kind.is_some()) {
+        entries.extend(state_entries_named(name));
+    }
     match entries.len() {
         0 => Lookup::Unknown,
         1 => Lookup::Entry(entries.remove(0).text),

@@ -136,8 +136,15 @@ fn every_entry_is_reachable_through_some_spelling() {
         .collect();
     assert_eq!(
         qualified_only,
-        ["record-drift/safe-to-fix", "working-tree-drift/safe-to-fix"],
-        "the entries only a qualified spelling reaches"
+        [
+            "pin/behind",
+            "pin/ahead",
+            "pin/diverged",
+            "record-drift/safe-to-fix",
+            "working-tree-drift/safe-to-fix"
+        ],
+        "the entries only a qualified spelling reaches: a sub-kind two kinds carry, and a pin \
+         state that a push-branch state shares the name of"
     );
 }
 
@@ -363,5 +370,44 @@ fn a_kind_missing_one_sub_kind_entry_is_reported() {
     assert_eq!(
         partially_covered_kinds(&entries, &qualified_spellings()),
         ["record-drift"]
+    );
+}
+
+/// Every state a refusal or `rwv status` can name is served under its axis, by
+/// the spelling `status` prints it with.
+#[test]
+fn every_axis_state_is_served_under_its_axis() {
+    use repoweave::diagnosis::State;
+    for state in State::ALL {
+        let spelling = format!("{}/{}", state.axis().token(), state.name());
+        let out = common::rwv().args(["explain", &spelling]).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{spelling}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            (stdout.contains(&format!("`{spelling}`"))
+                || stdout.contains(&format!("#### `{}`", state.name())))
+                && stdout.contains("**Means.**"),
+            "{spelling} is served without its own entry: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_state_name_serves_its_entry_or_names_the_axes_that_share_it() {
+    let served = common::rwv().args(["explain", "dirty"]).output().unwrap();
+    assert_eq!(served.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&served.stdout).contains("**Means.**"));
+    let shared = common::rwv().args(["explain", "ahead"]).output().unwrap();
+    assert_eq!(shared.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&shared.stderr);
+    assert!(
+        stderr.contains("`rwv explain pin/ahead`")
+            && stderr.contains("`rwv explain push-branch/ahead`"),
+        "{stderr}"
     );
 }

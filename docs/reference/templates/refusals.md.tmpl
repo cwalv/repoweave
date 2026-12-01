@@ -70,6 +70,15 @@ included, on [Doctor findings](./doctor-findings.md):
 The others follow.
 
 {{KINDS}}
+## States
+
+Each state a kind lists has its own entry under `<kind>/<state>`, the spelling `rwv explain` takes:
+`rwv explain edits/dirty`. A bare state name serves its entry when one kind has it, and otherwise
+names the kinds that do. A state of a kind with an entry on
+[Doctor findings](./doctor-findings.md) that is also one of that kind's finding sub-kinds has its entry
+there.
+
+{{STATES}}
 ## Tokens
 
 ### `abort-in-its-workspace`
@@ -582,7 +591,8 @@ token would name the remedy's argument rather than a state.
 **Exits.** Drop the flag, or switch to the mode that reads it — the message
 names which. For example, `--force` on a verb that does not declare it refuses:
 rwv has no blanket force, and each refusal names the flag that consents to the
-one loss it would cause.
+one loss it would cause. A flag, or an operand, that rwv once took (`init --adopt`,
+`fetch <source>`, `--strategy`) refuses the same way, naming what replaced it.
 
 ### `init-inside-weave`
 
@@ -1388,7 +1398,9 @@ would run the wrong thing.
 
 **Exits.** `rwv --help` lists core verbs. `project` is not a verb group: the
 refusal names `rwv init`, `rwv clone --init-manifest` and `rwv integration`,
-which create and configure a project. For a plugin, check it is installed
+which create and configure a project. A verb rwv once had, such as `role`,
+`sync-to` or `run`, is refused naming what replaced it, and the old spelling never
+runs. For a plugin, check it is installed
 and named `rwv-<verb>`. `rwv each` is a plugin that every release channel
 installs beside `rwv`; refused here, its `rwv-each` is not on `PATH` — see
 [rwv each](./rwv-each.md#installation). This is distinct from `no-explain-entry`, which
