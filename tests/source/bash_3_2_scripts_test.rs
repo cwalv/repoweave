@@ -28,7 +28,7 @@ const BASH_4_CONSTRUCTS: &[&str] = &[
 #[test]
 fn no_script_uses_a_construct_bash_3_2_lacks() {
     let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts");
-    let mut offences = Vec::new();
+    let mut violations = Vec::new();
     let mut checked = 0;
     for entry in std::fs::read_dir(&scripts).unwrap() {
         let path = entry.unwrap().path();
@@ -42,7 +42,7 @@ fn no_script_uses_a_construct_bash_3_2_lacks() {
             }
             for construct in BASH_4_CONSTRUCTS {
                 if line.contains(construct) {
-                    offences.push(format!(
+                    violations.push(format!(
                         "{}:{}: `{construct}`",
                         path.file_name().unwrap().to_string_lossy(),
                         n + 1
@@ -53,8 +53,8 @@ fn no_script_uses_a_construct_bash_3_2_lacks() {
     }
     assert!(checked > 0, "no scripts found under {}", scripts.display());
     assert!(
-        offences.is_empty(),
+        violations.is_empty(),
         "constructs bash 3.2 lacks:\n{}",
-        offences.join("\n")
+        violations.join("\n")
     );
 }
