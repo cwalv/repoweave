@@ -25,6 +25,7 @@
 - [Weave root as presentation](./joints/weave-root.md) — why the weave root is a derived view of the active project rather than a git repository
 - [Symlinks as structure](./joints/symlinks-as-structure.md) — how weave-root symlinks surface ecosystem workspace files and shared directories
 - [File ownership](./joints/file-ownership.md) — surfacing (how a file reaches the weave root) vs. content ownership (who authors the bytes) and per-key ownership modes
+- [Releases across machines](./joints/releases-across-machines.md) — what an older `rwv` does with a project a newer one wrote, and why downgrading is not supported
 - [Destructive operations](./destructive-operations.md) — why every state-discarding path requires a narrow, single-check override flag
 
 ### Lock & sync
