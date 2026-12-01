@@ -4,6 +4,7 @@ mod common;
 mod advisory_locks_go_through_locked_file_test;
 mod ambient_binding_has_one_owner_test;
 mod backslash_respelling_has_one_home_test;
+mod bash_3_2_scripts_test;
 mod book_build_test;
 mod branch_model_compile_fail_test;
 mod build_script_worktree_rerun_test;

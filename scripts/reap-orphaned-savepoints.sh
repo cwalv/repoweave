@@ -95,7 +95,10 @@ HEAD_SHA="$(git_repo rev-parse HEAD 2>/dev/null)" || {
 
 # Collect all pre-op savepoint refs.
 SAVEPOINT_PREFIX="refs/rwv/pre-op/"
-mapfile -t SP_REFS < <(git_repo for-each-ref --format='%(refname)' "${SAVEPOINT_PREFIX}" 2>/dev/null || true)
+SP_REFS=()
+while IFS= read -r sp_ref; do
+    SP_REFS+=("$sp_ref")
+done < <(git_repo for-each-ref --format='%(refname)' "${SAVEPOINT_PREFIX}" 2>/dev/null || true)
 
 TIMESTAMP="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
