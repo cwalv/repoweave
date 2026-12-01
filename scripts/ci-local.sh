@@ -337,9 +337,22 @@ is_one_of() {
 }
 
 LANDING_STAGES=()
+seat_unplaced=("${SEAT_STAGES[@]}")
 for s in "${ALL_STAGES[@]}"; do
-    is_one_of "$s" "${SEAT_STAGES[@]}" || LANDING_STAGES+=("$s")
+    if is_one_of "$s" "${SEAT_STAGES[@]}"; then
+        [ "${seat_unplaced[0]:-}" = "$s" ] || {
+            printf 'ci-local.sh: SEAT_STAGES must name default stages in ALL_STAGES order; %s is out of place\n' "$s" >&2
+            exit 2
+        }
+        seat_unplaced=("${seat_unplaced[@]:1}")
+    else
+        LANDING_STAGES+=("$s")
+    fi
 done
+if [ "${#seat_unplaced[@]}" -ne 0 ]; then
+    printf 'ci-local.sh: SEAT_STAGES names %s, which is not a default stage; landing is every default stage the seat list omits, so a seat stage outside ALL_STAGES would be run by neither tier\n' "${seat_unplaced[*]}" >&2
+    exit 2
+fi
 
 RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix git-floor model-check book)
 

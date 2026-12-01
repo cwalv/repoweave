@@ -1722,6 +1722,44 @@ fn seat_and_landing_tiers_partition_the_default_stages() {
     }
 }
 
+/// Landing is computed as the default stages the seat list omits, so a seat
+/// list naming a stage outside the defaults, or out of their order, would
+/// leave a stage to neither tier; the script refuses to start on one.
+#[test]
+fn a_seat_list_that_is_not_a_subsequence_of_the_defaults_is_refused() {
+    let stub = stub_bin_dir();
+    let fixture = fixture_repo();
+    for (seat_list, named) in [
+        ("fmt clippy kill-matrix", "kill-matrix"),
+        ("clippy fmt doc", "fmt is out of place"),
+    ] {
+        let (_scripts, ci_local) = ci_local_beside_a_stub_wine_script();
+        let text = std::fs::read_to_string(&ci_local).unwrap();
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("SEAT_STAGES=("))
+            .expect("the seat list");
+        std::fs::remove_file(&ci_local).unwrap();
+        common::write_executable(
+            &ci_local,
+            &text.replace(line, &format!("SEAT_STAGES=({seat_list})")),
+        );
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            &["--tier=landing"],
+            &[],
+        );
+        assert!(!out.status.success(), "{seat_list}: ran");
+        assert!(
+            stderr_of(&out).contains("SEAT_STAGES") && stderr_of(&out).contains(named),
+            "{seat_list}: {}",
+            stderr_of(&out)
+        );
+    }
+}
+
 #[test]
 fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
     let stub = stub_bin_dir();
