@@ -1425,6 +1425,12 @@ fn a_retire_removes_read_only_directories_this_user_owns() {
     let (_primary, _weaveroot, _parent_ww, child_ww, _initial_sha) =
         make_nested_workweaves(tmp.path());
     child_work_ready_to_retire(&child_ww);
+    let declared = common::cli::run(&["workweave", "set-disposable", "scratch"], &child_ww);
+    assert!(
+        declared.status.success(),
+        "{}",
+        common::cli::describe(&declared)
+    );
 
     let cache = child_ww.join("scratch").join("gomod");
     std::fs::create_dir_all(cache.join("golang.org")).unwrap();

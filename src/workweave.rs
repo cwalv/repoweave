@@ -5430,8 +5430,9 @@ fn refuse_unrecognized_entries(
     )
 }
 
-/// Whether `name` at `root` is a directory holding files, every one of them,
-/// at any depth, a link rwv surfaced: a directory rwv made only to hold them.
+/// Whether `name` at `root` is a directory holding no file, at any depth, but
+/// a link rwv surfaced: a directory rwv made only to hold them, or one
+/// holding nothing to lose.
 fn holds_only_surfaced(root: &Path, name: &str) -> bool {
     let top = root.join(name);
     if !std::fs::symlink_metadata(&top).is_ok_and(|m| m.is_dir()) {
@@ -5452,7 +5453,7 @@ fn holds_only_surfaced(root: &Path, name: &str) -> bool {
             }
         }
     }
-    !files.is_empty() && crate::activate::surfaced_names(root, &files).len() == files.len()
+    crate::activate::surfaced_names(root, &files).len() == files.len()
 }
 
 /// Delete a workweave whose on-disk path is already known.

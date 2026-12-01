@@ -28,6 +28,7 @@ fn the_harness_can_build_both_requests_without_consent() {
                 project_override: None,
                 allow_member_change: Vec::new(),
                 discard_unpublished: None,
+                discard_unrecognized: None,
             }
         }
         "#,
@@ -49,6 +50,7 @@ fn a_resume_cannot_ask_for_a_retire() {
                 project_override: None,
                 allow_member_change: Vec::new(),
                 discard_unpublished: None,
+                discard_unrecognized: None,
                 retire: true,
             }
         }

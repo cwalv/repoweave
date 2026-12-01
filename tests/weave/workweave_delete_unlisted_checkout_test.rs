@@ -599,6 +599,19 @@ fn a_declared_disposable_path_goes_without_the_flag_and_the_rest_still_refuses()
     assert!(!s1.exists());
 }
 
+/// A directory tree holding no file holds nothing to lose.
+#[test]
+fn a_directory_tree_holding_no_file_goes_without_the_flag() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    std::fs::create_dir_all(s1.join("left").join("over")).unwrap();
+
+    let out = delete(&weave, &[]);
+
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
 #[test]
 fn a_linked_entry_goes_and_its_source_stays() {
     let weave = weave();
@@ -785,6 +798,7 @@ fn a_cargo_target_directory_goes_where_the_cargo_integration_owns_it_and_target2
     let s1 = cargo_seat(&weave);
     std::fs::create_dir_all(s1.join("target").join("debug")).unwrap();
     std::fs::create_dir_all(s1.join("target2")).unwrap();
+    std::fs::write(s1.join("target2").join("out"), "x\n").unwrap();
 
     let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
     assert!(

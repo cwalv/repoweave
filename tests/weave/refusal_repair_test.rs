@@ -864,6 +864,16 @@ fn a_workweave_with_another_users_directory_is_deleted_by_the_rerun_the_refusal_
         &ws,
     );
     let ww = tmp.path().join(".workweaves/web-app--hotfix");
+    cli::succeed(
+        &[
+            "workweave",
+            "set-disposable",
+            "cache",
+            "--project",
+            "web-app",
+        ],
+        &ws,
+    );
     let cache = another_users_directory(&ww);
 
     let out = as_another_user(
@@ -911,6 +921,16 @@ fn a_retire_stopped_by_another_users_directory_is_finished_by_continue_and_ended
     for name in ["finish", "keep"] {
         cli::succeed(&["workweave", "create", "--project", "web-app", name], &ws);
     }
+    cli::succeed(
+        &[
+            "workweave",
+            "set-disposable",
+            "cache",
+            "--project",
+            "web-app",
+        ],
+        &ws,
+    );
     let finish = tmp.path().join(".workweaves/web-app--finish");
     let keep = tmp.path().join(".workweaves/web-app--keep");
     let finish_cache = another_users_directory(&finish);
