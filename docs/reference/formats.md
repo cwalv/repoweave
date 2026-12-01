@@ -209,7 +209,7 @@ Written by `rwv lock`, `rwv member add`, `rwv member pin` and `rwv update --remo
 
 An older or hand-edited lock may still carry an entry pinned by a tag or branch name. Verbs that read the lock resolve it to wherever the name points now. `rwv clone`, `rwv update` and `rwv sync` warn, naming the entry; `rwv status` marks it and `rwv doctor` reports it as [`lock-pinned-by-name`](./doctor-findings.md#lock-pinned-by-name), in `--json` too. The next `rwv lock`, or a sync's relock, records the commit id.
 
-Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote. Upgrade rather than run `rwv lock`, which writes a lock it cannot read afresh, pinning nothing.
+Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote; so does a value this rwv has no spelling for. The verbs that write the lock (`rwv lock`, `rwv lock --commit`, and `rwv member pin`, `set-branch`, `add`, `remove` and `move`) refuse such a lock the same way, writing and committing nothing, since an rwv that does not read a field cannot recompute it. A lock that does not parse for any other reason is written afresh by those verbs, pinning nothing.
 
 `rwv.lock` is derived state. Do not hand-edit; it is recorded by `rwv lock` and the verbs that name a commit, by `rwv sync`, and by `rwv land`. See [lock-as-derived](../explanation/joints/lock-as-derived.md).
 

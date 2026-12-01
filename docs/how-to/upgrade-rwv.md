@@ -352,7 +352,7 @@ An `rwv` that meets a key, field or value it does not read in `rwv.toml` or `rwv
 rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; …
 ```
 
-When another machine's newer rwv wrote the project, upgrade this machine's `rwv` (see [Install the new binaries](#install-the-new-binaries)). Do not remove what it does not read: `rwv doctor --fix --drop-unknown-keys` removes every such key, and the next commit carries the loss to every machine. Do not run `rwv lock` or a `rwv member` verb on such a project either: they write a lock they cannot read afresh, pinning nothing.
+When another machine's newer rwv wrote the project, upgrade this machine's `rwv` (see [Install the new binaries](#install-the-new-binaries)). Do not remove what it does not read: `rwv doctor --fix --drop-unknown-keys` removes every such key, and the next commit carries the loss to every machine. The verbs that write the lock (`rwv lock`, `rwv lock --commit`, `rwv member pin`, `set-branch`, `add`, `remove` and `move`) refuse a lock holding a field or value this rwv does not know, naming the same upgrade, and change nothing.
 
 A key listed in `rwv.toml`'s [`ignore-if-unknown`](../reference/formats.md#ignore-if-unknown) is read as absent rather than refused, but only by a release that reads the list. An earlier release refuses `ignore-if-unknown` itself, and its plain `rwv doctor --fix` removes the list together with every key it names, committing that. Before any project you share lists a key, upgrade every machine that shares it to a release that reads the list.
 
