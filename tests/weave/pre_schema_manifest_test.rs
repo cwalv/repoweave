@@ -815,10 +815,7 @@ fn a_commit_hook_reading_the_working_tree_sees_the_migrated_manifest() {
         NEW_MANIFEST,
         "the working file already holds the migration when the hook runs"
     );
-    assert_eq!(
-        project_git(&weave, &["log", "--format=%s", "-1"]).contains("rewrite"),
-        true
-    );
+    assert!(project_git(&weave, &["log", "--format=%s", "-1"]).contains("rewrite"));
 }
 
 #[test]
