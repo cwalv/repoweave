@@ -296,7 +296,7 @@ pub(crate) fn judge_dependents(
                 .of(&label)
                 .project_repo()
                 .subject(&dependent)
-                .listing([format!("{dependent} lands into this branch")])
+                .listing([format!("{dependent} lands into {branch}")])
                 .dependent(vcs, views, project_dir, &dependent, target.as_deref())
                 .judge(vcs),
         );

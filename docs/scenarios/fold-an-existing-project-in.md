@@ -34,7 +34,7 @@ w	<other>/.workweaves/hoarding--w
 $ rwv status
 github/acme/hoard  hoarding--w  <sha>  lock: <sha>  [ok]
 
-record: hoarding hoarding--w: feature onto main (as declared)
+record: hoarding hoarding--w: feature onto main, a declared branch
 projects/hoarding aligned for hoarding--w
 $ rwv doctor --all
 [warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)

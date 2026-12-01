@@ -3896,7 +3896,7 @@ fn a_stale_record_is_dropped_by_the_next_deletion_rule() {
             &["update", "--remote", "--reset-to-upstream", APP, "--commit"],
         )
         .expect(Exit::refuses(Repo::Proj, State::TargetDependents))
-        .claim(Claim::OutputContains("proj--w2 lands into this branch"))
+        .claim(Claim::OutputContains("proj--w2 lands into main"))
         .claim(Claim::OutputLacks("proj--w1")),
         Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["workweave", "delete", "w2"])

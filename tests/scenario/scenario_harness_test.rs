@@ -2409,6 +2409,7 @@ every_scenario!(
     ),
     update_remote_as_refs_leaves_pin_checkout_and_branch_agreeing(scenarios::DetachedLib::Behind),
     reset_acts_only_on_the_named_repo,
+    reset_of_two_members_names_a_dependent_once,
     history_set_unset,
     history_disagreement,
     history_member_override,
@@ -2794,6 +2795,12 @@ fn update_remote_refuses_a_checkout_on_another_branch_than_one_checked_out_nowhe
 #[test]
 fn a_reset_to_the_upstream_keeps_a_backup_and_acts_only_on_the_repo_it_names() {
     runner::run(scenarios::reset_acts_only_on_the_named_repo()).assert_fully_decided_green();
+}
+
+#[test]
+fn a_reset_of_two_members_names_a_dependent_once() {
+    runner::run(scenarios::reset_of_two_members_names_a_dependent_once())
+        .assert_fully_decided_green();
 }
 
 #[test]

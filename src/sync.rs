@@ -1158,31 +1158,17 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                         .join("; ")
                 );
             }
-            op_state::LandingReport::PushBranchAhead {
-                label,
-                branch,
-                workspace,
-                ..
-            } => {
+            op_state::LandingReport::PushBranchAhead { label, branch, .. } => {
                 let vcs = project_vcs();
-                let mut ahead = Report::default();
-                let mut judging = State::PushBranchAhead
-                    .of(label)
-                    .project_repo()
-                    .subject(format!(
-                        "'{branch}' holds the landing, and its push branch does not"
-                    ))
-                    .bind("<W>", branch);
-                if let Some(workspace) = workspace {
-                    judging = judging.elsewhere(workspace);
-                }
-                ahead.add(
-                    judging
-                        .by_verb("land")
-                        .only_forms(&[crate::diagnosis::Form::C7PushBranch])
-                        .judge(vcs.as_ref()),
+                eprintln!("  {label}: '{branch}' holds the landing, and its push branch does not");
+                eprint!(
+                    "{}",
+                    crate::diagnosis::next_text(
+                        vcs.as_ref(),
+                        &[crate::diagnosis::Form::C7PushBranch],
+                        &std::collections::BTreeMap::from([("<W>", branch.clone())]),
+                    )
                 );
-                eprint!("{}", ahead.render_completed("land"));
             }
         }
     }
@@ -1357,7 +1343,7 @@ impl fmt::Display for RepoSyncOutcome {
                 source_position,
             } => write!(
                 f,
-                "already holds what it would replay: the checkout is {shape}; {source}",
+                "replays nothing, keeps its commits: the checkout is {shape}; {source}",
                 shape = Containment::Ahead(*commits_ahead).plainly(baseline.label()),
                 source = source_position_phrase(*source_position, *baseline),
             ),

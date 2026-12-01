@@ -147,7 +147,7 @@ impl std::fmt::Display for SeenRecord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match (&self.target, self.as_mode) {
             (Some(target), Some(as_mode)) => {
-                write!(f, "feature onto {target} (as {})", as_mode.token())
+                write!(f, "feature onto {target}, a {} branch", as_mode.token())
             }
             _ => f.write_str(self.mode.token()),
         }

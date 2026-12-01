@@ -369,7 +369,6 @@ src/sync.rs	pin backwards	tests/docs/doc_claims_lock_test.rs	1
 src/sync.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/sync.rs	pin unmerged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	3
-src/sync.rs	push-branch ahead	-	1
 src/sync.rs	remotes-unconfirmed	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	5
 src/sync.rs	starting-state-unfiled	tests/sync/cherry_pick_starting_state_test.rs	1

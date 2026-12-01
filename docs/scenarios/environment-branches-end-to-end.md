@@ -11,7 +11,7 @@ it, publish it and move between it and the default one.
 ```transcript
 # a machine class gets a configuration of its own, kept as a standing branch
 $ rwv branch create env-x
-created env-x at <sha>: feature onto main (as declared)
+created env-x at <sha>: feature onto main, a declared branch
 target-recorded: env-x lands into main
 rwv branch create: done (1 repo(s) ready)
 target: project app (.rwv-active)

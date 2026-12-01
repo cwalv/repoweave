@@ -120,7 +120,7 @@ impl fmt::Display for Record {
         match self {
             Self::Declared => f.write_str("declared"),
             Self::Feature { target, as_mode } => {
-                write!(f, "feature onto {target} (as {})", as_mode.token())
+                write!(f, "feature onto {target}, a {} branch", as_mode.token())
             }
         }
     }

@@ -114,9 +114,9 @@ for a shared member it may not move.
 
 ## After the landing
 
-The target is reported ahead of its push branch where its push branch lacks the
-landing (`push-branch` `ahead`), naming `rwv push --branch <T>`, which publishes it
-from any workspace: landing publishes nothing. A forge that squashes or rebases a
+The landing says so where the target's push branch lacks it, with the next step,
+`rwv push --branch <T>`, which publishes it from any workspace: landing publishes
+nothing. A forge that squashes or rebases a
 pull request produces commits that do not descend from the feature's, so the
 feature then shows `pin` `diverged` or `off remote`; `rwv sync --reset-to-target
 <repo>` for each member re-pins it to the target's, keeping restore points, then

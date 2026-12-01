@@ -1784,7 +1784,7 @@ impl BranchRecordStatus {
                 target_branch,
                 as_mode,
             } => {
-                format!("feature onto {target_branch} (as {})", as_mode.token())
+                format!("feature onto {target_branch}, a {} branch", as_mode.token())
             }
             RecordOutput::Unrecorded => "unrecorded".to_owned(),
             RecordOutput::Conflict { .. } => "conflict".to_owned(),

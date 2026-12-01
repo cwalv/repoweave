@@ -1292,7 +1292,7 @@ fn land_reports_already_ahead_when_cwd_is_past_lock_target() {
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("already holds what it would replay: the checkout is"),
+        stdout.contains("replays nothing, keeps its commits: the checkout is"),
         "sync should report nothing to replay when CWD is past the lock target; got stdout: {stdout}"
     );
     assert!(

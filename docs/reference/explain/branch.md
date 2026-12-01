@@ -129,7 +129,7 @@ the manifest does not list is `repo-not-in-manifest`.
 
 One line per weave branch, local or only on a remote as last fetched, marking
 the checked-out one with `*`: the branch, then its record (`declared`, `feature
-onto <T> (as <mode>)`, `unrecorded`, `conflict`, `unreadable`, `cycle`).
+onto <T>, a <mode> branch`, `unrecorded`, `conflict`, `unreadable`, `cycle`).
 
 - `[unpublished]` — no remote's records, as last fetched, hold this entry. A
   record travels with a push of its branch.

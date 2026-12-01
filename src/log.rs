@@ -385,6 +385,21 @@ fn read_repo(
             if diff {
                 match diff_beyond(vcs, views, repo, &base, head.id()) {
                     Ok((anchor, text)) => {
+                        if text.is_empty() {
+                            let beyond = views
+                                .store_handle(vcs, repo)
+                                .and_then(|store| {
+                                    store
+                                        .history()
+                                        .commits(&Range::beyond(head.id(), base.id()))
+                                })
+                                .map_or(0, |commits| commits.len());
+                            if beyond > 0 {
+                                section.repo.note = Some(format!(
+                                    "{beyond} commit(s) beyond {branch} change no file"
+                                ));
+                            }
+                        }
                         section.repo.diff_base = Some(anchor);
                         section.repo.diff = Some(text);
                     }
@@ -530,7 +545,9 @@ fn print_text(query: &LogQuery, sections: &[Section]) {
             outln!("  {}", judged.state_line());
         } else if let Some(diff) = &repo.diff {
             if diff.is_empty() {
-                outln!("  {}", query.nothing());
+                if repo.note.is_none() {
+                    outln!("  {}", query.nothing());
+                }
             } else {
                 if let Some(base) = &repo.diff_base {
                     outln!("  (diff from {} to the checkout's commit)", base.short());

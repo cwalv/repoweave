@@ -53,7 +53,7 @@ doctor: scanning 4 checkout(s) for drift...
 $ rwv status
 github/acme/lib  app--feat  <sha>  lock: <sha>  [ok]
 
-record: app app--feat: feature onto main (as declared)
+record: app app--feat: feature onto main, a declared branch
 projects/app aligned for app--feat
 $ rwv workweave list
 feat	<sandbox>/.workweaves/app--feat
@@ -72,7 +72,7 @@ doctor: scanning 4 checkout(s) for drift...
 $ rwv status
 github/acme/lib  app--feat  <sha>  lock: <sha>  [ok]
 
-record: app app--feat: feature onto main (as declared)
+record: app app--feat: feature onto main, a declared branch
 projects/app aligned for app--feat
 $ rwv doctor
 [warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, first land and retire each workweave holding a linked checkout of it, which the move would strand (`app--feat`): commit or set aside its edits and run `rwv land --retire` from it; then run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)

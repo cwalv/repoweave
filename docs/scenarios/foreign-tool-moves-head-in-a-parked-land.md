@@ -53,7 +53,7 @@ land in progress (taking in the work, started <age> ago) at <sandbox>/.workweave
   resume with `rwv land --continue`; or `rwv abort` rolls it back whole, or names what stops it before anything moves
 github/acme/lib  -       <sha>  lock: <sha>  [ahead]
 
-record: app app--feat: feature onto main (as declared)
+record: app app--feat: feature onto main, a declared branch
 projects/app aligned for app--feat
 restore point projects/app  app--feat/rebased-<sha>  <sha>
 restore point github/acme/lib  app--feat/rebased-<sha>  <sha>

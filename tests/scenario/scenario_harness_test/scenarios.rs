@@ -3157,7 +3157,7 @@ pub fn records_foreign_remote() -> Scenario {
             Step::rwv(&a(), &["branch", "list"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
-                    "conflict: declared | feature onto elsewhere (as declared)",
+                    "conflict: declared | feature onto elsewhere, a declared branch",
                 )),
             Step::git(&a(), Repo::Proj, &["branch", "other"]),
             Step::rwv(&a(), &["branch", "set-mode", "other", "declared"])
@@ -5724,6 +5724,46 @@ pub fn reset_acts_only_on_the_named_repo() -> Scenario {
     )
 }
 
+/// A reset of two members on `main` while a feature lands into `main` names
+/// that feature once, and says which branch it lands into.
+pub fn reset_of_two_members_names_a_dependent_once() -> Scenario {
+    let mut steps = vec![create("w1")];
+    for (repo, local, remote) in [
+        (Repo::App, "app-local", "app-remote"),
+        (Repo::Lib, "lib-local", "lib-remote"),
+    ] {
+        steps.extend([
+            Step::commit(&a(), repo, local),
+            Step::forge(Forge::Commit {
+                repo,
+                branch: "main",
+                mark: remote,
+            }),
+        ]);
+    }
+    steps.push(
+        Step::rwv(
+            &a(),
+            &[
+                "update",
+                "--remote",
+                "--reset-to-upstream",
+                "local/remotes/app",
+                "--reset-to-upstream",
+                "local/remotes/lib",
+            ],
+        )
+        .expect(Exit::refuses(Repo::Proj, State::TargetDependents))
+        .claim(Claim::OutputOnce("proj--w1 lands into main"))
+        .claim(Claim::OutputOnce("target dependents (proj--w1)"))
+        .claim(Claim::OutputLacks("this branch")),
+    );
+    scenario(
+        "a reset of two members names a feature landing into their branch once",
+        steps,
+    )
+}
+
 /// dc15-moved-reports: `update` moving a member off a pushed `wip` with no
 /// stray commits reports where it moved it from; a member on a branch a
 /// project declares, and one on a recorded weave branch, are moved with no
@@ -6549,10 +6589,10 @@ pub fn record_retargeted_elsewhere_is_reported_and_refused() -> Scenario {
                 "projects/proj: target record changed (feat-x)",
             ))
             .claim(Claim::OutputContains(
-                "was: feature onto main (as declared)",
+                "was: feature onto main, a declared branch",
             ))
             .claim(Claim::OutputContains(
-                "now: feature onto stable (as declared)",
+                "now: feature onto stable, a declared branch",
             ))
             .claim(Claim::OutputContains("arrived by fetch")),
         refused(Step::rwv(&a(), &["sync"])).claim(Claim::OnBranch {
@@ -6630,7 +6670,7 @@ pub fn record_unstored_is_stored_by_sync() -> Scenario {
         Step::rwv(&a(), &["status"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "was: feature onto main (as declared)",
+                "was: feature onto main, a declared branch",
             )),
     );
     scenario("no stored record", steps)
@@ -14684,10 +14724,14 @@ pub fn land_reports_the_target_ahead_of_its_push_branch() -> Scenario {
             Step::commit(&ww("w"), Repo::App, "w-app"),
             Step::rwv(&ww("w"), &["land", "--retire"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::Judged(Repo::Proj, State::PushBranchAhead))
+                .claim(Claim::OutputContains(
+                    "'main' holds the landing, and its push branch does not",
+                ))
                 .claim(Claim::OutputContains(
                     "next: publish it: rwv push --branch main",
                 ))
+                .claim(Claim::OutputLacks("push-branch ahead"))
+                .claim(Claim::OutputLacks("rwv explain push-branch"))
                 .claim(Claim::OutputLacks("choices:")),
             publishes_records(Step::rwv(&a(), &["push", "--branch", "main"]))
                 .pushes(Remote::origin(Repo::App), "main")
@@ -29368,7 +29412,7 @@ pub fn stack_remote_dependent() -> Scenario {
         Step::rwv(&b_ww("w2"), &["status"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "record: proj w2: feature onto w1 (as feature)",
+                "record: proj w2: feature onto w1, a feature branch",
             ))
             .claim(Claim::OutputLacks("onto main")),
     ]);
@@ -31222,7 +31266,7 @@ fn hotfix_lands_into_the_line() -> Vec<Step> {
         Step::rwv(&ww("h1"), &["status"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "record: proj hf-app: feature onto stable (as declared)",
+                "record: proj hf-app: feature onto stable, a declared branch",
             )),
         Step::commit(&ww("h1"), Repo::App, "hotfix-app"),
         Step::rwv(&ww("h1"), &["lock", "--commit"]).expect(Exit::Succeeds),

@@ -257,7 +257,10 @@ fn a_branch_whose_record_is_unreadable_conflicted_or_on_a_cycle_is_refused_by_it
         stderr.contains("declared"),
         "both values are listed: {stderr}"
     );
-    assert!(stderr.contains("feature onto b (as declared)"), "{stderr}");
+    assert!(
+        stderr.contains("feature onto b, a declared branch"),
+        "{stderr}"
+    );
 
     common::records::edit_by_hand(
         &project,
