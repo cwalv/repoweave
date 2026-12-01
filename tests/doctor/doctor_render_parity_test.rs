@@ -175,7 +175,8 @@ fn the_parity_check_reports_a_json_renderer_that_drops_a_kind() {
     let gaps = parity_gaps(&renders_as_text, &holed, JSON_ONLY_BY_DESIGN);
     assert!(
         gaps.contains(
-            &"unreadable-workweave-index: the text report renders it, --json does not".to_string()
+            &"unreadable-workweave-index/newer: the text report renders it, --json does not"
+                .to_string()
         ),
         "a --json renderer that drops a kind must be reported; got:\n  {}",
         gaps.join("\n  ")

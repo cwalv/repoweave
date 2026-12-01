@@ -73,7 +73,7 @@ impl std::error::Error for WrittenByNewer {}
 
 /// Whether `err` is, or wraps, a [`WrittenByNewer`].
 pub fn is_written_by_newer(err: &anyhow::Error) -> bool {
-    err.chain().any(|link| link.is::<WrittenByNewer>())
+    crate::refusal::wraps::<WrittenByNewer>(err)
 }
 
 pub fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {

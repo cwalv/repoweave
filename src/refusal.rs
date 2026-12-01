@@ -360,6 +360,17 @@ pub fn refusing(kind: RefusalKind, err: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(Refusal { kind, inner: err })
 }
 
+/// Whether a link of `err`'s chain is a `T`, the error a refusal tag wraps
+/// included: the tag hides its wrapped error from the chain it renders.
+pub fn wraps<T: std::error::Error + Send + Sync + 'static>(err: &anyhow::Error) -> bool {
+    err.chain().any(|link| {
+        link.is::<T>()
+            || link
+                .downcast_ref::<Refusal>()
+                .is_some_and(|refusal| wraps::<T>(&refusal.inner))
+    })
+}
+
 /// `spelled` names no commit in the repository at `repo`.
 pub fn revision_not_found(repo: &std::path::Path, spelled: impl fmt::Display) -> anyhow::Error {
     refusal(

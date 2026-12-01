@@ -508,6 +508,60 @@ fn an_unparseable_index_reports_itself_and_doctor_fix_rebuilds_it() {
     );
 }
 
+/// An index naming a field this rwv does not know was written by a newer
+/// rwv: every verb that reads it refuses naming the upgrade, and `rwv doctor
+/// --fix` reports it and leaves it as it is, where it rebuilds a malformed one.
+#[test]
+fn an_index_a_newer_rwv_wrote_is_reported_and_not_rebuilt() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    rwv()
+        .args(["workweave", "create", "--project", "web-app", "feat"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let idx_p = index_path(&ws, "web-app");
+    let mut held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&idx_p).unwrap()).unwrap();
+    held["basedir"] = serde_json::json!(tmp.path().join("seats"));
+    held["later-field"] = serde_json::json!({"kept": true});
+    let newer = serde_json::to_string_pretty(&held).unwrap();
+    std::fs::write(&idx_p, &newer).unwrap();
+
+    let out = rwv()
+        .args(["doctor", "--json"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        doc["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| { v["kind"] == "unreadable-workweave-index" && v["sub_kind"] == "newer" }),
+        "{doc:#}"
+    );
+    rwv()
+        .args(["workweave", "list", "--project", "web-app"])
+        .current_dir(&ws)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("later-field"))
+        .stderr(predicate::str::contains("written by a newer rwv"));
+    rwv()
+        .args(["doctor", "--fix"])
+        .current_dir(&ws)
+        .assert()
+        .stdout(predicate::str::contains("rebuilt it").not())
+        .stdout(predicate::str::contains("written by a newer rwv"));
+    assert_eq!(
+        std::fs::read_to_string(&idx_p).unwrap(),
+        newer,
+        "`rwv doctor --fix` leaves a newer rwv's index as it is"
+    );
+}
+
 /// A workweave created under `seats`, away from the default basedir, whose
 /// project then holds the index an earlier release kept: at the old path,
 /// recording `container`, with the workweave's marker naming no workweave.

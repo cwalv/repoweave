@@ -224,11 +224,18 @@ pub(crate) fn read_current(
     let content = path
         .read_to_string()
         .with_context(|| format!("failed to read {path}"))?;
-    match serde_json::from_str::<WorkweaveIndex>(&content) {
+    match crate::known_schema::from_json::<WorkweaveIndex>(&content) {
         Ok(index) => Ok(Some(index)),
-        Err(e) => crate::refuse!(
+        Err(crate::known_schema::Unread::Newer(cause)) => Err(crate::refusal::refusing(
             RefusalKind::UnreadableWorkweaveIndex,
-            "the workweave index of project {project} at {path} does not read ({e:#}). This \
+            anyhow::Error::new(crate::known_schema::WrittenByNewer {
+                file: format!("the workweave index of project {project} at {path}"),
+                cause,
+            }),
+        )),
+        Err(crate::known_schema::Unread::Malformed(cause)) => crate::refuse!(
+            RefusalKind::UnreadableWorkweaveIndex,
+            "the workweave index of project {project} at {path} does not read ({cause}). This \
              rebuilds it from the workweaves on disk:\n  {rebuild}",
             rebuild = rebuild_command(primary_root),
         ),
@@ -270,7 +277,7 @@ pub enum Rebuilt {
 /// `found`, each workweave with the parent its marker records, and remove the
 /// file an earlier release kept the index in, carrying the container it
 /// records into the basedir. An index that reads by the time the claim is
-/// held is left as it is.
+/// held is left as it is, and one a newer rwv wrote refuses.
 pub fn rebuild(
     primary_root: &Path,
     project: &ProjectName,
@@ -280,6 +287,7 @@ pub fn rebuild(
         let old = old_path_file(primary_root, project);
         let had_old = old.exists();
         let replaces = match read_for_edit(claim) {
+            Err(e) if crate::known_schema::is_written_by_newer(&e) => return Err(e),
             Err(e)
                 if crate::refusal::kind_of(&e) == Some(RefusalKind::UnreadableWorkweaveIndex) =>
             {
@@ -1031,6 +1039,25 @@ mod tests {
             None,
             "nothing left to rebuild"
         );
+    }
+
+    #[test]
+    fn the_rebuild_refuses_an_index_a_newer_rwv_wrote_and_leaves_it_as_it_is() {
+        let tmp = crate::tempdir().unwrap();
+        let primary = tmp.path().join("ws");
+        let project = make_project(&primary, "web-app");
+        record(&primary, &project, "a");
+        let path = index_path(&primary, &project).unwrap();
+        let newer = br#"{"basedir":"/kept","workweaves":{},"later":1}"#;
+        path.publish(newer).unwrap();
+
+        let refused = rebuild(&primary, &project, &[]).unwrap_err();
+
+        assert!(
+            crate::known_schema::is_written_by_newer(&refused),
+            "{refused:#}"
+        );
+        assert_eq!(path.read().unwrap(), newer);
     }
 
     #[test]

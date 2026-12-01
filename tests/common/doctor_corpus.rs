@@ -27,8 +27,8 @@ use repoweave::check::{
     DeadOpLeaseKind, DriftKind, InterruptedCheckoutWriteKind, MissingLockMergeDriverKind,
     OpOfWrite, OrphanedStartingStateKind, PermissionsKind, PinKind, PlacementConvergence,
     ProvenanceKind, RecordDriftKind, RegistrationDirectoryKind, SubmoduleCommitKind,
-    UnmigratedPart, UnparseableProjectKind, WeaveRootIdentityConflictKind, WorkingTreeDriftKind,
-    WorkweaveTreeIntegrityKind,
+    UnmigratedPart, UnparseableProjectKind, UnreadableIndexKind, WeaveRootIdentityConflictKind,
+    WorkingTreeDriftKind, WorkweaveTreeIntegrityKind,
 };
 use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
 use repoweave::integration::{MemberIncompatibility, Observed};
@@ -195,7 +195,10 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::UnmigratedWorkweave { .. } => "unmigrated-workweave".into(),
         CheckViolation::UnreadableHolder { .. } => "unreadable-holder".into(),
         CheckViolation::UnreadableOwnedState { .. } => "unreadable-owned-state".into(),
-        CheckViolation::UnreadableWorkweaveIndex { .. } => "unreadable-workweave-index".into(),
+        CheckViolation::UnreadableWorkweaveIndex { sub_kind, .. } => match sub_kind {
+            UnreadableIndexKind::Malformed => "unreadable-workweave-index/malformed".into(),
+            UnreadableIndexKind::Newer => "unreadable-workweave-index/newer".into(),
+        },
         CheckViolation::UnparseableProject { sub_kind, .. } => match sub_kind {
             UnparseableProjectKind::PreSchema => "unparseable-project/pre-schema".into(),
             UnparseableProjectKind::UnknownKey => "unparseable-project/unknown-key".into(),
@@ -613,6 +616,13 @@ pub fn corpus() -> Vec<CheckViolation> {
             project: project(),
             index_path: path("/ws/projects/proj/.rwv-workweave-index"),
             error: "expected value at line 1 column 1".into(),
+            sub_kind: UnreadableIndexKind::Malformed,
+        },
+        CheckViolation::UnreadableWorkweaveIndex {
+            project: project(),
+            index_path: path("/ws/projects/proj/.git/rwv-workweave-index"),
+            error: "holds the field `later`, which this rwv does not know".into(),
+            sub_kind: UnreadableIndexKind::Newer,
         },
         CheckViolation::UnparseableProject {
             project: project(),

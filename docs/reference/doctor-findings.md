@@ -93,7 +93,8 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unmigrated-workweave`](#unmigrated-workweave) | Warning | Report-only |
 | [`unreadable-holder`](#unreadable-holder) | Warning | Report-only by default (`--forget-gone-workspace`) |
 | [`unreadable-owned-state`](#unreadable-owned-state) | Error | Report-only |
-| [`unreadable-workweave-index`](#unreadable-workweave-index) | Error | Auto-fixable |
+| [`unreadable-workweave-index`](#unreadable-workweave-index) / `malformed` | Error | Auto-fixable |
+| [`unreadable-workweave-index`](#unreadable-workweave-index) / `newer` | Error | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `dangling-parent`, `unregistered-workweave`, `stale-registry-entry` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Auto-fixable |
@@ -910,28 +911,42 @@ the current content matters, inspect it before you re-derive.
 
 ### `unreadable-workweave-index`
 
-**Error. Auto-fixable.** A workweave index that exists and does not parse, in
-the project clone's shared directory or at the old path an earlier release
-kept it at (`projects/<project>/.rwv-workweave-index`): a corrupt file, one an
-earlier release wrote, or one a newer release wrote with a field this one does
-not know. Everything derived from it is unevaluated: the recorded placements.
-Every verb that reads it, which is every verb run in one of the project's
-workweaves, refuses with this kind, naming `rwv -C <primary> doctor --fix`.
+A workweave index that exists and does not read, in the project clone's shared
+directory or at the old path an earlier release kept it at
+(`projects/<project>/.rwv-workweave-index`). Everything derived from it is
+unevaluated: the recorded placements. Every verb that reads it, which is every
+verb run in one of the project's workweaves, refuses with this kind.
 
-While the index cannot be parsed, `unregistered-workweave` and
+While the index cannot be read, `unregistered-workweave` and
 `stale-registry-entry` are suppressed for the project because attempting to
-adopt or prune against an unreadable index would fail on the same parse error.
+adopt or prune against an unreadable index would fail on the same error.
+
+#### `malformed`
+
+**Error. Auto-fixable.** The index does not parse, or it stands at the old
+path: a corrupt file, or one an earlier release wrote. The refusal names
+`rwv -C <primary> doctor --fix`.
 
 **What to do:** `rwv doctor --fix`, run in the primary or in any of the
 project's workweaves, rebuilds the index from what the workweaves on disk
 record: each checkout the project clone links, wherever its directory is,
 sits in a workweave whose `.rwv-workweave` marker holds its project, name and
-parent. The basedir is the container a file an earlier release kept at the
-old path records. Where nothing records one, the fix names the default basedir
-new workweaves will be created in and, for each other directory the existing
-workweaves stand in, prints `rwv -C <primary> workweave
-set-default-create-basedir <dir> --project <project>`, which records it. The
-rebuild removes a file at the old path.
+parent. A workweave without such a marker is not listed. The basedir is the
+container a file an earlier release kept at the old path records. Where
+nothing records one, the fix names the default basedir new workweaves will be
+created in and, for each other directory the existing workweaves stand in,
+prints `rwv -C <primary> workweave set-default-create-basedir <dir> --project
+<project>`, which records it. The rebuild removes a file at the old path.
+
+#### `newer`
+
+**Error. Report-only.** The index names a field or a value this rwv does not
+know: a newer rwv wrote it. The finding and the refusal name the field and say
+to upgrade.
+
+**What to do:** run the newer rwv. `--fix` leaves the index as it is: a
+rebuild would discard the basedir and whatever the newer rwv recorded beside
+each workweave.
 
 ### `workweave-tree-integrity`
 

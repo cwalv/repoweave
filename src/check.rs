@@ -356,6 +356,7 @@ pub enum CheckViolation {
         index_path: PathBuf,
         /// Rendered read/parse error chain.
         error: String,
+        sub_kind: UnreadableIndexKind,
     },
 
     /// A project directory exists but does not load: either its `rwv.toml`
@@ -871,8 +872,9 @@ impl CheckViolation {
 
             CheckViolation::ProjectlessDir { .. } | CheckViolation::AbandonedTrash { .. } => Auto,
 
+            CheckViolation::UnreadableWorkweaveIndex { sub_kind, .. } => sub_kind.fix_disposition(),
+
             CheckViolation::DanglingActiveProject { .. }
-            | CheckViolation::UnreadableWorkweaveIndex { .. }
             | CheckViolation::UnreadableActiveProject { .. }
             | CheckViolation::LegacyWorkweaveMarker { .. }
             | CheckViolation::DeadOpLease { .. }
@@ -1300,6 +1302,27 @@ impl UnmigratedPart {
         match self {
             Self::PreSchemaKeys => "member-entry keys in rwv.toml",
             Self::LockAttribute => "no `rwv.lock merge=rwv-lock` line in force in .gitattributes",
+        }
+    }
+}
+
+/// Why a project's workweave index did not read, controlling `--fix` policy.
+#[derive(Debug, Serialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum UnreadableIndexKind {
+    /// It does not parse, or it stands at the path an earlier release kept
+    /// it at.
+    Malformed,
+    /// It names a field or a value this rwv does not know: a newer rwv wrote
+    /// it, and rebuilding it would discard what that rwv recorded.
+    Newer,
+}
+
+impl UnreadableIndexKind {
+    pub fn fix_disposition(self) -> FixDisposition {
+        match self {
+            Self::Malformed => FixDisposition::Auto,
+            Self::Newer => FixDisposition::ReportOnly,
         }
     }
 }
@@ -2968,6 +2991,7 @@ pub enum ViolationOutput {
         project: ProjectName,
         index_path: WirePath,
         error: String,
+        sub_kind: UnreadableIndexKind,
     },
     UnparseableProject {
         project: ProjectName,
@@ -3582,10 +3606,12 @@ impl ViolationOutput {
                 project,
                 index_path,
                 error,
+                sub_kind,
             } => Self::UnreadableWorkweaveIndex {
                 project: project.clone(),
                 index_path: WirePath::of(&index_path),
                 error,
+                sub_kind,
             },
             CheckViolation::UnparseableProject {
                 project,
@@ -4526,6 +4552,7 @@ fn scan_registry_reconciliation(
                 error: "it is at the path an earlier release kept the index, which this \
                         release does not read"
                     .to_owned(),
+                sub_kind: UnreadableIndexKind::Malformed,
             });
             continue;
         }
@@ -4539,6 +4566,11 @@ fn scan_registry_reconciliation(
                         project: project.clone(),
                         index_path: index_path.reported(),
                         error: format!("{e:#}"),
+                        sub_kind: if crate::known_schema::is_written_by_newer(&e) {
+                            UnreadableIndexKind::Newer
+                        } else {
+                            UnreadableIndexKind::Malformed
+                        },
                     });
                 }
                 None
@@ -9237,6 +9269,17 @@ impl CheckViolation {
                 project,
                 index_path,
                 error,
+                sub_kind: UnreadableIndexKind::Newer,
+            } => format!(
+                "{}: workweave index of project `{project}` not read: {error}. `rwv doctor \
+                 --fix` does not rebuild it, which would discard what the newer rwv recorded",
+                index_path.display()
+            ),
+            CheckViolation::UnreadableWorkweaveIndex {
+                project,
+                index_path,
+                error,
+                sub_kind: UnreadableIndexKind::Malformed,
             } => format!(
                 "{}: workweave index does not parse ({error}); the recorded \
                      workweaves for project `{project}` are unevaluated. `rwv doctor \

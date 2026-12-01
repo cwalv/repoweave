@@ -8159,8 +8159,8 @@ fn an_unreadable_op_record_is_ended_by_its_verb() {
 fn an_unreadable_workweave_index_is_rebuilt_by_doctor() {
     for content in [
         "garbage{",
-        "{\"workweaves\":{},\"future\":1}",
-        "{\"container\":\"/c\",\"workweaves\":{},\"receipts\":[]}",
+        "{\"workweaves\":[]}",
+        "{\"basedir\":7,\"workweaves\":{}}",
     ] {
         runner::run(scenarios::an_unreadable_workweave_index_is_rebuilt_by_doctor(content))
             .assert_fully_decided_green();
