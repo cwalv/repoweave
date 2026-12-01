@@ -263,7 +263,7 @@ src/op_state.rs	unreadable-op-lease	tests/scenario/scenario_harness_test/scenari
 src/op_state.rs	unreadable-op-record	tests/doctor/unreadable_op_record_test.rs	1
 src/owned_state.rs	derivation-inputs-moved	tests/integrations/derivation_inputs_moved_repair_test.rs	1
 src/owned_state.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/owned_state.rs	unreadable-owned-state	tests/docs/doc_claims_upgrade_ladder_test.rs	1
+src/owned_state.rs	unreadable-owned-state	tests/docs/doc_claims_upgrade_ladder_test.rs	2
 src/pins.rs	pin ahead	-	1
 src/pins.rs	pin behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/pins.rs	pin diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
