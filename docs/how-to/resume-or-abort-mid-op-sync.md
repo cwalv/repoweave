@@ -130,6 +130,8 @@ If no op record is present in the workspace, `rwv abort` exits with status `1` a
 
 ## Related
 
+- [Recover work an abort, a delete or a reset discarded](./recover-discarded-work.md) — reading and restoring any restore point, not only an abort's
+- [Release a hold nothing can end](./release-a-hold-nothing-can-end.md) — a stopped operation's claim whose holder is gone
 - [Recover from a sync conflict](./recover-from-sync-conflict.md) — resolving conflicts before running `--continue`
 - [Bring workweave work home](./bring-workweave-work-home.md) — landing workweave work with `rwv land`
 - [Sync semantics](../explanation/joints/sync-semantics.md) — phase ordering, starting states, and op record

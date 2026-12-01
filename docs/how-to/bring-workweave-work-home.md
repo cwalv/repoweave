@@ -144,6 +144,28 @@ git -C github/chatly/extra commit -am "keep this"   # the checkout the refusal n
 rwv land --retire
 ```
 
+## If the landing leaves a dropped member's checkout behind
+
+A feature that removes a member (`rwv member remove <path>`) lands the removal, and the target's workspace then prunes that member's checkout. It prunes a checkout only where nothing would be lost, so one holding uncommitted edits, or commits no remote is confirmed to hold, is kept. The landing still completes (`rwv land` exits `0`, and `rwv sync` exits `1` for the same checkout), and says which checkout it kept, why, and the removal that takes it later:
+
+```text
+  github/example/some-lib: prune in the target's workspace skipped: github/example/some-lib: edits dirty
+    README
+github/example/some-lib: dropped from lock; once nothing above refuses it, remove the checkout with `rwv -C /work/weave member remove github/example/some-lib --delete`
+choices:
+  commit your edits: removing the clone removes anything set aside in it
+    git -C /work/weave/github/example/some-lib commit --all -m <message>
+```
+
+Running the landing again prunes nothing. Settle what the refusal names, then run the removal it prints, addressed to the target's workspace with `-C`:
+
+```bash
+git -C github/example/some-lib checkout README     # or commit or push what it names
+rwv -C /work/weave member remove github/example/some-lib --delete
+```
+
+The choice is the one `rwv member remove --delete` always offers (see [Add a repo](./add-a-repo.md#remove-a-repo)): commit or discard the edits, publish the commits, or, for a remote that is gone for good, `--discard-unpublished`, which lists what no remote holds. A checkout still in use by another workweave refuses with the workweave to delete first. The member's entry and pin are already gone from the target, so only the checkout on disk remains.
+
 ## If a delete or a retire was cut short
 
 A `rwv workweave delete`, or `rwv land --retire`, killed partway leaves the workweave half removed. `rwv doctor` reports it as [`workweave-tree-integrity` `unfinished-delete`](../reference/doctor-findings.md#unfinished-delete), and a tree the removal had already moved aside as [`abandoned-trash`](../reference/doctor-findings.md#abandoned-trash). Each finding names its repair, and `rwv doctor --fix` runs both: it finishes the delete the finding names (`rwv workweave delete payments --project web-app`) and empties the trash.

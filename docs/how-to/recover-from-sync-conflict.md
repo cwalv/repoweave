@@ -102,6 +102,37 @@ Resolve with the VCS's own continue, or let `rwv`'s `--continue` run it. If anot
 
 For inspecting the in-flight op record, handling `foreign-tip` refusals during `rwv abort`, or finding the commits `rwv abort` kept as a restore point (`rwv restore-point list`), see [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md).
 
+## Take in a project branch that diverged
+
+`rwv pull` fast-forwards the project branch to its upstream. A branch that has diverged from it, each side holding commits the other lacks (a teammate pushed while you committed locally), is refused with nothing changed as `push-branch` `diverged`, and the refusal offers both ways through:
+
+```text
+rwv pull: projects/web-app: push-branch diverged (1 ahead, 1 behind)
+choices:
+  merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them)
+    rwv pull --merge-upstream
+  take the incoming; yours is kept in a restore point
+    rwv pull --reset-to-upstream
+```
+
+Merge the two when both sides' commits are wanted:
+
+```bash
+rwv pull --merge-upstream
+```
+
+The merge's first parent is the upstream. Each member whose pin both sides changed under one declared branch merges the other side's pin into its branch, a member the merge drops is removed once every member has merged, and the project commit is written last, carrying the relock. A path both sides changed conflicts, except one a repo declares derived (`<path> merge=rwv-ours` in its attributes), which takes the upstream's version. A conflict stops the pull like any other: resolve it as [Reading the conflict output](#reading-the-conflict-output) shows, then resume with `rwv pull --continue`, or put everything back with `rwv abort`. Where each side only added different members, git still reports `rwv.toml` as conflicted, and the stop says `no entry is in conflict`: `rwv pull --continue` writes the merge of both sides, marked resolved.
+
+Take the upstream's branch when yours is not wanted:
+
+```bash
+rwv pull --reset-to-upstream
+```
+
+The branch moves to its upstream and the tip it leaves is kept as a restore point, which [Recover work an abort, a delete or a reset discarded](./recover-discarded-work.md) reads back. It refuses where the checkout has uncommitted edits.
+
+A member branch that diverged from its upstream is the same choice at `rwv update --remote`: `--merge-upstream` merges each acted-on member branch with its upstream, `--reset-to-upstream <repo>` moves the one it names to its upstream after keeping the tip it leaves in a restore point, and `rwv update --remote --continue` resumes a conflict it stopped on.
+
 ## Markers left in a staged file
 
 `--continue` refuses while a staged file in a repo the operation stopped in still holds conflict-marker lines, and names each repo, path and line (`conflict-markers-left`). Marking a file resolved does not look at what it holds, so a resolution that kept the markers would be committed and, in a landing, carried into the target. Remove the marker lines, stage the file again and run `--continue`. A file that holds such lines on purpose is named with `--allow-conflict-markers <path>`, relative to its repo and repeated per path, which accepts those lines for that run.

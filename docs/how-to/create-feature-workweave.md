@@ -17,6 +17,19 @@ The new workweave starts from commits, so uncommitted files in the parent, `rwv.
 
 By default the project repo is on a feature named `web-app--payments`, onto the branch the parent has checked out; that name is never published. To name the branch, create it with `--new-branch payments`; to open a branch that already has a record, use `--branch payments`; to look at a branch another workspace has checked out, use `--detach payments`. Running the same `create` again on a clean workweave returns it; any other spelling for that name is refused (`name` taken).
 
+## Choose where workweaves live
+
+A workweave is placed at `<basedir>/<project>--<name>`. The basedir is recorded per project in the workweave index its project clone keeps, and by default is `.workweaves` beside the weave root, as above. Three spellings change it, and `rwv workweave list` shows where each workweave of the project stands:
+
+```bash
+rwv workweave set-default-create-basedir ~/fast/workweaves   # every later create places under it
+rwv workweave create payments --basedir /mnt/scratch         # this one lands at /mnt/scratch/web-app--payments
+rwv workweave create experiment --dir /mnt/big/web-app-exp   # exactly this path
+rwv workweave list                                           # name and path of each workweave of the project
+```
+
+`set-default-create-basedir` records the directory and changes no workweave that exists; a relative path resolves against the directory you run `rwv` in. `--basedir` replaces the recorded one for one invocation and `--dir` names the workweave's own path, so the two are refused together. The absolute path of each is recorded in the index, so `rwv workweave list`, `rwv workweave delete` and a bare workweave name given to `rwv sync` find a workweave wherever it stands; nothing needs it under the default basedir. Use `--dir` for a big-disk workweave or a tmpfs experiment. `rwv workweave list --json` carries each workweave's name, path and branch.
+
 ## Carry gitignored files into new workweaves
 
 A new workweave starts from commits, so a file git ignores, such as `.env.local` or a seeded cache, is not in it. Name each such path, relative to the weave root, and every workweave `rwv workweave create` makes from then on gets it from the workspace it is made from:

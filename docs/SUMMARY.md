@@ -28,6 +28,8 @@
 - [Add an integration](./how-to/add-an-integration.md)
 - [Reconcile repos with the lock](./how-to/reconcile-repos.md)
 - [Regenerate ecosystem workspace files](./how-to/regenerate-ecosystem-files.md)
+- [Recover work an abort, a delete or a reset discarded](./how-to/recover-discarded-work.md)
+- [Release a hold nothing can end](./how-to/release-a-hold-nothing-can-end.md)
 - [Upgrade to a new rwv on an existing weave](./how-to/upgrade-rwv.md)
 - [Write a plugin](./how-to/write-a-plugin.md)
 

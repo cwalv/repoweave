@@ -1,0 +1,63 @@
+# Release a hold nothing can end
+
+`rwv doctor` reports a hold it cannot judge and leaves it standing, because whatever holds it may still run: a workspace whose directory is gone, a claim written by another release, a claim from a host this one cannot reach. When the holder is gone for good, a named flag on `rwv doctor --fix` gives the hold up:
+
+```bash
+rwv doctor                                            # name each hold, and the line that ends it
+rwv doctor --fix --forget-gone-workspace <dir>        # a workspace directory that is gone for good
+rwv doctor --fix --release-unreadable-claims          # a claim whose bytes this release does not read
+rwv doctor --fix --release-unreachable-claims         # a claim whose holder is on a host this one cannot reach
+```
+
+Each flag is refused without `--fix`, and gives up what a holder that still runs would lose; that is the consent it stands for. Bare `--fix` never does it. Before reaching for one, bring back what is missing (a volume not mounted, a directory renamed) or end the operation where it runs, with its `--continue` or `rwv abort`: that costs nothing.
+
+## A workspace directory that is gone
+
+A workspace that may hold an operation, but whose directory is not there, is reported as [`unreadable-holder`](../reference/doctor-findings.md#unreadable-holder). While it is unread, `--fix` keeps the registrations of its checkouts, the leases and landing claims it owns, and every starting state no readable record claims, so nothing a stopped operation there needs is dropped.
+
+```text
+[warning: unreadable-holder] core: the directory ../.workweaves/web-app--payments a checkout of project `web-app`'s clone is registered in is not there and no index records it; ... This ends it:
+  rwv -C <primary> doctor --fix --forget-gone-workspace ../.workweaves/web-app--payments
+```
+
+If the project's workweave index records the directory, delete the workweave by name instead, which also releases the lease and landing claims it owns:
+
+```bash
+rwv workweave delete payments --project web-app
+```
+
+Where no index records it, run the line the finding prints, from the primary weave:
+
+```bash
+rwv doctor --fix --forget-gone-workspace ../.workweaves/web-app--payments
+```
+
+It releases every registration of a checkout under that directory, the lease each workspace holds for an operation the directory owns and the landing claims it owns, then runs the fix, which adopts the workweaves the index lacks and clears the rest. It refuses a path that is there, and one at or under which an index records a workweave, naming each with its `rwv workweave delete`. A path nothing is registered, leased or claimed under releases nothing, and the run says so. The next `rwv doctor` is clean.
+
+## A claim this release cannot read
+
+A landing into a branch holds a claim on it until the landing ends. A claim that names no format this release knows, or holds something else, is [`claim-unreadable`](../reference/doctor-findings.md#claim-unreadable): another release wrote it, or the file is corrupt. No landing takes it over, so a landing into the branch waits on it and then refuses, naming the file and the one command that releases the claim on that branch:
+
+```bash
+rwv doctor --fix --project web-app --release-unreadable-claims-on main
+```
+
+`--release-unreadable-claims` releases every unreadable claim and takeover guard the run reports, in every project it covers. Both give up the claim a live landing of another release would hold. A file that holds something else by the time the release reaches it is left for the next report. Run either only once the release that took the claim has ended its landing with its own `--continue` or `rwv abort`, or is gone.
+
+## A claim whose holder is on another host
+
+On a filesystem with no file locks, a fetch claim, a workweave-index claim or an owned-digest claim can record a holder on another host, or one this host cannot name. Nothing here can show whether that holder ended, so it is reported as [`claim-holder-unreachable`](../reference/doctor-findings.md#claim-holder-unreachable) and no run takes it over. A write cut short on another host reads the same way, as [`checkout-busy`](../reference/doctor-findings.md#checkout-busy) `other-host`.
+
+Run the verb again from the host the claim names; a holder that has ended there releases it. If that host is gone for good:
+
+```bash
+rwv doctor --fix --release-unreachable-claims
+```
+
+It releases every claim the run reports as unreachable, and names this run the holder of a write cut short on that host, so the checkout reads as [`checkout-interrupted`](../reference/doctor-findings.md#checkout-interrupted) and the verb it names finishes the write. A claim that records something else by the time the release reaches it is left for the next report.
+
+## Related
+
+- [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md) — ending a stopped operation where it runs
+- [Reconcile repos with the lock](./reconcile-repos.md) — the other doctor findings that name a checkout's stop
+- [`rwv doctor` findings](../reference/doctor-findings.md) — every kind, and what `--fix` does with it

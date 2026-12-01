@@ -78,6 +78,23 @@ rwv member add local/chatly/auth --new --param root=/srv/repos
 
 In both cases, `rwv member add --new` populates `branch = "<branch>"` from the new repository's initial `HEAD` branch (for example, `"main"`), defaults `role` to `"owned"`, and updates ecosystem workspace files. The new repository has no commits yet, so it has no pin, and `rwv doctor` reports an error for it until it has one. Make its first commit, then pin it: `rwv member pin github/chatly/auth HEAD --commit`.
 
+## Leave a member's submodules uninitialized
+
+A member whose repository holds git submodules is cloned with them, nested ones included, and each new checkout of it, a workweave's included, populates them from the clone. To leave them out, for a large vendored tree you never build, say so when adding it:
+
+```bash
+rwv member add https://github.com/example/with-sub.git --no-recurse-submodules
+```
+
+The entry records `recurse-submodules = false`, the clone fetches no submodule, and a new checkout of the member leaves its submodule directories empty. For a member already in the project, change the setting with the verb, which commits the entry alone:
+
+```bash
+rwv member set-recurse-submodules github/example/with-sub false
+rwv member set-recurse-submodules github/example/with-sub true
+```
+
+`true` is the default and is not written to `rwv.toml`. The setting governs checkouts created afterwards, from the module data the canonical clone already holds and never from the network; a checkout that exists keeps the submodules it has. A member added with `--no-recurse-submodules` has fetched none, so after setting it to `true`, run `rwv update`, which fetches them into the canonical clone; checkouts created after that carry them. Adding a member the project already lists with a `--no-recurse-submodules` that disagrees with its entry refuses, naming `rwv member set-recurse-submodules` as the verb that changes it. See `rwv explain member`.
+
 ## Adopt an existing clone or project
 
 If a clone already sits at its canonical path under the weave root, register it with `--adopt` and its path:

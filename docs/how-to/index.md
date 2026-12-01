@@ -10,16 +10,16 @@ Task-shaped recipes. Each page leads with the command; the conceptual model is i
 - [Move a weave](./move-a-weave.md) — `mv` the weave, then `rwv doctor --fix`
 - [Move members between projects](./move-members-between-projects.md) — `rwv member move`, one operation, both projects
 - [Bring a project in from another weave](./adopt-a-project.md) — `rwv adopt`, moving a project and its clones without cloning again
-- [Add a repo](./add-a-repo.md) — URL clones, brownfield adoption, `--new`, and `rwv member remove`
+- [Add a repo](./add-a-repo.md) — URL clones, brownfield adoption, `--new`, submodule recursion, and `rwv member remove`
 - [Migrate from submodules](./migrate-from-submodules.md) — replacing `.gitmodules` or `git-repo` `default.xml` with a repoweave project
 - [Run a command across repos](./run-a-command-across-repos.md) — `rwv each`, in parallel, by role or path
 
 ## Cross-repo features
 
-- [Create a feature workweave](./create-feature-workweave.md) — isolated cross-repo workspace and ephemeral branches
+- [Create a feature workweave](./create-feature-workweave.md) — isolated cross-repo workspace, ephemeral branches, and where workweaves are placed
 - [Bring workweave work home](./bring-workweave-work-home.md) — `rwv land --retire`, the target's `history` setting, and landing in two steps
 - [Maintain a release line](./maintain-a-release-line.md) — cut a declared line, land hotfixes into it, port fixes between lines, retire it
-- [Recover from a sync conflict](./recover-from-sync-conflict.md) — resolving conflicts and resuming with `--continue`
+- [Recover from a sync conflict](./recover-from-sync-conflict.md) — resolving conflicts, resuming with `--continue`, and taking in a diverged project branch
 - [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md) — inspecting the op record, `--continue`, and `rwv abort` starting state rollback
 - [Push a cross-repo feature](./push-cross-repo-feature.md) — `rwv push`, role policy, and lock-precondition recovery
 
@@ -31,8 +31,10 @@ Task-shaped recipes. Each page leads with the command; the conceptual model is i
 
 ## Recovery
 
-- [Reconcile repos with the lock](./reconcile-repos.md) — `rwv status`, `rwv doctor --locked`, pins, and `rwv update` repair
+- [Reconcile repos with the lock](./reconcile-repos.md) — `rwv status`, `rwv doctor --locked`, pins, `rwv lock --repo`, and `rwv update` repair
 - [Regenerate ecosystem workspace files](./regenerate-ecosystem-files.md) — `rwv doctor --fix` to re-author, `rwv materialize` to settle drift and run hooks
+- [Recover work an abort, a delete or a reset discarded](./recover-discarded-work.md) — `rwv restore-point list`, `show`, `restore`, `drop` and `prune`
+- [Release a hold nothing can end](./release-a-hold-nothing-can-end.md) — `rwv doctor --fix` with `--forget-gone-workspace`, `--release-unreadable-claims` and `--release-unreachable-claims`
 - [Upgrade to a new rwv on an existing weave](./upgrade-rwv.md) — clearing marker, manifest, and lock refusals in order when upgrading `rwv`, and the pre-flat branch refusal
 
 ## Release and integration

@@ -82,6 +82,38 @@ A script that branches on `--json` output or on `rwv explain` tokens reads these
 
 ## Install the new binaries
 
+Upgrade through the channel the `rwv` you run came from. Two channels installed side by side leave two `rwv` binaries on `PATH`, and the one earlier on `PATH` is the one that runs, whichever you just upgraded.
+
+| Channel | Upgrade with | The `rwv` it left |
+|---|---|---|
+| Install script | `curl -fsSL https://cwalv.github.io/repoweave/install.sh \| sh`, with `VERSION=<x.y.z>` before `sh` for another release | A file in `~/.local/bin`, or in `INSTALL_DIR` |
+| Homebrew | `brew update && brew upgrade cwalv/tap/repoweave` | Under the Homebrew prefix, in a `Cellar` directory |
+| pip | `pip install --upgrade repoweave` | A file in the `bin` of the environment pip ran in |
+| pipx | `pipx upgrade repoweave` | A link in `~/.local/bin` into the `pipx` environment |
+| uv tool | `uv tool upgrade repoweave` | A link in `~/.local/bin` into the `uv` tool environment |
+| `cargo install --git` | `cargo install --git https://github.com/cwalv/repoweave --tag v<x.y.z>` | A file in `~/.cargo/bin` |
+| Release archive | Download the new archive and copy `rwv` and `rwv-each` over the old ones | Wherever you copied it |
+
+To tell which channel installed the `rwv` that runs, list every copy on `PATH` in the order they are found and follow the first:
+
+```bash
+type -a rwv
+readlink -f "$(command -v rwv)"
+```
+
+A path under `Cellar` is Homebrew's, `~/.cargo/bin` is Cargo's, and a link into a `pipx` or `uv` environment is that tool's. A file in `~/.local/bin` or a `bin` directory of an environment is the install script's, a release archive's or pip's; `pip show repoweave` answers for pip. Each tool also lists what it installed: `brew list --versions repoweave`, `pipx list`, `uv tool list`, `cargo install --list`.
+
+The install script replaces only a file that is a repoweave binary, and refuses a link, such as the one `pipx` or `uv tool` left, naming it. It installs into `~/.local/bin` (or `INSTALL_DIR`) and never into another tool's directory, so running it over a Homebrew install writes a second `rwv` into `~/.local/bin`; where that directory comes first on `PATH`, the Homebrew copy is shadowed, and `brew upgrade` then appears to do nothing. Two copies show up in `type -a rwv`. Remove the one you did not mean through its own channel (`brew uninstall repoweave`, `pip uninstall repoweave`, `pipx uninstall repoweave`, `uv tool uninstall repoweave`, `cargo uninstall repoweave`, or `rm` for the script's and an archive's), then upgrade through the one you keep. `rwv-each` is installed beside `rwv` by every channel and shadows the same way.
+
+Homebrew 6.0 and later load a formula from a tap other than its own only once you trust it, and refuse with an untrusted-tap message until you do. If `brew upgrade cwalv/tap/repoweave` refuses that way, trust the formula, or the whole tap, and run it again:
+
+```bash
+brew trust --formula cwalv/tap/repoweave
+brew upgrade cwalv/tap/repoweave
+```
+
+`brew trust cwalv/tap` trusts every formula in the tap instead; Homebrew's own advice is to trust the specific formula you need. Homebrew's [tap trust page](https://docs.brew.sh/Tap-Trust) holds the rules.
+
 Every release channel installs two executables side by side: `rwv`, and `rwv-each`, the bundled [`rwv each`](../reference/rwv-each.md) plugin. An upgrade by hand from a release archive copies both into the same directory; copying `rwv` alone leaves `rwv each` an [unknown verb](../reference/refusals.md#unknown-verb). Releases before 0.25.0 also installed an executable named generate-explain beside `rwv`, which only maintains this project's own documentation; `rm` it.
 
 If you wrote your own `rwv-each`, as earlier versions of [run a command across repos](./run-a-command-across-repos.md) showed at `~/.local/bin/rwv-each`, rename it to another verb before upgrading:

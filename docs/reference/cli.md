@@ -110,7 +110,7 @@ A clone that left any member exits with status `3` ([Exit status](#exit-status))
 | `--init-manifest` | The repository holds no `rwv.toml` (an empty one included): write the skeleton `rwv.toml`, recording `--history` (required with this flag, as `rwv init` requires it) as its top-level `history`, and the lock merge driver's attribute line (`rwv.lock merge=rwv-lock`), commit those and nothing else as one commit (the first, for an empty repository), then clone as usual. A repository that already has an `rwv.toml` refuses (`inapplicable-flag`). Without the flag, a repository that has none refuses (`not-a-project`), leaving nothing on disk, and prints this exact line |
 | `--allow-non-empty-dir` | Clone into a non-empty directory that is not a workspace |
 | `--role <role>`, `--repo <selector>` | Clone only the members they name, in the shared selector grammar; a member left out is not listed. The choice is this run's alone: nothing records it, so the next `rwv update` clones them. A selector naming no member refuses (`selector-matched-nothing`) before any member is cloned, leaving nothing on disk |
-| `-j N` | Parallel per-repo workers (default: `min(nproc, 8)`; `-j 1` for serial execution) |
+| `-j N`, `--jobs N` | Parallel per-repo workers (default: `min(nproc, 8)`; `-j 1` for serial execution) |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
 | `--no-materialize` | Skip the install hooks of the activation a clone performs; `.rwv-active` and the weave-root links are still written. With a project already active, a clone activates nothing and the flag has no effect |
 
@@ -393,7 +393,7 @@ Fetch, fast-forward the project branch to its upstream, then update the members 
 | `--continue` | Resume the pull a conflict stopped, from the workspace it runs in. `--merge-upstream` and `--reset-to-upstream` are refused beside it (`inapplicable-flag`), naming `rwv pull --continue` |
 | `--allow-conflict-markers <path>` | With `--continue`, accept the conflict-marker lines a file marked resolved holds in this path of a repo, as a file that holds such lines on purpose does; repeat per path. Without it, a file marked resolved that still holds a marker refuses the resume (`conflict-markers-left`), naming the repo, path and line |
 | `--abandon-interrupted` | Needs `--continue`. End each write this operation began that a kill or a failed step cut short and that can no longer be finished, because the checkout moved after it: the checkout is left as it stands, what the write held is kept as a restore point (`rwv restore-point list`), and the continue goes on. Without it, such a write refuses the continue (`interrupted-write-moved`), naming this flag and `rwv abort` |
-| `-j N` | Parallel per-repo workers (default: `min(nproc, 8)`) |
+| `-j N`, `--jobs N` | Parallel per-repo workers (default: `min(nproc, 8)`) |
 | `--json` | Structured output: one JSON envelope with the fetch's records (`fetched`), the project branch's (`project`) and the update's (`outcomes`) |
 | `--no-materialize` | As for `rwv update` |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
@@ -455,7 +455,7 @@ A merge or rebase of the project repo that merges `rwv.toml` as text without a c
 | `--abandon-interrupted` | Needs `--continue`. End each write this operation began that a kill or a failed step cut short and that can no longer be finished, because the checkout moved after it: the checkout is left as it stands, what the write held is kept as a restore point (`rwv restore-point list`), and the continue goes on. Without it, such a write refuses the continue (`interrupted-write-moved`), naming this flag and `rwv abort` |
 | `--take-as-finished` | Needs `--continue`. Take the branch of each repo whose rebase result no record of the rebase accounts for (its plan edited by hand, its record file deleted, a commit the rebase did not make) as the integration's result, as it stands: the relock pins it, no pin elsewhere is moved by a guess at which commit became which, the operation records the tip it took for that repo, and the rebased restore point of the tip the rebase left outlives the operation. A carry's result is not taken this way. Without it, such a result refuses the continue (`replay-unrecorded`), naming this flag and `rwv abort` |
 | `--json` | Structured output: one JSON envelope |
-| `-j N` | Parallel per-repo steps (default: 1, unlike the other per-repo verbs' `min(nproc, 8)`: each repo's rebase or merge runs that repo's VCS hooks (for git: pre-rebase, post-checkout, post-rewrite and post-merge), which may print to the terminal or prompt on it, so run side by side they would share it) |
+| `-j N`, `--jobs N` | Parallel per-repo steps (default: 1, unlike the other per-repo verbs' `min(nproc, 8)`: each repo's rebase or merge runs that repo's VCS hooks (for git: pre-rebase, post-checkout, post-rewrite and post-merge), which may print to the terminal or prompt on it, so run side by side they would share it) |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
 `--json` prints `{"$schema": "...", "outcomes": [], "placements": [...], "members": [...], "complete": ..., "refused": [...], "advisories": [...]}`: `placements` says how the files of each checkout the sync moved were placed, `members` lists the checkouts a dropped entry pruned or failed to prune, `refused` carries each judged line with its choices, and `advisories` carries `derived-state-stale` when the take-in changed a materialized input. See `rwv explain sync`.
@@ -484,7 +484,7 @@ A member with a remote also reports each commit that some project's live lock pi
 | Flag | Effect |
 |---|---|
 | `--role` / `--repo` | Selector filters (see [Selector grammar](#selector-grammar)). A selector narrows the fetch to the members it names and leaves the project repo out |
-| `-j N` | Parallel per-repo workers (default: `min(nproc, 8)`; `-j 1` for serial execution) |
+| `-j N`, `--jobs N` | Parallel per-repo workers (default: `min(nproc, 8)`; `-j 1` for serial execution) |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
 | `--project <name>` | Fetch this project instead of the active one (does not change `.rwv-active`) |
 
@@ -511,7 +511,7 @@ A member on its branch behind the pin is fast-forwarded to it; one ahead of it s
 | Flag | Effect |
 |---|---|
 | `--role` / `--repo` | Selector filters (see [Selector grammar](#selector-grammar)). A run with a filter does not record the branch the workspace aligned for |
-| `-j N` | Parallel per-repo workers (default: `min(nproc, 8)`; `-j 1` for serial execution) |
+| `-j N`, `--jobs N` | Parallel per-repo workers (default: `min(nproc, 8)`; `-j 1` for serial execution) |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
 | `--project <name>` | Update this project instead of the active one (does not change `.rwv-active`). A project the weave root does not present moves none of the members it shares with the one it does, as set out below |
 | `--no-materialize` | Skip the install hooks of the activation an update performs when it selects the weave's only project; `.rwv-active` and the weave-root links are still written. With a project already active, an update activates nothing and the flag has no effect |
@@ -534,7 +534,7 @@ The lock records the members the run advanced and no others, every other pin as 
 |---|---|
 | `--remote` | Selects this form |
 | `--role` / `--repo` | Selector filters; they select the members advanced and recorded |
-| `-j N` | Parallel per-repo workers (default: min(nproc, 8)) |
+| `-j N`, `--jobs N` | Parallel per-repo workers (default: min(nproc, 8)) |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
 | `--merge-upstream` | Merge each acted-on member branch that has diverged from its upstream, and each branch a commit of the unpushed range declares, as refs. A path the member declares derived (`<path> merge=rwv-ours`) that both sides changed takes the upstream's version, as a rebase onto the upstream would. Needs `--remote` |
 | `--reset-to-upstream <repo>` | Move this member's branch to its upstream, keeping the tip it leaves in a restore point; repeat per repo. Refused where the upstream is gone, a record lands into the branch, or the checkout has edits. Needs `--remote` |
@@ -610,7 +610,7 @@ Land the checked-out feature into the branch its record lands into (its target),
 | `--take-as-finished` | Needs `--continue`. Take the branch of each repo whose rebase result no record of the rebase accounts for (its plan edited by hand, its record file deleted, a commit the rebase did not make) as the integration's result, as it stands: the relock pins it, no pin elsewhere is moved by a guess at which commit became which, the operation records the tip it took for that repo, and the rebased restore point of the tip the rebase left outlives the operation. A carry's result is not taken this way. Without it, such a result refuses the continue (`replay-unrecorded`), naming this flag and `rwv abort` |
 | `--discard-unpublished` | Only with `--continue` at a retire stopped over what its stores hold, which that stop lists; anywhere else it is refused (`inapplicable-flag`). Retire the workweave even where a submodule store one of its checkouts keeps holds what no remote is confirmed to have, as `rwv workweave delete --discard-unpublished` does |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
-| `-j N` | Parallel per-repo steps (default: 1, unlike the other per-repo verbs' `min(nproc, 8)`: each repo's rebase, merge or fast-forward runs that repo's VCS hooks (for git: pre-rebase, post-checkout, post-rewrite and post-merge), which may print to the terminal or prompt on it, so run side by side they would share it) |
+| `-j N`, `--jobs N` | Parallel per-repo steps (default: 1, unlike the other per-repo verbs' `min(nproc, 8)`: each repo's rebase, merge or fast-forward runs that repo's VCS hooks (for git: pre-rebase, post-checkout, post-rewrite and post-merge), which may print to the terminal or prompt on it, so run side by side they would share it) |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
 **A target that moved.** A target or receiving branch another verb moved after the landing read it, or a checkout there switched to another branch, stops the landing as `target` `moved mid-operation`, with its op record kept; `rwv abort` restores every ref the landing moved and leaves the others where they stand, then `rwv land` judges the new tips. `--continue` refuses it.
@@ -684,7 +684,7 @@ The record is published as one commit on the push target's records branch as las
 | `--role` / `--repo` | Select the repos the push acts on; `projects/<name>` names the project repo. A `dependency` or `reference` repo is pushed only when one names it |
 | `--branch <W>` | Push weave branch `W` instead of the checked-out one, judging each member by `W`'s record, lock and branches |
 | `--overwrite <repo>` | Replace this repo's diverged push branch: its remote tip is kept as a restore point (where a `rebased` restore point of rwv's own rebase already holds it, that one serves, and it is dropped once the push lands), the replacement is leased to that tip, and it is refused (`pin` `would be unreachable`) while a live lock pins a commit that, once replaced, no remote-tracking branch of the repo reaches (for a published project branch's lock) or nothing reaches (for a local one). The lock of the project branch this push replaces, by a fast-forward or by its own `--overwrite`, is exempt. Never a branch some weave branch declares, nor a declared-mode project branch (`protected`). Repeat per repo; the project repo is `projects/<name>`. A refused push that offers the republish prints it as one line naming every repo that needs it, with the `--overwrite` flags the refused run was given |
-| `-j N` | Parallel fetch and push (up to N concurrent for member repos; project repo always last and serial). Default: 1, because every push authenticates and runs the repo's pre-push hook: concurrent pushes would contend for one terminal's credential prompts and run those hooks side by side. The default push set is already narrowed to writable roles, so there is less to parallelize than in a fetch |
+| `-j N`, `--jobs N` | Parallel fetch and push (up to N concurrent for member repos; project repo always last and serial). Default: 1, because every push authenticates and runs the repo's pre-push hook: concurrent pushes would contend for one terminal's credential prompts and run those hooks side by side. The default push set is already narrowed to writable roles, so there is less to parallelize than in a fetch |
 | `--json` | Structured output: one JSON envelope, whatever `-j` is |
 | `--dry-run` | Print the push plan without pushing. It runs the pruning fetch the push runs, so its verdict is the push's: a refusal the push would make is refused, and a remote the fetch cannot complete refuses as `push-branch` `unconfirmed`. Nothing is written but what a fetch writes |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
