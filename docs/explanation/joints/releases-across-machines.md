@@ -42,24 +42,24 @@ The verbs that write the lock (`rwv lock`, `rwv lock --commit`, and `rwv member 
 
 ## Branch records
 
-The records branch is published with the project and read by every machine (see [Records and modes](./branch-records.md)). An rwv reads an entry it cannot parse as `unreadable`, for that branch only; the other branches read as usual. A merge or publish keeps the entry's bytes as they were. Only `rwv branch set-mode`, run on that branch, rewrites the entry. Until then the older rwv judges the branch as a declared branch.
+The records branch is published with the project and read by every machine (see [Records and modes](./branch-records.md)). An rwv reads an entry it cannot parse, one a newer rwv wrote with a key or mode it does not know or one that is damaged, as [`target/unreadable`](../../reference/refusals.md#targetunreadable), for that branch only; the other branches read as usual. A merge or publish keeps the entry's bytes as they were. A verb that aligns the workspace to that branch while it is checked out refuses, naming the release that wrote the entry and `rwv branch set-mode`, and `rwv status` reports the alignment as unread. No verb rewrites the entry except `rwv branch set-mode`, run on purpose: upgrading reads it instead.
 
 ## Machine-local state
 
 Each workspace also keeps files and refs that are not shared between machines: `.rwv-active`, the `.rwv-workweave` marker, the workweave index, the workspace's alignment state, `.rwv-owned-digests`, `.rwv-op` and its lease, claims, and the refs under `refs/rwv/`. [Formats](../../reference/formats.md) describes each one. They belong to the release that runs in that workspace.
 
-**Downgrading is not supported.** Once a newer rwv has run in a weave, running an older one there is outside the promise above. What the older one does with state the newer one wrote depends on the file:
+**Downgrading is not supported.** Once a newer rwv has run in a weave, an older one there meets state it may not read. Where a file holds only fields or values the older rwv does not know, it refuses, naming the field and the upgrade, and writes nothing; where a file is damaged some other way, it keeps the repair that file has always had. Per file:
 
 | State | What an older rwv does with a newer release's |
 |---|---|
 | `.rwv-op`, `.rwv-op-lease` | Every verb refuses as [`unreadable-op-record`](../../reference/doctor-findings.md#unreadable-op-record). Only `rwv abort --discard-unreadable-record` removes them, and it moves nothing back. |
 | Landing claims | A landing into that target refuses as [`claim-unreadable`](../../reference/doctor-findings.md#claim-unreadable). Only `--release-unreadable-claims` releases them. |
 | A checkout's own records | A verb that would write the checkout refuses. |
-| `.rwv-owned-digests` | Every verb that decides from it refuses as [`unreadable-owned-state`](../../reference/doctor-findings.md#unreadable-owned-state). `rwv materialize` or `rwv activate` empties it and records what is on disk as rwv's own. |
-| The workweave index | Verbs refuse as [`unreadable-workweave-index`](../../reference/doctor-findings.md#unreadable-workweave-index). Plain `rwv doctor --fix` rebuilds it from the markers on disk, dropping the recorded basedir, anything the newer release recorded that the markers do not hold, and any workweave without a usable marker. |
-| `.rwv-workweave` | A field the older rwv does not know is ignored, and dropped the next time anything rewrites the marker. A marker it cannot read but that names its primary and project is migrated as [`legacy-workweave-marker`](../../reference/doctor-findings.md#legacy-workweave-marker). Ordinary verbs run in the workweave also restore it from the index, keeping only its primary, project, parent and name. |
-| The workspace's alignment state | Read as absent. `rwv update` and `rwv switch --detach` then write it afresh, losing a branch rename the newer release had begun. |
-| `refs/rwv/*` | A ref whose name the older rwv does not recognize is reported as [`unrecognized-starting-state-ref`](../../reference/doctor-findings.md#unrecognized-starting-state-ref), and plain `rwv doctor --fix` deletes it. It first keeps the commit as a restore point, but only if no branch reaches it. |
+| `.rwv-owned-digests` | Every verb that decides from it refuses as [`unreadable-owned-state`](../../reference/doctor-findings.md#unreadable-owned-state), naming the upgrade; `rwv materialize` and `rwv activate`, which rebuild a damaged one, refuse to rebuild it. |
+| The workweave index | Verbs refuse as [`unreadable-workweave-index`](../../reference/doctor-findings.md#unreadable-workweave-index) `newer`, naming the upgrade, and `rwv doctor --fix` does not rebuild it. A damaged index is `rebuildable`, and `rwv doctor --fix` rebuilds it from the markers on disk, except while a workweave's marker is a newer rwv's. |
+| `.rwv-workweave` | Refused as [`unreadable-marker`](../../reference/doctor-findings.md#unreadable-marker), naming the upgrade. Nothing rewrites it: not `rwv doctor --fix`, and not the restore from the index that verbs run in a workweave. |
+| The workspace's alignment state | Every verb that reads it refuses as [`newer-workspace-state`](../../reference/refusals.md#newer-workspace-state), naming the upgrade; `rwv status` reports the alignment as unread. A damaged one reads as absent, and the next `rwv update` writes it afresh. |
+| `refs/rwv/*` | A ref whose name the older rwv does not recognize is reported as [`unrecognized-starting-state-ref`](../../reference/doctor-findings.md#unrecognized-starting-state-ref) and left; only `rwv doctor --fix --drop-unrecognized-refs` removes it, keeping its commit as a restore point first. |
 | `.rwv-active` | [`unreadable-active-project`](../../reference/doctor-findings.md#unreadable-active-project); `rwv doctor --fix` removes it and `rwv activate` replaces it. |
 
-To go back to an older release, use a weave the newer one has not run in: clone the project afresh with the older `rwv`. A newer rwv's shared files are then refused as described above, so that older rwv cannot act on them as if it understood them.
+These refusals bind only releases that make them; a release before them may rebuild or rewrite such state instead. To go back to an older release, use a weave the newer one has not run in: clone the project afresh with the older `rwv`.
