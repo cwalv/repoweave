@@ -354,6 +354,8 @@ rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a t
 
 When another machine's newer rwv wrote the project, upgrade this machine's `rwv` (see [Install the new binaries](#install-the-new-binaries)) rather than removing the key: `rwv doctor --fix` removes every key the running rwv does not read, and the next commit carries the removal to every machine. An unknown field in `rwv.lock` is refused the same way, and the same upgrade answers it; `rwv lock` would write the lock afresh without the field.
 
+A value this rwv has no spelling for, in a key it does read (a `role`, `type` or `history` a newer release added, in `rwv.toml` or `rwv.lock`, or an integration setting), is refused the same way: the message says the file holds a value this rwv does not know, a typo or written by a newer rwv than the one running, and the same upgrade answers it.
+
 ## Branches in the pre-flat shape
 
 A release drops the repair arms for on-disk states older than some version. The one state whose absence of repair is not silent is a workweave's branch name occupied by branches of the shape `<project>--<name>/<segment>`: `rwv workweave create` and `rwv update` refuse with `pre-flat-branch-shape` and name the bridge version, the newest release that still migrates them. Install it, run `rwv doctor --fix --all` until `rwv doctor --all` reports clean, then install the newer rwv again.

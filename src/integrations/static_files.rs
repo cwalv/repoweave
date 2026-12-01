@@ -350,6 +350,18 @@ mod tests {
     }
 
     #[test]
+    fn a_from_this_rwv_does_not_know_is_refused_as_a_newer_rwvs() {
+        let said = match parse("files = [{ path = \"a.md\", from = \"elsewhere\" }]\n") {
+            Ok(_) => panic!("the unknown `from` loaded"),
+            Err(err) => err.to_string(),
+        };
+        assert!(
+            said.contains("a value this rwv does not know: a typo, or written by a newer rwv"),
+            "{said}"
+        );
+    }
+
+    #[test]
     fn a_plain_string_and_a_table_without_from_surface_the_weaves_copy() {
         let cfg = parse("files = [\"turbo.json\", { path = \"nx.json\" }]").unwrap();
         let copies: Vec<_> = cfg.files.iter().map(|f| f.surfaced().copy()).collect();

@@ -1308,6 +1308,22 @@ pub fn written_by_a_newer_rwv() -> String {
     )
 }
 
+/// What a parse failure says when its cause is a value this binary has no
+/// spelling for: serde's unknown-variant text, a role or a patch mode that
+/// names no variant. The retired role spelling has its own migration sentence
+/// and is not one a newer release wrote.
+fn unknown_value_remedy(file: &str, cause: &str) -> Option<String> {
+    let unknown = cause.contains("unknown variant")
+        || cause.contains("is not a recognized role")
+        || cause.contains("unknown patch mode");
+    (unknown && !cause.contains(&Role::legacy_spelling_hint())).then(|| {
+        format!(
+            "{file} holds a value this rwv does not know: a typo, or {}",
+            written_by_a_newer_rwv()
+        )
+    })
+}
+
 impl UnknownManifestKeys {
     /// One line per key: where it stood, and the verb that writes what it
     /// meant, where one does.
@@ -1577,7 +1593,14 @@ impl IntegrationConfig {
     /// callers can surface the parse error rather than silently falling back
     /// to a default.
     pub fn settings<T: serde::de::DeserializeOwned>(&self) -> Result<T, toml::de::Error> {
-        toml::Value::Table(self.settings.clone()).try_into()
+        toml::Value::Table(self.settings.clone())
+            .try_into()
+            .map_err(|e: toml::de::Error| {
+                match unknown_value_remedy(Manifest::FILE_NAME, &e.to_string()) {
+                    Some(remedy) => serde::de::Error::custom(format!("{}; {remedy}", e.message())),
+                    None => e,
+                }
+            })
     }
 
     /// Convenience constructor: parse an `IntegrationConfig` from a TOML string.
@@ -2623,6 +2646,10 @@ impl Manifest {
         } else {
             anyhow::Error::new(e)
         };
+        let annotated = match unknown_value_remedy(Self::FILE_NAME, &format!("{annotated:#}")) {
+            Some(remedy) => annotated.context(remedy),
+            None => annotated,
+        };
         Err(annotated.context(Self::unparseable_hint()))
     }
 
@@ -2921,7 +2948,8 @@ impl LockFile {
         serde_json::from_str(content).map_err(|e| {
             let unknown = Self::unknown_fields(content);
             let remedy = match unknown.as_slice() {
-                [] => Self::unparseable_hint(),
+                [] => unknown_value_remedy("rwv.lock", &e.to_string())
+                    .unwrap_or_else(Self::unparseable_hint),
                 _ => format!(
                     "rwv.lock holds {}, which this rwv does not read: {}",
                     unknown.join(", "),
@@ -5245,6 +5273,28 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
             );
             assert!(!said.contains("rwv lock`"), "{said}");
         }
+    }
+
+    #[test]
+    fn a_lock_value_this_rwv_does_not_know_is_refused_as_a_newer_rwvs() {
+        let text = r#"{"repositories": {"github/acme/app": {"type": "fossil", "url": "https://github.com/acme/app.git", "version": "0123456789012345678901234567890123456789"}}}"#;
+        let said = format!("{:#}", LockFile::from_json_str(text).unwrap_err());
+        assert!(
+            said.contains(
+                "rwv.lock holds a value this rwv does not know: a typo, or written by a newer \
+                 rwv than this one"
+            ),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn the_retired_role_spelling_is_not_called_a_newer_rwvs_value() {
+        let text = "[repositories.\"github/acme/app\"]\ntype = \"git\"\n\
+                    url = \"https://github.com/acme/app.git\"\nbranch = \"main\"\n\
+                    role = \"primary\"\n";
+        let said = format!("{:#}", Manifest::from_toml_str(text).unwrap_err());
+        assert!(!said.contains("newer rwv"), "{said}");
     }
 
     fn nearest_manifest_key(unknown: &str) -> Option<String> {

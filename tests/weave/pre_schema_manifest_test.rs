@@ -677,6 +677,66 @@ fn unknown_keys_are_removed_by_the_repair_and_the_named_setters_write_what_was_m
     );
 }
 
+/// A value of a known key that this rwv has no spelling for is a new meaning
+/// of that key, which an older rwv refuses rather than ignores, saying a newer
+/// rwv may have written it and the remedy is to upgrade. One row per
+/// value-bearing family of `rwv.toml`.
+#[test]
+fn a_value_this_rwv_does_not_know_is_refused_as_a_newer_rwvs_in_every_family() {
+    let rows: [(&str, String); 6] = [
+        (
+            "role",
+            NEW_MANIFEST.replace("role = \"owned\"", "role = \"shared\""),
+        ),
+        (
+            "type",
+            NEW_MANIFEST.replace("type = \"git\"", "type = \"fossil\""),
+        ),
+        (
+            "member history",
+            NEW_MANIFEST.replace("role = \"owned\"", "role = \"owned\"\nhistory = \"squash\""),
+        ),
+        (
+            "top-level history",
+            format!("history = \"squash\"\n{NEW_MANIFEST}"),
+        ),
+        (
+            "cargo patch",
+            format!("{NEW_MANIFEST}\n[integrations.cargo-workspace]\npatch = \"someday\"\n"),
+        ),
+        (
+            "cargo patch surface",
+            format!(
+                "{NEW_MANIFEST}\n[integrations.cargo-workspace]\npatch-surface = \"somewhere\"\n"
+            ),
+        ),
+    ];
+    for (family, manifest) in rows {
+        let tmp = common::tempdir().unwrap();
+        let weave = weave_committing(tmp.path(), &manifest);
+        let out = rwv(&weave)
+            .args(if family.contains("cargo") {
+                ["doctor", "--all"]
+            } else {
+                ["lock", "--dirty"]
+            })
+            .output()
+            .unwrap();
+        let stderr = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stderr),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            stderr.contains(
+                "holds a value this rwv does not know: a typo, or written by a newer rwv than \
+                 this one"
+            ) && stderr.contains("upgrade"),
+            "{family}: {stderr}"
+        );
+    }
+}
+
 /// A key the working file gained and HEAD's file lacks is kept in a restore point
 /// of the checkout before the repair removes it.
 #[test]
