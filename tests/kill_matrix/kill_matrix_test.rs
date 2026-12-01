@@ -4183,6 +4183,63 @@ fn a_refused_abort_restores_the_rest_and_an_abandon_keeps_a_restore_point() {
     assert!(failed.is_empty(), "{failed}");
 }
 
+/// After an abort stopped at a write the operator moved, the operation's
+/// `--continue` names that write first and `--abandon-interrupted` on it ends
+/// the write; the abort's mark on the record then refuses the continue as
+/// contradicting it, and `rwv abort` finishes rolling back.
+#[test]
+fn a_continue_after_an_abort_stopped_at_a_moved_write_meets_the_write_then_the_mark() {
+    let shape = shape("land_linear");
+    let mut steps = (shape.setup)();
+    steps.push(settled(
+        shape,
+        Step::rwv_paused(&seat_w1(), LAND, "advance-marked", "held"),
+    ));
+    steps.push(Step::kill("held"));
+    steps.push(Step::git(
+        &a(),
+        Repo::App,
+        &["switch", "-q", "-c", "hotfix"],
+    ));
+    steps.push(settled(
+        shape,
+        Step::rwv(&seat_w1(), &["abort"])
+            .expect(Exit::refuses_kind(RefusalKind::InterruptedWriteMoved)),
+    ));
+    steps.push(
+        Step::rwv(&seat_w1(), LAND_CONTINUE)
+            .expect(Exit::refuses_kind(RefusalKind::InterruptedWriteMoved))
+            .claim(Claim::OutputContains(
+                "land --continue --abandon-interrupted",
+            )),
+    );
+    steps.push(settled(
+        shape,
+        Step::rwv(&seat_w1(), &["land", "--continue", "--abandon-interrupted"])
+            .expect(Exit::refuses_kind(RefusalKind::ResumeContradictsRecord))
+            .claim(Claim::OutputContains(
+                "ended the interrupted write of the checkout",
+            ))
+            .claim(Claim::OutputContains("rwv abort")),
+    ));
+    steps.push(settled(
+        shape,
+        Step::rwv(&seat_w1(), &["abort"]).expect(Exit::Succeeds),
+    ));
+    steps.push(
+        Step::rwv(&a(), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("in progress")),
+    );
+    let report = scenario_runner::run(Scenario {
+        name: "a continue after an abort stopped at a moved write meets the write then the mark",
+        seed: default_seed(),
+        steps,
+    });
+    let failed = failures(&report);
+    assert!(failed.is_empty(), "{failed}");
+}
+
 /// The shape's verb killed inside a bracketed write in `repo`'s checkout at
 /// `at`, which the operator then switches to a branch of their own: the
 /// write cannot be finished, so the `--continue` refuses naming

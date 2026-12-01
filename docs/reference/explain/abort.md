@@ -248,7 +248,10 @@ doing what the plan named stops at that write and exits non-zero.
 
 Once `abort` begins it marks the operation's record, so an abort that refuses
 or is interrupted leaves an operation only `rwv abort` takes up: `--continue`
-refuses it (`resume-contradicts-record`).
+refuses it (`resume-contradicts-record`). Where the abort stopped at a write a
+kill cut short that can no longer be finished, `--continue` refuses first by
+naming that write (`interrupted-write-moved`); `--abandon-interrupted` on it
+ends the write, and the refusal above follows.
 
 ## Exit codes
 
