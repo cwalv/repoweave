@@ -365,3 +365,42 @@ fn a_hook_error_does_reach_json_as_integration_failed() {
         "a check() that returns Err is the runner's only kind"
     );
 }
+
+#[test]
+fn static_files_config_rejected_findings_state_no_fix() {
+    use repoweave::integration::IssueKind;
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "NOTES.md", "notes\n");
+
+    let mut manifest = Manifest::from_toml_str(
+        "[repositories.\"github/acme/plain\"]\ntype = \"git\"\n\
+         url = \"https://github.com/acme/plain.git\"\nbranch = \"main\"\nrole = \"owned\"\n\
+         [integrations.static-files]\nenabled = true\nfiles = [\"NOTES.md\", \"GONE.md\"]\n\
+         [workweave]\nlink = [\"NOTES.md\"]\n",
+    )
+    .unwrap();
+    let workweave = manifest.workweave.take().expect("workweave section parses");
+
+    let integrations: Vec<&dyn Integration> = vec![&StaticFiles];
+    let project = ProjectName::new("test-project").unwrap();
+    let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
+    let session = WorkspaceSession::new(root);
+    let ctx_base =
+        IntegrationContextBase::new(&session, &project, &detection_cache, Some(&workweave));
+    let issues = run_checks(&integrations, &manifest, &ctx_base);
+
+    let rejected: Vec<_> = issues
+        .iter()
+        .filter(|issue| issue.kind == IssueKind::ConfigRejected)
+        .collect();
+    assert!(
+        rejected.len() >= 2,
+        "the collision and a missing file: {}",
+        rejected.len()
+    );
+    assert!(
+        rejected.iter().all(|issue| !issue.safe_to_fix),
+        "a finding whose kind is never fixed does not state it is safe to fix"
+    );
+}

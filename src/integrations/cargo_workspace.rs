@@ -847,7 +847,7 @@ impl Integration for CargoWorkspace {
                 severity: Severity::Error,
                 message: nested_workspace_error(&nested_conflicts, &cfg).into(),
                 kind: IssueKind::ConfigRejected,
-                safe_to_fix: true,
+                safe_to_fix: false,
             });
         }
 

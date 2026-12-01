@@ -307,7 +307,7 @@ impl Integration for StaticFiles {
                 severity: Severity::Error,
                 message: collision_message(&name, &cfg, &links(ctx)).into(),
                 kind: IssueKind::ConfigRejected,
-                safe_to_fix: true,
+                safe_to_fix: false,
             });
         }
 
@@ -322,7 +322,7 @@ impl Integration for StaticFiles {
                     severity: Severity::Warning,
                     message: missing_message(file, &cfg).into(),
                     kind: IssueKind::ConfigRejected,
-                    safe_to_fix: true,
+                    safe_to_fix: false,
                 });
             }
         }
