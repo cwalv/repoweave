@@ -51,7 +51,7 @@ A YAML manifest at `projects/<name>/rwv.yaml` is not read. A project directory h
 
 There is no `--fix` arm. The manifest is yours — the comments and the key order in it are things you wrote, and neither has a mechanical translation between the two formats. A conversion that guessed at them would hand back a file you would have to audit line by line anyway.
 
-`rwv.toml` accepts only the top-level key `history` and three top-level tables: `repositories`, `integrations`, and `workweave`. Every table is strict at every depth: a key no table takes is refused wherever it stands (see [Unknown keys](#unknown-keys)). Project identity comes from the `projects/<name>/` directory path rather than a `[project]` table, and the legacy `[lock]` table is retired because `rwv.lock` always records 40-character commit SHAs: a file holding one does not load, and `rwv doctor --fix` removes the table, committing only that.
+`rwv.toml` accepts only the top-level keys `history` and `ignore-if-unknown` and three top-level tables: `repositories`, `integrations`, and `workweave`. Every table is strict at every depth: a key no table takes is refused wherever it stands (see [Unknown keys](#unknown-keys)). Project identity comes from the `projects/<name>/` directory path rather than a `[project]` table, and the legacy `[lock]` table is retired because `rwv.lock` always records 40-character commit SHAs: a file holding one does not load, and `rwv doctor --fix` removes the table, committing only that.
 
 ### `repositories` entries
 
@@ -153,10 +153,33 @@ Both lists default to empty and only apply to gitignored artifacts (secrets, loc
 A key no table of `rwv.toml` takes is refused wherever it stands: at the top level, in a member entry, in `[workweave]`, in an `[integrations]` table, or in a table nested in an integration's settings. Where the file would load without such keys, every verb that reads it refuses with [`unparseable-project`](./doctor-findings.md#unparseable-project) `unknown-key`, naming each key with its line and the key it is nearest to:
 
 ```
-rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix` removes it, keeping the checkout as a restore point, then `rwv workweave set-link .env` writes what was meant
+rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix --drop-unknown-keys` removes it, keeping the checkout as a restore point, then `rwv workweave set-link .env` writes what was meant
 ```
 
-Each such key is a typo, or was written by a newer rwv than the one reading the file: a setting a newer release added is refused by an older one, never read as absent. Where another machine's newer rwv wrote it, the remedy is to upgrade (see [Upgrade rwv](../how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote)). `rwv doctor --fix` keeps the checkout as a restore point (`rwv restore-point list`), removes the keys and commits only that removal; it never renames a key. Where a key is nearest one a verb writes, the refusal names that verb filled with the value written under it (`branh = "dev"` in a member entry names `rwv member set-branch <member> dev`).
+Each such key is a typo, or was written by a newer rwv than the one reading the file: a setting a newer release added is refused by an older one, never read as absent, unless the file lists it in `ignore-if-unknown` (below). Where another machine's newer rwv wrote it, the remedy is to upgrade (see [Upgrade rwv](../how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote)). `rwv doctor --fix --drop-unknown-keys` keeps the checkout as a restore point (`rwv restore-point list`), removes the keys and commits only that removal; it never renames a key, and `rwv doctor --fix` alone leaves them. Where a key is nearest one a verb writes, the refusal names that verb filled with the value written under it (`branh = "dev"` in a member entry names `rwv member set-branch <member> dev`).
+
+### `ignore-if-unknown`
+
+A top-level list of the keys an rwv that does not know them reads as absent rather than refusing:
+
+```toml
+ignore-if-unknown = [
+    "repositories.*.mirror",
+    "workweave.scratch-patterns",
+]
+```
+
+Each entry is a dotted key path, quoted where a bare key cannot spell a name, with an unquoted `*` standing for any one member, integration, map key or array element. It names one key, and whatever the key holds goes with it. An rwv reading the file:
+
+- reads a key it knows as it always does, listed or not: the list never hides a known key;
+- refuses a retired key, listed or not, naming `rwv doctor --fix`;
+- reads a key it does not know that an entry matches as absent, and reports it: `rwv status` prints one line, and `rwv doctor` a warning, [`ignored-manifest-key`](./doctor-findings.md#ignored-manifest-key), naming the key and the known key it is nearest to;
+- refuses a key it does not know that no entry matches, as [Unknown keys](#unknown-keys) says;
+- refuses an entry that is not a key path; an entry that matches nothing has no effect.
+
+The list is derived: no verb edits it, and a verb that writes `rwv.toml` leaves it naming exactly the keys present that are safe to ignore. A release lists a key it adds only when ignoring it keeps what the operator meant (a key whose absence loosens what rwv guards is never listed, so an older rwv refuses it), and only for a key added after the first release that reads the list. Each write keeps an entry naming a key present that this rwv does not know, and removes an entry naming nothing present or naming a key this rwv knows and does not list. The list is written one entry per line, sorted, and only while it names something; a merge of `rwv.toml` merges it entry by entry, so two branches that each add one keep both.
+
+The list binds only an rwv that reads it. A release before it refuses `ignore-if-unknown` itself as an unknown top-level key, and its `rwv doctor --fix` removes the list with the keys it names (see [Upgrade rwv](../how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote)). No key is listed yet.
 
 ## `rwv.lock` — pinned revisions
 

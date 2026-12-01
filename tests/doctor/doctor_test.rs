@@ -1367,6 +1367,11 @@ mod doctor_json {
             project: String,
             version: String,
         },
+        IgnoredManifestKey {
+            project: String,
+            key: String,
+            nearest: Option<String>,
+        },
         LegacyManifestFormat {
             project: String,
             legacy_path: String,

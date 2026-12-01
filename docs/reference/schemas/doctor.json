@@ -1861,6 +1861,36 @@
         {
           "type": "object",
           "required": [
+            "key",
+            "kind",
+            "project"
+          ],
+          "properties": {
+            "key": {
+              "description": "The key's path in `rwv.toml`, as a TOML reader writes it.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "ignored-manifest-key"
+              ]
+            },
+            "nearest": {
+              "description": "The key this release knows that it is nearest to, if any.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "project": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
             "kind",
             "legacy_path",
             "project"

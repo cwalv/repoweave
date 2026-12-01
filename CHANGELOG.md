@@ -16,6 +16,20 @@ is a typo or was written by a newer rwv than the one running, naming that one's
 version and the upgrade how-to. `rwv.lock` refuses a field it does not read at
 either level the same way, in place of telling you to run `rwv lock`.
 
+### `ignore-if-unknown`: keys an older rwv may read as absent
+
+`rwv.toml` takes a top-level `ignore-if-unknown` list of dotted key paths
+(`*` for any one map key or array element). An rwv that does not know a
+listed key reads it as absent, reporting it in `rwv status` and as the doctor
+warning `ignored-manifest-key`; a known key is read as ever, a retired one
+still refuses, and an unlisted unknown key still refuses. No verb edits the
+list: each write leaves it naming the keys present that are safe to ignore,
+and a merge of `rwv.toml` merges it entry by entry. No key is listed yet. The
+first release that lists one breaks every 0.27.x reader of that project once:
+0.27.x refuses `ignore-if-unknown` as an unknown top-level key, and its `rwv
+doctor --fix` removes the list with the keys it names. Every machine sharing a
+project must run a release that reads the list before one lists a key.
+
 ### Breaking: the `[workweave]` `discard-unrecognized` setting is retired
 
 `rwv workweave set-discard-unrecognized` is removed and refuses naming its

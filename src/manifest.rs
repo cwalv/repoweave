@@ -17,6 +17,7 @@ use std::str::FromStr;
 
 pub(crate) mod census;
 mod edit;
+pub(crate) mod ignore_list;
 
 // ---------------------------------------------------------------------------
 // Newtypes — distinguish semantically different strings at the type level
@@ -1118,11 +1119,38 @@ impl UnknownKey {
         }
     }
 
+    /// The key's path in `rwv.toml`, as a TOML reader writes it.
+    pub fn listed_path(&self) -> String {
+        census::spelled(&self.path)
+    }
+
+    /// The line `rwv status` and `rwv doctor` print for a key this release
+    /// read as absent because `ignore-if-unknown` lists it.
+    pub fn ignored_line(&self) -> String {
+        let nearest = self
+            .nearest()
+            .map(|nearest| format!("; did you mean `{nearest}`?"))
+            .unwrap_or_default();
+        format!(
+            "ignoring `{}`: listed in `{}`, not known to rwv {}{nearest}",
+            self.listed_path(),
+            ignore_list::KEY,
+            env!("CARGO_PKG_VERSION")
+        )
+    }
+
     /// [`Self::spelled`], with the line it stands at where the text is known.
     pub fn located(&self) -> String {
-        match self.line {
+        let at = match self.line {
             Some(line) => format!("{} at line {line}", self.spelled()),
             None => self.spelled(),
+        };
+        match self.key == ignore_list::KEY && self.place != KeyPlace::TopLevel {
+            true => format!(
+                "{at}, a top-level key, which TOML reads into the table above it: it stands \
+                 before the first table"
+            ),
+            false => at,
         }
     }
 
@@ -1256,13 +1284,85 @@ fn integration_keys(name: &str) -> Option<Vec<&'static str>> {
 pub fn drop_unknown_keys(content: &str) -> Option<(String, Vec<UnknownKey>)> {
     let mut document: toml_edit::DocumentMut = content.parse().ok()?;
     let plain: toml::Table = content.parse().ok()?;
-    Manifest::deserialize(toml::Deserializer::new(content)).ok()?;
-    let removed = unknown_keys(content, &plain);
+    let listed = Manifest::deserialize(toml::Deserializer::new(content))
+        .ok()?
+        .ignore_if_unknown;
+    let removed: Vec<UnknownKey> = unknown_keys(content, &plain)
+        .into_iter()
+        .filter(|key| !listed.iter().any(|pattern| pattern.matches(&key.path)))
+        .collect();
     for key in &removed {
         remove_at(document.as_item_mut(), &key.path);
     }
     let text = document.to_string();
     (!removed.is_empty() && Manifest::from_toml_str(&text).is_ok()).then_some((text, removed))
+}
+
+fn put_at(table: &mut toml::Table, path: &[census::Segment], value: toml::Value) {
+    use census::Segment;
+
+    let Some((Segment::Key(last), parents)) = path.split_last() else {
+        return;
+    };
+    let mut at = table;
+    for segment in parents {
+        let next = match segment {
+            Segment::Key(name) => at
+                .entry(name.clone())
+                .or_insert_with(|| toml::Value::Table(toml::Table::new())),
+            Segment::Index(_) => return,
+        };
+        let Some(inner) = next.as_table_mut() else {
+            return;
+        };
+        at = inner;
+    }
+    at.insert(last.clone(), value);
+}
+
+fn set_at(mut item: &mut toml_edit::Item, path: &[census::Segment], value: &toml::Value) {
+    use census::Segment;
+
+    let Some((Segment::Key(key), parents)) = path.split_last() else {
+        return;
+    };
+    for segment in parents {
+        let next = match segment {
+            Segment::Key(name) => item.get_mut(name.as_str()),
+            Segment::Index(index) => item.get_mut(*index),
+        };
+        let Some(next) = next else {
+            return;
+        };
+        item = next;
+    }
+    let Some(written) = format!("v = {value}")
+        .parse::<toml_edit::DocumentMut>()
+        .ok()
+        .and_then(|mut document| document.remove("v"))
+    else {
+        return;
+    };
+    let Some(table) = item.as_table_like_mut() else {
+        return;
+    };
+    match table.get_mut(key) {
+        Some(existing)
+            if existing.as_value().map(|v| v.to_string().trim().to_owned())
+                == written.as_value().map(|v| v.to_string().trim().to_owned()) => {}
+        Some(existing) => {
+            if let (Some(old), Some(new)) = (existing.as_value_mut(), written.as_value()) {
+                let decor = old.decor().clone();
+                *old = new.clone();
+                *old.decor_mut() = decor;
+            } else {
+                *existing = written;
+            }
+        }
+        None => {
+            table.insert(key, written);
+        }
+    }
 }
 
 fn remove_at(mut item: &mut toml_edit::Item, path: &[census::Segment]) {
@@ -2166,6 +2266,25 @@ pub struct Manifest {
     pub workweave: Option<WorkweaveConfig>,
     #[serde(skip)]
     pub(crate) renamed: Vec<(RepoPath, RepoPath)>,
+    #[serde(
+        default,
+        rename = "ignore-if-unknown",
+        deserialize_with = "deserialize_ignore_list"
+    )]
+    pub(crate) ignore_if_unknown: Vec<ignore_list::Pattern>,
+    /// The keys `ignore-if-unknown` names that this release does not know,
+    /// read as absent.
+    #[serde(skip)]
+    pub(crate) ignored: Vec<UnknownKey>,
+}
+
+fn deserialize_ignore_list<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ignore_list::Pattern>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .iter()
+        .map(|entry| ignore_list::Pattern::parse(entry).map_err(serde::de::Error::custom))
+        .collect()
 }
 
 /// One built-in integration's `[integrations.<name>]` framework keys.
@@ -2605,8 +2724,22 @@ impl Manifest {
                 .unwrap_or_default(),
             Err(_) => Vec::new(),
         };
+        let (listed, unknown): (Vec<UnknownKey>, Vec<UnknownKey>) = match &read {
+            Ok(manifest) => unknown.into_iter().partition(|key| {
+                manifest
+                    .ignore_if_unknown
+                    .iter()
+                    .any(|pattern| pattern.matches(&key.path))
+            }),
+            Err(_) => (Vec::new(), unknown),
+        };
         let cause = match read {
-            Ok(manifest) if unknown.is_empty() => return Ok(manifest),
+            Ok(mut manifest)
+                if unknown.is_empty() && (listed.is_empty() || !holds_retired_keys(content)) =>
+            {
+                manifest.ignored = listed;
+                return Ok(manifest);
+            }
             Ok(_) => None,
             Err(e) => Some(e),
         };
@@ -2671,6 +2804,8 @@ impl Manifest {
             integrations: BTreeMap::new(),
             workweave: None,
             renamed: Vec::new(),
+            ignore_if_unknown: Vec::new(),
+            ignored: Vec::new(),
         }
     }
 
@@ -2698,14 +2833,37 @@ impl Manifest {
     /// stand in serializer order, else after the last of them; a new key in
     /// an existing table likewise. A changed value keeps its key and its
     /// trailing comment.
+    ///
+    /// A text the change edits also gets its `ignore-if-unknown` converged:
+    /// see [`ignore_list::converged`].
     pub fn edit_text(
         text: &str,
         change: impl FnOnce(&mut Manifest),
+    ) -> anyhow::Result<(String, Self)> {
+        Self::edit_text_listing(text, change, ignore_list::IGNORABLE)
+    }
+
+    fn edit_text_listing(
+        text: &str,
+        change: impl FnOnce(&mut Manifest),
+        ignorable: &[&str],
     ) -> anyhow::Result<(String, Self)> {
         let before = Self::from_toml_str(text)?;
         let mut after = before.clone();
         change(&mut after);
         let edited = edit::edit(text, &before, &after)?;
+        if edited == text {
+            return Ok((edited, after));
+        }
+        let edited = converge_ignore_list(&edited, ignorable);
+        let read = Self::from_toml_str(&edited).map_err(|e| {
+            crate::untokened!(
+                InternalInvariant,
+                "the edited manifest does not load: {e:#}"
+            )
+        })?;
+        after.ignore_if_unknown = read.ignore_if_unknown;
+        after.ignored = read.ignored;
         Ok((edited, after))
     }
 
@@ -2720,8 +2878,95 @@ impl Manifest {
         matches!(
             (edit::declared(self), edit::declared(other)),
             (Ok(a), Ok(b)) if a == b
-        )
+        ) && self.ignored_values() == other.ignored_values()
     }
+
+    /// Each key this manifest read as absent, as `ignore-if-unknown` lists
+    /// it, by its path and with its value: what [`Self::declared`] cannot
+    /// hold, and a change to the file nonetheless.
+    /// [`Self::declared`] with what it cannot hold: the `ignore-if-unknown`
+    /// list and each key it names that this release read as absent, at its
+    /// path.
+    pub(crate) fn whole(&self) -> anyhow::Result<toml::Table> {
+        let mut table = self.declared()?;
+        if !self.ignore_if_unknown.is_empty() {
+            table.insert(
+                ignore_list::KEY.to_owned(),
+                toml::Value::Array(
+                    self.ignore_if_unknown
+                        .iter()
+                        .map(|pattern| toml::Value::String(pattern.spelled().to_owned()))
+                        .collect(),
+                ),
+            );
+        }
+        for key in &self.ignored {
+            put_at(&mut table, &key.path, key.value.clone());
+        }
+        Ok(table)
+    }
+
+    /// `text`, a manifest whose declared values are `merged`'s, given
+    /// `merged`'s `ignore-if-unknown` list and the keys it names: each set to
+    /// `merged`'s value, and each `text` holds that `merged` does not removed.
+    pub(crate) fn with_ignored_of(text: &str, merged: &Manifest) -> anyhow::Result<String> {
+        let held = Self::from_toml_str(text)?;
+        let mut document: toml_edit::DocumentMut = text.parse()?;
+        for key in &held.ignored {
+            if !merged.ignored.iter().any(|kept| kept.path == key.path) {
+                remove_at(document.as_item_mut(), &key.path);
+            }
+        }
+        for key in &merged.ignored {
+            set_at(document.as_item_mut(), &key.path, &key.value);
+        }
+        let list: Vec<String> = merged
+            .ignore_if_unknown
+            .iter()
+            .map(|pattern| pattern.spelled().to_owned())
+            .collect();
+        Ok(ignore_list::written(&document.to_string(), &list))
+    }
+
+    /// The keys `ignore-if-unknown` names that this release read as absent.
+    pub fn ignored(&self) -> &[UnknownKey] {
+        &self.ignored
+    }
+
+    pub(crate) fn ignored_values(&self) -> Vec<(String, &toml::Value)> {
+        self.ignored
+            .iter()
+            .map(|key| (census::spelled(&key.path), &key.value))
+            .collect()
+    }
+}
+
+/// `text` with its `ignore-if-unknown` list as [`ignore_list::converged`]
+/// leaves it, given what `text` holds.
+fn converge_ignore_list(text: &str, ignorable: &[&str]) -> String {
+    let Ok(document) = text.parse::<toml::Table>() else {
+        return text.to_owned();
+    };
+    let listed: Vec<ignore_list::Pattern> = document
+        .get(ignore_list::KEY)
+        .and_then(toml::Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(toml::Value::as_str)
+                .filter_map(|entry| ignore_list::Pattern::parse(entry).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let unknown: Vec<census::KeyPath> = unknown_keys(text, &document)
+        .into_iter()
+        .map(|key| key.path)
+        .collect();
+    let present = ignore_list::present_paths(&document);
+    ignore_list::written(
+        text,
+        &ignore_list::converged(&listed, &present, &unknown, ignorable),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -5288,6 +5533,41 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
         );
     }
 
+    const MEMBER_APP: &str = "[repositories.\"github/acme/app\"]\ntype = \"git\"\n\
+                              url = \"https://github.com/acme/app.git\"\nbranch = \"main\"\n\
+                              role = \"owned\"\n";
+
+    #[test]
+    fn a_listed_unknown_key_is_read_as_absent_and_an_unlisted_one_still_refuses() {
+        let listed = format!(
+            "ignore-if-unknown = [\"workweave.scratch-patterns\"]\n{MEMBER_APP}\n\
+             [workweave]\nscratch-patterns = [\"*.log\"]\n"
+        );
+        let m = Manifest::from_toml_str(&listed).unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(m.ignored.len(), 1);
+        assert_eq!(m.ignored[0].key, "scratch-patterns");
+        assert_eq!(m.workweave, Some(WorkweaveConfig::default()));
+
+        let unlisted = listed.replace("ignore-if-unknown = [\"workweave.scratch-patterns\"]\n", "");
+        let err = Manifest::from_toml_str(&unlisted).unwrap_err();
+        assert!(
+            err.downcast_ref::<UnknownManifestKeys>().is_some(),
+            "{err:#}"
+        );
+    }
+
+    #[test]
+    fn a_list_written_below_a_table_is_refused_as_the_top_level_key_it_is() {
+        let text = format!("{MEMBER_APP}ignore-if-unknown = [\"workweave.x\"]\n");
+        let said = format!("{:#}", Manifest::from_toml_str(&text).unwrap_err());
+        assert!(
+            said.contains(
+                "`ignore-if-unknown` in member github/acme/app at line 6, a top-level key"
+            ),
+            "{said}"
+        );
+    }
+
     #[test]
     fn the_retired_role_spelling_is_not_called_a_newer_rwvs_value() {
         let text = "[repositories.\"github/acme/app\"]\ntype = \"git\"\n\
@@ -5295,6 +5575,136 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
                     role = \"primary\"\n";
         let said = format!("{:#}", Manifest::from_toml_str(text).unwrap_err());
         assert!(!said.contains("newer rwv"), "{said}");
+    }
+
+    #[test]
+    fn a_listed_known_key_is_read_as_this_release_reads_it() {
+        let text = "ignore-if-unknown = [\"workweave.disposable\"]\n[repositories]\n\n\
+                    [workweave]\ndisposable = [\"scratch\"]\n";
+        let m = Manifest::from_toml_str(text).unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(m.ignored.is_empty());
+        assert_eq!(m.workweave.unwrap().disposable, vec!["scratch"]);
+    }
+
+    #[test]
+    fn a_star_stands_for_one_map_key_or_array_element_and_no_more() {
+        let text = format!(
+            "ignore-if-unknown = [\n    \"repositories.*.mirror\",\n    \
+             \"integrations.static-files.files.*.mode\",\n]\n{MEMBER_APP}mirror = \"x\"\n\n\
+             [integrations.static-files]\nfiles = [{{ path = \"a.md\", mode = 1 }}]\n"
+        );
+        let m = Manifest::from_toml_str(&text).unwrap_or_else(|e| panic!("{e:#}"));
+        assert_eq!(m.ignored.len(), 2);
+
+        let deeper = text.replace("\"repositories.*.mirror\"", "\"*.mirror\"");
+        let err = Manifest::from_toml_str(&deeper).unwrap_err();
+        let unknown = err
+            .downcast_ref::<UnknownManifestKeys>()
+            .unwrap_or_else(|| panic!("{err:#}"));
+        assert_eq!(unknown.keys[0].key, "mirror");
+    }
+
+    #[test]
+    fn a_retired_key_refuses_though_it_is_listed() {
+        let text = "ignore-if-unknown = [\"workweave.discard-unrecognized\"]\n[repositories]\n\n\
+                    [workweave]\ndiscard-unrecognized = true\n";
+        let said = format!("{:#}", Manifest::from_toml_str(text).unwrap_err());
+        assert!(said.contains("was retired"), "{said}");
+    }
+
+    #[test]
+    fn an_entry_that_is_no_key_path_refuses_the_load() {
+        for entry in ["", "workweave..link", "workweave.\"link", "a b"] {
+            let text = format!("ignore-if-unknown = [{entry:?}]\n[repositories]\n");
+            let said = format!("{:#}", Manifest::from_toml_str(&text).unwrap_err());
+            assert!(said.contains("is a dotted key path"), "{entry:?}: {said}");
+        }
+        let quoted = "ignore-if-unknown = ['repositories.\"github/acme/app\".mirror']\n";
+        let text = format!("{quoted}{MEMBER_APP}mirror = 1\n");
+        Manifest::from_toml_str(&text).unwrap_or_else(|e| panic!("{e:#}"));
+    }
+
+    #[test]
+    fn a_write_keeps_entries_for_unknown_keys_present_and_drops_the_rest() {
+        let text = format!(
+            "ignore-if-unknown = [\n    \"workweave.disposable\",\n    \"workweave.gone\",\n    \
+             \"workweave.scratch-patterns\",\n]\n{MEMBER_APP}\n[workweave]\n\
+             disposable = [\"scratch\"]\nscratch-patterns = [\"*.log\"]\n"
+        );
+        let (edited, after) = Manifest::edit_text(&text, |m| {
+            m.workweave.as_mut().unwrap().link = vec![".env".into()]
+        })
+        .unwrap();
+        assert!(
+            edited.starts_with("ignore-if-unknown = [\n    \"workweave.scratch-patterns\",\n]\n"),
+            "{edited}"
+        );
+        assert!(
+            edited.contains("scratch-patterns = [\"*.log\"]"),
+            "{edited}"
+        );
+        assert_eq!(after.ignored.len(), 1);
+
+        let stale = format!(
+            "ignore-if-unknown = [\"workweave.scratch-patterns\"]\n{MEMBER_APP}\n\
+             [workweave]\ndisposable = [\"scratch\"]\n"
+        );
+        let (unlisted, _) = Manifest::edit_text(&stale, |m| {
+            m.workweave.as_mut().unwrap().link = vec![".env".into()]
+        })
+        .unwrap();
+        assert!(!unlisted.contains("ignore-if-unknown"), "{unlisted}");
+    }
+
+    #[test]
+    fn a_write_lists_each_ignorable_key_present_and_nothing_else() {
+        let text = format!("{MEMBER_APP}\n[workweave]\ndisposable = [\"scratch\"]\n");
+        let (edited, _) = Manifest::edit_text_listing(
+            &text,
+            |m| m.workweave.as_mut().unwrap().link = vec![".env".into()],
+            &["workweave.disposable", "workweave.copy"],
+        )
+        .unwrap();
+        assert!(
+            edited.starts_with("ignore-if-unknown = [\n    \"workweave.disposable\",\n]\n"),
+            "{edited}"
+        );
+        let (unchanged, _) = Manifest::edit_text_listing(
+            &text,
+            |m| m.workweave.as_mut().unwrap().disposable = vec!["scratch".into()],
+            &["workweave.disposable"],
+        )
+        .unwrap();
+        assert_eq!(
+            unchanged, text,
+            "a write that changes nothing writes no list"
+        );
+    }
+
+    #[test]
+    fn a_change_to_a_listed_key_alone_is_a_change_to_what_the_file_declares() {
+        let text = |value: &str| {
+            format!(
+                "ignore-if-unknown = [\"workweave.scratch-patterns\"]\n{MEMBER_APP}\n\
+                 [workweave]\nscratch-patterns = [\"{value}\"]\n"
+            )
+        };
+        let a = Manifest::from_toml_str(&text("*.log")).unwrap();
+        let b = Manifest::from_toml_str(&text("*.tmp")).unwrap();
+        assert!(!a.declares_same(&b));
+        assert!(a.declares_same(&Manifest::from_toml_str(&text("*.log")).unwrap()));
+    }
+
+    #[test]
+    fn dropping_unknown_keys_leaves_a_listed_one() {
+        let text = format!(
+            "ignore-if-unknown = [\"workweave.scratch-patterns\"]\n{MEMBER_APP}\n\
+             [workweave]\nscratch-patterns = [\"*.log\"]\nlinkk = [\".env\"]\n"
+        );
+        let (dropped, removed) = drop_unknown_keys(&text).expect("the unlisted key drops");
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].key, "linkk");
+        assert!(dropped.contains("scratch-patterns"), "{dropped}");
     }
 
     fn nearest_manifest_key(unknown: &str) -> Option<String> {

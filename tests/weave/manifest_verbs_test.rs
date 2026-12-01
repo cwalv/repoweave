@@ -165,3 +165,79 @@ fn integration_set_unset_removes_a_key_so_the_default_applies() {
     );
     assert!(again.contains("nothing to change"), "{again}");
 }
+
+/// A key a newer rwv wrote, which `ignore-if-unknown` lists, is read as
+/// absent: status and doctor report it, a verb's write keeps it and its
+/// entry, and the same key unlisted refuses.
+#[test]
+fn a_listed_key_this_release_does_not_know_is_reported_and_kept_by_a_write() {
+    let w = common::build_workspace(PROJECT, &[(LIB, "owned")]);
+    let ws = &w.workspace;
+    let path = project(ws).join("rwv.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        format!(
+            "ignore-if-unknown = [\"workweave.scratch-patterns\"]\n{text}\n[workweave]\n\
+             scratch-patterns = [\"*.log\"]\n"
+        ),
+    )
+    .unwrap();
+    common::git_in(project(ws), &["commit", "-qam", "a newer rwv's key"]);
+
+    let status = common::rwv()
+        .arg("status")
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&status.stdout);
+    assert!(status.status.success(), "{said}");
+    assert!(
+        said.contains("ignoring `workweave.scratch-patterns`: listed in `ignore-if-unknown`"),
+        "{said}"
+    );
+    let doctor = common::rwv()
+        .args(["doctor", "--json"])
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert!(
+        report["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |v| v["kind"] == "ignored-manifest-key" && v["key"] == "workweave.scratch-patterns"
+            ),
+        "{report:#}"
+    );
+
+    rwv(ws, &["workweave", "set-link", ".env"]);
+    clean(ws);
+    let table = committed(ws);
+    assert_eq!(
+        table["workweave"]["scratch-patterns"],
+        toml::Value::Array(vec!["*.log".into()])
+    );
+    assert_eq!(
+        table["ignore-if-unknown"],
+        toml::Value::Array(vec!["workweave.scratch-patterns".into()])
+    );
+
+    let unlisted = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("ignore-if-unknown = [\"workweave.scratch-patterns\"]\n", "");
+    std::fs::write(&path, unlisted).unwrap();
+    let out = common::rwv()
+        .args(["workweave", "set-link", ".env2"])
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        said.contains("unknown key") && said.contains("`scratch-patterns` in `[workweave]`"),
+        "{said}"
+    );
+}

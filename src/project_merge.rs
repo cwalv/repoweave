@@ -550,7 +550,7 @@ pub(crate) struct ProjectMerge<'a> {
 pub(crate) enum MemberMerging {
     /// Merge each member whose pin both sides changed under one branch, the
     /// lineage rule judging each where the branch is a feature.
-    BothChanged(Option<crate::feature_sync::FeatureLineage>),
+    BothChanged(Option<Box<crate::feature_sync::FeatureLineage>>),
     /// The members were merged before the project: their tips.
     Done(BTreeMap<RepoPath, CommitId>),
 }

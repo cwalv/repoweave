@@ -583,6 +583,8 @@ mod tests {
             integrations: integration_configs,
             workweave: None,
             renamed: Vec::new(),
+            ignore_if_unknown: Vec::new(),
+            ignored: Vec::new(),
         }
     }
 

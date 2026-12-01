@@ -194,6 +194,14 @@ pub enum CheckViolation {
         version: RawRevisionId,
     },
 
+    /// A key of `rwv.toml` this release does not know, read as absent because
+    /// `ignore-if-unknown` lists it. Report-only: a newer rwv wrote it, or the
+    /// list names a typo, which only an edit of the file corrects.
+    IgnoredManifestKey {
+        project: ProjectName,
+        key: crate::manifest::UnknownKey,
+    },
+
     /// A project directory holds the pre-TOML manifest and no
     /// [`Manifest::FILE_NAME`], so nothing in the project loads. Report-only:
     /// the file is hand-authored, and the comments and key order in it do not
@@ -847,6 +855,7 @@ impl CheckViolation {
             | CheckViolation::ProjectsDirUnreadable { .. }
             | CheckViolation::UnnameableProject { .. }
             | CheckViolation::LockPinnedByName { .. }
+            | CheckViolation::IgnoredManifestKey { .. }
             | CheckViolation::UnreadableOwnedState { .. }
             | CheckViolation::PhantomMergeDriver { .. } => ReportOnly,
 
@@ -986,6 +995,7 @@ impl CheckViolation {
             | CheckViolation::AbandonedTrash { .. }
             | CheckViolation::UnnameableProject { .. }
             | CheckViolation::LockPinnedByName { .. }
+            | CheckViolation::IgnoredManifestKey { .. }
             | CheckViolation::LegacyWorkweaveMarker { .. }
             | CheckViolation::WorkweaveTreeIntegrity { .. }
             | CheckViolation::Alignment { .. }
@@ -1061,6 +1071,7 @@ impl CheckViolation {
             CheckViolation::AbandonedTrash { .. } => ViolationKind::AbandonedTrash,
             CheckViolation::UnnameableProject { .. } => ViolationKind::UnnameableProject,
             CheckViolation::LockPinnedByName { .. } => ViolationKind::LockPinnedByName,
+            CheckViolation::IgnoredManifestKey { .. } => ViolationKind::IgnoredManifestKey,
             CheckViolation::LegacyManifestFormat { .. } => ViolationKind::LegacyManifestFormat,
             CheckViolation::DanglingActiveProject { .. } => ViolationKind::DanglingActiveProject,
             CheckViolation::UnreadableActiveProject { .. } => {
@@ -1139,6 +1150,7 @@ pub enum ViolationKind {
     AbandonedTrash,
     UnnameableProject,
     LockPinnedByName,
+    IgnoredManifestKey,
     LegacyManifestFormat,
     DanglingActiveProject,
     UnreadableActiveProject,
@@ -1179,7 +1191,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1198,6 +1210,7 @@ impl ViolationKind {
         Self::AbandonedTrash,
         Self::UnnameableProject,
         Self::LockPinnedByName,
+        Self::IgnoredManifestKey,
         Self::LegacyManifestFormat,
         Self::DanglingActiveProject,
         Self::UnreadableActiveProject,
@@ -2880,6 +2893,13 @@ pub enum ViolationOutput {
         /// The tag or branch name the lock entry holds.
         version: String,
     },
+    IgnoredManifestKey {
+        project: ProjectName,
+        /// The key's path in `rwv.toml`, as a TOML reader writes it.
+        key: String,
+        /// The key this release knows that it is nearest to, if any.
+        nearest: Option<String>,
+    },
     LegacyManifestFormat {
         project: ProjectName,
         legacy_path: WirePath,
@@ -3456,6 +3476,11 @@ impl ViolationOutput {
                 path: repo.to_string(),
                 project: project.clone(),
                 version: version.as_str().to_owned(),
+            },
+            CheckViolation::IgnoredManifestKey { project, key } => Self::IgnoredManifestKey {
+                project: project.clone(),
+                key: key.listed_path(),
+                nearest: key.nearest(),
             },
             CheckViolation::LegacyManifestFormat {
                 project,
@@ -6618,6 +6643,24 @@ fn member_slots(
     slots
 }
 
+/// An `ignored-manifest-key` finding for each key a project's `rwv.toml`
+/// lists in `ignore-if-unknown` that this release read as absent.
+fn scan_ignored_manifest_keys(projects: &[Project]) -> Vec<CheckViolation> {
+    projects
+        .iter()
+        .flat_map(|project| {
+            project
+                .manifest
+                .ignored
+                .iter()
+                .map(|key| CheckViolation::IgnoredManifestKey {
+                    project: project.name.clone(),
+                    key: key.clone(),
+                })
+        })
+        .collect()
+}
+
 /// A `lock-pinned-by-name` finding for each entry of a project's `rwv.lock`
 /// that holds a tag or branch name rather than a commit id.
 fn scan_locks_pinned_by_name(projects: &[Project]) -> Vec<CheckViolation> {
@@ -9067,6 +9110,9 @@ impl CheckViolation {
                 "{project}: {}",
                 crate::lock::pinned_by_name_warning(&repo, &version)
             ),
+            CheckViolation::IgnoredManifestKey { project, key } => {
+                format!("{project}: {}", key.ignored_line())
+            }
             CheckViolation::LegacyManifestFormat {
                 project,
                 legacy_path,
@@ -14773,6 +14819,7 @@ fn collect_doctor_violations(
     });
     violations.extend(leftovers);
     violations.extend(scan_locks_pinned_by_name(&input.projects));
+    violations.extend(scan_ignored_manifest_keys(&input.projects));
     let mut unjudged: Vec<String> = Vec::new();
     let mut unrecorded: Vec<UnrecordedCheckout> = Vec::new();
     violations.extend(scan_history_disagreements(

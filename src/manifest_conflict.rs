@@ -133,11 +133,11 @@ impl Sides {
         Ok([
             self.base
                 .as_ref()
-                .map(Manifest::declared)
+                .map(Manifest::whole)
                 .transpose()?
                 .unwrap_or_default(),
-            self.yours.declared()?,
-            self.incoming.declared()?,
+            self.yours.whole()?,
+            self.incoming.whole()?,
         ])
     }
 
@@ -145,7 +145,7 @@ impl Sides {
     /// differently as `text_merge` holds it: that entry is the text merge's
     /// to make.
     fn merged_over(&self, text_merge: &Manifest) -> anyhow::Result<Manifest> {
-        let text_merge = text_merge.declared()?;
+        let text_merge = text_merge.whole()?;
         let [_, yours, _] = self.tables()?;
         self.merged_with(yours, None, |path, _, _| at(&text_merge, path).cloned())
     }
@@ -239,12 +239,37 @@ impl Sides {
     }
 }
 
+/// The `ignore-if-unknown` list, each of whose entries is one entry here, as
+/// the keys of a member are: two sides each adding one keep both.
+const LISTED: &str = crate::manifest::ignore_list::KEY;
+
+static LISTED_HERE: toml::Value = toml::Value::Boolean(true);
+
+fn listed_in(side: &toml::Table) -> impl Iterator<Item = &str> {
+    side.get(LISTED)
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(toml::Value::as_str)
+}
+
 fn entries(sides: &[&toml::Table]) -> Vec<Vec<String>> {
     let mut keys: Vec<&String> = sides.iter().flat_map(|side| side.keys()).collect();
     keys.sort();
     keys.dedup();
     let mut paths = Vec::new();
     for key in keys {
+        if key == LISTED {
+            let mut listed: Vec<&str> = sides.iter().flat_map(|side| listed_in(side)).collect();
+            listed.sort();
+            listed.dedup();
+            paths.extend(
+                listed
+                    .into_iter()
+                    .map(|entry| vec![key.clone(), entry.to_owned()]),
+            );
+            continue;
+        }
         let keyed = KEYED_TABLES.contains(&key.as_str())
             && sides
                 .iter()
@@ -295,6 +320,11 @@ fn fields<'a>(sides: &[&'a toml::Table], entry: &[String]) -> Option<Vec<&'a Str
 }
 
 fn at<'a>(table: &'a toml::Table, path: &[String]) -> Option<&'a toml::Value> {
+    if let [key, entry] = path {
+        if key == LISTED {
+            return listed_in(table).any(|e| e == entry).then_some(&LISTED_HERE);
+        }
+    }
     let (last, parents) = path.split_last()?;
     let mut table = table;
     for key in parents {
@@ -304,6 +334,26 @@ fn at<'a>(table: &'a toml::Table, path: &[String]) -> Option<&'a toml::Value> {
 }
 
 fn put(table: &mut toml::Table, path: &[String], value: Option<toml::Value>) {
+    if let [key, entry] = path {
+        if key == LISTED {
+            let mut listed: Vec<String> = listed_in(table)
+                .filter(|e| e != entry)
+                .map(str::to_owned)
+                .collect();
+            if value.is_some() {
+                listed.push(entry.clone());
+            }
+            listed.sort();
+            match listed.is_empty() {
+                true => table.remove(LISTED),
+                false => table.insert(
+                    LISTED.to_owned(),
+                    toml::Value::Array(listed.into_iter().map(toml::Value::String).collect()),
+                ),
+            };
+            return;
+        }
+    }
     let Some((last, parents)) = path.split_last() else {
         return;
     };
@@ -378,7 +428,7 @@ pub(crate) fn reading(
     };
     let parsed = |side: &str, text: &str| {
         Manifest::from_toml_str(text)
-            .and_then(|m| m.declared())
+            .and_then(|m| m.whole())
             .map_err(|e| {
                 format!(
                     "rwv.toml taking {side} in each region in conflict does not read as a \
@@ -394,7 +444,10 @@ pub(crate) fn reading(
     let settle = |taking, text: &str, regions, other| {
         sides
             .settled(regions, other, taking)
-            .and_then(|merged| Ok(Manifest::edit_text(text, |m| *m = merged)?.0))
+            .and_then(|merged| {
+                let edited = Manifest::edit_text(text, |m| *m = merged.clone())?.0;
+                Manifest::with_ignored_of(&edited, &merged)
+            })
             .map_err(|e| format!("{e:#}"))
     };
     Ok(Some(Reading::Conflicted {
@@ -415,8 +468,8 @@ fn differences(text_merge: &str, sides: &Sides) -> anyhow::Result<Vec<String>> {
     let Ok(text_merge) = Manifest::from_toml_str(text_merge) else {
         return Ok(Vec::new());
     };
-    let values = sides.merged_over(&text_merge)?.declared()?;
-    let text_merge = text_merge.declared()?;
+    let values = sides.merged_over(&text_merge)?.whole()?;
+    let text_merge = text_merge.whole()?;
     let differing: Vec<String> = entries(&[&text_merge, &values])
         .into_iter()
         .filter_map(|path| {
@@ -1117,6 +1170,7 @@ fn entry_name(path: &[String]) -> String {
         }
         [table, field] if table == "workweave" => format!("[workweave] {field}"),
         [table] if table == "workweave" => "[workweave]".to_owned(),
+        [table, entry] if table == LISTED => format!("{LISTED} {entry}"),
         [key] => key.clone(),
         _ => path.join("."),
     }
@@ -1423,6 +1477,51 @@ mod tests {
             .local_counterpart()
             .as_str()
             .to_owned()
+    }
+
+    #[test]
+    fn two_sides_each_listing_a_key_keep_both_entries_and_both_keys() {
+        let base = format!(
+            "{}\n[workweave]\nlink = [\".env\"]\n",
+            member("lib", "main")
+        );
+        let ours = format!("ignore-if-unknown = [\"workweave.mine\"]\n{base}mine = 1\n");
+        let theirs = format!(
+            "ignore-if-unknown = [\"repositories.*.theirs\"]\n{}",
+            base.replace("role = \"owned\"\n", "role = \"owned\"\ntheirs = 2\n")
+        );
+        let sides = sides(&base, &ours, &theirs);
+        assert_eq!(
+            paths(&sides),
+            Vec::<String>::new(),
+            "an entry each side added is no conflict"
+        );
+        for take_incoming in [false, true] {
+            let merged = sides.merged(take_incoming).unwrap();
+            let listed: Vec<&str> = merged
+                .ignore_if_unknown
+                .iter()
+                .map(|pattern| pattern.spelled())
+                .collect();
+            assert_eq!(listed, ["repositories.*.theirs", "workweave.mine"]);
+            let ignored: Vec<String> = merged.ignored().iter().map(|k| k.listed_path()).collect();
+            assert_eq!(
+                ignored,
+                ["repositories.\"local/lib\".theirs", "workweave.mine"],
+                "take_incoming {take_incoming}"
+            );
+            let text = if take_incoming { &theirs } else { &ours };
+            let edited = Manifest::edit_text(text, |m| *m = merged.clone())
+                .unwrap()
+                .0;
+            let written = Manifest::with_ignored_of(&edited, &merged).unwrap();
+            let read = Manifest::from_toml_str(&written).unwrap_or_else(|e| panic!("{e:#}"));
+            assert!(read.declares_same(&merged), "{written}");
+            assert!(
+                written.contains("mine = 1") && written.contains("theirs = 2"),
+                "{written}"
+            );
+        }
     }
 
     #[test]

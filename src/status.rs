@@ -29,6 +29,9 @@ pub struct StatusJsonOutput {
     /// Projects whose `rwv.toml` or `rwv.lock` did not load: none of their
     /// repos is in `repos`.
     pub unreadable_projects: Vec<UnreadableProject>,
+    /// Each key a project's `rwv.toml` lists in `ignore-if-unknown` that this
+    /// release does not know and read as absent. Empty, not absent, when none.
+    pub ignored_keys: Vec<IgnoredKey>,
     /// Each project's checked-out branch with its record and the branches that
     /// land into it, read in memory from the records as last fetched. A
     /// project whose repo is not on a branch has none.
@@ -159,6 +162,15 @@ pub struct OperatorBranch {
     pub commits: Vec<crate::log::LogCommit>,
     /// The branch takes in from a remote branch its remote no longer has.
     pub gone_upstream: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct IgnoredKey {
+    pub project: ProjectName,
+    /// The key's path in `rwv.toml`, as a TOML reader writes it.
+    pub key: String,
+    /// The line `rwv status` prints for it.
+    pub line: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -453,6 +465,7 @@ pub fn run_status(
     let mut entries: Vec<RepoStatus> = Vec::new();
     let mut member_stores: Vec<std::path::PathBuf> = Vec::new();
     let mut unreadable_projects: Vec<UnreadableProject> = Vec::new();
+    let mut ignored_keys: Vec<IgnoredKey> = Vec::new();
     let mut judged = crate::diagnosis::Report::default();
     let mut entry_changes = String::new();
     let mut recorded_by_land: Vec<String> = Vec::new();
@@ -482,6 +495,11 @@ pub fn run_status(
                 continue;
             }
         };
+        ignored_keys.extend(project.manifest.ignored().iter().map(|key| IgnoredKey {
+            project: pname.clone(),
+            key: key.listed_path(),
+            line: format!("{pname}: {}", key.ignored_line()),
+        }));
         if ctx.active_project() == Some(&pname) {
             unsurfaced |= crate::activate::verify_surfacing_through(
                 crate::vcs::project_vcs().as_ref(),
@@ -967,6 +985,7 @@ pub fn run_status(
             schema_url: STATUS_SCHEMA_URL.to_string(),
             repos: entries,
             unreadable_projects,
+            ignored_keys,
             records,
             aligned,
             judged: judged.output(),
@@ -998,6 +1017,7 @@ pub fn run_status(
             .iter()
             .map(|hold| format!("{} {}", hold.state, hold.says))
             .collect();
+        lines.extend(ignored_keys.iter().map(|ignored| ignored.line.clone()));
         lines.extend(records.iter().map(|record| record.line()));
         lines.extend(aligned.iter().map(AlignedStatus::line));
         lines.extend(operator_branches.iter().map(OperatorBranch::line));
@@ -1314,6 +1334,7 @@ mod tests {
     fn status_json_envelope_round_trips() {
         let envelope = StatusJsonOutput {
             schema_url: STATUS_SCHEMA_URL.to_string(),
+            ignored_keys: Vec::new(),
             unreadable_projects: Vec::new(),
             records: Vec::new(),
             aligned: Vec::new(),
@@ -1386,6 +1407,7 @@ mod tests {
         let envelope = StatusJsonOutput {
             schema_url: STATUS_SCHEMA_URL.to_string(),
             repos: vec![],
+            ignored_keys: Vec::new(),
             unreadable_projects: Vec::new(),
             records: Vec::new(),
             aligned: Vec::new(),
@@ -1431,6 +1453,7 @@ mod tests {
     fn status_json_parent_field_round_trips() {
         let envelope = StatusJsonOutput {
             schema_url: STATUS_SCHEMA_URL.to_string(),
+            ignored_keys: Vec::new(),
             unreadable_projects: Vec::new(),
             records: Vec::new(),
             aligned: Vec::new(),

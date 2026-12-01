@@ -1580,6 +1580,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 value(StatusJsonOutput {
                     schema_url: STATUS_SCHEMA_URL.to_owned(),
                     repos: status_repos(),
+                    ignored_keys: Vec::new(),
                     unreadable_projects: Vec::new(),
                     records: status_records(),
                     aligned: status_aligned(),
@@ -1598,6 +1599,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 value(StatusJsonOutput {
                     schema_url: STATUS_SCHEMA_URL.to_owned(),
                     repos: status_repos(),
+                    ignored_keys: Vec::new(),
                     unreadable_projects: Vec::new(),
                     records: Vec::new(),
                     aligned: Vec::new(),
@@ -1616,6 +1618,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 value(StatusJsonOutput {
                     schema_url: STATUS_SCHEMA_URL.to_owned(),
                     repos: Vec::new(),
+                    ignored_keys: Vec::new(),
                     unreadable_projects: Vec::new(),
                     records: Vec::new(),
                     aligned: Vec::new(),
@@ -1634,6 +1637,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                 value(StatusJsonOutput {
                     schema_url: STATUS_SCHEMA_URL.to_owned(),
                     repos: Vec::new(),
+                    ignored_keys: Vec::new(),
                     unreadable_projects: vec![repoweave::status::UnreadableProject {
                         project: repoweave::manifest::ProjectName::new("app").unwrap(),
                         error: "failed to parse rwv.toml".to_owned(),
@@ -1707,6 +1711,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
             value(StatusJsonOutput {
                 schema_url: STATUS_SCHEMA_URL.to_owned(),
                 repos: Vec::new(),
+                ignored_keys: Vec::new(),
                 unreadable_projects: Vec::new(),
                 records: Vec::new(),
                 aligned: Vec::new(),

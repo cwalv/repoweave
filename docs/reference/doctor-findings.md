@@ -75,6 +75,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`pin`](#pin) / `none`, `unreachable`, `behind`, `unpinned`, `diverged` | Error | Report-only |
 | [`pin`](#pin) / `ahead` | Warning | Report-only |
 | [`lock-pinned-by-name`](#lock-pinned-by-name) | Warning | Report-only |
+| [`ignored-manifest-key`](#ignored-manifest-key) | Warning | Report-only |
 | [`head-unreadable`](#head-unreadable) | Error | Report-only |
 | [`projects-dir-unreadable`](#projects-dir-unreadable) | Error | Report-only |
 | [`projectless-dir`](#projectless-dir) | Warning | Auto-fixable |
@@ -535,6 +536,19 @@ names raises nothing.
 `rwv update` and `rwv sync` warn about it on stderr and proceed.
 
 **What to do:** run `rwv lock`, which records the commit id each name points at.
+
+### `ignored-manifest-key`
+
+**Warning. Report-only.** The project's `rwv.toml` holds a key this rwv does
+not know, and its `ignore-if-unknown` list names it, so the key is read as
+absent. `project` names the project, `key` the key's path in the file, and
+`nearest` the known key it is nearest to, if any. A newer rwv wrote it, or the
+list names a typo, which every rwv then ignores. `rwv status` prints the same
+line.
+
+**What to do:** a key a newer rwv wrote is that rwv's to read: upgrade to read
+it. A typo is corrected by renaming the key in `rwv.toml` to the one meant;
+the next verb that writes the file drops the list's entry for it.
 
 ### `head-unreadable`
 

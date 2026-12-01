@@ -107,6 +107,54 @@ fn the_move_carries_the_role_and_commits_entry_and_pin_together() {
     );
 }
 
+/// A key of the member's entry this release does not know, which
+/// `ignore-if-unknown` lists, moves with the entry, and its entry stays listed.
+#[test]
+fn the_move_carries_a_listed_key_this_release_does_not_know() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = weave(tmp.path());
+    let project = ws.join("projects/demo");
+    let text = manifest(&ws);
+    let role = "role = \"owned\"\n";
+    assert!(text.contains(role), "{text}");
+    std::fs::write(
+        project.join("rwv.toml"),
+        format!(
+            "ignore-if-unknown = [\"repositories.*.mirror\"]\n{}",
+            text.replacen(
+                role,
+                &format!("{role}mirror = \"https://mirror.example/new\"\n"),
+                1
+            )
+        ),
+    )
+    .unwrap();
+    common::git_in(&project, &["commit", "-qam", "a newer rwv's key"]);
+
+    let out = place(&ws, OLD);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let text = manifest(&ws);
+    let held: toml::Value = text.parse().unwrap();
+    assert_eq!(
+        held["repositories"][NEW]["mirror"].as_str(),
+        Some("https://mirror.example/new"),
+        "{text}"
+    );
+    assert!(!text.contains(OLD), "{text}");
+    assert_eq!(
+        held["ignore-if-unknown"].as_array().unwrap()[0].as_str(),
+        Some("repositories.*.mirror"),
+        "{text}"
+    );
+    let committed = common::git_in(&project, &["show", "HEAD:rwv.toml"]);
+    assert_eq!(committed.trim_end(), text.trim_end());
+}
+
 /// An entry the manifest does not list is refused by name.
 #[test]
 fn a_path_the_manifest_does_not_list_is_refused() {

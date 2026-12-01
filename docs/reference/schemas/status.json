@@ -7,6 +7,7 @@
     "$schema",
     "aligned",
     "holds",
+    "ignored_keys",
     "judged",
     "operator_branches",
     "records",
@@ -31,6 +32,13 @@
       "type": "array",
       "items": {
         "$ref": "#/definitions/CheckoutHold"
+      }
+    },
+    "ignored_keys": {
+      "description": "Each key a project's `rwv.toml` lists in `ignore-if-unknown` that this release does not know and read as absent. Empty, not absent, when none.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/IgnoredKey"
       }
     },
     "judged": {
@@ -491,6 +499,27 @@
           "type": "string"
         },
         "subject": {
+          "type": "string"
+        }
+      }
+    },
+    "IgnoredKey": {
+      "type": "object",
+      "required": [
+        "key",
+        "line",
+        "project"
+      ],
+      "properties": {
+        "key": {
+          "description": "The key's path in `rwv.toml`, as a TOML reader writes it.",
+          "type": "string"
+        },
+        "line": {
+          "description": "The line `rwv status` prints for it.",
+          "type": "string"
+        },
+        "project": {
           "type": "string"
         }
       }

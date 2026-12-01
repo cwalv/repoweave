@@ -22,13 +22,13 @@ pub(crate) struct WholeChanges {
     other_tables: bool,
 }
 
-fn other_tables(manifest: &Manifest) -> toml::Value {
+fn other_tables(manifest: &Manifest) -> (toml::Value, Vec<(String, &toml::Value)>) {
     let mut value = toml::Value::Table(manifest.declared().unwrap_or_default());
     if let Some(table) = value.as_table_mut() {
         table.remove("repositories");
         table.remove("history");
     }
-    value
+    (value, manifest.ignored_values())
 }
 
 /// The changes the whole-file commit carries, or `None` where the working
