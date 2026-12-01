@@ -270,7 +270,7 @@ pub fn read_state(
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return Ok(absent(Some("it is not UTF-8".to_owned())));
     };
-    match crate::known_schema::from_json(text) {
+    match crate::known_schema::from_json_retiring(text, &["entries", "baseline"]) {
         Ok(state) => Ok(StateReading {
             state,
             corrupt: None,

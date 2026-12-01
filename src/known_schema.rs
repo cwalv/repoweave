@@ -82,6 +82,22 @@ pub fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {
     from_value(value)
 }
 
+/// [`from_json`] for a schema that once had the top-level fields `retired`:
+/// a file holding one was written by an earlier release, not a newer one.
+pub fn from_json_retiring<T: DeserializeOwned>(text: &str, retired: &[&str]) -> Result<T, Unread> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| Unread::Malformed(format!("{e:#}")))?;
+    if let Some(key) = value
+        .as_object()
+        .and_then(|held| held.keys().find(|key| retired.contains(&key.as_str())))
+    {
+        return Err(Unread::Malformed(format!(
+            "holds the field `{key}`, which an earlier release wrote"
+        )));
+    }
+    from_value(value)
+}
+
 pub fn from_toml<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {
     let value: serde_json::Value =
         toml::from_str(text).map_err(|e| Unread::Malformed(e.message().to_owned()))?;
@@ -287,6 +303,17 @@ mod tests {
             let unread = from_json::<Held>(text).unwrap_err();
             assert!(!unread.is_newer(), "{text}: {unread:?}");
         }
+    }
+
+    #[test]
+    fn a_retired_top_level_field_is_an_earlier_releases_not_a_newer_ones() {
+        let unread = from_json_retiring::<Held>(r#"{"name":"a","old":1}"#, &["old"]).unwrap_err();
+        assert!(!unread.is_newer(), "{unread:?}");
+        assert!(
+            from_json_retiring::<Held>(r#"{"name":"a","later":1}"#, &["old"])
+                .unwrap_err()
+                .is_newer()
+        );
     }
 
     #[test]

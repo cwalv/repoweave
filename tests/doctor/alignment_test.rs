@@ -196,6 +196,31 @@ fn a_workspace_state_a_newer_rwv_wrote_refuses_update_and_switch_and_is_left_as_
 }
 
 #[test]
+fn a_workspace_state_an_earlier_release_wrote_reads_as_absent_and_update_rewrites_it() {
+    let w = weave(&[(OWNED, "owned")]);
+    let state = state_file(&project_dir(&w.workspace));
+    rwv()
+        .arg("update")
+        .current_dir(&w.workspace)
+        .assert()
+        .success();
+    let sound = std::fs::read(&state).unwrap();
+    let mut held: serde_json::Value = serde_json::from_slice(&sound).unwrap();
+    held["entries"] = serde_json::json!({});
+    held["baseline"] = serde_json::json!({});
+    std::fs::write(&state, serde_json::to_vec_pretty(&held).unwrap()).unwrap();
+
+    rwv()
+        .arg("update")
+        .current_dir(&w.workspace)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("reads as absent"))
+        .stderr(predicate::str::contains("an earlier release wrote"));
+    assert_eq!(std::fs::read(&state).unwrap(), sound);
+}
+
+#[test]
 fn a_switch_that_replaces_a_corrupt_workspace_state_says_so() {
     let w = weave(&[(OWNED, "owned")]);
     let project = project_dir(&w.workspace);
