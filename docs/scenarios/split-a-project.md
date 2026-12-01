@@ -10,17 +10,19 @@ and each project's lock is re-recorded.
 ```transcript
 # a second project to take the fork
 $ rwv init tools --history linear
+rwv init: skipping auto-activate (project 'app' already active); `rwv activate tools` selects it and runs its install hooks
 records branch started
 Initialized project 'tools' at <sandbox>/ws/projects/tools
-Committed .gitattributes, rwv.toml, tools.code-workspace
+Committed .gitattributes, rwv.lock, rwv.toml, tools.code-workspace
 Next steps:
+  rwv activate tools
   rwv member add <url>
   rwv workweave create <name>
 # the move is one verb
 $ rwv member move github/acme/util --to tools --project app
+[skipped] core: the weave-root links were not refreshed (`tools` is not the project this weave root presents); `rwv activate tools` refreshes them
+[skipped] core: the install hooks did not run (`tools` is not the project this weave root presents); `rwv activate tools` runs them
 Committed rwv.toml, rwv.lock
-[skipped] core: the weave-root links were not refreshed (`app` is not the project this weave root presents); `rwv activate app` refreshes them
-[skipped] core: the install hooks did not run (`app` is not the project this weave root presents); `rwv activate app` runs them
 Committed rwv.toml, rwv.lock, app.code-workspace
 Moved 'github/acme/util' from project `app` to project `tools`
 $ rwv status --project app
@@ -28,8 +30,6 @@ github/acme/lib  main    <sha>  lock: <sha>  [ok]
 
 record: app main: declared
 projects/app aligned for no branch
-
-next: put back the weave-root links the project declares: rwv doctor --fix
 
 rwv status: projects/app: alignment project unaligned
 choices:
@@ -42,10 +42,12 @@ github/acme/util  main    <sha>  lock: <sha>  [ok]
 
 record: tools main: declared
 projects/tools aligned for main
+
+next: put back the weave-root links the project declares: rwv doctor --fix
 $ rwv doctor --all
 [warning: provenance/placement-disagreement] core: app: github/acme/lib: recorded at `github/acme/lib`, but its URL places at `local/.tmp<id>/github_acme_lib` under the canonical layout (report-only; to converge, run `rwv member place github/acme/lib`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
-[warning: surfacing] vscode-workspace: surfacing: `app.code-workspace` is not surfaced (no symlink at `<sandbox>/ws/app.code-workspace`; safe to --fix)
-target: project tools (.rwv-active)
+[warning: surfacing] vscode-workspace: surfacing: `tools.code-workspace` is not surfaced (no symlink at `<sandbox>/ws/tools.code-workspace`; safe to --fix)
+target: project app (.rwv-active)
 doctor: scanning 4 checkout(s) for drift...
 ```
 

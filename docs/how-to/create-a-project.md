@@ -12,7 +12,7 @@ rwv member add https://github.com/chatly/shared-types.git --role dependency
 
 Run `rwv init` from an empty directory that is not inside another weave: it acts on the directory it runs in, and refuses inside a weave rather than writing into it.
 
-`rwv init web-app --history linear` creates `projects/web-app/` as a git repository containing `rwv.toml`, `.gitattributes` (with `rwv.lock merge=rwv-lock`) and `web-app.code-workspace`, commits exactly those three files as its first commit, configures the lock merge driver in the repo's git config, and, when no project is active, activates `web-app` by writing `.rwv-active`. `--history` is required: it records in `rwv.toml` how a repo holding new work takes in when it lands (`linear` rebases, `merge` merges, `ff-only` refuses anything but a fast-forward), so the first landing does not stop to ask. In a weave with an active project, `init` leaves it selected and prints the `rwv activate <name>` that selects the new one; `--no-activate` does the same when none is active. Each `rwv member add` clones the repo, records it in `rwv.toml`, regenerates the integration files, and commits them together with `rwv.lock`, which pins the commit it cloned.
+`rwv init web-app --history linear` creates `projects/web-app/` as a git repository containing `rwv.toml`, `.gitattributes` (with `rwv.lock merge=rwv-lock`) and `web-app.code-workspace`, commits those and the `rwv.lock` it writes, four files in all, as its first commit, configures the lock merge driver in the repo's git config, and, when no project is active, activates `web-app` by writing `.rwv-active`. `--history` is required: it records in `rwv.toml` how a repo holding new work takes in when it lands (`linear` rebases, `merge` merges, `ff-only` refuses anything but a fast-forward), so the first landing does not stop to ask. In a weave with an active project, `init` leaves it selected and prints the `rwv activate <name>` that selects the new one; `--no-activate` does the same when none is active. Each `rwv member add` clones the repo, records it in `rwv.toml`, regenerates the integration files, and commits them together with `rwv.lock`, which pins the commit it cloned.
 
 ## Enable ecosystem integrations
 
@@ -77,11 +77,12 @@ From the weave root (or with `rwv -C <weave-root>` from anywhere else), run:
 
 ```bash
 rwv init billing-service --history linear
+rwv activate billing-service
 rwv member add https://github.com/chatly/shared-types.git --role dependency
 rwv member add https://github.com/chatly/billing.git
 ```
 
-`rwv init billing-service --history linear` makes `billing-service` the active project, so the `rwv member add` commands that follow write to its `rwv.toml`. Because `github/chatly/shared-types/` is already cloned in the weave, `rwv member add` reuses the existing canonical clone without re-downloading it, and warns that the clone is now shared between two projects. Switch between projects at the weave root with [`rwv activate`](./switch-projects.md) or open both simultaneously in separate [workweaves](./create-feature-workweave.md).
+`rwv init billing-service --history linear` leaves `web-app` active, and prints the `rwv activate billing-service` that selects the new project; once it is active, the `rwv member add` commands that follow write to its `rwv.toml`. Because `github/chatly/shared-types/` is already cloned in the weave, `rwv member add` reuses the existing canonical clone without re-downloading it, and warns that the clone is now shared between two projects. Switch between projects at the weave root with [`rwv activate`](./switch-projects.md) or open both simultaneously in separate [workweaves](./create-feature-workweave.md).
 
 ## Related
 

@@ -224,7 +224,7 @@ recipe_create_a_project() {
   fresh_project_remote
   for r in client shared-types billing; do remote "chatly/$r"; done
   run "$page" 'mkdir -p ~/weave && cd ~/weave'
-  expect "init commits exactly its three files" test "$(git -C projects/web-app show --format= --name-only "$(git -C projects/web-app rev-list --max-parents=0 HEAD)" | sort | tr '\n' ' ')" = ".gitattributes rwv.toml web-app.code-workspace "
+  expect "init commits exactly its four files" test "$(git -C projects/web-app show --format= --name-only "$(git -C projects/web-app rev-list --max-parents=0 HEAD)" | sort | tr '\n' ' ')" = ".gitattributes rwv.lock rwv.toml web-app.code-workspace "
   expect "init activates the project" test "$(cat .rwv-active)" = web-app
   expect "each add committed its pin" test -z "$(git -C projects/web-app status --short)"
   echo 'default:' > projects/web-app/justfile
@@ -238,7 +238,9 @@ recipe_create_a_project() {
     && run "$page" 'mkdir -p ~/weave && cd ~/weave' 2 && test -d github/chatly/client) || fail "teammate clone"
   cd ~/weave || exit 2
   run "$page" 'rwv init billing-service --history linear'
-  expect "init makes the new project active" test "$(cat .rwv-active)" = billing-service
+  expect "init leaves the active project selected" test "$(cat .rwv-active)" = web-app
+  run "$page" 'rwv activate billing-service'
+  expect "activate selects the new project" test "$(cat .rwv-active)" = billing-service
   expect "both projects list the shared member" grep -q shared-types projects/web-app/rwv.toml projects/billing-service/rwv.toml
   expect "the shared clone is one checkout" test "$(git -C github/chatly/shared-types rev-parse --git-dir)" = .git
 }

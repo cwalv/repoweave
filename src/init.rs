@@ -262,7 +262,7 @@ pub fn init(
             name,
             &ctx,
             crate::activate::ActivateOptions::default(),
-            false,
+            crate::parallel::OutputMode::Text,
             "init",
         )?;
         if skipped.is_empty() {
@@ -343,7 +343,7 @@ fn adopt(
             name,
             ctx,
             crate::activate::ActivateOptions::default(),
-            false,
+            crate::parallel::OutputMode::Text,
             "init",
         )?;
     }

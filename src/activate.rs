@@ -913,7 +913,7 @@ pub fn activate_unless_active(
     project: &ProjectName,
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
-    json: bool,
+    output: crate::parallel::OutputMode,
     verb: &str,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
     let active = match ctx.primary_identity() {
@@ -928,7 +928,7 @@ pub fn activate_unless_active(
         return activate_with_options(views, project, ctx, opts);
     };
     let skip = SkippedEffect::activation_while_active(&active, project);
-    if json {
+    if output.is_json() {
         eprintln!("{}", skip.line_for(verb));
     } else {
         outln!("{}", skip.line_for(verb));

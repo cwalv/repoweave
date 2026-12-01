@@ -90,11 +90,11 @@ fn choice_command(stderr: &str, prefix: &str) -> String {
 }
 
 /// An empty workspace at `<tmp>/ws` with each of `projects` made by `rwv init`
-/// in order, so the last is the one presented.
+/// so the last is the one presented.
 fn init_weave(tmp: &Path, projects: &[&str]) -> PathBuf {
     let ws = tmp.join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
-    for project in projects {
+    for project in projects.iter().rev() {
         cli::succeed(&["init", project, "--history", "linear"], &ws);
     }
     ws

@@ -14,8 +14,8 @@ fn a_member_move_that_cannot_file_a_starting_state_does_not_start() {
     let tmp = common::tempdir().unwrap();
     let ws = tmp.path().join("ws");
     std::fs::create_dir_all(ws.join("projects")).unwrap();
-    cli::succeed(&["init", "tools", "--history", "linear"], &ws);
     cli::succeed(&["init", "app", "--history", "linear"], &ws);
+    cli::succeed(&["init", "tools", "--history", "linear"], &ws);
     let bare = tmp.path().join("origin/acme/util.git");
     std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
     common::init_bare_repo_with_commit(&bare);

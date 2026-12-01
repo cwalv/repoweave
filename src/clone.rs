@@ -307,12 +307,7 @@ pub fn run_clone(
     report
         .skipped
         .extend(crate::activate::activate_unless_active(
-            views,
-            &name,
-            &ctx,
-            activation,
-            output.is_json(),
-            "clone",
+            views, &name, &ctx, activation, output, "clone",
         )?);
 
     let remainder = !left.is_empty();

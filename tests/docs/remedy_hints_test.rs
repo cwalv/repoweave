@@ -76,8 +76,8 @@ impl Weave {
         common::git_in(&project, &["config", "user.name", "Test"]);
         std::fs::write(project.join("rwv.toml"), manifest).unwrap();
         let weave = Weave { tmp, ws };
-        weave.ok(&["doctor", "--fix"]);
         common::pin_every_member(&weave.ws);
+        weave.ok(&["doctor", "--fix"]);
         common::git_in(&project, &["add", "-A"]);
         common::git_in(&project, &["commit", "-q", "-m", "members"]);
         let bare = weave.tmp.path().join("app.git");
@@ -408,6 +408,7 @@ fn weave_with_two_projects(tmp: &Path) -> PathBuf {
     rwv_ok(&ws, &["member", "add", &a]);
     rwv_ok(&ws, &["lock", "--commit"]);
     rwv_ok(&ws, &["init", "pb", "--history", "linear"]);
+    rwv_ok(&ws, &["activate", "pb"]);
     ws
 }
 
