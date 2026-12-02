@@ -244,10 +244,7 @@ fn a_value_that_already_holds_changes_nothing_and_runs_no_activation() {
     let w = two_members();
     succeed(&["branch", "set-history", "linear"], &w.workspace);
     let start = commits(&project(&w));
-    let before = (
-        working(&w),
-        git_in(&project(&w), &["status", "--porcelain"]),
-    );
+    let before = (working(&w), git_in(project(&w), &["status", "--porcelain"]));
     let ledger = w.workspace.join(".rwv-owned-digests");
     std::fs::write(&ledger, "not a ledger").unwrap();
 
@@ -260,10 +257,7 @@ fn a_value_that_already_holds_changes_nothing_and_runs_no_activation() {
     );
     assert_eq!(commits(&project(&w)), start);
     assert_eq!(
-        (
-            working(&w),
-            git_in(&project(&w), &["status", "--porcelain"])
-        ),
+        (working(&w), git_in(project(&w), &["status", "--porcelain"])),
         before
     );
     assert_eq!(std::fs::read_to_string(&ledger).unwrap(), "not a ledger");
