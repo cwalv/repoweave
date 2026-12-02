@@ -50,50 +50,38 @@ fn assert_refused_as_newer(out: &std::process::Output, label: &str) {
     );
 }
 
-struct Seat {
-    _w: common::PushWorkspace,
-    root: PathBuf,
-    seat: PathBuf,
-}
-
-/// A seat made from the primary, with a locked member commit of its own and
-/// the primary's branch moved on by a locked member commit of its own, so a
-/// landing has both sides' pins to merge.
-fn diverged(history: &str) -> Seat {
-    let w = common::build_workspace("app", &[(MEMBER, "owned")]);
-    let root = w.workspace.clone();
-    cli::succeed(&["branch", "set-history", history], &root);
-    cli::succeed(&["workweave", "create", "--project", "app", "p"], &root);
-    let seat = root.parent().unwrap().join(".workweaves/app--p");
-    commit_file(&seat.join(MEMBER), "seat.txt", "seat\n", "seat work");
-    cli::succeed(&["lock", "--commit"], &seat);
-    commit_file(&root.join(MEMBER), "root.txt", "root\n", "root work");
-    cli::succeed(&["lock", "--commit"], &root);
-    Seat { _w: w, root, seat }
-}
-
+/// The lock of a branch other than the one checked out is read from history
+/// alone: a landing into it is the way to reach one a newer rwv wrote.
 #[test]
-fn a_landing_refuses_a_newer_rwvs_lock_on_the_target() {
+fn a_landing_refuses_a_newer_rwvs_lock_on_a_target_that_is_not_checked_out() {
     for history in ["merge", "linear"] {
-        let s = diverged(history);
-        let project = s.root.join("projects/app");
+        let w = common::build_workspace("app", &[(MEMBER, "owned")]);
+        let root = w.workspace.clone();
+        cli::succeed(&["branch", "set-history", history], &root);
+        cli::succeed(&["branch", "create", "stable", "--declared"], &root);
+        let project = root.join("projects/app");
         add_unknown_field(&project);
         commit_all(&project, "newer lock");
+        cli::succeed(&["switch", "main"], &root);
+        cli::succeed(&["branch", "set-history", history], &root);
+        cli::succeed(&["workweave", "create", "--project", "app", "p"], &root);
+        let seat = root.parent().unwrap().join(".workweaves/app--p");
+        commit_file(&seat.join(MEMBER), "seat.txt", "seat\n", "seat work");
+        cli::succeed(&["lock", "--commit"], &seat);
         let dirs = [
-            s.root.join(MEMBER),
+            root.join(MEMBER),
             project.clone(),
-            s.seat.join(MEMBER),
-            s.seat.join("projects/app"),
+            seat.join(MEMBER),
+            seat.join("projects/app"),
         ];
         let refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
         let before = describe_state(&refs);
 
-        let out = cli::run(&["land"], &s.seat);
+        let out = cli::run(&["land", "--target", "stable"], &seat);
 
         assert_refused_as_newer(&out, history);
         assert_eq!(describe_state(&refs), before, "{history}");
-        assert!(!s.seat.join(".rwv-op").exists(), "{history}");
-        assert!(!s.root.join(".rwv-op").exists(), "{history}");
+        assert!(!seat.join(".rwv-op").exists(), "{history}");
     }
 }
 
