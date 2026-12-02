@@ -352,13 +352,13 @@ fn shorthand_member_without_its_clone(tmp: &tempfile::TempDir) -> PathBuf {
     workspace
 }
 
-fn doctor_reports_origin_url_mismatch(workspace: &Path) -> bool {
+fn doctor_reports_remote_url_mismatch(workspace: &Path) -> bool {
     let out = rwv()
         .args(["doctor", "--json"])
         .current_dir(workspace)
         .output()
         .unwrap();
-    String::from_utf8_lossy(&out.stdout).contains("origin-url-mismatch")
+    String::from_utf8_lossy(&out.stdout).contains("remote-url-mismatch")
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn doctor_reads_a_shorthand_url_as_the_remote_it_resolves_to() {
     let workspace = shorthand_member(&tmp);
 
     assert!(
-        !doctor_reports_origin_url_mismatch(&workspace),
+        !doctor_reports_remote_url_mismatch(&workspace),
         "the clone of github/acme/x records https://github.com/acme/x.git, the \
          remote the shorthand names"
     );
@@ -382,7 +382,7 @@ fn doctor_reads_a_shorthand_url_as_the_remote_it_resolves_to() {
         ],
     );
     assert!(
-        doctor_reports_origin_url_mismatch(&workspace),
+        doctor_reports_remote_url_mismatch(&workspace),
         "a clone of another remote is still reported"
     );
 }

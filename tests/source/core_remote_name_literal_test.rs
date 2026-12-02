@@ -26,8 +26,6 @@
 //! remote name written into `docs/`, a template, or a test fixture is outside
 //! it entirely.
 
-use std::collections::BTreeMap;
-
 use crate::common;
 
 use common::src_scan;
@@ -40,31 +38,6 @@ const BACKEND_MODULE: &str = "git.rs";
 /// because the backend holds it privately — which is the property this test
 /// exists to keep true.
 const CONVENTIONAL_REMOTE_NAME: &str = "origin";
-
-/// A site core is allowed to spell the name at, and why.
-///
-/// Per file, matching how findings are reported, so an exemption cannot widen
-/// past the file that earned it.
-struct Allowed {
-    file: &'static str,
-    count: usize,
-    justification: &'static str,
-}
-
-const ALLOWLIST: &[Allowed] = &[Allowed {
-    file: "check.rs",
-    count: 1,
-    justification: "The doctor finding kind `origin-url-mismatch` is a published wire \
-         identifier, carried in docs/reference/schemas/doctor.json and \
-         docs/reference/doctor-findings.md. Renaming it is a break for \
-         --json consumers, which is a different cost model from a message \
-         core happens to phrase — a message is rewritten at will, an \
-         identifier consumers match on is not. The render text quoted here \
-         echoes the kind, so respelling it alone would leave the finding \
-         reading as a different thing from the kind it reports under. The \
-         decision and what it was weighed against are in \
-         docs/internals/vcs-as-seam.md.",
-}];
 
 /// Whether `text` writes the remote's name as a standalone word.
 ///
@@ -93,40 +66,12 @@ fn is_word_byte(b: u8) -> bool {
 
 #[test]
 fn core_does_not_spell_a_remote_name() {
-    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut failures = Vec::new();
     for line in src_scan::production_lines() {
         if line.file == BACKEND_MODULE || !spells_the_remote_name(&line.text) {
             continue;
         }
-        found.entry(line.file.clone()).or_default().push(format!(
-            "{}: {}",
-            line.site(),
-            line.text.trim()
-        ));
-    }
-
-    let mut failures = Vec::new();
-    for (file, sites) in &found {
-        let allowed = ALLOWLIST.iter().find(|a| a.file == file);
-        let permitted = allowed.map_or(0, |a| a.count);
-        if sites.len() > permitted {
-            failures.push(format!(
-                "{file}: {} site(s) spell the remote name, {permitted} allowed:\n    {}",
-                sites.len(),
-                sites.join("\n    ")
-            ));
-        }
-    }
-    for entry in ALLOWLIST {
-        let actual = found.get(entry.file).map_or(0, |s| s.len());
-        if actual < entry.count {
-            failures.push(format!(
-                "{}: allowlist reserves {} site(s) but only {actual} remain — drop the \
-                 entry rather than leaving a standing exemption nothing needs.\n  \
-                 Recorded reason: {}",
-                entry.file, entry.count, entry.justification
-            ));
-        }
+        failures.push(format!("{}: {}", line.site(), line.text.trim()));
     }
 
     assert!(
@@ -135,7 +80,7 @@ fn core_does_not_spell_a_remote_name() {
          the verb resolved, or move the sentence behind a trait method that \
          composes it — the way the repair advice for an unset remote default \
          branch is composed.\n\n{}",
-        failures.join("\n\n")
+        failures.join("\n")
     );
 }
 
@@ -166,7 +111,7 @@ fn the_scan_reaches_its_corpus_and_the_matcher_discriminates() {
     assert!(spells_the_remote_name(
         "run `git remote set-head origin -a` there"
     ));
-    assert!(spells_the_remote_name("\"origin-url-mismatch\""));
+    assert!(spells_the_remote_name("\"origin-url-moved\""));
     assert!(spells_the_remote_name("refs/remotes/origin/HEAD"));
     assert!(!spells_the_remote_name("let ctx = resolve(&origin_dir)?;"));
     assert!(!spells_the_remote_name("carry the original input string"));

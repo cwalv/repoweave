@@ -4765,7 +4765,7 @@ pub fn dc25_url_provenance() -> Scenario {
             Step::rwv(&a(), &["doctor", "--all"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
-                    "local/remotes/lib: origin URL mismatch",
+                    "local/remotes/lib: remote URL mismatch",
                 ))
                 .claim(Claim::OutputContains("mirror-keeping/lib.git"))
                 .claim(Claim::OutputLacks("placement-disagreement")),

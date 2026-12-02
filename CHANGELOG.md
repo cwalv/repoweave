@@ -4,6 +4,17 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## Unreleased
+
+### Breaking: the `provenance` sub-kind `origin-url-mismatch` is `remote-url-mismatch`
+
+The finding fires when none of a clone's remotes names the remote the
+manifest's `url` does, so its token no longer names one remote. A script that
+branches on the `sub_kind` key of a `provenance` finding in `rwv doctor --json`,
+or on the `rwv explain doctor` entry, reads `remote-url-mismatch`; the old
+token is not emitted. [Upgrade to a new
+rwv](docs/how-to/upgrade-rwv.md#names-a-machine-consumer-reads) lists it.
+
 ## 0.27.2
 
 ### Upgrade: every machine sharing a project

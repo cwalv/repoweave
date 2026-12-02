@@ -156,8 +156,6 @@ The types in `src/vcs.rs` that carry a rule rather than data:
 
 ## What is not mechanized
 
-One message site in core still writes `origin` as a literal (the doctor's
-`origin-url-mismatch` rendering, whose wire kind carries the word too), and a
-path turned into a `&str` by hand and given to a text slot is a review catch,
+A path turned into a `&str` by hand and given to a text slot is a review catch,
 not a compile error. The residue is stated in
 [`./vcs-as-seam.md`](./vcs-as-seam.md).

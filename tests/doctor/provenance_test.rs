@@ -3,8 +3,8 @@
 //! Covers two sub-kinds of `Provenance` violations, and a lock pin the clone
 //! lacks, which is `pin` `unreachable` and not a provenance finding:
 //!
-//!   1. `origin-url-mismatch` — a clone's `origin` remote URL differs from
-//!      the URL recorded in the manifest. Warning severity; report-only.
+//!   1. `remote-url-mismatch` — none of a clone's remotes names the remote
+//!      the manifest's `url` does. Warning severity; report-only.
 //!
 //!   2. a SHA pinned in `rwv.lock` absent from the local object store.
 //!
@@ -12,7 +12,7 @@
 //!      `placement(url)`. Warning severity; report-only. `reference` and
 //!      `fork` role entries are exempt by rule, not by survey (see
 //!      `docs/reference/roles.md` §`fork` and the `reference` note on
-//!      `origin-url-mismatch` below).
+//!      `remote-url-mismatch` below).
 //!
 //! Each sub-kind has:
 //!   - a fixture test that triggers the violation (must be flagged)
@@ -121,13 +121,13 @@ fn rwv() -> assert_cmd::Command {
 }
 
 // ===========================================================================
-// 1. origin-url-mismatch
+// 1. remote-url-mismatch
 // ===========================================================================
 
 /// A clone whose `origin` remote URL differs from the manifest URL must be
-/// flagged as an `origin-url-mismatch` warning.
+/// flagged as an `remote-url-mismatch` warning.
 #[test]
-fn origin_url_mismatch_is_reported() {
+fn remote_url_mismatch_is_reported() {
     let tmp = common::tempdir().unwrap();
     let ws = make_primary(tmp.path());
 
@@ -170,15 +170,15 @@ fn origin_url_mismatch_is_reported() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        stdout.contains("origin-url-mismatch")
+        stdout.contains("remote-url-mismatch")
             || stdout.contains("URL mismatch")
-            || stdout.contains("origin URL mismatch"),
-        "doctor should report origin-url-mismatch; got:\n{stdout}"
+            || stdout.contains("remote URL mismatch"),
+        "doctor should report remote-url-mismatch; got:\n{stdout}"
     );
 }
 
 /// When the clone's `origin` URL matches the manifest URL, no
-/// `origin-url-mismatch` violation must be emitted.
+/// `remote-url-mismatch` violation must be emitted.
 #[test]
 fn matching_origin_url_is_clean() {
     let tmp = common::tempdir().unwrap();
@@ -200,14 +200,14 @@ fn matching_origin_url_is_clean() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        !stdout.contains("origin URL mismatch"),
-        "matching origin URL should not produce origin-url-mismatch; got:\n{stdout}"
+        !stdout.contains("remote URL mismatch"),
+        "matching origin URL should not produce remote-url-mismatch; got:\n{stdout}"
     );
 }
 
 /// A local clone whose origin is the bare absolute path, recorded in the
 /// manifest as the percent-encoded `file://` URL of that path, is the same
-/// repo and raises no `origin-url-mismatch`.
+/// repo and raises no `remote-url-mismatch`.
 #[test]
 fn encoded_file_url_matches_the_bare_path_origin() {
     let tmp = common::tempdir().unwrap();
@@ -231,7 +231,7 @@ fn encoded_file_url_matches_the_bare_path_origin() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        !stdout.contains("origin URL mismatch"),
+        !stdout.contains("remote URL mismatch"),
         "an encoded file URL and the bare path it encodes must agree; got:\n{stdout}"
     );
 }
@@ -246,7 +246,7 @@ fn encoded_file_url_matches_the_bare_path_origin() {
 /// already treats as equivalent to its `https://host/owner/repo` form) so
 /// this pins the fix rather than the pre-existing normalization.
 #[test]
-fn origin_url_mismatch_is_clean_under_an_instead_of_rewrite() {
+fn remote_url_mismatch_is_clean_under_an_instead_of_rewrite() {
     let tmp = common::tempdir().unwrap();
     let ws = make_primary(tmp.path());
 
@@ -278,7 +278,7 @@ fn origin_url_mismatch_is_clean_under_an_instead_of_rewrite() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        !stdout.contains("origin-url-mismatch") && !stdout.contains("origin URL mismatch"),
+        !stdout.contains("remote-url-mismatch") && !stdout.contains("remote URL mismatch"),
         "an insteadOf rewrite must not read as a mismatch against the manifest's \
          unrewritten URL; got:\n{stdout}"
     );
@@ -344,7 +344,7 @@ fn a_pinned_sha_the_clone_lacks_is_one_finding() {
     let about_the_pin: Vec<&(String, String)> = found
         .iter()
         .filter(|(kind, sub_kind)| {
-            kind == "pin" || (kind == "provenance" && sub_kind != "origin-url-mismatch")
+            kind == "pin" || (kind == "provenance" && sub_kind != "remote-url-mismatch")
         })
         .collect();
     assert_eq!(
@@ -386,7 +386,7 @@ fn reachable_lock_sha_is_clean() {
 // ===========================================================================
 
 /// `rwv doctor --json` must include a `provenance` kind entry when an
-/// `origin-url-mismatch` violation exists.
+/// `remote-url-mismatch` violation exists.
 #[test]
 fn json_output_includes_provenance_kind() {
     let tmp = common::tempdir().unwrap();
@@ -422,26 +422,15 @@ fn json_output_includes_provenance_kind() {
     );
 }
 
-/// The wire token for this finding is `origin-url-mismatch`, and it names a
-/// git remote on purpose.
-///
-/// Renaming it to something backend-neutral is a decision this repo has
-/// weighed and declined — the token is published in the committed schema and
-/// keyed in the reference page, and a `--json` consumer matching it stops
-/// matching *silently* when it moves, because a selector against a renamed key
-/// yields nothing rather than erroring. The reasoning, and what it was weighed
-/// against, is in `docs/internals/vcs-as-seam.md`.
-///
-/// This is the pin that makes the decision a decision rather than an
-/// accident. Regenerating the committed schema after a rename produces a diff
-/// a reviewer has to notice; nothing else fails. A test that names the token
-/// turns a silent wire break into a conversation with the choice above.
+/// The wire token for this finding is `remote-url-mismatch`: it names the
+/// condition (no remote names the manifest's remote), not a git remote's name.
 ///
 /// Asserted on the key of the `sub_kind` object, which is where the token
-/// actually reaches a consumer — not on the rendered message, whose "origin
-/// URL mismatch" phrasing is satisfied whatever the kind is called.
+/// actually reaches a consumer — not on the rendered message, whose phrasing is
+/// satisfied whatever the kind is called. The superseded spelling must not
+/// appear.
 #[test]
-fn the_provenance_sub_kind_token_is_origin_url_mismatch() {
+fn the_provenance_sub_kind_token_is_remote_url_mismatch() {
     let tmp = common::tempdir().unwrap();
     let ws = make_primary(tmp.path());
 
@@ -477,8 +466,12 @@ fn the_provenance_sub_kind_token_is_origin_url_mismatch() {
         .collect();
 
     assert!(
-        tokens.iter().any(|t| t == "origin-url-mismatch"),
-        "the published sub_kind token must stay `origin-url-mismatch`; got {tokens:?}"
+        tokens.iter().any(|t| t == "remote-url-mismatch"),
+        "the published sub_kind token must be `remote-url-mismatch`; got {tokens:?}"
+    );
+    assert!(
+        !stdout.contains(concat!("origin-url", "-mismatch")),
+        "the superseded token must not be emitted; got {stdout}"
     );
 }
 
@@ -508,7 +501,7 @@ fn provenance_sub_kind_tokens(ws: &Path) -> Vec<String> {
 
 /// An `owned` entry whose recorded path disagrees with `placement(url)` is
 /// reported. No on-disk clone is needed — this is a pure manifest
-/// comparison, unlike `origin-url-mismatch`.
+/// comparison, unlike `remote-url-mismatch`.
 #[test]
 fn placement_disagreement_is_reported_for_an_owned_member() {
     let tmp = common::tempdir().unwrap();
@@ -614,8 +607,8 @@ fn placement_disagreement_is_exempt_for_fork_role_generally() {
 
 /// AC10 row 4: a `reference`-role mirror — path names what it mirrors, URL
 /// names where the mirror actually lives — produces neither
-/// `placement-disagreement` nor `origin-url-mismatch`. The clone is real on
-/// disk with its `origin` set to the mirror URL, so `origin-url-mismatch`'s
+/// `placement-disagreement` nor `remote-url-mismatch`. The clone is real on
+/// disk with its `origin` set to the mirror URL, so `remote-url-mismatch`'s
 /// absence is not just "the repo isn't there to check" — the two URLs
 /// genuinely agree; only the placement comparison would fire, and role
 /// exempts it.
@@ -652,7 +645,7 @@ fn placement_disagreement_is_exempt_for_reference_role_mirror() {
          comparison; got {tokens:?}"
     );
     assert!(
-        !tokens.iter().any(|t| t == "origin-url-mismatch"),
+        !tokens.iter().any(|t| t == "remote-url-mismatch"),
         "the clone's origin agrees with the manifest URL, so this must stay \
          absent regardless of the placement comparison; got {tokens:?}"
     );
@@ -669,7 +662,7 @@ fn an_entry_tripping_both_provenance_conditions_reports_two_findings() {
 
     // Recorded at "github/wrongpath/thing"; the URL places at
     // "github/acme/thing" (placement-disagreement). The on-disk clone's
-    // origin is a third URL entirely (origin-url-mismatch).
+    // origin is a third URL entirely (remote-url-mismatch).
     let repo_abs = ws.join("github/wrongpath/thing");
     init_repo(&repo_abs);
     add_remote(&repo_abs, "origin", "https://gitlab.com/other/thing.git");
@@ -690,7 +683,7 @@ fn an_entry_tripping_both_provenance_conditions_reports_two_findings() {
         "the path/placement disagreement must be reported; got {tokens:?}"
     );
     assert!(
-        tokens.iter().any(|t| t == "origin-url-mismatch"),
+        tokens.iter().any(|t| t == "remote-url-mismatch"),
         "the origin/manifest URL disagreement must be reported \
          independently; got {tokens:?}"
     );
@@ -1038,7 +1031,7 @@ fn a_relative_remote_is_reported_by_name() {
     let (text, json) = doctor_text_and_json(&ws);
     assert!(json.contains("relative-remote"), "{json}");
     assert!(
-        !json.contains("origin-url-mismatch"),
+        !json.contains("remote-url-mismatch"),
         "a relative path is not compared as a remote: {json}"
     );
     assert!(
@@ -1054,6 +1047,6 @@ fn a_relative_remote_is_reported_by_name() {
 
     let (_, json) = doctor_text_and_json(&ws);
     assert!(!json.contains("relative-remote"), "{json}");
-    assert!(!json.contains("origin-url-mismatch"), "{json}");
+    assert!(!json.contains("remote-url-mismatch"), "{json}");
     common::assert_no_new_findings(&ws, &findings_before);
 }

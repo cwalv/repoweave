@@ -1003,13 +1003,13 @@
       "description": "Discriminator for `CheckViolation::Provenance` findings.",
       "oneOf": [
         {
-          "description": "The clone's `origin` remote URL differs from the URL recorded in the manifest. Until reconciled, pushes may publish to the wrong remote. Warning severity; report-only.\n\nNote: reference-role repos may intentionally point at a different remote (e.g. a local mirror). `is_reference_role` is `true` when the manifest records `role: reference` so the human-facing message can call out this nuance.",
+          "description": "None of the clone's remotes names the remote the manifest's `url` does. Until reconciled, pushes may publish to the wrong remote. Warning severity; report-only.\n\nNote: reference-role repos may intentionally point at a different remote (e.g. a local mirror). `is_reference_role` is `true` when the manifest records `role: reference` so the human-facing message can call out this nuance.",
           "type": "object",
           "required": [
-            "origin-url-mismatch"
+            "remote-url-mismatch"
           ],
           "properties": {
-            "origin-url-mismatch": {
+            "remote-url-mismatch": {
               "type": "object",
               "required": [
                 "actual_url",
@@ -1018,7 +1018,7 @@
               ],
               "properties": {
                 "actual_url": {
-                  "description": "The actual fetch URL of the `origin` remote on disk.",
+                  "description": "The fetch URL of the first remote on disk.",
                   "type": "string"
                 },
                 "is_reference_role": {
@@ -1091,7 +1091,7 @@
           "additionalProperties": false
         },
         {
-          "description": "The manifest key disagrees with `placement(entry.url)` — the path the entry's own URL derives to under the canonical layout. Warning severity; report-only.\n\nExempt by role rather than by survey: `reference` entries may point at a mirror on purpose (the same exemption `OriginUrlMismatch` already carries), and `fork` entries may key on the upstream's coordinates while the URL names the fork (`docs/reference/roles.md` §`fork`, \"The path may name either\"). Neither role reaches this variant at all — the scan skips them before deriving `expected_path`.",
+          "description": "The manifest key disagrees with `placement(entry.url)` — the path the entry's own URL derives to under the canonical layout. Warning severity; report-only.\n\nExempt by role rather than by survey: `reference` entries may point at a mirror on purpose (the same exemption `RemoteUrlMismatch` already carries), and `fork` entries may key on the upstream's coordinates while the URL names the fork (`docs/reference/roles.md` §`fork`, \"The path may name either\"). Neither role reaches this variant at all — the scan skips them before deriving `expected_path`.",
           "type": "object",
           "required": [
             "placement-disagreement"

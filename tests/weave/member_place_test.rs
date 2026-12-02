@@ -346,7 +346,7 @@ fn doctor_text(ws: &Path) -> String {
 }
 
 /// set-url then place is a whole rename: the clone ends holding a remote at
-/// the new url beside the old one, doctor finds no origin-url-mismatch, and
+/// the new url beside the old one, doctor finds no remote-url-mismatch, and
 /// the verb says it added the remote.
 #[test]
 fn set_url_then_place_ends_with_a_remote_at_the_new_url() {
@@ -360,7 +360,7 @@ fn set_url_then_place_ends_with_a_remote_at_the_new_url() {
     assert!(remotes.contains(&new_url), "{remotes}");
     assert!(remotes.contains(&old_url), "{remotes}");
     let text = doctor_text(&ws);
-    assert!(!text.contains("origin-url-mismatch"), "{text}");
+    assert!(!text.contains("remote-url-mismatch"), "{text}");
 }
 
 /// A key already at its placement whose clone has no remote at its url

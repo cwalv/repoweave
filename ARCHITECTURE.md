@@ -636,10 +636,8 @@ into. It reaches one by the role that resolves to it: `StoreOps::url_remote`,
 arguments as an `Argv`, whose text slot refuses a `&Path` and whose path slot
 takes only a `GitArg`, which `GitArg::from_path` alone makes. What is not
 mechanized is a path turned into a `&str` by hand and given to a text slot, and
-git vocabulary in *operator text*: one message site in core still writes
-`origin` as a literal, the doctor's rendering of the `origin-url-mismatch`
-finding, whose wire `kind` carries the word too. The contract for
-this seam, and that residue in full, is
+git vocabulary in *operator text*. The contract for this seam, and that
+residue in full, is
 [`docs/internals/vcs-as-seam.md`](docs/internals/vcs-as-seam.md).
 
 ### 6.2 `Integration`

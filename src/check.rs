@@ -400,7 +400,7 @@ pub enum CheckViolation {
     /// A provenance violation: where a member's url, remote or path disagrees
     /// with what the manifest says of it.
     ///
-    /// The `origin-url-mismatch` case needs the operator to decide whether
+    /// The `remote-url-mismatch` case needs the operator to decide whether
     /// the manifest or the remote is the source of truth; reference-role
     /// repos may intentionally diverge.
     Provenance {
@@ -950,7 +950,7 @@ impl CheckViolation {
                 | WorkweaveTreeIntegrityKind::UnfinishedDelete { .. } => Auto,
             },
             CheckViolation::Provenance { sub_kind, .. } => match sub_kind {
-                ProvenanceKind::OriginUrlMismatch { .. }
+                ProvenanceKind::RemoteUrlMismatch { .. }
                 | ProvenanceKind::RelativeRemote { .. }
                 | ProvenanceKind::UnresolvableUrl { .. }
                 | ProvenanceKind::PlacementDisagreement { .. } => ReportOnly,
@@ -1059,7 +1059,7 @@ impl CheckViolation {
                 | DriftKind::DanglingLinkUnfetched => Error,
             },
             CheckViolation::Provenance { sub_kind, .. } => match sub_kind {
-                ProvenanceKind::OriginUrlMismatch { .. }
+                ProvenanceKind::RemoteUrlMismatch { .. }
                 | ProvenanceKind::RelativeRemote { .. }
                 | ProvenanceKind::PlacementDisagreement { .. } => Warning,
                 ProvenanceKind::UnresolvableUrl { .. } => Error,
@@ -2614,18 +2614,18 @@ impl WorkweaveTreeIntegrityKind<PathBuf> {
 #[derive(Debug, Serialize, JsonSchema, Clone)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProvenanceKind {
-    /// The clone's `origin` remote URL differs from the URL recorded in the
-    /// manifest. Until reconciled, pushes may publish to the wrong remote.
+    /// None of the clone's remotes names the remote the manifest's `url`
+    /// does. Until reconciled, pushes may publish to the wrong remote.
     /// Warning severity; report-only.
     ///
     /// Note: reference-role repos may intentionally point at a different
     /// remote (e.g. a local mirror). `is_reference_role` is `true` when the
     /// manifest records `role: reference` so the human-facing message can
     /// call out this nuance.
-    OriginUrlMismatch {
+    RemoteUrlMismatch {
         /// The URL recorded in the manifest (`rwv.toml`).
         manifest_url: String,
-        /// The actual fetch URL of the `origin` remote on disk.
+        /// The fetch URL of the first remote on disk.
         actual_url: String,
         /// `true` when the manifest entry carries `role: reference`.
         /// Reference-role repos may intentionally use a different remote
@@ -2657,7 +2657,7 @@ pub enum ProvenanceKind {
     /// severity; report-only.
     ///
     /// Exempt by role rather than by survey: `reference` entries may point at
-    /// a mirror on purpose (the same exemption `OriginUrlMismatch` already
+    /// a mirror on purpose (the same exemption `RemoteUrlMismatch` already
     /// carries), and `fork` entries may key on the upstream's coordinates
     /// while the URL names the fork (`docs/reference/roles.md` §`fork`, "The
     /// path may name either"). Neither role reaches this variant at all —
@@ -5867,8 +5867,8 @@ fn url_on_default_branch(
 ///
 /// Checks performed:
 ///
-/// 1. **`origin-url-mismatch`** — the clone's `origin` remote URL differs
-///    from the URL recorded in the manifest. Warning severity; report-only.
+/// 1. **`remote-url-mismatch`** — none of the clone's remotes names the
+///    remote the manifest's `url` does. Warning severity; report-only.
 ///    Reference-role repos may intentionally diverge (see note in violation
 ///    message). Only repos that exist on disk are checked.
 ///
@@ -5885,7 +5885,7 @@ fn url_on_default_branch(
 ///
 /// 4. **`relative-remote`** — the clone records its remote as a relative
 ///    path, which names no one remote. Warning severity; report-only. It
-///    takes the place of the `origin-url-mismatch` comparison for that clone.
+///    takes the place of the `remote-url-mismatch` comparison for that clone.
 pub fn scan_provenance(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
@@ -5940,7 +5940,7 @@ pub fn scan_provenance(
             }
         }
 
-        // --- origin-url-mismatch, relative-remote ---
+        // --- remote-url-mismatch, relative-remote ---
         for (repo_path, entry) in project.manifest.iter_entries() {
             let vcs = vcs_for(entry.vcs_type);
             let repo_abs = workspace_dir.join(repo_path.as_path());
@@ -5982,7 +5982,7 @@ pub fn scan_provenance(
                 if urls.iter().any(|actual| declared.names_same_remote(actual)) {
                     continue;
                 }
-                vec![ProvenanceKind::OriginUrlMismatch {
+                vec![ProvenanceKind::RemoteUrlMismatch {
                     manifest_url: entry.url.to_string(),
                     actual_url: urls.first().map(|u| u.to_string()).unwrap_or_default(),
                     is_reference_role: entry.role == Role::Reference,
@@ -9547,7 +9547,7 @@ impl CheckViolation {
                 repo,
                 sub_kind,
             } => match sub_kind {
-                ProvenanceKind::OriginUrlMismatch {
+                ProvenanceKind::RemoteUrlMismatch {
                     manifest_url,
                     actual_url,
                     is_reference_role,
@@ -9559,7 +9559,7 @@ impl CheckViolation {
                         ""
                     };
                     format!(
-                        "{project}: {repo}: origin URL mismatch — manifest has \
+                        "{project}: {repo}: remote URL mismatch — manifest has \
                              `{manifest_url}`, clone has `{actual_url}`; pushes may target \
                              the wrong remote (report-only; update the manifest or \
                              re-point the remote to converge){suffix}",

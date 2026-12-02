@@ -288,11 +288,11 @@ remote once the repository exists.
 
 `rwv doctor` compares `placement(entry.url)` against the manifest's own
 recorded path for every entry (`scan_provenance` in `src/check.rs`, a
-`provenance` sub-kind beside `origin-url-mismatch`). Unlike that sibling this is a pure manifest
+`provenance` sub-kind beside `remote-url-mismatch`). Unlike that sibling this is a pure manifest
 comparison — it needs no on-disk clone, so it runs whether or not the repo
 exists locally. Warning severity, report-only, no `--fix` arm: the repair is
 either moving the checkout or re-keying the manifest entry, and which one is
-right is the operator's call, the same reasoning `origin-url-mismatch`
+right is the operator's call, the same reasoning `remote-url-mismatch`
 already carries.
 
 **Exemptions are declared by role, not inferred by survey.** Two roles never
@@ -301,7 +301,7 @@ reach the comparison at all:
 - **`reference`** — a mirror may legitimately point at a URL that places
   somewhere other than the mirrored repo's own path (`file:///srv/mirrors/
   cargo.git` under `github/rust-lang/cargo`). This mirrors the exemption
-  `origin-url-mismatch` already carries for the same role.
+  `remote-url-mismatch` already carries for the same role.
 - **`fork`** — a fork entry may key its manifest path on the *upstream's*
   coordinates while its URL names the fork actually pushed to. This is real
   only because [`docs/reference/roles.md`](../reference/roles.md) §`fork`

@@ -227,7 +227,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         }
         CheckViolation::Provenance { sub_kind, .. } => {
             let tail = match sub_kind {
-                ProvenanceKind::OriginUrlMismatch { .. } => "origin-url-mismatch",
+                ProvenanceKind::RemoteUrlMismatch { .. } => "remote-url-mismatch",
                 ProvenanceKind::RelativeRemote { .. } => "relative-remote",
                 ProvenanceKind::UnresolvableUrl { .. } => "unresolvable-url",
                 ProvenanceKind::PlacementDisagreement { .. } => "placement-disagreement",
@@ -742,7 +742,7 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::Provenance {
             project: project(),
             repo: repo(),
-            sub_kind: ProvenanceKind::OriginUrlMismatch {
+            sub_kind: ProvenanceKind::RemoteUrlMismatch {
                 manifest_url: "https://example.invalid/a".into(),
                 actual_url: "https://example.invalid/b".into(),
                 is_reference_role: false,

@@ -114,7 +114,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`missing-canonical-clone`](#missing-canonical-clone) | Warning | Report-only |
 | [`uninitialized-submodule`](#uninitialized-submodule) / `fetched` | Warning | Auto-fixable |
 | [`uninitialized-submodule`](#uninitialized-submodule) / `unfetched` | Warning | Report-only |
-| [`provenance`](#provenance) / `origin-url-mismatch`, `relative-remote`, `placement-disagreement` | Warning | Report-only |
+| [`provenance`](#provenance) / `remote-url-mismatch`, `relative-remote`, `placement-disagreement` | Warning | Report-only |
 | [`provenance`](#provenance) / `unresolvable-url` | Error | Report-only |
 | [`alignment`](#alignment) / `on-branch`, `on-branch-with-stray-commits`, `detached`, `detached-with-unpushed-commits`, `unaligned`, `project-detached` | Warning | Report-only |
 | [`record-drift`](#record-drift) / `safe-to-fix` | Warning | Auto-fixable |
@@ -1585,10 +1585,10 @@ finding as it is.
 
 ### `provenance`
 
-#### `origin-url-mismatch`
+#### `remote-url-mismatch`
 
-**Warning. Report-only.** The clone's `origin` names a different remote from
-the manifest's `url`, registry shorthand read as the URL it resolves to. A
+**Warning. Report-only.** None of the clone's remotes names the same remote
+as the manifest's `url`, registry shorthand read as the URL it resolves to. A
 `url` that resolves to no remote is not compared. Until it is reconciled, a
 push may publish to the wrong remote.
 
@@ -1630,11 +1630,11 @@ URL, whether or not a clone is on disk, and `rwv update` then clones the member.
 **Warning. Report-only.** The manifest key disagrees with the path the
 entry's own URL derives to under the canonical
 `{registry}/{owner}/{repo}` layout. `--fix` has no arm here for the same
-reason `origin-url-mismatch` has none: converging re-keys an entry and may
+reason `remote-url-mismatch` has none: converging re-keys an entry and may
 move a checkout, and whether the recorded path is the wrong side is the
 operator's call. This is a different comparison
-from `origin-url-mismatch` — that one compares the manifest URL against the
-clone's `origin` URL; this one compares the manifest *path* against
+from `remote-url-mismatch` — that one compares the manifest URL against the
+clone's remotes' URLs; this one compares the manifest *path* against
 `placement` of the manifest URL — so an entry can trip either, both, or
 neither independently.
 
