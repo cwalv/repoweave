@@ -59,7 +59,7 @@ common --symlink_prefix=.bazel-
 - **The link `_`** points from the overlay directory to the member, relative: `../../../../github/<owner>/<repo>` from `projects/<project>/overlays/<name>/`. It is committed, so the link text is identical in the primary, in every workweave and in a fresh `rwv clone`, and each checkout's link reaches that checkout's own member. Your edits in a workweave's member are what that workweave's build sees; the primary's build sees only the primary's.
 - **BUILD files read member files as `_/<path>`** and only from the overlay's root package, so a member's relative includes (`#include "../include/x.h"`) resolve as they do in the member. Subpackages of the overlay take member files by label, through a `filegroup` the root package exposes. A header the build generates is a root `genrule` whose `outs` sit where the sources include it from (`outs = ["_/src/config.h"]`, with `includes = ["_/src"]`). Nothing is written in a member.
 - **The root `MODULE.bazel`** makes the project the root module and points each `bazel_dep` at its overlay with `local_path_override`.
-- **`.bazelrc`** moves Bazel's convenience links to dot names. With the defaults, Bazel's `bazel-<name>` link at the weave root points into its execroot, which holds a link back to the weave's `projects/`; `rwv doctor` follows it and reports `unknown-segment-clone` with exit status 1. Dot-named links are not scanned.
+- **`.bazelrc`** moves Bazel's convenience links (`bazel-<name>` and the output links beside it) to dot names, so the weave root lists the members and the project's surfaced files rather than Bazel's output tree, and tools that skip dot-entries pass over it.
 
 For writing the BUILD files themselves, see the Bazel documentation on [BUILD files](https://bazel.build/concepts/build-files), [modules](https://bazel.build/external/module) and the [C++ rules](https://bazel.build/reference/be/c-cpp). rwv adds nothing there.
 
@@ -128,4 +128,3 @@ Every module of the weave needs its own `local_path_override` in the root `MODUL
 - [Static files integration reference](../reference/integrations/static-files.md) — entry forms, diagnostics, deactivation
 - [Create a feature workweave](./create-feature-workweave.md) — one build per workweave
 - [Bring workweave work home](./bring-workweave-work-home.md) — `rwv land --retire`
-- [Doctor findings](../reference/doctor-findings.md#unknown-segment-clone) — the finding the `.bazelrc` line avoids
