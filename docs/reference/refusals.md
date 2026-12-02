@@ -3039,6 +3039,11 @@ its hold on the workspace; a readable lease is never removed this way. The
 operation the lease belonged to, if its record still stands elsewhere, keeps
 its own exits there.
 
+A lease another rwv release wrote, in a schema or with a key this release does
+not know, refuses the same way but names that release and prints no removal: the
+remedy is that release, which ends the operation, or the upgrade to it if it is
+newer than this one.
+
 ### `unreadable-status`
 
 **Condition.** A dirty-state read failed, so the operation failed closed.

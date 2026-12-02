@@ -484,6 +484,8 @@ cleared by this op.
 
 ```json
 {
+  "schema": 1,
+  "release": "0.27.2",
   "id": "1779769917405921588",
   "owner": "/abs/path/to/owner/workspace",
   "created_at": "2026-06-10T21:14:03Z"
@@ -492,6 +494,8 @@ cleared by this op.
 
 | Field | Description |
 |---|---|
+| `schema` | The lease schema, `1`, numbered apart from the owner record's. A lease carrying another, or none, or a key this release does not know, is refused as `unreadable-op-lease` naming the release that wrote it and the upgrade; a lease that names no operation is refused with the verb that removes it |
+| `release` | The rwv release that wrote it |
 | `id` | Unique operation identifier. Same as the owner record's `id` |
 | `owner` | Absolute path to the owner workspace. Follow this pointer to load the full op state |
 | `created_at` | RFC3339 UTC timestamp at which the lease was written. Surfaced by `rwv doctor` as observability-only context, never a decision input |

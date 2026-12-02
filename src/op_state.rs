@@ -84,6 +84,9 @@ pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
 /// The schema every record this release writes carries.
 pub(crate) const OP_RECORD_SCHEMA: u32 = 9;
 
+/// The schema every lease this release writes carries.
+pub(crate) const OP_LEASE_SCHEMA: u32 = 1;
+
 /// Name of the owner op-state file at the initiating workspace.
 pub(crate) const OP_STATE_FILE: &str = ".rwv-op";
 
@@ -1664,6 +1667,7 @@ impl OwnerHeader {
 /// Immutable once written. Provides mutex semantics and a pointer back
 /// to the owner record for `--continue` and `abort`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "WireLeaseRecord", into = "WireLeaseRecord")]
 pub struct LeaseRecord {
     /// Unique operation identifier (nanosecond wall-clock string). Same as
     /// the owner record's `id`.
@@ -1685,6 +1689,41 @@ pub struct LeaseRecord {
     /// and `rwv doctor --json`'s dead-lease finding keeps its existing
     /// nullable shape either way.
     pub created_at: Option<String>,
+}
+
+/// On-disk representation of [`LeaseRecord`], which adds the schema and the
+/// release that wrote it. A key it does not know is another release's, and
+/// is refused rather than dropped.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireLeaseRecord {
+    schema: u32,
+    release: String,
+    id: OpId,
+    owner: CanonicalPath,
+    created_at: Option<String>,
+}
+
+impl From<WireLeaseRecord> for LeaseRecord {
+    fn from(w: WireLeaseRecord) -> Self {
+        Self {
+            id: w.id,
+            owner: w.owner,
+            created_at: w.created_at,
+        }
+    }
+}
+
+impl From<LeaseRecord> for WireLeaseRecord {
+    fn from(r: LeaseRecord) -> Self {
+        Self {
+            schema: OP_LEASE_SCHEMA,
+            release: crate::rwv_version().to_string(),
+            id: r.id,
+            owner: r.owner,
+            created_at: r.created_at,
+        }
+    }
 }
 
 impl LeaseRecord {
@@ -2443,16 +2482,60 @@ pub fn read_lease(workspace_dir: &Path) -> anyhow::Result<Option<LeaseRecord>> {
     let json = path
         .read_to_string()
         .with_context(|| format!("failed to read lease from {path}"))?;
-    match serde_json::from_str::<LeaseRecord>(&json) {
-        Ok(lease) => Ok(Some(lease)),
-        Err(e) => crate::refuse!(
-            RefusalKind::UnreadableOpLease,
-            "the lease at {path} cannot be read ({e:#}), so which operation holds this \
-             workspace cannot be told. This removes it, and nothing else; an operation that \
-             still runs loses its hold on this workspace:\n  {discard}",
-            discard = discard_unreadable_record_at(path.dir()),
-        ),
+    let value = serde_json::from_str::<serde_json::Value>(&json).ok();
+    let key_is_text = |key: &str| {
+        value
+            .as_ref()
+            .and_then(|lease| lease.get(key))
+            .is_some_and(serde_json::Value::is_string)
+    };
+    let schema_matches = value
+        .as_ref()
+        .and_then(|lease| lease.get("schema")?.as_u64())
+        == Some(u64::from(OP_LEASE_SCHEMA));
+    let shape_error = if schema_matches {
+        match serde_json::from_str::<LeaseRecord>(&json) {
+            Ok(lease) => return Ok(Some(lease)),
+            Err(e) => Some(e),
+        }
+    } else {
+        None
+    };
+    if key_is_text("id") && key_is_text("owner") {
+        return Err(lease_of_another_release(&path, &json, shape_error.as_ref()));
     }
+    let why = match shape_error {
+        Some(e) => format!("{e:#}"),
+        None => "it names no operation".to_owned(),
+    };
+    crate::refuse!(
+        RefusalKind::UnreadableOpLease,
+        "the lease at {path} cannot be read ({why}), so which operation holds this \
+         workspace cannot be told. This removes it, and nothing else; an operation that \
+         still runs loses its hold on this workspace:\n  {discard}",
+        discard = discard_unreadable_record_at(path.dir()),
+    )
+}
+
+fn lease_of_another_release(
+    path: &StatePath,
+    json: &str,
+    shape_error: Option<&serde_json::Error>,
+) -> anyhow::Error {
+    let writer = writer_of(json);
+    let detail = match shape_error {
+        Some(e) => format!("in a shape this release does not read ({e:#})"),
+        None => "in a schema this release does not read".to_owned(),
+    };
+    crate::refusal::refusal(
+        RefusalKind::UnreadableOpLease,
+        format!(
+            "the lease at {path} was written by {writer}, {detail}, so which operation holds \
+             this workspace is not read here, and removing it would end a hold that rwv \
+             still keeps. The rwv that wrote it ends the operation; if that release is newer \
+             than this one, upgrade rwv to it first"
+        ),
+    )
 }
 
 /// Remove the `.rwv-op-lease` lease file from `workspace_dir`. No-op if absent.
@@ -3459,6 +3542,8 @@ mod tests {
     /// change inside one is not seen here.
     const PINNED_SHAPE: (u32, &str) = (9, "b7274dc0af60ea12");
 
+    const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
+
     fn declaration_of<'a>(source: &'a [&'a str], name: &str) -> Option<Vec<&'a str>> {
         let start = source.iter().position(|line| {
             let line = line.trim_start().trim_start_matches("pub ");
@@ -3490,7 +3575,7 @@ mod tests {
         Some(lines)
     }
 
-    fn reachable_declarations() -> std::collections::BTreeMap<String, String> {
+    fn reachable_declarations(root: &str) -> std::collections::BTreeMap<String, String> {
         let sources: Vec<Vec<&str>> = [
             include_str!("op_state.rs"),
             include_str!("vcs.rs"),
@@ -3506,7 +3591,7 @@ mod tests {
         })
         .collect();
         let mut seen = std::collections::BTreeMap::new();
-        let mut pending = vec!["WireOwnerRecord".to_owned()];
+        let mut pending = vec![root.to_owned()];
         while let Some(name) = pending.pop() {
             if seen.contains_key(&name) {
                 continue;
@@ -3532,14 +3617,11 @@ mod tests {
             }
             seen.insert(name, lines.join("\n"));
         }
-        assert!(["TakeInRecord", "Carrying", "CommitSummary", "History"]
-            .iter()
-            .all(|name| seen.contains_key(*name)));
         seen
     }
 
-    fn shape_digest() -> String {
-        let shape = reachable_declarations()
+    fn shape_digest(root: &str) -> String {
+        let shape = reachable_declarations(root)
             .into_values()
             .collect::<Vec<_>>()
             .join("\n");
@@ -3568,7 +3650,7 @@ mod tests {
             ("MemberPick", "copying"),
             ("PickRecord", "project_started"),
         ];
-        let declarations = reachable_declarations();
+        let declarations = reachable_declarations("WireOwnerRecord");
         let fields_of = |name: &str| -> std::collections::BTreeSet<String> {
             declarations
                 .get(name)
@@ -3679,7 +3761,7 @@ mod tests {
             ("MemberPick", "#### `MemberPick`"),
             ("PinTakenIn", "#### `PinTakenIn`"),
             ("EntryTakenIn", "#### `EntryTakenIn`"),
-            ("LeaseRecord", "## `.rwv-op-lease`"),
+            ("WireLeaseRecord", "## `.rwv-op-lease`"),
         ] {
             assert_eq!(
                 documented_fields(page, heading),
@@ -3691,11 +3773,25 @@ mod tests {
 
     #[test]
     fn the_record_schema_number_moves_with_its_shape() {
+        let reached = reachable_declarations("WireOwnerRecord");
+        assert!(["TakeInRecord", "Carrying", "CommitSummary", "History"]
+            .iter()
+            .all(|name| reached.contains_key(*name)));
         assert_eq!(
-            (OP_RECORD_SCHEMA, shape_digest().as_str()),
+            (OP_RECORD_SCHEMA, shape_digest("WireOwnerRecord").as_str()),
             PINNED_SHAPE,
             "the op record's shape is pinned: a shape change pins its new digest here, and \
              OP_RECORD_SCHEMA moves once per release"
+        );
+    }
+
+    #[test]
+    fn the_lease_schema_number_moves_with_its_shape() {
+        assert_eq!(
+            (OP_LEASE_SCHEMA, shape_digest("WireLeaseRecord").as_str()),
+            PINNED_LEASE_SHAPE,
+            "the lease's shape is pinned: a shape change pins its new digest here, and \
+             OP_LEASE_SCHEMA moves once per release"
         );
     }
 
@@ -4500,10 +4596,75 @@ mod tests {
         // present.
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path();
-        let json = r#"{"id": "1234567890", "owner": "/owner/ws"}"#;
+        let json = r#"{"schema": 1, "release": "0.0.0", "id": "1234567890", "owner": "/owner/ws"}"#;
         std::fs::write(dir.join(OP_LEASE_FILE), json).unwrap();
         let lease = read_lease(dir).unwrap().unwrap();
         assert_eq!(lease.created_at, None);
+    }
+
+    fn planted_lease(dir: &Path, json: &str) -> anyhow::Error {
+        std::fs::write(dir.join(OP_LEASE_FILE), json).unwrap();
+        read_lease(dir).unwrap_err()
+    }
+
+    #[test]
+    fn a_lease_a_newer_release_wrote_is_refused_naming_it_and_the_upgrade() {
+        let tmp = crate::tempdir().unwrap();
+        let lease = |extra: &str, schema: u32| {
+            format!(
+                r#"{{"schema": {schema}, "release": "9.9.9", "id": "1", "owner": "/owner/ws", "created_at": null{extra}}}"#
+            )
+        };
+        for json in [
+            lease(r#", "heartbeat": "2099-01-01T00:00:00Z""#, OP_LEASE_SCHEMA),
+            lease("", OP_LEASE_SCHEMA + 1),
+        ] {
+            let refused = planted_lease(tmp.path(), &json);
+            assert_eq!(
+                crate::refusal::kind_of(&refused),
+                Some(RefusalKind::UnreadableOpLease)
+            );
+            let message = format!("{refused:#}");
+            assert!(
+                message.contains("rwv 9.9.9")
+                    && message.contains("upgrade rwv")
+                    && !message.contains("abort --discard-unreadable-record"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lease_with_no_schema_is_another_releases_and_not_removed_by_the_discard() {
+        let tmp = crate::tempdir().unwrap();
+        let refused = planted_lease(tmp.path(), r#"{"id": "1", "owner": "/owner/ws"}"#);
+        let message = format!("{refused:#}");
+        assert!(
+            message.contains("an rwv release that records no version")
+                && !message.contains("abort --discard-unreadable-record"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_damaged_lease_keeps_the_discard_remedy() {
+        let tmp = crate::tempdir().unwrap();
+        for json in [
+            "not json".to_owned(),
+            r#"{"schema": 1, "release": "0.0.0", "id": 7, "owner": "/owner/ws"}"#.to_owned(),
+            r#"{"schema": 1, "release": "0.0.0"}"#.to_owned(),
+        ] {
+            let refused = planted_lease(tmp.path(), &json);
+            assert_eq!(
+                crate::refusal::kind_of(&refused),
+                Some(RefusalKind::UnreadableOpLease)
+            );
+            let message = format!("{refused:#}");
+            assert!(
+                message.contains(&discard_unreadable_record_at(tmp.path())),
+                "{message}"
+            );
+        }
     }
 
     #[test]

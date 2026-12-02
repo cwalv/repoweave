@@ -353,7 +353,7 @@ fn doctor_reports_dead_op_lease_with_missing_owner_record() {
     std::fs::create_dir_all(&ghost_owner).unwrap();
 
     let lease_json = format!(
-        "{{\"id\": \"dead-op-9999\", \"owner\": \"{owner}\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"dead-op-9999\", \"owner\": \"{owner}\", \
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&ghost_owner),
     );
@@ -426,7 +426,7 @@ fn doctor_leaves_live_lease_alone() {
     let owner_ws = tmp.path().join("live-owner");
     std::fs::create_dir_all(&owner_ws).unwrap();
     let owner_json = format!(
-        "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"replay\", \
          \
          \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": null}}",
@@ -438,7 +438,7 @@ fn doctor_leaves_live_lease_alone() {
     // Lease at ww with the SAME id → live pairing → dead-lease check must
     // return None.
     let lease_json = format!(
-        "{{\"id\": \"{op_id}\", \"owner\": \"{owner}\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{op_id}\", \"owner\": \"{owner}\", \
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&owner_ws),
     );

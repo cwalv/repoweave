@@ -2881,7 +2881,7 @@ fn dead_op_lease_names_fix_verb_and_carries_the_lease_age_in_json() {
 
     // Lease with `created_at` so doctor can surface age.
     let lease_json = format!(
-        "{{\"id\": \"audit-dead-op-1\", \"owner\": \"{}\", \"created_at\": \"2026-01-01T00:00:00Z\"}}",
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"audit-dead-op-1\", \"owner\": \"{}\", \"created_at\": \"2026-01-01T00:00:00Z\"}}",
         common::json_escaped(&ghost_owner),
     );
     std::fs::write(root.join(".rwv-op-lease"), &lease_json).unwrap();

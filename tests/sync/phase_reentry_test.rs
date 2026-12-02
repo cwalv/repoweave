@@ -237,7 +237,7 @@ fn relock_reentry_on_current_lock_is_a_noop_success() {
 
 fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
     let body = format!(
-        "{{\"id\": \"reentry-test-advance\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"reentry-test-advance\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
@@ -250,7 +250,7 @@ fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
 
 fn write_lease(workspace: &Path, owner: &Path) {
     let body = format!(
-        "{{\"id\": \"reentry-test-advance\", \"owner\": \"{owner}\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"reentry-test-advance\", \"owner\": \"{owner}\", \
          \"created_at\": \"2026-06-10T00:00:00Z\"}}",
         owner = common::json_escaped(owner),
     );
@@ -457,7 +457,7 @@ fn write_land_owner_record_at_phase(
     id: &str,
 ) {
     let body = format!(
-        "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"{phase}\", \
          \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
@@ -470,7 +470,7 @@ fn write_land_owner_record_at_phase(
 
 fn write_lease_with_id(workspace: &Path, owner: &Path, id: &str) {
     let body = format!(
-        "{{\"id\": \"{id}\", \"owner\": \"{owner}\", \"created_at\": \"2026-06-10T00:00:00Z\"}}",
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{id}\", \"owner\": \"{owner}\", \"created_at\": \"2026-06-10T00:00:00Z\"}}",
         owner = common::json_escaped(owner),
     );
     std::fs::write(workspace.join(".rwv-op-lease"), body).unwrap();
@@ -727,7 +727,7 @@ fn write_land_retire_record(
         .collect();
     common::journal_relocked(&mut plan, &tips);
     let body = format!(
-        "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": true, \"phase\": \"retire\", \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
         src = common::json_escaped(source),
@@ -1079,7 +1079,7 @@ fn re_entering_each_phase_independently_completes_to_a_clean_state() {
 
 fn write_land_record_with_history(owner: &Path, target: &Path, history: &str, id: &str) -> String {
     let body = format!(
-        "{{\"id\": \"{id}\", \"verb\": \"land\", \"history\": {history}, \"project\": \"web-app\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{id}\", \"verb\": \"land\", \"history\": {history}, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",
