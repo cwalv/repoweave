@@ -113,6 +113,7 @@ impl Loaded {
             Some(verb) => crate::lock::read_old_lock(&lock_path, &project, verb)?,
             None => crate::lock::read_old_lock_silently(&lock_path, &project)?,
         };
+        crate::lock::refuse_newer_committed_lock(views, &project_dir)?;
         let aligner = Aligner::open(
             views,
             ctx.active_path(),

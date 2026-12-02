@@ -119,3 +119,60 @@ fn a_cherry_pick_refuses_a_newer_rwvs_lock_on_either_side() {
         assert!(!seat.join(".rwv-op").exists(), "{newer}");
     }
 }
+
+#[test]
+fn a_sync_refuses_a_newer_rwvs_lock_on_the_branch_it_takes_in() {
+    for history in ["merge", "linear"] {
+        let w = common::build_workspace("app", &[(MEMBER, "owned")]);
+        let root = w.workspace.clone();
+        cli::succeed(&["workweave", "create", "--project", "app", "p"], &root);
+        let seat = root.parent().unwrap().join(".workweaves/app--p");
+        commit_file(&seat.join(MEMBER), "seat.txt", "seat\n", "seat work");
+        cli::succeed(&["lock", "--commit"], &seat);
+        commit_file(&root.join(MEMBER), "root.txt", "root\n", "root work");
+        cli::succeed(&["lock", "--commit"], &root);
+        let project = root.join("projects/app");
+        add_unknown_field(&project);
+        commit_all(&project, "newer lock");
+        let dirs = [
+            root.join(MEMBER),
+            project.clone(),
+            seat.join(MEMBER),
+            seat.join("projects/app"),
+        ];
+        let refs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+        let before = describe_state(&refs);
+
+        let out = cli::run(&["sync", "--history", history], &seat);
+
+        assert_refused_as_newer(&out, history);
+        assert_eq!(describe_state(&refs), before, "{history}");
+        assert!(!seat.join(".rwv-op").exists(), "{history}");
+    }
+}
+
+/// A member verb commits the lock HEAD holds with its edit, whatever the
+/// working lock says: a newer rwv's lock in HEAD refuses it where the working
+/// lock was put back by hand.
+#[test]
+fn a_member_verb_refuses_a_newer_rwvs_lock_at_head_under_a_working_lock_that_reads() {
+    for args in [
+        &["member", "set-branch", MEMBER, "dev", "--new"][..],
+        &["member", "remove", MEMBER],
+    ] {
+        let w = common::build_workspace("app", &[(MEMBER, "owned")]);
+        let root = w.workspace.clone();
+        let project = root.join("projects/app");
+        let readable = std::fs::read_to_string(project.join("rwv.lock")).unwrap();
+        add_unknown_field(&project);
+        commit_all(&project, "newer lock");
+        // raw lock bytes: the working lock reads while the committed one does not.
+        std::fs::write(project.join("rwv.lock"), readable).unwrap();
+        let before = describe_state(&[&project]);
+
+        let out = cli::run(args, &root);
+
+        assert_refused_as_newer(&out, &args.join(" "));
+        assert_eq!(describe_state(&[&project]), before, "{args:?}");
+    }
+}

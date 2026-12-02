@@ -924,8 +924,27 @@ pub(crate) fn refuse_newer_lock(
         Err(e) if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() => Err(
             crate::check::UnparseableProjectKind::refusal(e, project, project_vcs().as_ref()),
         ),
-        _ => Ok(()),
+        _ => refuse_newer_committed_lock(&crate::views::Views::new(), project_dir),
     }
+}
+
+/// [`refuse_newer_lock`] for the lock the project's HEAD holds, which a verb
+/// that commits its edit of the lock starts from whatever the working lock
+/// says.
+pub(crate) fn refuse_newer_committed_lock(
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> anyhow::Result<()> {
+    let vcs = project_vcs();
+    let Ok(head) = views.head(vcs.as_ref(), project_dir) else {
+        return Ok(());
+    };
+    let text = views
+        .store_handle(vcs.as_ref(), project_dir)
+        .ok()
+        .and_then(|store| store.history().text(head.id(), LockFile::FILE_NAME).ok())
+        .flatten();
+    lock_held(text.as_deref(), project_dir).map(|_| ())
 }
 
 /// Refuse a detached workspace or project repo: there is no branch to record
