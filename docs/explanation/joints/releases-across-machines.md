@@ -9,6 +9,8 @@ A project is shared through its repositories. Every machine that clones it reads
 
 An rwv never reads a shared file as if it said less than it does. A key, field or value it does not know makes it refuse, naming its own version and the upgrade, unless the file itself declares that key safe to ignore. In that case rwv reads the key as absent, says so, and keeps it.
 
+rwv keeps this promise from 0.27.2. An earlier release reads a key it does not know in `[workweave]`, and a field of a member's `rwv.lock` entry it does not read, as absent, and its `rwv doctor --fix` removes an unknown `rwv.toml` key; a machine on such a release reads a project a newer one wrote as saying less.
+
 Each release keeps the promise only for what it can recognize. A release reads the [`ignore-if-unknown`](../../reference/formats.md#ignore-if-unknown) list only if it is the first release with the list or a later one. To an earlier release the list is itself an unknown key, refused like any other, so the first project that lists a key is a one-time break for every machine still on such a release. [Upgrade rwv](../../how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote) says what to do about it.
 
 ## `rwv.toml`
