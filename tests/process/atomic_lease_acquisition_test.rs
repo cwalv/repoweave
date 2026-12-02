@@ -391,7 +391,7 @@ fn doctor_fix_removes_dead_op_lease() {
     let ghost_owner = tmp.path().join("ghost-owner-2");
     std::fs::create_dir_all(&ghost_owner).unwrap();
     let lease_json = format!(
-        "{{\"id\": \"dead-op-fix\", \"owner\": \"{owner}\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"dead-op-fix\", \"owner\": \"{owner}\", \
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&ghost_owner),
     );
@@ -426,7 +426,7 @@ fn doctor_leaves_live_lease_alone() {
     let owner_ws = tmp.path().join("live-owner");
     std::fs::create_dir_all(&owner_ws).unwrap();
     let owner_json = format!(
-        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
+        "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"replay\", \
          \
          \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": null}}",
@@ -488,7 +488,7 @@ fn doctor_reports_dead_op_lease_on_op_id_mismatch() {
     // → the owner file exists but has id "fresh-op" → dead by structural
     // mismatch.
     let stale_lease_json = format!(
-        "{{\"id\": \"old-op-stranded\", \"owner\": \"{owner}\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"old-op-stranded\", \"owner\": \"{owner}\", \
          \"created_at\": \"2026-05-27T10:00:00Z\"}}",
         owner = common::json_escaped(&owner_ws),
     );

@@ -165,7 +165,7 @@ fn plant_land_owner_record(
         &tips,
     );
     let body = format!(
-        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
+        "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"advance-target\", \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {plan}}}",

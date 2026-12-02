@@ -543,7 +543,7 @@ fn write_land_owner_record_at_advance_target(workspace: &Path, target: &Path) {
 /// Plant the thin lease the target side holds while the op runs.
 fn write_lease(workspace: &Path, owner: &Path) {
     let body = format!(
-        "{{\"id\": \"{RESUMED_OP_ID}\", \"owner\": \"{owner}\", \
+        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{RESUMED_OP_ID}\", \"owner\": \"{owner}\", \
          \"created_at\": \"2026-06-10T00:00:00Z\"}}",
         owner = common::json_escaped(owner),
     );

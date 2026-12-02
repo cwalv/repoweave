@@ -253,7 +253,7 @@ struct OwnerRecordFixture {
 
 fn plant_owner_record(workspace: &Path, rec: &OwnerRecordFixture) {
     let body = format!(
-        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{id}\", \"verb\": \"{verb}\", \"history\": null, \"project\": \"web-app\", \
+        "{{\"id\": \"{id}\", \"verb\": \"{verb}\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": {retire}, \
          \"phase\": \"{phase}\", \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": {take_in}}}",
@@ -2325,7 +2325,7 @@ fn cell_after_relock_project_at_t2_abort_restores() {
 
 fn cell7_record(primary: &Workspace, ww: &Workspace, op_id: &str) -> String {
     format!(
-        "{{\"schema\": 1, \"release\": \"0.0.0\", \"id\": \"{op_id}\", \"verb\": \"sync\", \"history\": null, \"project\": \"web-app\", \
+        "{{\"id\": \"{op_id}\", \"verb\": \"sync\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \
          \"phase\": \"replay\", \
          \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-06-10T00:00:00Z\", \"schema\": 9, \"release\": \"0.0.0\", \"take_in\": null}}",
