@@ -42,7 +42,7 @@ const CONVENTIONAL_REMOTE_NAME: &str = "origin";
 /// Whether `text` writes the remote's name as a standalone word.
 ///
 /// Boundaries are alphanumeric-or-underscore on either side, so `origin_dir`
-/// and `original` do not match and `origin/HEAD` and `origin-url-mismatch` do.
+/// and `original` do not match and `origin/HEAD` and `origin-url-moved` do.
 fn spells_the_remote_name(text: &str) -> bool {
     let needle = CONVENTIONAL_REMOTE_NAME;
     let bytes = text.as_bytes();
