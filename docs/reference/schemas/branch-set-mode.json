@@ -16,10 +16,21 @@
       "type": "string"
     },
     "record": {
-      "description": "The record written for it.",
+      "description": "The record it holds now.",
       "allOf": [
         {
           "$ref": "#/definitions/ValueOutput"
+        }
+      ]
+    },
+    "was": {
+      "description": "The record it held before, `null` for none.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ValueOutput"
+        },
+        {
+          "type": "null"
         }
       ]
     }

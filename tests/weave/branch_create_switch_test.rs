@@ -431,6 +431,37 @@ fn switch_never_opens_an_unrecorded_branch_by_flag_or_guess_and_opens_a_recorded
 }
 
 #[test]
+fn set_mode_says_what_it_replaced_and_what_already_holds() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+    git_ok(&project_dir(ws), &["branch", "raw"]);
+    succeed(&["fetch"], ws);
+    succeed(&["branch", "set-mode", "raw", "declared"], ws);
+
+    let out = succeed(
+        &["branch", "set-mode", "raw", "feature", "--target", "main"],
+        ws,
+    );
+    let text = out;
+    assert!(
+        text.contains("raw: declared -> feature onto main"),
+        "{text}"
+    );
+
+    let after = record_of(ws, "raw");
+    let out = succeed(
+        &["branch", "set-mode", "raw", "feature", "--target", "main"],
+        ws,
+    );
+    let text = out;
+    assert!(
+        text.contains("raw is already feature onto main, a declared branch; nothing to change"),
+        "{text}"
+    );
+    assert_eq!(record_of(ws, "raw"), after);
+}
+
+#[test]
 fn switch_refuses_a_project_branch_checked_out_in_another_workspace() {
     let w = weave(&[LIB]);
     let ws = &w.workspace;

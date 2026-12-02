@@ -2233,6 +2233,7 @@ fn branch_set_mode_corpus() -> Vec<(&'static str, Value)> {
                 value(BranchSetModeJsonOutput {
                     schema_url: BRANCH_SET_MODE_SCHEMA_URL.to_owned(),
                     branch: "feat".to_owned(),
+                    was: None,
                     record,
                 }),
             )

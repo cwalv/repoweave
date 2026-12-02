@@ -48,7 +48,9 @@ pub struct BranchSetModeJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
     pub branch: String,
-    /// The record written for it.
+    /// The record it held before, `null` for none.
+    pub was: Option<ValueOutput>,
+    /// The record it holds now.
     pub record: ValueOutput,
 }
 
@@ -635,7 +637,17 @@ pub fn run_set_mode(
         unreachable!("the record just written reads as one value");
     };
     crate::alignment::store_record(vcs.as_ref(), views, &dir, &branch, &record)?;
-    outln!("rwv branch set-mode: {branch} is {record}");
+    let was = match before.lookup(&branch) {
+        Lookup::Value(was) => Some(was),
+        _ => None,
+    };
+    match &was {
+        Some(was) if *was == record => {
+            outln!("rwv branch set-mode: {branch} is already {record}; nothing to change");
+        }
+        Some(was) => outln!("rwv branch set-mode: {branch}: {was} -> {record}"),
+        None => outln!("rwv branch set-mode: {branch} is {record}"),
+    }
     if let Record::Feature { target, as_mode } = &record {
         for line in target_recorded_lines(vcs.as_ref(), views, &dir, &branch, target, *as_mode)? {
             outln!("{line}");
@@ -655,6 +667,7 @@ pub fn run_set_mode(
         print_envelope(&BranchSetModeJsonOutput {
             schema_url: BRANCH_SET_MODE_SCHEMA_URL.to_owned(),
             branch: branch.to_string(),
+            was: was.as_ref().map(value_output),
             record: value_output(&record),
         })?;
     }
