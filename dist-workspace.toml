@@ -28,6 +28,9 @@ github-custom-job-permissions = { require-green-ci = { actions = "read", content
 # GitHub retired the macos-14 runner dist picks by default for this target;
 # macos-latest is the image CI's macOS legs already run on.
 github-custom-runners = { aarch64-apple-darwin = "macos-latest" }
+# The `curl | sh` that installs dist is answered intermittently with HTTP 618.
+# This step runs before it and gives every later curl a bounded retry.
+github-build-setup = "../build-setup.yml"
 
 # The binaries every release channel ships: rwv and each bundled plugin, side
 # by side. Without this list dist packages every [[bin]] of the package, which

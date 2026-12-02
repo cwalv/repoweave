@@ -135,6 +135,12 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      - name: "Retry failed downloads"
+        if: "${{ runner.os != 'Windows' }}"
+        run: |
+          printf '%s\n' 'retry = 5' 'retry-all-errors' 'retry-delay = 10' > "$HOME/.curlrc"
+          cat "$HOME/.curlrc"
+        shell: "bash"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       # Get the dist-manifest
