@@ -2706,16 +2706,7 @@ fn an_untracked_directory_where_an_edit_removed_a_file_is_held_by_the_backup() {
     let out = common::cli::run(&MERGE, &f.ww);
 
     let said = common::cli::describe(&out);
-    let backup = common::git_in(
-        &f.ww_lib,
-        &[
-            "for-each-ref",
-            "--sort=-creatordate",
-            "--count=1",
-            "--format=%(objectname)",
-            "refs/rwv/backup/",
-        ],
-    );
+    let backup = backup_tip(&f, &carry_backup_named(&said));
     assert_eq!(
         common::git_in(
             &f.ww_lib,
@@ -2864,18 +2855,18 @@ fn a_file_moved_and_edited_below_a_link_is_offered_the_move_aside_first() {
     );
 }
 
-/// The newest restore point the set-aside kept in `repo`, by its ref.
-fn set_aside_backup(repo: &Path) -> String {
-    common::git_in(
-        repo,
-        &[
-            "for-each-ref",
-            "--sort=-creatordate",
-            "--count=1",
-            "--format=%(refname)",
-            "refs/rwv/backup/**/set-aside-*",
-        ],
-    )
+/// The restore point a set-aside's report names, by its ref.
+fn set_aside_backup(said: &str) -> String {
+    let named = "set aside as restore point ";
+    let at = said
+        .find(named)
+        .unwrap_or_else(|| panic!("no set-aside restore point named:\n{said}"));
+    let name = said[at + named.len()..]
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .trim_end_matches(',');
+    format!("refs/rwv/backup/{name}")
 }
 
 /// A link both moved and edited stays a link under the set-aside: the
@@ -2908,8 +2899,7 @@ fn a_link_moved_and_edited_stays_a_link_when_set_aside() {
         "",
         "{said}"
     );
-    let backup = set_aside_backup(&f.ww_lib);
-    assert!(!backup.is_empty(), "{said}");
+    let backup = set_aside_backup(&said);
     assert_eq!(
         common::git_in(&f.ww_lib, &["cat-file", "-p", &format!("{backup}:link")]),
         "c",
@@ -4405,7 +4395,7 @@ fn a_set_aside_keeps_an_unrelated_edit_in_place() {
         Some("unrelated\n"),
         "{said}"
     );
-    let backup = set_aside_backup(&f.ww_lib);
+    let backup = set_aside_backup(&said);
     assert_eq!(
         common::git_in(&f.ww_lib, &["show", &format!("{backup}:notes.txt")]),
         "mine",
@@ -5850,7 +5840,7 @@ fn a_set_aside_killed_at(point: &str) {
         Some("three\n"),
         "{said}"
     );
-    let backup = set_aside_backup(&f.ww_lib);
+    let backup = set_aside_backup(&said);
     assert_eq!(
         common::git_in(&f.ww_lib, &["show", &format!("{backup}:notes.txt")]),
         "mine",
