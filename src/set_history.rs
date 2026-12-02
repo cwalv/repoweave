@@ -123,6 +123,29 @@ pub fn run(
 
     let was = key.read(&loaded.manifest);
     let now = request.history;
+    let committed_was = crate::manifest_commit::committed_manifest(
+        crate::vcs::project_vcs().as_ref(),
+        views,
+        &loaded.project_dir,
+    )?
+    .and_then(|head| key.read(&head));
+    if was == now && committed_was == now {
+        eprintln!(
+            "rwv {VERB}: {key}: history is already {}; nothing to change",
+            spelled(now)
+        );
+        if diverted.is_some() {
+            drop(diverted);
+            crate::branch::print_envelope(&crate::branch::BranchSetHistoryJsonOutput {
+                schema_url: crate::branch::BRANCH_SET_HISTORY_SCHEMA_URL.to_owned(),
+                key: key.to_string(),
+                was: committed_was,
+                history: now,
+                committed: false,
+            })?;
+        }
+        return Ok(());
+    }
     let mut manifest = loaded.manifest.clone();
     key.write(&mut manifest, now);
     crate::add_remove::settle_manifest(
@@ -135,12 +158,6 @@ pub fn run(
             ..Default::default()
         },
     )?;
-    let committed_was = crate::manifest_commit::committed_manifest(
-        crate::vcs::project_vcs().as_ref(),
-        views,
-        &loaded.project_dir,
-    )?
-    .and_then(|head| key.read(&head));
     let edit = {
         let key = key.clone();
         move |manifest: &mut Manifest| key.write(manifest, now)
@@ -162,14 +179,7 @@ pub fn run(
             naming: crate::repin::Naming::Unnamed,
         },
     )?;
-    if was == now && !committed {
-        eprintln!(
-            "rwv {VERB}: {key}: history is already {}; nothing to change",
-            spelled(now)
-        );
-    } else {
-        eprintln!("{}", change_line(VERB, &key, committed_was, now));
-    }
+    eprintln!("{}", change_line(VERB, &key, committed_was, now));
     if diverted.is_some() {
         drop(diverted);
         crate::branch::print_envelope(&crate::branch::BranchSetHistoryJsonOutput {

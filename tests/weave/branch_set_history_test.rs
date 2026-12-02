@@ -240,6 +240,30 @@ fn a_members_setting_overrides_the_top_level_one_and_unset_falls_back() {
 }
 
 #[test]
+fn a_value_that_already_holds_changes_nothing_and_runs_no_activation() {
+    let w = two_members();
+    succeed(&["branch", "set-history", "linear"], &w.workspace);
+    let start = commits(&project(&w));
+    let before = (working(&w), git_in(&project(&w), &["status", "--porcelain"]));
+    let ledger = w.workspace.join(".rwv-owned-digests");
+    std::fs::write(&ledger, "not a ledger").unwrap();
+
+    let out = succeed(&["branch", "set-history", "linear"], &w.workspace);
+
+    assert!(
+        stderr(&out).contains("history is already linear; nothing to change"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(commits(&project(&w)), start);
+    assert_eq!(
+        (working(&w), git_in(&project(&w), &["status", "--porcelain"])),
+        before
+    );
+    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), "not a ledger");
+}
+
+#[test]
 fn an_unknown_value_refuses_at_the_verb_and_in_a_hand_edited_file() {
     let w = two_members();
     let before = (commits(&project(&w)), working(&w));
