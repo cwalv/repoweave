@@ -253,6 +253,39 @@ A violation prints the shortest trace from an initial state, and for
   whose clone is gone is `WRONG-WRITE`. Mutants: no second read before the
   rename (`--mut-no-recheck`), and the clone trashed before the manifest's
   removal is committed (`--mut-trash-before-commit`).
+- `migrate.rs`: `rwv doctor --migrate`, with no operation record: every
+  arm that finds state an earlier release wrote, run in the order of its
+  `after` edges, one write a step, over three workspaces (the primary, a
+  workweave and a workweave nested under it) and the weave they share (the
+  old index file, the new index, the lock-driver config, a below-floor row).
+  A current-schema operation holds its workspace's sites except the marker
+  and index arms; an old-schema operation withholds only its starting-state
+  refs. rwv is killed between any two steps; running the verb again, and
+  each line it printed, finishes. The operator edits and stages the tracked
+  file, continues or aborts a current operation, discards an old one, runs
+  `branch set-mode`, the bridge release's line, or an adopt of a workweave
+  root whose name neither index holds, between runs and, concurrent,
+  during one. An operator's edit or staged version gone from the file and
+  the next commit is `LOSS`; a write in a weave holding a below-floor row,
+  by an arm other than the marker and index arms in a workspace a current
+  operation holds, or while an arm it comes after has a remaining site, is
+  `WRONG-WRITE`; a printed choice whose verb's needs do not hold is
+  `SPURIOUS-REFUSAL`; a second restore point of one commit is
+  `DUPLICATE-BACKUP`; and a state from which the verb, run again with each
+  printed line and the adopt, does not reach an empty scan and every marker
+  current is `RECOVERY-FAILS`. A run's starting states are chosen by
+  `--vary` letters (marker, hold, file, ledger, record, history, refs,
+  index, driver, floor); a letter not given pins that dimension to the
+  value that needs migrating, so the release set covers the product as
+  several lines. Mutants: `after` ignored (`--mut-list-order`, a choice
+  printed before its needs are clear); the old index file removed before
+  the new index is written (`--mut-old-file-first`); the floor read after
+  earlier arms wrote (`--mut-floor-per-arm`); holds not read
+  (`--mut-held-written`); holds withholding the marker
+  (`--mut-resolution-withheld`); an old operation withholding the content
+  arm (`--mut-old-op-withholds`); the working file overwritten with HEAD's
+  transform (`--mut-working-from-head`); and a restore point made without
+  looking for one holding the commit (`--mut-second-restore-point`).
 - `workweave_delete.rs`: `rwv workweave delete`, and the same steps run by
   a landing retiring its seat (`--retiring-landing`). It judges the
   workweave and opens the deletion rule for its feature onto the target,
@@ -604,7 +637,12 @@ of a result the record does not account for; a relock that commits again
 where the tip already holds its lock; a relock written and committed before
 its intent is journaled;
 a checkout's recover that repopulates or deletes over what the operator
-wrote after the kill; a removal that keeps nothing first).
+wrote after the kill; a removal that keeps nothing first; a migration whose
+index arm removes the old file before it writes the new one, whose floor is
+read after earlier arms wrote, whose holds are not read or withhold the
+marker, whose old-operation hold withholds the content arm, whose working
+file is overwritten with HEAD's transform, or that takes a second restore
+point of one commit).
 Each mutant must be caught; a mutant the set stops catching means the model
 stopped checking that property.
 
@@ -646,6 +684,7 @@ The bounds each explorer reaches there:
 | `partial-abort` | 3 targets, 6 kills, 3 holds, held or interrupted | |
 | `claim` | 2 waiters, budget 4, 4 record changes, 2 kills, 2 pins, a lost record, with and without locks | |
 | `trash` | 8 kills, 4 edits | |
+| `migrate` | 3 workspaces: all starting dimensions across six lines, kills 2 to 10, edits 0 to 2, concurrent | marker, hold, file, ledger and record at kills 3, edits 2: 26.8M states, 945 MB |
 | `workweave-delete` | 10 kills, 3 edits, deleted or retired by a landing | |
 | `member-move` | 8 kills | |
 | `clear` | 8 kills, 4 edits | |

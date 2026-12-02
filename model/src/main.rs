@@ -10,7 +10,7 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
-    member_move, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
+    member_move, migrate, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
 };
 
 const USAGE: &str = "usage:
@@ -69,6 +69,11 @@ const USAGE: &str = "usage:
                   [--mut-retry-stale] [--mut-refuse-unreadable]
                   [--mut-record-over-lock] [COMMON]
   rwv-model trash [--kills N] [--edits N] [--mut-no-recheck] [--mut-trash-before-commit] [COMMON]
+  rwv-model migrate [--vary LETTERS] [--nameless] [--concurrent] [--kills N] [--edits N]
+                  [--mut-list-order] [--mut-old-file-first] [--mut-floor-per-arm] [--mut-held-written]
+                  [--mut-resolution-withheld] [--mut-old-op-withholds] [--mut-working-from-head]
+                  [--mut-second-restore-point] [COMMON]
+                  LETTERS: m marker, h hold, f file, l ledger, r record, y history, x refs, i index, d driver, p floor
   rwv-model workweave-delete [--retiring-landing] [--kills N] [--edits N] [--mut-journal-late]
                              [--mut-rule-unchecked] [--mut-forget-first] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
@@ -575,6 +580,28 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("trash {cfg:?}");
             explore(&trash::TrashModel { cfg }, &limits)
         }
+        Some("migrate") => {
+            let cfg = migrate::Cfg {
+                kills: a.num("--kills", 2)? as u8,
+                edits: a.num("--edits", 1)? as u8,
+                concurrent: a.has("--concurrent"),
+                vary: migrate::Vary::parse(a.value("--vary").unwrap_or(""))
+                    .ok_or("--vary takes letters from mhflryxidp")?,
+                nameless: a.has("--nameless"),
+                mutants: migrate::Mutants {
+                    list_order: a.has("--mut-list-order"),
+                    old_file_first: a.has("--mut-old-file-first"),
+                    floor_per_arm: a.has("--mut-floor-per-arm"),
+                    held_written: a.has("--mut-held-written"),
+                    resolution_withheld: a.has("--mut-resolution-withheld"),
+                    old_op_withholds: a.has("--mut-old-op-withholds"),
+                    working_from_head: a.has("--mut-working-from-head"),
+                    second_restore_point: a.has("--mut-second-restore-point"),
+                },
+            };
+            println!("migrate {cfg:?}");
+            explore(&migrate::MigrateModel { cfg }, &limits)
+        }
         Some("workweave-delete") => {
             let cfg = workweave_delete::Cfg {
                 shape: if a.has("--retiring-landing") {
@@ -1073,6 +1100,20 @@ const RELEASE: &[&str] = &[
     "housekeep --mut-fails-the-verb --expect VERB-FAILED",
     "update --repos 2 --kills 1 --mut-recompute --expect RECORD-UNTRUTHFUL",
     "update --repos 2 --kills 2 --mut-reset-over-relock --expect WRONG-WRITE",
+    "migrate --kills 10 --edits 2 --concurrent",
+    "migrate --vary mhf --nameless --kills 8 --edits 2 --concurrent",
+    "migrate --vary mhflrp --nameless --kills 3 --edits 2 --concurrent --max-states 150000000",
+    "migrate --vary lryxid --kills 6 --edits 0 --concurrent",
+    "migrate --vary hxidp --kills 5 --edits 1 --concurrent",
+    "migrate --vary mhyxd --nameless --kills 2 --edits 1 --concurrent --max-states 60000000",
+    "migrate --vary h --kills 0 --edits 0 --mut-list-order --expect SPURIOUS-REFUSAL",
+    "migrate --kills 1 --edits 0 --mut-old-file-first --expect RECOVERY-FAILS",
+    "migrate --vary p --kills 0 --edits 0 --mut-floor-per-arm --expect WRONG-WRITE",
+    "migrate --vary h --kills 0 --edits 0 --mut-held-written --expect WRONG-WRITE",
+    "migrate --vary h --kills 0 --edits 0 --mut-resolution-withheld --expect RECOVERY-FAILS",
+    "migrate --vary h --kills 0 --edits 0 --mut-old-op-withholds --expect RECOVERY-FAILS",
+    "migrate --vary f --kills 0 --edits 1 --mut-working-from-head --expect LOSS",
+    "migrate --kills 1 --edits 0 --mut-second-restore-point --expect DUPLICATE-BACKUP",
     "birth --kills 6",
     "birth --unpinned --kills 6",
     "birth --kills 0 --mut-create-twice --expect VIEW-DRIFT",
@@ -1105,6 +1146,7 @@ const SMOKE: &[&str] = &[
     "hold --hook-job",
     "threaded --ops 2",
     "birth --kills 2",
+    "migrate --vary h --kills 2 --edits 1 --concurrent",
 ];
 
 fn main() {
