@@ -197,6 +197,7 @@ src/landing_claim.rs	claim-owner-unreachable	-	1
 src/landing_claim.rs	claim-unopenable	-	1
 src/landing_claim.rs	claim-unreadable	tests/sync/land_test.rs	2
 src/landing_claim.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/lock.rs	(bare)	-	2
 src/lock.rs	(untokened:environment-passthrough)	-	5
 src/lock.rs	(untokened:tally)	-	1
 src/lock.rs	pin backwards	tests/docs/doc_claims_lock_test.rs	1
