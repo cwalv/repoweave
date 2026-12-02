@@ -278,8 +278,11 @@ fn lock_at(
     views: &crate::views::Views,
     dir: &Path,
     commit: &CommitId,
-) -> Option<LockFile> {
-    LockFile::from_json_str(&text_at(vcs, views, dir, commit, LockFile::FILE_NAME)?).ok()
+) -> anyhow::Result<Option<LockFile>> {
+    crate::lock::lock_held(
+        text_at(vcs, views, dir, commit, LockFile::FILE_NAME).as_deref(),
+        dir,
+    )
 }
 
 fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
@@ -774,16 +777,17 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     }
     .unwrap_or_else(|| empty.clone());
     let p0s = pins_of(
-        parent
-            .as_ref()
-            .and_then(|p| lock_at(vcs, views, dir, p))
-            .as_ref(),
+        match &parent {
+            Some(p) => lock_at(vcs, views, dir, p)?,
+            None => None,
+        }
+        .as_ref(),
     );
-    let p1s = pins_of(lock_at(vcs, views, dir, &commit).as_ref());
+    let p1s = pins_of(lock_at(vcs, views, dir, &commit)?.as_ref());
 
     let head = views.head(vcs, dir)?.id().clone();
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    let our_lock = lock_at(vcs, views, dir, &head);
+    let our_lock = lock_at(vcs, views, dir, &head)?;
     let our_pins = pins_of(our_lock.as_ref());
 
     let authored = crate::activate::owned_paths(ctx.active_path(), &here.project, &ours);
@@ -1746,7 +1750,8 @@ fn recheck(
             &here.project,
             Accounting::default(),
         )?;
-        let our_pins = pins_of(lock_at(here.vcs.as_ref(), views, &here.dir, &record.head).as_ref());
+        let our_pins =
+            pins_of(lock_at(here.vcs.as_ref(), views, &here.dir, &record.head)?.as_ref());
         let mut report = Report::default();
         let mut excepted = BTreeMap::new();
         for key in record.excepted.keys() {
@@ -1897,7 +1902,7 @@ fn act(
     let made = commit_project(here, op, &ours, &pre_head, &mut record, output)?;
     reported.commit = made.as_ref().map(ToString::to_string);
     if reported.carried.is_empty() {
-        let before = pins_of(lock_at(here.vcs.as_ref(), views, &here.dir, &pre_head).as_ref());
+        let before = pins_of(lock_at(here.vcs.as_ref(), views, &here.dir, &pre_head)?.as_ref());
         for (key, to) in &record.carried {
             if let RepoKey::Member(path) = key {
                 reported.carried.push(CarriedOutput {
@@ -2163,7 +2168,7 @@ fn commit_project(
         crate::durable_file::replace(&manifest_path, ours_text.as_bytes())?;
     }
 
-    let held_lock = lock_at(vcs, views, dir, pre_head);
+    let held_lock = lock_at(vcs, views, dir, pre_head)?;
     let mut pins: Vec<(RepoPath, ResolvedRevisionId)> = Vec::new();
     for (member, copied) in record
         .members

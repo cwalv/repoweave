@@ -154,7 +154,7 @@ pub fn relocks_recorded(
 ) -> Vec<Relock> {
     let vcs = project_vcs();
     let dir = project_dir(workspace, project);
-    let lock = lock_at(vcs.as_ref(), &dir, source_tip);
+    let lock = lock_at(vcs.as_ref(), &dir, source_tip).ok().flatten();
     let manifest = manifest_at(vcs.as_ref(), &dir, source_tip);
     relocked
         .iter()
@@ -538,7 +538,7 @@ fn judge_source_members(
     }
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
     let head = views.head(vcs, &dir)?.id().clone();
-    let our_lock = lock_at(vcs, &dir, &head);
+    let our_lock = lock_at(vcs, &dir, &head)?;
     let aligner = crate::alignment::Aligner::open(
         views,
         source_root,
@@ -736,9 +736,13 @@ impl Sides {
             base: base_commit
                 .as_ref()
                 .and_then(|b| base_manifest_at(vcs, dir, b)),
-            our_lock: lock_at(vcs, dir, head),
-            their_lock: lock_at(vcs, dir, target_tip),
-            base_lock: base_commit.as_ref().and_then(|b| lock_at(vcs, dir, b)),
+            our_lock: lock_at(vcs, dir, head)?,
+            their_lock: lock_at(vcs, dir, target_tip)?,
+            base_lock: base_commit
+                .as_ref()
+                .map(|b| lock_at(vcs, dir, b))
+                .transpose()?
+                .flatten(),
             history: PinHistory::of(views, vcs, dir, target_tip)?.since(head),
             relocked: BTreeMap::new(),
         })
@@ -959,8 +963,11 @@ pub(crate) fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Optio
     Manifest::from_toml_str(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
-fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    LockFile::from_json_str(&crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
+fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Option<LockFile>> {
+    crate::lock::lock_held(
+        crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME).as_deref(),
+        dir,
+    )
 }
 
 fn summaries(
@@ -1685,7 +1692,7 @@ fn rebind_candidates(
         let Some(theirs) = manifest_at(vcs, dir, at.id()) else {
             continue;
         };
-        let their_lock = lock_at(vcs, dir, at.id());
+        let their_lock = lock_at(vcs, dir, at.id())?;
         let pin_lands_forward = |path: &RepoPath, ours: &RepoEntry| {
             let (Some(there), Some(mine)) =
                 (pin_of(their_lock.as_ref(), path), sides.our_pin(path))
@@ -2616,10 +2623,13 @@ fn judge_receiving_checkout(
         vcs,
     };
     let target_project = project_dir(target_workspace, &landing.project);
-    let lock = LockFile::path_in(&target_project)
-        .read_to_string()
-        .ok()
-        .and_then(|text| LockFile::from_json_str(&text).ok());
+    let lock = crate::lock::lock_held(
+        LockFile::path_in(&target_project)
+            .read_to_string()
+            .ok()
+            .as_deref(),
+        &target_project,
+    )?;
     let planned = target_aligner.plan(views, &checked, lock.as_ref())?;
     match target_aligner.refusal_in(views, &checked, &planned, path, Some(target_workspace))? {
         Some(off) => report.add(off),
@@ -2826,7 +2836,7 @@ pub(crate) fn upstream_taken_in(
     use crate::op_state::{EntryTakenIn, PinTakenIn};
     use crate::pull::EntryChange;
     let commits = summaries(vcs, views, dir, &Range::beyond(upstream, before))?;
-    let (was_lock, now_lock) = (lock_at(vcs, dir, before), lock_at(vcs, dir, upstream));
+    let (was_lock, now_lock) = (lock_at(vcs, dir, before)?, lock_at(vcs, dir, upstream)?);
     let version = |lock: &Option<LockFile>, path: &RepoPath| {
         lock.as_ref()
             .and_then(|l| l.get_entry(path))

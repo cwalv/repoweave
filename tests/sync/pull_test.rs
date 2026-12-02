@@ -566,3 +566,57 @@ fn a_pull_that_cannot_file_a_starting_state_does_not_start() {
     assert!(again.status.success(), "{}", stderr(&again));
     assert!(weave.project().join("notes.txt").exists());
 }
+
+/// An upstream lock a newer rwv wrote is refused by every way of taking it
+/// in, before the project branch moves: a merge writes a lock built from the
+/// pins it read, and reading none from a lock it cannot read would drop the
+/// pins and every field it does not know.
+#[test]
+fn pull_refuses_an_upstream_lock_a_newer_rwv_wrote_before_it_moves() {
+    let args = &["pull", "--merge-upstream"][..];
+    {
+        let weave = weave();
+        std::fs::write(weave.project().join("local.txt"), "mine\n").unwrap();
+        weave.git_project(&["add", "local.txt"]);
+        weave.git_project(&["commit", "-m", "mine"]);
+        let new_member = weave.forge_member_commit("member-work.txt");
+        weave.forge_project_commit(None, Some(&new_member));
+        let forge = &weave.project_forge;
+        let mut lock: Value =
+            serde_json::from_str(&std::fs::read_to_string(forge.join("rwv.lock")).unwrap())
+                .unwrap();
+        for entry in lock["repositories"].as_object_mut().unwrap().values_mut() {
+            entry["shallow"] = Value::Bool(true);
+        }
+        // raw lock bytes: a field this rwv's builder cannot write is the subject.
+        std::fs::write(
+            forge.join("rwv.lock"),
+            serde_json::to_string_pretty(&lock).unwrap(),
+        )
+        .unwrap();
+        common::git_in(forge, &["commit", "-qam", "newer lock"]);
+        common::git_in(forge, &["push", "origin", "main"]);
+        let before = (
+            weave.git_project(&["rev-parse", "HEAD"]),
+            weave.git_member(&["rev-parse", "HEAD"]),
+        );
+
+        let out = weave.rwv(args);
+
+        let said = common::cli::describe(&out);
+        assert!(!out.status.success(), "{args:?}: {said}");
+        assert!(
+            said.contains("written by a newer rwv than this one"),
+            "{args:?}: {said}"
+        );
+        assert_eq!(
+            (
+                weave.git_project(&["rev-parse", "HEAD"]),
+                weave.git_member(&["rev-parse", "HEAD"])
+            ),
+            before,
+            "{args:?}"
+        );
+        assert!(!weave.primary.join(".rwv-op").exists(), "{args:?}");
+    }
+}

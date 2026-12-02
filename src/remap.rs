@@ -399,10 +399,12 @@ pub(crate) fn remapped(
     };
     let mut remapped: Vec<Remapped> = Vec::new();
     for (original, now) in images {
-        let Some(was_lock) = lock_at(vcs, views, dir, original) else {
+        let Some(was_lock) = lock_readable_at(vcs, views, dir, original) else {
             continue;
         };
-        let now_lock = now.as_ref().and_then(|now| lock_at(vcs, views, dir, now));
+        let now_lock = now
+            .as_ref()
+            .and_then(|now| lock_readable_at(vcs, views, dir, now));
         let parent_lock = match now {
             Some(_) => None,
             None => vcs
@@ -410,7 +412,7 @@ pub(crate) fn remapped(
                 .ok()
                 .and_then(|store| store.history().commit(original).ok().flatten())
                 .and_then(|info| info.parents.first().cloned())
-                .and_then(|parent| lock_at(vcs, views, dir, &parent)),
+                .and_then(|parent| lock_readable_at(vcs, views, dir, &parent)),
         };
         let members: Vec<RepoPath> = match now
             .as_ref()
@@ -467,8 +469,20 @@ fn lock_at(
     views: &crate::views::Views,
     dir: &Path,
     commit: &CommitId,
+) -> anyhow::Result<Option<LockFile>> {
+    crate::lock::lock_held(
+        text_at(vcs, views, dir, commit, LockFile::FILE_NAME).as_deref(),
+        dir,
+    )
+}
+
+fn lock_readable_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    commit: &CommitId,
 ) -> Option<LockFile> {
-    LockFile::from_json_str(&text_at(vcs, views, dir, commit, LockFile::FILE_NAME)?).ok()
+    lock_at(vcs, views, dir, commit).ok().flatten()
 }
 
 fn manifest_at(
@@ -580,7 +594,7 @@ pub(crate) fn remap_project(
 ) -> anyhow::Result<ProjectRemap> {
     let mut became: Vec<(CommitId, CommitId)> = Vec::new();
     let mut parent = onto.clone();
-    let mut before = lock_at(vcs, views, dir, onto);
+    let mut before = lock_at(vcs, views, dir, onto)?;
     let mut rewritten = false;
     let mut emptied = None;
     for written in &replayed.written {
@@ -591,12 +605,15 @@ pub(crate) fn remap_project(
         };
         let members: Vec<RepoPath> = match manifest {
             Some(manifest) => manifest.iter_entries().map(|(p, _)| p.clone()).collect(),
-            None => lock_at(vcs, views, dir, written)
+            None => lock_at(vcs, views, dir, written)?
                 .map(|lock| lock.iter_entries().map(|(p, _)| p.clone()).collect())
                 .unwrap_or_default(),
         };
         let original = replayed.original(written).or(Some(written));
-        let original_lock = original.and_then(|o| lock_at(vcs, views, dir, o));
+        let original_lock = original
+            .map(|o| lock_at(vcs, views, dir, o))
+            .transpose()?
+            .flatten();
         let original_parent_lock = match original {
             Some(o) => views
                 .store_handle(vcs, dir)?
@@ -605,7 +622,9 @@ pub(crate) fn remap_project(
                 .map(|c| c.parents)
                 .unwrap_or_default()
                 .first()
-                .and_then(|p| lock_at(vcs, views, dir, p)),
+                .map(|p| lock_at(vcs, views, dir, p))
+                .transpose()?
+                .flatten(),
             None => None,
         };
         let lock = replayed_lock(

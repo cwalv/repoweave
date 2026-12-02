@@ -57,25 +57,29 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn held(&mut self, commit: &CommitId) -> &Held {
+    fn held(&mut self, commit: &CommitId) -> anyhow::Result<&Held> {
         if !self.cache.contains_key(commit) {
-            let held = held_at(self.vcs, self.dir, commit, &self.members);
+            let held = held_at(self.vcs, self.dir, commit, &self.members)?;
             self.cache.insert(commit.clone(), held);
         }
-        &self.cache[commit]
+        Ok(&self.cache[commit])
     }
 }
 
 /// The pins and declared branches `commit` of the project repo at `dir`
 /// holds, a pin by name as the commit `members` resolves it to; a file that
-/// is absent or does not parse holds nothing.
-pub(crate) fn held_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, members: &dyn Reach) -> Held {
+/// is absent or does not parse holds nothing, and a lock a newer rwv wrote
+/// refuses.
+pub(crate) fn held_at(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    commit: &CommitId,
+    members: &dyn Reach,
+) -> anyhow::Result<Held> {
     let store = vcs.open_store(dir).ok();
     let text = |path: &str| store.as_ref()?.history().text(commit, path).ok()?;
     let mut held = Held::default();
-    if let Some(lock) =
-        text(LockFile::FILE_NAME).and_then(|text| LockFile::from_json_str(&text).ok())
-    {
+    if let Some(lock) = crate::lock::lock_held(text(LockFile::FILE_NAME).as_deref(), dir)? {
         for (path, entry) in lock.iter_entries() {
             let pin = entry
                 .version
@@ -96,7 +100,7 @@ pub(crate) fn held_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId, members: &dy
             );
         }
     }
-    held
+    Ok(held)
 }
 
 impl<'a> Reach for &'a [Member<'a>] {
@@ -144,7 +148,7 @@ pub(crate) fn analyze(
         members,
         cache: HashMap::new(),
     };
-    let tip_held = reader.held(tip).clone();
+    let tip_held = reader.held(tip)?.clone();
     let mut findings = Vec::new();
     for (index, merge) in range.iter().enumerate() {
         let Some((first, others)) = merge.parents.split_first() else {
@@ -157,9 +161,12 @@ pub(crate) fn analyze(
                 .merge_bases(first, other)?
                 .into_iter()
                 .next();
-            let base_held = base.as_ref().map(|base| reader.held(base).clone());
-            let first_held = reader.held(first).clone();
-            let other_held = reader.held(other).clone();
+            let base_held = base
+                .as_ref()
+                .map(|base| reader.held(base).cloned())
+                .transpose()?;
+            let first_held = reader.held(first)?.clone();
+            let other_held = reader.held(other)?.clone();
             for member in members {
                 let (Some(first_pin), Some(other_pin)) = (
                     first_held.pins.get(member.path),
@@ -227,7 +234,7 @@ fn waiver(
     pins: &(CommitId, CommitId),
 ) -> anyhow::Result<Search> {
     let merge = &range[index];
-    let left = reader.held(&merge.id).pins.get(member.path).cloned();
+    let left = reader.held(&merge.id)?.pins.get(member.path).cloned();
     let unmerged: Vec<&CommitId> = [&pins.0, &pins.1]
         .into_iter()
         .filter(|pin| match &left {
@@ -259,12 +266,12 @@ fn waiver(
         if records.is_empty() {
             continue;
         }
-        let to = reader.held(&candidate.id).pins.get(member.path).cloned();
+        let to = reader.held(&candidate.id)?.pins.get(member.path).cloned();
         let parents: Vec<Option<CommitId>> = candidate
             .parents
             .iter()
-            .map(|parent| reader.held(parent).pins.get(member.path).cloned())
-            .collect();
+            .map(|parent| Ok(reader.held(parent)?.pins.get(member.path).cloned()))
+            .collect::<anyhow::Result<_>>()?;
         for repin in records {
             if Some(&repin.to) != to.as_ref() || !parents.contains(&repin.from) {
                 search.untrusted.push(candidate.id.clone());

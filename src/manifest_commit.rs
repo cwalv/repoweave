@@ -84,15 +84,16 @@ fn committed_lock(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     project_dir: &Path,
-) -> Option<LockFile> {
-    let head = views.head(vcs, project_dir).ok()?;
+) -> anyhow::Result<Option<LockFile>> {
+    let Ok(head) = views.head(vcs, project_dir) else {
+        return Ok(None);
+    };
     let text = views
         .store_handle(vcs, project_dir)
-        .ok()?
-        .history()
-        .text(head.id(), LockFile::FILE_NAME)
-        .ok()??;
-    LockFile::from_json_str(&text).ok()
+        .ok()
+        .and_then(|store| store.history().text(head.id(), LockFile::FILE_NAME).ok())
+        .flatten();
+    crate::lock::lock_held(text.as_deref(), project_dir)
 }
 
 fn lock_bytes(lock: &LockFile) -> anyhow::Result<Vec<u8>> {
@@ -141,7 +142,7 @@ pub(crate) fn commit(
 
     let mut staged_lock = None;
     if let Some(edit_lock) = change.edit_lock {
-        let mut lock = committed_lock(vcs, views, dir).unwrap_or(LockFile {
+        let mut lock = committed_lock(vcs, views, dir)?.unwrap_or(LockFile {
             repositories: Default::default(),
         });
         edit_lock(&mut lock);

@@ -97,8 +97,8 @@ pub(crate) fn member_merges_planned(
         manifest: &manifest,
     };
     let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit, &reach);
-    let base_held = base.as_ref().map(held);
-    let (first, second) = (held(&sides.first), held(&sides.second));
+    let base_held = base.as_ref().map(held).transpose()?;
+    let (first, second) = (held(&sides.first)?, held(&sides.second)?);
     let merged_declared: BTreeMap<RepoPath, String> = manifest
         .iter_entries()
         .map(|(path, entry)| {
@@ -630,8 +630,8 @@ impl ProjectMerge<'_> {
             manifest: &manifest,
         };
         let held = |commit: &CommitId| crate::unmerged::held_at(vcs, &dir, commit, &reach);
-        let base_held = base.as_ref().map(held);
-        let (first_held, second_held) = (held(&sides.first), held(&sides.second));
+        let base_held = base.as_ref().map(held).transpose()?;
+        let (first_held, second_held) = (held(&sides.first)?, held(&sides.second)?);
         let merged_declared: BTreeMap<RepoPath, String> = manifest
             .iter_entries()
             .map(|(path, entry)| {

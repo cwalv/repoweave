@@ -881,6 +881,36 @@ fn read_old_lock_saying(
     }
 }
 
+/// The lock `text` holds, as a commit or a checkout of the project in
+/// `project_dir` holds it: `None` where there is none or it does not parse,
+/// which pins nothing. A lock a newer rwv wrote refuses, as [`read_old_lock`]
+/// does, so a lock built from what was read never drops its fields.
+pub(crate) fn lock_held(
+    text: Option<&str>,
+    project_dir: &Path,
+) -> anyhow::Result<Option<LockFile>> {
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    match LockFile::from_json_str(text) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(e) if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() => {
+            let project = crate::manifest::ProjectName::new(
+                project_dir
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            )?;
+            Err(crate::check::UnparseableProjectKind::refusal(
+                e,
+                &project,
+                project_vcs().as_ref(),
+            ))
+        }
+        Err(_) => Ok(None),
+    }
+}
+
 /// Refuse, before a verb writes anything, a lock a newer rwv wrote.
 pub(crate) fn refuse_newer_lock(
     project_dir: &Path,

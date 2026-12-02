@@ -7271,7 +7271,7 @@ fn repinned_made(
         root: &ctx.cwd_workspace_dir,
         manifest,
     };
-    let second = crate::unmerged::held_at(vcs, dir, target, &reach);
+    let second = crate::unmerged::held_at(vcs, dir, target, &reach)?;
     Ok(repinned(ctx, manifest, &second.pins, &now))
 }
 
@@ -7989,12 +7989,13 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
         .merge_bases(source, target)?
         .into_iter()
         .next()
-        .map(|b| held(&b));
-    let mut first = held(source);
+        .map(|b| held(&b))
+        .transpose()?;
+    let mut first = held(source)?;
     for (path, pin) in &ctx.take_in.relocked {
         first.pins.insert(path.clone(), pin.clone());
     }
-    let second = held(target);
+    let second = held(target)?;
     let merged_declared: std::collections::BTreeMap<RepoPath, String> = manifest
         .iter_entries()
         .map(|(path, entry)| {
@@ -8058,10 +8059,8 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     }
     unmerged.into_result()?;
     let mut pins = merged.pins;
-    let named = LockFile::path_in(dir)
-        .read_to_string()
-        .ok()
-        .and_then(|text| LockFile::from_json_str(&text).ok());
+    let named =
+        crate::lock::lock_held(LockFile::path_in(dir).read_to_string().ok().as_deref(), dir)?;
     for (path, entry) in manifest.iter_entries() {
         if pins.contains_key(path) {
             continue;
@@ -8114,7 +8113,7 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
             .is_ok_and(|seen| crate::take_in::stopped_under(&seen, key))
     });
     let staged_merge = merge_step.is_some();
-    let rebased = rebased_jumps(ctx, manifest, &held(head.id()), &pins)?;
+    let rebased = rebased_jumps(ctx, manifest, &held(head.id())?, &pins)?;
     let rebased: Vec<crate::vcs::Annotation> = rebased
         .into_iter()
         .filter(|jump| staged_merge || !named_members.contains(&jump.member))

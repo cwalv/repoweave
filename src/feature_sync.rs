@@ -694,8 +694,11 @@ fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest>
     Manifest::from_toml_str(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
-fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<LockFile> {
-    LockFile::from_json_str(&crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME)?).ok()
+fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Option<LockFile>> {
+    crate::lock::lock_held(
+        crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME).as_deref(),
+        dir,
+    )
 }
 
 /// The branch a member's work lands on: the member's branch named after the
@@ -799,7 +802,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     };
     let head = views.head(vcs, dir)?.id().clone();
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    let our_lock = lock_at(vcs, dir, &head);
+    let our_lock = lock_at(vcs, dir, &head)?;
     if !resets.contains(&RepoOperand::Project(sync.project.clone())) {
         let named: Vec<RepoPath> = resets
             .iter()
@@ -843,7 +846,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             return Err(judging.judge(vcs).refused());
         }
     };
-    let their_lock = lock_at(vcs, dir, &source);
+    let their_lock = lock_at(vcs, dir, &source)?;
     let base_commit = views
         .store_handle(vcs, dir)?
         .history()
@@ -2888,7 +2891,7 @@ fn relock(
         manifest: &manifest,
     };
     let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit, &reach);
-    let theirs = held(source);
+    let theirs = held(source)?;
     let pins = if reset_project {
         let mut pins = theirs.pins.clone();
         pins.extend(moved.clone());
@@ -2900,8 +2903,9 @@ fn relock(
             .merge_bases(pre_head, source)?
             .into_iter()
             .next()
-            .map(|b| held(&b));
-        let ours = held(pre_head);
+            .map(|b| held(&b))
+            .transpose()?;
+        let ours = held(pre_head)?;
         let merged_declared: BTreeMap<RepoPath, String> = manifest
             .iter_entries()
             .map(|(path, entry)| {
@@ -2932,7 +2936,7 @@ fn relock(
         sync.ctx.active_path(),
         &manifest,
         &journaled_rebases(sync)?,
-        &held(views.head(vcs, dir)?.id()).pins,
+        &held(views.head(vcs, dir)?.id())?.pins,
         &pins,
         sync.ctx.active_path(),
     )?;
