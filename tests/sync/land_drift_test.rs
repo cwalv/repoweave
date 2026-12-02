@@ -2284,20 +2284,11 @@ fn work_saved_after_a_walk_away_is_kept_by_the_next_run() {
         Some("new work beside it\n"),
         "{said}"
     );
-    let backup = common::git_in(
-        &f.ww_lib,
-        &[
-            "for-each-ref",
-            "--sort=-creatordate",
-            "--count=1",
-            "--format=%(objectname)",
-            "refs/rwv/",
-        ],
-    );
+    let backup = backup_tip(&f, &carry_backup_named(&said));
     assert!(
         common::git_in(&f.ww_lib, &["show", &format!("{backup}:notes.txt")])
             .contains("an hour of new work"),
-        "the run's restore point holds the work: {backup}\n{said}"
+        "the restore point the run names holds the work: {backup}\n{said}"
     );
 }
 
