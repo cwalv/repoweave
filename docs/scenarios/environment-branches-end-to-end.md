@@ -16,7 +16,7 @@ target-recorded: env-x lands into main
 rwv branch create: done (1 repo(s) ready)
 target: project app (.rwv-active)
 $ rwv branch set-mode env-x declared
-rwv branch set-mode: env-x is declared
+rwv branch set-mode: env-x: feature onto main, a declared branch -> declared
 rwv branch set-mode: done (1 repo(s) ready)
 target: project app (.rwv-active)
 # work on the member for this class
