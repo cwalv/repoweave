@@ -36,7 +36,7 @@ pub fn run_place(
         );
     }
     let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx, Some(VERB))?;
+    let loaded = Loaded::open(views, ctx)?;
     let from = RepoPath::new(repo)?;
     let Some(entry) = loaded.manifest.get_entry(&from).cloned() else {
         crate::refuse!(

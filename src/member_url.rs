@@ -218,7 +218,7 @@ pub fn run_set_url(
         return run_set_project_url(&project, url, ctx);
     }
     let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx, Some(VERB))?;
+    let loaded = Loaded::open(views, ctx)?;
     let member = RepoPath::new(repo)?;
     let new: RepoUrl = url.parse()?;
     let mut refusals = Report::default();

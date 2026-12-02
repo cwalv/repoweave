@@ -828,28 +828,25 @@ pub(crate) fn scope(
     })
 }
 
-/// The lock as it stands: `None` where there is none, and where it does not
-/// parse, which pins nothing and is written afresh. A lock whose only defect
-/// is a field or a value this rwv does not know is a newer rwv's, which this
-/// one cannot recompute: that refuses, naming the upgrade.
-pub(crate) fn read_old_lock(
-    lock_path: &crate::state_file::StatePath,
-    project: &crate::manifest::ProjectName,
-    verb: &str,
-) -> anyhow::Result<Option<LockFile>> {
-    read_old_lock_saying(lock_path, project, Some(verb))
+/// The lock a verb that keeps the pins it does not touch starts from: `None`
+/// where there is none. One that does not parse refuses, as every read that
+/// feeds a write does, since what is written would drop the pins it held.
+pub(crate) fn read_old_lock(project_dir: &Path) -> anyhow::Result<Option<LockFile>> {
+    lock_held(
+        LockFile::path_in(project_dir)
+            .read_to_string()
+            .ok()
+            .as_deref(),
+        project_dir,
+        LockSite::Checkout,
+    )
 }
 
-/// [`read_old_lock`] for a reader the verb's own read follows: it says nothing
-/// of a lock it will write afresh, the verb's own read says it once.
-pub(crate) fn read_old_lock_silently(
-    lock_path: &crate::state_file::StatePath,
-    project: &crate::manifest::ProjectName,
-) -> anyhow::Result<Option<LockFile>> {
-    read_old_lock_saying(lock_path, project, None)
-}
-
-fn read_old_lock_saying(
+/// The lock as it stands for a verb that recomputes every pin from the
+/// checkouts: `None` where there is none, and where it does not parse, which
+/// pins nothing and is written afresh, said once. A lock a newer rwv wrote
+/// refuses, naming the upgrade: this rwv cannot recompute its fields.
+pub(crate) fn read_lock_to_recompute(
     lock_path: &crate::state_file::StatePath,
     project: &crate::manifest::ProjectName,
     verb: Option<&str>,
@@ -881,57 +878,71 @@ fn read_old_lock_saying(
     }
 }
 
-/// The lock `text` holds, as a commit or a checkout of the project in
-/// `project_dir` holds it: `None` where there is none or it does not parse,
-/// which pins nothing. A lock a newer rwv wrote refuses, as [`read_old_lock`]
-/// does, so a lock built from what was read never drops its fields.
+/// Where a lock read by [`lock_held`] was found, which says what mends it.
+#[derive(Clone, Copy)]
+pub(crate) enum LockSite<'a> {
+    Checkout,
+    Commit(&'a crate::vcs::CommitId),
+}
+
+/// The lock `text` holds, as a checkout or a commit of the project in
+/// `project_dir` holds it: `None` where there is none. A lock that does not
+/// parse refuses, a newer rwv's naming the upgrade and any other naming where
+/// it is and what mends it, so a lock built from what was read never drops a
+/// pin or a field it could not read.
 pub(crate) fn lock_held(
     text: Option<&str>,
     project_dir: &Path,
+    site: LockSite<'_>,
 ) -> anyhow::Result<Option<LockFile>> {
     let Some(text) = text else {
         return Ok(None);
     };
-    match LockFile::from_json_str(text) {
-        Ok(lock) => Ok(Some(lock)),
-        Err(e) if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() => {
-            let project = crate::manifest::ProjectName::new(
-                project_dir
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-            )?;
-            Err(crate::check::UnparseableProjectKind::refusal(
-                e,
-                &project,
-                project_vcs().as_ref(),
-            ))
+    let e = match LockFile::from_json_str(text) {
+        Ok(lock) => return Ok(Some(lock)),
+        Err(e) => e,
+    };
+    let project = crate::manifest::ProjectName::new(
+        project_dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    )?;
+    let failure = if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() {
+        e
+    } else {
+        let cause = e.root_cause();
+        match site {
+            LockSite::Checkout => anyhow::anyhow!(
+                "rwv.lock does not parse: {cause}; `rwv lock --commit` rewrites it from the \
+                 checkouts"
+            ),
+            LockSite::Commit(commit) => anyhow::anyhow!(
+                "rwv.lock at commit {commit} does not parse: {cause}; where that commit is the \
+                 checkout's HEAD `rwv lock --commit` rewrites it from the checkouts, and no verb \
+                 rewrites an earlier commit, so the operation needs a branch whose commits hold \
+                 a lock that parses"
+            ),
         }
-        Err(_) => Ok(None),
-    }
+    };
+    Err(crate::check::UnparseableProjectKind::refusal(
+        failure,
+        &project,
+        project_vcs().as_ref(),
+    ))
 }
 
-/// Refuse, before a verb writes anything, a lock a newer rwv wrote.
-pub(crate) fn refuse_newer_lock(
-    project_dir: &Path,
-    project: &crate::manifest::ProjectName,
-) -> anyhow::Result<()> {
-    let lock_path = LockFile::path_in(project_dir);
-    if !lock_path.exists() {
-        return Ok(());
-    }
-    match LockFile::from_state(&lock_path) {
-        Err(e) if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() => Err(
-            crate::check::UnparseableProjectKind::refusal(e, project, project_vcs().as_ref()),
-        ),
-        _ => refuse_newer_committed_lock(&crate::views::Views::new(), project_dir),
-    }
+/// Refuse, before a verb writes anything, a project lock, working or at HEAD,
+/// that does not parse.
+pub(crate) fn refuse_unreadable_lock(project_dir: &Path) -> anyhow::Result<()> {
+    read_old_lock(project_dir)?;
+    refuse_unreadable_committed_lock(&crate::views::Views::new(), project_dir)
 }
 
-/// [`refuse_newer_lock`] for the lock the project's HEAD holds, which a verb
-/// that commits its edit of the lock starts from whatever the working lock
-/// says.
-pub(crate) fn refuse_newer_committed_lock(
+/// [`refuse_unreadable_lock`] for the lock the project's HEAD holds, which a
+/// verb that commits its edit of the lock starts from whatever the working
+/// lock says.
+pub(crate) fn refuse_unreadable_committed_lock(
     views: &crate::views::Views,
     project_dir: &Path,
 ) -> anyhow::Result<()> {
@@ -944,7 +955,7 @@ pub(crate) fn refuse_newer_committed_lock(
         .ok()
         .and_then(|store| store.history().text(head.id(), LockFile::FILE_NAME).ok())
         .flatten();
-    lock_held(text.as_deref(), project_dir).map(|_| ())
+    lock_held(text.as_deref(), project_dir, LockSite::Checkout).map(|_| ())
 }
 
 /// Refuse a detached workspace or project repo: there is no branch to record
@@ -983,7 +994,7 @@ pub(crate) fn relock(
     let project = Project::from_dir_skip_lock(&project_dir, project_name.clone())
         .with_context(|| format!("failed to load project '{}'", project_name))?;
     let lock_path = LockFile::path_in(&project_dir);
-    let old = read_old_lock(&lock_path, &project_name, relocking.verb)?;
+    let old = read_lock_to_recompute(&lock_path, &project_name, Some(relocking.verb))?;
 
     let aligner = Aligner::open(
         views,

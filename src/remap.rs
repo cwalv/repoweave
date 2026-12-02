@@ -473,6 +473,7 @@ fn lock_at(
     crate::lock::lock_held(
         text_at(vcs, views, dir, commit, LockFile::FILE_NAME).as_deref(),
         dir,
+        crate::lock::LockSite::Commit(commit),
     )
 }
 

@@ -7694,27 +7694,12 @@ fn pin_source_snapshot(
                     source_project_dir.display()
                 )
             })?;
-        match content {
-            Some(content) => match LockFile::from_json_str(&content) {
-                Ok(lock) => lock,
-                Err(e) => {
-                    let failure = e.context(format!(
-                        "failed to parse {} at revision {} in {}",
-                        LockFile::FILE_NAME,
-                        source_project_tip,
-                        source_project_dir.display()
-                    ));
-                    let project = crate::manifest::ProjectName::new(
-                        source_project_dir
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_default(),
-                    )?;
-                    return Err(UnparseableProjectKind::refusal(
-                        failure, &project, source_vcs,
-                    ));
-                }
-            },
+        match crate::lock::lock_held(
+            content.as_deref(),
+            source_project_dir,
+            crate::lock::LockSite::Commit(source_project_tip.id()),
+        )? {
+            Some(lock) => lock,
             None => LockFile::from_json_str("{\"repositories\":{}}")
                 .context("failed to build the lock of a commit that holds none")?,
         }
@@ -8059,8 +8044,11 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     }
     unmerged.into_result()?;
     let mut pins = merged.pins;
-    let named =
-        crate::lock::lock_held(LockFile::path_in(dir).read_to_string().ok().as_deref(), dir)?;
+    let named = crate::lock::lock_held(
+        LockFile::path_in(dir).read_to_string().ok().as_deref(),
+        dir,
+        crate::lock::LockSite::Checkout,
+    )?;
     for (path, entry) in manifest.iter_entries() {
         if pins.contains_key(path) {
             continue;

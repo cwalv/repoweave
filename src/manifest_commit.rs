@@ -93,7 +93,11 @@ fn committed_lock(
         .ok()
         .and_then(|store| store.history().text(head.id(), LockFile::FILE_NAME).ok())
         .flatten();
-    crate::lock::lock_held(text.as_deref(), project_dir)
+    crate::lock::lock_held(
+        text.as_deref(),
+        project_dir,
+        crate::lock::LockSite::Checkout,
+    )
 }
 
 fn lock_bytes(lock: &LockFile) -> anyhow::Result<Vec<u8>> {

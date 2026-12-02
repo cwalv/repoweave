@@ -143,8 +143,8 @@ fn fresh(
     let to_dir = sides.destination_dir();
     crate::diagnosis::settle_project_drift(views, &from, &from_dir)?;
     crate::diagnosis::settle_project_drift(views, &to, &to_dir)?;
-    crate::lock::refuse_newer_lock(&from_dir, &from)?;
-    crate::lock::refuse_newer_lock(&to_dir, &to)?;
+    crate::lock::refuse_unreadable_lock(&from_dir)?;
+    crate::lock::refuse_unreadable_lock(&to_dir)?;
 
     let source = Manifest::from_path(&from_dir.join(Manifest::FILE_NAME))?;
     let destination = Manifest::from_path(&to_dir.join(Manifest::FILE_NAME))?;
@@ -223,8 +223,7 @@ fn carry_out(
     };
     let from_dir = sides.source_dir();
     let source = committed(views, &from_dir)?;
-    let source_lock =
-        crate::lock::read_old_lock(&LockFile::path_in(&from_dir), &sides.from, "member move")?;
+    let source_lock = crate::lock::read_old_lock(&from_dir)?;
     let carried: Vec<(RepoPath, Option<RepoEntry>)> = repos
         .iter()
         .map(|repo| (repo.clone(), source.get_entry(repo).cloned()))
@@ -323,11 +322,9 @@ fn enter_destination(
         .iter()
         .any(|(repo, _)| source_lock.is_some_and(|l| l.repositories.contains_key(repo)));
     let lock = if carries_a_pin {
-        let mut lock =
-            crate::lock::read_old_lock(&LockFile::path_in(&to_dir), &sides.to, "member move")?
-                .unwrap_or(LockFile {
-                    repositories: Default::default(),
-                });
+        let mut lock = crate::lock::read_old_lock(&to_dir)?.unwrap_or(LockFile {
+            repositories: Default::default(),
+        });
         for (repo, _) in &pending {
             if let Some(pin) = source_lock.and_then(|l| l.repositories.get(repo)) {
                 lock.repositories.insert(repo.clone(), pin.clone());
@@ -415,15 +412,12 @@ fn leave_source(
     for repo in &pending {
         manifest.remove_repo(repo);
     }
-    let lock =
-        crate::lock::read_old_lock(&LockFile::path_in(&from_dir), &sides.from, "member move")?.map(
-            |mut lock| {
-                for repo in &pending {
-                    lock.repositories.remove(repo);
-                }
-                lock
-            },
-        );
+    let lock = crate::lock::read_old_lock(&from_dir)?.map(|mut lock| {
+        for repo in &pending {
+            lock.repositories.remove(repo);
+        }
+        lock
+    });
     let restore = RestorePoint::take(
         sides.ctx_from.active_path(),
         &sides.from,

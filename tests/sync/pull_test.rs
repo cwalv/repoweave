@@ -567,14 +567,13 @@ fn a_pull_that_cannot_file_a_starting_state_does_not_start() {
     assert!(weave.project().join("notes.txt").exists());
 }
 
-/// An upstream lock a newer rwv wrote is refused by every way of taking it
-/// in, before the project branch moves: a merge writes a lock built from the
-/// pins it read, and reading none from a lock it cannot read would drop the
-/// pins and every field it does not know.
+/// An upstream lock the merge cannot read, a newer rwv's or a truncated one,
+/// is refused before the project branch moves: a merge writes a lock built
+/// from the pins it read, and reading none from it would drop the pins and
+/// every field it did not know.
 #[test]
-fn pull_refuses_an_upstream_lock_a_newer_rwv_wrote_before_it_moves() {
-    let args = &["pull", "--merge-upstream"][..];
-    {
+fn pull_merge_upstream_refuses_an_upstream_lock_it_cannot_read_before_it_moves() {
+    for truncated in [false, true] {
         let weave = weave();
         std::fs::write(weave.project().join("local.txt"), "mine\n").unwrap();
         weave.git_project(&["add", "local.txt"]);
@@ -582,41 +581,46 @@ fn pull_refuses_an_upstream_lock_a_newer_rwv_wrote_before_it_moves() {
         let new_member = weave.forge_member_commit("member-work.txt");
         weave.forge_project_commit(None, Some(&new_member));
         let forge = &weave.project_forge;
-        let mut lock: Value =
-            serde_json::from_str(&std::fs::read_to_string(forge.join("rwv.lock")).unwrap())
-                .unwrap();
-        for entry in lock["repositories"].as_object_mut().unwrap().values_mut() {
-            entry["shallow"] = Value::Bool(true);
-        }
-        // raw lock bytes: a field this rwv's builder cannot write is the subject.
-        std::fs::write(
-            forge.join("rwv.lock"),
-            serde_json::to_string_pretty(&lock).unwrap(),
-        )
-        .unwrap();
-        common::git_in(forge, &["commit", "-qam", "newer lock"]);
+        let text = std::fs::read_to_string(forge.join("rwv.lock")).unwrap();
+        // raw lock bytes: a lock this rwv's builder cannot write is the subject.
+        let damaged = if truncated {
+            text[..text.len() / 2].to_owned()
+        } else {
+            let mut lock: Value = serde_json::from_str(&text).unwrap();
+            for entry in lock["repositories"].as_object_mut().unwrap().values_mut() {
+                entry["shallow"] = Value::Bool(true);
+            }
+            serde_json::to_string_pretty(&lock).unwrap()
+        };
+        std::fs::write(forge.join("rwv.lock"), damaged).unwrap();
+        common::git_in(forge, &["commit", "-qam", "unreadable lock"]);
         common::git_in(forge, &["push", "origin", "main"]);
         let before = (
             weave.git_project(&["rev-parse", "HEAD"]),
             weave.git_member(&["rev-parse", "HEAD"]),
         );
 
-        let out = weave.rwv(args);
+        let out = weave.rwv(&["pull", "--merge-upstream"]);
 
         let said = common::cli::describe(&out);
-        assert!(!out.status.success(), "{args:?}: {said}");
-        assert!(
-            said.contains("written by a newer rwv than this one"),
-            "{args:?}: {said}"
-        );
+        assert!(!out.status.success(), "truncated={truncated}: {said}");
+        let named = if truncated {
+            said.contains("does not parse") && said.contains("rwv lock --commit")
+        } else {
+            said.contains("written by a newer rwv than this one")
+        };
+        assert!(named, "truncated={truncated}: {said}");
         assert_eq!(
             (
                 weave.git_project(&["rev-parse", "HEAD"]),
                 weave.git_member(&["rev-parse", "HEAD"])
             ),
             before,
-            "{args:?}"
+            "truncated={truncated}"
         );
-        assert!(!weave.primary.join(".rwv-op").exists(), "{args:?}");
+        assert!(
+            !weave.primary.join(".rwv-op").exists(),
+            "truncated={truncated}"
+        );
     }
 }

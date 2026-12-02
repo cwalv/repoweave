@@ -69,7 +69,7 @@ fn spelled(paths: &[String]) -> String {
 pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyhow::Result<()> {
     let verb = carried.verb();
     let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx, Some(verb))?;
+    let loaded = Loaded::open(views, ctx)?;
     let authored =
         crate::manifest_commit::authored_across(views, ctx, &loaded.project, &[&loaded.manifest]);
     crate::manifest_commit::judge(views, &loaded.project_dir)?;

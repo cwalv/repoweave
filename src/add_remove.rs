@@ -447,7 +447,7 @@ pub fn run_add(
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
     crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
-    crate::lock::refuse_newer_lock(&project_dir, &project)?;
+    crate::lock::refuse_unreadable_lock(&project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
 
     // Load and check existing manifest.
@@ -717,15 +717,7 @@ fn settle_and_commit(
     views: &crate::views::Views,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let (_, lock) = pinned_lock(
-        project,
-        project_dir,
-        manifest,
-        repo_path,
-        canonical,
-        vcs,
-        views,
-    )?;
+    let (_, lock) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs, views)?;
     let settled = settle_manifest_and_lock(
         ctx,
         project,
@@ -767,20 +759,11 @@ fn settle_registered(
 ) -> anyhow::Result<()> {
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
     let pinned =
-        crate::lock::read_old_lock(&LockFile::path_in(project_dir), project, "member add")?
-            .is_some_and(|lock| lock.contains_repo(repo_path));
+        crate::lock::read_old_lock(project_dir)?.is_some_and(|lock| lock.contains_repo(repo_path));
     if pinned || !canonical.exists() || manifest.get_entry(repo_path).is_none() {
         return settle_manifest(ctx, project, None, &[], opts);
     }
-    let (_, lock) = pinned_lock(
-        project,
-        project_dir,
-        &manifest,
-        repo_path,
-        canonical,
-        vcs,
-        views,
-    )?;
+    let (_, lock) = pinned_lock(project_dir, &manifest, repo_path, canonical, vcs, views)?;
     let settled = settle_manifest_and_lock(ctx, project, None, Some((views, &lock)), &[], opts);
     let committed = commit_addition(
         ctx,
@@ -797,7 +780,6 @@ fn settle_registered(
 
 /// The lock with `repo_path`'s first pin: the commit its clone stands on.
 fn pinned_lock(
-    project: &ProjectName,
     project_dir: &Path,
     manifest: &Manifest,
     repo_path: &RepoPath,
@@ -809,7 +791,7 @@ fn pinned_lock(
         .get_entry(repo_path)
         .expect("the manifest names the member just added");
     let pin = first_pin(vcs, views, canonical, entry)?;
-    let old = crate::lock::read_old_lock(&LockFile::path_in(project_dir), project, "member add")?;
+    let old = crate::lock::read_old_lock(project_dir)?;
     let new = crate::lock::with_pins(manifest, old.as_ref(), pin.iter().map(|p| (repo_path, p)));
     Ok((pin, new))
 }
@@ -828,15 +810,7 @@ fn commit_addition(
     let entry = manifest
         .get_entry(repo_path)
         .expect("the manifest names the member just added");
-    let (pin, new) = pinned_lock(
-        project,
-        project_dir,
-        manifest,
-        repo_path,
-        canonical,
-        vcs,
-        views,
-    )?;
+    let (pin, new) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs, views)?;
     crate::lock::write_lock_in(views, &new, project_dir)?;
     let message = match &pin {
         Some(pin) => format!(
@@ -983,7 +957,7 @@ pub fn run_add_adopt(
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
     crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
-    crate::lock::refuse_newer_lock(&project_dir, &project)?;
+    crate::lock::refuse_unreadable_lock(&project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let (repo_path, candidate) = adopt_placement(vcs.as_ref(), views, ctx, path)?;
     if !views.handle(vcs.as_ref(), &candidate).is_ok() {
@@ -1550,7 +1524,7 @@ pub fn run_remove(
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
     crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
-    crate::lock::refuse_newer_lock(&project_dir, &project)?;
+    crate::lock::refuse_unreadable_lock(&project_dir)?;
     let seen = views.finish_own_in(
         crate::vcs::project_vcs().as_ref(),
         &project_dir,
@@ -1600,13 +1574,12 @@ pub fn run_remove(
         _ => &[],
     };
     crate::manifest_commit::judge(views, &project_dir)?;
-    let unpinned =
-        crate::lock::read_old_lock(&LockFile::path_in(&project_dir), &project, "member remove")?
-            .filter(|lock| lock.contains_repo(&repo_path))
-            .map(|mut lock| {
-                lock.repositories.remove(&repo_path);
-                lock
-            });
+    let unpinned = crate::lock::read_old_lock(&project_dir)?
+        .filter(|lock| lock.contains_repo(&repo_path))
+        .map(|mut lock| {
+            lock.repositories.remove(&repo_path);
+            lock
+        });
     let settled = settle_manifest_and_lock(
         ctx,
         &project,
@@ -1667,8 +1640,7 @@ fn commit_removal(
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
     let authored =
         crate::manifest_commit::authored_across(views, ctx, project, &[before, &on_disk]);
-    let lock_path = LockFile::path_in(project_dir);
-    if let Some(mut lock) = crate::lock::read_old_lock(&lock_path, project, "member remove")? {
+    if let Some(mut lock) = crate::lock::read_old_lock(project_dir)? {
         if lock.repositories.remove(repo_path).is_some() {
             crate::lock::write_lock_in(views, &lock, project_dir)?;
         }
@@ -2008,7 +1980,7 @@ pub fn run_add_new(
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
     crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
-    crate::lock::refuse_newer_lock(&project_dir, &project)?;
+    crate::lock::refuse_unreadable_lock(&project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let CreationRequest {
         address,

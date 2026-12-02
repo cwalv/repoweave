@@ -119,7 +119,7 @@ pub(crate) fn run(
     changes: WholeChanges,
     commit: Option<CommitMessage>,
 ) -> anyhow::Result<()> {
-    let loaded = Loaded::open(views, ctx, Some(VERB))?;
+    let loaded = Loaded::open_recomputing(views, ctx, VERB)?;
     let working = loaded.manifest.clone();
     let committed = crate::manifest_commit::committed_manifest(
         project_vcs().as_ref(),

@@ -967,6 +967,7 @@ fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Optio
     crate::lock::lock_held(
         crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME).as_deref(),
         dir,
+        crate::lock::LockSite::Commit(commit),
     )
 }
 
@@ -2629,6 +2630,7 @@ fn judge_receiving_checkout(
             .ok()
             .as_deref(),
         &target_project,
+        crate::lock::LockSite::Checkout,
     )?;
     let planned = target_aligner.plan(views, &checked, lock.as_ref())?;
     match target_aligner.refusal_in(views, &checked, &planned, path, Some(target_workspace))? {
