@@ -18,7 +18,8 @@ follow-up actions.
 rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
            [--merge-edited-drift | --set-aside-edited-drift]
            [--take-files-as-edits]
-           [--abandon-interrupted] [--drop-unknown-keys] [--release-unreadable-claims]
+           [--abandon-interrupted] [--drop-unknown-keys] [--drop-unrecognized-refs]
+           [--release-unreadable-claims]
            [--release-unreadable-claims-on <target>] [--release-unreachable-claims]
            [--forget-gone-workspace <dir>] [--kind <kind>]...
 ```
@@ -77,6 +78,11 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   as a restore point first and committing only that removal. A key it does not
   take may be one a newer rwv wrote, so plain `--fix` leaves every such key
   where it stands and names it; the flag is named for what it destroys.
+- `--drop-unrecognized-refs` (refused without `--fix`) removes each ref below
+  `refs/rwv/` that this rwv did not file (`unrecognized-starting-state-ref`),
+  keeping the commit it points at as a restore point first where no branch
+  reaches it. A ref it did not file may be one a newer rwv filed, so plain
+  `--fix` leaves every such ref where it stands and names it.
 - `--set-aside-edited-drift` (refused without `--fix`) is the other choice for the same checkouts. It
   points the checkout's HEAD at the tip its files hold, has the VCS set the
   listed files' edits aside (for git, `git stash push` of those files), and
