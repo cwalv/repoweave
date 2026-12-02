@@ -114,6 +114,7 @@ fn corpus() -> Vec<CheckViolation> {
             workweave: Some(workweave()),
             kind: DriftKind::Missing,
             repo: repo(),
+            dir: std::path::PathBuf::from("/ws/github/o/r"),
         },
         CheckViolation::RecordDrift {
             workweave: Some(workweave()),

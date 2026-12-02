@@ -1801,21 +1801,38 @@ pub fn run() -> anyhow::Result<()> {
                 WorkspaceContext::resolve_for_doctor(origin_dir, project_override)?,
                 binding.workweave_flag,
             );
-            let abandon_lost_pins = consent::AbandonLostPinsConsent::from_flag(abandon_lost_pins);
+            let located = |operands: Vec<Operand>| -> Vec<std::path::PathBuf> {
+                operands
+                    .into_iter()
+                    .map(|operand| operand.locate(&invocation))
+                    .collect()
+            };
+            let abandon_lost_pins =
+                consent::AbandonLostPinsConsent::from_checkouts(located(abandon_lost_pins));
             let release_unreadable_claims = consent::ReleaseUnreadableClaimsConsent::from_flags(
                 release_unreadable_claims,
                 release_unreadable_claims_on,
             );
             let claim_releases = consent::ClaimReleases::new(
                 release_unreadable_claims,
-                consent::ReleaseUnreachableClaimsConsent::from_flag(release_unreachable_claims),
+                consent::ReleaseUnreachableClaimsConsent::from_paths(located(
+                    release_unreachable_claims,
+                )),
             );
-            let edited_drift = consent::MergeEditedDriftConsent::from_flag(merge_edited_drift)
-                .map(consent::EditedDriftConsent::Merge)
-                .or(
-                    consent::SetAsideEditedDriftConsent::from_flag(set_aside_edited_drift)
-                        .map(consent::EditedDriftConsent::SetAside),
-                );
+            let edited_drift = consent::EditedDriftConsents::from_checkouts(
+                located(merge_edited_drift),
+                located(set_aside_edited_drift),
+            )
+            .map_err(|both| {
+                refusal(
+                    RefusalKind::InapplicableFlag,
+                    format!(
+                        "`--merge-edited-drift` and `--set-aside-edited-drift` both name {}; \
+                         a checkout's edits are merged or set aside, not both",
+                        both.display()
+                    ),
+                )
+            })?;
             // Validated at the boundary: an unknown kind refuses here,
             // before any scan runs, naming the valid set.
             let kind_filter = if kind.is_empty() {
@@ -1847,8 +1864,8 @@ pub fn run() -> anyhow::Result<()> {
                     claim_releases,
                     consent::DriftConsents {
                         edited: edited_drift,
-                        take_files_as_edits: consent::TakeFilesAsEditsConsent::from_flag(
-                            take_files_as_edits,
+                        take_files_as_edits: consent::TakeFilesAsEditsConsent::from_checkouts(
+                            located(take_files_as_edits),
                         ),
                         abandon_interrupted: consent::AbandonInterruptedConsent::from_flag(
                             abandon_interrupted,

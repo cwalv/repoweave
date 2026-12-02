@@ -761,10 +761,24 @@ mod claim {
         let weave = weave();
         std::fs::write(claim_file(&weave), "pid 1 host another-host.invalid\n").unwrap();
 
-        let report = doctor(&weave, &["--fix", "--release-unreachable-claims"], false);
+        let claim = claim_file(&weave);
+        let report = doctor(
+            &weave,
+            &[
+                "--fix",
+                "--release-unreachable-claims",
+                claim.to_str().unwrap(),
+            ],
+            false,
+        );
 
         let said = common::cli::describe(&report);
+        assert!(!report.status.success(), "{said}");
         assert!(!said.contains("claim-holder-unreachable"), "{said}");
+        assert!(
+            said.contains("names no claim file or checkout hold"),
+            "{said}"
+        );
         assert!(claim_file(&weave).exists(), "{said}");
         let (out, waited) = next_fetch(&weave, false);
         assert!(

@@ -282,7 +282,7 @@ moved: git expires the log of a checkout left idle past its default 90 days,
 and `git reflog expire` or `core.logAllRefUpdates=false` leaves none. Where
 such a checkout differs from HEAD, every verb refuses it as `edits` `drift left
 in place`, naming that, with two choices and no commit. Where `git diff` shows
-every difference is yours, `rwv doctor --fix --take-files-as-edits` records
+every difference is yours, `rwv doctor --fix --take-files-as-edits <checkout>` records
 that the files stand on the branch's tip and writes nothing to them: the next
 verb judges every difference as an ordinary edit. It acts only on checkouts of
 the workspace it runs in, and for another workspace's it prints that
@@ -352,7 +352,7 @@ something standing where the move puts a path of its own: a directory or
 an untracked file at a file's name, or a link or file where its directory
 goes. Its first choice is to move that out of the way.
 
-`rwv doctor --fix --merge-edited-drift` hands the edits to git. It keeps
+`rwv doctor --fix --merge-edited-drift <checkout>` hands the edits to git. It keeps
 the working copy and index as a restore point, points the checkout's HEAD at the
 tip its files hold, so that only your edits differ from HEAD, and runs
 `git checkout -m` onto the branch. Git merges each edit onto the moved tip
@@ -390,7 +390,7 @@ checkout made. An ignored file in the way of a path an edit removed is
 replaced on every release, as git treats ignored files, and no restore point holds
 it.
 
-`rwv doctor --fix --set-aside-edited-drift` is the other way out. It points
+`rwv doctor --fix --set-aside-edited-drift <checkout>` is the other way out. It points
 HEAD at the tip the files hold in the same way, has git stash the edits to
 the listed files, then checks the branch out with a plain `git checkout`.
 The stash is based on the tip your files held, so it holds your edits and

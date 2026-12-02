@@ -176,21 +176,65 @@ impl DiscardUnrecognizedConsent {
     }
 }
 
-/// Proof that the operator consented to giving up a workweave member's
-/// pinned commits that are in no clone, relinking its checkout onto the
-/// workweave's branch created at the canonical clone's HEAD. Minted from
-/// `--abandon-lost-pins`.
-///
-/// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
-#[derive(Debug, Clone, Copy)]
-pub struct AbandonLostPinsConsent(());
+/// The checkouts or claim paths an operator named for a consent that is a
+/// judgment about each one.
+#[derive(Debug, Clone, Default)]
+pub struct NamedPaths(Vec<crate::path_spelling::CanonicalPath>);
+
+impl NamedPaths {
+    fn of(dirs: Vec<std::path::PathBuf>) -> Self {
+        Self(
+            dirs.iter()
+                .map(|dir| crate::path_spelling::CanonicalPath::of(dir))
+                .collect(),
+        )
+    }
+
+    /// Whether the operator named `dir`.
+    pub fn names(&self, dir: &std::path::Path) -> bool {
+        self.0
+            .contains(&crate::path_spelling::CanonicalPath::of(dir))
+    }
+
+    /// The named paths none of `reported` is.
+    pub fn unreported<'a>(
+        &self,
+        reported: impl IntoIterator<Item = &'a std::path::Path>,
+    ) -> Vec<&std::path::Path> {
+        let reported: std::collections::HashSet<_> = reported
+            .into_iter()
+            .map(crate::path_spelling::CanonicalPath::of)
+            .collect();
+        self.0
+            .iter()
+            .filter(|named| !reported.contains(*named))
+            .map(crate::path_spelling::CanonicalPath::as_path)
+            .collect()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Proof that the operator consented to giving up the pinned commits that are
+/// in no clone of each named workweave member, relinking its checkout onto
+/// the workweave's branch created at the canonical clone's HEAD. Minted from
+/// `--abandon-lost-pins <CHECKOUT>`.
+#[derive(Debug, Clone)]
+pub struct AbandonLostPinsConsent(NamedPaths);
 
 impl AbandonLostPinsConsent {
-    /// Mint from the parsed `--abandon-lost-pins` value: `Some` iff the
-    /// operator passed it. `pub(in crate::cli)`: see
+    /// Mint from the parsed `--abandon-lost-pins` values: `Some` iff the
+    /// operator named a checkout. `pub(in crate::cli)`: see
     /// [`DiscardUnlandedConsent::from_flag`]'s doc comment.
-    pub(in crate::cli) fn from_flag(abandon_lost_pins: bool) -> Option<Self> {
-        abandon_lost_pins.then_some(Self(()))
+    pub(in crate::cli) fn from_checkouts(checkouts: Vec<std::path::PathBuf>) -> Option<Self> {
+        let named = NamedPaths::of(checkouts);
+        (!named.is_empty()).then_some(Self(named))
+    }
+
+    pub fn checkouts(&self) -> &NamedPaths {
+        &self.0
     }
 }
 
@@ -215,55 +259,86 @@ impl DroppingKeptVersionsConsent {
     }
 }
 
-/// Proof that the operator consented to `rwv doctor --fix` merging edits
-/// onto a branch's moved tip, writing the merged files over the working copy
-/// once it is kept as a restore point. Minted from `--merge-edited-drift`.
-///
-/// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
-#[derive(Debug, Clone, Copy)]
-pub struct MergeEditedDriftConsent(());
+/// Proof that the operator consented to `rwv doctor --fix` resolving the
+/// edited drift of the named checkouts: merging the edits onto the branch's
+/// moved tip, writing the merged files over the working copy once it is kept
+/// as a restore point, or setting them aside, each file both the move and an
+/// edit changed taking the moved tip's content once the working copy and
+/// index are kept as a restore point, the restore point then the only place
+/// the edit is held. Minted from `--merge-edited-drift <CHECKOUT>` and
+/// `--set-aside-edited-drift <CHECKOUT>`.
+#[derive(Debug, Clone, Default)]
+pub struct EditedDriftConsents {
+    merge: NamedPaths,
+    set_aside: NamedPaths,
+}
 
-impl MergeEditedDriftConsent {
-    /// Mint from the parsed `--merge-edited-drift` value: `Some` iff the
-    /// operator passed it. `pub(in crate::cli)`: see
-    /// [`DiscardUnlandedConsent::from_flag`]'s doc comment.
-    pub(in crate::cli) fn from_flag(merge_edited_drift: bool) -> Option<Self> {
-        merge_edited_drift.then_some(Self(()))
+impl EditedDriftConsents {
+    /// Mint from the parsed flags: `Err` names a checkout both asked for,
+    /// which are two contradictory requests.
+    /// `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s doc
+    /// comment.
+    pub(in crate::cli) fn from_checkouts(
+        merge: Vec<std::path::PathBuf>,
+        set_aside: Vec<std::path::PathBuf>,
+    ) -> Result<Self, std::path::PathBuf> {
+        let merge = NamedPaths::of(merge);
+        let set_aside = NamedPaths::of(set_aside);
+        match set_aside.0.iter().find(|dir| merge.names(dir.as_path())) {
+            Some(both) => Err(both.as_path().to_path_buf()),
+            None => Ok(Self { merge, set_aside }),
+        }
+    }
+
+    /// How the operator consented to resolve the edited drift of the
+    /// checkout at `dir`, if they named it.
+    pub fn resolution_at(&self, dir: &std::path::Path) -> Option<crate::vcs::EditResolution> {
+        if self.merge.names(dir) {
+            Some(crate::vcs::EditResolution::Merge)
+        } else if self.set_aside.names(dir) {
+            Some(crate::vcs::EditResolution::SetAside)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.merge.is_empty() && self.set_aside.is_empty()
+    }
+
+    /// Every checkout named, by either flag.
+    pub fn named(&self) -> impl Iterator<Item = (&std::path::Path, crate::vcs::EditResolution)> {
+        let merge = self
+            .merge
+            .0
+            .iter()
+            .map(|dir| (dir.as_path(), crate::vcs::EditResolution::Merge));
+        let set_aside = self
+            .set_aside
+            .0
+            .iter()
+            .map(|dir| (dir.as_path(), crate::vcs::EditResolution::SetAside));
+        merge.chain(set_aside)
     }
 }
 
-/// Proof that the operator consented to `rwv doctor --fix` setting edits
-/// aside: each file both a branch's move and an edit changed takes the moved
-/// tip's content once the working copy and index are kept as a restore point, the
-/// restore point then the only place the edit is held. Minted from
-/// `--set-aside-edited-drift`.
-///
-/// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
-#[derive(Debug, Clone, Copy)]
-pub struct SetAsideEditedDriftConsent(());
-
-impl SetAsideEditedDriftConsent {
-    /// Mint from the parsed `--set-aside-edited-drift` value: `Some` iff the
-    /// operator passed it. `pub(in crate::cli)`: see
-    /// [`DiscardUnlandedConsent::from_flag`]'s doc comment.
-    pub(in crate::cli) fn from_flag(set_aside_edited_drift: bool) -> Option<Self> {
-        set_aside_edited_drift.then_some(Self(()))
-    }
-}
-
-/// Proof that the operator consented to `rwv doctor --fix` recording that a
-/// checkout's files stand on its branch's tip, so each difference from it
-/// reads as an edit. Minted from `--take-files-as-edits`.
-///
-/// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
-#[derive(Debug, Clone, Copy)]
-pub struct TakeFilesAsEditsConsent(());
+/// Proof that the operator consented to `rwv doctor --fix` recording that
+/// the files of each named checkout stand on its branch's tip, so each
+/// difference from it reads as an edit. Minted from
+/// `--take-files-as-edits <CHECKOUT>`.
+#[derive(Debug, Clone)]
+pub struct TakeFilesAsEditsConsent(NamedPaths);
 
 impl TakeFilesAsEditsConsent {
     /// `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s doc
     /// comment.
-    pub(in crate::cli) fn from_flag(take: bool) -> Option<Self> {
-        take.then_some(Self(()))
+    pub(in crate::cli) fn from_checkouts(checkouts: Vec<std::path::PathBuf>) -> Option<Self> {
+        let named = NamedPaths::of(checkouts);
+        (!named.is_empty()).then_some(Self(named))
+    }
+
+    pub fn checkouts(&self) -> &NamedPaths {
+        &self.0
     }
 }
 
@@ -311,27 +386,11 @@ impl DropUnrecognizedRefsConsent {
 
 /// What `--fix` may do to a checkout's drift beyond refreshing it, each
 /// minted from its flag.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct DriftConsents {
-    pub edited: Option<EditedDriftConsent>,
+    pub edited: EditedDriftConsents,
     pub take_files_as_edits: Option<TakeFilesAsEditsConsent>,
     pub abandon_interrupted: Option<AbandonInterruptedConsent>,
-}
-
-/// Which of the two resolutions of edited drift the operator consented to.
-#[derive(Debug, Clone, Copy)]
-pub enum EditedDriftConsent {
-    Merge(MergeEditedDriftConsent),
-    SetAside(SetAsideEditedDriftConsent),
-}
-
-impl EditedDriftConsent {
-    pub fn resolution(self) -> crate::vcs::EditResolution {
-        match self {
-            Self::Merge(_) => crate::vcs::EditResolution::Merge,
-            Self::SetAside(_) => crate::vcs::EditResolution::SetAside,
-        }
-    }
 }
 
 /// Proof that the operator consented to releasing the landing claims and
@@ -371,18 +430,28 @@ impl ReleaseUnreadableClaimsConsent {
 }
 
 /// Proof that the operator consented to releasing the fetch, workweave-index
-/// and owned-digest claims `rwv doctor` reports as `claim-holder-unreachable`,
-/// giving up the claim a holder on a host this one cannot reach may still
-/// hold. Minted from `--release-unreachable-claims`.
-#[derive(Debug, Clone, Copy)]
-pub struct ReleaseUnreachableClaimsConsent(());
+/// and owned-digest claim files and checkout holds `rwv doctor` reports as
+/// `claim-holder-unreachable` or `checkout-busy other-host` at the named
+/// paths, giving up the claim a holder on a host this one cannot reach may
+/// still hold. Minted from `--release-unreachable-claims <PATH>`.
+#[derive(Debug, Clone)]
+pub struct ReleaseUnreachableClaimsConsent(NamedPaths);
 
 impl ReleaseUnreachableClaimsConsent {
-    /// Mint from the parsed flag: `Some` iff the operator passed it.
+    /// Mint from the parsed values: `Some` iff the operator named a path.
     /// `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s doc
     /// comment.
-    pub(in crate::cli) fn from_flag(release: bool) -> Option<Self> {
-        release.then_some(Self(()))
+    pub(in crate::cli) fn from_paths(paths: Vec<std::path::PathBuf>) -> Option<Self> {
+        let named = NamedPaths::of(paths);
+        (!named.is_empty()).then_some(Self(named))
+    }
+
+    pub fn names(&self, path: &std::path::Path) -> bool {
+        self.0.names(path)
+    }
+
+    pub fn paths(&self) -> &NamedPaths {
+        &self.0
     }
 }
 

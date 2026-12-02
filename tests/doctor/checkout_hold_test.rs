@@ -449,12 +449,39 @@ fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
 
     assert!(doctor.contains("checkout-busy other-host"), "{doctor}");
     assert!(doctor.contains("a-host-gone-elsewhere"), "{doctor}");
-    assert!(doctor.contains("--release-unreachable-claims"), "{doctor}");
+    let project = w.project();
+    let line = format!(
+        "--release-unreachable-claims {}",
+        repoweave::path_spelling::command_word(&project)
+    );
+    assert!(doctor.contains(&line), "{doctor}");
     assert!(!doctor.contains("checkout-interrupted"), "{doctor}");
     assert!(!abandoned.contains("abandoned"), "{abandoned}");
     assert_eq!(common::git_in(w.project(), &["rev-parse", "HEAD"]), head);
 
-    let released = said(&w.run_lockless(&["doctor", "--fix", "--release-unreachable-claims"]));
+    let elsewhere = w.run_lockless(&[
+        "doctor",
+        "--fix",
+        "--release-unreachable-claims",
+        w.lib().to_str().unwrap(),
+    ]);
+    assert!(!elsewhere.status.success(), "{}", said(&elsewhere));
+    assert!(
+        said(&elsewhere).contains("names no claim file or checkout hold"),
+        "{}",
+        said(&elsewhere)
+    );
+    assert!(
+        said(&w.run_lockless(&["doctor"])).contains("checkout-busy other-host"),
+        "a value naming another path releases nothing"
+    );
+
+    let released = said(&w.run_lockless(&[
+        "doctor",
+        "--fix",
+        "--release-unreachable-claims",
+        project.to_str().unwrap(),
+    ]));
 
     assert!(released.contains("released it"), "{released}");
     let doctor = said(&w.run_lockless(&["doctor"]));

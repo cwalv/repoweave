@@ -150,7 +150,7 @@ state.
   this host is shown gone by `liveness::holder_is_gone`, and one on another host
   is never shown gone from here and reads busy with `reachable: false`. The
   refusal says to rerun from that host, or `rwv doctor --fix
-  --release-unreachable-claims` where that host is gone.
+  --release-unreachable-claims <path>` where that host is gone.
 - **`recover` takes the hold first** and keeps it for its whole run. It refuses
   `BusyBy::LeftRunning` while the recorded leader runs, and `BusyBy::VcsMark`
   while the VCS's own in-use mark stands, which the operator clears as the VCS
@@ -228,8 +228,8 @@ verb that recovers it. `recovering_verb` (`src/vcs.rs`) is that naming:
 | `BringUp`, keyless | `rwv doctor --fix` |
 | `Advance`, `Switch`, `Detach`, keyless | `rwv switch` or `rwv update` |
 | `Commit`, keyless | `rwv lock --commit` |
-| `Carry`, keyless | `rwv doctor --fix --merge-edited-drift`; its walk-away is `rwv restore-point restore <repo> <backup> --whole` |
-| `SetAside`, keyless | `rwv doctor --fix --set-aside-edited-drift`; its walk-away as above |
+| `Carry`, keyless | `rwv doctor --fix --merge-edited-drift <checkout>`; its walk-away is `rwv restore-point restore <repo> <backup> --whole` |
+| `SetAside`, keyless | `rwv doctor --fix --set-aside-edited-drift <checkout>`; its walk-away as above |
 | `CreateCheckout`, `RemoveCheckout`, keyless | `rwv doctor --fix` |
 | `Replay`, `Merge`, `Copy`, `Resume`, `Restore`, `RestoreBackup`, `Rewritten`, keyless | `rwv doctor --fix --abandon-interrupted` |
 

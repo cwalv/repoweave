@@ -130,7 +130,7 @@ pub fn refuse_interrupted(dir: &Path, seen: CheckoutView) -> Result<(), VcsError
 
 /// The verb that finishes `interrupted`: its own operation's for a keyed
 /// write, and for a keyless one the verb that makes writes of its row.
-pub fn recovering_verb(interrupted: &Interrupted) -> String {
+pub fn recovering_verb(interrupted: &Interrupted, checkout: &std::path::Path) -> String {
     if let (None, Operation::RestoreBackup, Some(name)) = (
         &interrupted.key,
         interrupted.operation,
@@ -145,8 +145,15 @@ pub fn recovering_verb(interrupted: &Interrupted) -> String {
             "`rwv switch` or `rwv update`"
         }
         (None, Operation::Commit) => "`rwv lock --commit`",
-        (None, Operation::Carry) => "`rwv doctor --fix --merge-edited-drift`",
-        (None, Operation::SetAside) => "`rwv doctor --fix --set-aside-edited-drift`",
+        (None, Operation::Carry) => {
+            return format!("`{}`", crate::consent_lines::merge_edited_drift(checkout))
+        }
+        (None, Operation::SetAside) => {
+            return format!(
+                "`{}`",
+                crate::consent_lines::set_aside_edited_drift(checkout)
+            )
+        }
         (None, Operation::CreateCheckout | Operation::RemoveCheckout) => "`rwv doctor --fix`",
         (
             None,
@@ -1156,7 +1163,7 @@ impl fmt::Display for VcsError {
                 match (&refusal.why, &refusal.now) {
                     (Why::Interrupted, Some(Now::Checkout(view))) => match &view.interrupted {
                         Some(interrupted) => {
-                            write!(f, "; {} finishes it", recovering_verb(interrupted))
+                            write!(f, "; {} finishes it", recovering_verb(interrupted, repo))
                         }
                         None => Ok(()),
                     },
@@ -3408,7 +3415,7 @@ mod tests {
             restoring: Some(BackupName::new("main/kept-before-restore-0123")),
         };
 
-        let said = recovering_verb(&interrupted);
+        let said = recovering_verb(&interrupted, std::path::Path::new("/ws/r"));
 
         assert!(
             said.contains(

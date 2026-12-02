@@ -39,7 +39,7 @@ Each is a variant of `StateFile` (`src/state_file.rs`) and is written through
 `rwv-landings/` is removed with its last claim. A short claim is a lock on its
 file (`src/liveness.rs`); where the filesystem has no advisory locks it is the
 file's existence, and a holder on another host is cleared by
-`rwv doctor --fix --release-unreachable-claims`.
+`rwv doctor --fix --release-unreachable-claims <path>`.
 
 ## Refs
 

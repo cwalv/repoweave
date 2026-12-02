@@ -753,13 +753,15 @@ pub enum Commands {
         /// By default only the active project is checked.
         #[arg(long)]
         all: bool,
-        /// With `--fix`, relink a workweave checkout whose link dangles and
-        /// whose pinned revision and branch are in no clone onto the
+        /// With `--fix`, relink the workweave checkout at this path (repeatable) whose
+        /// link dangles and whose pinned revision and branch are in no clone onto the
         /// workweave's branch created at the canonical clone's HEAD, keeping
         /// every file: the pinned commits are given up, and their changes
-        /// stand as edits. Without this flag, `--fix` reports the checkout.
-        #[arg(long, requires = "fix")]
-        abandon_lost_pins: bool,
+        /// stand as edits. Each checkout the run reports as
+        /// `dangling-link-unfetched` prints the line naming it; a path that is
+        /// none of them refuses. Without this flag, `--fix` reports the checkout.
+        #[arg(long, requires = "fix", value_name = "CHECKOUT")]
+        abandon_lost_pins: Vec<Operand>,
         /// With `--fix`, release every landing claim and takeover guard this
         /// run reports as `claim-unreadable` and that still holds what it
         /// held when reported: a landing of another rwv release that holds
@@ -778,14 +780,15 @@ pub enum Commands {
         /// or the active project names.
         #[arg(long, requires = "fix", value_name = "TARGET", conflicts_with = "all")]
         release_unreadable_claims_on: Option<String>,
-        /// With `--fix`, release every fetch, workweave-index and owned-digest
-        /// claim this run reports as `claim-holder-unreachable`, and every
-        /// checkout hold it reports as `checkout-busy other-host`: a holder
-        /// on a host this one cannot reach, which loses its claim if it still
-        /// runs. A released checkout write then reads as
-        /// `checkout-interrupted`. Without this flag, `--fix` reports them.
-        #[arg(long, requires = "fix")]
-        release_unreachable_claims: bool,
+        /// With `--fix`, release the fetch, workweave-index or owned-digest claim file
+        /// at this path, or the checkout hold on this checkout (repeatable), that this
+        /// run reports as `claim-holder-unreachable` or `checkout-busy other-host`: a
+        /// holder on a host this one cannot reach, which loses its claim if it still
+        /// runs. A released checkout write then reads as `checkout-interrupted`. Each
+        /// finding prints the line naming its path; a path that is none of them
+        /// refuses. Without this flag, `--fix` reports them.
+        #[arg(long, requires = "fix", value_name = "PATH")]
+        release_unreachable_claims: Vec<Operand>,
         /// With `--fix`, first release what the workspace at this path, which
         /// is gone for good and which no index records, holds in the weave:
         /// every registration of a checkout under it, the leases and the
@@ -796,31 +799,34 @@ pub enum Commands {
         /// the workspace cannot be read.
         #[arg(long, requires = "fix", value_name = "DIR")]
         forget_gone_workspace: Option<Operand>,
-        /// With `--fix`, in each checkout of this workspace whose branch
-        /// moved under it and that holds files both that move and an edit
+        /// With `--fix`, in the checkout at this path (repeatable), if its branch
+        /// moved under it and it holds files both that move and an edit
         /// here changed, keep the working copy and the VCS's record of it as a restore point, point
         /// HEAD at the tip the files hold, and have the VCS merge the edits
         /// onto the branch; a file the merge does not resolve is left
-        /// conflicted. Without this flag, `--fix` writes nothing to such a
-        /// checkout and names it.
-        #[arg(long, requires = "fix")]
-        merge_edited_drift: bool,
-        /// With `--fix`, in each checkout `--merge-edited-drift` would merge,
-        /// point HEAD at the tip the files hold, have the VCS set the edits
-        /// to those files aside, and check the branch out; the report prints
-        /// the command that merges them back onto the moved tip.
-        #[arg(long, requires = "fix", conflicts_with = "merge_edited_drift")]
-        set_aside_edited_drift: bool,
-        /// With `--fix`, in each checkout on a branch that differs from its
-        /// HEAD and whose VCS holds no record of where it last stood, record
-        /// that its files stand on the branch's tip, so every difference
+        /// conflicted. Each such checkout prints the line naming it; a path that
+        /// is none of them refuses. Without this flag, `--fix` writes nothing to
+        /// such a checkout and names it.
+        #[arg(long, requires = "fix", value_name = "CHECKOUT")]
+        merge_edited_drift: Vec<Operand>,
+        /// With `--fix`, in the checkout at this path (repeatable), which
+        /// `--merge-edited-drift` would merge, point HEAD at the tip the files hold,
+        /// have the VCS set the edits to those files aside, and check the branch
+        /// out; the report prints the command that merges them back onto the moved
+        /// tip. A checkout named by both flags refuses.
+        #[arg(long, requires = "fix", value_name = "CHECKOUT")]
+        set_aside_edited_drift: Vec<Operand>,
+        /// With `--fix`, in the checkout at this path (repeatable), if its branch
+        /// differs from its HEAD and its VCS holds no record of where it last stood,
+        /// record that its files stand on the branch's tip, so every difference
         /// reads as an edit from then on. Nothing is written to the files.
         /// Use it where none of the differences is the move of the branch
         /// under the checkout; otherwise the move's reverse reads as an edit.
-        /// Without this flag, `--fix` writes nothing to such a checkout and
-        /// names it.
-        #[arg(long, requires = "fix")]
-        take_files_as_edits: bool,
+        /// Each such checkout prints the line naming it; a path that is none of
+        /// them refuses. Without this flag, `--fix` writes nothing to such a
+        /// checkout and names it.
+        #[arg(long, requires = "fix", value_name = "CHECKOUT")]
+        take_files_as_edits: Vec<Operand>,
         /// With `--fix`, end each write of rwv's own that a kill or a failed
         /// step cut short in a checkout of this workspace and that can no
         /// longer be finished (the checkout or its branch moved since):

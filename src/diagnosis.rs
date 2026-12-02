@@ -3840,13 +3840,13 @@ impl Form {
             },
             Self::MergeEditedDrift => &FormRow {
                 choice: C::MergeEditedDrift,
-                steps: &[Rwv("rwv doctor --fix --merge-edited-drift")],
+                steps: &[Rwv("rwv doctor --fix --merge-edited-drift <checkout>")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
             Self::SetEditsAside => &FormRow {
                 choice: C::SetEditsAside,
-                steps: &[Rwv("rwv doctor --fix --set-aside-edited-drift")],
+                steps: &[Rwv("rwv doctor --fix --set-aside-edited-drift <checkout>")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
@@ -3878,7 +3878,7 @@ impl Form {
                 choice: C::UnstageThenMerge,
                 steps: &[
                     Do(Action::TakeOutOfNextCommit(&["<paths>"])),
-                    Rwv("rwv doctor --fix --merge-edited-drift"),
+                    Rwv("rwv doctor --fix --merge-edited-drift <checkout>"),
                 ],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
@@ -3921,19 +3921,19 @@ impl Form {
             },
             Self::FreeBranchThenMerge => &FormRow {
                 choice: C::FreeBranchThenMerge,
-                steps: &[Rwv("rwv doctor --fix --merge-edited-drift")],
+                steps: &[Rwv("rwv doctor --fix --merge-edited-drift <checkout>")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
             Self::RecreateBranchThenMerge => &FormRow {
                 choice: C::RecreateBranchThenMerge,
-                steps: &[Rwv("rwv doctor --fix --merge-edited-drift")],
+                steps: &[Rwv("rwv doctor --fix --merge-edited-drift <checkout>")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
             Self::ClearRefusalThenMerge => &FormRow {
                 choice: C::ClearRefusalThenMerge,
-                steps: &[Rwv("rwv doctor --fix --merge-edited-drift")],
+                steps: &[Rwv("rwv doctor --fix --merge-edited-drift <checkout>")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
@@ -3954,19 +3954,19 @@ impl Form {
             },
             Self::TakeFilesAsEdits => &FormRow {
                 choice: C::TakeFilesAsEdits,
-                steps: &[Rwv("rwv doctor --fix --take-files-as-edits")],
+                steps: &[Rwv("rwv doctor --fix --take-files-as-edits <checkout>")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
             Self::RemoveLockThenMerge => &FormRow {
                 choice: C::RemoveLockThenMerge,
-                steps: &[Rwv("rwv doctor --fix --merge-edited-drift")],
+                steps: &[Rwv("rwv doctor --fix --merge-edited-drift <checkout>")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
             Self::ReplaceThenMerge => &FormRow {
                 choice: C::ReplaceThenMerge,
-                steps: &[Rwv("rwv doctor --fix --merge-edited-drift")],
+                steps: &[Rwv("rwv doctor --fix --merge-edited-drift <checkout>")],
                 at: W::CheckoutsWorkspace,
                 shipped: true,
             },
@@ -5546,7 +5546,7 @@ pub fn dirty_beside_drift(
         return Some(
             State::EditsDriftLeftInPlace
                 .of(repo)
-                .subject(left.describe())
+                .subject(left.describe(dir))
                 .listing(&left.paths)
                 .only_forms(&[Form::DriftRefreshAgain]),
         );

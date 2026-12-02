@@ -85,8 +85,8 @@ One operation for every move of a checkout (`BringTo`, `src/vcs/bring.rs`):
   the files equal the tip, so recording that is true. Inside the call the backend
   checks that no tracked edit stands, else refuses `Moved`. "Clean" excludes a
   `NotCompared` edit: a path the VCS does not compare may hold anything.
-  `rwv doctor --fix --take-files-as-edits` is the one verb that asks for it: for each
-  checkout of the workspace it runs in whose drift read as `CheckoutUnrecorded`, in
+  `rwv doctor --fix --take-files-as-edits <checkout>` is the one verb that asks for it: for each
+  named checkout of the workspace it runs in whose drift read as `CheckoutUnrecorded`, in
   `record_unrecorded` (`src/check.rs`). It runs before the repairs, so the findings that
   follow read the checkout as `Current`. The backend holds the checkout, passes
   `take-files-held` between its checks and the ref write, and refuses `Moved` for

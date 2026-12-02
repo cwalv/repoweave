@@ -91,7 +91,7 @@ record it, which is why it holds none. (For git, `core.logAllRefUpdates` is
 `false`.)
 
 **Exits.** Where none of the differences is the branch's move reversed,
-`rwv doctor --fix --take-files-as-edits` records that the files stand on the
+`rwv doctor --fix --take-files-as-edits <checkout>` records that the files stand on the
 branch's tip and writes nothing to them, so the next verb judges every
 difference as an edit. Otherwise set every difference aside without recording
 any of it; setting them aside makes the VCS record the checkout at the current

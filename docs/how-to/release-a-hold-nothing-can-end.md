@@ -6,7 +6,7 @@
 rwv doctor                                            # name each hold, and the line that ends it
 rwv doctor --fix --forget-gone-workspace <dir>        # a workspace directory that is gone for good
 rwv doctor --fix --release-unreadable-claims          # a claim whose bytes this release does not read
-rwv doctor --fix --release-unreachable-claims         # a claim whose holder is on a host this one cannot reach
+rwv doctor --fix --release-unreachable-claims <path>  # one claim whose holder is on a host this one cannot reach
 ```
 
 Each flag is refused without `--fix`, and gives up what a holder that still runs would lose; that is the consent it stands for. Bare `--fix` never does it. Before reaching for one, bring back what is missing (a volume not mounted, a directory renamed) or end the operation where it runs, with its `--continue` or `rwv abort`: that costs nothing.
@@ -51,10 +51,10 @@ On a filesystem with no file locks, a fetch claim, a workweave-index claim or an
 Run the verb again from the host the claim names; a holder that has ended there releases it. If that host is gone for good:
 
 ```bash
-rwv doctor --fix --release-unreachable-claims
+rwv doctor --fix --release-unreachable-claims <path>
 ```
 
-It releases every claim the run reports as unreachable, and names this run the holder of a write cut short on that host, so the checkout reads as [`checkout-interrupted`](../reference/doctor-findings.md#checkout-interrupted) and the verb it names finishes the write. A claim that records something else by the time the release reaches it is left for the next report.
+Whether a holder on another host still runs is a judgment about that holder, so the flag takes the path the finding prints, once for each hold to release: the claim file of a `claim-holder-unreachable`, or the checkout of a `checkout-busy` `other-host`. It has no form that names none, and a path that is none of the run's findings refuses. For a write cut short on that host it names this run the holder, so the checkout reads as [`checkout-interrupted`](../reference/doctor-findings.md#checkout-interrupted) and the verb it names finishes the write. A claim that records something else by the time the release reaches it is left for the next report.
 
 ## Related
 

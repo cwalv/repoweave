@@ -1004,7 +1004,7 @@ fn landing_and_fix_keep(
         Side::Target => &f.primary,
     };
     for flag in ["--merge-edited-drift", "--set-aside-edited-drift"] {
-        let out = common::cli::run(&["doctor", "--fix", flag], workspace);
+        let out = common::cli::run(&["doctor", "--fix", flag, leaked(&checkout)], workspace);
         let stderr = common::cli::refused(&out, State::EditsMovedAndEdited);
         assert!(!stderr.contains("kept as restore point"), "{stderr}");
         assert!(stderr.contains("a restore point keeps it"), "{stderr}");
@@ -1026,7 +1026,7 @@ fn landing_and_fix_keep(
             common::cli::describe(&ran)
         );
     }
-    let out = common::cli::run(&["doctor", "--fix", "--merge-edited-drift"], workspace);
+    let out = common::cli::run(&merge(&checkout), workspace);
     let said = common::cli::describe(&out);
     assert!(said.contains("kept as restore point"), "{said}");
     assert!(!said.contains("a restore point keeps it"), "{said}");
@@ -2164,7 +2164,17 @@ fn run_printed(said: &str, holding: &str, dir: &Path) -> std::process::Output {
     }
 }
 
-const MERGE: [&str; 3] = ["doctor", "--fix", "--merge-edited-drift"];
+fn leaked(text: &Path) -> &'static str {
+    Box::leak(text.display().to_string().into_boxed_str())
+}
+
+fn take_files_as_edits(checkout: &Path) -> [&'static str; 4] {
+    ["doctor", "--fix", "--take-files-as-edits", leaked(checkout)]
+}
+
+fn merge(checkout: &Path) -> [&'static str; 4] {
+    ["doctor", "--fix", "--merge-edited-drift", leaked(checkout)]
+}
 
 /// The seat's `notes.txt` edited while the move changed it, carried with a
 /// conflict, then walked away from: the checkout stands set back where its
@@ -2174,7 +2184,7 @@ fn set_back_by_a_walk_away(f: &Fixture) {
     f.move_with("ww/project", |elsewhere| {
         std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
     });
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
     let backup = carry_backup_named(&said);
     let marker = repoweave::path_spelling::printed_path(common::git_in(
@@ -2205,7 +2215,7 @@ fn set_back_by_a_walk_away(f: &Fixture) {
 
 /// The seat's `lib` edits carried, then walked away from: set back.
 fn walk_away_from_a_carry(f: &Fixture) {
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let backup = carry_backup_named(&common::cli::describe(&out));
     let out = common::cli::run(
         &["restore-point", "restore", LIB, &backup, "--whole"],
@@ -2240,7 +2250,7 @@ fn a_carry_walked_away_from_is_carried_again_by_the_flag() {
             "{verb:?}:\n{stderr}"
         );
         assert!(
-            stderr.contains("rwv doctor --fix --merge-edited-drift"),
+            stderr.contains("rwv doctor --fix --merge-edited-drift "),
             "{verb:?}:\n{stderr}"
         );
     }
@@ -2269,7 +2279,7 @@ fn work_saved_after_a_walk_away_is_kept_by_the_next_run() {
     .unwrap();
     std::fs::write(f.ww_lib.join("README.md"), "new work beside it\n").unwrap();
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("kept as restore point"), "{said}");
@@ -2395,11 +2405,11 @@ fn a_set_back_checkout_with_a_left_index_lock_names_it_and_offers_no_choice_that
         "{stderr}"
     );
     assert!(!stderr.contains("set-aside-edited-drift"), "{stderr}");
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let stderr = common::cli::refused(&out, State::EditsSetBack);
     assert!(stderr.contains(&lock.display().to_string()), "{stderr}");
     std::fs::remove_file(&lock).unwrap();
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
 }
@@ -2438,7 +2448,7 @@ fn edited_against_a_move(f: &Fixture) {
 fn a_carrys_restore_point_shows_what_the_carry_planned_for_a_path() {
     let f = fixture();
     edited_against_a_move(&f);
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let backup = carry_backup_named(&common::cli::describe(&out));
 
     let listed = common::cli::run(&["restore-point", "show", LIB, &backup], &f.ww);
@@ -2489,7 +2499,7 @@ fn a_conflicted_carry_names_the_backup_that_puts_the_edits_back() {
     let f = fixture();
     edited_against_a_move(&f);
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
@@ -2533,7 +2543,7 @@ fn a_carry_under_explicit_bare_repository_discovery_runs_and_walks_back() {
             .unwrap()
     };
 
-    let out = run(&MERGE);
+    let out = run(&merge(&f.ww_lib));
 
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
@@ -2598,7 +2608,7 @@ fn a_lock_edited_on_one_line_by_both_sides(f: &Fixture) -> PathBuf {
 fn a_carried_lock_edited_on_a_moved_line_merges_through_its_driver() {
     let f = fixture();
     let carried_lock = a_lock_edited_on_one_line_by_both_sides(&f);
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_project()), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(
@@ -2630,7 +2640,7 @@ fn a_carried_lock_whose_merge_driver_fails_says_what_the_driver_said() {
     ));
 
     let out = common::rwv()
-        .args(MERGE)
+        .args(merge(&f.ww_project()))
         .current_dir(&f.ww)
         .env("PATH", std::env::join_paths(path).unwrap())
         .output()
@@ -2658,7 +2668,7 @@ fn a_conflicted_carry_leaves_the_stash_as_it_was() {
     let before = stashes(&f.ww_lib);
     edited_against_a_move(&f);
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
@@ -2679,7 +2689,7 @@ fn a_merge_keeps_an_assume_unchanged_file_the_move_does_not_touch() {
     );
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
@@ -2703,7 +2713,7 @@ fn an_untracked_directory_where_an_edit_removed_a_file_is_held_by_the_backup() {
     std::fs::write(f.ww_lib.join("spare.txt/precious"), "precious\n").unwrap();
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     let backup = backup_tip(&f, &carry_backup_named(&said));
@@ -2746,7 +2756,7 @@ fn a_carry_runs_no_post_checkout_hook() {
     let hook = Path::new(&hooks).join("post-checkout");
     common::write_executable(&hook, "#!/bin/sh\necho hooked >> README.md\n");
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
@@ -2776,7 +2786,7 @@ fn a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away
     let sub = f.ww_lib.join("sub");
     std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o555)).unwrap();
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
     let stderr = common::cli::refused(&out, State::EditsCarryInterrupted);
@@ -2847,7 +2857,7 @@ fn a_file_moved_and_edited_below_a_link_is_offered_the_move_aside_first() {
     let choices = choice_lines(&stderr);
     assert!(choices.iter().all(|l| !l.contains("set-aside")), "{stderr}");
     assert!(stderr.contains("move out of the way"), "{stderr}");
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     common::cli::refused(&out, State::EditsMovedAndEdited);
     assert_eq!(
         read(&outside.join("f.txt")).as_deref(),
@@ -2885,7 +2895,7 @@ fn a_link_moved_and_edited_stays_a_link_when_set_aside() {
     std::fs::remove_file(f.ww_lib.join("link")).unwrap();
     std::os::unix::fs::symlink("c", f.ww_lib.join("link")).unwrap();
 
-    let out = common::cli::run(&["doctor", "--fix", "--set-aside-edited-drift"], &f.ww);
+    let out = common::cli::run(&set_aside(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("set aside as"), "{said}");
@@ -2961,7 +2971,7 @@ fn a_carry_with_symlinks_off_leaves_a_symlink_written_as_a_file_alone() {
     );
     edited_against_a_move(&f);
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
@@ -2990,13 +3000,13 @@ fn a_carry_held_off_a_file_another_process_locks_finishes_once_it_is_let_go() {
         .open(f.ww_lib.join("spare.txt"))
         .unwrap();
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains("spare.txt"), "{said}");
     drop(locked);
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
     assert_eq!(
         read(&f.ww_lib.join("spare.txt")).as_deref(),
@@ -3035,13 +3045,13 @@ fn a_carry_held_off_a_path_too_long_finishes_once_core_longpaths_is_set() {
         "fixture check: the path is past MAX_PATH"
     );
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains(&deep[0]), "{said}");
     common::git_in(&f.ww_lib, &["config", "core.longpaths", "true"]);
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
     assert_eq!(
         read(&f.ww_lib.join(&long)).as_deref(),
@@ -3075,7 +3085,7 @@ fn a_carry_into_a_sparse_checkout_keeps_the_paths_outside_its_set_unwritten() {
         std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
     });
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(
@@ -3496,7 +3506,7 @@ fn a_project_manifest_left_conflicted_by_the_merge_is_unresolved() {
     let manifest = project.join("rwv.toml");
     let text = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, format!("{text}# seat note\n")).unwrap();
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_project()), &f.ww);
     let said = common::cli::describe(&out);
     assert!(said.contains("rwv.toml did not merge"), "{said}");
 
@@ -3548,7 +3558,7 @@ fn a_set_back_project_repo_is_named_set_back_alone() {
     let manifest = project.join("rwv.toml");
     let text = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(&manifest, format!("# mine\n{text}")).unwrap();
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_project()), &f.ww);
     let backup = carry_backup_named(&common::cli::describe(&out));
     let out = common::cli::run(
         &[
@@ -3663,7 +3673,7 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
         &[
             &["doctor"],
             &["doctor", "--fix"],
-            &["doctor", "--fix", "--release-unreachable-claims"],
+            &["doctor", "--fix", "--release-unreachable-claims", "x"],
         ],
     ),
     (
@@ -4233,7 +4243,14 @@ fn an_unfinishable_refresh_is_ended_by_abandon_interrupted_with_no_version_lost(
 // The set-aside stash: whose it is, what it holds, and its take-back lines
 // ---------------------------------------------------------------------------
 
-const SET_ASIDE: [&str; 3] = ["doctor", "--fix", "--set-aside-edited-drift"];
+fn set_aside(checkout: &Path) -> [&'static str; 4] {
+    [
+        "doctor",
+        "--fix",
+        "--set-aside-edited-drift",
+        leaked(checkout),
+    ]
+}
 
 /// The set-aside restore points `repo` holds, each as its name and the id it
 /// keeps.
@@ -4279,13 +4296,13 @@ fn a_set_back_checkout_never_names_another_workspaces_set_aside() {
     assert_eq!(common::git_in(&f.primary_lib, &["rev-parse", "HEAD"]), fork);
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
     std::fs::write(f.ww_lib.join("notes.txt"), "seat's\n").unwrap();
-    let out = common::cli::run(&SET_ASIDE, &f.ww);
+    let out = common::cli::run(&set_aside(&f.ww_lib), &f.ww);
     let seats = set_asides(&f.ww_lib);
     assert_eq!(seats.len(), 1, "{}", common::cli::describe(&out));
 
     f.move_from_elsewhere("main", "notes.txt", "main moved\n");
     std::fs::write(f.primary_lib.join("notes.txt"), "primary's\n").unwrap();
-    let out = common::cli::run(&MERGE, &f.primary);
+    let out = common::cli::run(&merge(&f.primary_lib), &f.primary);
     let said = common::cli::describe(&out);
     names_none_of(&said, &seats);
     let backup = carry_backup_named(&said);
@@ -4312,13 +4329,13 @@ fn a_conflicted_merge_never_names_another_workspaces_set_aside() {
     assert_eq!(common::git_in(&f.primary_lib, &["rev-parse", "HEAD"]), fork);
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
     std::fs::write(f.ww_lib.join("notes.txt"), "seat's\n").unwrap();
-    common::cli::run(&SET_ASIDE, &f.ww);
+    common::cli::run(&set_aside(&f.ww_lib), &f.ww);
     let seats = set_asides(&f.ww_lib);
     assert_eq!(seats.len(), 1);
     f.move_from_elsewhere("main", "notes.txt", "main moved\n");
     std::fs::write(f.primary_lib.join("notes.txt"), "primary's\n").unwrap();
 
-    let out = common::cli::run(&MERGE, &f.primary);
+    let out = common::cli::run(&merge(&f.primary_lib), &f.primary);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
@@ -4334,7 +4351,7 @@ fn a_stash_another_workspace_makes_during_the_carry_is_never_named() {
     std::fs::write(f.ww_lib.join("README.md"), "the seat's own\n").unwrap();
     f.move_from_elsewhere("main", "notes.txt", "main moved\n");
     std::fs::write(f.primary_lib.join("notes.txt"), "primary's\n").unwrap();
-    let held = held_at(&f, &f.primary, &MERGE, "carry-writing");
+    let held = held_at(&f, &f.primary, &merge(&f.primary_lib), "carry-writing");
     common::git_in(&f.ww_lib, &["stash", "push", "-q", "-m", "elsewhere"]);
 
     let out = held.release();
@@ -4354,12 +4371,12 @@ fn a_set_back_checkout_never_names_a_set_aside_made_against_another_tip() {
     let f = fixture();
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
     std::fs::write(f.ww_lib.join("notes.txt"), "first\n").unwrap();
-    common::cli::run(&SET_ASIDE, &f.ww);
+    common::cli::run(&set_aside(&f.ww_lib), &f.ww);
     let first = set_asides(&f.ww_lib);
     assert_eq!(first.len(), 1);
     f.move_from_elsewhere("ww/project", "notes.txt", "four\n");
     std::fs::write(f.ww_lib.join("notes.txt"), "second\n").unwrap();
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
     names_none_of(&said, &first);
     let backup = carry_backup_named(&said);
@@ -4386,7 +4403,7 @@ fn a_set_aside_keeps_an_unrelated_edit_in_place() {
     std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
     std::fs::write(f.ww_lib.join("README.md"), "unrelated\n").unwrap();
 
-    let out = common::cli::run(&SET_ASIDE, &f.ww);
+    let out = common::cli::run(&set_aside(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("set aside as"), "{said}");
@@ -4419,7 +4436,7 @@ fn a_set_aside_from_a_set_back_prints_the_line_that_takes_it_back() {
     walk_away_from_a_carry(&f);
     assert!(!on_branch(&f.ww_lib));
 
-    let out = common::cli::run(&SET_ASIDE, &f.ww);
+    let out = common::cli::run(&set_aside(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert_eq!(
@@ -4453,7 +4470,7 @@ fn an_intent_to_add_entry_beside_a_staged_change_is_carried_and_named_by_no_line
     std::fs::write(f.ww_lib.join("newf.txt"), "new work\n").unwrap();
     common::git_in(&f.ww_lib, &["add", "-N", "newf.txt"]);
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("the edits were carried onto"), "{said}");
@@ -4490,7 +4507,7 @@ fn an_intent_to_add_entry_beside_a_set_aside_stays_intended_for_adding() {
     std::fs::write(f.ww_lib.join("newf.txt"), "new work\n").unwrap();
     common::git_in(&f.ww_lib, &["add", "-N", "newf.txt"]);
 
-    let out = common::cli::run(&SET_ASIDE, &f.ww);
+    let out = common::cli::run(&set_aside(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert_eq!(
@@ -4540,7 +4557,7 @@ fn a_rerun_from_set_back_holds_over_an_ignored_file_the_branch_now_adds() {
     std::fs::write(&exclude, "x.log\n").unwrap();
     std::fs::write(f.ww_lib.join("x.log"), "my log\n").unwrap();
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let stderr = common::cli::refused(&out, State::EditsSetBack);
     assert!(stderr.contains("move out of the way"), "{stderr}");
@@ -4584,7 +4601,7 @@ fn an_ignored_file_where_the_move_adds_one_is_moved_aside_then_merged() {
     std::fs::write(f.ww_lib.join("u.txt"), "a\nm\nm\nm\nb2\n").unwrap();
     std::fs::write(f.ww_lib.join("x.log"), "my log\n").unwrap();
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let stderr = common::cli::refused(&out, State::EditsMovedAndEdited);
     assert!(stderr.contains("move out of the way"), "{stderr}");
@@ -4656,7 +4673,7 @@ fn a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun() {
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
     let head = common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]);
 
-    let said = run_with_ignored_listing_failing(&f, &MERGE, &f.ww);
+    let said = run_with_ignored_listing_failing(&f, &merge(&f.ww_lib), &f.ww);
 
     assert!(said.contains("edits moved and edited"), "{said}");
     assert!(
@@ -4674,7 +4691,7 @@ fn a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun() {
     assert!(!on_branch(&f.ww_lib));
     let back = common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]);
 
-    let said = run_with_ignored_listing_failing(&f, &MERGE, &f.ww);
+    let said = run_with_ignored_listing_failing(&f, &merge(&f.ww_lib), &f.ww);
 
     assert!(said.contains("edits set back"), "{said}");
     assert!(
@@ -4687,7 +4704,7 @@ fn a_failed_listing_of_uncompared_files_holds_the_merge_first_and_on_a_rerun() {
     );
     assert_eq!(common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]), back);
     assert!(!on_branch(&f.ww_lib), "{said}");
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
     assert!(on_branch(&f.ww_lib), "{said}");
 }
@@ -4721,7 +4738,7 @@ fn a_set_back_checkout_whose_branch_is_taken_is_offered_freeing_it() {
         ],
     );
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let stderr = common::cli::refused(&out, State::EditsSetBack);
     assert!(stderr.contains("is checked out at"), "{stderr}");
@@ -4745,7 +4762,7 @@ fn a_set_back_checkout_whose_branch_is_gone_is_offered_creating_it_again() {
     let tip = common::git_in(&f.primary_lib, &["rev-parse", "ww/project"]);
     common::git_in(&f.primary_lib, &["branch", "-q", "-D", "ww/project"]);
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let stderr = common::cli::refused(&out, State::EditsSetBack);
     assert!(stderr.contains("no longer exists"), "{stderr}");
@@ -4875,7 +4892,7 @@ fn printed_commands(stderr: &str) -> Vec<String> {
 fn run_every_choice(stderr: &str, dir: &Path) {
     let commands: Vec<String> = printed_commands(stderr)
         .into_iter()
-        .filter(|line| !line.ends_with("--take-files-as-edits"))
+        .filter(|line| !line.contains("--take-files-as-edits "))
         .collect();
     assert!(!commands.is_empty(), "{stderr}");
     for line in &commands {
@@ -4970,7 +4987,7 @@ fn an_edit_in_a_checkout_with_no_reflog_entry_is_held_with_the_stash_alone() {
     assert!(
         printed
             .iter()
-            .any(|line| line.ends_with("rwv doctor --fix --take-files-as-edits")),
+            .any(|line| line.contains("rwv doctor --fix --take-files-as-edits ")),
         "{stderr}"
     );
     run_every_choice(&stderr, &f.ww);
@@ -4989,7 +5006,7 @@ fn take_files_as_edits_records_an_unrecorded_checkout_and_writes_no_file() {
         let out = common::cli::run(&["lock"], &f.ww);
         common::cli::refused(&out, State::EditsDriftLeftInPlace);
 
-        let out = common::cli::run(&["doctor", "--fix", "--take-files-as-edits"], &f.ww);
+        let out = common::cli::run(&take_files_as_edits(&f.ww_lib), &f.ww);
 
         let said = common::cli::describe(&out);
         assert!(
@@ -5033,7 +5050,10 @@ fn doctor_fix_without_take_files_as_edits_leaves_an_unrecorded_checkout_held() {
 #[test]
 fn take_files_as_edits_is_refused_without_fix() {
     let f = fixture();
-    let out = common::cli::run(&["doctor", "--take-files-as-edits"], &f.ww);
+    let out = common::cli::run(
+        &["doctor", "--take-files-as-edits", leaked(&f.ww_lib)],
+        &f.ww,
+    );
     assert!(!out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("--fix"),
@@ -5050,10 +5070,11 @@ fn take_files_as_edits_writes_nothing_to_a_recorded_checkout() {
     std::fs::write(f.ww_lib.join("README.md"), "edited\n").unwrap();
     let log = common::git_in(&f.ww_lib, &["reflog", "show", "HEAD"]);
 
-    let out = common::cli::run(&["doctor", "--fix", "--take-files-as-edits"], &f.ww);
+    let out = common::cli::run(&take_files_as_edits(&f.ww_lib), &f.ww);
 
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
     assert!(
-        !common::cli::describe(&out).contains("recorded that its files stand"),
+        common::cli::describe(&out).contains("does not report"),
         "{}",
         common::cli::describe(&out)
     );
@@ -5420,7 +5441,7 @@ fn backup_tip(f: &Fixture, name: &str) -> String {
 fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
     let f = fixture();
     edited_against_a_move(&f);
-    killed_at(&f, &MERGE, "carry-written");
+    killed_at(&f, &merge(&f.ww_lib), "carry-written");
     let (name, commit) = backup_unanchored(&f);
 
     let out = common::cli::run(&["status"], &f.ww);
@@ -5437,7 +5458,7 @@ fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
     );
     assert_eq!(backup_tip(&f, &name), "", "status and doctor only report");
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let said = common::cli::describe(&out);
     assert!(on_branch(&f.ww_lib), "{said}");
     assert_eq!(backup_tip(&f, &name), commit, "{said}");
@@ -5449,7 +5470,7 @@ fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
 fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
     let f = fixture();
     edited_against_a_move(&f);
-    killed_at(&f, &MERGE, "carry-written");
+    killed_at(&f, &merge(&f.ww_lib), "carry-written");
     let (name, commit) = backup_unanchored(&f);
 
     let out = common::cli::run(&["restore-point", "restore", LIB, &name, "--whole"], &f.ww);
@@ -5509,13 +5530,13 @@ fn doctor_fix_names_a_set_back_carrys_backup_again() {
 fn a_carry_killed_before_its_file_writes_is_finished_onto_the_branch() {
     let f = fixture();
     edited_against_a_move(&f);
-    held_at(&f, &f.ww, &MERGE, "carry-writing").kill();
+    held_at(&f, &f.ww, &merge(&f.ww_lib), "carry-writing").kill();
 
     for verb in [&["land"][..], &["lock"], &["doctor", "--fix"]] {
         let out = common::cli::run(verb, &f.ww);
         common::cli::refused(&out, State::EditsCarryInterrupted);
     }
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("notes.txt did not merge"), "{said}");
@@ -5612,9 +5633,9 @@ fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
     for point in CARRY_POINTS {
         let f = fixture();
         edited_against_a_move(&f);
-        killed_at(&f, &MERGE, point);
+        killed_at(&f, &merge(&f.ww_lib), point);
 
-        let out = common::cli::run(&MERGE, &f.ww);
+        let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
         let said = format!("{point}:\n{}", common::cli::describe(&out));
         assert!(on_branch(&f.ww_lib), "{said}");
@@ -5650,9 +5671,9 @@ fn a_carry_killed_at_each_step_is_finished_by_the_flag() {
 fn a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag() {
     let f = fixture();
     edited_against_a_move(&f);
-    killed_with_its_git_at(&f, &MERGE, "carry-file-1");
+    killed_with_its_git_at(&f, &merge(&f.ww_lib), "carry-file-1");
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(on_branch(&f.ww_lib), "{said}");
@@ -5686,7 +5707,7 @@ fn a_carry_killed_at_each_step_is_walked_away_from_by_its_backup() {
     for point in &CARRY_POINTS[1..] {
         let f = fixture();
         edited_against_a_move(&f);
-        killed_at(&f, &MERGE, point);
+        killed_at(&f, &merge(&f.ww_lib), point);
         let backup = common::git_in(
             &f.ww_lib,
             &[
@@ -5728,9 +5749,9 @@ fn a_carry_killed_at_each_step_is_walked_away_from_by_its_backup() {
 fn a_carry_killed_once_its_backup_is_kept_keeps_one_backup_when_run_again() {
     let f = fixture();
     edited_against_a_move(&f);
-    held_at(&f, &f.ww, &MERGE, "carry-backup").kill();
+    held_at(&f, &f.ww, &merge(&f.ww_lib), "carry-backup").kill();
 
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(on_branch(&f.ww_lib), "{said}");
@@ -5781,12 +5802,15 @@ fn keyless_write_is_finished_by_the_verb_the_finding_names(
 fn a_killed_carry_is_named_with_its_flag_and_that_flag_clears_it() {
     let f = fixture();
     edited_against_a_move(&f);
-    killed_at(&f, &MERGE, "carry-marked");
+    killed_at(&f, &merge(&f.ww_lib), "carry-marked");
 
     keyless_write_is_finished_by_the_verb_the_finding_names(
         &f,
-        "`rwv doctor --fix --merge-edited-drift`",
-        &MERGE,
+        &format!(
+            "`rwv doctor --fix --merge-edited-drift {}`",
+            f.ww_lib.display()
+        ),
+        &merge(&f.ww_lib),
     );
 }
 
@@ -5795,12 +5819,15 @@ fn a_killed_set_aside_is_named_with_its_flag_and_that_flag_clears_it() {
     let f = fixture();
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
     std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
-    killed_at(&f, &SET_ASIDE, "setaside-marked");
+    killed_at(&f, &set_aside(&f.ww_lib), "setaside-marked");
 
     keyless_write_is_finished_by_the_verb_the_finding_names(
         &f,
-        "`rwv doctor --fix --set-aside-edited-drift`",
-        &SET_ASIDE,
+        &format!(
+            "`rwv doctor --fix --set-aside-edited-drift {}`",
+            f.ww_lib.display()
+        ),
+        &set_aside(&f.ww_lib),
     );
 }
 
@@ -5824,14 +5851,14 @@ fn a_set_aside_killed_at(point: &str) {
     let f = fixture();
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
     std::fs::write(f.ww_lib.join("notes.txt"), "mine\n").unwrap();
-    let mut set_aside = common::rwv_std();
-    set_aside.args(SET_ASIDE).current_dir(&f.ww);
-    common::pause::Paused::spawn(set_aside, point, &f.scratch.join(format!("pause-{point}")))
+    let mut command = common::rwv_std();
+    command.args(set_aside(&f.ww_lib)).current_dir(&f.ww);
+    common::pause::Paused::spawn(command, point, &f.scratch.join(format!("pause-{point}")))
         .unwrap_or_else(|e| panic!("the set-aside reaches {point}: {e}"))
         .kill();
     std::thread::sleep(std::time::Duration::from_millis(1100));
 
-    let out = common::cli::run(&SET_ASIDE, &f.ww);
+    let out = common::cli::run(&set_aside(&f.ww_lib), &f.ww);
 
     let said = common::cli::describe(&out);
     assert!(said.contains("set aside as"), "{said}");
@@ -6043,7 +6070,7 @@ fn a_set_back_refusal_names_the_set_aside_and_its_printed_take_back_brings_the_e
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
     std::fs::write(f.ww_lib.join("notes.txt"), "first\n").unwrap();
     walk_away_from_a_carry(&f);
-    let out = common::cli::run(&SET_ASIDE, &f.ww);
+    let out = common::cli::run(&set_aside(&f.ww_lib), &f.ww);
     let kept = set_asides(&f.ww_lib);
     assert_eq!(kept.len(), 1, "{}", common::cli::describe(&out));
     common::git_in(&f.ww_lib, &["reset", "-q", "--hard", &set_back_at]);
@@ -6093,7 +6120,7 @@ fn carry_held_by(f: &Fixture, hold: impl FnOnce(&Fixture)) -> String {
     f.move_with("ww/project", |elsewhere| {
         std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
     });
-    let held = held_at(f, &f.ww, &MERGE, "carry-attaching");
+    let held = held_at(f, &f.ww, &merge(&f.ww_lib), "carry-attaching");
     hold(f);
     common::cli::describe(&held.release())
 }
@@ -6101,7 +6128,7 @@ fn carry_held_by(f: &Fixture, hold: impl FnOnce(&Fixture)) -> String {
 /// The carry's verb run again, as the hold's advice says, attaches and
 /// carries the edits onto where the branch now stands.
 fn the_same_command_carries_on(f: &Fixture, said: &str, tip: &str) {
-    let out = common::cli::run(&MERGE, &f.ww);
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
     let again = common::cli::describe(&out);
     assert!(
         !again.contains("rwv explain") && !again.contains("failed"),

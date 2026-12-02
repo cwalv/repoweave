@@ -626,7 +626,7 @@ A shape's `interrupted_at` names a point its `start` is killed at before its
 start does not get `Recovered` cells, which kill the recovery there and end in
 a continue or an abort, and the point list is found by tracing the recovery,
 as it is for every other phase. A shape of kind `Repair` is a verb that
-records no operation (`rwv doctor --fix --merge-edited-drift`): its `start` is
+records no operation (`rwv doctor --fix --merge-edited-drift <checkout>`): its `start` is
 also its `resume`, it has only a start phase, and its cell kills it at the
 point, runs it again, and holds the end state to an unkilled run's, with `rwv
 status` and `rwv doctor --all` reporting no operation in progress and no

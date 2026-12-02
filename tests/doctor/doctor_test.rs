@@ -1042,6 +1042,7 @@ mod doctor_json {
             workweave: Some(ww1()),
             kind: DriftKind::Missing,
             repo: RepoPath::new("github/a/b").expect("known-safe literal"),
+            dir: std::path::PathBuf::from("/ws/.workweaves/proj--ww1/github/a/b"),
         };
         let mut ww_dirs = empty_workweave_dirs();
         ww_dirs.insert(ww1(), std::path::PathBuf::from("/ws/.workweaves/proj--ww1"));
@@ -1080,6 +1081,7 @@ mod doctor_json {
             workweave: Some(ww1()),
             kind: DriftKind::Extra,
             repo: RepoPath::new("github/a/b").expect("known-safe literal"),
+            dir: std::path::PathBuf::from("/ws/github/a/b"),
         };
         let json = serde_json::to_value(ViolationOutput::from_violation(
             v,
@@ -2618,9 +2620,11 @@ fn a_consent_flag_is_refused_without_fix() {
     for flag in [
         "--release-unreadable-claims",
         "--release-unreadable-claims-on=main",
-        "--abandon-lost-pins",
-        "--merge-edited-drift",
-        "--set-aside-edited-drift",
+        "--abandon-lost-pins=x",
+        "--merge-edited-drift=x",
+        "--set-aside-edited-drift=x",
+        "--take-files-as-edits=x",
+        "--release-unreachable-claims=x",
     ] {
         let out = rwv_cmd()
             .args(["doctor", flag])
@@ -2632,6 +2636,81 @@ fn a_consent_flag_is_refused_without_fix() {
         assert!(
             err.contains("--fix") && err.contains(flag.split('=').next().unwrap()),
             "the refusal names the missing flag: {err}"
+        );
+    }
+}
+
+/// A consent that is a judgment about each instance has no form that names
+/// none: the bare flag is refused for want of its value.
+#[test]
+fn a_per_instance_consent_flag_has_no_bare_form() {
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path().join("ws");
+    std::fs::create_dir_all(root.join("projects")).unwrap();
+    for flag in [
+        "--abandon-lost-pins",
+        "--merge-edited-drift",
+        "--set-aside-edited-drift",
+        "--take-files-as-edits",
+        "--release-unreachable-claims",
+    ] {
+        let out = rwv_cmd()
+            .args(["doctor", "--fix", flag])
+            .current_dir(&root)
+            .output()
+            .expect("failed to spawn rwv doctor");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{flag} bare is refused: {err}");
+        assert!(
+            err.contains(flag) && err.contains("a value is required"),
+            "the refusal names the flag and its missing value: {err}"
+        );
+    }
+}
+
+/// A checkout both resolutions of edited drift name is two contradictory
+/// requests, refused before anything runs.
+#[test]
+fn a_checkout_named_by_merge_and_set_aside_is_refused() {
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path().join("ws");
+    std::fs::create_dir_all(root.join("projects")).unwrap();
+    let out = rwv_cmd()
+        .args([
+            "doctor",
+            "--fix",
+            "--merge-edited-drift",
+            "github/a/b",
+            "--set-aside-edited-drift",
+            "github/a/b",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("failed to spawn rwv doctor");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("both name") && err.contains("github/a/b"),
+        "{err}"
+    );
+}
+
+/// A value that names no checkout the run scans refuses, naming it, for each
+/// edited-drift flag.
+#[test]
+fn an_edited_drift_value_naming_no_scanned_checkout_is_refused() {
+    let w = common::build_workspace("proj", &[("github/acme/app", "owned")]);
+    for flag in ["--merge-edited-drift", "--set-aside-edited-drift"] {
+        let out = rwv_cmd()
+            .args(["doctor", "--fix", flag, "github/acme/nowhere"])
+            .current_dir(&w.workspace)
+            .output()
+            .expect("failed to spawn rwv doctor");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{flag}: {err}");
+        assert!(
+            err.contains("github/acme/nowhere") && err.contains("names no checkout of this run"),
+            "{flag}: {err}"
         );
     }
 }

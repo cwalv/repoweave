@@ -437,36 +437,43 @@ pub fn corpus() -> Vec<CheckViolation> {
             workweave: Some(workweave()),
             kind: DriftKind::Missing,
             repo: repo(),
+            dir: path("/ws/github/o/r"),
         },
         CheckViolation::WorkweaveDrift {
             workweave: Some(workweave()),
             kind: DriftKind::MissingUnfetched,
             repo: repo(),
+            dir: path("/ws/github/o/r"),
         },
         CheckViolation::WorkweaveDrift {
             workweave: Some(workweave()),
             kind: DriftKind::Symlink,
             repo: repo(),
+            dir: path("/ws/github/o/r"),
         },
         CheckViolation::WorkweaveDrift {
             workweave: Some(workweave()),
             kind: DriftKind::SymlinkUnfetched,
             repo: repo(),
+            dir: path("/ws/github/o/r"),
         },
         CheckViolation::WorkweaveDrift {
             workweave: Some(workweave()),
             kind: DriftKind::Extra,
             repo: repo(),
+            dir: path("/ws/github/o/r"),
         },
         CheckViolation::WorkweaveDrift {
             workweave: Some(workweave()),
             kind: DriftKind::DanglingLink,
             repo: repo(),
+            dir: path("/ws/github/o/r"),
         },
         CheckViolation::WorkweaveDrift {
             workweave: Some(workweave()),
             kind: DriftKind::DanglingLinkUnfetched,
             repo: repo(),
+            dir: path("/ws/github/o/r"),
         },
         CheckViolation::RecordDrift {
             workweave: Some(workweave()),

@@ -1259,8 +1259,12 @@ workweave's branch nor the pinned revision.
 `rwv update --project <project>` at the primary weave, then `rwv doctor --fix`,
 which relinks the checkout onto it. If it is in no clone — the workweave
 committed it and the clone holding it was deleted before it was pushed —
-`rwv doctor --fix --abandon-lost-pins` relinks the checkout onto the
-workweave's branch created at the canonical clone's HEAD. Every file stays, so
+`rwv doctor --fix --abandon-lost-pins <checkout>`, with the checkout's path as
+the finding prints it, relinks that checkout onto the
+workweave's branch created at the canonical clone's HEAD. Whether the commits
+are really gone is a judgment about each checkout, so the flag names one and
+has no form that applies to every finding; a path that is none of the run's
+findings refuses. Every file stays, so
 the lost commits' changes stand as edits against that HEAD; commit them and
 run `rwv lock` in the workweave. A canonical clone that is not
 on disk at all is reported as
@@ -1801,9 +1805,9 @@ and nothing is lost. Then re-run.
 
 Where a path both the move and you changed is among them, `--fix` writes
 nothing to the checkout and refuses it as `edits` `moved and edited`:
-`rwv doctor --fix --merge-edited-drift` keeps the working copy and the VCS's record
+`rwv doctor --fix --merge-edited-drift <checkout>` keeps the working copy and the VCS's record
 of it as a restore point and has the VCS merge your edit onto the moved tip, and
-`rwv doctor --fix --set-aside-edited-drift` has the VCS set your edit aside against
+`rwv doctor --fix --set-aside-edited-drift <checkout>` has the VCS set your edit aside against
 the tip your files held, gives the file the moved tip's content, and prints
 the VCS action that merges it back (for git, `git stash apply`).
 
@@ -1840,9 +1844,9 @@ committed and nothing is lost. Then re-run.
 
 Where a file both the move and you changed is among them, `--fix` writes
 nothing to the checkout and refuses it as `edits` `moved and edited`:
-`rwv doctor --fix --merge-edited-drift` keeps the working copy and the VCS's record
+`rwv doctor --fix --merge-edited-drift <checkout>` keeps the working copy and the VCS's record
 of it as a restore point and has the VCS merge your edit onto the moved tip, and
-`rwv doctor --fix --set-aside-edited-drift` has the VCS set your edit aside against
+`rwv doctor --fix --set-aside-edited-drift <checkout>` has the VCS set your edit aside against
 the tip your files held, gives the file the moved tip's content, and prints
 the VCS action that merges it back (for git, `git stash apply`).
 
@@ -2060,9 +2064,11 @@ reports it and changes nothing.
 
 **What to do:** run the verb again from the host the claim names; a holder that
 has ended there releases it. If that host is gone,
-`rwv doctor --fix --release-unreachable-claims` releases every claim this run
-reports here. It gives up the claim a holder that still runs would have, which
-is the consent the flag stands for. A claim that records something else by the
+`rwv doctor --fix --release-unreachable-claims <path>` releases the claim file at
+that path, the one the finding names. It gives up the claim a holder that still
+runs would have, which is the consent the flag stands for, so it names one
+claim and has no form that releases every one; a path that is none of the run's
+findings refuses. A claim that records something else by the
 time the release reaches it is left for the next report. The flag is refused
 without `--fix`.
 
@@ -2103,7 +2109,7 @@ rwv call on a host this one cannot check holds it: nothing on this host can
 show whether that call has ended. The finding names the process and the host.
 
 **What to do:** run the command again from that host. If that host is gone,
-`rwv doctor --fix --release-unreachable-claims` names this run the holder in
+`rwv doctor --fix --release-unreachable-claims <checkout>` names this run the holder in
 its place, so the write reads as `checkout-interrupted` once the run ends.
 It gives up the hold a call that still runs there would have, which is the
 consent the flag stands for.
@@ -2157,8 +2163,8 @@ owns. The verb that makes writes of its kind finishes it:
 | bringing a checkout up to its branch's tip | any verb that brings up checkouts, or `rwv doctor --fix` |
 | moving, switching or detaching a checkout | `rwv switch`, or aligning outside an operation (`rwv update`) |
 | a commit | `rwv lock --commit` |
-| carrying edits over a move | `rwv doctor --fix --merge-edited-drift` |
-| setting edits aside | `rwv doctor --fix --set-aside-edited-drift` |
+| carrying edits over a move | `rwv doctor --fix --merge-edited-drift <checkout>` |
+| setting edits aside | `rwv doctor --fix --set-aside-edited-drift <checkout>` |
 | restoring a restore point | `rwv restore-point restore <repo> <restore-point>` of the restore point it was restoring, which the finding names and `--json` carries as `restoring` (`path`, `restore_point`); a restore of any other restore point refuses while it stands |
 
 **What to do:** run the verb the finding names. Where it cannot finish the

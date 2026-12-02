@@ -277,7 +277,13 @@ mod tests {
         );
         assert_eq!(spelled(&["rwv", "doctor", "--fix"]), "doctor --fix");
         assert_eq!(
-            spelled(&["rwv", "doctor", "--fix", "--release-unreachable-claims"]),
+            spelled(&[
+                "rwv",
+                "doctor",
+                "--fix",
+                "--release-unreachable-claims",
+                "/ws/claim"
+            ]),
             "doctor --fix"
         );
         assert_eq!(spelled(&["rwv", "rwv-graph-xyz", "--x"]), PLUGIN);

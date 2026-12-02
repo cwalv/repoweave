@@ -15,6 +15,30 @@ or on the `rwv explain doctor` entry, reads `remote-url-mismatch`; the old
 token is not emitted. [Upgrade to a new
 rwv](docs/how-to/upgrade-rwv.md#names-a-machine-consumer-reads) lists it.
 
+### Breaking: four `rwv doctor --fix` consents name the instance they are for
+
+`--abandon-lost-pins`, `--merge-edited-drift`, `--set-aside-edited-drift`,
+`--take-files-as-edits` and `--release-unreachable-claims` each stand for a
+judgment about one checkout or one holder (are the pinned commits really gone,
+are the differences the branch's move reversed, does that host's process still
+run), and each applied that judgment to every instance a run found. Each now
+takes its instance as a repeatable value and has no bare form; a bare flag is
+refused for want of its value, and a value naming no instance the run reports
+refuses, naming it.
+
+| Flag | Value | Spelled |
+|---|---|---|
+| `--abandon-lost-pins` | the checkout | `--abandon-lost-pins <checkout>` |
+| `--merge-edited-drift` | the checkout | `--merge-edited-drift <checkout>` |
+| `--set-aside-edited-drift` | the checkout | `--set-aside-edited-drift <checkout>` |
+| `--take-files-as-edits` | the checkout | `--take-files-as-edits <checkout>` |
+| `--release-unreachable-claims` | the claim file, or the checkout of a `checkout-busy` `other-host` | `--release-unreachable-claims <path>` |
+
+Each finding prints the line with its instance filled in, so the line it
+prints is the line to run. A checkout named by both `--merge-edited-drift` and
+`--set-aside-edited-drift` refuses. Where a script ran one flag for every
+instance, run `rwv doctor` and take the lines it prints.
+
 ## 0.27.2
 
 ### Upgrade: every machine sharing a project

@@ -141,6 +141,7 @@ pub mod cherry_pick;
 pub mod cli;
 pub mod clone;
 pub mod commit_guard;
+pub(crate) mod consent_lines;
 pub mod declarations;
 pub mod deletion;
 pub mod diagnosis;

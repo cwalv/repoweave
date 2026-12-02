@@ -1821,7 +1821,7 @@ pub(crate) fn refresh_drift_after(
             if let Some(left) = outcome.describe_left_in_place(vcs, dir, "rwv doctor --fix") {
                 eprintln!("warning: rwv {verb}: {repo}: {left}");
             }
-            if let Some(held) = outcome.describe_held() {
+            if let Some(held) = outcome.describe_held(dir) {
                 eprintln!("warning: rwv {verb}: {repo}: {held}");
             }
             if let Some(unrecorded) = outcome.describe_unrecorded() {
@@ -6460,7 +6460,7 @@ fn settle_drift(
             elsewhere(
                 State::EditsDriftLeftInPlace
                     .of(&at.repo)
-                    .subject(left.describe())
+                    .subject(left.describe(&at.dir))
                     .listing(&left.paths),
             )
             .only_forms(&[land_again])

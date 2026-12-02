@@ -3614,10 +3614,27 @@ pub fn end_state(sb: &Sandbox) -> String {
 }
 
 /// `args` as rwv is handed them: `url:<kind>:<repo>` names that remote's url,
-/// and `machine:<a|b|c>:<path>` a path under that machine's weave root.
+/// `machine:<a|b|c>:<path>` a path under that machine's weave root, and
+/// `workweave:<a|b|c>:<name>:<path>` a path under that machine's workweave of
+/// the sandbox's project.
 fn expand_args(sb: &Sandbox, args: &[String]) -> Vec<String> {
     args.iter()
         .map(|arg| match arg.strip_prefix("url:") {
+            None if arg.starts_with("workweave:") => {
+                let mut parts = arg["workweave:".len()..].splitn(3, ':');
+                let (machine, name, rel) = (
+                    parts.next().expect("workweave:<a|b|c>:<name>:<path>"),
+                    parts.next().expect("workweave:<a|b|c>:<name>:<path>"),
+                    parts.next().expect("workweave:<a|b|c>:<name>:<path>"),
+                );
+                let machine = Machine::ALL
+                    .into_iter()
+                    .find(|m| m.dir_name().ends_with(machine))
+                    .expect("a machine");
+                crate::common::under(sb.place_root(&Place::ww(machine, name)), rel)
+                    .display()
+                    .to_string()
+            }
             None if arg.starts_with("machine:") => {
                 let (machine, rel) = arg["machine:".len()..]
                     .split_once(':')

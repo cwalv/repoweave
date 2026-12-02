@@ -536,13 +536,36 @@ fn a_pin_lost_with_the_deleted_clone_is_given_up_under_consent_keeping_the_files
         &printed,
         &[
             "in no clone",
-            "`rwv doctor --fix --abandon-lost-pins`",
+            format!(
+                "`rwv doctor --fix --abandon-lost-pins {}`",
+                repoweave::path_spelling::command_word(&w.checkout())
+            )
+            .as_str(),
             "keeping every file",
         ],
     );
 
+    let other = common::rwv()
+        .args(["doctor", "--fix", "--abandon-lost-pins"])
+        .arg(w.workweave.join("not-a-member"))
+        .current_dir(&w.primary)
+        .output()
+        .unwrap();
+    assert!(!other.status.success(), "{}", text(&other));
+    assert!(
+        text(&other).contains("names a checkout this run does not report"),
+        "{}",
+        text(&other)
+    );
+    assert!(
+        findings(&w.primary, true)
+            .contains(&format!("workweave-drift/dangling-link-unfetched {MEMBER}")),
+        "a refused value relinks nothing"
+    );
+
     let out = common::rwv()
         .args(["doctor", "--fix", "--abandon-lost-pins"])
+        .arg(w.checkout())
         .current_dir(&w.primary)
         .output()
         .unwrap();

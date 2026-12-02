@@ -1023,8 +1023,8 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "release_unreachable: removes a short claim file \
             (.rwv-fetch.lock, rwv-workweave-index.lock, \
             .rwv-owned-digests.lock), rwv-internal bookkeeping and never user \
-            data, only on `rwv doctor --fix --release-unreachable-claims`, \
-            consent the operator gives by that flag's name, and only while \
+            data, only on `rwv doctor --fix --release-unreachable-claims <path>`, \
+            consent the operator gives by that flag's name for that path, and only while \
             the file still records the holder the finding reported and the \
             filesystem still gives no lock to read its liveness from.",
     },

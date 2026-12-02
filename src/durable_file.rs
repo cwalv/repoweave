@@ -92,12 +92,14 @@ pub(crate) enum ClaimError {
 /// What an operator does about a [`ClaimError::Held`] claim at `path`: wait,
 /// and where nothing here can tell whether its holder still runs, the verb
 /// that releases it on their word that the holder's host is gone.
-pub(crate) fn held_advice(path: &Path) -> &'static str {
+pub(crate) fn held_advice(path: &Path) -> String {
     if crate::liveness::unreachable_holder(path).is_some() {
-        "Rerun once it finishes, or, if the host it runs on is gone, run \
-         `rwv doctor --fix --release-unreachable-claims`."
+        format!(
+            "Rerun once it finishes, or, if the host it runs on is gone, run `{}`.",
+            crate::consent_lines::release_unreachable_claims(path)
+        )
     } else {
-        "Rerun once it finishes."
+        "Rerun once it finishes.".to_owned()
     }
 }
 

@@ -168,7 +168,7 @@ holder's pid and host, and a process on the same host reads the pid
 What is then left, and only then, is a temp or scratch file whose owner
 cannot be shown dead, and for a short claim the refusal that names its holder
 and says to rerun from that host, where the pid check takes the claim over, or
-to run `rwv doctor --fix --release-unreachable-claims` where that host is gone
+to run `rwv doctor --fix --release-unreachable-claims <path>` where that host is gone
 (the `claim-holder-unreachable` finding, found only where the lock is
 `Unavailable`).
 A short claim is a file at a published name (`.rwv-fetch.lock`,

@@ -4,6 +4,7 @@
 use crate::common;
 
 const APP: &str = "github/acme/app";
+const LIB: &str = "github/acme/lib";
 
 fn unrecorded_seat() -> (
     common::PushWorkspace,
@@ -44,7 +45,10 @@ fn from_the_primary_a_seats_unrecorded_checkout_is_named_with_the_command_for_th
     let (w, seat, app) = unrecorded_seat();
     let log = common::git_in(&app, &["reflog", "show", "HEAD"]);
 
-    let said = doctor(&["--fix", "--take-files-as-edits"], &w.workspace);
+    let said = doctor(
+        &["--fix", "--take-files-as-edits", app.to_str().unwrap()],
+        &w.workspace,
+    );
 
     assert!(said.contains("drift could not be read"), "{said}");
     assert!(said.contains("another workspace"), "{said}");
@@ -62,12 +66,73 @@ fn from_the_primary_a_seats_unrecorded_checkout_is_named_with_the_command_for_th
 fn from_the_seat_its_unrecorded_checkout_is_recorded() {
     let (_w, seat, app) = unrecorded_seat();
 
-    let said = doctor(&["--fix", "--take-files-as-edits"], &seat);
+    let said = doctor(
+        &["--fix", "--take-files-as-edits", app.to_str().unwrap()],
+        &seat,
+    );
 
     assert!(said.contains("recorded that its files stand"), "{said}");
     assert!(!said.contains("drift could not be read"), "{said}");
     assert!(
         !common::git_in(&app, &["reflog", "show", "HEAD"]).is_empty(),
         "the checkout records where it stands"
+    );
+}
+
+#[test]
+fn a_checkout_the_run_does_not_report_is_refused_and_nothing_is_recorded() {
+    let (_w, seat, app) = unrecorded_seat();
+    let log = common::git_in(&app, &["reflog", "show", "HEAD"]);
+
+    let said = doctor(
+        &["--fix", "--take-files-as-edits", "github/acme/nowhere"],
+        &seat,
+    );
+
+    assert!(said.contains("github/acme/nowhere"), "{said}");
+    assert!(said.contains("does not report"), "{said}");
+    assert_eq!(common::git_in(&app, &["reflog", "show", "HEAD"]), log);
+}
+
+#[test]
+fn only_the_named_checkout_is_recorded() {
+    let w = common::build_workspace("proj", &[(APP, "owned"), (LIB, "owned")]);
+    let out = common::rwv()
+        .args(["workweave", "create", "--project", "proj", "seat"])
+        .current_dir(&w.workspace)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let seat = w.workspace.parent().unwrap().join(".workweaves/proj--seat");
+    for member in [APP, LIB] {
+        let dir = seat.join(member);
+        let first = common::git_in(&dir, &["ls-files"])
+            .lines()
+            .next()
+            .expect("the member tracks a file")
+            .to_owned();
+        std::fs::write(dir.join(first), "changed\n").unwrap();
+        common::git_in(&dir, &["reflog", "expire", "--expire=now", "--all"]);
+    }
+    let lib_log = common::git_in(seat.join(LIB), &["reflog", "show", "HEAD"]);
+
+    let said = doctor(
+        &[
+            "--fix",
+            "--take-files-as-edits",
+            seat.join(APP).to_str().unwrap(),
+        ],
+        &seat,
+    );
+
+    assert!(said.contains("recorded that its files stand"), "{said}");
+    assert!(
+        !common::git_in(seat.join(APP), &["reflog", "show", "HEAD"]).is_empty(),
+        "the named checkout records where it stands"
+    );
+    assert_eq!(
+        common::git_in(seat.join(LIB), &["reflog", "show", "HEAD"]),
+        lib_log,
+        "the checkout no value names is left as it was"
     );
 }

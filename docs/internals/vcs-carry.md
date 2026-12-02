@@ -20,7 +20,7 @@ written, and the checkout attaches to the branch. It is `bring(BranchTip { Carry
 Terms: C the checkout, G its private directory, B the branch it attaches to, O the commit
 its files stand on, N B's tip when the carry reads it, K the whole-state backup, J the plan
 (K's third parent), K2 the backup of what a finish replaced. The operator verbs are `rwv
-doctor --fix --merge-edited-drift` (carry), `rwv restore-point show` and `rwv restore-point restore
+doctor --fix --merge-edited-drift <checkout>` (carry), `rwv restore-point show` and `rwv restore-point restore
 <repo> <K> --whole` (the walk-away).
 
 ## Where it applies
@@ -215,7 +215,7 @@ kill anywhere inside leaves `interrupted` with operation `RestoreBackup`, and `r
 again finishes it.
 
 After the walk-away the checkout is set back: detached at O with the edits it held before the carry.
-`rwv doctor --fix --merge-edited-drift` carries again, and `--set-aside-edited-drift` sets the held
+`rwv doctor --fix --merge-edited-drift <checkout>` carries again, and `--set-aside-edited-drift` sets the held
 edits aside onto B's tip: each is one call on the set-back checkout, whose bracket releases the set-back
 record at its end, so a kill anywhere leaves either the set-back or that bring's own marker, never a
 checkout that has forgotten B. After chained carries, walk away from the newest first.
@@ -239,7 +239,7 @@ needs `--dropping-kept-versions`, and `prune` never drops one.
 
 Core hears `Carried` (per carry: branch, from, stands on, conflicts each with a `ConflictKind`,
 `kept_in_backup`, K, K2), a `Hold`, `StepFailed`, `Progress`, `BusyBy` and the refusals above, and nothing
-in a VCS's words. For `rwv doctor --fix --merge-edited-drift` on one checkout: `busy` reports the holder
+in a VCS's words. For `rwv doctor --fix --merge-edited-drift <checkout>` on one checkout: `busy` reports the holder
 and writes nothing; `interrupted` with operation `Carry` is `recover(Resolve)`; `stopped: Carry` with a
 hold is `resume`; a checkout record `done` is printed and released; otherwise (`Behind`, or set back)
 `plan_bring(BranchTip { Carry })` and `bring`. Every `Carried` is printed in order, then a `done` record is
@@ -256,7 +256,7 @@ holder or the in-use mark. A cleanly merged edit is never listed.
 
 ## Kill and recovery
 
-Finishing is `rwv doctor --fix --merge-edited-drift`. Every other writing verb that meets the carry refuses,
+Finishing is `rwv doctor --fix --merge-edited-drift <checkout>`. Every other writing verb that meets the carry refuses,
 naming finish and walk-away; `rwv abort` in that workspace restores its own operation's targets and gives the
 carry's checkout the line "interrupted (a carry): finish it or walk away from it".
 

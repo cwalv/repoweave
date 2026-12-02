@@ -15,12 +15,13 @@ follow-up actions.
 ## Invocation
 
 ```
-rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
-           [--merge-edited-drift | --set-aside-edited-drift]
-           [--take-files-as-edits]
+rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins <checkout>]...
+           [--merge-edited-drift <checkout>]... [--set-aside-edited-drift <checkout>]...
+           [--take-files-as-edits <checkout>]...
            [--abandon-interrupted] [--drop-unknown-keys] [--drop-unrecognized-refs]
            [--release-unreadable-claims]
-           [--release-unreadable-claims-on <target>] [--release-unreachable-claims]
+           [--release-unreadable-claims-on <target>]
+           [--release-unreachable-claims <path>]...
            [--forget-gone-workspace <dir>] [--kind <kind>]...
 ```
 
@@ -54,18 +55,27 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   copy goes stale the first time an arm moves, and the one an operator reads
   is the last to be corrected. A finding marked **Report-only by default**
   is repaired only when you also pass the flag named in its entry —
-  `--abandon-lost-pins`, which is refused without `--fix`. Idempotent. Mutually exclusive with `--locked` and
+  `--abandon-lost-pins <checkout>`, which is refused without `--fix`. Idempotent. Mutually exclusive with `--locked` and
   `--json`.
-- `--abandon-lost-pins` (refused without `--fix`) widens `--fix` by exactly one arm: a workweave
-  checkout whose pinned revision is in no clone is relinked onto the canonical
-  clone's HEAD, and the pin is given up. Named for what it destroys.
+- `--abandon-lost-pins <checkout>` (repeatable; refused without `--fix`) widens `--fix` by
+  exactly one arm: the named workweave checkout, whose pinned revision is in
+  no clone, is relinked onto the canonical clone's HEAD, and the pin is given
+  up. Whether the pinned commits are really gone is a judgment about each
+  checkout, so the flag has no form that names none: each
+  `dangling-link-unfetched` finding prints the line with its checkout, and a
+  path that is none of them refuses. Named for what it destroys.
 - `--release-unreadable-claims`, `--release-unreadable-claims-on <TARGET>`,
-  `--release-unreachable-claims` and `--forget-gone-workspace <dir>` (each
-  refused without `--fix`) release a claim or hold that `--fix` otherwise only
-  reports: a landing claim or takeover guard whose record this release cannot
-  read, a claim whose holder is on a host this one cannot reach, and what a
-  workspace gone for good still holds. Each names what the claim's holder
-  loses if it still runs; the finding that needs one prints the flag.
+  `--release-unreachable-claims <path>` and `--forget-gone-workspace <dir>`
+  (each refused without `--fix`) release a claim or hold that `--fix`
+  otherwise only reports: a landing claim or takeover guard whose record this
+  release cannot read, a claim whose holder is on a host this one cannot
+  reach, and what a workspace gone for good still holds. Each names what the
+  claim's holder loses if it still runs; the finding that needs one prints
+  the flag. Whether a holder on another host still runs is a judgment about
+  that holder, so `--release-unreachable-claims` (repeatable) takes the path
+  its finding prints, the claim file of a `claim-holder-unreachable` or the
+  checkout of a `checkout-busy` `other-host`, and has no form that names none;
+  a path that is none of them refuses.
 - `--abandon-interrupted` (refused without `--fix`) ends each write of rwv's
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch
@@ -83,16 +93,17 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   keeping the commit it points at as a restore point first where no branch
   reaches it. A ref it did not file may be one a newer rwv filed, so plain
   `--fix` leaves every such ref where it stands and names it.
-- `--set-aside-edited-drift` (refused without `--fix`) is the other choice for the same checkouts. It
+- `--set-aside-edited-drift <checkout>` (repeatable; refused without `--fix`) is the other choice
+  for the same checkouts, named one by one. It
   points the checkout's HEAD at the tip its files hold, has the VCS set the
   listed files' edits aside (for git, `git stash push` of those files), and
   checks the branch out, so each file holds the moved tip's content and the
   move's other files are refreshed. The set-aside record is based on the tip
   the files held, so it holds the edits alone; the report prints the command
-  that merges them back onto the moved tip (for git, `git stash apply <stash>`). The
-  two flags conflict.
-- `--take-files-as-edits` (refused without `--fix`) is the choice for a
-  checkout on a branch that differs from its HEAD and whose VCS holds no
+  that merges them back onto the moved tip (for git, `git stash apply <stash>`). A
+  checkout named by both flags refuses.
+- `--take-files-as-edits <checkout>` (repeatable; refused without `--fix`) is the choice for
+  the named checkout, on a branch that differs from its HEAD and whose VCS holds no
   record of where it last stood (`edits` `drift left in place`, which names
   it). It records that the checkout's files stand on the branch's tip and
   writes nothing to them, so every difference reads as an edit from then on.
@@ -100,9 +111,12 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   checkout reversed: a difference that is would then read as an edit and
   could be committed. Setting every difference aside with the VCS is the
   other choice, and keeps them all. Without the flag `--fix` writes nothing to
-  such a checkout and names it. It acts only on checkouts of the workspace it
-  runs in.
-- `--merge-edited-drift` (refused without `--fix`) widens `--fix` for a checkout whose branch moved
+  such a checkout and names it; each finding prints the line with its
+  checkout, because whether a difference is the branch's move reversed is a
+  judgment about each one, and a path that is none of them refuses. It acts
+  only on checkouts of the workspace it runs in.
+- `--merge-edited-drift <checkout>` (repeatable; refused without `--fix`) widens `--fix` for the
+  named checkout, whose branch moved
   under it and that holds files both that move and an edit here changed, or
   something standing where the move puts a path (`edits` `moved and
   edited`). Without it `--fix` writes nothing to such a checkout and
@@ -130,7 +144,8 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins]
   own words are printed and the checkout is left `edits` `set back`, whose
   choices are the step it asks for and the flag again, which carries the
   edits onto wherever the branch is then. Where no checkout holds such a
-  file, the flag refuses (`inapplicable-flag`).
+  file, the flag refuses (`inapplicable-flag`), as it does for a path that is
+  no checkout of the run.
 
 **`--fix` deletes no branch.** Branches are deleted by the deletion rule, run
 by `rwv branch delete`, `rwv workweave delete` and `rwv land --retire`;

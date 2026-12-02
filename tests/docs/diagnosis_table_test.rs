@@ -52,6 +52,7 @@ fn samples() -> BTreeMap<&'static str, &'static str> {
         ("<target>", "main"),
         ("<dep>", "dep-x"),
         ("<b-checkout>", "/x/b"),
+        ("<checkout>", "/x/lib"),
         ("<resume>", "sync"),
         ("<abort>", "abort"),
         ("<landing>", "rwv land --history linear"),

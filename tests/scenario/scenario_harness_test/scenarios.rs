@@ -11080,10 +11080,10 @@ pub fn moved_and_edited_doctor() -> Scenario {
             Step::git(&me, Repo::App, &["status", "--porcelain"])
                 .claim(Claim::OutputLacks("moved.txt")),
             Step::git(&me, Repo::Lib, &["stash", "push", "-q"]),
-            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift"])
+            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift", LIB])
                 .expect(Exit::refuses_kind(RefusalKind::InapplicableFlag))
                 .claim(Claim::OutputContains(
-                    "no checkout here holds a file both moved",
+                    "that checkout holds no file both moved by its branch and edited",
                 )),
         ],
     )
@@ -11378,7 +11378,7 @@ pub fn moved_and_edited_unresolved_then_moved_again() -> Scenario {
             ),
             Step::rwv(&me, &["lock", "--dirty", "--commit"]).expect(Exit::Succeeds),
             Step::hand_edit(&me, Repo::Lib, "edited.txt", "three", "mine"),
-            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift"])
+            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift", LIB])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("did not merge")),
             Step::hand_commit(
@@ -11394,7 +11394,7 @@ pub fn moved_and_edited_unresolved_then_moved_again() -> Scenario {
             Step::rwv(&me, &["lock"])
                 .expect(Exit::refuses(Repo::Lib, State::EditsUnresolved))
                 .claim(Claim::OutputLacks("commit your edits")),
-            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift"])
+            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift", LIB])
                 .expect(Exit::refuses(Repo::Lib, State::EditsUnresolved)),
             Step::rwv(&me, &["land"])
                 .expect(Exit::refuses(Repo::Lib, State::EditsUnresolved))
@@ -11463,7 +11463,7 @@ pub fn moved_and_edited_moved_again_before_the_write() -> Scenario {
                 .claim(Claim::OutputLacks("commit your edits")),
             Step::rwv_paused(
                 &me,
-                &["doctor", "--fix", "--merge-edited-drift"],
+                &["doctor", "--fix", "--merge-edited-drift", LIB],
                 "carry-writing",
                 "merging",
             ),
@@ -11594,7 +11594,7 @@ pub fn moved_and_edited_interrupted(at_point: MergeKilledAt) -> Scenario {
             Step::rwv(&me, &["lock", "--dirty", "--commit"]).expect(Exit::Succeeds),
             Step::hand_edit(&me, Repo::Lib, "edited.txt", "three", "mine"),
             Step::hand_edit(&me, Repo::Lib, "other.txt", "one", "ONE"),
-            Step::rwv_paused(&me, &["doctor", "--fix", flag], point, "merging"),
+            Step::rwv_paused(&me, &["doctor", "--fix", flag, LIB], point, "merging"),
             Step::kill("merging"),
             Step::git(&me, Repo::Lib, &["status", "--porcelain"])
                 .claim(Claim::OutputContains(" M edited.txt"))
@@ -11674,7 +11674,7 @@ pub fn moved_and_edited_second_reading() -> Scenario {
             Step::hand_edit(&me, Repo::Lib, "edited.txt", "one", "ONE"),
             Step::rwv_paused(
                 &me,
-                &["doctor", "--fix", "--merge-edited-drift"],
+                &["doctor", "--fix", "--merge-edited-drift", LIB],
                 "carry-writing",
                 "merging",
             ),
@@ -11693,7 +11693,7 @@ pub fn moved_and_edited_second_reading() -> Scenario {
                 "a line saved during the run",
             ),
             Step::release("merging").expect(Exit::refuses(Repo::Lib, State::EditsCarryInterrupted)),
-            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift"])
+            Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift", LIB])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("changed after the carry stopped")),
             Step::git(
@@ -11756,10 +11756,13 @@ pub fn moved_and_edited_flag_in_another_workspace() -> Scenario {
     ];
     for flag in ["--merge-edited-drift", "--set-aside-edited-drift"] {
         steps.push(
-            Step::rwv(&a(), &["doctor", "--fix", flag])
-                .expect(Exit::refuses(Repo::Lib, State::EditsMovedAndEdited))
-                .claim(Claim::OutputContains("rwv -C "))
-                .claim(Claim::OutputLacks("kept as restore point")),
+            Step::rwv(
+                &a(),
+                &["doctor", "--fix", flag, "workweave:a:me:local/remotes/lib"],
+            )
+            .expect(Exit::refuses(Repo::Lib, State::EditsMovedAndEdited))
+            .claim(Claim::OutputContains("rwv -C "))
+            .claim(Claim::OutputLacks("kept as restore point")),
         );
         steps.push(Step::git(
             &me,

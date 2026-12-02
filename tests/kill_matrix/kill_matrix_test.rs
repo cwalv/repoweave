@@ -540,9 +540,9 @@ fn port_seat() -> Vec<Step> {
     steps
 }
 
-const MERGE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--merge-edited-drift"];
-const SET_ASIDE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--set-aside-edited-drift"];
-const TAKE_FILES_AS_EDITS: &[&str] = &["doctor", "--fix", "--take-files-as-edits"];
+const MERGE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--merge-edited-drift", LIB];
+const SET_ASIDE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--set-aside-edited-drift", LIB];
+const TAKE_FILES_AS_EDITS: &[&str] = &["doctor", "--fix", "--take-files-as-edits", LIB];
 const SWITCH_TO_STABLE: &[&str] = &["switch", "stable"];
 const REMOVE_DOCS_DELETING: &[&str] = &["member", "remove", DOCS, "--delete"];
 const DELETE_SEAT: &[&str] = &["workweave", "delete", "w"];
