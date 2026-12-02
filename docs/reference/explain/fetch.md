@@ -107,7 +107,7 @@ refusal token `rwv explain <token>` resolves. Each entry of `moved` carries
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.1/docs/reference/schemas/fetch.json (`rwv explain fetch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/fetch.json (`rwv explain fetch --schema` prints it in full)
 
 ## Exit codes
 

@@ -106,7 +106,7 @@ that hold a restore point:
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.1/docs/reference/schemas/restore-point.json (`rwv explain restore-point --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/restore-point.json (`rwv explain restore-point --schema` prints it in full)
 
 `rwv restore-point show --history` lists, instead of what each restore point holds, every value its slot has held, newest first: the commit, when the store took it, and the verb that wrote it. An abort's slot keeps one value and the next abort replaces it; this is how an earlier one is found. With `--json` the entries are the `history` of each restore point, and `paths` and `held` are empty.
 
@@ -115,13 +115,13 @@ paths it holds that differ from what stands, each with how it differs, and the
 commits it holds that no branch reaches. With `-- <path>` the version is
 printed as it stands, so `--json` is refused beside a path.
 
-Restore point show schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.27.1/docs/reference/schemas/restore-point-show.json (`rwv explain restore-point --schema` prints it in full)
+Restore point show schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/restore-point-show.json (`rwv explain restore-point --schema` prints it in full)
 
 `rwv restore-point restore --json` emits one envelope: the restore point that keeps what
 stood before the restore, the paths written, the paths left with why, and,
 for `--whole`, the commit the checkout stands detached at.
 
-Restore point restore schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.27.1/docs/reference/schemas/restore-point-restore.json (`rwv explain restore-point --schema` prints it in full)
+Restore point restore schema: https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/restore-point-restore.json (`rwv explain restore-point --schema` prints it in full)
 
 ## Exit codes
 

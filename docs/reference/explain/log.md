@@ -70,7 +70,7 @@ name`).
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.1/docs/reference/schemas/log.json (`rwv explain log --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/log.json (`rwv explain log --schema` prints it in full)
 
 ## Exit codes
 

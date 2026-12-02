@@ -4,7 +4,18 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
-## Unreleased
+## 0.27.2
+
+### Upgrade: every machine sharing a project
+
+This release refuses, rather than reads as absent, what it does not know in a
+project's files and in the machine-local state of a weave, and 0.27.1 and
+earlier do not. Upgrade every machine that shares a project; a machine still
+on 0.27.1 or earlier reads an unknown `[workweave]` key, or a field of a
+member's `rwv.lock` entry it does not read, as absent, and its `rwv doctor
+--fix` removes an unknown `rwv.toml` key. [Releases across
+machines](docs/explanation/joints/releases-across-machines.md) states what
+each release promises a project a newer one wrote.
 
 ### Breaking: every `rwv.toml` table is strict, and `rwv.lock` too
 
@@ -37,9 +48,9 @@ one is reported as `listed-known-key`, and the next write drops it), a retired
 one still refuses, and an unlisted unknown key still refuses. No verb edits the
 list: each write leaves it naming the keys present that are safe to ignore,
 and a merge of `rwv.toml` merges it entry by entry. No key is listed yet. The
-first release that lists one breaks every 0.27.x reader of that project once:
-0.27.x refuses `ignore-if-unknown` as an unknown top-level key, and its `rwv
-doctor --fix` removes the list with the keys it names. Every machine sharing a
+first release that lists one breaks every reader on 0.27.1 or earlier once:
+such a release refuses `ignore-if-unknown` as an unknown top-level key, and its
+`rwv doctor --fix` removes the list with the keys it names. Every machine sharing a
 project must run a release that reads the list before one lists a key.
 
 ### Breaking: the `[workweave]` `discard-unrecognized` setting is retired
@@ -50,6 +61,68 @@ successor: `--discard-unrecognized` on `rwv workweave delete` or `rwv land
 workweave set-disposable` declares paths every delete removes. A `rwv.toml`
 still holding `discard-unrecognized` does not load, and `rwv doctor --fix`
 removes the key, committing only that.
+
+### Breaking: `rwv doctor --fix` no longer removes a ref it did not file
+
+A ref below `refs/rwv/` this rwv did not file may be one a newer rwv filed.
+Plain `rwv doctor --fix` reports it as `unrecognized-starting-state-ref` and
+leaves it; `rwv doctor --fix --drop-unrecognized-refs` removes it, keeping the
+commit it points at as a restore point where no branch reaches it.
+
+### An older rwv refuses what a newer one wrote
+
+- The verbs that write `rwv.lock` (`rwv lock`, `rwv lock --commit`, `rwv
+  member pin`, `set-branch`, `add`, `remove` and `move`) refuse a lock holding
+  a field or value this rwv does not know, naming the upgrade, and write and
+  commit nothing. A lock that does not parse for another reason is still
+  written afresh.
+- A branch record a newer rwv wrote reads as `target` `unreadable` for that
+  branch only; a verb that would align the workspace to it refuses, and `rwv
+  status` reports the alignment as unread. A record that does not parse
+  refuses the same way, rather than reading as declared.
+- A workspace's alignment state naming a field or value this rwv does not know
+  refuses every verb that reads it as `newer-workspace-state`, and nothing
+  writes it.
+- A workweave index a newer rwv wrote is `unreadable-workweave-index`
+  `newer`, which `rwv doctor --fix` leaves; one that does not parse is
+  `rebuildable`. The finding now carries one of these two sub-kinds. The
+  rebuild refuses while a workweave's marker is a newer rwv's.
+- A workweave marker a newer rwv wrote refuses as `unreadable-marker`, naming
+  the upgrade, and nothing writes it again; `rwv doctor` reports it once.
+- A `.rwv-owned-digests` a newer rwv wrote refuses as
+  `unreadable-owned-state` naming the upgrade, and `rwv materialize` and `rwv
+  activate` do not rebuild it.
+
+### Removing a workweave
+
+`rwv workweave delete`, and `rwv land --retire`, refuse as
+`changed-since-judged` where an edit or a commit changed a checkout of the
+workweave after the removal judged it.
+
+### VCS errors
+
+- A git that cannot start is reported as `vcs-failed`, not as
+  `checkout-unreadable`, whose exit removes the checkout.
+- `rwv member pin` over an old pin that names more than one commit writes the
+  lock and exits 0.
+- The `checkout-unreadable` exit is to remove the member's whole directory and
+  let `rwv update` clone it again: removing only the VCS's entry leaves files
+  `rwv update` does not clone over.
+
+### Output
+
+- `rwv status --json` carries `ignored_keys`, each key a project's
+  `ignore-if-unknown` lists that this rwv reads as absent or that it knows.
+- A refusal of `rwv.toml` that names its own repair no longer opens with "rwv
+  will not rewrite a file it could not parse".
+
+### Documentation
+
+- [Releases across machines](docs/explanation/joints/releases-across-machines.md)
+  says what an older rwv does with a project and a weave a newer one wrote, and
+  why downgrading is not supported. [Upgrade to a new
+  rwv](docs/how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote) says what to do
+  when another machine's newer rwv wrote the project.
 
 ## 0.27.1
 
