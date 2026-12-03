@@ -83,9 +83,14 @@ fn rewrite(path: &Path, edit: impl FnOnce(&str) -> String) {
 }
 
 fn pre_schema(manifest: &str) -> String {
+    let eol = if manifest.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     manifest.replace("branch = ", "version = ").replace(
-        "role = \"owned\"\n",
-        "role = \"owned\"\nsubmodules = \"skip\"\n",
+        &format!("role = \"owned\"{eol}"),
+        &format!("role = \"owned\"{eol}submodules = \"skip\"{eol}"),
     )
 }
 

@@ -452,11 +452,16 @@ fn declare_lock_driver_in(text: Option<&str>) -> Option<String> {
         .split_inclusive('\n')
         .filter(|line| !is_lock_line(line.trim_end_matches(['\n', '\r'])))
         .collect();
+    let eol = if existing.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
+        out.push_str(eol);
     }
     out.push_str(&current);
-    out.push('\n');
+    out.push_str(eol);
     Some(out)
 }
 

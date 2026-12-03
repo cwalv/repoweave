@@ -67,7 +67,8 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
         }
         let refused: RefCell<Vec<String>> = RefCell::new(Vec::new());
         let composed = |text: &str| -> anyhow::Result<Option<String>> {
-            let mut current = text.to_owned();
+            let crlf = text.contains("\r\n");
+            let mut current = text.replace("\r\n", "\n");
             let mut changed = false;
             match member_keys::transform(&current) {
                 Ok(Some(next)) => {
@@ -86,7 +87,10 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                 current = next;
                 changed = true;
             }
-            Ok(changed.then_some(current))
+            Ok(changed.then(|| match crlf {
+                true => current.replace('\n', "\r\n"),
+                false => current,
+            }))
         };
         views.finish_own_in(vcs.as_ref(), &checkout.dir, crate::vcs::Operation::Commit)?;
         crate::test_pause::point("migrate:member-keys:manifest");

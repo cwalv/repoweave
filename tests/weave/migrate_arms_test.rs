@@ -740,3 +740,111 @@ fn the_line_that_ends_a_hold_in_an_inactive_projects_workspace_runs_verbatim() {
     let done = migrate(&w.root);
     assert!(done.status.success(), "{}", said(&done));
 }
+
+const OLD_MANIFEST: &str = "history = \"linear\"\n[repositories.\"local/owner/lib\"]\ntype = \"git\"\nurl = \"file:///nowhere\"\nversion = \"main\"\nrole = \"owned\"\nsubmodules = \"skip\"\n\n[workweave]\ndiscard-unrecognized = true\n";
+
+fn crlf(text: &str) -> String {
+    text.replace('\n', "\r\n")
+}
+
+fn migrate_under_autocrlf(from: &Path) -> Output {
+    common::rwv()
+        .args(["doctor", "--migrate"])
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.autocrlf")
+        .env("GIT_CONFIG_VALUE_0", "true")
+        .current_dir(from)
+        .output()
+        .unwrap()
+}
+
+fn lone_lf(text: &str) -> bool {
+    text.replace("\r\n", "").contains('\n')
+}
+
+#[test]
+fn every_text_arm_migrates_a_crlf_working_file_and_leaves_it_crlf() {
+    let w = weave();
+    let manifest = w.project.join("rwv.toml");
+    let attributes = w.project.join(".gitattributes");
+    std::fs::write(&manifest, OLD_MANIFEST).unwrap();
+    std::fs::write(&attributes, "rwv.lock merge=rwv-ours\n").unwrap();
+    common::git_in(&w.project, &["add", "-A"]);
+    common::git_in(
+        &w.project,
+        &["commit", "-qm", "as an earlier release left it"],
+    );
+    common::git_in(
+        &w.project,
+        &["config", "--local", "merge.rwv-ours.driver", "true"],
+    );
+    common::git_in(
+        &w.project,
+        &["config", "--local", "--unset", "merge.rwv-lock.driver"],
+    );
+    std::fs::write(&manifest, crlf(OLD_MANIFEST)).unwrap();
+    std::fs::write(&attributes, "rwv.lock merge=rwv-ours\r\n").unwrap();
+    let ledger = w.project.join(".rwv-owned-digests");
+    std::fs::write(&ledger, crlf(FLAT_LEDGER)).unwrap();
+
+    let out = migrate_under_autocrlf(&w.root);
+    let text = said(&out);
+    for arm in [
+        "member-keys",
+        "discard-unrecognized",
+        "lock-driver",
+        "digests-format",
+    ] {
+        assert!(text.contains(&format!("[migrated] {arm}")), "{arm}: {text}");
+    }
+
+    let manifest_text = std::fs::read_to_string(&manifest).unwrap();
+    assert!(
+        manifest_text.contains("branch = \"main\"")
+            && manifest_text.contains("recurse-submodules = false")
+            && !manifest_text.contains("version =")
+            && !manifest_text.contains("discard-unrecognized"),
+        "{manifest_text:?}"
+    );
+    assert!(
+        manifest_text.contains("\r\n") && !lone_lf(&manifest_text),
+        "{manifest_text:?}"
+    );
+    let attributes_text = std::fs::read_to_string(&attributes).unwrap();
+    assert!(
+        attributes_text.contains("rwv.lock merge=rwv-lock")
+            && !attributes_text.contains("rwv-ours"),
+        "{attributes_text:?}"
+    );
+    assert!(
+        attributes_text.contains("\r\n") && !lone_lf(&attributes_text),
+        "{attributes_text:?}"
+    );
+    assert!(std::fs::read_to_string(&ledger)
+        .unwrap()
+        .contains("\"generated\""));
+
+    let committed = common::git_in(&w.project, &["show", "HEAD:rwv.toml"]);
+    assert!(
+        committed.contains("recurse-submodules = false") && !committed.contains('\r'),
+        "{committed:?}"
+    );
+    assert_eq!(
+        common::git_in(
+            &w.project,
+            &[
+                "-c",
+                "core.autocrlf=true",
+                "status",
+                "--short",
+                "--",
+                "rwv.toml",
+                ".gitattributes"
+            ]
+        ),
+        "",
+        "the migrated working files are clean under autocrlf"
+    );
+    let done = migrate_under_autocrlf(&w.root);
+    assert!(done.status.success(), "{}", said(&done));
+}
