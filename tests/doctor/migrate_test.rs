@@ -103,7 +103,7 @@ fn migrate_refuses_every_other_flag_and_writes_nothing() {
         &["--kind", "unmigrated"],
         &["--fix", "--abandon-lost-pins", "/nowhere"],
         &["--abandon-lost-pins", "/nowhere"],
-        &["--release-unreadable-claims"],
+        &["--release-unreadable-claims", "/nowhere"],
         &["--release-unreadable-claims-on", "main"],
         &["--release-unreachable-claims", "/nowhere"],
         &["--forget-gone-workspace", "/nowhere"],
