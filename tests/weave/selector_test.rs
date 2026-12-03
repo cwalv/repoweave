@@ -207,17 +207,3 @@ fn glob_with_unicode_passes_through() {
     assert!(filter.matches(&rp("github/café/repo"), Role::Owned));
     assert!(!filter.matches(&rp("github/cafe/repo"), Role::Owned));
 }
-
-/// The legacy `--role primary` error must name the spelling that replaced it
-/// — the migration `docs/reference/roles.md` describes. Mirrors the
-/// inline test in `src/selector.rs` so external callers see it via the public
-/// API too.
-#[test]
-fn legacy_role_primary_names_the_replacement_spelling() {
-    let err = RepoFilter::parse(&[Role::LEGACY_SPELLING.into()], &[]).unwrap_err();
-    let msg = format!("{err}");
-    assert!(
-        msg.contains(&Role::legacy_spelling_hint()),
-        "legacy --role primary must surface the migration sentence, got: {msg}"
-    );
-}

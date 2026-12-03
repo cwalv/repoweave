@@ -566,7 +566,7 @@
       }
     },
     "MarkerDefect": {
-      "description": "Why a `.rwv-workweave` file cannot witness the identity it claims.\n\n`Unmigrated` is a marker `crate::migrate::recognize` knows an earlier release wrote. A YAML marker is `Unreadable`: nothing migrates it.\n\n`Serialize`/`JsonSchema` so `check::WeaveRootIdentityConflictKind` can carry a defect into a doctor finding's wire shape — the same value the exclusivity check refuses on, its path respelled for the wire, not a re-description of it.",
+      "description": "Why a `.rwv-workweave` file cannot witness the identity it claims.\n\n`Unmigrated` is a marker `crate::migrate::recognize` knows an earlier release wrote. Any other file that is not a current marker is `Unreadable`.\n\n`Serialize`/`JsonSchema` so `check::WeaveRootIdentityConflictKind` can carry a defect into a doctor finding's wire shape — the same value the exclusivity check refuses on, its path respelled for the wire, not a re-description of it.",
       "oneOf": [
         {
           "type": "object",
@@ -699,7 +699,7 @@
           ]
         },
         {
-          "description": "It assigns `merge=rwv-ours` or `merge=ours`, written by an earlier release.",
+          "description": "It assigns `merge=rwv-ours`, written by an earlier release.",
           "type": "string",
           "enum": [
             "attribute-legacy"
@@ -2017,28 +2017,6 @@
               "enum": [
                 "listed-known-key"
               ]
-            },
-            "project": {
-              "type": "string"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "kind",
-            "legacy_path",
-            "project"
-          ],
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "legacy-manifest-format"
-              ]
-            },
-            "legacy_path": {
-              "$ref": "#/definitions/WirePath"
             },
             "project": {
               "type": "string"

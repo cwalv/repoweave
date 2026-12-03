@@ -160,11 +160,6 @@ const INTENDED_REUSE: &[(&str, &[&str], &str)] = &[
         "a repo's HEAD could not be read",
     ),
     (
-        "legacy-manifest-format",
-        &["doctor", "refusal"],
-        "the project carries a manifest in the retired format",
-    ),
-    (
         "unmigrated",
         &["doctor", "refusal"],
         "state an earlier release wrote, which rwv doctor --migrate migrates",

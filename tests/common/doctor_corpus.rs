@@ -179,7 +179,6 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::LockPinnedByName { .. } => "lock-pinned-by-name".into(),
         CheckViolation::IgnoredManifestKey { .. } => "ignored-manifest-key".into(),
         CheckViolation::ListedKnownKey { .. } => "listed-known-key".into(),
-        CheckViolation::LegacyManifestFormat { .. } => "legacy-manifest-format".into(),
         CheckViolation::DanglingActiveProject { .. } => "dangling-active-project".into(),
         CheckViolation::UnreadableActiveProject { .. } => "unreadable-active-project".into(),
         CheckViolation::WeaveRootIdentityConflict { sub_kind, .. } => match sub_kind {
@@ -568,10 +567,6 @@ pub fn corpus() -> Vec<CheckViolation> {
             project: project(),
             entry: "repositories.*.history".into(),
             key: "repositories.\"local/lib\".history".into(),
-        },
-        CheckViolation::LegacyManifestFormat {
-            project: project(),
-            legacy_path: path("/ws/projects/proj/rwv.yaml"),
         },
         CheckViolation::DanglingActiveProject {
             project: project(),

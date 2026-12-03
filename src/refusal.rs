@@ -253,8 +253,6 @@ pub enum RefusalKind {
     InterruptedWriteMoved,
     /// The name would nest a project inside a project.
     NestedProjectName,
-    /// A project directory holds the pre-TOML manifest and nothing rwv reads.
-    LegacyManifestFormat,
     /// An addressing flag was given the other flag's argument shape.
     WrongAddressFlag,
     /// `-w` is not `<project>--<name>` with both halves non-empty.
@@ -696,17 +694,14 @@ mod tests {
     #[test]
     fn a_shared_condition_spells_one_token_in_both_registers() {
         use crate::check::CheckViolation;
-        use crate::manifest::ProjectName;
 
-        let project = ProjectName::new("proj").expect("fixture name must validate");
-
-        let pairs: [(RefusalKind, CheckViolation); 1] = [(
-            RefusalKind::LegacyManifestFormat,
-            CheckViolation::LegacyManifestFormat {
-                project,
-                legacy_path: std::path::PathBuf::from("/ws/projects/proj/rwv.yaml"),
-            },
-        )];
+        let site = crate::migrate::Unmigrated {
+            sub_kind: crate::migrate::Earlier::Arm(crate::migrate::Arm::MarkerName),
+            place: crate::path_spelling::WirePath::of(std::path::Path::new("/ws")),
+            standing: crate::migrate::Standing::ToDo,
+        };
+        let pairs: [(RefusalKind, CheckViolation); 1] =
+            [(RefusalKind::Unmigrated, CheckViolation::Unmigrated { site })];
 
         for (kind, finding) in pairs {
             assert_eq!(kind.token(), finding.kind().to_string());

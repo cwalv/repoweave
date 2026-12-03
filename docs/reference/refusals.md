@@ -1187,7 +1187,7 @@ there.
 
 ### `missing-lock-merge-driver/attribute legacy`
 
-**Means.** as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours` or `merge=ours`, a driver an earlier release wrote that kept one side of every lock merge
+**Means.** as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours`, a driver an earlier release wrote that kept one side of every lock merge
 
 **Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
 

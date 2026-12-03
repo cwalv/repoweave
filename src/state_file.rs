@@ -71,10 +71,7 @@ pub enum StateFile {
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
 /// operator authors them and may hold the only copy of what they mean. They
 /// are not state rwv attests, so they have no [`StateFile`].
-pub const OPERATOR_AUTHORED: [&str; 2] = [
-    crate::manifest::Manifest::FILE_NAME,
-    crate::manifest::Manifest::LEGACY_FILE_NAME,
-];
+pub const OPERATOR_AUTHORED: [&str; 1] = [crate::manifest::Manifest::FILE_NAME];
 
 impl StateFile {
     pub const ALL: [StateFile; 18] = [

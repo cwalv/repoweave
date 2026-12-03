@@ -1030,25 +1030,6 @@ fn each_argument_refusal_routes_to_its_own_token() {
     }
 }
 
-/// A pre-TOML manifest, whose refusal reaches the operator under the load
-/// step's own `.context()` — so the route line has to survive a wrap the
-/// refusing code never sees.
-#[test]
-fn the_legacy_manifest_refusal_routes_from_under_its_wrap() {
-    let tmp = common::tempdir().unwrap();
-    let ws = plain_weave(tmp.path());
-    let project = ws.join("projects/web-app");
-    std::fs::remove_file(project.join("rwv.toml")).unwrap();
-    std::fs::write(project.join("rwv.yaml"), "repositories: {}\n").unwrap();
-
-    let stderr = refusal_stderr(&["member", "remove", "nonexistent/path/repo"], &ws);
-    assert!(
-        stderr.contains("failed to load manifest"),
-        "precondition: the wrapping context is the headline:\n{stderr}"
-    );
-    assert_routes_to(&stderr, "legacy-manifest-format");
-}
-
 /// A run that got partway and withheld the artifact it would have written.
 /// The tally itself is not what earns the token — the unwritten lock is.
 #[test]

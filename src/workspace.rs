@@ -1025,9 +1025,6 @@ fn collect_projects_below(dir: &Path, rel: &Path, scan: &mut ProjectScan) -> boo
         }
         return true;
     }
-    if dir.join(Manifest::LEGACY_FILE_NAME).is_file() {
-        return true;
-    }
 
     let mut barren = Vec::new();
     let mut holds_project = false;

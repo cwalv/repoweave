@@ -612,23 +612,6 @@ impl Role {
     pub fn is_active(&self) -> bool {
         !matches!(self, Role::Reference)
     }
-
-    /// The spelling this role is no longer accepted under, and the sentence
-    /// naming the one that replaced it.
-    ///
-    /// Manifest loading and `--role` parsing reach this through the same
-    /// [`FromStr`], so an operator meets one sentence per migration rather
-    /// than one per parser.
-    pub const LEGACY_SPELLING: &'static str = "primary";
-
-    pub fn legacy_spelling_hint() -> String {
-        format!(
-            "the `{legacy}` role spelling is not accepted; the role is \
-             spelled `{owned}`",
-            legacy = Self::LEGACY_SPELLING,
-            owned = Role::Owned
-        )
-    }
 }
 
 impl fmt::Display for Role {
@@ -646,9 +629,6 @@ pub struct RoleParseError(pub String);
 
 impl fmt::Display for RoleParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.eq_ignore_ascii_case(Role::LEGACY_SPELLING) {
-            return f.write_str(&Role::legacy_spelling_hint());
-        }
         let accepted: Vec<String> = Role::ALL.iter().map(Role::to_string).collect();
         write!(
             f,
@@ -665,10 +645,6 @@ impl FromStr for Role {
     type Err = RoleParseError;
 
     /// Case-insensitive, over the same spellings [`Role`]'s `Display` writes.
-    ///
-    /// [`Role::LEGACY_SPELLING`] is deliberately absent: it must reach
-    /// [`RoleParseError`] so the operator gets the migration sentence
-    /// instead of a silent acceptance.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Role::ALL
             .iter()
@@ -678,11 +654,9 @@ impl FromStr for Role {
     }
 }
 
-/// Deserializes through [`FromStr`] rather than by derive, so that a manifest
-/// naming [`Role::LEGACY_SPELLING`] is rejected by [`RoleParseError`] and
-/// carries its migration sentence. A derived impl would answer with serde's
-/// unknown-variant list, which names every accepted spelling but not the one
-/// the operator actually typed.
+/// Deserializes through [`FromStr`] rather than by derive: a derived impl
+/// would answer with serde's unknown-variant list, which names every accepted
+/// spelling but not the one the operator actually typed.
 impl<'de> Deserialize<'de> for Role {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let s = String::deserialize(deserializer)?;
@@ -1425,13 +1399,12 @@ impl fmt::Display for NewerRwvLock {
 
 /// What a parse failure says when its cause is a value this binary has no
 /// spelling for: serde's unknown-variant text, a role or a patch mode that
-/// names no variant. The retired role spelling has its own migration sentence
-/// and is not one a newer release wrote.
+/// names no variant.
 fn unknown_value_remedy(file: &str, cause: &str) -> Option<String> {
     let unknown = cause.contains("unknown variant")
         || cause.contains("is not a recognized role")
         || cause.contains("unknown patch mode");
-    (unknown && !cause.contains(&Role::legacy_spelling_hint())).then(|| {
+    unknown.then(|| {
         format!(
             "{file} holds a value this rwv does not know: a typo, or {}",
             written_by_a_newer_rwv()
@@ -2474,13 +2447,6 @@ impl Manifest {
     /// spelled once rather than re-typed at every path join.
     pub const FILE_NAME: &'static str = "rwv.toml";
 
-    /// The name the manifest had before it became TOML.
-    ///
-    /// Nothing parses a file under this name. It exists so a project
-    /// directory still holding one is refused by name rather than reported as
-    /// having no manifest at all — see [`Self::legacy_format_refusal`].
-    pub const LEGACY_FILE_NAME: &'static str = "rwv.yaml";
-
     /// The manifest text a project starts life with.
     pub const SKELETON: &'static str =
         "# Repoweave manifest — run `rwv member add <url> --role <role>` to add repos.\n[repositories]\n";
@@ -2644,60 +2610,11 @@ impl Manifest {
         self.repositories.retain(keep);
     }
 
-    /// The path a pre-TOML manifest would sit at, when one is there.
-    ///
-    /// `path` is the manifest path rwv looked for, so the legacy file is its
-    /// sibling.
-    pub fn legacy_beside(path: &Path) -> Option<PathBuf> {
-        let legacy = path.with_file_name(Self::LEGACY_FILE_NAME);
-        legacy.is_file().then_some(legacy)
-    }
-
-    /// The refusal for a project directory still holding a pre-TOML manifest.
-    ///
-    /// Report-only, and no `--fix` arm answers it: the file is hand-authored,
-    /// so its comments and key order carry intent that no mechanical
-    /// cross-format rewrite can place. The way out is the verbs that make a
-    /// project of the repository and declare each member it lists.
-    pub fn legacy_format_refusal(legacy_path: &Path) -> String {
-        let project = legacy_path
-            .parent()
-            .and_then(|dir| {
-                let projects = dir.ancestors().find(|a| {
-                    a.file_name()
-                        .is_some_and(|n| n == crate::workspace::PROJECTS_DIR)
-                })?;
-                Some(crate::workspace::slash_separated(
-                    dir.strip_prefix(projects).ok()?.components(),
-                ))
-            })
-            .unwrap_or_else(|| "<project>".to_owned());
-        format!(
-            "{legacy} is a YAML manifest; rwv reads {name} and converts no other format. \
-             Make the repository the project with `rwv init {project} --history \
-             <linear|merge|ff-only> --adopt-project-repo`, then declare each member {legacy} \
-             lists with `rwv member add --adopt <path> --role <role>`; {legacy} is then read \
-             by nothing.",
-            legacy = legacy_path.display(),
-            name = Self::FILE_NAME
-        )
-    }
-
     /// Load from a TOML file.
-    ///
-    /// A project directory holding only the pre-TOML manifest is refused by
-    /// name; without that arm it would read as having no manifest at all.
     pub fn from_path(path: &Path) -> anyhow::Result<Self> {
         let content = match std::fs::read_to_string(path) {
             Ok(content) => content,
             Err(err) => {
-                if let Some(legacy) = Self::legacy_beside(path) {
-                    crate::refuse!(
-                        crate::refusal::RefusalKind::LegacyManifestFormat,
-                        "{}",
-                        Self::legacy_format_refusal(&legacy)
-                    );
-                }
                 return Err(anyhow::Error::new(err))
                     .with_context(|| format!("failed to read {}", path.display()));
             }
@@ -2737,8 +2654,8 @@ impl Manifest {
 
     /// Parse a manifest from a TOML string.
     ///
-    /// A rejected `role` value carries [`Role::legacy_spelling_hint`] through
-    /// [`RoleParseError`], located at the offending line by the TOML parser.
+    /// A rejected `role` value carries [`RoleParseError`], located at the
+    /// offending line by the TOML parser.
     /// A file that would load but for keys no table takes fails as
     /// [`UnknownManifestKeys`], each key named where it stands with the
     /// nearest accepted spelling.
@@ -4039,51 +3956,6 @@ role = "owned"
             let restored: Role = from_scalar(&to_scalar(&role)).unwrap();
             assert_eq!(role, restored);
         }
-    }
-
-    /// The back-compat alias on the legacy spelling is gone: it must not
-    /// deserialize as `Role::Owned`, or a manifest carrying it would load
-    /// silently under a role its author did not write.
-    #[test]
-    fn role_legacy_spelling_no_longer_deserializes() {
-        assert!(
-            from_scalar::<Role>(Role::LEGACY_SPELLING).is_err(),
-            "`{}` must not parse as Role",
-            Role::LEGACY_SPELLING
-        );
-    }
-
-    /// A manifest carrying the legacy spelling is refused with the sentence
-    /// naming the spelling that replaced it, located at the line that holds
-    /// it. Nothing rewrites the file, so the sentence is the whole remedy and
-    /// an operator who cannot find the offending line has not been given one.
-    ///
-    /// Rendered `{err:#}` because that is what surfaces this error to a
-    /// person; `{err}` would read only [`Manifest::unparseable_hint`] and pass
-    /// while the sentence below it never left the process.
-    #[test]
-    fn legacy_role_spelling_is_refused_with_the_replacement_named() {
-        let text = r#"
-[repositories."github/acme/lib"]
-type = "git"
-url = "https://example.com/acme/lib.git"
-branch = "main"
-role = "primary"
-"#;
-        let err = Manifest::from_toml_str(text).unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(
-            msg.contains(&Role::legacy_spelling_hint()),
-            "refusal should carry the migration sentence, got: {msg}"
-        );
-        assert!(
-            msg.contains(&Role::Owned.to_string()),
-            "refusal should name the replacement spelling, got: {msg}"
-        );
-        assert!(
-            msg.contains("line 6"),
-            "refusal should locate the offending line, got: {msg}"
-        );
     }
 
     #[test]

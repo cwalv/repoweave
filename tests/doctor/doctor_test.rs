@@ -1379,10 +1379,6 @@ mod doctor_json {
             entry: String,
             key: String,
         },
-        LegacyManifestFormat {
-            project: String,
-            legacy_path: String,
-        },
         DanglingActiveProject {
             project: String,
             missing_dir: String,

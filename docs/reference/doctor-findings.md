@@ -73,7 +73,6 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unparseable-project`](#unparseable-project) / `pre-schema` | Error | Auto-fixable |
 | [`unparseable-project`](#unparseable-project) / `unknown-key` | Error | Report-only by default (`--drop-unknown-keys`) |
 | [`unparseable-project`](#unparseable-project) / `malformed` | Error | Report-only |
-| [`legacy-manifest-format`](#legacy-manifest-format) | Error | Report-only |
 | [`pin`](#pin) / `none`, `unreachable`, `behind`, `unpinned`, `diverged` | Error | Report-only |
 | [`pin`](#pin) / `ahead` | Warning | Report-only |
 | [`lock-pinned-by-name`](#lock-pinned-by-name) | Warning | Report-only |
@@ -340,23 +339,6 @@ Plain `--fix` leaves them where they stand: a key may be one a newer rwv wrote, 
 **Refused by.** `rwv sync` and `rwv land`, when the `rwv.lock` committed at the project tip they read does not load, or the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project
 
 **Choices.** None: the state prints no choice.
-
-### `legacy-manifest-format`
-
-**Error. Report-only.** A project directory holds an `rwv.yaml`, the name the
-manifest had before it became TOML, and no `rwv.toml`. It is reported at error
-severity because nothing in the project loads: without this finding the
-directory would read as having no manifest at all and be passed over in
-silence.
-
-**What to do:** make the repository the project with `rwv init <project>
---history <linear|merge|ff-only> --adopt-project-repo`, then declare each
-member the `rwv.yaml` lists with `rwv member add --adopt <path> --role <role>`;
-the `rwv.yaml` is then read by nothing. `--fix` has no arm here, for the same reason as
-`unparseable-project` / `malformed` above and one more: the manifest is hand-authored, and
-the comments and key order you wrote have no mechanical translation between
-the two formats. A conversion that guessed at them would be worse than the
-refusal. See [Formats](./formats.md) for the shape to write.
 
 ### `pin`
 
@@ -628,10 +610,12 @@ which is what makes it a namespace rather than a stray.
 
 **What to do:** an empty directory holds nothing: `rwv doctor --fix` removes it.
 One that holds something is reported with its entry count and first names, and
-is left: write an `rwv.toml` in it — a bare `[repositories]` table is enough —
-or move what you want out and remove the directory. `rwv init` is not the
-repair: it mints the directory, and refuses one that is already there. The
-finding carries `entry_count` and `first_entries`.
+is left. If it is a repository, `rwv init <project> --history
+<linear|merge|ff-only> --adopt-project-repo` makes it the project and `rwv
+member add --adopt <path> --role <role>` declares each member it lists;
+otherwise move what you want out and remove the directory. A bare `rwv init`
+mints the directory, and refuses one that is already there. The finding carries
+`entry_count` and `first_entries`.
 
 ### `unnameable-project`
 
@@ -665,7 +649,7 @@ A project repo's lock merge driver is not set up as this release sets it up: the
 | State | Means | Refused by |
 |---|---|---|
 | `attribute absent` | as of the checked-out commit `rwv.lock` is not assigned the `rwv-lock` merge driver, so a merge rwv does not make merges the lock as text | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
-| `attribute legacy` | as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours` or `merge=ours`, a driver an earlier release wrote that kept one side of every lock merge | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
+| `attribute legacy` | as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours`, a driver an earlier release wrote that kept one side of every lock merge | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
 | `config absent` | the clone's config does not define the lock merge driver's command, so git merges the lock as text | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
 | `config legacy` | the clone's config defines a driver that keeps one side: the `merge.rwv-ours` entry an earlier release wrote, or `merge.rwv-lock` naming a command other than `rwv lock --merge-driver %O %A %B` | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
 
@@ -688,7 +672,7 @@ A project repo's lock merge driver is not set up as this release sets it up: the
 
 #### `attribute-legacy`
 
-**Warning. Auto-fixable.** As of the checked-out commit, `rwv.lock` is assigned `merge=rwv-ours` or `merge=ours`, the driver an earlier release wrote, which kept one side of every lock merge. It is not honored.
+**Warning. Auto-fixable.** As of the checked-out commit, `rwv.lock` is assigned `merge=rwv-ours`, the driver an earlier release wrote, which kept one side of every lock merge. It is not honored.
 
 **What to do:** `rwv doctor --fix`, as above: it replaces the line with `rwv.lock merge=rwv-lock`, last in the file, committing only that.
 

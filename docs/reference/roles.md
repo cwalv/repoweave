@@ -142,27 +142,6 @@ See [push a cross-repo feature](../how-to/push-cross-repo-feature.md).
 
 Roles surface in `rwv status --json` output so agent harnesses and shell scripts can filter on them. `rwv each --role <role>` runs a command in the repos with that role; see [run a command across repos](../how-to/run-a-command-across-repos.md).
 
-## Migrating from `role: primary`
-
-The role is spelled `owned`, not `primary`: "primary" names the *workspace* (the non-workweave weave root, as in `rwv land`), and one word for two concepts is what the spelling avoids.
-
-**The parser does not accept `primary` as a role, and nothing rewrites it for you.** A manifest carrying `role = "primary"` fails to load, and the error names the spelling to use at the line holding it:
-
-```
-$ rwv doctor
-[error: unparseable-project/malformed] core: alpha: failed to parse rwv.toml at projects/alpha/rwv.toml: rwv.toml is yours to edit; rwv will not rewrite a file it could not parse: TOML parse error at line 5, column 8
-  |
-5 | role = "primary"
-  |        ^^^^^^^^^
-the `primary` role spelling is not accepted; the role is spelled `owned`
-```
-
-Change the value to `owned`. Editing the manifest is yours because the manifest is yours — see [formats](./formats.md).
-
-The `--role` CLI flag (`rwv member add --role`, `rwv push --role`, etc.) reads its value through the same parser, so it refuses `primary` with the same sentence (`unknown-role`).
-
-`rwv status --json` and other machine-readable outputs emit the role as `"owned"`.
-
 ## Related
 
 - [workspace lens — Roles](../explanation/lenses/workspace.md#roles-change-resistance-made-explicit) — the conceptual frame

@@ -88,30 +88,6 @@ fn the_spellings_agree_and_round_trip() {
     }
 }
 
-/// The legacy spelling must reach the migration hint, not a silent accept and
-/// not a bare "unrecognized" message.
-///
-/// Nothing rewrites a manifest carrying it, so the sentence is the whole
-/// remedy: it has to name both the spelling being refused and the one to
-/// write instead.
-#[test]
-fn the_legacy_spelling_is_rejected_with_the_migration_hint() {
-    let err = <Role as FromStr>::from_str(Role::LEGACY_SPELLING)
-        .expect_err("the legacy spelling must not parse as a role")
-        .to_string();
-    assert!(
-        err.contains(Role::LEGACY_SPELLING) && err.contains(&Role::Owned.to_string()),
-        "the legacy-spelling rejection must name both the refused spelling \
-         and its replacement, got: {err}"
-    );
-    assert_eq!(
-        err,
-        Role::legacy_spelling_hint(),
-        "manifest loading and --role parsing must reject the legacy spelling \
-         with the same sentence; two sentences read as two problems"
-    );
-}
-
 /// `"<spelling>"` for every variant — the shape a mint takes in source.
 fn quoted_spellings() -> Vec<String> {
     all_roles()

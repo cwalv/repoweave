@@ -213,22 +213,6 @@ pub enum CheckViolation {
         key: String,
     },
 
-    /// A project directory holds the pre-TOML manifest and no
-    /// [`Manifest::FILE_NAME`], so nothing in the project loads. Report-only:
-    /// the file is hand-authored, and the comments and key order in it do not
-    /// survive a mechanical cross-format rewrite.
-    ///
-    /// MIGRATORY finding: the pre-TOML manifest was written by rwv <=
-    /// v0.16.0.
-    LegacyManifestFormat {
-        /// Project the manifest belongs to. Derived from the directory rather
-        /// than read off a `Project`, which cannot load without a manifest
-        /// rwv can parse.
-        project: ProjectName,
-        /// Absolute path to the pre-TOML manifest.
-        legacy_path: PathBuf,
-    },
-
     /// `.rwv-active` names a project whose `projects/<name>/` directory does
     /// not exist on disk. Any action verb that reads the active project will
     /// fail with a confusing downstream error. Auto-fixable: clear
@@ -852,7 +836,6 @@ impl CheckViolation {
             | CheckViolation::DanglingReference { .. }
             | CheckViolation::RoleDisagreement { .. }
             | CheckViolation::HistoryDisagreement { .. }
-            | CheckViolation::LegacyManifestFormat { .. }
             | CheckViolation::OpStopped { .. }
             | CheckViolation::UnreadableOpRecord { .. }
             | CheckViolation::CargoVersionSkew { .. }
@@ -991,7 +974,6 @@ impl CheckViolation {
             | CheckViolation::DanglingReference { .. }
             | CheckViolation::HeadUnreadable { .. }
             | CheckViolation::ProjectsDirUnreadable { .. }
-            | CheckViolation::LegacyManifestFormat { .. }
             | CheckViolation::DanglingActiveProject { .. }
             | CheckViolation::UnreadableActiveProject { .. }
             | CheckViolation::WeaveRootIdentityConflict { .. }
@@ -1090,7 +1072,6 @@ impl CheckViolation {
             CheckViolation::LockPinnedByName { .. } => ViolationKind::LockPinnedByName,
             CheckViolation::IgnoredManifestKey { .. } => ViolationKind::IgnoredManifestKey,
             CheckViolation::ListedKnownKey { .. } => ViolationKind::ListedKnownKey,
-            CheckViolation::LegacyManifestFormat { .. } => ViolationKind::LegacyManifestFormat,
             CheckViolation::DanglingActiveProject { .. } => ViolationKind::DanglingActiveProject,
             CheckViolation::UnreadableActiveProject { .. } => {
                 ViolationKind::UnreadableActiveProject
@@ -1170,7 +1151,6 @@ pub enum ViolationKind {
     LockPinnedByName,
     IgnoredManifestKey,
     ListedKnownKey,
-    LegacyManifestFormat,
     DanglingActiveProject,
     UnreadableActiveProject,
     WeaveRootIdentityConflict,
@@ -1210,7 +1190,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 56] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1231,7 +1211,6 @@ impl ViolationKind {
         Self::LockPinnedByName,
         Self::IgnoredManifestKey,
         Self::ListedKnownKey,
-        Self::LegacyManifestFormat,
         Self::DanglingActiveProject,
         Self::UnreadableActiveProject,
         Self::WeaveRootIdentityConflict,
@@ -2960,10 +2939,6 @@ pub enum ViolationOutput {
         /// The path of the key it names, which this release reads.
         key: String,
     },
-    LegacyManifestFormat {
-        project: ProjectName,
-        legacy_path: WirePath,
-    },
     DanglingActiveProject {
         project: ProjectName,
         missing_dir: WirePath,
@@ -3554,13 +3529,6 @@ impl ViolationOutput {
                 entry: entry.clone(),
                 key: key.clone(),
             },
-            CheckViolation::LegacyManifestFormat {
-                project,
-                legacy_path,
-            } => Self::LegacyManifestFormat {
-                project: project.clone(),
-                legacy_path: WirePath::of(&legacy_path),
-            },
             CheckViolation::DanglingActiveProject {
                 project,
                 missing_dir,
@@ -4062,77 +4030,6 @@ impl IssueOutput {
             },
             message: issue.message.to_string(),
             safe_to_fix,
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Legacy-manifest-format scanning
-// ---------------------------------------------------------------------------
-
-/// One project directory holding a pre-TOML manifest and no
-/// [`Manifest::FILE_NAME`].
-#[derive(Debug, Clone)]
-pub struct LegacyManifestFile {
-    pub project: ProjectName,
-    pub legacy_path: PathBuf,
-}
-
-/// Walk every project directory under `workspace_dir` for a manifest left in
-/// the pre-TOML format.
-///
-/// Runs instead of, not alongside, a parse: a project whose only manifest is
-/// the legacy one has nothing `Project::from_dir` can open, so without this
-/// scan it reads as a directory with no manifest and is passed over in
-/// silence. Which is also why it walks the tree itself rather than taking
-/// [`crate::workspace::discover_projects`]'s answer: what it looks for is
-/// precisely a directory that enumeration cannot see.
-pub fn scan_workspace_for_legacy_manifests(workspace_dir: &Path) -> Vec<LegacyManifestFile> {
-    let projects_root = projects_dir(workspace_dir);
-    let mut found = Vec::new();
-    scan_project_dir_for_legacy(&projects_root, &projects_root, &mut found);
-    found
-}
-
-/// Recursively walk a project directory in `projects/`. Project names are
-/// derived as the path relative to `projects/` (so
-/// `projects/chatly/web-app/` yields project name `chatly/web-app`),
-/// matching the nested-project convention `Project::from_dir` uses.
-///
-/// A directory carrying both names is not reported: rwv reads the one it
-/// understands, and the leftover is the operator's to remove.
-fn scan_project_dir_for_legacy(
-    projects_dir: &Path,
-    project_dir: &Path,
-    out: &mut Vec<LegacyManifestFile>,
-) {
-    let legacy_path = project_dir.join(Manifest::LEGACY_FILE_NAME);
-    if legacy_path.is_file() && !project_dir.join(Manifest::FILE_NAME).is_file() {
-        let project_name = project_dir
-            .strip_prefix(projects_dir)
-            .unwrap_or(project_dir)
-            .to_string_lossy()
-            .into_owned();
-        if let Ok(project) = ProjectName::new(project_name) {
-            out.push(LegacyManifestFile {
-                project,
-                legacy_path,
-            });
-        }
-    }
-    // Recurse into subdirectories for the `projects/<owner>/<repo>` nested
-    // case. Skip `.git` and similar hidden directories.
-    if let Ok(entries) = std::fs::read_dir(project_dir) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.is_dir() {
-                let name = entry.file_name();
-                let name = name.to_string_lossy();
-                if name.starts_with('.') {
-                    continue;
-                }
-                scan_project_dir_for_legacy(projects_dir, &path, out);
-            }
         }
     }
 }
@@ -9298,13 +9195,26 @@ impl CheckViolation {
                 let held = if entry_count == 0 {
                     "it is empty, and `rwv doctor --fix` removes it".to_owned()
                 } else {
+                    let project = dir
+                        .ancestors()
+                        .find(|a| {
+                            a.file_name()
+                                .is_some_and(|n| n == crate::workspace::PROJECTS_DIR)
+                        })
+                        .and_then(|projects| {
+                            Some(crate::workspace::slash_separated(
+                                dir.strip_prefix(projects).ok()?.components(),
+                            ))
+                        })
+                        .unwrap_or_else(|| "<project>".to_owned());
                     format!(
-                        "it holds {entry_count} entr{} ({}): write a {} there \
-                         (`[repositories]` alone is enough), or move what you want out and \
+                        "it holds {entry_count} entr{} ({}): if it is a repository, `rwv init \
+                         {project} --history <linear|merge|ff-only> --adopt-project-repo` \
+                         makes it the project and `rwv member add --adopt <path> --role <role>` \
+                         declares each member it lists; otherwise move what you want out and \
                          remove the directory",
                         if entry_count == 1 { "y" } else { "ies" },
                         first_entries.join(", "),
-                        Manifest::FILE_NAME,
                     )
                 };
                 format!(
@@ -9343,13 +9253,6 @@ impl CheckViolation {
             } => format!(
                 "{project}: {}",
                 crate::manifest::listed_known_line(&entry, &key)
-            ),
-            CheckViolation::LegacyManifestFormat {
-                project,
-                legacy_path,
-            } => format!(
-                "{project}: {}",
-                Manifest::legacy_format_refusal(legacy_path.as_path())
             ),
             CheckViolation::UnmigratedWorkweave {
                 workweave_dir,
@@ -14770,9 +14673,8 @@ fn load_doctor_world(
     // Orphan detection is weave-wide by construction: a repo is orphaned only
     // if it belongs to *no* project, which a partial load cannot establish,
     // and a project whose manifest did not load may claim any clone.
-    let check_orphans = (scope == Scope::Weave || active_project.is_none())
-        && unparseable_projects.is_empty()
-        && scan_workspace_for_legacy_manifests(&workspace_dir).is_empty();
+    let check_orphans =
+        (scope == Scope::Weave || active_project.is_none()) && unparseable_projects.is_empty();
 
     let unknown_segment_repos = crate::workspace::scan_unknown_segment_repos(&workspace_dir);
 
@@ -15118,20 +15020,6 @@ fn collect_doctor_violations(
             manifest_path: unparseable.manifest_path.clone(),
             message: unparseable.message.clone(),
             sub_kind: unparseable.sub_kind,
-        });
-    }
-
-    // Found by walking the directory rather than read off a `Project`: a
-    // project whose only manifest is the legacy one never loads.
-    for finding in scan_workspace_for_legacy_manifests(workspace_dir) {
-        if let Some(active) = project_scope {
-            if &finding.project != active {
-                continue;
-            }
-        }
-        violations.push(CheckViolation::LegacyManifestFormat {
-            project: finding.project,
-            legacy_path: finding.legacy_path,
         });
     }
 

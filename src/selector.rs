@@ -321,18 +321,6 @@ mod tests {
         assert!(f.matches(&rp("x"), Role::Dependency));
     }
 
-    /// `--role primary` is no longer accepted; the error must direct
-    /// users at `rwv doctor --fix` so the migration path is discoverable.
-    #[test]
-    fn parse_role_rejects_legacy_primary_naming_the_replacement() {
-        let err = RepoFilter::parse(&[Role::LEGACY_SPELLING.into()], &[]).unwrap_err();
-        let msg = format!("{err}");
-        assert!(
-            msg.contains(&Role::legacy_spelling_hint()),
-            "legacy --role error must carry the migration sentence, got: {msg}"
-        );
-    }
-
     #[test]
     fn parse_role_rejects_unknown() {
         let err = RepoFilter::parse(&["bogus".into()], &[]).unwrap_err();
