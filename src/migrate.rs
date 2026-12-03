@@ -373,7 +373,8 @@ pub(crate) fn pre_flat_refusal(
     let sites: Vec<(&'static Row, PathBuf)> = branches
         .iter()
         .filter_map(|observed| {
-            let project = flat.split_once("--").map_or(flat, |(project, _)| project);
+            let project =
+                crate::naming::split_at_weave_separator(flat).map_or(flat, |(project, _)| project);
             match recognize(Subject::WeaveBranch { flat, observed }) {
                 Some(Earlier::BelowFloor(row)) => {
                     Some((row, branch_place(store, project, observed)))
