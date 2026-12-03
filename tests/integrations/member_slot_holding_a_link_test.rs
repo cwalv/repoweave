@@ -28,7 +28,7 @@ fn init_repo(path: &Path, file: &str) -> String {
 }
 
 fn manifest(members: &[(&str, &Path, &str)]) -> String {
-    members
+    let entries = members
         .iter()
         .map(|(path, url, role)| {
             format!(
@@ -37,7 +37,8 @@ fn manifest(members: &[(&str, &Path, &str)]) -> String {
             )
         })
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    format!("history = \"linear\"\n\n{entries}")
 }
 
 fn commit_project(project_dir: &Path, manifest: &str, pins: &[(&str, &Path, &str)]) {
