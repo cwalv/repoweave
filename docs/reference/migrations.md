@@ -145,7 +145,7 @@ left anywhere in the weave.
 
 **Why it changed.** `history` says how a landing composes work onto its target, `linear`, `merge` or `ff-only`; a weave that gave none is asked, because the choice changes the target's history and is never defaulted.
 
-**What `--migrate` does.** Prints the line that sets it, `rwv -C <workspace> branch set-history <linear|merge|ff-only>`, once every other arm has migrated what that verb reads, and runs nothing.
+**What `--migrate` does.** Prints the line that sets it, `rwv -C <workspace> branch set-history --project <project> <linear|merge|ff-only>`, once every other arm has migrated what that verb reads, and runs nothing.
 
 **Refused by** `rwv sync`, `rwv land` and `rwv pull` onto the target.
 
