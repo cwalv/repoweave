@@ -1222,6 +1222,8 @@ fn the_naming_verb_follows_the_lines_that_end_an_operation_holding_the_primary()
     std::fs::write(
         ws.join(".rwv-op-lease"),
         serde_json::to_string_pretty(&serde_json::json!({
+            "schema": 1,
+            "release": "0.0.0",
             "id": "1794770581161624583",
             "owner": holder,
             "created_at": "2026-11-15T19:23:01Z",
