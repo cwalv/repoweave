@@ -61,10 +61,11 @@ fn setup_weave(root: &Path) {
         );
     }
     common::set_up_lock_driver_committed(root.join("projects/demo"));
+    common::record_trunk(&root.join("projects/demo"));
 }
 
 fn write_manifest(root: &Path, members: &[&str]) {
-    let mut manifest_toml = String::from("[repositories]\n");
+    let mut manifest_toml = String::from("history = \"linear\"\n[repositories]\n");
     for member in members {
         manifest_toml.push_str(&format!(
             "[repositories.\"{member}\"]\ntype = \"git\"\nurl = \"https://example.com/{member}.git\"\nbranch = \"main\"\nrole = \"owned\"\n"

@@ -1465,33 +1465,20 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         ),
         (
             "set up the lock merge driver's attribute line in",
-            Findings(&[
-                "missing-lock-merge-driver/attribute-absent",
-                "missing-lock-merge-driver/attribute-legacy",
-            ]),
+            Findings(&["missing-lock-merge-driver/attribute-absent"]),
         ),
         (
             "wrote the lock merge driver's attribute line in",
-            Findings(&[
-                "missing-lock-merge-driver/attribute-absent",
-                "missing-lock-merge-driver/attribute-legacy",
-            ]),
+            Findings(&["missing-lock-merge-driver/attribute-absent"]),
         ),
         (
             "defined the lock merge driver in",
-            Findings(&[
-                "missing-lock-merge-driver/config-absent",
-                "missing-lock-merge-driver/config-legacy",
-            ]),
+            Findings(&["missing-lock-merge-driver/config-absent"]),
         ),
         // --- apply_finding_repairs -------------------------------------
         (
             "rwv.toml does not take",
             Findings(&["unparseable-project/unknown-key"]),
-        ),
-        (
-            "rewrote what an earlier release wrote in rwv.toml",
-            Findings(&["unparseable-project/pre-schema"]),
         ),
         (
             "re-pointed dangling parent",

@@ -29,7 +29,9 @@ use std::path::{Path, PathBuf};
 
 use crate::common;
 use crate::common::scenario_runner::{self, Claim, Exit, Scenario, Step, Tamper};
-use crate::common::scenario_sandbox::{Machine, Place, Remote, Repo, Sandbox, SecondProject, Seed};
+use crate::common::scenario_sandbox::{
+    declared_branch_text, Machine, Place, Remote, Repo, Sandbox, SecondProject, Seed,
+};
 use common::scenario_steps::{
     a, b, create, feature_onto_stable, main_checked_out_nowhere, main_moves_app, port_me_on_main,
     publish_app_and_project, recurse_moved_back, stable_lines, stack_on_a_seat_under, ww, APP,
@@ -127,8 +129,10 @@ pub(super) struct Shape {
     bystander_of: Repo,
 }
 
+/// The seed of a shape that ends on a clean `rwv doctor`: its project gives
+/// the top-level `history` that `rwv init` writes.
 fn default_seed() -> Seed {
-    Seed::default()
+    Seed::default().history("linear")
 }
 
 fn dependency_docs() -> Seed {
@@ -489,6 +493,42 @@ fn earlier_release_seat() -> Vec<Step> {
             "the index at the old path",
             Tamper::MoveIndexToOldPath(Machine::A),
         ),
+        Step::tamper("a flat ledger", Tamper::FlatLedger(a())),
+        Step::git(
+            &a(),
+            Repo::Proj,
+            &["update-ref", "refs/rwv/pre-op/1779769917405921588", "HEAD"],
+        ),
+        Step::hand_edit(
+            &a(),
+            Repo::Proj,
+            ".gitattributes",
+            "merge=rwv-lock",
+            "merge=rwv-ours",
+        ),
+        Step::git(
+            &a(),
+            Repo::Proj,
+            &["config", "merge.rwv-ours.driver", "true"],
+        ),
+        Step::hand_edit(
+            &a(),
+            Repo::Proj,
+            "rwv.toml",
+            &declared_branch_text(Repo::Lib, "main"),
+            &declared_branch_text(Repo::Lib, "main").replace("branch =", "version ="),
+        ),
+        Step::git(
+            &a(),
+            Repo::Proj,
+            &["commit", "-qam", "the old driver and keys"],
+        ),
+        Step::git(
+            &a(),
+            Repo::Proj,
+            &["update-ref", "-d", "refs/heads/rwv-records"],
+        )
+        .may_strand(&[Repo::Proj]),
     ]
 }
 
@@ -548,6 +588,7 @@ fn port_seat() -> Vec<Step> {
     let mut steps = stable_lines();
     steps.extend(port_me_on_main());
     steps.extend(feature_onto_stable());
+    steps.push(Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds));
     steps
 }
 
@@ -2107,13 +2148,13 @@ fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
     if retires_its_seat(shape) && point == "records-write" {
         "  only unkilled: refs/heads/rwv-records [records: drop proj--w1 #3]\n  \
          only continued: refs/heads/rwv-records [records: set proj--w1 feature #2]\n  \
-         only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #3]\n  \
+         only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #2]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
     } else if shape.id == "workweave_delete" && point == "records-write" {
         "  only unkilled: refs/heads/rwv-records [records: drop proj--w #3]\n  \
          only continued: refs/heads/rwv-records [records: set proj--w feature #2]\n"
     } else if retires_its_seat(shape) && matches!(point, "ending" | "tree-trashed") {
-        "  only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #3]\n  \
+        "  only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #2]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
     } else {
         ""
@@ -2783,14 +2824,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "commit-marked",
-        cells: &[("member_remove_deleting", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start)],
+        cells: &[("member_remove_deleting", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("doctor_migrate", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "the relock commit of a landing composed onto its target as a replay, and of a sync's replay; a merge history commits the merge itself, and the other shapes make no commit of their own.",
     },
     Row {
         point: "commit-made",
-        cells: &[("member_remove_deleting", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start)],
+        cells: &[("member_remove_deleting", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("doctor_migrate", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as commit-marked.",
@@ -3286,6 +3327,20 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing takes the lease on a primary whose checkouts it fast-forwards in place.",
     },
     Row {
+        point: "migrate:branch-records:record",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` records a weave branch that holds no record.",
+    },
+    Row {
+        point: "migrate:digests-format:ledger",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` writes a flat ledger an earlier release wrote in the current shape.",
+    },
+    Row {
         point: "migrate:index-path:index",
         cells: &[("doctor_migrate", Start)],
         same_as: &[],
@@ -3300,11 +3355,39 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only `rwv doctor --migrate` removes the index an earlier release kept at the old path.",
     },
     Row {
+        point: "migrate:lock-driver:declaration",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` rewrites the lock's superseded attribute line.",
+    },
+    Row {
+        point: "migrate:lock-driver:definition",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` replaces the superseded lock merge driver definition.",
+    },
+    Row {
         point: "migrate:marker-name:marker",
         cells: &[("doctor_migrate", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "only `rwv doctor --migrate` writes the name into a marker an earlier release wrote without one.",
+    },
+    Row {
+        point: "migrate:member-keys:manifest",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` rewrites what an earlier release wrote in rwv.toml.",
+    },
+    Row {
+        point: "migrate:starting-state-refs:ref",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` keeps and drops the starting-state refs an earlier release filed.",
     },
     Row {
         point: "move-clearing",
@@ -3364,7 +3447,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "records-write",
-        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
+        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start), ("doctor_migrate", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "only a landing that retires its workweave deletes the workweave's record.",
@@ -3552,6 +3635,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "as restorebackup-files.",
     },
     Row {
+        point: "unclaimed-ref-kept",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only the drop of a starting-state ref nothing claims passes it: `rwv doctor --migrate`, and `rwv doctor --fix --drop-unrecognized-refs`, held by tests/doctor/state_hygiene_test.rs.",
+    },
+    Row {
         point: "tree-trashed",
         cells: &[
             ("member_remove_deleting", Start),
@@ -3564,7 +3654,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "scratch-taken",
-        cells: &[("workweave_delete", Start), ("member_remove_deleting", Start), ("land_linear", Start), ("sync_linear", Start), ("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start)],
+        cells: &[("workweave_delete", Start), ("member_remove_deleting", Start), ("land_linear", Start), ("sync_linear", Start), ("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start)],
         same_as: &["land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop"],
         timing_dependent: false,
         elsewhere: "every verb that rebases or merges takes a scratch checkout; one shape of each verb and history stands for the rest.",

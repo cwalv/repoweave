@@ -325,7 +325,7 @@ recipe_bring_home() {
   commit_in "$ww/web-app--ww2/github/chatly/server" two.txt "server: two"
   (cd "$ww/web-app--first" && rwv land --retire >/dev/null 2>&1) || fail "a first landing fast-forwards with no history setting"
   (cd "$ww/web-app--ww1" && stops "a later landing with no history setting" rwv land --retire \
-    && grep -qF 'rwv explain history' <<<"$OUT") || fail "claim not met: a target that records nothing refuses as history unset"
+    && grep -qF 'rwv explain unmigrated' <<<"$OUT") || fail "claim not met: a target that records nothing refuses as unmigrated history-unset"
   run "$page" 'rwv branch set-history linear'
   (cd "$ww/web-app--ww2" && run "$page" 'rwv log --against main            # commit listing per repo beyond main'"'"'s pins')
   run "$page" '# 1. Land and retire ww1'

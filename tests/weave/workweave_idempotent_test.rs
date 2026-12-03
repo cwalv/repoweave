@@ -43,7 +43,8 @@ fn make_workspace(tmp: &Path, project: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&project_dir).unwrap();
 
     let manifest = format!(
-        r#"[repositories."github/org/repo"]
+        r#"history = "linear"
+[repositories."github/org/repo"]
 type = "git"
 url = "file://{repo}"
 branch = "main"
@@ -291,7 +292,8 @@ fn workweave_same_name_different_projects_coexist() {
     std::fs::create_dir_all(&project_b_dir).unwrap();
     let repo_path = ws.join("github/org/repo");
     let manifest_b = format!(
-        r#"[repositories."github/org/repo"]
+        r#"history = "linear"
+[repositories."github/org/repo"]
 type = "git"
 url = "file://{repo}"
 branch = "main"

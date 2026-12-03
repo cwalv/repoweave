@@ -352,7 +352,10 @@ fn the_records_branch_name_is_reserved_and_an_unrecorded_branch_has_no_record_to
 
     common::git_in(project_dir(&w.workspace), &["switch", "-qc", "raw"]);
     let unrecorded = refuse(&["branch", "rename", "other"], &w.workspace);
-    assert!(unrecorded.contains("target unrecorded"), "{unrecorded}");
+    assert!(
+        unrecorded.contains("unmigrated branch-records"),
+        "{unrecorded}"
+    );
     assert!(has_branch(&project_dir(&w.workspace), "raw"));
 }
 
@@ -574,7 +577,7 @@ fn a_never_recorded_branch_does_not_take_up_a_stale_record_of_the_new_name() {
 
     common::cli::refused(
         &run(&["branch", "rename", "new"], &w.workspace),
-        State::TargetUnrecorded,
+        repoweave::refusal::RefusalKind::Unmigrated,
     );
     assert!(has_branch(&project, "raw") && !has_branch(&project, "new"));
 }

@@ -109,7 +109,7 @@ fn weave() -> Weave {
     std::fs::write(
         project.join("rwv.toml"),
         format!(
-            "[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
+            "history = \"linear\"\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
             common::file_url(upstream.join("lib"))
         ),
     )
@@ -583,18 +583,17 @@ fn a_project_still_setting_discard_unrecognized_refuses_until_doctor_fix_removes
     let said = cli::describe(&out);
     assert!(!out.status.success(), "{said}");
     assert!(
-        said.contains("`discard-unrecognized` in `[workweave]` was retired")
-            && said.contains("`rwv doctor --fix` removes it"),
+        said.contains("unmigrated discard-unrecognized") && said.contains("rwv doctor --migrate"),
         "{said}"
     );
     assert!(s1.join("NOTES.md").exists(), "{said}");
 
-    succeed(&weave.root, &["doctor", "--fix"]);
+    succeed(&weave.root, &["doctor", "--migrate"]);
     assert!(
         !std::fs::read_to_string(&manifest)
             .unwrap()
             .contains("discard-unrecognized"),
-        "doctor --fix removes the retired key"
+        "doctor --migrate removes the retired key"
     );
     let stderr = refused_unrecognized(&delete(&weave, &[]));
     assert!(stderr.contains("NOTES.md, scratch"), "{stderr}");

@@ -5992,7 +5992,7 @@ fn a_landing_never_rebases_a_member_range_holding_a_merge() {
     let mut steps = seat_holding_a_merge_behind_main();
     steps.extend([
         Step::rwv(&ww("w"), &["land"])
-            .expect(Exit::refuses(Repo::App, State::HistoryUnset))
+            .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
             .claim(Claim::LocalStateUnchanged(ww("w")))
             .claim(Claim::LocalStateUnchanged(a())),
         Step::rwv(&ww("w"), &["land", "--history", "linear"])
@@ -6038,7 +6038,12 @@ fn a_landing_never_rebases_a_member_range_holding_a_merge() {
                 mark: "main-app-2",
             }),
     ]);
-    bad_steps("a landing over a member merge", steps).assert_fully_decided_green();
+    runner::run(Scenario {
+        name: "a landing over a member merge",
+        seed: Seed::default(),
+        steps,
+    })
+    .assert_fully_decided_green();
 }
 
 /// The project branch's range is judged the same way: a seat that took
@@ -9622,7 +9627,7 @@ fn every_flow_runs_on_a_weave_with_no_remote_named_origin() {
 }
 
 #[test]
-fn a_weave_an_earlier_release_wrote_refuses_naming_its_fix_and_the_fix_converges() {
+fn a_weave_an_earlier_release_wrote_refuses_naming_its_migration_and_it_converges() {
     runner::run(scenarios::dc26_migration()).assert_fully_decided_green();
 }
 
@@ -9639,7 +9644,7 @@ fn branch_delete_of_a_declared_branch_runs_after_the_printed_set_mode() {
 }
 
 #[test]
-fn a_manifest_of_an_earlier_release_in_history_declares_nothing_and_never_refuses_a_verb() {
+fn a_manifest_of_an_earlier_release_in_history_is_read_through_the_migration() {
     runner::run(scenarios::schema_history()).assert_fully_decided_green();
 }
 

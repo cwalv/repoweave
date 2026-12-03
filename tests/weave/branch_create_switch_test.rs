@@ -327,11 +327,11 @@ fn an_unrecorded_branch_is_not_opened_by_guess() {
 
     let out = refuse(&["branch", "create", "x"], ws);
 
-    assert!(out.contains("target unrecorded"), "{out}");
+    assert!(out.contains("unmigrated branch-records"), "{out}");
     assert!(!has_branch(&project, "x") && record_of(ws, "x").is_none());
     assert_eq!(head_branch(&project).as_deref(), Some("raw"));
     let targeted = refuse(&["branch", "create", "x", "--target", "raw"], ws);
-    assert!(targeted.contains("target unrecorded (raw)"), "{targeted}");
+    assert!(targeted.contains("unmigrated branch-records"), "{targeted}");
     assert!(!has_branch(&project, "x"));
 }
 
@@ -651,8 +651,8 @@ fn a_switch_onto_a_pre_schema_tip_moves_the_project_repo_and_stops_before_the_me
 
     let out = refuse(&["switch", "old"], ws);
 
-    assert!(out.contains("unparseable-project here"), "{out}");
-    assert!(out.contains("rwv doctor --fix"), "{out}");
+    assert!(out.contains("unmigrated member-keys"), "{out}");
+    assert!(out.contains("rwv doctor --migrate"), "{out}");
     assert_eq!(head_branch(&project).as_deref(), Some("old"));
     assert_eq!(head_branch(&lib).as_deref(), Some("main"));
     assert_eq!(workspace_state(&project), state_before);

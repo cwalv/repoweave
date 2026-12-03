@@ -301,6 +301,9 @@ pub enum Tamper {
     /// Rewrite the operation record as a release that stamped no schema
     /// wrote it.
     OldSchemaOpRecord(Place),
+    /// Write the project's digests ledger of the place as the flat map an
+    /// earlier release wrote.
+    FlatLedger(Place),
     /// Overwrite the op-state lease with text no parser reads.
     CorruptOpLease(Place),
     DeleteIndex(Machine),
@@ -356,7 +359,8 @@ pub enum Exit {
     /// The process ended with exactly this status. For rwv it is never 1:
     /// rwv's status 1 is a refusal, and names what refused.
     Code(i32),
-    /// `rwv doctor` reported findings: status 1, and a finding line printed.
+    /// `rwv doctor` reported findings, or `rwv doctor --migrate` printed a
+    /// choice or a withheld site: status 1, and that line printed.
     Findings,
     Undecided,
 }
@@ -1461,7 +1465,51 @@ struct Tips {
     holds: String,
 }
 
-pub fn run(scenario: Scenario) -> Report {
+/// The scenarios whose weave stands as `rwv init` leaves it, with a top-level
+/// `history`, because they end on a clean `rwv doctor` or run `doctor --fix`;
+/// the rest stand as an earlier release left a project that gives none. A
+/// prefix of the scenario's name, and the history it gives: the one its steps
+/// pass `--history` for, where they pass any.
+const HISTORY_GIVEN: &[(&str, &str)] = &[
+    ("moved and edited, judged by sync", "merge"),
+    ("plain drift, judged by sync", "merge"),
+    ("moved and edited", "linear"),
+    ("carried pin judged", "linear"),
+    ("a containing pin off", "linear"),
+    ("a leave-target", "linear"),
+    ("marker disagreement", "linear"),
+    ("a store removal offers", "linear"),
+    ("tombstone-to-backup", "linear"),
+    ("plain drift", "linear"),
+    ("dc07", "linear"),
+    ("dc11", "linear"),
+    ("dc24", "linear"),
+    ("dc26", "linear"),
+    ("abort over a half-made", "linear"),
+    ("an interrupted step", "linear"),
+    ("an unmoved member", "linear"),
+    ("an unreadable workweave index", "linear"),
+    ("an unreadable op record", "linear"),
+    ("an index at the old path", "linear"),
+    ("sync refuses a pre-schema", "linear"),
+    ("doctor at a stop", "linear"),
+    ("sync refuses work built on another lineage", "linear"),
+    ("a seat forked before the key rename", "linear"),
+];
+
+fn seeded(scenario: &mut Scenario) {
+    if scenario.seed.history.is_none() {
+        if let Some((_, history)) = HISTORY_GIVEN
+            .iter()
+            .find(|(prefix, _)| scenario.name.starts_with(prefix))
+        {
+            scenario.seed.history = Some(history);
+        }
+    }
+}
+
+pub fn run(mut scenario: Scenario) -> Report {
+    seeded(&mut scenario);
     let sandbox = Sandbox::new(scenario.seed.clone());
     run_in(&sandbox, scenario)
 }
@@ -1622,10 +1670,11 @@ impl Outcome<'_> {
                         self.code
                     ));
                 }
-                if output
-                    .lines()
-                    .any(|l| l.starts_with("[error: ") || l.starts_with("[warning: "))
-                {
+                if output.lines().any(|l| {
+                    ["[error: ", "[warning: ", "[choice] ", "[withheld] "]
+                        .iter()
+                        .any(|opening| l.starts_with(opening))
+                }) {
                     Ok(())
                 } else {
                     Err(format!("expected a finding line:\n{output}"))
@@ -2411,6 +2460,11 @@ impl Run<'_> {
                     .remove("schema");
                 std::fs::write(&record, serde_json::to_string(&value).unwrap())
                     .map_err(|e| io(&record, e))
+            }
+            Tamper::FlatLedger(at) => {
+                let ledger = sb.checkout(at, Repo::Proj).join(".rwv-owned-digests");
+                std::fs::write(&ledger, "{\n  \"Cargo.lock\": \"sha256:0123\"\n}")
+                    .map_err(|e| io(&ledger, e))
             }
             Tamper::CorruptOpLease(at) => {
                 let lease = sb.place_root(at).join(".rwv-op-lease");

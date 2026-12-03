@@ -95,7 +95,7 @@ fn add_empty_commit(path: &Path, msg: &str) -> String {
 /// Write a minimal `rwv.toml` listing a single repo.
 fn write_manifest(project_dir: &Path, repos: &[(&str, &str)]) {
     std::fs::create_dir_all(project_dir).unwrap();
-    let mut manifest_toml = String::from("[repositories]\n");
+    let mut manifest_toml = String::from("history = \"linear\"\n[repositories]\n");
     for (repo_path, url) in repos {
         manifest_toml.push_str(&format!(
             "[repositories.\"{repo_path}\"]\ntype = \"git\"\nurl = \"{url}\"\nbranch = \"main\"\nrole = \"owned\"\n"
@@ -1142,7 +1142,7 @@ fn a_ref_below_the_rwv_root_in_no_namespace_is_reported_and_a_backup_is_not() {
     );
     for name in [
         "refs/rwv/superseded/origin/main/abc",
-        "refs/rwv/pre-abort/x",
+        "refs/rwv/pre-op/stray/not-saved",
         "refs/rwv/backup/main/abandoned-123456789abc",
     ] {
         common::git_in(&repo_abs, &["update-ref", name, &head_sha]);
@@ -1166,7 +1166,7 @@ fn a_ref_below_the_rwv_root_in_no_namespace_is_reported_and_a_backup_is_not() {
     assert_eq!(
         unrecognized,
         vec![
-            "refs/rwv/pre-abort/x",
+            "refs/rwv/pre-op/stray/not-saved",
             "refs/rwv/superseded/origin/main/abc"
         ]
     );

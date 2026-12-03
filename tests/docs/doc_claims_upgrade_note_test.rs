@@ -29,7 +29,7 @@ fn earlier_release_weave(tmp: &Path) -> (PathBuf, PathBuf) {
     std::fs::write(
         project_dir.join("rwv.toml"),
         format!(
-            "[repositories.\"github/org/repo\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
+            "history = \"linear\"\n[repositories.\"github/org/repo\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
              branch = \"main\"\nrole = \"owned\"\n",
             common::url_path(&repo_path)
         ),

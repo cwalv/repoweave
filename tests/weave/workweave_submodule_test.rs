@@ -300,7 +300,7 @@ fn configured_weave(
     std::fs::write(
         project_dir.join("rwv.toml"),
         format!(
-            "[repositories.\"{MEMBER}\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
+            "history = \"linear\"\n[repositories.\"{MEMBER}\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
              branch = \"main\"\nrole = \"{role}\"\n{extra_entry_line}\n",
             common::url_path(&canonical)
         ),
@@ -755,7 +755,7 @@ fn create_leaves_a_repo_without_submodules_alone() {
     std::fs::write(
         project_dir.join("rwv.toml"),
         format!(
-            "[repositories.\"{MEMBER}\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
+            "history = \"linear\"\n[repositories.\"{MEMBER}\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
              branch = \"main\"\nrole = \"owned\"\n",
             common::url_path(&canonical)
         ),

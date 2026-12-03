@@ -39,7 +39,7 @@ fn init_git_repo(path: &Path) {
 
 fn write_manifest(project_dir: &Path, repos: &[(&str, &str)]) {
     std::fs::create_dir_all(project_dir).unwrap();
-    let mut manifest = String::from("[repositories]\n");
+    let mut manifest = String::from("history = \"linear\"\n[repositories]\n");
     for (repo_path, url) in repos {
         manifest.push_str(&format!(
             "[repositories.\"{repo_path}\"]\ntype = \"git\"\nurl = \"{url}\"\nbranch = \"main\"\nrole = \"owned\"\n"
@@ -56,6 +56,7 @@ fn make_project_repo_clean(project_dir: &Path) {
     common::set_up_lock_driver(project_dir);
     common::git_in(project_dir, &["add", "."]);
     common::git_in(project_dir, &["commit", "-m", "init"]);
+    common::record_trunk(project_dir);
 }
 
 fn rwv() -> assert_cmd::Command {

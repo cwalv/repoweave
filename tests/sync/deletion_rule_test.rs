@@ -1217,7 +1217,7 @@ fn a_declaration_the_rules_own_fetch_brings_in_keeps_the_member_branch() {
 }
 
 #[test]
-fn a_pre_schema_tip_the_rule_acts_on_is_refused_naming_where_to_fix_it() {
+fn a_pre_schema_tip_the_rule_acts_on_is_read_through_the_migration() {
     let w = weave(&[LIB]);
     feature_branch(&w, "old", &[LIB]);
     let project = project_dir(&w.workspace);
@@ -1232,12 +1232,15 @@ fn a_pre_schema_tip_the_rule_acts_on_is_refused_naming_where_to_fix_it() {
     common::git_in(&project, &["switch", "-q", "main"]);
 
     let deleted = run(&["branch", "delete", "old"], &w.workspace);
-    let stderr = common::cli::refused(&deleted, State::UnparseableProjectAt);
-    assert!(stderr.contains("rwv doctor --fix"), "{stderr}");
-    assert!(has_branch(&project, "old") && has_branch(&w.workspace.join(LIB), "old"));
-
-    let pushed = run(&["push", "--branch", "old"], &w.workspace);
-    common::cli::refused(&pushed, State::UnparseableProjectAt);
+    let said = describe(&deleted);
+    assert!(
+        !said.contains("unparseable-project") && said.contains("unlanded"),
+        "the rule reads the old keys through the migration and judges the work: {said}"
+    );
+    assert!(
+        has_branch(&project, "old"),
+        "the project's branch holds unlanded work, so it stays"
+    );
 }
 
 /// A retire that removes the member's checkout in full, then stops on the

@@ -20,6 +20,7 @@
 use std::path::PathBuf;
 
 use crate::common;
+use repoweave::refusal::RefusalKind;
 
 use common::cli::{describe, refused, run, succeed};
 use repoweave::diagnosis::State;
@@ -138,24 +139,11 @@ fn an_unrecorded_branch_refuses_the_verbs_that_align_lock_land_or_publish() {
     weave.raw_branch("raw");
     let before = weave.state();
     for args in GATED {
-        let stderr = refused(&run(args, &weave.ws), State::TargetUnrecorded);
+        let stderr = refused(&run(args, &weave.ws), RefusalKind::Unmigrated);
         assert!(
-            stderr.contains("target unrecorded (raw)"),
+            stderr.contains("unmigrated branch-records") && stderr.contains("rwv doctor --migrate"),
             "`rwv {}`: {stderr}",
             args.join(" ")
-        );
-        assert!(stderr.contains("rwv fetch"), "{stderr}");
-        assert!(
-            stderr.contains("rwv branch set-mode raw feature --target <T>"),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("rwv branch set-mode raw declared"),
-            "{stderr}"
-        );
-        assert!(
-            stderr.contains("--target candidates, nearest first: main"),
-            "{stderr}"
         );
     }
     assert_eq!(weave.state(), before, "a refusal changed nothing");
@@ -184,8 +172,8 @@ fn pull_refuses_an_unrecorded_branch_before_it_takes_the_upstream_in() {
     common::git_in(&other, &["push", "-q", "origin", "raw"]);
 
     let before = weave.state();
-    let stderr = refused(&run(&["pull"], &weave.ws), State::TargetUnrecorded);
-    assert!(stderr.contains("target unrecorded (raw)"), "{stderr}");
+    let stderr = refused(&run(&["pull"], &weave.ws), RefusalKind::Unmigrated);
+    assert!(stderr.contains("unmigrated branch-records"), "{stderr}");
     assert_eq!(
         weave.state(),
         before,
@@ -214,7 +202,7 @@ fn the_verbs_that_only_look_or_record_run_on_an_unrecorded_branch() {
 fn recording_the_branch_lets_the_gated_verbs_run() {
     let weave = Weave::new();
     weave.raw_branch("raw");
-    refused(&run(&["lock"], &weave.ws), State::TargetUnrecorded);
+    refused(&run(&["lock"], &weave.ws), RefusalKind::Unmigrated);
     succeed(
         &["branch", "set-mode", "raw", "feature", "--target", "main"],
         &weave.ws,
@@ -289,7 +277,7 @@ fn a_branch_whose_record_is_unreadable_conflicted_or_on_a_cycle_is_refused_by_it
 fn the_gate_commits_the_merge_of_the_remotes_records_before_it_reads() {
     let weave = Weave::new();
     weave.raw_branch("raw");
-    refused(&run(&["lock"], &weave.ws), State::TargetUnrecorded);
+    refused(&run(&["lock"], &weave.ws), RefusalKind::Unmigrated);
     let project = weave.project();
     let tip = weave.records_tip().unwrap();
     let theirs = common::records::commit(
@@ -497,13 +485,9 @@ fn a_workweave_create_from_an_unrecorded_branch_refuses_before_it_makes_anything
             &["workweave", "create", "--project", "demo", "ww"],
             &weave.ws,
         ),
-        State::TargetUnrecorded,
+        RefusalKind::Unmigrated,
     );
-    assert!(stderr.contains("target unrecorded (raw)"), "{stderr}");
-    assert!(
-        stderr.contains("rwv branch set-mode raw declared"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("unmigrated branch-records"), "{stderr}");
     assert!(!weave.tmp.path().join(".workweaves/demo--ww").exists());
     assert_eq!(weave.state(), before);
 }

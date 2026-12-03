@@ -18,10 +18,11 @@ const PHRASES: [&str; 4] = ["earlier release", "earlier rwv", "older release", "
 
 /// File, then the string literals of it that carry a phrase.
 const CEILINGS: &[(&str, usize)] = &[
-    ("check.rs", 8),
-    ("diagnosis.rs", 11),
+    ("check.rs", 3),
+    ("diagnosis.rs", 4),
+    ("known_schema.rs", 1),
     ("manifest.rs", 2),
-    ("op_state.rs", 1),
+    ("workweave.rs", 1),
 ];
 
 /// The string literals of production text `code`, skipping comments and

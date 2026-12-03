@@ -520,7 +520,7 @@ fn a_kind_shared_with_a_finding_has_exactly_one_entry_and_explain_resolves_it() 
             "`rwv explain {kind}` resolves to nothing"
         );
     }
-    for sub_kind in ["pre-schema", "malformed"] {
+    for sub_kind in ["unknown-key", "malformed"] {
         let name = format!("unparseable-project/{sub_kind}");
         let entry = repoweave::explain::entry_for_token(&name)
             .unwrap_or_else(|| panic!("`rwv explain {name}` resolves to nothing"));

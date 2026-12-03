@@ -27,7 +27,7 @@ use repoweave::check::{
     DeadOpLeaseKind, DriftKind, InterruptedCheckoutWriteKind, MissingLockMergeDriverKind,
     OpOfWrite, OrphanedStartingStateKind, PermissionsKind, PinKind, PlacementConvergence,
     ProvenanceKind, RecordDriftKind, RegistrationDirectoryKind, SubmoduleCommitKind,
-    UnmigratedPart, UnparseableProjectKind, UnreadableIndexKind, WeaveRootIdentityConflictKind,
+    UnparseableProjectKind, UnreadableIndexKind, WeaveRootIdentityConflictKind,
     WorkingTreeDriftKind, WorkweaveTreeIntegrityKind,
 };
 use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
@@ -158,14 +158,8 @@ pub fn case_token(v: &CheckViolation) -> String {
             MissingLockMergeDriverKind::AttributeAbsent => {
                 "missing-lock-merge-driver/attribute-absent".into()
             }
-            MissingLockMergeDriverKind::AttributeLegacy => {
-                "missing-lock-merge-driver/attribute-legacy".into()
-            }
             MissingLockMergeDriverKind::ConfigAbsent => {
                 "missing-lock-merge-driver/config-absent".into()
-            }
-            MissingLockMergeDriverKind::ConfigLegacy => {
-                "missing-lock-merge-driver/config-legacy".into()
             }
         },
         CheckViolation::LockMergeDriverUnreadable { .. } => "lock-merge-driver-unreadable".into(),
@@ -198,7 +192,6 @@ pub fn case_token(v: &CheckViolation) -> String {
                     .unwrap()
             )
         }
-        CheckViolation::UnmigratedWorkweave { .. } => "unmigrated-workweave".into(),
         CheckViolation::UnreadableHolder { .. } => "unreadable-holder".into(),
         CheckViolation::UnreadableOwnedState { .. } => "unreadable-owned-state".into(),
         CheckViolation::UnreadableWorkweaveIndex { sub_kind, .. } => match sub_kind {
@@ -206,7 +199,6 @@ pub fn case_token(v: &CheckViolation) -> String {
             UnreadableIndexKind::Newer => "unreadable-workweave-index/newer".into(),
         },
         CheckViolation::UnparseableProject { sub_kind, .. } => match sub_kind {
-            UnparseableProjectKind::PreSchema => "unparseable-project/pre-schema".into(),
             UnparseableProjectKind::UnknownKey => "unparseable-project/unknown-key".into(),
             UnparseableProjectKind::Malformed => "unparseable-project/malformed".into(),
         },
@@ -495,15 +487,7 @@ pub fn corpus() -> Vec<CheckViolation> {
         },
         CheckViolation::MissingLockMergeDriver {
             project: project(),
-            sub_kind: MissingLockMergeDriverKind::AttributeLegacy,
-        },
-        CheckViolation::MissingLockMergeDriver {
-            project: project(),
             sub_kind: MissingLockMergeDriverKind::ConfigAbsent,
-        },
-        CheckViolation::MissingLockMergeDriver {
-            project: project(),
-            sub_kind: MissingLockMergeDriverKind::ConfigLegacy,
         },
         CheckViolation::LockMergeDriverUnreadable {
             project: project(),
@@ -599,15 +583,66 @@ pub fn corpus() -> Vec<CheckViolation> {
         },
         CheckViolation::Unmigrated {
             site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::MemberKeys),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::DiscardUnrecognized),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::LockDriver),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::DigestsFormat),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::OpRecordSchema),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::Choice { line: "rwv doctor --migrate".into() },
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::StartingStateRefs),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::BranchRecords),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::HistoryUnset),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::Choice { line: "rwv doctor --migrate".into() },
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
                 sub_kind: Earlier::Arm(Arm::IndexPath),
                 place: WirePath::of(&path("/ws/projects/proj/.rwv-workweave-index")),
                 standing: Standing::ToDo,
             },
-        },
-        CheckViolation::UnmigratedWorkweave {
-            workweave_dir: path("/ws-seats/proj--w1"),
-            project: project(),
-            parts: vec![UnmigratedPart::PreSchemaKeys, UnmigratedPart::LockAttribute],
         },
         CheckViolation::UnreadableHolder {
             why: "the directory /ws-seats/proj--w1 a checkout of project `proj`'s clone is \
@@ -641,12 +676,6 @@ pub fn corpus() -> Vec<CheckViolation> {
             manifest_path: path("/ws/projects/proj/rwv.toml"),
             message: "bad yaml".into(),
             sub_kind: UnparseableProjectKind::Malformed,
-        },
-        CheckViolation::UnparseableProject {
-            project: project(),
-            manifest_path: path("/ws/projects/proj/rwv.toml"),
-            message: "names keys an earlier release wrote".into(),
-            sub_kind: UnparseableProjectKind::PreSchema,
         },
         CheckViolation::UnparseableProject {
             project: project(),

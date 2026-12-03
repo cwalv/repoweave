@@ -82,12 +82,13 @@ fn make_project_repo_clean(project_dir: &Path) {
     common::set_up_lock_driver(project_dir);
     run(&["add", "."]);
     run(&["commit", "-m", "initial"]);
+    common::record_trunk(project_dir);
 }
 
 /// Write an `rwv.toml` manifest into a project directory.
 fn write_manifest(project_dir: &Path, repos: &[(&str, &str)]) {
     std::fs::create_dir_all(project_dir).unwrap();
-    let mut manifest_toml = String::from("[repositories]\n");
+    let mut manifest_toml = String::from("history = \"linear\"\n[repositories]\n");
     for (repo_path, url) in repos {
         manifest_toml.push_str(&format!(
             "[repositories.\"{repo_path}\"]\ntype = \"git\"\nurl = \"{url}\"\nbranch = \"main\"\nrole = \"owned\"\n"
@@ -343,7 +344,8 @@ fn check_integration_hooks_report_warnings() {
     let project_dir = root.join("projects").join("my-app");
     std::fs::create_dir_all(&project_dir).unwrap();
     let manifest_toml = format!(
-        r#"[repositories."{repo_path}"]
+        r#"history = "linear"
+[repositories."{repo_path}"]
 type = "git"
 url = "https://github.com/acme/server.git"
 branch = "main"

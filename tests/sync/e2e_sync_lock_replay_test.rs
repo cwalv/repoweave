@@ -547,18 +547,17 @@ fn land_rebase_with_clean_cwd_but_corrupt_source_names_the_source_directory() {
     // From ww: attempt rebase sync onto primary. ww's OWN committed
     // .gitattributes is clean, so this must fail on primary's state, not
     // ww's — and the refusal must name primary's directory, not ww's.
-    let out = rwv().args(["land"]).current_dir(&ww.root).output().unwrap();
-    let stderr = common::cli::refused(
-        &out,
-        repoweave::diagnosis::State::MissingLockMergeDriverAttributeLegacy,
-    );
+    let out = rwv()
+        .args(["land", "--history", "linear"])
+        .current_dir(&ww.root)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     common::assert_names_operator_path(&stderr, &primary.project_dir);
     assert!(
-        stderr.contains(&format!(
-            "rwv -C {} doctor --fix",
-            repoweave::path_spelling::command_word(&primary.root)
-        )),
-        "the refusal must direct the operator at `rwv doctor --fix` in the primary; got:\n{stderr}"
+        stderr.contains("rwv doctor --migrate"),
+        "the refusal must direct the operator at `rwv doctor --migrate`; got:\n{stderr}"
     );
     assert!(
         !stderr.contains(&ww.project_dir.display().to_string()),

@@ -713,7 +713,11 @@ pub fn store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds() -> Scenario 
             Step::git(
                 &a(),
                 Repo::App,
-                &["update-ref", "refs/rwv/pre-op/1779769917405921588", "HEAD"],
+                &[
+                    "update-ref",
+                    "refs/rwv/pre-op/1779769917405921588/not-saved",
+                    "HEAD",
+                ],
             ),
             Step::git(&a(), Repo::App, &["reset", "-q", "--hard", "HEAD~1"])
                 .may_rewrite(&[Repo::App]),
@@ -1860,7 +1864,11 @@ pub fn tombstone_to_backup() -> Scenario {
             Step::git(
                 &a(),
                 Repo::Proj,
-                &["update-ref", "refs/rwv/pre-op/1779769917405921588", "HEAD"],
+                &[
+                    "update-ref",
+                    "refs/rwv/pre-op/1779769917405921588/not-saved",
+                    "HEAD",
+                ],
             ),
             Step::git(&a(), Repo::Proj, &["reset", "--hard", "HEAD~1"]).may_rewrite(&[Repo::Proj]),
             Step::rwv(&a(), &["doctor", "--fix", "--drop-unrecognized-refs"])
@@ -5945,13 +5953,8 @@ pub fn sync_takes_in_the_target() -> Scenario {
             Step::commit(&a(), Repo::Lib, "main-lib"),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
             Step::rwv(&ww("w"), &["sync"])
-                .expect(Exit::refuses(Repo::App, State::HistoryUnset))
-                .claim(Claim::OutputContains(" branch set-history <h>\n"))
-                .claim(Claim::OutputContains(" branch set-history <h> --repo"))
-                .claim(Claim::OutputContains("rerun with --history <h>"))
-                .claim(Claim::OutputContains(
-                    "`<h>` being `linear`, `merge` or `ff-only`",
-                ))
+                .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+                .claim(Claim::OutputContains("rwv doctor --migrate"))
                 .claim(Claim::LocalStateUnchanged(ww("w"))),
             Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
             Step::rwv(&ww("w"), &["sync"])
@@ -7026,13 +7029,10 @@ pub fn sync_refuses_a_pre_schema_target_tip() -> Scenario {
             ),
             Step::git(&a(), Repo::Proj, &["commit", "-am", "old keys"]),
             Step::rwv(&ww("w"), &["sync"])
-                .expect(Exit::refuses(Repo::Proj, State::UnparseableProjectAt))
-                .claim(Claim::OutputContains("only that, in "))
-                .claim(Claim::OutputContains(
-                    "machine-a/weave\n    rwv doctor --fix",
-                ))
+                .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+                .claim(Claim::OutputContains("rwv doctor --migrate"))
                 .claim(Claim::LocalStateUnchanged(ww("w"))),
-            Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["doctor", "--migrate"]).expect(Exit::Succeeds),
             Step::rwv(&ww("w"), &["sync"]).expect(Exit::Succeeds),
         ],
     )
@@ -10372,11 +10372,8 @@ pub fn a_refused_landing_leaves_a_lock_behind_as_it_stood() -> Scenario {
             Step::rwv(&ww("w"), &["lock"]).expect(Exit::Succeeds),
             Step::commit(&ww("w"), Repo::App, "w-app-2"),
             Step::rwv(&ww("w"), &["land"])
-                .expect(Exit::refuses(Repo::App, State::HistoryUnset))
-                .claim(Claim::OutputContains(" branch set-history <h>\n"))
-                .claim(Claim::OutputContains(
-                    " branch set-history <h> --repo local/remotes/app",
-                ))
+                .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+                .claim(Claim::OutputContains("rwv doctor --migrate"))
                 .claim(Claim::OutputLacks("the landing records"))
                 .claim(Claim::LocalStateUnchanged(ww("w"))),
         ],
@@ -20372,11 +20369,8 @@ pub fn history_unset_moved() -> Scenario {
     let mut steps = seat_behind_a_moved_main();
     steps.extend([
         Step::rwv(&ww("w"), &["land"])
-            .expect(Exit::refuses(Repo::App, State::HistoryUnset))
-            .claim(Claim::Judged(Repo::Proj, State::HistoryUnset))
-            .claim(Claim::OutputContains("rwv -C "))
-            .claim(Claim::OutputContains(" branch set-history <h> --repo"))
-            .claim(Claim::OutputContains("rerun with --history <h>"))
+            .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+            .claim(Claim::OutputContains("rwv doctor --migrate"))
             .claim(Claim::LocalStateUnchanged(ww("w")))
             .claim(Claim::LocalStateUnchanged(a())),
         Step::rwv(&ww("w"), &["land", "--history", "linear"])
@@ -23491,7 +23485,7 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                     .claim(Claim::OutputContains("projects/proj: edits unresolved"))
                     .claim(Claim::OutputContains("  rwv.toml")),
                 Step::rwv(&ww("w"), &["doctor"])
-                    .expect(Exit::Succeeds)
+                    .expect(Exit::Findings)
                     .claim(Claim::OutputContains(
                         "rwv.toml is unresolved: the check stopped a text merge of it",
                     )),
@@ -26892,7 +26886,7 @@ pub fn a_sync_killed_as_its_op_starts_continues_under_its_history() -> Scenario 
         Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
         Step::commit(&a(), Repo::App, "main-app"),
         Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
-        Step::rwv(&ww("w1"), &["sync"]).expect(Exit::refuses(Repo::App, State::HistoryUnset)),
+        Step::rwv(&ww("w1"), &["sync"]).expect(Exit::refuses_kind(RefusalKind::Unmigrated)),
         Step::rwv_paused(
             &ww("w1"),
             &["sync", "--history", "linear"],
@@ -31899,14 +31893,14 @@ pub fn dc24_no_remote_names() -> Scenario {
     ]);
     Scenario {
         name: "dc24: a weave whose remotes are named upstream and fork",
-        seed: Seed::default().forks(),
+        seed: Seed::default().forks().history("linear"),
         steps,
     }
 }
 
 /// The rehearsal's seat land after the upgrade: a seat forked where `rwv.toml`
 /// still named an earlier release's keys, the primary and the seat each
-/// migrated by their own `rwv doctor --fix`, the trunk given its history
+/// migrated by `rwv doctor --migrate`, the trunk given its history
 /// after. The merge base reads as the rename makes it, so the seat changed no
 /// history, and its landing leaves the target's in place.
 pub fn a_seat_forked_before_the_key_rename_lands_keeping_the_targets_history() -> Scenario {
@@ -31923,9 +31917,9 @@ pub fn a_seat_forked_before_the_key_rename_lands_keeping_the_targets_history() -
                 &["commit", "-qam", "an earlier release's keys"],
             ),
             Step::git(&ww("w"), Repo::Proj, &["merge", "-q", "--ff-only", "main"]),
-            Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["doctor", "--migrate"]).expect(Exit::Succeeds),
             Step::commit(&ww("w"), Repo::Proj, "w-notes"),
-            Step::rwv(&ww("w"), &["doctor", "--fix"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["doctor", "--migrate"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
             Step::commit(&ww("w"), Repo::App, "w-app"),
             Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
@@ -31942,7 +31936,7 @@ pub fn dc26_migration() -> Scenario {
     let lib_main = declared_branch_text(Repo::Lib, "main");
     let lib_old = lib_main.replace("branch =", "version =");
     scenario(
-        "dc26: a weave an earlier release wrote refuses naming its fix, and the fix converges",
+        "dc26: a weave an earlier release wrote refuses naming its migration, and it converges",
         vec![
             Step::hand_edit(&a(), Repo::Proj, "rwv.toml", &lib_main, &lib_old),
             Step::git(
@@ -31951,9 +31945,9 @@ pub fn dc26_migration() -> Scenario {
                 &["commit", "-qam", "an earlier release's keys"],
             ),
             Step::rwv(&a(), &["lock"])
-                .expect(Exit::refuses(Repo::Proj, State::UnparseableProjectHere))
-                .claim(Claim::OutputContains("rwv doctor --fix")),
-            Step::rwv_printed_exactly(&a(), "rwv doctor --fix").expect(Exit::Succeeds),
+                .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+                .claim(Claim::OutputContains("rwv doctor --migrate")),
+            Step::rwv_printed_exactly(&a(), "rwv doctor --migrate").expect(Exit::Succeeds),
             Step::git(
                 &a(),
                 Repo::Proj,
@@ -31975,16 +31969,9 @@ pub fn dc26_migration() -> Scenario {
             ),
             Step::git(&a(), Repo::Proj, &["commit", "-qam", "the old driver"]),
             Step::rwv(&a(), &["lock", "--commit"])
-                .expect(Exit::refuses(
-                    Repo::Proj,
-                    State::MissingLockMergeDriverAttributeLegacy,
-                ))
-                .claim(Claim::Judged(
-                    Repo::Proj,
-                    State::MissingLockMergeDriverConfigLegacy,
-                ))
-                .claim(Claim::OutputContains("rwv doctor --fix")),
-            Step::rwv_printed_exactly(&a(), "rwv doctor --fix").expect(Exit::Succeeds),
+                .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+                .claim(Claim::OutputContains("rwv doctor --migrate")),
+            Step::rwv_printed_exactly(&a(), "rwv doctor --migrate").expect(Exit::Succeeds),
             Step::git(
                 &a(),
                 Repo::Proj,
@@ -32022,11 +32009,9 @@ pub fn dc26_migration() -> Scenario {
             Step::git(&a(), Repo::Proj, &["reset", "--hard", "HEAD~1"])
                 .may_rewrite(&[Repo::Proj])
                 .may_strand(&[Repo::Proj]),
-            Step::rwv(&a(), &["doctor", "--fix", "--drop-unrecognized-refs"])
+            Step::rwv(&a(), &["doctor", "--migrate"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains(
-                    "unrecognized-starting-state-ref for projects/proj: kept as a restore point",
-                )),
+                .claim(Claim::OutputContains("[migrated] starting-state-refs:")),
             Step::rwv(&a(), &["restore-point", "list", "--project", "proj"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(" tombstoned")),
@@ -32038,7 +32023,10 @@ pub fn dc26_migration() -> Scenario {
                 Tamper::OldSchemaOpRecord(ww("w1")),
             ),
             Step::rwv(&ww("w1"), &["abort"])
-                .expect(Exit::refuses_kind(RefusalKind::UnreadableOpRecord))
+                .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+                .claim(Claim::OutputContains("rwv doctor --migrate")),
+            Step::rwv(&ww("w1"), &["doctor", "--migrate"])
+                .expect(Exit::Findings)
                 .claim(Claim::OutputContains("abort --discard-unreadable-record")),
             Step::rwv_printed(&ww("w1"), "rwv -C")
                 .expect(Exit::Succeeds)
@@ -32054,7 +32042,7 @@ pub fn schema_history() -> Scenario {
     let lib_main = declared_branch_text(Repo::Lib, "main");
     let lib_old = lib_main.replace("branch =", "version =");
     scenario(
-        "schema-history: an earlier release's manifest in history is read as declaring nothing",
+        "schema-history: an earlier release's manifest at a commit is read through the migration",
         vec![
             Step::git(&a(), Repo::Proj, &["switch", "-q", "-c", "stable"]),
             Step::rwv(&a(), &["branch", "set-mode", "stable", "declared"]).expect(Exit::Succeeds),
@@ -32065,17 +32053,15 @@ pub fn schema_history() -> Scenario {
             Step::git(&a(), Repo::Proj, &["switch", "-q", "main"]),
             Step::hand_edit(&a(), Repo::Proj, "rwv.toml", &lib_main, &lib_old),
             Step::git(&a(), Repo::Proj, &["commit", "-qam", "old main"]),
-            Step::rwv(&a(), &["lock"])
-                .expect(Exit::refuses(Repo::Proj, State::UnparseableProjectHere)),
-            Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["lock"]).expect(Exit::refuses_kind(RefusalKind::Unmigrated)),
+            Step::rwv(&a(), &["doctor", "--migrate"]).expect(Exit::Succeeds),
             Step::git(
                 &a(),
                 Repo::Proj,
                 &["merge", "-q", "--no-ff", "-m", "merge old stable", "stable"],
             ),
-            Step::rwv(&a(), &["lock"])
-                .expect(Exit::refuses(Repo::Proj, State::UnparseableProjectHere)),
-            Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["lock"]).expect(Exit::refuses_kind(RefusalKind::Unmigrated)),
+            Step::rwv(&a(), &["doctor", "--migrate"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
             publishes_records(Step::rwv(&a(), &["push"]))
                 .pushes(Remote::origin(Repo::Proj), "main")
@@ -32086,14 +32072,14 @@ pub fn schema_history() -> Scenario {
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputLacks("unparseable")),
             Step::rwv(&a(), &["switch", "stable"])
-                .expect(Exit::refuses(Repo::Proj, State::UnparseableProjectHere))
-                .claim(Claim::OutputContains("rwv doctor --fix"))
+                .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+                .claim(Claim::OutputContains("rwv doctor --migrate"))
                 .claim(Claim::OnBranch {
                     at: a(),
                     repo: Repo::Lib,
                     branch: "main",
                 }),
-            Step::rwv_printed_exactly(&a(), "rwv doctor --fix").expect(Exit::Succeeds),
+            Step::rwv_printed_exactly(&a(), "rwv doctor --migrate").expect(Exit::Succeeds),
             Step::rwv(&a(), &["switch", "main"]).expect(Exit::Succeeds),
         ],
     )

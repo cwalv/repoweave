@@ -359,8 +359,8 @@ fn an_old_setup_refuses_every_lock_writing_verb_before_anything_is_written() {
         &["update", "--remote"],
     ] {
         let out = weave.rwv(args);
-        common::cli::refused(&out, State::MissingLockMergeDriverAttributeLegacy);
-        common::cli::refused(&out, State::MissingLockMergeDriverConfigLegacy);
+        let said = common::cli::refused(&out, repoweave::refusal::RefusalKind::Unmigrated);
+        assert!(said.contains("unmigrated lock-driver"), "{said}");
         assert_eq!(
             common::git_in(weave.project(), &["rev-parse", "HEAD"]),
             head,
@@ -375,15 +375,15 @@ fn an_old_setup_refuses_every_lock_writing_verb_before_anything_is_written() {
         .lines()
         .map(str::trim)
         .find(|line| line.starts_with("rwv doctor"))
-        .unwrap_or_else(|| panic!("no fix is printed:\n{stderr}"));
-    assert_eq!(advised, "rwv doctor --fix");
+        .unwrap_or_else(|| panic!("no migration is printed:\n{stderr}"));
+    assert_eq!(advised, "rwv doctor --migrate");
     assert!(common::run_advised(advised, &weave.root).status.success());
     let lock = weave.rwv(&["lock"]);
     assert!(lock.status.success(), "{}", common::cli::describe(&lock));
 }
 
 #[test]
-fn doctor_reports_each_part_and_fix_commits_only_the_attribute_line() {
+fn doctor_reports_the_old_setup_and_migrate_commits_only_the_attribute_line() {
     let weave = Weave::new();
     unmigrate(&weave);
     std::fs::write(
@@ -392,19 +392,27 @@ fn doctor_reports_each_part_and_fix_commits_only_the_attribute_line() {
     )
     .unwrap();
     let findings = common::doctor_findings(&weave.root);
-    for sub_kind in ["attribute-legacy", "config-legacy"] {
-        assert!(
-            findings
-                .iter()
-                .any(|f| f.starts_with(&format!("missing-lock-merge-driver {sub_kind}"))),
-            "{sub_kind} not reported: {findings:?}"
-        );
-    }
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.starts_with("unmigrated lock-driver")),
+        "not reported: {findings:?}"
+    );
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f.starts_with("missing-lock-merge-driver")),
+        "an old setup is not also a missing one: {findings:?}"
+    );
     std::fs::write(weave.project().join("staged.txt"), "s\n").unwrap();
     common::git_in(weave.project(), &["add", "staged.txt"]);
     let before = common::git_in(weave.project(), &["rev-parse", "HEAD"]);
 
     let fix = weave.rwv(&["doctor", "--fix"]);
+    assert!(!fix.status.success(), "--fix migrates nothing");
+    let before_commit = common::git_in(weave.project(), &["rev-parse", "HEAD"]);
+    assert_eq!(before_commit, before, "--fix wrote nothing");
+    let fix = weave.rwv(&["doctor", "--migrate"]);
     assert!(fix.status.success(), "{}", common::cli::describe(&fix));
 
     let changed = common::git_in(
@@ -443,7 +451,7 @@ fn doctor_reports_each_part_and_fix_commits_only_the_attribute_line() {
         !common::doctor_findings(&weave.root)
             .iter()
             .any(|f| f.starts_with("missing-lock-merge-driver")),
-        "doctor --fix converges"
+        "doctor --migrate converges"
     );
 }
 
@@ -457,9 +465,9 @@ fn lock_driver_migration() {
 
     common::cli::refused(
         &weave.rwv(&["lock", "--commit"]),
-        State::MissingLockMergeDriverAttributeLegacy,
+        repoweave::refusal::RefusalKind::Unmigrated,
     );
-    assert!(weave.rwv(&["doctor", "--fix"]).status.success());
+    assert!(weave.rwv(&["doctor", "--migrate"]).status.success());
 
     let out = weave.project_git(&["merge", "--no-edit", "feat"]);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
@@ -624,7 +632,7 @@ fn the_driver_run_by_hand_with_files_that_are_not_there_refuses_naming_its_form(
 }
 
 #[test]
-fn a_clone_of_a_project_with_a_legacy_attribute_is_reported_and_doctor_fix_clears_it() {
+fn a_clone_of_a_project_with_a_legacy_attribute_is_reported_and_doctor_migrate_clears_it() {
     let tmp = common::tempdir().unwrap();
     let root = tmp.path().join("ws");
     std::fs::create_dir_all(root.join("projects")).unwrap();
@@ -638,12 +646,12 @@ fn a_clone_of_a_project_with_a_legacy_attribute_is_reported_and_doctor_fix_clear
     let reported = |root: &std::path::Path| {
         common::doctor_findings(root)
             .iter()
-            .any(|f| f.starts_with("missing-lock-merge-driver attribute-legacy"))
+            .any(|f| f.starts_with("unmigrated lock-driver"))
     };
     assert!(reported(&root));
 
     let fixed = common::rwv()
-        .args(["doctor", "--fix"])
+        .args(["doctor", "--migrate"])
         .current_dir(&root)
         .output()
         .unwrap();
@@ -660,7 +668,7 @@ fn a_clone_of_a_project_with_a_legacy_attribute_is_reported_and_doctor_fix_clear
 }
 
 #[test]
-fn land_onto_an_unmigrated_target_names_the_directory_its_fix_runs_in() {
+fn land_onto_an_unmigrated_target_names_the_migration_that_reaches_it_from_the_workweave() {
     let tmp = common::tempdir().unwrap();
     let root = tmp.path().join("ws");
     std::fs::create_dir_all(&root).unwrap();
@@ -677,22 +685,21 @@ fn land_onto_an_unmigrated_target_names_the_directory_its_fix_runs_in() {
         std::fs::write(project.join(".gitattributes"), "rwv.lock merge=rwv-ours\n").unwrap();
         common::git_in(&project, &["commit", "-qam", "the old attribute line"]);
     }
-    let fixed = rwv_in(&workweave, &["doctor", "--fix"]);
-    assert!(fixed.status.success(), "{}", common::cli::describe(&fixed));
-
     let refused = rwv_in(&workweave, &["land"]);
-    common::cli::refused(&refused, State::MissingLockMergeDriverAttributeLegacy);
+    common::cli::refused(&refused, repoweave::refusal::RefusalKind::Unmigrated);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     let advised = stderr
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("rwv -C") && line.ends_with("doctor --fix"))
-        .unwrap_or_else(|| panic!("the fix names no directory:\n{stderr}"));
-    assert!(
-        advised.contains(&repoweave::path_spelling::command_word(&root)),
-        "{advised}\n{stderr}"
+        .find(|line| line.starts_with("rwv doctor"))
+        .unwrap_or_else(|| panic!("the migration is not named:\n{stderr}"));
+    assert_eq!(advised, "rwv doctor --migrate");
+    assert!(common::run_advised(advised, &workweave).status.success());
+    assert_eq!(
+        common::git_in(root.join("projects/web"), &["show", "HEAD:.gitattributes"]),
+        "rwv.lock merge=rwv-lock",
+        "the migration from the workweave reached the primary's checkout too"
     );
-    assert!(common::run_advised(advised, tmp.path()).status.success());
     let landed = rwv_in(&workweave, &["land"]);
     assert!(
         !String::from_utf8_lossy(&landed.stderr).contains("missing-lock-merge-driver"),
@@ -743,7 +750,7 @@ fn the_finding_reads_the_attribute_in_force_and_fix_puts_the_line_where_it_wins(
 }
 
 #[test]
-fn doctor_fix_never_reports_fixed_while_an_outranking_definition_keeps_the_finding() {
+fn doctor_migrate_never_reports_migrated_while_an_outranking_definition_keeps_the_finding() {
     let weave = Weave::new();
     common::git_in(
         weave.project(),
@@ -758,12 +765,9 @@ fn doctor_fix_never_reports_fixed_while_an_outranking_definition_keeps_the_findi
             "mytool %O %A %B",
         ],
     );
-    let out = weave.rwv(&["doctor", "--fix"]);
+    let out = weave.rwv(&["doctor", "--migrate"]);
     let printed = common::cli::describe(&out);
-    assert!(
-        !printed.contains("[fixed] core: defined the lock merge driver"),
-        "{printed}"
-    );
+    assert!(!printed.contains("[migrated] lock-driver"), "{printed}");
     assert!(
         printed.contains("rwv.lock's merge driver is still defined otherwise"),
         "{printed}"

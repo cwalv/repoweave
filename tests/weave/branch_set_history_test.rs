@@ -16,7 +16,7 @@ const APP: &str = "github/acme/app";
 const LIB: &str = "github/acme/lib";
 
 fn two_members() -> PushWorkspace {
-    common::build_workspace("proj", &[(APP, "owned"), (LIB, "owned")])
+    common::build_workspace_with("proj", &[(APP, "owned"), (LIB, "owned")], None)
 }
 
 fn project(w: &PushWorkspace) -> PathBuf {
@@ -337,7 +337,7 @@ fn set_history_refuses_a_detached_project_repo_and_an_unrecorded_branch_before_w
 
     git_in(project(&w), &["switch", "-q", "-c", "unrecorded"]);
     let out = run(&["branch", "set-history", "merge"], &w.workspace);
-    refused(&out, State::TargetUnrecorded);
+    refused(&out, repoweave::refusal::RefusalKind::Unmigrated);
     assert_eq!(working(&w), before);
     assert_eq!(git_in(project(&w), &["rev-parse", "HEAD"]), head);
 }

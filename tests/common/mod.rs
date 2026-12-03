@@ -1068,6 +1068,16 @@ pub fn fixture_lock_bytes(repos: &[(&str, &str, &str)]) -> String {
 /// clone under `projects/<project_name>/`. `rwv.lock` is generated to match
 /// the manifest repos' local HEAD SHAs. Returns the workspace handle.
 pub fn build_workspace(project_name: &str, repos: &[(&str, &str)]) -> PushWorkspace {
+    build_workspace_with(project_name, repos, Some("linear"))
+}
+
+/// [`build_workspace`] whose project gives `history` at the top level of its
+/// `rwv.toml`, or none: a weave an earlier release wrote.
+pub fn build_workspace_with(
+    project_name: &str,
+    repos: &[(&str, &str)],
+    history: Option<&str>,
+) -> PushWorkspace {
     // repos is &[(canonical_path, role)]
     let tmp = crate::common::tempdir().unwrap();
     let workspace = tmp.path().join("ws");
@@ -1077,7 +1087,10 @@ pub fn build_workspace(project_name: &str, repos: &[(&str, &str)]) -> PushWorksp
     // Build manifest bare remotes and local clones.
     let mut manifest_bares: Vec<(String, PathBuf)> = Vec::new();
     let mut manifest_shas: Vec<(String, String)> = Vec::new();
-    let mut manifest_yaml = String::from("[repositories]\n");
+    let mut manifest_yaml = match history {
+        Some(history) => format!("history = \"{history}\"\n\n[repositories]\n"),
+        None => String::from("[repositories]\n"),
+    };
     for (repo_path, role) in repos {
         let bare = tmp
             .path()

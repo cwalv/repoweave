@@ -119,7 +119,7 @@ fn current_weave(others: &[(&str, &str)]) -> Weave {
     std::fs::write(
         project.join("rwv.toml"),
         format!(
-            "[repositories.\"{MEMBER}\"]\ntype = \"git\"\nurl = \"{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
+            "history = \"linear\"\n[repositories.\"{MEMBER}\"]\ntype = \"git\"\nurl = \"{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
             common::file_url(&upstream)
         ),
     )
@@ -283,7 +283,6 @@ fn the_documented_order_takes_a_v0_25_0_weave_to_a_clean_doctor() {
         "the index is rebuilt in the project clone"
     );
     assert!(!common::old_path_index_of(weave.project()).exists());
-    succeed(primary, &["doctor", "--fix"]);
     let manifest = std::fs::read_to_string(weave.project().join("rwv.toml")).unwrap();
     assert!(manifest
         .lines()
@@ -291,32 +290,17 @@ fn the_documented_order_takes_a_v0_25_0_weave_to_a_clean_doctor() {
     assert!(manifest.contains("recurse-submodules = false"));
     let attributes = std::fs::read_to_string(weave.project().join(".gitattributes")).unwrap();
     assert!(attributes.contains("rwv.lock merge=rwv-lock") && !attributes.contains("rwv-ours"));
+    let seat_manifest =
+        std::fs::read_to_string(seat.join("projects").join(PROJECT).join("rwv.toml")).unwrap();
+    assert!(
+        seat_manifest.contains("recurse-submodules = false"),
+        "the workweave's own checkout is migrated by the same run"
+    );
 
-    succeed(primary, &["branch", "set-mode", "main", "declared"]);
-    succeed(primary, &["branch", "set-history", "linear"]);
     succeed(primary, &["update"]);
     succeed(primary, &["materialize"]);
-    let named: Vec<String> = violations(primary)
-        .into_iter()
-        .filter(|v| v["kind"] == "unmigrated-workweave")
-        .map(|v| v.to_string())
-        .collect();
-    assert_eq!(
-        named.len(),
-        1,
-        "the primary's doctor names the workweave still to migrate: {named:#?}"
-    );
-
-    let seat_arg = seat.to_str().unwrap();
-    succeed(primary, &["-C", seat_arg, "doctor", "--fix"]);
-    succeed(
-        primary,
-        &[
-            "-C", seat_arg, "branch", "set-mode", "feature", "--target", "main",
-        ],
-    );
-    succeed(primary, &["-C", seat_arg, "update"]);
-    succeed(primary, &["-C", seat_arg, "materialize"]);
+    succeed(primary, &["-C", seat.to_str().unwrap(), "update"]);
+    succeed(primary, &["-C", seat.to_str().unwrap(), "materialize"]);
 
     succeed(primary, &["doctor", "--fix"]);
     let left = violations(primary);
@@ -481,7 +465,6 @@ fn step_3_declines_while_a_merge_rebase_or_cherry_pick_is_in_progress() {
     ];
     for (name, begin, end) in operations {
         let weave = weave_of_v0_25_0();
-        succeed(&weave.root, &["doctor", "--migrate"]);
         let clone = weave.project();
         std::fs::write(clone.join("notes.txt"), "base\n").unwrap();
         common::git_in(&clone, &["add", "notes.txt"]);
@@ -506,14 +489,14 @@ fn step_3_declines_while_a_merge_rebase_or_cherry_pick_is_in_progress() {
         let head = common::git_in(&clone, &["rev-parse", "HEAD"]);
         let status = project_status(&clone);
 
-        let out = rwv(&weave.root, &["doctor", "--fix"]);
+        let out = rwv(&weave.root, &["doctor", "--migrate"]);
         assert!(
             !out.status.success(),
             "{name}: {}",
             common::cli::describe(&out)
         );
         assert!(
-            text_of(&out).contains("rwv.toml not rewritten"),
+            text_of(&out).contains("[withheld] member-keys"),
             "{name}: {}",
             common::cli::describe(&out)
         );
@@ -535,7 +518,7 @@ fn step_3_declines_while_a_merge_rebase_or_cherry_pick_is_in_progress() {
         assert_eq!(project_status(&clone), status, "{name}");
 
         end(&clone);
-        succeed(&weave.root, &["doctor", "--fix"]);
+        succeed(&weave.root, &["doctor", "--migrate"]);
         let rewritten = std::fs::read_to_string(clone.join("rwv.toml")).unwrap();
         assert!(rewritten.contains("branch = "), "{name}: {rewritten}");
     }
@@ -769,10 +752,11 @@ const LEDGER_OF_V0_26: &str = r#"{
 "#;
 
 /// Step 11: the record v0.26 left in the primary's project directory and in a
-/// workweave's is reported by `rwv doctor` naming `rwv materialize`, outlives
-/// `rwv update`, and is gone from each once `rwv materialize` runs there.
+/// workweave's is reported by `rwv doctor` as `unmigrated` `digests-format`,
+/// outlives `rwv update`, and is written in the current shape in each by one
+/// `rwv doctor --migrate`.
 #[test]
-fn step_11_materialize_in_each_seat_rebuilds_the_record_v0_26_left() {
+fn step_11_migrate_writes_the_record_v0_26_left_in_each_seat() {
     let weave = current_weave(&[]);
     let seats = [weave.root.clone(), weave.seat.clone()];
     for seat in &seats {
@@ -784,28 +768,33 @@ fn step_11_materialize_in_each_seat_rebuilds_the_record_v0_26_left() {
         )
         .unwrap();
     }
-    let reported = |seat: &Path| said(seat, &["doctor"]).contains("unreadable-owned-state");
     for seat in &seats {
         let doctor = said(seat, &["doctor"]);
         assert!(
-            doctor.contains("unreadable-owned-state") && doctor.contains("`rwv materialize`"),
+            doctor.contains("unmigrated/digests-format") && doctor.contains("rwv doctor --migrate"),
             "{doctor}"
         );
-        succeed(seat, &["update"]);
-        assert!(reported(seat), "rwv update leaves the record unread");
     }
-    for seat in &seats {
-        succeed(seat, &["materialize"]);
-    }
+    succeed(&weave.root, &["doctor", "--migrate"]);
     for seat in &seats {
         let doctor = said(seat, &["doctor"]);
-        assert!(!doctor.contains("unreadable-owned-state"), "{doctor}");
+        assert!(!doctor.contains("digests-format"), "{doctor}");
+        let held: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                seat.join("projects")
+                    .join(PROJECT)
+                    .join(".rwv-owned-digests"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(held["surfaced-links"], serde_json::json!([]));
+        assert!(held["generated"]["Cargo.lock"]["digest"].is_string());
     }
 }
 
-/// Step 11 in a workweave: the record its own project directory holds is the
-/// one its `rwv doctor` reports and its `rwv materialize` rebuilds, whatever
-/// the primary's holds.
+/// Step 11 in a workweave: the record its own project directory holds is
+/// reported by its own `rwv doctor`, whatever the primary's holds.
 #[test]
 fn step_11_a_workweaves_doctor_reports_its_own_record() {
     let weave = current_weave(&[]);
@@ -817,7 +806,7 @@ fn step_11_a_workweaves_doctor_reports_its_own_record() {
     std::fs::write(&record, LEDGER_OF_V0_26).unwrap();
     let doctor = said(&weave.seat, &["doctor"]);
     assert!(
-        doctor.contains("unreadable-owned-state")
+        doctor.contains("unmigrated/digests-format")
             && doctor.contains(
                 &Path::new(&format!("{PROJECT}--feat"))
                     .join("projects")
@@ -828,53 +817,29 @@ fn step_11_a_workweaves_doctor_reports_its_own_record() {
             ),
         "{doctor}"
     );
-    let primary = said(&weave.root, &["doctor"]);
-    assert!(!primary.contains("unreadable-owned-state"), "{primary}");
-    succeed(&weave.seat, &["materialize"]);
-    let doctor = said(&weave.seat, &["doctor"]);
-    assert!(!doctor.contains("unreadable-owned-state"), "{doctor}");
 }
 
 /// Step 11's refusal: over the record v0.26 left, a verb that decides from it
-/// refuses naming `rwv materialize`, as does `rwv doctor` with an error, and
-/// once `rwv materialize` has rebuilt the record each runs.
+/// refuses naming `rwv doctor --migrate`, and once that has run each runs.
 #[test]
-fn step_11_verbs_that_read_the_record_refuse_until_materialize_rebuilds_it() {
+fn step_11_verbs_that_read_the_record_refuse_until_migrate_has_written_it() {
     let weave = current_weave(&[]);
     let primary = weave.root.as_path();
-    let upstream = weave.root.parent().unwrap().join("upstream/owner/other");
-    std::fs::create_dir_all(&upstream).unwrap();
-    common::git_in(&upstream, &["init", "-b", "main"]);
-    std::fs::write(upstream.join("README.md"), "other\n").unwrap();
-    common::git_in(&upstream, &["add", "-A"]);
-    common::git_in(&upstream, &["commit", "-m", "initial"]);
-    let url = common::file_url(&upstream);
     std::fs::write(weave.project().join(".rwv-owned-digests"), LEDGER_OF_V0_26).unwrap();
 
     let refusing: [&[&str]; 2] = [
-        &["member", "add", &url, "--role", "owned"],
+        &["materialize"],
         &["workweave", "create", "--project", PROJECT, "later"],
     ];
     for args in refusing {
         let stderr = common::cli::refused(
             &rwv(primary, args),
-            repoweave::refusal::RefusalKind::UnreadableOwnedState,
+            repoweave::refusal::RefusalKind::Unmigrated,
         );
-        assert!(stderr.contains("`rwv materialize` rebuilds it"), "{stderr}");
+        assert!(stderr.contains("rwv doctor --migrate"), "{stderr}");
     }
-    let doctor = rwv(primary, &["doctor"]);
-    let reported = common::cli::describe(&doctor);
-    assert!(!doctor.status.success(), "{reported}");
-    assert!(
-        reported.contains("[error: unreadable-owned-state]")
-            && reported.contains("`rwv materialize`"),
-        "{reported}"
-    );
-
-    let rebuilt = succeed(primary, &["materialize"]);
-    assert!(rebuilt.contains("[reset]"), "{rebuilt}");
+    succeed(primary, &["doctor", "--migrate"]);
     for args in refusing {
         succeed(primary, args);
     }
-    succeed(primary, &["doctor"]);
 }

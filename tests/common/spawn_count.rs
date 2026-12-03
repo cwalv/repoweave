@@ -74,12 +74,12 @@ pub fn started_by(sb: &Sandbox, at: &Place, args: &[&str], trace: &Path) -> Star
 
 /// A project of three members and two workweaves, one with work to land.
 pub fn project_with_two_workweaves() -> Sandbox {
-    let sb = Sandbox::new(Seed::default());
+    let sb = Sandbox::new(Seed::default().history("linear"));
     runner::run_in(
         &sb,
         Scenario {
             name: "two workweaves, one with work to land",
-            seed: Seed::default(),
+            seed: Seed::default().history("linear"),
             steps: vec![
                 create("w1"),
                 create("w2"),

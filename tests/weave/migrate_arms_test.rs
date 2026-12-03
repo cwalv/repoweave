@@ -1,0 +1,576 @@
+//! The arms of `rwv doctor --migrate` that move state an earlier release
+//! wrote in the weave's own files and refs: the operation record and lease, the
+//! starting-state refs, the digests ledger, the weave branches' records and
+//! the unset history, each with a fixture of the old state migrated by the
+//! mode and a verb that meets it refusing through the registry. The weave is
+//! one `rwv init` makes, with a workweave and one nested in it, then put back
+//! the way 0.26.1 left it.
+
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use crate::common;
+
+struct Weave {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    project: PathBuf,
+    seat: PathBuf,
+    nested: PathBuf,
+}
+
+fn rwv_at(dir: &Path, args: &[&str]) -> Output {
+    common::rwv().args(args).current_dir(dir).output().unwrap()
+}
+
+fn succeeded(out: Output) -> Output {
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    out
+}
+
+fn said(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// A weave with seat `w` and, nested in it, `n`, every file current.
+fn weave() -> Weave {
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path().join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    succeeded(rwv_at(&root, &["init", "web", "--history", "linear"]));
+    succeeded(rwv_at(&root, &["lock", "--commit"]));
+    succeeded(rwv_at(&root, &["workweave", "create", "w"]));
+    let seat = tmp.path().join(".workweaves/web--w");
+    succeeded(rwv_at(&seat, &["workweave", "create", "n"]));
+    let nested = tmp.path().join(".workweaves/web--n");
+    Weave {
+        project: root.join("projects/web"),
+        root,
+        seat,
+        nested,
+        _tmp: tmp,
+    }
+}
+
+fn project_of(workspace: &Path) -> PathBuf {
+    workspace.join("projects/web")
+}
+
+fn migrate(from: &Path) -> Output {
+    rwv_at(from, &["doctor", "--migrate"])
+}
+
+fn kinds(from: &Path) -> Vec<String> {
+    common::doctor_findings(from)
+}
+
+const FLAT_LEDGER: &str = "{\n  \"Cargo.lock\": \"sha256:0123\",\n  \"go.work\": { \"digest\": \"sha256:4567\", \"inputs\": {} }\n}";
+
+fn flat_ledger_in(workspace: &Path) -> PathBuf {
+    let path = project_of(workspace).join(".rwv-owned-digests");
+    std::fs::write(&path, FLAT_LEDGER).unwrap();
+    path
+}
+
+#[test]
+fn a_flat_ledger_is_written_in_the_current_shape_in_every_workspace_and_every_verb_refuses_it() {
+    let w = weave();
+    let ledgers: Vec<PathBuf> = [&w.root, &w.seat, &w.nested]
+        .iter()
+        .map(|workspace| flat_ledger_in(workspace))
+        .collect();
+
+    let refused = rwv_at(&w.root, &["materialize"]);
+    let text = said(&refused);
+    assert!(
+        !refused.status.success()
+            && text.contains("unmigrated digests-format")
+            && text.contains("rwv doctor --migrate"),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&ledgers[0]).unwrap(),
+        FLAT_LEDGER,
+        "the refusal wrote nothing"
+    );
+
+    let out = succeeded(migrate(&w.seat));
+    assert_eq!(
+        said(&out).matches("[migrated] digests-format").count(),
+        3,
+        "{}",
+        said(&out)
+    );
+    for ledger in &ledgers {
+        let held: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(ledger).unwrap()).unwrap();
+        assert_eq!(held["surfaced-links"], serde_json::json!([]));
+        assert_eq!(
+            held["generated"],
+            serde_json::from_str::<serde_json::Value>(FLAT_LEDGER).unwrap(),
+            "every digest is kept"
+        );
+    }
+    let again = migrate(&w.root);
+    assert!(
+        again.status.success() && !said(&again).contains("[migrated]"),
+        "{}",
+        said(&again)
+    );
+    succeeded(rwv_at(&w.root, &["materialize"]));
+}
+
+#[test]
+fn a_ledger_that_is_merely_damaged_is_still_rebuilt_by_materialize() {
+    let w = weave();
+    std::fs::write(project_of(&w.root).join(".rwv-owned-digests"), "{ not json").unwrap();
+    assert!(!kinds(&w.root)
+        .iter()
+        .any(|finding| finding.starts_with("unmigrated")));
+    let out = succeeded(rwv_at(&w.root, &["materialize"]));
+    assert!(said(&out).contains("[reset]"), "{}", said(&out));
+}
+
+fn old_record(id: &str) -> String {
+    format!(
+        "{{\"id\": \"{id}\", \"verb\": \"land\", \"project\": \"web\", \"source\": \"/x\", \
+          \"target\": null, \"started_at\": \"2026-01-01T00:00:00Z\"}}"
+    )
+}
+
+#[test]
+fn an_operation_record_with_no_schema_prints_the_discard_line_and_the_verbs_refuse_through_the_registry(
+) {
+    let w = weave();
+    let record = w.seat.join(".rwv-op");
+    std::fs::write(&record, old_record("1779769917405921588")).unwrap();
+
+    let refused = rwv_at(&w.seat, &["abort"]);
+    let text = said(&refused);
+    assert!(
+        !refused.status.success()
+            && text.contains("unmigrated op-record-schema")
+            && text.contains("rwv doctor --migrate")
+            && !text.contains("unreadable-op-record"),
+        "{text}"
+    );
+
+    let out = migrate(&w.root);
+    let text = said(&out);
+    assert!(!out.status.success(), "a choice stands: {text}");
+    let discard = format!(
+        "rwv -C {} abort --discard-unreadable-record",
+        repoweave::path_spelling::command_word(&w.seat)
+    );
+    assert!(
+        text.contains("[choice] op-record-schema") && text.contains(&discard),
+        "{text}"
+    );
+    assert!(record.exists(), "nothing was discarded for the operator");
+
+    let finding = kinds(&w.root)
+        .into_iter()
+        .find(|f| f.starts_with("unmigrated"))
+        .unwrap_or_else(|| panic!("plain doctor reports no unmigrated"));
+    assert!(finding.contains("op-record-schema"), "{finding}");
+
+    let ran = common::run_advised(&discard, &w.root);
+    assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+    assert!(!record.exists());
+    assert!(migrate(&w.root).status.success());
+}
+
+#[test]
+fn a_lease_with_no_schema_is_the_same_choice() {
+    let w = weave();
+    let lease = w.nested.join(".rwv-op-lease");
+    std::fs::write(
+        &lease,
+        format!(
+            "{{\"id\": \"1779769917405921588\", \"owner\": \"{}\"}}",
+            w.seat.display()
+        ),
+    )
+    .unwrap();
+
+    let refused = rwv_at(&w.nested, &["abort"]);
+    let text = said(&refused);
+    assert!(
+        text.contains("unmigrated op-record-schema") && text.contains("rwv doctor --migrate"),
+        "{text}"
+    );
+    let out = migrate(&w.root);
+    assert!(
+        said(&out).contains(&format!(
+            "rwv -C {} abort --discard-unreadable-record",
+            repoweave::path_spelling::command_word(&w.nested)
+        )),
+        "{}",
+        said(&out)
+    );
+}
+
+#[test]
+fn a_record_of_a_newer_schema_keeps_its_refusal_and_is_no_arms_site() {
+    let w = weave();
+    std::fs::write(
+        w.seat.join(".rwv-op"),
+        "{\"id\": \"1779769917405921588\", \"verb\": \"land\", \"schema\": 99}",
+    )
+    .unwrap();
+    let refused = rwv_at(&w.seat, &["abort"]);
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "{}",
+        common::cli::describe(&refused)
+    );
+    let text = said(&refused);
+    assert!(
+        text.contains("unreadable-op-record") && !text.contains("unmigrated"),
+        "{text}"
+    );
+    assert!(
+        !said(&migrate(&w.root)).contains("op-record-schema"),
+        "a newer rwv's record is not this release's to migrate"
+    );
+}
+
+#[test]
+fn the_discard_line_waits_for_the_workspaces_manifest_to_be_migrated() {
+    let w = weave();
+    let manifest = project_of(&w.seat).join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    // An entry naming both spellings is not guessed at, so the keys stay.
+    std::fs::write(
+        &manifest,
+        format!(
+            "{text}\n[repositories.\"github/acme/lib\"]\ntype = \"git\"\n\
+             url = \"https://github.com/acme/lib.git\"\nversion = \"main\"\nbranch = \"dev\"\n\
+             role = \"owned\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(w.seat.join(".rwv-op"), old_record("1779769917405921588")).unwrap();
+
+    let out = migrate(&w.root);
+    let text = said(&out);
+    assert!(
+        text.contains("[withheld] member-keys")
+            && text.contains("[withheld] op-record-schema")
+            && text.contains("waiting on member-keys")
+            && !text.contains("[choice] op-record-schema"),
+        "{text}"
+    );
+    let discard = format!(
+        "rwv -C {} abort --discard-unreadable-record",
+        repoweave::path_spelling::command_word(&w.seat)
+    );
+    assert!(!text.contains(&discard), "{text}");
+}
+
+fn old_ref(w: &Weave, name: &str) {
+    let head = common::git_in(&w.project, &["rev-parse", "HEAD"]);
+    common::git_in(
+        &w.project,
+        &["commit", "-q", "--allow-empty", "-m", "kept by the ref"],
+    );
+    let tip = common::git_in(&w.project, &["rev-parse", "HEAD"]);
+    common::git_in(&w.project, &["update-ref", name, &tip]);
+    common::git_in(&w.project, &["reset", "-q", "--hard", &head]);
+}
+
+#[test]
+fn an_earlier_releases_starting_state_refs_are_kept_as_restore_points_and_dropped() {
+    let w = weave();
+    old_ref(&w, "refs/rwv/pre-abort/x");
+    old_ref(&w, "refs/rwv/pre-op/1779769917405921588");
+    let refs = |w: &Weave| {
+        common::git_in(
+            &w.project,
+            &["for-each-ref", "refs/rwv/pre-abort", "refs/rwv/pre-op"],
+        )
+    };
+    assert!(refs(&w).contains("pre-abort/x"));
+
+    let out = succeeded(migrate(&w.root));
+    assert_eq!(
+        said(&out).matches("[migrated] starting-state-refs").count(),
+        2,
+        "{}",
+        said(&out)
+    );
+    assert_eq!(refs(&w), "", "both refs are gone");
+    let listed = succeeded(rwv_at(&w.root, &["restore-point", "list"]));
+    assert!(
+        said(&listed).contains("kept by the ref"),
+        "what the refs held is a restore point: {}",
+        said(&listed)
+    );
+    let again = migrate(&w.root);
+    assert!(again.status.success() && !said(&again).contains("[migrated]"));
+    assert!(!kinds(&w.root)
+        .iter()
+        .any(|f| f.contains("unrecognized-starting-state-ref")));
+}
+
+#[test]
+fn the_refs_wait_while_an_old_operation_record_stands_anywhere() {
+    let w = weave();
+    old_ref(&w, "refs/rwv/pre-abort/x");
+    std::fs::write(w.nested.join(".rwv-op"), old_record("1779769917405921588")).unwrap();
+
+    let out = migrate(&w.root);
+    let text = said(&out);
+    assert!(
+        text.contains("[withheld] starting-state-refs")
+            && text.contains("waiting on op-record-schema"),
+        "{text}"
+    );
+    assert!(common::git_in(&w.project, &["for-each-ref", "refs/rwv/pre-abort"]).contains("x"));
+
+    std::fs::remove_file(w.nested.join(".rwv-op")).unwrap();
+    succeeded(migrate(&w.root));
+    assert_eq!(
+        common::git_in(&w.project, &["for-each-ref", "refs/rwv/pre-abort"]),
+        ""
+    );
+}
+
+fn unrecord_branches(w: &Weave) {
+    common::git_in(&w.project, &["update-ref", "-d", "refs/heads/rwv-records"]);
+}
+
+fn branch_of(workspace: &Path) -> String {
+    common::git_in(project_of(workspace), &["branch", "--show-current"])
+}
+
+#[test]
+fn branches_with_no_record_are_recorded_from_the_primary_and_the_indexes_parents() {
+    let w = weave();
+    unrecord_branches(&w);
+    let listed = rwv_at(&w.root, &["branch", "list"]);
+    assert!(said(&listed).contains("unrecorded"), "{}", said(&listed));
+
+    let refused = rwv_at(&w.seat, &["lock", "--commit"]);
+    let text = said(&refused);
+    assert!(
+        !refused.status.success() && text.contains("unmigrated branch-records"),
+        "{text}"
+    );
+
+    let out = succeeded(migrate(&w.nested));
+    let text = said(&out);
+    assert_eq!(
+        text.matches("[migrated] branch-records").count(),
+        3,
+        "{text}"
+    );
+    let listed = said(&succeeded(rwv_at(&w.root, &["branch", "list"])));
+    let main = branch_of(&w.root);
+    let seat = branch_of(&w.seat);
+    let nested = branch_of(&w.nested);
+    assert!(!listed.contains("unrecorded"), "{listed}");
+    assert!(listed.contains(&main), "{listed}");
+    assert!(
+        listed.contains(&seat) && listed.contains(&nested),
+        "{listed}"
+    );
+    let record =
+        |branch: &str| common::git_in(&w.project, &["show", &format!("rwv-records:{branch}")]);
+    assert!(
+        record(&seat).contains(&main),
+        "the seat lands into the primary's branch"
+    );
+    assert!(
+        record(&nested).contains(&seat),
+        "the nested seat lands into its parent's branch"
+    );
+}
+
+#[test]
+fn a_record_that_stands_is_never_replaced() {
+    let w = weave();
+    let seat = branch_of(&w.seat);
+    let before = common::git_in(&w.project, &["show", &format!("rwv-records:{seat}")]);
+    succeeded(migrate(&w.root));
+    assert_eq!(
+        common::git_in(&w.project, &["show", &format!("rwv-records:{seat}")]),
+        before
+    );
+    assert!(!said(&migrate(&w.root)).contains("branch-records"));
+}
+
+fn unset_history(workspace: &Path) {
+    let manifest = project_of(workspace).join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let without: String = text
+        .lines()
+        .filter(|line| !line.starts_with("history"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&manifest, without).unwrap();
+    common::git_in(project_of(workspace), &["commit", "-qam", "no history"]);
+}
+
+#[test]
+fn an_unset_history_is_a_choice_line_that_runs_clean_once_the_other_arms_are_done() {
+    let w = weave();
+    unset_history(&w.root);
+    unset_history(&w.seat);
+    unset_history(&w.nested);
+    std::fs::write(
+        project_of(&w.nested).join(".rwv-owned-digests"),
+        FLAT_LEDGER,
+    )
+    .unwrap();
+
+    let out = migrate(&w.root);
+    let text = said(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("[migrated] digests-format"),
+        "the ledger is migrated first: {text}"
+    );
+    let line = |workspace: &Path| {
+        format!(
+            "rwv -C {} branch set-history <linear|merge|ff-only>",
+            repoweave::path_spelling::command_word(workspace)
+        )
+    };
+    assert!(
+        text.contains("[choice] history-unset") && text.contains(&line(&w.root)),
+        "{text}"
+    );
+    assert!(text.contains(&line(&w.seat)), "{text}");
+    assert!(
+        !text.contains(&line(&w.nested)),
+        "the nested seat's branch is no landing target: {text}"
+    );
+
+    for workspace in [&w.root, &w.seat] {
+        let ran = rwv_at(workspace, &["branch", "set-history", "linear"]);
+        assert!(
+            ran.status.success(),
+            "the printed line runs clean: {}",
+            common::cli::describe(&ran)
+        );
+    }
+    let done = migrate(&w.root);
+    assert!(done.status.success(), "{}", said(&done));
+    assert!(!kinds(&w.root).iter().any(|f| f.starts_with("unmigrated")));
+}
+
+#[test]
+fn a_landing_with_no_history_refuses_through_the_registry() {
+    let w = weave();
+    unset_history(&w.root);
+    std::fs::write(project_of(&w.seat).join("file.txt"), "x\n").unwrap();
+    common::git_in(project_of(&w.seat), &["add", "file.txt"]);
+    common::git_in(project_of(&w.seat), &["commit", "-qm", "work"]);
+    succeeded(rwv_at(&w.seat, &["lock", "--commit"]));
+    let landed = rwv_at(&w.seat, &["land"]);
+    let text = said(&landed);
+    assert!(
+        !landed.status.success()
+            && text.contains("unmigrated history-unset")
+            && text.contains("rwv doctor --migrate"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_current_operation_withholds_every_arm_in_its_workspace_but_not_the_other_workspaces() {
+    let w = weave();
+    let flat = |workspace: &Path| flat_ledger_in(workspace);
+    let held = flat(&w.seat);
+    let free = flat(&w.nested);
+    // A readable record of this release holds the seat.
+    // The simplest hold this release reads: a lease whose owner record is
+    // absent is a dead lease, which holds until `--fix` removes it.
+    std::fs::write(
+        w.seat.join(".rwv-op-lease"),
+        format!(
+            "{{\"schema\": 1, \"id\": \"1779769917405921588\", \"owner\": \"{}\", \
+              \"release\": \"{}\"}}",
+            w.root.display(),
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .unwrap();
+
+    let out = migrate(&w.root);
+    let text = said(&out);
+    assert!(
+        text.contains("[withheld] digests-format") && text.contains("an operation holds"),
+        "{text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&held).unwrap(),
+        FLAT_LEDGER,
+        "the held workspace is untouched"
+    );
+    assert_ne!(
+        std::fs::read_to_string(&free).unwrap(),
+        FLAT_LEDGER,
+        "the free one is migrated"
+    );
+}
+
+/// A weave 0.26.1 left: a flat ledger, an operation record left stopped, a
+/// seat's branch with no record and no history on the targets, a nested
+/// workweave and the starting-state refs it filed. It reaches no unmigrated
+/// finding by `rwv doctor --migrate` and the lines it prints, and the history
+/// line runs clean.
+#[test]
+fn a_weave_0_26_1_left_reaches_no_unmigrated_finding_by_the_mode_and_its_lines() {
+    let w = weave();
+    for workspace in [&w.root, &w.seat, &w.nested] {
+        flat_ledger_in(workspace);
+    }
+    unrecord_branches(&w);
+    unset_history(&w.root);
+    unset_history(&w.seat);
+    old_ref(&w, "refs/rwv/pre-op/1779769917405921588");
+    std::fs::write(w.nested.join(".rwv-op"), old_record("1779769917405921588")).unwrap();
+
+    let mut ran = Vec::new();
+    for round in 0..8 {
+        let out = migrate(&w.nested);
+        let text = said(&out);
+        if out.status.success() {
+            break;
+        }
+        assert!(round < 7, "no convergence: {ran:?}\n{text}");
+        let lines: Vec<String> = text
+            .lines()
+            .filter(|line| line.starts_with("rwv -C ") || line.starts_with("  rwv -C "))
+            .map(|line| line.trim().replace("<linear|merge|ff-only>", "linear"))
+            .collect();
+        assert!(!lines.is_empty(), "stuck without a line to run:\n{text}");
+        for line in lines {
+            let run = common::run_advised(&line, &w.root);
+            assert!(
+                run.status.success(),
+                "`{line}` does not run clean: {}",
+                common::cli::describe(&run)
+            );
+            ran.push(line);
+        }
+    }
+    assert!(
+        ran.iter()
+            .any(|line| line.contains("abort --discard-unreadable-record"))
+            && ran.iter().any(|line| line.contains("branch set-history")),
+        "{ran:?}"
+    );
+    let findings = kinds(&w.root);
+    assert!(
+        !findings.iter().any(|f| f.starts_with("unmigrated")),
+        "{findings:?}"
+    );
+}

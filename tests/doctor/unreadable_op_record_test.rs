@@ -120,7 +120,7 @@ fn park() -> Parked {
     std::fs::write(
         primary.project.join("rwv.toml"),
         format!(
-            "[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
+            "history = \"linear\"\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
             common::file_url(&upstream)
         ),
     )
@@ -486,33 +486,24 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
 
     let out = rwv(&target, &["status"]);
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
-    let lines: Vec<&str> = said
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with("rwv -C "))
-        .collect();
-    let expected = [
-        format!(
-            "rwv -C {} doctor --migrate",
-            repoweave::path_spelling::command_word(&parked.seat.root)
-        ),
-        format!(
-            "rwv -C {} doctor --fix",
-            repoweave::path_spelling::command_word(&parked.seat.root)
-        ),
-        format!(
-            "rwv -C {} abort --discard-unreadable-record",
-            repoweave::path_spelling::command_word(&parked.seat.root)
-        ),
-    ];
-    assert_eq!(lines, expected, "{}", transcript(&out));
+    assert!(
+        said.contains("rwv doctor --migrate"),
+        "{}",
+        transcript(&out)
+    );
 
-    let mut last = None;
-    for line in &expected {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        last = Some(succeed(&target, &words[1..]));
-    }
-    let stderr = stderr_of(&last.unwrap());
+    let migrated = rwv(&target, &["doctor", "--migrate"]);
+    let printed = String::from_utf8_lossy(&migrated.stdout).into_owned();
+    let discard = format!(
+        "rwv -C {} abort --discard-unreadable-record",
+        repoweave::path_spelling::command_word(&parked.seat.root)
+    );
+    assert!(printed.contains(&discard), "{printed}");
+    let last = succeed(
+        &target,
+        &discard.split_whitespace().skip(1).collect::<Vec<_>>(),
+    );
+    let stderr = stderr_of(&last);
     assert!(
         stderr.contains(&format!(
             "{}: left stopped in a rebase",

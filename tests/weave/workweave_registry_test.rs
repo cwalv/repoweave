@@ -36,7 +36,8 @@ fn make_workspace(tmp: &Path, project: &str) -> PathBuf {
     std::fs::create_dir_all(&project_dir).unwrap();
 
     let manifest = format!(
-        r#"[repositories."github/org/repo"]
+        r#"history = "linear"
+[repositories."github/org/repo"]
 type = "git"
 url = "file://{repo}"
 branch = "main"

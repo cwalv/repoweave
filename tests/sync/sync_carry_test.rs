@@ -50,7 +50,7 @@ fn subjects(dir: &Path) -> Vec<String> {
 /// locked commit and an unlocked one, then the parent's commit rewritten:
 /// `rewrite` edits the parent's member before the amend.
 fn rewritten(rewrite: impl Fn(&Path)) -> Seats {
-    let w = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let w = common::build_workspace_with("app", &[(MEMBER, "owned")], None);
     let sandbox = w._tmp.path().to_path_buf();
     ok(
         &w.workspace,
@@ -181,7 +181,7 @@ fn a_carry_stopped_on_a_conflict_continues_once_resolved() {
 /// the commit it recorded taking in when it forked.
 #[test]
 fn sync_carries_only_the_seats_own_commits_across_a_parent_rewritten_onto_a_moved_target() {
-    let w = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let w = common::build_workspace_with("app", &[(MEMBER, "owned")], None);
     let sandbox = w._tmp.path().to_path_buf();
     ok(
         &w.workspace,

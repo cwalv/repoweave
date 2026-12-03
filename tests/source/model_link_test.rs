@@ -261,3 +261,28 @@ fn the_code_finishes_exactly_the_keyless_writes_the_recovers_model_does() {
         }
     }
 }
+
+/// The explorer of `rwv doctor --migrate` names the pause points each of its
+/// shapes passes between its steps; the code passes exactly those, so a
+/// write added to an arm, or a point renamed, reddens here.
+#[test]
+fn the_migrate_pause_points_are_the_ones_the_explorers_shapes_name() {
+    use rwv_model::migrate::Shape;
+    let code = code_points(&src_corpus());
+    let in_code: BTreeSet<&str> = code
+        .iter()
+        .map(String::as_str)
+        .filter(|point| point.starts_with("migrate:"))
+        .collect();
+    let in_model: BTreeSet<&str> = Shape::ALL
+        .iter()
+        .flat_map(|shape| shape.pauses().iter().copied())
+        .collect();
+    assert_eq!(in_code, in_model);
+    for shape in Shape::ALL {
+        assert!(
+            shape.pauses().len() <= shape.steps().len(),
+            "{shape:?} passes a pause point between no two of its steps"
+        );
+    }
+}

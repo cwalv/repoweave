@@ -79,7 +79,7 @@ fn fixture_with_lib(init: &[&str], config: &[(&str, &str)]) -> Fixture {
     std::fs::write(
         primary_project.join("rwv.toml"),
         format!(
-            "[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{url}\"\nbranch = \"main\"\n\
+            "history = \"linear\"\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{url}\"\nbranch = \"main\"\n\
              role = \"owned\"\n"
         ),
     )

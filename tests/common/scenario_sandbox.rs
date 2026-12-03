@@ -217,6 +217,9 @@ pub struct Seed {
     pub refusing_records: Vec<Remote>,
     /// The `vscode-workspace` integration stays enabled.
     pub integration: bool,
+    /// The top-level `history` the project's `rwv.toml` gives, as `rwv init`
+    /// writes it; without, it gives none, as one an earlier release wrote.
+    pub history: Option<&'static str>,
 }
 
 impl Seed {
@@ -227,6 +230,11 @@ impl Seed {
 
     pub fn role(mut self, member: Repo, role: Role) -> Seed {
         self.roles.push((member, role));
+        self
+    }
+
+    pub fn history(mut self, history: &'static str) -> Seed {
+        self.history = Some(history);
         self
     }
 
@@ -895,10 +903,14 @@ impl Sandbox {
         pin_first_commit: bool,
     ) {
         let seed = self.init_remote(project);
+        let history = spec
+            .history
+            .map(|history| format!("history = \"{history}\"\n\n"))
+            .unwrap_or_default();
         let mut manifest = if spec.integration {
-            String::from("[repositories]\n")
+            format!("{history}[repositories]\n")
         } else {
-            String::from("[integrations.vscode-workspace]\nenabled = false\n\n[repositories]\n")
+            format!("{history}[integrations.vscode-workspace]\nenabled = false\n\n[repositories]\n")
         };
         let mut pins = Vec::new();
         for (member, branch) in members {

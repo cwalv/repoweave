@@ -1,23 +1,20 @@
 //! The member-entry keys an earlier release wrote — `version` for the declared
-//! branch and `submodules` for the recursion setting — are never read.
+//! branch and `submodules` for the recursion setting — are never read at a
+//! checkout's tip.
 //!
-//! At the checked-out tip a project naming one fails to load as
-//! `unparseable-project`, naming `rwv doctor --fix`, which renames the keys in
-//! HEAD's file and in the working file and commits only that rename. At any
-//! other commit the file declares nothing. Each prohibition is pinned here
-//! from the side that would break it: the parser, the verb, the repair and the
-//! reader of another commit.
+//! A project naming one fails to load as `unmigrated` `member-keys`, naming
+//! `rwv doctor --migrate`, which renames the keys in HEAD's file and in the
+//! working file and commits only that rename. At any other commit the file is
+//! read through the same rename. Each prohibition is pinned here from the side
+//! that would break it: the parser, the verb, the migration and the reader of
+//! another commit.
 
 use assert_cmd::Command;
-use repoweave::manifest::{
-    rewrite_pre_schema_keys, Manifest, PreSchemaManifest, RepoPath, SubmoduleRecursion,
-};
+use repoweave::manifest::{Manifest, RepoPath, SubmoduleRecursion};
 use repoweave::refusal::kind_of;
 use std::path::{Path, PathBuf};
 
 use crate::common;
-
-use repoweave::diagnosis::State;
 
 const OLD_MANIFEST: &str = "\
 # The members of this project.
@@ -103,18 +100,14 @@ fn the_old_member_keys_are_refused_at_the_checked_out_tip_and_never_read() {
         "[repositories.\"github/acme/server\"]\ntype = \"git\"\nurl = \"https://github.com/acme/server.git\"\nbranch = \"main\"\nrole = \"owned\"\nsubmodules = \"skip\"\n",
     ] {
         let err = Manifest::from_toml_str(old).expect_err("an earlier release's key is not read");
-        assert!(
-            err.is::<PreSchemaManifest>(),
-            "the refusal is the typed pre-schema one, not a generic parse failure: {err:#}"
-        );
         assert_eq!(
             kind_of(&err),
-            None,
-            "the refusal is a state of the table, so no token names it: {err:#}"
+            Some(repoweave::refusal::RefusalKind::Unmigrated),
+            "the refusal is the registry's: {err:#}"
         );
         assert!(
-            format!("{err:#}").contains("`rwv doctor --fix`"),
-            "the refusal names its fix: {err:#}"
+            format!("{err:#}").contains("rwv doctor --migrate"),
+            "the refusal names its migration: {err:#}"
         );
     }
     Manifest::from_toml_str(NEW_MANIFEST).expect("control: the current spelling loads");
@@ -122,82 +115,39 @@ fn the_old_member_keys_are_refused_at_the_checked_out_tip_and_never_read() {
     let tmp = common::tempdir().unwrap();
     let weave = weave_committing(tmp.path(), OLD_MANIFEST);
     let assert = rwv(&weave).arg("lock").assert().failure();
-    let stderr: String = String::from_utf8_lossy(&assert.get_output().stderr)
-        .lines()
-        .filter(|line| !line.starts_with("target:"))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    assert_eq!(
-        stderr,
-        "rwv lock: failed to load project 'web-app'\n\
-         rwv lock: projects/web-app: unparseable-project here\n\
-         \x20   github/acme/lib: `version` is now `branch`\n\
-         \x20   github/acme/lib: `submodules` is now `recurse-submodules`\n\
-         \x20   github/acme/server: `version` is now `branch`\n\
-         \x20   github/acme/server: `submodules` is now `recurse-submodules`\n\
-         choices:\n\
-         \x20 rewrite the keys an earlier release wrote, committing only that\n\
-         \x20   rwv doctor --fix\n\
-         \n\
-         rwv explain unparseable-project\n",
-        "a verb reading the file at the tip refuses with the kind's envelope"
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+    assert!(
+        stderr.contains("unmigrated member-keys") && stderr.contains("rwv doctor --migrate"),
+        "a verb reading the file at the tip refuses with the registry's line: {stderr}"
     );
-    assert_routes_to(&stderr, "unparseable-project");
+    assert_routes_to(&stderr, "unmigrated");
 }
 
 #[test]
-fn the_refusal_carries_axis_state_listing_and_choices_under_json() {
-    let tmp = common::tempdir().unwrap();
-    let weave = weave_committing(tmp.path(), OLD_MANIFEST);
-    let assert = rwv(&weave).args(["update", "--json"]).assert().failure();
-    let envelope: serde_json::Value = serde_json::from_slice(&assert.get_output().stdout)
-        .expect("a verb refused before printing anything prints the refusal envelope");
-    let refused = envelope["refused"].as_array().expect("refused is an array");
-    assert_eq!(refused.len(), 1, "{envelope}");
-    let line = &refused[0];
-    assert_eq!(line["path"], "projects/web-app");
-    assert_eq!(line["axis"], "unparseable-project");
-    assert_eq!(line["state"], "here");
-    assert_eq!(
-        line["listed"],
-        serde_json::json!([
-            "github/acme/lib: `version` is now `branch`",
-            "github/acme/lib: `submodules` is now `recurse-submodules`",
-            "github/acme/server: `version` is now `branch`",
-            "github/acme/server: `submodules` is now `recurse-submodules`",
-        ])
-    );
-    assert_eq!(line["facts"], serde_json::json!([]));
-    assert_eq!(
-        line["choices"],
-        serde_json::json!([{
-            "id": null,
-            "phrase": "rewrite the keys an earlier release wrote, committing only that",
-            "where": null,
-            "run": ["rwv doctor --fix"],
-        }])
-    );
-}
-
-#[test]
-fn doctor_reports_the_old_keys_as_the_one_unparseable_project_it_repairs() {
+fn doctor_reports_the_old_keys_as_unmigrated_and_other_breakage_as_unparseable() {
     let tmp = common::tempdir().unwrap();
     let weave = weave_committing(tmp.path(), OLD_MANIFEST);
     let assert = rwv(&weave).args(["doctor", "--json"]).assert().failure();
     let report: serde_json::Value =
         serde_json::from_slice(&assert.get_output().stdout).expect("doctor --json prints JSON");
-    let finding = report["violations"]
-        .as_array()
-        .unwrap()
+    let violations = report["violations"].as_array().unwrap();
+    let finding = violations
         .iter()
-        .find(|v| v["kind"] == "unparseable-project")
-        .unwrap_or_else(|| panic!("no unparseable-project finding in {report}"));
-    assert_eq!(finding["sub_kind"], "pre-schema");
-    let message = finding["message"].as_str().unwrap();
+        .find(|v| v["kind"] == "unmigrated")
+        .unwrap_or_else(|| panic!("no unmigrated finding in {report}"));
+    assert_eq!(finding["sub_kind"], "member-keys");
     assert!(
-        message.starts_with("failed to parse rwv.toml at ")
-            && message.contains("rwv.toml names member-entry keys an earlier release wrote"),
-        "the finding names the file and what is wrong with it: {message}"
+        finding["place"]
+            .as_str()
+            .unwrap()
+            .ends_with("projects/web-app/rwv.toml"),
+        "{finding}"
+    );
+    assert!(
+        violations
+            .iter()
+            .all(|v| v["kind"] != "unparseable-project"),
+        "the old keys are not also an unparseable project: {report}"
     );
 
     let malformed = weave_committing(
@@ -222,7 +172,7 @@ fn doctor_reports_the_old_keys_as_the_one_unparseable_project_it_repairs() {
 }
 
 #[test]
-fn doctor_fix_commits_only_the_rewrite_and_leaves_the_other_edits_in_place() {
+fn doctor_migrate_commits_only_the_rewrite_and_leaves_the_other_edits_in_place() {
     let tmp = common::tempdir().unwrap();
     let weave = weave_committing(tmp.path(), OLD_MANIFEST);
     let before = commits(&weave);
@@ -232,11 +182,9 @@ fn doctor_fix_commits_only_the_rewrite_and_leaves_the_other_edits_in_place() {
     std::fs::write(weave.project.join("notes.txt"), "kept, and edited\n").unwrap();
 
     rwv(&weave)
-        .args(["doctor", "--fix"])
+        .args(["doctor", "--migrate"])
         .assert()
-        .stdout(predicates::str::contains(
-            "rewrote what an earlier release wrote",
-        ));
+        .stdout(predicates::str::contains("[migrated] member-keys"));
 
     assert_eq!(
         commits(&weave),
@@ -278,7 +226,7 @@ fn doctor_fix_commits_only_the_rewrite_and_leaves_the_other_edits_in_place() {
 }
 
 #[test]
-fn doctor_fix_commits_only_the_manifest_while_another_file_is_staged() {
+fn doctor_migrate_commits_only_the_manifest_while_another_file_is_staged() {
     let tmp = common::tempdir().unwrap();
     let weave = weave_committing(tmp.path(), OLD_MANIFEST);
     let before = commits(&weave);
@@ -286,11 +234,9 @@ fn doctor_fix_commits_only_the_manifest_while_another_file_is_staged() {
     project_git(&weave, &["add", "notes.txt"]);
 
     rwv(&weave)
-        .args(["doctor", "--fix"])
+        .args(["doctor", "--migrate"])
         .assert()
-        .stdout(predicates::str::contains(
-            "rewrote what an earlier release wrote",
-        ));
+        .stdout(predicates::str::contains("[migrated] member-keys"));
 
     assert_eq!(commits(&weave), before + 1, "the repair is one commit");
     assert_eq!(
@@ -360,7 +306,7 @@ fn a_default_recursion_is_not_written_out() {
         "a member set back to the default loses the key; one spelled out by hand keeps it"
     );
 
-    let renamed = rewrite_pre_schema_keys(OLD_MANIFEST).unwrap().unwrap();
+    let renamed = repoweave::migrate::historical(OLD_MANIFEST);
     assert_eq!(
         renamed.matches("recurse-submodules").count(),
         1,
@@ -369,21 +315,27 @@ fn a_default_recursion_is_not_written_out() {
 }
 
 #[test]
-fn a_pre_schema_file_at_another_commit_declares_nothing() {
-    let declared = Manifest::from_other_commit(OLD_MANIFEST).expect("an old file is not refused");
+fn a_pre_schema_file_at_another_commit_is_read_through_the_migration() {
+    let declared = Manifest::at_commit(OLD_MANIFEST).expect("an old file is read, not refused");
+    assert_eq!(declared.len(), 2, "every member of it is read");
+    let server = declared
+        .iter_entries()
+        .find(|(path, _)| path.as_str() == "github/acme/server")
+        .unwrap()
+        .1;
+    assert_eq!(server.recurse_submodules, SubmoduleRecursion::Skip);
     assert!(
-        declared.is_empty() && declared.integrations.is_empty() && declared.workweave.is_none(),
-        "no member, integration or setting of it is read"
-    );
-    assert!(
-        Manifest::from_other_commit("[repositories.\"github/acme/server\"\ntype = \"git\"\n")
-            .is_err(),
+        Manifest::at_commit("[repositories.\"github/acme/server\"\ntype = \"git\"\n").is_err(),
         "a file broken for any other reason is still refused"
     );
     assert_eq!(
-        Manifest::from_other_commit(NEW_MANIFEST).unwrap().len(),
+        Manifest::at_commit(NEW_MANIFEST).unwrap().len(),
         2,
         "control: the current spelling is read in full"
+    );
+    assert!(
+        Manifest::at_commit(&format!("{OLD_MANIFEST}\n[lock]\nforgo-tag-names = true\n")).is_err(),
+        "a table below the floor is refused, not read as declaring nothing"
     );
 }
 
@@ -472,44 +424,29 @@ fn primary_and_workweave(parent: &Path) -> (Workspace, Workspace, String) {
 }
 
 #[test]
-fn a_landing_into_a_target_whose_tip_names_the_old_keys_refuses_naming_doctor_fix() {
+fn a_landing_into_a_target_whose_tip_names_the_old_keys_reads_it_through_the_migration() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _pinned) = primary_and_workweave(tmp.path());
 
-    let mut doctor = common::rwv();
-    doctor.current_dir(&ww.root).args(["doctor", "--fix"]);
-    doctor.assert().stdout(predicates::str::contains(
-        "rewrote what an earlier release wrote",
-    ));
+    let mut migrate = common::rwv();
+    migrate.current_dir(&ww.root).args(["doctor", "--migrate"]);
+    migrate
+        .assert()
+        .stdout(predicates::str::contains("[migrated] member-keys"));
     assert!(
         Manifest::from_path(&ww.project.join("rwv.toml")).is_ok(),
-        "the workweave was repaired"
+        "the workweave was migrated"
     );
     assert!(
-        Manifest::from_path(&primary.project.join("rwv.toml")).is_err(),
-        "the target was not"
+        Manifest::from_path(&primary.project.join("rwv.toml")).is_ok(),
+        "so was the target: --migrate is weave-wide"
     );
-
-    let advanced = commit_all(&ww.server, "change.txt", "workweave change\n", "ww: change");
-    common::fixture_lock(&ww.project, &[(SERVER_PATH, SERVER_URL, &advanced)]);
-    common::git_in(&ww.project, &["add", "rwv.lock"]);
-    common::git_in(&ww.project, &["commit", "-m", "lock: ww change"]);
-
-    let before = common::git_in(&primary.server, &["rev-parse", "main"]);
-    let out = common::cli::run(&["land"], &ww.root);
-    common::cli::refused(&out, State::UnparseableProjectAt);
-    assert_eq!(
-        common::git_in(&primary.server, &["rev-parse", "main"]),
-        before,
-        "a landing into a pre-schema tip moves nothing"
-    );
-    let _ = advanced;
 }
 
 #[test]
 fn the_rewrite_keeps_every_spelling_a_hand_authored_entry_can_take() {
     let inline = "[repositories]\n\"github/acme/server\" = { type = \"git\", url = \"https://github.com/acme/server.git\", version = \"main\", role = \"owned\", submodules = \"skip\" }\n";
-    let renamed = rewrite_pre_schema_keys(inline).unwrap().unwrap();
+    let renamed = repoweave::migrate::historical(inline).into_owned();
     assert_eq!(
         renamed,
         "[repositories]\n\"github/acme/server\" = { type = \"git\", url = \"https://github.com/acme/server.git\", branch = \"main\", role = \"owned\", recurse-submodules = false }\n"
@@ -517,7 +454,7 @@ fn the_rewrite_keeps_every_spelling_a_hand_authored_entry_can_take() {
     Manifest::from_toml_str(&renamed).expect("the rewrite of an inline entry loads");
 
     let dotted = "[repositories]\n\"github/acme/server\".type = \"git\"\n\"github/acme/server\".url = \"https://github.com/acme/server.git\"\n\"github/acme/server\".role = \"owned\"\n# the tracked branch\n\"github/acme/server\".version = \"main\"\n";
-    let renamed = rewrite_pre_schema_keys(dotted).unwrap().unwrap();
+    let renamed = repoweave::migrate::historical(dotted).into_owned();
     assert_eq!(
         renamed,
         dotted.replace(".version = ", ".branch = "),
@@ -526,8 +463,8 @@ fn the_rewrite_keeps_every_spelling_a_hand_authored_entry_can_take() {
     Manifest::from_toml_str(&renamed).expect("the rewrite of a dotted-key entry loads");
 
     assert_eq!(
-        rewrite_pre_schema_keys(NEW_MANIFEST).unwrap(),
-        None,
+        repoweave::migrate::historical(NEW_MANIFEST),
+        NEW_MANIFEST,
         "a file that names none is left alone"
     );
 }
@@ -535,54 +472,42 @@ fn the_rewrite_keeps_every_spelling_a_hand_authored_entry_can_take() {
 #[test]
 fn the_rewrite_declines_what_it_would_have_to_guess() {
     let both = "[repositories.\"github/acme/server\"]\ntype = \"git\"\nurl = \"https://github.com/acme/server.git\"\nversion = \"main\"\nbranch = \"dev\"\nrole = \"owned\"\n";
-    let err = rewrite_pre_schema_keys(both).unwrap_err().to_string();
-    assert!(
-        err.contains("github/acme/server") && err.contains("`version`"),
-        "{err}"
-    );
-
     let odd = "[repositories.\"github/acme/server\"]\ntype = \"git\"\nurl = \"https://github.com/acme/server.git\"\nbranch = \"main\"\nrole = \"owned\"\nsubmodules = \"sometimes\"\n";
-    let err = rewrite_pre_schema_keys(odd).unwrap_err().to_string();
-    assert!(err.contains("neither \"local\" nor \"skip\""), "{err}");
+    for (text, said) in [
+        (both, "names both `version` and its replacement"),
+        (odd, "neither \"local\" nor \"skip\""),
+    ] {
+        assert_eq!(
+            repoweave::migrate::historical(text),
+            text,
+            "a read through the migration guesses nothing either"
+        );
+        let tmp = common::tempdir().unwrap();
+        let weave = weave_committing(tmp.path(), text);
+        let before = commits(&weave);
+        let out = rwv(&weave).args(["doctor", "--migrate"]).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !out.status.success()
+                && stdout.contains("[withheld] member-keys")
+                && stdout.contains(said),
+            "{}",
+            common::cli::describe(&out)
+        );
+        assert_eq!(commits(&weave), before);
+        assert_eq!(
+            std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap(),
+            text,
+            "the file is left as it was"
+        );
+    }
 }
 
-/// A checkout an earlier release left, with old member keys and the lock
-/// merge driver that release set up, is migrated by one `rwv doctor --fix`:
-/// the keys are rewritten before the repairs that read the project run.
+/// A `[lock]` table is state older than any arm migrates: it refuses as
+/// `unmigrated` `below-floor`, naming the release that migrates it, and
+/// `rwv doctor --fix` and `rwv doctor --migrate` leave the file alone.
 #[test]
-fn one_doctor_fix_migrates_the_keys_and_the_lock_merge_driver_together() {
-    let tmp = common::tempdir().unwrap();
-    let weave = weave_committing(tmp.path(), OLD_MANIFEST);
-    std::fs::write(
-        weave.project.join(".gitattributes"),
-        "rwv.lock merge=rwv-ours\n",
-    )
-    .unwrap();
-    project_git(&weave, &["add", ".gitattributes"]);
-    project_git(&weave, &["commit", "-m", "the earlier release's driver"]);
-    project_git(&weave, &["config", "--unset", "merge.rwv-lock.driver"]);
-
-    let out = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("rewrote what an earlier release wrote")
-            && stdout.contains("lock merge driver's attribute line"),
-        "{}",
-        common::cli::describe(&out)
-    );
-    let again = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
-    assert!(
-        !String::from_utf8_lossy(&again.stdout).contains("[fixed]"),
-        "{}",
-        common::cli::describe(&again)
-    );
-}
-
-/// A `[lock]` table is older than the floor: every verb refuses it as
-/// `unmigrated` naming the release that migrates it and the line to run
-/// there, and `rwv doctor --fix` leaves the file and the history as they were.
-#[test]
-fn a_lock_table_is_refused_below_the_floor_and_doctor_fix_leaves_it() {
+fn a_retired_lock_table_is_refused_below_the_floor_and_left_alone() {
     let tmp = common::tempdir().unwrap();
     let with_lock = format!("{NEW_MANIFEST}\n[lock]\nforgo-tag-names = true\n");
     let weave = weave_committing(tmp.path(), &with_lock);
@@ -591,17 +516,20 @@ fn a_lock_table_is_refused_below_the_floor_and_doctor_fix_leaves_it() {
     let out = rwv(&weave).args(["lock"]).output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
-    assert!(stderr.contains("unmigrated below-floor"), "{stderr}");
-    assert!(stderr.contains("install rwv 0.27.2"), "{stderr}");
     assert!(
-        stderr.contains("rwv -C <checkout> doctor --fix"),
+        stderr.contains("unmigrated below-floor") && stderr.contains("rwv 0.27.2"),
         "{stderr}"
     );
 
-    rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
+    for args in [["doctor", "--fix"], ["doctor", "--migrate"]] {
+        let out = rwv(&weave).args(args).output().unwrap();
+        assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    }
     assert_eq!(commits(&weave), before);
-    let committed = project_git(&weave, &["show", "HEAD:rwv.toml"]);
-    assert!(committed.contains("[lock]"), "{committed}");
+    assert_eq!(
+        project_git(&weave, &["show", "HEAD:rwv.toml"]),
+        with_lock.trim_end()
+    );
 }
 
 /// Keys `rwv.toml` does not take refuse every verb, naming `rwv doctor --fix
@@ -763,6 +691,78 @@ fn an_uncommitted_unknown_key_is_kept_in_a_backup_before_it_is_removed() {
     );
 }
 
+/// A checkout an earlier release left, with old member keys and the lock
+/// merge driver that release set up, is migrated by one `rwv doctor
+/// --migrate`: the repairs that read the project see both migrated.
+#[test]
+fn one_doctor_migrate_migrates_the_keys_and_the_lock_merge_driver_together() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_committing(tmp.path(), OLD_MANIFEST);
+    std::fs::write(
+        weave.project.join(".gitattributes"),
+        "rwv.lock merge=rwv-ours\n",
+    )
+    .unwrap();
+    project_git(&weave, &["add", ".gitattributes"]);
+    project_git(&weave, &["commit", "-m", "the earlier release's driver"]);
+    project_git(&weave, &["config", "--unset", "merge.rwv-lock.driver"]);
+    project_git(&weave, &["config", "merge.rwv-ours.driver", "true"]);
+
+    let out = rwv(&weave).args(["doctor", "--migrate"]).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success()
+            && stdout.contains("[migrated] member-keys")
+            && stdout.contains("[migrated] lock-driver"),
+        "{}",
+        common::cli::describe(&out)
+    );
+    let again = rwv(&weave).args(["doctor", "--migrate"]).output().unwrap();
+    assert!(
+        again.status.success() && !String::from_utf8_lossy(&again.stdout).contains("[migrated]"),
+        "{}",
+        common::cli::describe(&again)
+    );
+}
+
+/// A manifest holding a retired `[workweave]` setting and a key it does not
+/// take loads after `rwv doctor --migrate` and one `rwv doctor --fix
+/// --drop-unknown-keys`: each is its own commit.
+#[test]
+fn a_migration_and_a_removal_of_an_unknown_key_each_make_one_commit() {
+    let tmp = common::tempdir().unwrap();
+    let both = format!(
+        "{}\n[workweave]\ndiscard-unrecognized = true\n",
+        NEW_MANIFEST.replace(
+            "branch = \"develop\"\n",
+            "branch = \"develop\"\nbranh = \"dev\"\n"
+        )
+    );
+    let weave = weave_committing(tmp.path(), &both);
+    let before = commits(&weave);
+
+    let migrated = rwv(&weave).args(["doctor", "--migrate"]).output().unwrap();
+    let said = String::from_utf8_lossy(&migrated.stdout);
+    assert!(said.contains("[migrated] discard-unrecognized"), "{said}");
+    let fixed = rwv(&weave)
+        .args(["doctor", "--fix", "--drop-unknown-keys"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&fixed.stdout);
+    assert!(said.contains("rwv.toml does not take"), "{said}");
+    assert!(
+        said.contains("rwv member set-branch github/acme/lib dev"),
+        "{said}"
+    );
+    assert_eq!(commits(&weave), before + 2);
+    assert_eq!(
+        project_git(&weave, &["show", "HEAD:rwv.toml"]),
+        format!("{}\n\n[workweave]", NEW_MANIFEST.trim_end()),
+        "the setting is gone and the table that held it stays"
+    );
+    Manifest::from_path(&weave.project.join("rwv.toml")).expect("both converge");
+}
+
 /// Plain `rwv doctor --fix` never removes a key `rwv.toml` does not take: it
 /// may be one a newer rwv wrote. The file, the commits and the report stand as
 /// they were, and the report names the flag that removes it.
@@ -798,63 +798,46 @@ fn plain_doctor_fix_leaves_an_unknown_key_where_it_stands() {
     );
 }
 
-/// What an earlier release wrote is rewritten by plain `--fix`, and an unknown
-/// key beside it is left.
+/// Plain `--fix` migrates nothing: a manifest with the old keys stays as it is
+/// and the report names `rwv doctor --migrate`.
 #[test]
-fn plain_doctor_fix_rewrites_the_old_keys_and_leaves_an_unknown_key() {
+fn plain_doctor_fix_leaves_the_old_keys_and_names_the_migration() {
     let tmp = common::tempdir().unwrap();
-    let both = OLD_MANIFEST.replace(
-        "version = \"develop\"\n",
-        "version = \"develop\"\nbranh = \"dev\"\n",
-    );
-    let weave = weave_committing(tmp.path(), &both);
+    let weave = weave_committing(tmp.path(), OLD_MANIFEST);
+    let before = commits(&weave);
 
-    rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
-    let kept = std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap();
-    assert!(kept.contains("branh = \"dev\""), "{kept}");
-    assert!(!kept.contains("version"), "{kept}");
+    let out = rwv(&weave).args(["doctor", "--fix"]).output().unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!out.status.success(), "{said}");
+    assert!(!said.contains("[fixed]"), "{said}");
+    assert!(
+        said.contains("unmigrated member-keys") && said.contains("rwv doctor --migrate"),
+        "{said}"
+    );
+    assert_eq!(commits(&weave), before);
+    assert_eq!(
+        std::fs::read_to_string(weave.project.join("rwv.toml")).unwrap(),
+        OLD_MANIFEST
+    );
 }
 
-/// The refused landing's choice run as printed: `rwv doctor --fix` where the
-/// target is checked out rewrites its tip's keys and commits that, and the
-/// landing then lands.
+/// The migration makes a state a landing reads migrated everywhere at once:
+/// run once from the workweave, the target's tip reads whole and the landing
+/// lands.
 #[test]
-fn the_doctor_fix_a_refused_landing_names_on_the_target_lets_it_land_again() {
+fn a_landing_lands_after_one_migration_from_the_workweave() {
     let tmp = common::tempdir().unwrap();
     let (primary, ww, _pinned) = primary_and_workweave(tmp.path());
-    common::cli::run(&["doctor", "--fix"], &ww.root);
-    assert!(Manifest::from_path(&ww.project.join("rwv.toml")).is_ok());
+    common::cli::run(&["doctor", "--migrate"], &ww.root);
     let advanced = commit_all(&ww.server, "change.txt", "workweave change\n", "ww: change");
     common::fixture_lock(&ww.project, &[(SERVER_PATH, SERVER_URL, &advanced)]);
     common::git_in(&ww.project, &["add", "rwv.lock"]);
     common::git_in(&ww.project, &["commit", "-m", "lock: ww change"]);
-    let text = common::cli::refused(
-        &common::cli::run(&["land"], &ww.root),
-        State::UnparseableProjectAt,
-    );
 
-    let place = format!("committing only that, in {}", primary.root.display());
-    let choice = text
-        .find(&place)
-        .unwrap_or_else(|| panic!("the choice names where the target is checked out: {text}"));
-    let printed = text[choice..]
-        .lines()
-        .nth(1)
-        .map(str::trim)
-        .unwrap_or_default();
-    assert_eq!(printed, "rwv doctor --fix", "{text}");
-    let args: Vec<&str> = printed["rwv ".len()..].split_whitespace().collect();
-    let fixed = common::cli::run(&args, &primary.root);
-    assert!(
-        common::cli::describe(&fixed).contains("rewrote what an earlier release wrote"),
-        "{}",
-        common::cli::describe(&fixed)
-    );
-
-    assert!(
-        Manifest::from_path(&primary.project.join("rwv.toml")).is_ok(),
-        "the target's tip was rewritten"
-    );
     common::cli::succeed(&["land", "--history", "linear"], &ww.root);
     assert_eq!(
         common::git_in(&primary.server, &["rev-parse", "main"]),
@@ -889,16 +872,16 @@ fn a_commit_hook_reading_the_working_tree_sees_the_migrated_manifest() {
     let seen = hook_reading_the_working_tree(&weave, "rwv.toml", false);
 
     rwv(&weave)
-        .args(["doctor", "--fix"])
+        .args(["doctor", "--migrate"])
         .assert()
-        .stdout(predicates::str::contains("committing only that rewrite"));
+        .stdout(predicates::str::contains("committing only that"));
 
     assert_eq!(
         std::fs::read_to_string(seen).unwrap(),
         NEW_MANIFEST,
         "the working file already holds the migration when the hook runs"
     );
-    assert!(project_git(&weave, &["log", "--format=%s", "-1"]).contains("rewrite"));
+    assert!(project_git(&weave, &["log", "--format=%s", "-1"]).contains("migrate"));
 }
 
 #[test]
@@ -910,7 +893,7 @@ fn a_refused_migration_commit_leaves_the_index_and_the_working_file_as_found() {
     let before = commits(&weave);
     hook_reading_the_working_tree(&weave, "rwv.toml", true);
 
-    rwv(&weave).args(["doctor", "--fix"]).assert().failure();
+    rwv(&weave).args(["doctor", "--migrate"]).assert().failure();
 
     assert_eq!(commits(&weave), before);
     assert_eq!(
@@ -936,7 +919,7 @@ fn a_commit_hook_sees_the_migrated_attribute_file_and_a_refusal_restores_it() {
     let before = commits(&weave);
 
     hook_reading_the_working_tree(&weave, ".gitattributes", true);
-    rwv(&weave).args(["doctor", "--fix"]).assert().failure();
+    rwv(&weave).args(["doctor", "--migrate"]).assert().failure();
     assert_eq!(commits(&weave), before);
     assert_eq!(
         project_git(&weave, &["status", "--porcelain", "--", ".gitattributes"]),
@@ -965,7 +948,7 @@ fn a_refused_migration_commit_keeps_the_version_the_operator_had_staged() {
     std::fs::write(weave.project.join("rwv.toml"), &working).unwrap();
     hook_reading_the_working_tree(&weave, "rwv.toml", true);
 
-    rwv(&weave).args(["doctor", "--fix"]).assert().failure();
+    rwv(&weave).args(["doctor", "--migrate"]).assert().failure();
 
     assert_eq!(
         project_git(&weave, &["show", ":rwv.toml"]),

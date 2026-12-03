@@ -28,8 +28,8 @@ fn two_project_weave(tmp: &Path) -> PathBuf {
         std::fs::write(
             project_dir.join("rwv.toml"),
             format!(
-                "[repositories.\"github/org/{project}\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
-                 branch = \"main\"\nrole = \"owned\"\n",
+                "history = \"linear\"\n[repositories.\"github/org/{project}\"]\ntype = \"git\"\n\
+                 url = \"file://{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
                 common::url_path(&repo_path)
             ),
         )

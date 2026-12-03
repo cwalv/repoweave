@@ -28,7 +28,7 @@ fn weave_with_member(tmp: &Path) -> PathBuf {
     std::fs::write(
         project_dir.join("rwv.toml"),
         format!(
-            "[repositories.\"github/org/repo\"]\ntype = \"git\"\nurl = \"file://{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
+            "history = \"linear\"\n[repositories.\"github/org/repo\"]\ntype = \"git\"\nurl = \"file://{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
             common::url_path(&repo)
         ),
     )
@@ -149,6 +149,7 @@ fn adopt_weave(tmp: &Path) -> AdoptWeave {
     let primary = tmp.join("ws");
     let primary_project = primary.join("projects/test-project");
     init_project(&primary_project);
+    common::record_trunk(&primary_project);
     std::fs::write(primary.join(".rwv-active"), "test-project\n").unwrap();
 
     let workweave = tmp.join(".workweaves/test-project--feat");
@@ -179,7 +180,11 @@ fn init_project(dir: &Path) {
     common::git_in(dir, &["init", "--initial-branch=main"]);
     common::git_in(dir, &["config", "user.email", "test@test.com"]);
     common::git_in(dir, &["config", "user.name", "Test"]);
-    std::fs::write(dir.join("rwv.toml"), "[repositories]\n").unwrap();
+    std::fs::write(
+        dir.join("rwv.toml"),
+        "history = \"linear\"\n[repositories]\n",
+    )
+    .unwrap();
     common::set_up_lock_driver(dir);
     common::git_in(dir, &["add", "rwv.toml"]);
     common::git_in(dir, &["commit", "-m", "init"]);

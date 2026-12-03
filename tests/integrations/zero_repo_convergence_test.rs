@@ -82,10 +82,11 @@ fn weave_with_one_member() -> Weave {
 
     std::fs::write(
         ws.join("projects/app/rwv.toml"),
-        "[repositories.\"github/acme/lib\"]\ntype = \"git\"\nurl = \"https://github.com/acme/lib.git\"\nbranch = \"main\"\nrole = \"owned\"\n",
+        "history = \"linear\"\n[repositories.\"github/acme/lib\"]\ntype = \"git\"\nurl = \"https://github.com/acme/lib.git\"\nbranch = \"main\"\nrole = \"owned\"\n",
     )
     .unwrap();
     git_init_with_commit(&ws.join("projects/app"));
+    common::record_trunk(&ws.join("projects/app"));
     std::fs::write(ws.join(".rwv-active"), "app\n").unwrap();
 
     let ctx = repoweave::workspace::WorkspaceContext::resolve_invocation(&ws, None).unwrap();
@@ -108,7 +109,7 @@ fn weave_with_one_member() -> Weave {
 fn an_emptied_membership_leaves_the_workspace_file_as_it_was() {
     let w = weave_with_one_member();
     let before = std::fs::read_to_string(w.code_workspace()).unwrap();
-    std::fs::write(w.manifest(), "[repositories]\n").unwrap();
+    std::fs::write(w.manifest(), "history = \"linear\"\n[repositories]\n").unwrap();
 
     assert!(w.vscode_findings().is_empty(), "{:#?}", w.vscode_findings());
     let (fixed, report) = w.rwv(&["doctor", "--fix"]);
@@ -138,7 +139,7 @@ fn converging_a_zero_repo_project_keeps_operator_content() {
         ),
     )
     .unwrap();
-    std::fs::write(w.manifest(), "[repositories]\n").unwrap();
+    std::fs::write(w.manifest(), "history = \"linear\"\n[repositories]\n").unwrap();
 
     let (fixed, report) = w.rwv(&["doctor", "--fix"]);
     assert!(fixed, "`doctor --fix` should succeed:\n{report}");

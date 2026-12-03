@@ -20,7 +20,6 @@ mod e2e_sync_lock_replay_test;
 mod e2e_two_workweaves_test;
 mod fetch_test;
 mod generated_file_tracked_by_target_test;
-mod history_unset_feature_target_test;
 mod keyless_recovery_test;
 mod land_abort_abandon_test;
 mod land_continue_moved_test;

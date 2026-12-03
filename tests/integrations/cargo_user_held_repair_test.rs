@@ -89,6 +89,7 @@ fn weave(root: &Path, cargo_settings: &str) -> PathBuf {
     manifest.push_str(cargo_settings);
     std::fs::write(project_dir.join("rwv.toml"), manifest).unwrap();
     git_init_with_commit(&project_dir);
+    common::record_trunk(&project_dir);
     std::fs::write(ws.join(".rwv-active"), "app\n").unwrap();
     ws
 }

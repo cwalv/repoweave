@@ -25,7 +25,7 @@ fn weave(cargo_settings: &str) -> Weave {
     let ws = tmp.path().join("ws");
     let project = ws.join("projects/app");
     std::fs::create_dir_all(&project).unwrap();
-    let mut manifest = String::new();
+    let mut manifest = String::from("history = \"linear\"\n\n");
     for (name, deps) in [
         ("alpha", "\n[dependencies]\nbeta = \"0.1\"\n"),
         ("beta", ""),
@@ -50,6 +50,7 @@ fn weave(cargo_settings: &str) -> Weave {
     manifest.push_str(cargo_settings);
     std::fs::write(project.join("rwv.toml"), manifest).unwrap();
     commit_all(&project);
+    common::record_trunk(&project);
     std::fs::write(ws.join(".rwv-active"), "app\n").unwrap();
     let path = common::cargo_stand_in_path(&tmp.path().join("bin"));
     Weave {

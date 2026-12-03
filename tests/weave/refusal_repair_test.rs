@@ -28,7 +28,7 @@ fn make_workspace(tmp: &Path, project: &str) -> PathBuf {
     let project_dir = ws.join("projects").join(project);
     std::fs::create_dir_all(&project_dir).unwrap();
     let manifest = format!(
-        "[repositories.\"github/org/repo\"]\ntype = \"git\"\nurl = \"file://{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
+        "history = \"linear\"\n[repositories.\"github/org/repo\"]\ntype = \"git\"\nurl = \"file://{}\"\nbranch = \"main\"\nrole = \"owned\"\n",
         common::url_path(&repo)
     );
     std::fs::write(project_dir.join("rwv.toml"), manifest).unwrap();
@@ -222,7 +222,11 @@ fn a_project_directory_that_is_not_a_repository_is_repaired_by_making_it_one() {
     let ws = init_weave(tmp.path(), &["a"]);
     let bare_dir = ws.join("projects/c");
     std::fs::create_dir_all(&bare_dir).unwrap();
-    std::fs::write(bare_dir.join("rwv.toml"), "[repositories]\n").unwrap();
+    std::fs::write(
+        bare_dir.join("rwv.toml"),
+        "history = \"linear\"\n[repositories]\n",
+    )
+    .unwrap();
     let create = ["workweave", "create", "--project", "c", "q"];
 
     let out = cli::run(&create, &ws);
@@ -238,11 +242,15 @@ fn a_project_directory_that_is_not_a_repository_is_repaired_by_making_it_one() {
     let out = cli::run(&create, &ws);
     let stderr = cli::refused(&out, State::MissingLockMergeDriverAttributeAbsent);
     let fixed = common::run_advised(&choice_command(&stderr, "rwv doctor --fix"), &ws);
-    assert!(fixed.status.success(), "{}", cli::describe(&fixed));
+    assert!(
+        String::from_utf8_lossy(&fixed.stdout).contains("[fixed] core: set up the lock merge"),
+        "{}",
+        cli::describe(&fixed)
+    );
 
     let out = cli::run(&create, &ws);
-    let stderr = cli::refused(&out, State::TargetUnrecorded);
-    let declared = choice_command(&stderr, "rwv branch set-mode main declared");
+    let stderr = cli::refused(&out, repoweave::refusal::RefusalKind::Unmigrated);
+    let declared = choice_command(&stderr, "rwv doctor --migrate");
     let recorded = common::run_advised(&declared, &ws);
     assert!(recorded.status.success(), "{}", cli::describe(&recorded));
 
@@ -289,7 +297,11 @@ fn clone_over_unrelated_files_is_repaired_by_allow_non_empty_dir() {
         tmp.path(),
         &["clone", bare.to_str().unwrap(), work.to_str().unwrap()],
     );
-    std::fs::write(work.join("rwv.toml"), "[repositories]\n").unwrap();
+    std::fs::write(
+        work.join("rwv.toml"),
+        "history = \"linear\"\n[repositories]\n",
+    )
+    .unwrap();
     common::git_in(&work, &["add", "."]);
     common::git_in(&work, &["config", "user.email", "test@test.com"]);
     common::git_in(&work, &["config", "user.name", "Test"]);
