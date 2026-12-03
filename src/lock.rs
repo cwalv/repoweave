@@ -908,28 +908,30 @@ pub(crate) fn lock_held(
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default(),
     )?;
-    let failure = if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() {
-        e
-    } else {
-        let cause = e.root_cause();
-        match site {
-            LockSite::Checkout => anyhow::anyhow!(
-                "rwv.lock does not parse: {cause}; `rwv lock --commit` rewrites it from the \
-                 checkouts"
-            ),
-            LockSite::Commit(commit) => anyhow::anyhow!(
-                "rwv.lock at commit {commit} does not parse: {cause}; where that commit is the \
-                 checkout's HEAD `rwv lock --commit` rewrites it from the checkouts, and no verb \
-                 rewrites an earlier commit, so the operation needs a branch whose commits hold \
-                 a lock that parses"
-            ),
-        }
+    if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() {
+        return Err(crate::check::UnparseableProjectKind::refusal(
+            e,
+            &project,
+            project_vcs().as_ref(),
+        ));
+    }
+    let cause = e.root_cause();
+    let said = match site {
+        LockSite::Checkout => format!(
+            "rwv.lock does not parse: {cause}; `rwv lock --commit` rewrites it from the checkouts"
+        ),
+        LockSite::Commit(commit) => format!(
+            "rwv.lock at commit {commit} does not parse: {cause}; where that commit is the \
+             checkout's HEAD `rwv lock --commit` rewrites it from the checkouts, and no verb \
+             rewrites an earlier commit, so the operation needs a branch whose commits hold a \
+             lock that parses"
+        ),
     };
-    Err(crate::check::UnparseableProjectKind::refusal(
-        failure,
-        &project,
-        project_vcs().as_ref(),
-    ))
+    Err(crate::diagnosis::State::UnparseableProjectMalformed
+        .of(crate::workspace::project_rel_path(&project))
+        .listing([said.as_str()])
+        .judge(project_vcs().as_ref())
+        .refused())
 }
 
 /// Refuse, before a verb writes anything, a project lock, working or at HEAD,

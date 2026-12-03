@@ -582,7 +582,6 @@ fn pull_merge_upstream_refuses_an_upstream_lock_it_cannot_read_before_it_moves()
         weave.forge_project_commit(None, Some(&new_member));
         let forge = &weave.project_forge;
         let text = std::fs::read_to_string(forge.join("rwv.lock")).unwrap();
-        // raw lock bytes: a lock this rwv's builder cannot write is the subject.
         let damaged = if truncated {
             text[..text.len() / 2].to_owned()
         } else {
@@ -592,6 +591,7 @@ fn pull_merge_upstream_refuses_an_upstream_lock_it_cannot_read_before_it_moves()
             }
             serde_json::to_string_pretty(&lock).unwrap()
         };
+        // raw lock bytes: a lock this rwv's builder cannot write is the subject.
         std::fs::write(forge.join("rwv.lock"), damaged).unwrap();
         common::git_in(forge, &["commit", "-qam", "unreadable lock"]);
         common::git_in(forge, &["push", "origin", "main"]);

@@ -22,7 +22,6 @@ impl Damage {
 fn damage(project: &Path, kind: Damage) {
     let path = project.join("rwv.lock");
     let text = std::fs::read_to_string(&path).unwrap();
-    // raw lock bytes: a lock this rwv's builder cannot write is the subject.
     let damaged = match kind {
         Damage::Newer => {
             let mut lock: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -33,6 +32,7 @@ fn damage(project: &Path, kind: Damage) {
         }
         Damage::Truncated => text[..text.len() / 2].to_owned(),
     };
+    // raw lock bytes: a lock this rwv's builder cannot write is the subject.
     std::fs::write(&path, damaged).unwrap();
 }
 

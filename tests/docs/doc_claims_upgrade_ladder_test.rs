@@ -738,7 +738,8 @@ fn step_4_run_in_order_leaves_a_committed_lock_a_landing_reads() {
         &out,
         repoweave::diagnosis::State::UnparseableProjectMalformed,
     );
-    assert!(stderr.contains("failed to parse rwv.lock"), "{stderr}");
+    assert!(stderr.contains("rwv.lock at commit"), "{stderr}");
+    assert!(stderr.contains("does not parse"), "{stderr}");
 
     succeed(primary, &["lock"]);
     succeed(primary, &["member", "pin", MEMBER, "HEAD", "--commit"]);
