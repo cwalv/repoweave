@@ -832,14 +832,13 @@ pub(crate) fn scope(
 /// where there is none. One that does not parse refuses, as every read that
 /// feeds a write does, since what is written would drop the pins it held.
 pub(crate) fn read_old_lock(project_dir: &Path) -> anyhow::Result<Option<LockFile>> {
-    lock_held(
-        LockFile::path_in(project_dir)
-            .read_to_string()
-            .ok()
-            .as_deref(),
-        project_dir,
-        LockSite::Checkout,
-    )
+    let path = LockFile::path_in(project_dir);
+    let text = match path.read_to_string() {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(anyhow::Error::new(e).context(format!("failed to read {path}"))),
+    };
+    lock_held(text.as_deref(), project_dir, LockSite::Checkout)
 }
 
 /// The lock as it stands for a verb that recomputes every pin from the
