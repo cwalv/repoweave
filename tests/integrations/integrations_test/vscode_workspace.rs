@@ -103,7 +103,7 @@ fn preserves_user_customizations_on_reactivation() {
         &project_dir,
         "test-project.code-workspace",
         r#"{
-  "rwv.generated": true,
+  "rwv.generated": {"managed": true},
   "folders": [{ "path": ".", "name": "old-name" }],
   "settings": {
     "git.autoRepositoryDetection": "subFolders",
@@ -158,7 +158,7 @@ fn deactivation_removes_generated_code_workspace_files() {
     write_file(
         root,
         "test-project.code-workspace",
-        r#"{"rwv.generated": true, "folders": []}"#,
+        r#"{"rwv.generated": {"managed": true}, "folders": []}"#,
     );
     assert!(root.join("test-project.code-workspace").exists());
 

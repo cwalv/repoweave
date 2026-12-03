@@ -1069,7 +1069,6 @@
       "required": [
         "absolute_path",
         "edits",
-        "lock_pinned_by_name",
         "path",
         "project",
         "relation",
@@ -1093,10 +1092,6 @@
               "$ref": "#/definitions/EditCounts"
             }
           ]
-        },
-        "lock_pinned_by_name": {
-          "description": "`true` when the lock entry holds a tag or branch name rather than a commit id; `rwv lock` records the commit id.",
-          "type": "boolean"
         },
         "lock_sha": {
           "type": [

@@ -27,7 +27,7 @@ fn scenario1_user_files_exclude_survives_reactivation() {
         &project_dir,
         "foundations.code-workspace",
         r#"{
-  "rwv.generated": true,
+  "rwv.generated": {"managed": true},
   "folders": [{"path": ".", "name": "foundations (primary)"}],
   "settings": {
     "git.autoRepositoryDetection": "subFolders",
@@ -118,7 +118,7 @@ fn scenario2_user_blocks_survive_activate_and_deactivate() {
         &project_dir,
         "myproject.code-workspace",
         r#"{
-  "rwv.generated": true,
+  "rwv.generated": {"managed": true},
   "folders": [{"path": ".", "name": "myproject (primary)"}],
   "settings": {
     "git.autoRepositoryDetection": "subFolders",
@@ -248,7 +248,7 @@ fn scenario3_user_extra_folder_survives_reactivation() {
         &project_dir,
         "foundations.code-workspace",
         r#"{
-  "rwv.generated": true,
+  "rwv.generated": {"managed": true},
   "folders": [
     {"path": ".", "name": "foundations (primary)"},
     {"name": "notes", "path": "../shared-notes"}
@@ -498,7 +498,7 @@ fn scenario7_deactivate_leaves_excludes_when_marker_records_none() {
         root,
         "proj.code-workspace",
         r#"{
-  "rwv.generated": true,
+  "rwv.generated": {"managed": true},
   "folders": [{"path": ".", "name": "proj (primary)"}],
   "settings": {
     "files.exclude": {".*": true, "dist": true}

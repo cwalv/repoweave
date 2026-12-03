@@ -946,55 +946,6 @@ fn lock_all_is_removed_cli_error() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn lock_resolve_versions_makes_tag_form_equal_head() {
-    // After loading a lock with `version: v1.0.0` and calling
-    // `resolve_versions(workspace_dir)`, the entry's ResolvedRevisionId compares equal
-    // to the head's ResolvedRevisionId — equality goes through canonical SHAs.
-    let tmp = common::tempdir().unwrap();
-    let root = make_workspace(tmp.path(), "ws");
-
-    let repo_path = "github/acme/server";
-    init_git_repo(&root.join(repo_path));
-    let _ = common::git()
-        .args(["tag", "v1.0.0"])
-        .current_dir(root.join(repo_path))
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com")
-        .output()
-        .unwrap();
-
-    // Hand-write a lock pinning the tag-form; resolution must populate
-    // canonical from rev-parse for the comparison to succeed.
-    let project_dir = root.join("projects").join("my-app");
-    write_manifest(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git")],
-    );
-    let lock_path = project_dir.join("rwv.lock");
-    common::fixture_lock(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git", "v1.0.0")],
-    );
-
-    let lock = repoweave::manifest::LockFile::from_path(&lock_path).unwrap();
-    let (resolved_lock, failures) = lock.resolve_versions(&repoweave::views::Views::new(), &root);
-    assert!(
-        failures.is_empty(),
-        "resolution should succeed: {failures:?}"
-    );
-
-    let head = repoweave::views::Views::new()
-        .head(&*repoweave::git::git_vcs(), &root.join(repo_path))
-        .unwrap();
-    let entry = &resolved_lock.repo_map()
-        [&repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal")];
-    assert_eq!(
-        entry.version, head,
-        "tag-form lock entry should be == HEAD after resolve_versions"
-    );
-}
-
-#[test]
 fn lock_resolve_versions_unknown_revision_returns_failure() {
     // A lock pinning a nonexistent revision is reported in the failures list
     // and the entry is left as-is so callers can craft a meaningful error.
@@ -1015,7 +966,7 @@ fn lock_resolve_versions_unknown_revision_returns_failure() {
         &[(
             repo_path,
             "https://github.com/acme/server.git",
-            "v9.9.9-nonexistent",
+            "cccccccccccccccccccccccccccccccccccccccc",
         )],
     );
 
@@ -1029,7 +980,7 @@ fn lock_resolve_versions_unknown_revision_returns_failure() {
     );
     assert_eq!(
         failures[0].1.as_str(),
-        "v9.9.9-nonexistent",
+        "cccccccccccccccccccccccccccccccccccccccc",
         "raw version preserved in failure tuple"
     );
     assert!(
@@ -1170,79 +1121,6 @@ fn lock_commit_flag_skips_when_lock_unchanged() {
 // ---------------------------------------------------------------------------
 // 13. SME reproducer: tag-form lock + HEAD at tag commit reports `ok`
 // ---------------------------------------------------------------------------
-
-#[test]
-fn status_ok_when_lock_pins_tag_at_current_head() {
-    // From SME's gc-wisp-mdcj: a workspace where rwv.lock has
-    // `"version": "v0.3.3"` for repoweave and HEAD is at the v0.3.3 commit
-    // should report `ok` (not `ahead`).
-    let tmp = common::tempdir().unwrap();
-    let root = make_workspace(tmp.path(), "ws");
-
-    let repo_path = "github/acme/server";
-    init_git_repo(&root.join(repo_path));
-    let _ = common::git()
-        .args(["tag", "v0.3.3"])
-        .current_dir(root.join(repo_path))
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com")
-        .output()
-        .unwrap();
-
-    let project_dir = root.join("projects").join("my-app");
-    write_manifest(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git")],
-    );
-    // The reproducer pinned a tag rather than a SHA.
-    common::fixture_lock(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git", "v0.3.3")],
-    );
-
-    rwv_cmd()
-        .arg("status")
-        .current_dir(&root)
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("[ok]"))
-        .stdout(predicate::str::contains("[ahead]").not());
-}
-
-#[test]
-fn check_locked_ok_when_lock_pins_tag_at_current_head() {
-    // Same scenario as the status test, but exercising `rwv doctor --locked`.
-    // Should exit 0 (no drift) and not flag the entry as `tip ≠ lock`.
-    let tmp = common::tempdir().unwrap();
-    let root = make_workspace(tmp.path(), "ws");
-
-    let repo_path = "github/acme/server";
-    init_git_repo(&root.join(repo_path));
-    let _ = common::git()
-        .args(["tag", "v0.3.3"])
-        .current_dir(root.join(repo_path))
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com")
-        .output()
-        .unwrap();
-
-    let project_dir = root.join("projects").join("my-app");
-    write_manifest(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git")],
-    );
-    common::fixture_lock(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git", "v0.3.3")],
-    );
-
-    rwv_cmd()
-        .args(["doctor", "--locked"])
-        .current_dir(&project_dir)
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(": ok"));
-}
 
 // ---------------------------------------------------------------------------
 // 15. --commit flag: multi-repo summary message
@@ -1479,7 +1357,7 @@ fn resolve_versions_surfaces_unknown_ref_in_failures() {
         &[(
             repo_path,
             "https://github.com/acme/server.git",
-            "deadbeef-not-a-real-ref",
+            "cccccccccccccccccccccccccccccccccccccccc",
         )],
     );
 
@@ -1492,48 +1370,9 @@ fn resolve_versions_surfaces_unknown_ref_in_failures() {
     );
     assert_eq!(failures.len(), 1);
     assert_eq!(failures[0].0, repo);
-    assert_eq!(failures[0].1.as_str(), "deadbeef-not-a-real-ref");
-}
-
-/// A lock read back with a tag-form entry and written again records the
-/// commit the tag resolved to. Every writer holds resolved values, so this is
-/// the one place a name could survive a write.
-#[test]
-fn a_resolved_tag_form_entry_is_written_back_as_its_commit_id() {
-    let tmp = common::tempdir().unwrap();
-    let root = make_workspace(tmp.path(), "ws");
-    let repo_path = "github/acme/server";
-    let sha = init_git_repo(&root.join(repo_path));
-    common::git_in(root.join(repo_path), &["tag", "v1.0.0"]);
-
-    let project_dir = root.join("projects").join("my-app");
-    write_manifest(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git")],
-    );
-    let lock_path = project_dir.join("rwv.lock");
-    common::fixture_lock(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git", "v1.0.0")],
-    );
-
-    let lock = repoweave::manifest::LockFile::from_path(&lock_path).unwrap();
-    let (resolved, _failures) = lock.resolve_versions(&repoweave::views::Views::new(), &root);
-    // A scratch directory rather than a scratch file name: what is under test
-    // is the serialized round-trip, and `write_lock` publishes a lock file
-    // rather than arbitrary bytes at an arbitrary path.
-    let out_dir = project_dir.join("roundtrip");
-    std::fs::create_dir_all(&out_dir).unwrap();
-    let out_path = out_dir.join("rwv.lock");
-    repoweave::lock::write_lock_in(&repoweave::views::Views::new(), &resolved, &out_dir).unwrap();
-    let reparsed = repoweave::manifest::LockFile::from_path(&out_path).unwrap();
-    let entry = &reparsed.repo_map()
-        [&repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal")];
     assert_eq!(
-        entry.version.as_str(),
-        sha.as_str(),
-        "a resolved entry must be written as its commit id, got: {}",
-        std::fs::read_to_string(&out_path).unwrap()
+        failures[0].1.as_str(),
+        "cccccccccccccccccccccccccccccccccccccccc"
     );
 }
 

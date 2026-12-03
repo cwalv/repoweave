@@ -263,11 +263,10 @@ fn the_projectless_report_names_what_the_directory_holds_and_a_remedy_the_state_
         .unwrap_or_else(|| panic!("the text report must name the directory:\n{text}"));
     assert!(
         line.contains("holds 1 entry (notes.txt)")
-            && line.contains("rwv.toml")
+            && line.contains("--adopt-project-repo")
             && line.contains("remove the directory"),
         "the line must say what it holds and what to do next: {line}"
     );
-    assert!(!line.contains("rwv init"), "{line}");
 
     common::rwv()
         .args(["doctor", "--all", "--fix"])

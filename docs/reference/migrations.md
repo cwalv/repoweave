@@ -63,4 +63,6 @@ older than the floor is refused with the release that migrates it.
 | Subject | Name | Written by | Route |
 |---|---|---|---|
 | a table of `rwv.toml` | `lock` | 0.17.0–0.23.0 | rwv 0.27.2: `rwv -C <checkout> doctor --fix` |
+| a field of `rwv.lock` | `workweave` | 0.1.0–0.16.0 | none: it reads as damage |
+| a workweave branch shaped | `<project>--<name>/<segment>` | 0.1.0–0.15.0 | rwv 0.25.0: `rwv doctor --fix --all` |
 

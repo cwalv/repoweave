@@ -1,7 +1,7 @@
 //! The claims `docs/reference/vcs-errors.md` makes about `checkout-unreadable`,
 //! `vcs-failed` and an ambiguous `refused`, driven through the shipped binary.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::common;
 
@@ -117,51 +117,4 @@ fn git_that_stops_starting_mid_run_is_vcs_failed_with_the_operating_systems_acco
         assert!(text.contains(detail), "{detail}: {text}");
         assert!(!text.contains("records do not read"), "{detail}: {text}");
     }
-}
-
-fn lock_pinning_a_name_two_refs_answer_to(root: &Path, lib: &Path) -> (String, String) {
-    let url = common::file_url(common::git_in(lib, &["remote", "get-url", "origin"]));
-    let tag_commit = common::git_in(lib, &["rev-parse", "HEAD"]);
-    std::fs::write(lib.join("b"), "b").unwrap();
-    common::git_in(lib, &["add", "."]);
-    common::git_in(lib, &["commit", "-m", "b"]);
-    let branch_commit = common::git_in(lib, &["rev-parse", "HEAD"]);
-    common::git_in(lib, &["tag", "same", &tag_commit]);
-    common::git_in(lib, &["branch", "same", &branch_commit]);
-    common::fixture_lock(&root.join("projects/app"), &[(LIB, &url, "same")]);
-    (tag_commit, branch_commit)
-}
-
-/// A lock pinning a name that is both a tag and a branch naming different
-/// commits is refused with both meanings in full spelling and their commits;
-/// `rwv member pin <repo> <full-commit-id>` clears it and exits 0.
-#[test]
-fn an_ambiguous_lock_pin_lists_both_meanings_and_a_full_commit_pin_clears_it() {
-    let (_ws, root, lib) = weave();
-    let (tag_commit, branch_commit) = lock_pinning_a_name_two_refs_answer_to(&root, &lib);
-
-    let refused = common::cli::run(&["update"], &root);
-    assert!(
-        !refused.status.success(),
-        "{}",
-        common::cli::describe(&refused)
-    );
-    let text = stderr_of(&refused);
-    assert!(
-        text.contains(&format!(
-            "the lock's revision 'same' names more than one commit: refs/heads/same ({}), refs/tags/same ({}); spell the one you mean in full",
-            &branch_commit[..12],
-            &tag_commit[..12]
-        )),
-        "{text}"
-    );
-
-    common::cli::succeed(&["member", "pin", LIB, &branch_commit], &root);
-    common::cli::succeed(&["update"], &root);
-    let status = common::cli::succeed(&["status"], &root);
-    assert!(
-        String::from_utf8_lossy(&status.stdout).contains("[ok]"),
-        "{}",
-        common::cli::describe(&status)
-    );
 }

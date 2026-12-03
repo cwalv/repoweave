@@ -1006,7 +1006,7 @@ pub fn run() -> anyhow::Result<()> {
                      the verb without `--force` and read the refusal it prints."
                 );
             }
-            if let Some(line) = crate::removed_spellings::for_parse_error(
+            if let Some(line) = crate::migrate::removed_spellings::for_parse_error(
                 &err,
                 &std::env::args_os().collect::<Vec<_>>(),
             ) {

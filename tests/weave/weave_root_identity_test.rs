@@ -830,7 +830,7 @@ fn doctor_reports_a_distinct_marker_unverifiable_finding_per_defect() {
         "got: {legacy_line}"
     );
     assert!(
-        unreadable_line.contains("failed to parse"),
+        unreadable_line.contains("is not a workweave marker this release reads"),
         "got: {unreadable_line}"
     );
     assert_ne!(

@@ -75,7 +75,6 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unparseable-project`](#unparseable-project) / `malformed` | Error | Report-only |
 | [`pin`](#pin) / `none`, `unreachable`, `behind`, `unpinned`, `diverged` | Error | Report-only |
 | [`pin`](#pin) / `ahead` | Warning | Report-only |
-| [`lock-pinned-by-name`](#lock-pinned-by-name) | Warning | Report-only |
 | [`ignored-manifest-key`](#ignored-manifest-key) | Warning | Report-only |
 | [`listed-known-key`](#listed-known-key) | Warning | Report-only |
 | [`head-unreadable`](#head-unreadable) | Error | Report-only |
@@ -509,21 +508,6 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 
-### `lock-pinned-by-name`
-
-**Warning. Report-only.** An `rwv.lock` entry holds a tag or branch name where a
-commit id belongs. The entry resolves to wherever the name points now, and to
-nothing once the name is gone, so it pins nothing. `path` names the repo,
-`project` the lock's project, and `version` the name the entry holds. An entry
-holding a full commit id raises nothing, and a lock that is absent or clean of
-names raises nothing.
-
-`rwv status` marks the same entry (`lock_pinned_by_name` in `--json`), and
-`rwv doctor --locked` prints the same warning beside the entry. `rwv clone`,
-`rwv update` and `rwv sync` warn about it on stderr and proceed.
-
-**What to do:** run `rwv lock`, which records the commit id each name points at.
-
 ### `ignored-manifest-key`
 
 **Warning. Report-only.** The project's `rwv.toml` holds a key this rwv does
@@ -613,8 +597,9 @@ One that holds something is reported with its entry count and first names, and
 is left. If it is a repository, `rwv init <project> --history
 <linear|merge|ff-only> --adopt-project-repo` makes it the project and `rwv
 member add --adopt <path> --role <role>` declares each member it lists;
-otherwise move what you want out and remove the directory. A bare `rwv init`
-mints the directory, and refuses one that is already there. The finding carries
+otherwise move what you want out, remove the directory, and `rwv init <project>
+--history <linear|merge|ff-only>` makes the project. A bare `rwv init` mints the
+directory, and refuses one that is already there. The finding carries
 `entry_count` and `first_entries`.
 
 ### `unnameable-project`

@@ -895,20 +895,13 @@ impl std::error::Error for PreSchemaManifest {
 /// Keys an earlier release read and this one does not, each with why it went.
 /// A retired name is never given a new meaning: a release that still reads it
 /// would read the new value with the old one. `rwv doctor --fix` removes them.
-const RETIRED_KEYS: &[(&[&str], &str)] = &[
-    (
-        &["lock"],
-        "the `[lock]` table was retired: rwv.lock always records commit ids, so there is \
-         nothing left to configure",
-    ),
-    (
-        &["workweave", "discard-unrecognized"],
-        "`discard-unrecognized` in `[workweave]` was retired: removing what nothing declares \
+const RETIRED_KEYS: &[(&[&str], &str)] = &[(
+    &["workweave", "discard-unrecognized"],
+    "`discard-unrecognized` in `[workweave]` was retired: removing what nothing declares \
          disposable at a workweave's root is asked for on each run, with \
          `--discard-unrecognized` on `rwv workweave delete`, or on the continue of a stopped \
          `rwv land --retire`",
-    ),
-];
+)];
 
 /// The retired keys `content` holds, each with why it went; empty when
 /// `content` is not TOML.
@@ -2619,6 +2612,11 @@ impl Manifest {
                     .with_context(|| format!("failed to read {}", path.display()));
             }
         };
+        if let Some(earlier) =
+            crate::migrate::recognize(crate::migrate::Subject::Manifest(&content))
+        {
+            return Err(earlier.refusal(path));
+        }
         Self::from_toml_str(&content).map_err(|e| match e.downcast::<PreSchemaManifest>() {
             Ok(pre_schema) => anyhow::Error::new(PreSchemaManifest {
                 path: Some(path.to_path_buf()),
@@ -2707,6 +2705,10 @@ impl Manifest {
             Ok(_) => None,
             Err(e) => Some(e),
         };
+        if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::Manifest(content))
+        {
+            return Err(earlier.refusal(Path::new(Self::FILE_NAME)));
+        }
         let keys = pre_schema_keys(content);
         if !keys.is_empty() {
             return Err(anyhow::Error::new(PreSchemaManifest {
@@ -3108,7 +3110,7 @@ impl LockFile {
     /// The remedy for any `rwv.lock` parse failure.
     ///
     /// The lock is fully derived state — see [`crate::lock::generate_lock`] —
-    /// so an old YAML-era lock, truncation, and hand damage all have the same
+    /// so truncation and hand damage have the same
     /// fix: regenerate it, rather than diagnose the specific cause.
     pub fn unparseable_hint() -> String {
         "rwv.lock could not be parsed; restore it from version control, or run `rwv lock` to write \
@@ -3129,7 +3131,9 @@ impl LockFile {
     pub fn from_json_str(content: &str) -> anyhow::Result<Self> {
         serde_json::from_str(content).map_err(|e| {
             let unknown = Self::unknown_fields(content);
+            let earlier = crate::migrate::recognize(crate::migrate::Subject::Lock(content));
             let newer = match unknown.as_slice() {
+                _ if earlier.is_some() => None,
                 [] => unknown_value_remedy("rwv.lock", &format!("{e:#}")),
                 _ => Some(format!(
                     "rwv.lock holds {}, which this rwv does not read: {}",
@@ -3687,7 +3691,7 @@ role = "owned"
     "github/acme/server": {
       "type": "git",
       "url": "https://github.com/acme/server.git",
-      "version": "abc123def456"
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   }
 }
@@ -3889,20 +3893,30 @@ role = "owned"
         assert!(result.is_err(), "lock without repositories should fail");
     }
 
-    /// A lock from before the `workweave` field was dropped must not parse
-    /// as if the field were merely absent — `deny_unknown_fields` turns a
-    /// stale key into a hard error rather than a silent drop.
+    /// The `workweave` field an earlier release wrote is damage the lock's
+    /// own route repairs, not a newer release's field.
     #[test]
-    fn lock_from_path_rejects_legacy_workweave_key() {
+    fn a_lock_with_the_workweave_field_is_malformed_not_newer() {
         let dir = crate::tempdir().unwrap();
         let path = dir.path().join("rwv.lock");
         std::fs::write(&path, r#"{"workweave": "hotfix-42", "repositories": {}}"#).unwrap();
 
-        let result = LockFile::from_path(&path);
+        let err = LockFile::from_path(&path).unwrap_err();
+        assert!(err.downcast_ref::<NewerRwvLock>().is_none(), "{err:#}");
         assert!(
-            result.is_err(),
-            "a lock carrying the retired workweave key must be rejected, not silently accepted"
+            format!("{err:#}").contains(&LockFile::unparseable_hint()),
+            "{err:#}"
         );
+    }
+
+    #[test]
+    fn a_lock_field_no_release_wrote_is_a_newer_releases() {
+        let dir = crate::tempdir().unwrap();
+        let path = dir.path().join("rwv.lock");
+        std::fs::write(&path, r#"{"later": 1, "repositories": {}}"#).unwrap();
+
+        let err = LockFile::from_path(&path).unwrap_err();
+        assert!(err.downcast_ref::<NewerRwvLock>().is_some(), "{err:#}");
     }
 
     // ========================================================================
@@ -3949,18 +3963,19 @@ role = "owned"
     }
 
     #[test]
-    fn a_retired_lock_table_is_refused_as_retired_with_the_fix_named() {
+    fn a_lock_table_is_refused_as_unmigrated_below_the_floor_naming_its_bridge() {
         for table in ["[lock]\n", "[lock]\nforgo-tag-names = true\n"] {
             let err = Manifest::from_toml_str(table).unwrap_err();
+            assert_eq!(
+                crate::refusal::kind_of(&err),
+                Some(crate::refusal::RefusalKind::Unmigrated)
+            );
             let msg = format!("{err:#}");
             assert!(
-                msg.contains("`[lock]` table was retired")
-                    && msg.contains("`rwv doctor --fix` removes it"),
-                "refusal should say the table was retired and to delete it, got: {msg}"
-            );
-            assert!(
-                !msg.contains("will not rewrite"),
-                "a refusal that names its own repair does not say rwv will not rewrite, got: {msg}"
+                msg.contains("unmigrated below-floor")
+                    && msg.contains("rwv 0.27.2")
+                    && msg.contains("rwv -C <checkout> doctor --fix"),
+                "{msg}"
             );
         }
     }

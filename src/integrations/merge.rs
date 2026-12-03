@@ -474,12 +474,10 @@ impl JsonMarker for XRepoweaveMarker {
     const KEY: &'static str = "x-repoweave";
 }
 
-/// The legacy JSON marker key, used by vscode-workspace.
+/// The JSON marker key vscode-workspace writes.
 ///
-/// Kept because `rwv.generated` is the vscode precedent the joint doc names;
-/// changing the key would orphan every committed `.code-workspace` from prior
-/// versions. (rwv is alpha and migrations are operator-handled — but vscode's
-/// marker was already explicit, so no migration is needed here.)
+/// `rwv.generated` is the vscode precedent the joint doc names; changing the
+/// key would orphan every committed `.code-workspace`.
 pub struct RwvGeneratedMarker;
 impl JsonMarker for RwvGeneratedMarker {
     const KEY: &'static str = "rwv.generated";
@@ -522,7 +520,6 @@ impl<M: JsonMarker> JsonDoc<M> {
     }
 
     fn marker_value() -> serde_json::Value {
-        // The richer object form. has_marker tolerates a plain `true`.
         serde_json::json!({ "managed": true })
     }
 
@@ -714,7 +711,6 @@ impl<M: JsonMarker> ManagedDoc for JsonDoc<M> {
     fn has_marker(&self, _owned_keys: &[KeyPath]) -> bool {
         match self.root.get(M::KEY) {
             None => false,
-            Some(serde_json::Value::Bool(b)) => *b,
             Some(serde_json::Value::Object(m)) => {
                 m.get("managed").and_then(|v| v.as_bool()).unwrap_or(false)
             }
@@ -2319,25 +2315,16 @@ mod tests {
         }
 
         #[test]
-        fn vscode_marker_accepted_as_bool() {
-            // RwvGeneratedMarker: existing on-disk shape is `rwv.generated: true`.
-            // has_marker must recognize a plain bool true.
+        fn a_bare_true_is_no_ownership_marker() {
             let dir = crate::tempdir().unwrap();
-            let path = write_file(
-                &dir,
-                "foo.code-workspace",
-                r#"{
+            let text = r#"{
   "rwv.generated": true,
   "folders": [{"path": ".", "name": "x (primary)"}]
-}"#,
-            );
-            // strip_deactivate must NOT no-op — marker is present (as bool).
+}"#;
+            let path = write_file(&dir, "foo.code-workspace", text);
             let owned_keys = vec![kp(&["folders"])];
             strip_deactivate::<JsonDoc<RwvGeneratedMarker>>(&path, &owned_keys).unwrap();
-            assert!(
-                !path.exists(),
-                "file should be deleted (was only owned-key content)"
-            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
 
         #[test]

@@ -865,9 +865,9 @@ fn a_delete_stopped_by_a_standalone_clone_runs_after_the_repair_it_names() {
 }
 
 /// A member holding a branch below the name a workweave's branch takes,
-/// `<project>--<workweave>/<segment>`, refuses the create as
-/// `pre-flat-branch-shape`, routes to its page, names that branch and the
-/// release to step through, and leaves no workweave behind.
+/// `<project>--<workweave>/<segment>`, refuses the create as `unmigrated`
+/// below the floor, names the release to step through and the line to run
+/// there, and leaves no workweave behind.
 #[test]
 fn a_branch_in_the_pre_flat_shape_refuses_a_create_with_its_route() {
     let tmp = common::tempdir().unwrap();
@@ -879,16 +879,17 @@ fn a_branch_in_the_pre_flat_shape_refuses_a_create_with_its_route() {
         .current_dir(&ws)
         .output()
         .unwrap();
-    let stderr = common::cli::refused(&out, RefusalKind::PreFlatBranchShape);
-    assert!(stderr.contains("web-app--old/x"), "{stderr}");
-    assert!(stderr.contains("`web-app--old/<segment>`"), "{stderr}");
-    assert!(stderr.contains("Install rwv 0.25.0"), "{stderr}");
+    let stderr = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(stderr.contains("unmigrated below-floor"), "{stderr}");
+    assert!(stderr.contains("`<project>--<name>/<segment>`"), "{stderr}");
+    assert!(stderr.contains("install rwv 0.25.0"), "{stderr}");
+    assert!(stderr.contains("rwv doctor --fix --all"), "{stderr}");
     assert!(!stderr.contains('{'), "{stderr}");
     assert!(!tmp.path().join(".workweaves/web-app--old").exists());
 }
 
-/// The refusal's exit for a branch the operator made in that shape: renamed
-/// out of the way, as the refusal says it may be, the create it refused runs.
+/// A branch the operator made in that shape, renamed out of the way, lets the
+/// create it refused run.
 #[test]
 fn a_hand_made_branch_in_the_pre_flat_shape_renamed_away_lets_the_create_run() {
     let tmp = common::tempdir().unwrap();
@@ -900,11 +901,7 @@ fn a_hand_made_branch_in_the_pre_flat_shape_renamed_away_lets_the_create_run() {
         .current_dir(&ws)
         .output()
         .unwrap();
-    let stderr = common::cli::refused(&out, RefusalKind::PreFlatBranchShape);
-    assert!(
-        stderr.contains("a branch you made yourself is yours to rename or delete"),
-        "{stderr}"
-    );
+    common::cli::refused(&out, RefusalKind::Unmigrated);
 
     common::git_in(&member, &["branch", "-m", "web-app--old/x", "mine-x"]);
     let out = rwv()
@@ -979,6 +976,6 @@ fn a_branch_in_the_pre_flat_shape_refuses_an_update_placing_a_member() {
         .current_dir(&ww_dir)
         .output()
         .unwrap();
-    let stderr = common::cli::refused(&out, RefusalKind::PreFlatBranchShape);
-    assert!(stderr.contains("web-app--w/x"), "{stderr}");
+    let stderr = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(stderr.contains("unmigrated below-floor"), "{stderr}");
 }

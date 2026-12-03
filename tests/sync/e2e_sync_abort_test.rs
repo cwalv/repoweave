@@ -869,44 +869,6 @@ fn abort_json_with_no_operation_recorded_is_refused_with_an_empty_stdout() {
 // rwv land — tag-form lock freshness (mirrors check_test.rs §8)
 // ---------------------------------------------------------------------------
 
-/// Add a lightweight tag at HEAD in `repo`.
-fn git_tag(repo: &Path, tag: &str) {
-    common::git_in(
-        repo,
-        &[
-            "-c",
-            "user.email=test@test.com",
-            "-c",
-            "user.name=Test",
-            "tag",
-            tag,
-        ],
-    );
-}
-
-/// sync proceeds when the source lock is pinned by a tag that resolves to the source HEAD.
-/// Regression test: before the fix, this spuriously produced "source lock is stale".
-#[test]
-fn land_proceeds_when_source_lock_tag_matches_head() {
-    let tmp = common::tempdir().unwrap();
-    let (primary, ww, _c1) = make_shared_workspaces(tmp.path());
-
-    // Tag primary's server at its current HEAD and update the source lock to the tag name.
-    git_tag(&primary.server_dir, "v1.0.0");
-    common::fixture_lock(&primary.project_dir, &[(SERVER_PATH, SERVER_URL, "v1.0.0")]);
-    common::git_in(&primary.project_dir, &["add", "rwv.lock"]);
-    common::git_in(
-        &primary.project_dir,
-        &["commit", "-m", "lock: pin v1.0.0 (tag form)"],
-    );
-
-    rwv()
-        .args(["land"])
-        .current_dir(&ww.root)
-        .assert()
-        .success();
-}
-
 /// sync proceeds when the source lock is pinned by a SHA that equals the source HEAD.
 /// Regression guard: SHA-form should always have worked; this ensures it still does.
 #[test]

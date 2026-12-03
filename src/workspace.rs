@@ -2294,10 +2294,7 @@ impl MarkerDefect<PathBuf> {
             MarkerDefect::Unreadable {
                 detail,
                 stores: TreeStores::Own,
-            } => format!(
-                "{detail}. Or delete {} to adopt this tree as a standalone weave.",
-                marker_path
-            ),
+            } => format!("{detail}; or delete it to adopt this tree as a standalone weave."),
             MarkerDefect::Unreadable {
                 detail,
                 stores: TreeStores::Linked { weave },
@@ -2415,6 +2412,28 @@ fn observe_marker(marker_path: &StatePath) -> MarkerPresence {
         ),
         project_hint,
     )
+}
+
+/// What the `.rwv-workweave` file at a directory is, for the verb that
+/// records the directory as a workweave.
+pub(crate) enum MarkerHeld {
+    /// No file, a damaged one, or one an arm of `rwv doctor --migrate`
+    /// migrates: a current marker may be written over it.
+    Unusable,
+    Usable(WorkweaveMarker),
+    /// A newer release's: refused, never written over.
+    Newer,
+}
+
+pub(crate) fn marker_held(dir: &Path) -> MarkerHeld {
+    match observe_marker(&WorkweaveMarker::path_in(dir)) {
+        MarkerPresence::Usable(marker) => MarkerHeld::Usable(marker),
+        MarkerPresence::Defective {
+            defect: MarkerDefect::Newer { .. },
+            ..
+        } => MarkerHeld::Newer,
+        MarkerPresence::Absent | MarkerPresence::Defective { .. } => MarkerHeld::Unusable,
+    }
 }
 
 /// The detail of a `.rwv-workweave` marker at `dir` that nothing repairs.

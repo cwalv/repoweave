@@ -407,7 +407,7 @@ src/workspace/reconcile.rs	stale-registry-entry	tests/doctor/state_hygiene_test.
 src/workspace/root_identity.rs	weave-root-identity-conflict	-	1
 src/workweave.rs	(untokened:environment-passthrough)	-	1
 src/workweave.rs	(untokened:hook-input)	-	4
-src/workweave.rs	(untokened:internal-invariant)	-	2
+src/workweave.rs	(untokened:internal-invariant)	-	1
 src/workweave.rs	(untokened:owed)	-	1
 src/workweave.rs	(untokened:tally)	-	2
 src/workweave.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
@@ -419,7 +419,6 @@ src/workweave.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	name taken	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1
 src/workweave.rs	no-such-workweave	-	1
-src/workweave.rs	pre-flat-branch-shape	tests/weave/workweave_idempotent_test.rs	1
 src/workweave.rs	registry-path-disagreement	tests/weave/workweave_registry_test.rs	2
 src/workweave.rs	repo-without-commits	tests/weave/refusal_repair_test.rs	1
 src/workweave.rs	stale-registry-entry	tests/doctor/state_hygiene_test.rs	4

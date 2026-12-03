@@ -9122,7 +9122,8 @@ impl CheckViolation {
                          {project} --history <linear|merge|ff-only> --adopt-project-repo` \
                          makes it the project and `rwv member add --adopt <path> --role <role>` \
                          declares each member it lists; otherwise move what you want out and \
-                         remove the directory",
+                         remove the directory, then `rwv init {project} --history \
+                         <linear|merge|ff-only>` makes the project",
                         if entry_count == 1 { "y" } else { "ies" },
                         first_entries.join(", "),
                     )

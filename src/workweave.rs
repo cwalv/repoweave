@@ -28,10 +28,6 @@
 //!   orphans. Silent auto-adoption in read paths is deliberately not done —
 //!   adoption is a doctor act with the operator's consent.
 
-/// The newest release that still migrates the pre-flat workweave branch shape
-/// `{project}--{workweave}/<segment>`.
-const PRE_FLAT_BRIDGE: &str = "0.25.0";
-
 use crate::cli::consent::{
     DiscardUncommittedConsent, DiscardUnlandedConsent, DiscardUnpublishedConsent,
     DiscardUnrecognizedConsent,
@@ -1842,38 +1838,23 @@ pub(crate) fn birth_ephemeral_worktree(
     let store = store_behind(vcs, views, source_repo);
     let raw = ephemeral.to_raw();
 
-    // Classify the D/F collision before asking git, so it surfaces as a
-    // migration error naming a command rather than as `fatal: cannot lock
-    // ref`. git cannot hold both `refs/heads/p--ww` and `refs/heads/p--ww/x`,
-    // so any pre-flat-name branch in this namespace blocks the flat one.
+    // git cannot hold both `refs/heads/p--ww` and `refs/heads/p--ww/x`, so a
+    // branch of the shape an earlier release gave a workweave blocks the flat
+    // one; it is refused before git answers `fatal: cannot lock ref`.
     let view = views.store(vcs, &store)?;
     let occupied: Vec<RawRefName> = view
         .names_starting(raw.as_str())
         .into_iter()
         .filter(|b| is_this_workweaves_namespace(b, ephemeral) && b != &raw)
         .collect();
-    if !occupied.is_empty() {
-        crate::refuse!(
-            RefusalKind::PreFlatBranchShape,
-            "cannot create branch `{ephemeral}` in {store}: {n} branch(es) already occupy \
-             its namespace, and git cannot hold both `refs/heads/{ephemeral}` and \
-             `refs/heads/{ephemeral}/...`:\n  {list}\n\n\
-             These carry the shape `{ephemeral}/<segment>` an earlier release gave a \
-             workweave's branches; rwv {bridge} is the newest release that migrates it. \
-             Install rwv {bridge}, run `rwv doctor --fix --all` until `rwv doctor --all` \
-             reports clean, then install this release again; a branch you made yourself is \
-             yours to rename or delete.",
-            store = store.display(),
-            n = occupied.len(),
-            bridge = PRE_FLAT_BRIDGE,
-            list = occupied
-                .iter()
-                .map(|b| b.as_str().to_owned())
-                .collect::<Vec<_>>()
-                .join("\n  "),
-        );
+    if let Some(earlier) = occupied.first().and_then(|branch| {
+        crate::migrate::recognize(crate::migrate::Subject::WeaveBranch {
+            flat: raw.as_str(),
+            observed: branch.as_str(),
+        })
+    }) {
+        return Err(earlier.refusal(&store));
     }
-
     if policy == BranchPolicy::Fresh {
         if let Some(tip) = view.resolved_tip(&raw) {
             if tip != start {
@@ -2313,14 +2294,15 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             .judge(project_vcs.as_ref())
             .refused());
         }
-        if rename_duplicate_claimant(views, primary_root, project, name, &workweave_dir)? {
-            let marker = WorkweaveMarker::read(&workweave_dir)?.ok_or_else(|| {
-                crate::untokened!(
-                    InternalInvariant,
-                    "{} lost its marker as it was named",
-                    workweave_dir.display()
-                )
-            })?;
+        if let Some(marker) = adopt_in_place(
+            views,
+            primary_root,
+            source_root,
+            project,
+            name,
+            &workweave_dir,
+            Exit::from_directory(placement),
+        )? {
             workweave_index::record_workweave(
                 primary_root,
                 project,
@@ -2329,8 +2311,8 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
                 marker.parent().clone(),
             )?;
             eprintln!(
-                "rwv workweave create: named the workweave at {} `{name}`, which no other \
-                 record claims, and returned it as it is",
+                "rwv workweave create: recorded {} as workweave `{name}` of project `{project}`, \
+                 and returned it as it is",
                 workweave_dir.display()
             );
             return Ok(CreatedWorkweave {
@@ -3072,41 +3054,84 @@ pub fn hand_over_seat(created: anyhow::Result<PathBuf>) -> anyhow::Result<PathBu
     }
 }
 
-/// Write `name` into the marker at `dir` where its own name is one another
-/// directory's marker claims too and the index records `dir` under none, and
-/// its project checkout is a checkout of the project clone recorded there:
-/// what settles a duplicated name.
-fn rename_duplicate_claimant(
+/// Write a current marker naming `name` into `dir`, which already exists, and
+/// return it; `None` where `dir` is no workweave of `project` this create may
+/// record, so the caller judges it as an existing workweave.
+///
+/// `dir` is recorded when its project checkout is a linked checkout of
+/// `project`'s clone in `primary_root` and its marker is not usable (absent,
+/// damaged, an earlier shape), or is usable and names a workweave another
+/// directory's marker claims too, with the index recording `dir` under none.
+/// A newer release's marker and a usable one naming another workweave are
+/// refused, and nothing is written.
+fn adopt_in_place(
     views: &crate::views::Views,
     primary_root: &Path,
+    source_root: &Path,
     project: &ProjectName,
     name: &WorkweaveName,
     dir: &Path,
-) -> anyhow::Result<bool> {
-    let Ok(Some(marker)) = WorkweaveMarker::read(dir) else {
-        return Ok(false);
-    };
-    let vcs = project_vcs();
-    let checkout = project_dir(dir, project);
-    let renames = marker.name() != name
-        && marker.names_primary(&CanonicalPath::of(primary_root))
-        && marker.project() == project
-        && views
-            .checkout(vcs.as_ref(), &checkout)
-            .is_ok_and(|seen| seen.recorded_elsewhere.is_none())
-        && workweave_index::read(primary_root, project)?
-            .is_none_or(|index| index.entry_at(dir).is_none())
-        && crate::check::workweave_claimants(views, primary_root, project, marker.name()).len() > 1;
-    if renames {
-        WorkweaveMarker::new(
+    way_out: Exit,
+) -> anyhow::Result<Option<WorkweaveMarker>> {
+    let primary = CanonicalPath::of(primary_root);
+    let in_this_clone =
+        crate::workspace::relation_primary(dir, project)?.as_ref() == Some(&primary);
+    let recorded = recorded_name_at(primary_root, project, dir)?;
+    let taken_by = |held: &WorkweaveName| {
+        occupied_by_another_workweave(
+            project,
+            name,
             primary_root,
-            project.clone(),
-            name.clone(),
-            marker.parent().as_path(),
+            source_root,
+            crate::workspace::describe_existing(dir),
+            Some(held),
+            way_out,
         )
-        .write(dir)?;
+        .judge(project_vcs().as_ref())
+        .refused()
+    };
+    match crate::workspace::marker_held(dir) {
+        crate::workspace::MarkerHeld::Newer => {
+            WorkweaveMarker::read(dir)?;
+            Ok(None)
+        }
+        crate::workspace::MarkerHeld::Unusable => {
+            if !in_this_clone {
+                return Ok(None);
+            }
+            if let Some(held) = recorded.as_ref().filter(|held| *held != name) {
+                return Err(taken_by(held));
+            }
+            let marker =
+                WorkweaveMarker::new(primary_root, project.clone(), name.clone(), source_root);
+            marker.write(dir)?;
+            Ok(Some(marker))
+        }
+        crate::workspace::MarkerHeld::Usable(marker) => {
+            if marker.name() == name
+                || marker.project() != project
+                || !marker.names_primary(&primary)
+            {
+                return Ok(None);
+            }
+            let duplicate = in_this_clone
+                && recorded.is_none()
+                && crate::check::workweave_claimants(views, primary_root, project, marker.name())
+                    .len()
+                    > 1;
+            if !duplicate {
+                return Err(taken_by(marker.name()));
+            }
+            let renamed = WorkweaveMarker::new(
+                primary_root,
+                project.clone(),
+                name.clone(),
+                marker.parent().as_path(),
+            );
+            renamed.write(dir)?;
+            Ok(Some(renamed))
+        }
     }
-    Ok(renames)
 }
 
 /// The spelling of a create, as an existing workweave is compared against it.

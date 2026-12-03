@@ -99,7 +99,7 @@ pub fn noun_spellings_of(verb: &str) -> Vec<String> {
 /// has no project verb group, and the three places that create or configure
 /// a project are named instead.
 pub fn project_verb_pointer(name: &str) -> Option<String> {
-    if let Some(removed) = crate::removed_spellings::verb_pointer(name) {
+    if let Some(removed) = crate::migrate::removed_spellings::verb_pointer(name) {
         return Some(removed);
     }
     let pointer = match name {

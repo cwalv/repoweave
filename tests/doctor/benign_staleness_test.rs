@@ -584,7 +584,11 @@ fn unresolvable_target_lock_refuses_naming_unknown_revision() {
     let repo_url = common::file_url(&manifest_repo);
     common::fixture_lock(
         &f.main.project_dir,
-        &[(MANIFEST_REPO_PATH, &repo_url, "v9.9.9-nope")],
+        &[(
+            MANIFEST_REPO_PATH,
+            &repo_url,
+            "cccccccccccccccccccccccccccccccccccccccc",
+        )],
     );
     common::git_in(&f.main.project_dir, &["add", "rwv.lock"]);
     common::git_in(
@@ -596,7 +600,7 @@ fn unresolvable_target_lock_refuses_naming_unknown_revision() {
     let out = common::cli::run(&["land"], &f.ww.root);
     let stderr = common::cli::refused(&out, State::PinUnreachable);
     assert!(
-        stderr.contains("v9.9.9-nope"),
+        stderr.contains("cccccccccccccccccccccccccccccccccccccccc"),
         "unresolvable target lock must name the unknown revision; got:\n{stderr}"
     );
     assert_eq!(
@@ -964,7 +968,7 @@ fn the_landing_refusals_that_named_a_stale_lock_are_judged_as_pin_states() {
         &[(
             MANIFEST_REPO_PATH,
             &common::file_url(&f.main.manifest_repo),
-            "v9.9.9-nope",
+            "cccccccccccccccccccccccccccccccccccccccc",
         )],
     );
     common::git_in(&f.main.project_dir, &["add", "rwv.lock"]);

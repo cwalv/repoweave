@@ -20,10 +20,8 @@ const PHRASES: [&str; 4] = ["earlier release", "earlier rwv", "older release", "
 const CEILINGS: &[(&str, usize)] = &[
     ("check.rs", 8),
     ("diagnosis.rs", 11),
-    ("known_schema.rs", 1),
-    ("manifest.rs", 4),
+    ("manifest.rs", 2),
     ("op_state.rs", 1),
-    ("workweave.rs", 1),
 ];
 
 /// The string literals of production text `code`, skipping comments and

@@ -247,6 +247,47 @@ fn a_below_floor_name_refuses_and_writes_nothing() {
     assert!(kinds.contains(&"below-floor".to_owned()), "{kinds:?}");
 }
 
+#[test]
+fn a_pre_flat_branch_refuses_below_the_floor_and_writes_nothing() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::cli::succeed(
+        &[
+            "workweave",
+            "create",
+            "ww",
+            "--project",
+            "web-app",
+            "--detach",
+            "HEAD",
+        ],
+        &ws,
+    );
+    let member = ws.join("github/org/web-app");
+    common::git_in(&member, &["branch", "web-app--ww/x"]);
+    let repos = [
+        ws.join("projects/web-app"),
+        ws.join("projects/docs-site"),
+        member,
+    ];
+    let files = every_file(tmp.path());
+    let refs = every_ref(&repos);
+
+    let out = doctor(&ws, &["--migrate"]);
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(refusal.contains("unmigrated below-floor"), "{refusal}");
+    assert!(
+        refusal.contains("`<project>--<name>/<segment>`"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("install rwv 0.25.0"), "{refusal}");
+    assert!(refusal.contains("rwv doctor --fix --all"), "{refusal}");
+
+    assert_eq!(every_file(tmp.path()), files);
+    assert_eq!(every_ref(&repos), refs);
+    assert!(unmigrated_kinds(&ws).contains(&"below-floor".to_owned()));
+}
+
 /// A `--migrate` on a weave holding nothing says so and succeeds, from the
 /// primary and from inside a workweave.
 #[test]

@@ -73,8 +73,7 @@ fn expected_generated_set(cfg: &VscodeConfig) -> BTreeMap<String, bool> {
 /// Read back the list of `files.exclude` keys that rwv set on the last
 /// activation, recorded in `obj["rwv.generated"]["files.exclude"]`.
 ///
-/// Returns an empty set if the file is fresh, uses the legacy bool marker
-/// form, or has no stored list.
+/// Returns an empty set if the file is fresh or has no stored list.
 fn read_prev_rwv_excludes(obj: &serde_json::Map<String, serde_json::Value>) -> HashSet<String> {
     match obj.get(RwvGeneratedMarker::KEY) {
         Some(serde_json::Value::Object(m)) => {
@@ -569,15 +568,14 @@ mod tests {
     }
 
     #[test]
-    fn read_prev_rwv_excludes_legacy_bool_returns_empty() {
-        // Old marker shape: `"rwv.generated": true` — no stored list.
+    fn read_prev_rwv_excludes_a_bare_true_has_no_list() {
         let mut obj = serde_json::Map::new();
         obj.insert(
             RwvGeneratedMarker::KEY.to_string(),
             serde_json::Value::Bool(true),
         );
         let prev = read_prev_rwv_excludes(&obj);
-        assert!(prev.is_empty(), "legacy bool marker has no stored excludes");
+        assert!(prev.is_empty(), "a bare true marker stores no excludes");
     }
 
     #[test]

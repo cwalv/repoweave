@@ -56,6 +56,7 @@ mod weave_moved_test;
 mod weave_root_identity_test;
 mod weave_root_probes_stay_deleted_test;
 mod workspace_test;
+mod workweave_adopt_test;
 mod workweave_autocrlf_test;
 mod workweave_create_by_record_test;
 mod workweave_create_carried_lock_clean_test;

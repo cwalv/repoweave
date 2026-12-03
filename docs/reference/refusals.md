@@ -2142,20 +2142,6 @@ unborn branch, make an initial commit first.
 
 **Where this sits.** [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).
 
-### `pre-flat-branch-shape`
-
-**Condition.** A workweave's branch name is occupied by branches of the shape
-`<project>--<name>/<segment>`, which an earlier release minted.
-
-**Why.** The VCS cannot hold both a branch and branches below its name, and
-this release does not read the old shape.
-
-**Exits.** Step through the bridge version the message names: install it, run
-`rwv doctor --fix --all` until `rwv doctor --all` reports clean, then upgrade
-again. A branch made by hand is the operator's to rename or delete.
-
-**Where this sits.** [Upgrade rwv](../how-to/upgrade-rwv.md).
-
 ### `inapplicable-flag`
 
 **Condition.** A flag was passed in a mode where it has no meaning.

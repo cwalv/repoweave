@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 mod index_path;
 mod locate;
 mod marker_name;
+mod pre_flat;
+pub mod removed_spellings;
 
 /// The oldest release whose state an arm migrates.
 const MIGRATES_FROM: Release = Release(0, 25, 0);
@@ -109,12 +111,16 @@ impl Arm {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LedgerSubject {
     ManifestTable,
+    LockField,
+    WeaveBranch,
 }
 
 impl LedgerSubject {
     fn phrase(self) -> &'static str {
         match self {
             LedgerSubject::ManifestTable => "a table of `rwv.toml`",
+            LedgerSubject::LockField => "a field of `rwv.lock`",
+            LedgerSubject::WeaveBranch => "a workweave branch shaped",
         }
     }
 }
@@ -128,6 +134,9 @@ enum Route {
         release: Release,
         line: &'static str,
     },
+    /// No release wrote the name where a bridge could read it: it reads as
+    /// damage and takes its reader's own route.
+    NoBridge,
 }
 
 /// A name an earlier release wrote in a namespace rwv owns. Rows are never
@@ -141,15 +150,32 @@ pub struct Row {
     route: Route,
 }
 
-const LEDGER: &[Row] = &[Row {
-    subject: LedgerSubject::ManifestTable,
-    name: "lock",
-    wrote: (Release(0, 17, 0), Release(0, 23, 0)),
-    route: Route::Bridge {
-        release: BRIDGE,
-        line: "rwv -C <checkout> doctor --fix",
+const LEDGER: &[Row] = &[
+    Row {
+        subject: LedgerSubject::ManifestTable,
+        name: "lock",
+        wrote: (Release(0, 17, 0), Release(0, 23, 0)),
+        route: Route::Bridge {
+            release: BRIDGE,
+            line: "rwv -C <checkout> doctor --fix",
+        },
     },
-}];
+    Row {
+        subject: LedgerSubject::LockField,
+        name: "workweave",
+        wrote: (Release(0, 1, 0), Release(0, 16, 0)),
+        route: Route::NoBridge,
+    },
+    Row {
+        subject: LedgerSubject::WeaveBranch,
+        name: "<project>--<name>/<segment>",
+        wrote: (Release(0, 1, 0), Release(0, 15, 0)),
+        route: Route::Bridge {
+            release: Release(0, 25, 0),
+            line: "rwv doctor --fix --all",
+        },
+    },
+];
 
 /// What a reader learns from [`recognize`].
 #[derive(Debug, Clone, Copy)]
@@ -273,6 +299,8 @@ impl Unmigrated {
 pub enum Subject<'a> {
     Marker { text: &'a str, dir: &'a Path },
     Manifest(&'a str),
+    Lock(&'a str),
+    WeaveBranch { flat: &'a str, observed: &'a str },
     IndexFile(&'a crate::state_file::StatePath),
 }
 
@@ -294,11 +322,29 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
             let table: toml::Table = text.parse().ok()?;
             ledger
                 .iter()
-                .find(|row| match row.subject {
-                    LedgerSubject::ManifestTable => table.contains_key(row.name),
+                .find(|row| {
+                    row.subject == LedgerSubject::ManifestTable && table.contains_key(row.name)
                 })
                 .map(Earlier::BelowFloor)
         }
+        Subject::Lock(text) => {
+            let serde_json::Value::Object(held) = serde_json::from_str(text).ok()? else {
+                return None;
+            };
+            ledger
+                .iter()
+                .find(|row| row.subject == LedgerSubject::LockField && held.contains_key(row.name))
+                .map(Earlier::BelowFloor)
+        }
+        Subject::WeaveBranch { flat, observed } => ledger
+            .iter()
+            .find(|row| {
+                row.subject == LedgerSubject::WeaveBranch
+                    && observed
+                        .strip_prefix(flat)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .map(Earlier::BelowFloor),
     }
 }
 
@@ -324,6 +370,7 @@ fn bridge_sentence(row: &Row) -> String {
             format!("migrate it with rwv {release}: `{line}`")
         }
         Route::Arm(arm) => format!("`rwv doctor --migrate` migrates it ({})", arm.token()),
+        Route::NoBridge => "no release migrates it".to_owned(),
     }
 }
 
@@ -345,7 +392,7 @@ fn floor_refusal(sites: &[(&'static Row, PathBuf)]) -> anyhow::Error {
         .iter()
         .filter_map(|(row, _)| match row.route {
             Route::Bridge { release, line } => Some((release, line)),
-            Route::Arm(_) => None,
+            Route::Arm(_) | Route::NoBridge => None,
         })
         .collect();
     bridges.sort();
@@ -405,6 +452,7 @@ fn floor_sites(
             }
         }
     }
+    found.extend(pre_flat::sites(ledger, views, primary));
     found
 }
 
@@ -535,6 +583,7 @@ pub fn reference_markdown(template: &str) -> anyhow::Result<String> {
                     Route::Bridge { release, line } => {
                         format!("rwv {release}: `{line}`")
                     }
+                    Route::NoBridge => "none: it reads as damage".to_owned(),
                 };
                 format!(
                     "| {} | `{}` | {}–{} | {route} |",
@@ -641,10 +690,10 @@ mod tests {
                         faults.push(format!("{} lies outside {}'s range", row.name, arm.token()));
                     }
                 }
-                Route::Bridge { .. } => {
+                Route::Bridge { .. } | Route::NoBridge => {
                     if row.wrote.1 >= migrates_from {
                         faults.push(format!(
-                            "{} has a bridge but ends at or above the floor",
+                            "{} has no live arm but ends at or above the floor",
                             row.name
                         ));
                     }
@@ -691,6 +740,18 @@ mod tests {
             1,
             "a floor at or below the row's last release leaves it migrating nothing"
         );
+    }
+
+    #[test]
+    fn every_removed_spelling_was_removed_at_or_after_the_floor() {
+        for removal in removed_spellings::REMOVALS {
+            assert!(
+                removal.removed_in >= MIGRATES_FROM && removal.removed_in <= current(),
+                "{} was removed in {}, outside the floor {MIGRATES_FROM} and this release",
+                removed_spellings::line(removal),
+                removal.removed_in
+            );
+        }
     }
 
     #[test]

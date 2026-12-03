@@ -201,7 +201,7 @@ Written by the verbs [listed below](#the-verbs-that-write-the-lock). Same reposi
 }
 ```
 
-An older or hand-edited lock may still carry an entry pinned by a tag or branch name. Verbs that read the lock resolve it to wherever the name points now. `rwv clone`, `rwv update` and `rwv sync` warn, naming the entry; `rwv status` marks it and `rwv doctor` reports it as [`lock-pinned-by-name`](./doctor-findings.md#lock-pinned-by-name), in `--json` too. The next `rwv lock`, or a sync's relock, records the commit id.
+An entry pinned by a tag or branch name rather than a commit id does not parse: the lock is refused as damaged, and `rwv lock` writes it afresh.
 
 Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote; so does a value this rwv has no spelling for. Every verb that writes the lock refuses such a lock the same way, writing and committing nothing, since an rwv that does not read a field cannot recompute it. This holds for the lock it reads from the working tree, from HEAD, and from another commit it merges, replays or picks. A lock that does not parse for any other reason is refused too, naming the fix; only `rwv lock` and `rwv lock --commit`, which compute every pin from the checkouts, write it afresh, pinning nothing.
 

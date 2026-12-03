@@ -3,6 +3,8 @@
 
 use std::ffi::OsString;
 
+use super::Release;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Form {
     Verb,
@@ -14,48 +16,54 @@ pub struct Removal {
     pub under: &'static [&'static str],
     pub form: Form,
     pub successor: &'static str,
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the floor test reads it"))]
+    pub(super) removed_in: Release,
 }
 
-const fn verb(under: &'static [&'static str], successor: &'static str) -> Removal {
+const fn verb(
+    under: &'static [&'static str],
+    removed_in: Release,
+    successor: &'static str,
+) -> Removal {
     Removal {
         under,
         form: Form::Verb,
         successor,
+        removed_in,
     }
 }
 
-const SETUP_BY_CLONE: &str =
-    "bootstrap a machine with `rwv clone` into a new directory, install the \
-     toolchains the project pins, and run the project's own setup script";
+const V0_26_0: Release = Release(0, 26, 0);
+const V0_27_0: Release = Release(0, 27, 0);
+const V0_27_2: Release = Release(0, 27, 2);
 
-// Every verb the CHANGELOG lists as renamed or removed since 0.24, plus the
-// three a release's own history added and took out again.
 pub const REMOVALS: &[Removal] = &[
-    verb(&["add"], "`rwv member add` adds a member"),
-    verb(&["remove"], "`rwv member remove` removes a member"),
-    verb(&["role"], "`rwv member set-role` changes a member's role"),
+    verb(&["add"], V0_26_0, "`rwv member add` adds a member"),
+    verb(&["remove"], V0_26_0, "`rwv member remove` removes a member"),
+    verb(
+        &["role"],
+        V0_26_0,
+        "`rwv member set-role` changes a member's role",
+    ),
     verb(
         &["sync-to"],
+        V0_26_0,
         "`rwv land` lands the checked-out feature into its target",
     ),
     verb(
         &["backup"],
+        V0_27_0,
         "`rwv restore-point` lists, shows, restores, drops and prunes the restore points rwv keeps",
-    ),
-    verb(&["run"], SETUP_BY_CLONE),
-    verb(&["entry-point"], SETUP_BY_CLONE),
-    verb(
-        &["retire"],
-        "nothing replaces it; `rwv workweave delete` removes a workweave and `rwv member remove` \
-         takes a member out of the project",
     ),
     verb(
         &["workweave", "set-container"],
+        V0_26_0,
         "`rwv workweave set-default-create-basedir` records where workweaves are created",
     ),
-    verb(&["workweave", "log"], "`rwv log` shows the log"),
+    verb(&["workweave", "log"], V0_26_0, "`rwv log` shows the log"),
     verb(
         &["workweave", "set-discard-unrecognized"],
+        V0_27_2,
         "`--discard-unrecognized` on `rwv workweave delete`, or on the continue of a stopped \
          `rwv land --retire`, removes what nothing declares disposable, for that run; \
          `rwv workweave set-disposable` declares paths every delete removes",
@@ -63,6 +71,7 @@ pub const REMOVALS: &[Removal] = &[
     Removal {
         under: &["init"],
         form: Form::Flag("--adopt"),
+        removed_in: V0_26_0,
         successor: "`rwv clone <source>` is the one verb that takes a project from a remote, and \
                     `rwv clone <source> --init-manifest` writes the skeleton `rwv.toml` for a \
                     repository that has none",
@@ -70,29 +79,34 @@ pub const REMOVALS: &[Removal] = &[
     Removal {
         under: &["fetch"],
         form: Form::Operand,
+        removed_in: V0_26_0,
         successor: "`rwv clone <source>` clones a project; `rwv fetch` takes no source and \
                     fetches every remote of every repo",
     },
     Removal {
         under: &["sync"],
         form: Form::Operand,
+        removed_in: V0_26_0,
         successor: "it takes in the target, and `--from <branch>` \
                     merges one in",
     },
     Removal {
         under: &[],
         form: Form::Flag("--strategy"),
+        removed_in: V0_26_0,
         successor: "how a repo takes in is the branch's history, recorded with `rwv branch \
                     set-history` and overridden for one run with `--history`",
     },
     Removal {
         under: &["fetch"],
         form: Form::Flag("--no-reference"),
+        removed_in: V0_27_0,
         successor: "`--role` selects the roles to fetch",
     },
     Removal {
         under: &["clone"],
         form: Form::Flag("--no-reference"),
+        removed_in: V0_27_0,
         successor: "`--role` selects the roles to clone",
     },
 ];

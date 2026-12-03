@@ -5,7 +5,7 @@
 //! the `WORKWEAVE_MARKER_FILE` constant could not catch, because it spelled
 //! the filename as the literal `".rwv-workweave"` instead of the constant.
 //!
-//! The needle is `as_mapping_get("project")`, the field extraction
+//! The needle is `field("project")`, the field extraction
 //! `observe_marker` performs on the parsed document. Reading a marker's
 //! required field is the tell for a parse rather than for a read.
 //!
@@ -44,7 +44,7 @@ use crate::common;
 
 use common::src_scan::production_lines;
 
-const PARSE_NEEDLE: &str = "as_mapping_get(\"project\")";
+const PARSE_NEEDLE: &str = "field(\"project\")";
 
 #[test]
 fn workspace_rs_still_mints_the_needle_this_scan_looks_for() {

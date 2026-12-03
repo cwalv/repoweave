@@ -107,7 +107,6 @@ fn every_wire_path_field_is_declared_a_wire_path() {
         "canonical_path",
         "expected_store_path",
         "index_path",
-        "legacy_path",
         "manifest_path",
         "marker_path",
         "marker_primary",

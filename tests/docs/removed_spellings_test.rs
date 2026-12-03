@@ -5,9 +5,9 @@
 use crate::common;
 use clap::CommandFactory;
 use common::rwv;
-use repoweave::removed_spellings::{Form, REMOVALS};
+use repoweave::migrate::removed_spellings::{Form, REMOVALS};
 
-fn args_of(removal: &repoweave::removed_spellings::Removal) -> Vec<&'static str> {
+fn args_of(removal: &repoweave::migrate::removed_spellings::Removal) -> Vec<&'static str> {
     let mut args = removal.under.to_vec();
     match removal.form {
         Form::Verb => {}

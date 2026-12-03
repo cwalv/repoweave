@@ -31,22 +31,6 @@ use crate::common;
 // Git helpers
 // ---------------------------------------------------------------------------
 
-fn git_tag(repo: &Path, tag: &str) {
-    let out = common::git()
-        .args(["tag", tag])
-        .current_dir(repo)
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com")
-        .output()
-        .expect("git tag failed to start");
-    assert!(
-        out.status.success(),
-        "git tag {} failed: {}",
-        tag,
-        String::from_utf8_lossy(&out.stderr)
-    );
-}
-
 /// Initialize a git repo with one commit. Returns HEAD SHA.
 fn init_repo(path: &Path) -> String {
     std::fs::create_dir_all(path).unwrap();
@@ -479,75 +463,3 @@ fn doctor_fix_refuses_non_reachable_index_tree() {
 // ---------------------------------------------------------------------------
 // Test 6: Tag-form lock pin (land precondition tag-deref regression guard)
 // ---------------------------------------------------------------------------
-
-/// Source lock is pinned by a tag name (e.g., `v1.0.0`) whose commit matches
-/// HEAD. `rwv land` into it must NOT falsely report "lock is stale".
-/// This is the regression guard for the tag-drift companion fix.
-#[test]
-fn land_precondition_accepts_tag_form_lock_entry() {
-    let tmp = common::tempdir().unwrap();
-
-    // Source workspace: server at tag v1.0.0, lock records the tag name.
-    let source_root = tmp.path().join("source");
-    std::fs::create_dir_all(source_root.join("github/chatly")).unwrap();
-    std::fs::create_dir_all(source_root.join("projects")).unwrap();
-
-    let server_source = source_root.join(SERVER_PATH);
-    let sha = init_repo(&server_source);
-    git_tag(&server_source, "v1.0.0");
-
-    let project_source = source_root.join("projects/web-app");
-    init_repo(&project_source);
-    write_manifest(&project_source, &[(SERVER_PATH, SERVER_URL)]);
-    // Lock pins the TAG name, not the SHA.
-    common::fixture_lock(&project_source, &[(SERVER_PATH, SERVER_URL, "v1.0.0")]);
-    common::git_in(&project_source, &["add", "rwv.toml", "rwv.lock"]);
-    common::git_in(&project_source, &["commit", "-m", "lock: v1.0.0"]);
-    common::record_trunk(&project_source);
-
-    // CWD workspace: also at the same commit (SHA lock entry).
-    let cwd_root = tmp.path().join("cwd");
-    std::fs::create_dir_all(cwd_root.join("github/chatly")).unwrap();
-    std::fs::create_dir_all(cwd_root.join("projects")).unwrap();
-
-    let server_cwd = cwd_root.join(SERVER_PATH);
-    // Share objects via a worktree (different branch).
-    common::git_in(
-        &server_source,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "cwd/main",
-            &server_cwd.to_string_lossy(),
-        ],
-    );
-
-    let project_cwd = cwd_root.join("projects/web-app");
-    common::git_in(
-        &project_source,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "cwd/project",
-            &project_cwd.to_string_lossy(),
-        ],
-    );
-    common::record_feature(&project_source, "cwd/project", "main");
-    // CWD lock uses the SHA form.
-    common::fixture_lock(&project_cwd, &[(SERVER_PATH, SERVER_URL, &sha)]);
-    common::git_in(&project_cwd, &["add", "rwv.lock"]);
-    common::git_in(&project_cwd, &["commit", "-m", "lock: sha form"]);
-
-    // rwv land the source (tag-pinned lock) must not emit "lock is stale".
-    let out = rwv().args(["land"]).current_dir(&cwd_root).assert();
-
-    let output = out.get_output();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !stderr.contains("lock is stale"),
-        "rwv land must not falsely report 'lock is stale' for a tag-pinned target lock; \
-         stderr: {stderr}"
-    );
-}

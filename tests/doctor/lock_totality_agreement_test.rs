@@ -32,7 +32,6 @@ const CLEAN: &str = "github/acme/clean";
 const SERVER: &str = "github/acme/server";
 const ABSENT: &str = "github/acme/absent-reference";
 const UNLOCKED: &str = "github/acme/unlocked-reference";
-const TAG: &str = "v1.0.0";
 
 fn rwv_cmd() -> Command {
     let mut cmd = common::rwv();
@@ -187,23 +186,22 @@ fn kinds(violations: &[Value]) -> Vec<String> {
 /// Both surfaces name the same two revisions, in the same spelling, for a lock
 /// entry both of them enumerate — and neither reports the repo that matches.
 ///
-/// The lock pins a tag, so the locked revision has a canonical form and a
-/// distinct display form. A surface that switched to the other one would still
-/// satisfy every assertion that checks one surface alone.
 #[test]
 fn locked_and_pin_agree_on_the_revisions_they_report() {
     let tmp = common::tempdir().unwrap();
     let (root, project_dir) = make_workspace(tmp.path());
 
     let drifted = root.join(DRIFTED);
-    init_repo(&drifted);
-    common::git_in(&drifted, &["tag", TAG]);
+    let drifted_pin = init_repo(&drifted);
     let drifted_tip = commit_more(&drifted);
 
     let clean_tip = init_repo(&root.join(CLEAN));
 
     write_manifest(&project_dir, &[(DRIFTED, "owned"), (CLEAN, "owned")]);
-    write_lock(&project_dir, &[(DRIFTED, TAG), (CLEAN, &clean_tip)]);
+    write_lock(
+        &project_dir,
+        &[(DRIFTED, &drifted_pin), (CLEAN, &clean_tip)],
+    );
     seal_project_repo(&project_dir);
 
     let (stdout, ok) = run_locked(&root);
@@ -226,8 +224,8 @@ fn locked_and_pin_agree_on_the_revisions_they_report() {
     let stale = violations_for(&doc, DRIFTED);
     assert_eq!(
         kinds(&stale),
-        vec!["lock-pinned-by-name".to_owned(), "pin".to_owned()],
-        "the drifted repo's violations must be `pin` and the tag it pins; got:\n{doc}"
+        vec!["pin".to_owned()],
+        "the drifted repo's violations must be `pin`; got:\n{doc}"
     );
     let stale = stale
         .iter()
@@ -256,8 +254,8 @@ fn locked_and_pin_agree_on_the_revisions_they_report() {
     );
     assert_eq!(
         (json_actual, json_locked),
-        (drifted_tip.as_str(), TAG),
-        "both surfaces must report the tip SHA against the lock's tag spelling"
+        (drifted_tip.as_str(), drifted_pin.as_str()),
+        "both surfaces must report the tip SHA against the lock's pin"
     );
 }
 
