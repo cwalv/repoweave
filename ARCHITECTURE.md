@@ -735,7 +735,7 @@ scales, and they explain several otherwise-odd shapes in the tree:
 
 | Shape | Enforces |
 |---|---|
-| `ResolvedRevisionId` (`src/vcs.rs`) serializes but does not deserialize; `RawRevisionId` does both | A revision read from a lock file cannot be mistaken for one resolved against a repo. |
+| `ResolvedRevisionId` (`src/vcs.rs`) serializes but does not deserialize; `CommitId` does both | A revision read from a lock file is a commit id and cannot be mistaken for one resolved against a repo. |
 | `ResolvedLockFile` (`src/manifest.rs`) has no `Deserialize` | Same rule at the file level: parsing yields `LockFile`; resolution is a separate, explicit step (`resolve_versions`,). |
 | Witnesses, destroy proofs and consent tokens (§6.1) | A destructive VCS operation is unrepresentable without the proof its class requires. |
 

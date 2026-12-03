@@ -1317,6 +1317,7 @@ fn a_lock_pinned_by_name_is_malformed_not_a_newer_releases() {
         &[(repo_path, "https://github.com/acme/server.git")],
     );
     let lock_path = project_dir.join("rwv.lock");
+    // raw lock bytes: a pin by name is a lock this rwv's builder cannot write.
     std::fs::write(
         &lock_path,
         r#"{"repositories": {"github/acme/server": {"type": "git", "url": "https://github.com/acme/server.git", "version": "v1.0.0"}}}"#,
