@@ -72,10 +72,8 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`dangling-reference`](#dangling-reference) | Error | Report-only |
 | [`unparseable-project`](#unparseable-project) / `unknown-key` | Error | Report-only by default (`--drop-unknown-keys`) |
 | [`unparseable-project`](#unparseable-project) / `malformed` | Error | Report-only |
-| [`legacy-manifest-format`](#legacy-manifest-format) | Error | Report-only |
 | [`pin`](#pin) / `none`, `unreachable`, `behind`, `unpinned`, `diverged` | Error | Report-only |
 | [`pin`](#pin) / `ahead` | Warning | Report-only |
-| [`lock-pinned-by-name`](#lock-pinned-by-name) | Warning | Report-only |
 | [`ignored-manifest-key`](#ignored-manifest-key) | Warning | Report-only |
 | [`listed-known-key`](#listed-known-key) | Warning | Report-only |
 | [`head-unreadable`](#head-unreadable) | Error | Report-only |
@@ -100,8 +98,8 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete` | Warning | Auto-fixable |
-| [`workweave-drift`](#workweave-drift) / `missing`, `symlink`, `dangling-link` | Error | Auto-fixable |
-| [`workweave-drift`](#workweave-drift) / `missing-unfetched`, `symlink-unfetched` | Error | Report-only |
+| [`workweave-drift`](#workweave-drift) / `missing`, `dangling-link` | Error | Auto-fixable |
+| [`workweave-drift`](#workweave-drift) / `missing-unfetched` | Error | Report-only |
 | [`workweave-drift`](#workweave-drift) / `dangling-link-unfetched` | Error | Report-only by default (`--abandon-lost-pins`) |
 | [`workweave-drift`](#workweave-drift) / `extra` | Warning | Report-only |
 | [`member-permissions`](#member-permissions) (`writable-reference`, `read-only-member`) | Warning | Auto-fixable |
@@ -328,23 +326,6 @@ Plain `--fix` leaves them where they stand: a key may be one a newer rwv wrote, 
 
 **Choices.** None: the state prints no choice.
 
-### `legacy-manifest-format`
-
-**Error. Report-only.** A project directory holds an `rwv.yaml`, the name the
-manifest had before it became TOML, and no `rwv.toml`. It is reported at error
-severity because nothing in the project loads: without this finding the
-directory would read as having no manifest at all and be passed over in
-silence.
-
-**What to do:** make the repository the project with `rwv init <project>
---history <linear|merge|ff-only> --adopt-project-repo`, then declare each
-member the `rwv.yaml` lists with `rwv member add --adopt <path> --role <role>`;
-the `rwv.yaml` is then read by nothing. `--fix` has no arm here, for the same reason as
-`unparseable-project` / `malformed` above and one more: the manifest is hand-authored, and
-the comments and key order you wrote have no mechanical translation between
-the two formats. A conversion that guessed at them would be worse than the
-refusal. See [Formats](./formats.md) for the shape to write.
-
 ### `pin`
 
 A commit a lock pins is not there to be at: the lock has no entry for a member, or pins a commit that no ref in the clone reaches; or a verb would delete, move or overwrite the last ref that reaches a commit some project's live lock pins.
@@ -514,21 +495,6 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 
-### `lock-pinned-by-name`
-
-**Warning. Report-only.** An `rwv.lock` entry holds a tag or branch name where a
-commit id belongs. The entry resolves to wherever the name points now, and to
-nothing once the name is gone, so it pins nothing. `path` names the repo,
-`project` the lock's project, and `version` the name the entry holds. An entry
-holding a full commit id raises nothing, and a lock that is absent or clean of
-names raises nothing.
-
-`rwv status` marks the same entry (`lock_pinned_by_name` in `--json`), and
-`rwv doctor --locked` prints the same warning beside the entry. `rwv clone`,
-`rwv update` and `rwv sync` warn about it on stderr and proceed.
-
-**What to do:** run `rwv lock`, which records the commit id each name points at.
-
 ### `ignored-manifest-key`
 
 **Warning. Report-only.** The project's `rwv.toml` holds a key this rwv does
@@ -615,10 +581,13 @@ which is what makes it a namespace rather than a stray.
 
 **What to do:** an empty directory holds nothing: `rwv doctor --fix` removes it.
 One that holds something is reported with its entry count and first names, and
-is left: write an `rwv.toml` in it — a bare `[repositories]` table is enough —
-or move what you want out and remove the directory. `rwv init` is not the
-repair: it mints the directory, and refuses one that is already there. The
-finding carries `entry_count` and `first_entries`.
+is left. If it is a repository, `rwv init <project> --history
+<linear|merge|ff-only> --adopt-project-repo` makes it the project and `rwv
+member add --adopt <path> --role <role>` declares each member it lists;
+otherwise move what you want out, remove the directory, and `rwv init <project>
+--history <linear|merge|ff-only>` makes the project. A bare `rwv init` mints the
+directory, and refuses one that is already there. The finding carries
+`entry_count` and `first_entries`.
 
 ### `unnameable-project`
 
@@ -1151,10 +1120,8 @@ member of a workweave, whatever its `role`, is a worktree of the canonical
 clone on the workweave's ephemeral branch. Doctor checks the workspace it runs
 in; from the primary, also every workweave of the projects in scope.
 
-A symlink at a member's slot, dangling or not, counts as no worktree. rwv does
-not operate on one, so the verbs that walk a workweave's members refuse with
-this token until it is replaced. Replacing it unlinks the symlink and never
-touches what it pointed at.
+A symlink at a member's slot, dangling or not, counts as no worktree.
+Replacing it unlinks the symlink and never touches what it pointed at.
 
 While a workweave records an operation in progress, a member it has no
 worktree for is not reported, here or as
@@ -1180,39 +1147,25 @@ locked. `rwv update` run in the workweave takes the same path.
 
 #### `missing`
 
-**Error. Auto-fixable.** Nothing is at the member's slot, and the canonical
-clone holds the workweave's branch or the revision `rwv.lock` pins.
+**Error. Auto-fixable.** No checkout is at the member's slot: nothing is there,
+or a symlink is, dangling or not. The canonical clone holds the workweave's
+branch or the revision `rwv.lock` pins.
 
 **What to do:** `rwv doctor --fix` creates the worktree on the workweave's
-branch at its own tip, or at the pinned revision where the branch is gone. No
-network is involved.
+branch at its own tip, or at the pinned revision where the branch is gone,
+removing a symlink first and leaving what it points at as it is. No network is
+involved.
 
 #### `missing-unfetched`
 
-**Error. Report-only.** Nothing is at the member's slot, and the canonical
-clone holds neither the workweave's branch nor the pinned revision, or is not
+**Error. Report-only.** No checkout is at the member's slot (nothing, or a
+symlink), and the canonical clone holds neither the workweave's branch nor the pinned revision, or is not
 on disk.
 
 **What to do:** `rwv update` run in the workweave fetches the pinned revision
 into the canonical clone, cloning the canonical clone first where it is not on
 disk, and creates the worktree. It moves no branch of the primary's. Doctor
 never fetches.
-
-#### `symlink`
-
-**Error. Auto-fixable.** A symlink is at the member's slot, and the canonical
-clone holds the revision `rwv.lock` pins — or, where the lock pins none, the
-canonical clone's HEAD, which is what the link showed.
-
-**What to do:** `rwv doctor --fix` replaces the link with a worktree at that
-revision.
-
-#### `symlink-unfetched`
-
-**Error. Report-only.** A symlink is at the member's slot, and the canonical
-clone does not hold the pinned revision, or is not on disk.
-
-**What to do:** as for `missing-unfetched`; the worktree replaces the link.
 
 #### `dangling-link`
 

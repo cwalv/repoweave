@@ -675,7 +675,7 @@
       }
     },
     "MissingLockMergeDriverKind": {
-      "description": "Which part of a project repo's lock merge driver setup is missing or left as an earlier release wrote it.",
+      "description": "Which part of a project repo's lock merge driver setup is missing.",
       "oneOf": [
         {
           "description": "The checked-out commit's `.gitattributes` assigns `rwv.lock` no driver.",
@@ -685,24 +685,10 @@
           ]
         },
         {
-          "description": "It assigns `merge=rwv-ours`, written by an earlier release.",
-          "type": "string",
-          "enum": [
-            "attribute-legacy"
-          ]
-        },
-        {
           "description": "The clone's config does not define the driver's command.",
           "type": "string",
           "enum": [
             "config-absent"
-          ]
-        },
-        {
-          "description": "The clone's config defines a driver that keeps one side.",
-          "type": "string",
-          "enum": [
-            "config-legacy"
           ]
         }
       ]
@@ -1340,43 +1326,25 @@
         }
       ]
     },
-    "UnmigratedPart": {
-      "description": "What an earlier release left in a workweave's checkout of its project.",
-      "oneOf": [
-        {
-          "description": "Its `rwv.toml` names member-entry keys an earlier release wrote.",
-          "type": "string",
-          "enum": [
-            "pre-schema-keys"
-          ]
-        },
-        {
-          "description": "Its `.gitattributes` assigns `rwv.lock` no driver, or the one an earlier release set up.",
-          "type": "string",
-          "enum": [
-            "lock-attribute"
-          ]
-        }
-      ]
-    },
     "UnmigratedSubKind": {
       "type": "string",
       "enum": [
         "marker-name",
         "index-path",
+        "member-keys",
+        "discard-unrecognized",
+        "lock-driver",
+        "digests-format",
+        "op-record-schema",
+        "starting-state-refs",
+        "branch-records",
+        "history-unset",
         "below-floor"
       ]
     },
     "UnparseableProjectKind": {
       "description": "Why a project directory did not load, controlling `--fix` policy.",
       "oneOf": [
-        {
-          "description": "`rwv.toml` names member-entry keys an earlier release wrote. `--fix` renames them in place and commits only that rewrite.",
-          "type": "string",
-          "enum": [
-            "pre-schema"
-          ]
-        },
         {
           "description": "`rwv.toml` holds keys it does not take, and nothing else. `--fix` with `--drop-unknown-keys` removes them, keeping the checkout as a restore point first, and commits only that removal.",
           "type": "string",
@@ -2085,35 +2053,6 @@
             },
             "sub_kind": {
               "$ref": "#/definitions/UnmigratedSubKind"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "kind",
-            "parts",
-            "project",
-            "workweave_dir"
-          ],
-          "properties": {
-            "kind": {
-              "type": "string",
-              "enum": [
-                "unmigrated-workweave"
-              ]
-            },
-            "parts": {
-              "type": "array",
-              "items": {
-                "$ref": "#/definitions/UnmigratedPart"
-              }
-            },
-            "project": {
-              "type": "string"
-            },
-            "workweave_dir": {
-              "$ref": "#/definitions/WirePath"
             }
           }
         },

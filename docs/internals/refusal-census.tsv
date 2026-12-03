@@ -82,7 +82,7 @@ src/check.rs	alignment on branch	tests/doctor/benign_staleness_test.rs	2
 src/check.rs	alignment on branch with stray commits	tests/doctor/benign_staleness_test.rs	2
 src/check.rs	alignment project detached	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/check.rs	alignment unaligned	-	2
-src/check.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	9
+src/check.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	8
 src/check.rs	interrupted-checkout-write create	-	1
 src/check.rs	interrupted-checkout-write remove	-	1
 src/check.rs	missing-lock-merge-driver attribute absent	tests/sync/lock_merge_driver_test.rs	1
@@ -205,7 +205,6 @@ src/lock_driver.rs	edits lock unresolved	tests/scenario/scenario_harness_test/sc
 src/log.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/manifest.rs	(untokened:internal-invariant)	-	1
 src/manifest.rs	(untokened:owed)	-	1
-src/manifest.rs	legacy-manifest-format	tests/docs/refusal_arrival_test.rs	1
 src/manifest/edit.rs	(untokened:internal-invariant)	-	6
 src/manifest_commit.rs	(untokened:owed)	-	1
 src/manifest_conflict.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	3
@@ -404,7 +403,7 @@ src/workspace/reconcile.rs	stale-registry-entry	tests/doctor/state_hygiene_test.
 src/workspace/root_identity.rs	weave-root-identity-conflict	-	1
 src/workweave.rs	(untokened:environment-passthrough)	-	1
 src/workweave.rs	(untokened:hook-input)	-	4
-src/workweave.rs	(untokened:internal-invariant)	-	2
+src/workweave.rs	(untokened:internal-invariant)	-	1
 src/workweave.rs	(untokened:owed)	-	1
 src/workweave.rs	(untokened:tally)	-	2
 src/workweave.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
@@ -416,7 +415,6 @@ src/workweave.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	name taken	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1
 src/workweave.rs	no-such-workweave	-	1
-src/workweave.rs	pre-flat-branch-shape	tests/weave/workweave_idempotent_test.rs	1
 src/workweave.rs	registry-path-disagreement	tests/weave/workweave_registry_test.rs	2
 src/workweave.rs	repo-without-commits	tests/weave/refusal_repair_test.rs	1
 src/workweave.rs	stale-registry-entry	tests/doctor/state_hygiene_test.rs	4
@@ -426,7 +424,7 @@ src/workweave.rs	unreadable-marker	tests/weave/weave_root_identity_test.rs	1
 src/workweave.rs	unrecognized-root-entries	tests/weave/workweave_delete_unlisted_checkout_test.rs	1
 src/workweave.rs	unregistered-workweave	-	1
 src/workweave.rs	unremovable-entries	tests/weave/refusal_repair_test.rs	1
-src/workweave.rs	workweave-drift	tests/integrations/symlinked_member_migration_test.rs	3
+src/workweave.rs	workweave-drift	-	2
 src/workweave_index.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	1
 src/workweave_index.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave_index.rs	unreadable-workweave-index	tests/scenario/scenario_harness_test/scenarios.rs	2
