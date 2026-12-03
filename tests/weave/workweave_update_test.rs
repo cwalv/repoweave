@@ -4,7 +4,8 @@
 //!   - it never moves the primary's branch, whether the workweave's pin is
 //!     behind the primary or ahead of it;
 //!   - it brings in a pinned revision the canonical clone lacks, so the advice
-//!     doctor prints for `missing-unfetched` and `symlink-unfetched`, followed
+//!     doctor prints for `missing-unfetched`, with or without a link at the
+//!     member path, followed
 //!     from the workweave, clears them;
 //!   - a canonical clone it creates is born at the primary's pin, and it does
 //!     not write the workweave's `rwv.lock`.
@@ -293,7 +294,7 @@ fn missing_unfetched_advice_followed_from_the_workweave_clears_it() {
 }
 
 #[test]
-fn symlink_unfetched_advice_followed_from_the_workweave_clears_it() {
+fn missing_unfetched_advice_followed_from_the_workweave_clears_it_over_a_link() {
     let tmp = common::tempdir().unwrap();
     let (weave, seat) = make_weave(tmp.path());
     let (cloned, pin) = add_a_member_pinned_past_its_canonical_clone(&weave, &seat);
@@ -307,7 +308,7 @@ fn symlink_unfetched_advice_followed_from_the_workweave_clears_it() {
 
     assert_advice_clears(
         &seat,
-        "workweave-drift/symlink-unfetched",
+        "workweave-drift/missing-unfetched",
         &canonical,
         &cloned,
         &pin,
@@ -342,54 +343,6 @@ fn a_canonical_clone_update_creates_from_a_workweave_is_born_at_the_primarys_pin
     assert_eq!(
         common::git_in(seat.join(LATE_PATH), &["rev-parse", "HEAD"]),
         seat_pin
-    );
-}
-
-#[test]
-fn an_unpinned_symlinked_member_gets_a_worktree_at_the_canonical_head_and_the_lock_is_left() {
-    let tmp = common::tempdir().unwrap();
-    let (weave, seat) = make_weave(tmp.path());
-    let (source, upstream, head) = publish(&weave.tmp, "late");
-    commit(&source, "LATER");
-    common::git_in(&source, &["push", &upstream.to_string_lossy(), "main"]);
-    add_late_member(
-        &weave.primary.join("projects").join(PROJECT),
-        &weave.owned_upstream,
-        &upstream,
-        Some(&head),
-    );
-    let project_dir = seat.join("projects").join(PROJECT);
-    add_late_member(&project_dir, &weave.owned_upstream, &upstream, None);
-    let canonical = weave.primary.join(LATE_PATH);
-    repoweave::symlink::create(
-        &canonical,
-        &seat.join(LATE_PATH),
-        repoweave::symlink::LinkTarget::Directory,
-    )
-    .unwrap();
-    let lock_before = std::fs::read_to_string(project_dir.join("rwv.lock")).unwrap();
-    assert_eq!(
-        doctor_about(&seat, LATE_PATH).0,
-        vec!["workweave-drift/symlink-unfetched".to_owned()]
-    );
-
-    let updated = update_in(&seat);
-
-    assert!(updated.status.success(), "{}", describe(&updated));
-    let checkout = seat.join(LATE_PATH);
-    assert!(!checkout.is_symlink() && checkout.join(".git").is_file());
-    assert_eq!(common::git_in(&canonical, &["rev-parse", "HEAD"]), head);
-    assert_ne!(
-        common::git_in(&canonical, &["rev-parse", "origin/main"]),
-        head,
-        "fixture: the canonical clone's HEAD is not its remote's tip"
-    );
-    assert_eq!(common::git_in(&checkout, &["rev-parse", "HEAD"]), head);
-    assert_eq!(doctor_about(&seat, LATE_PATH).0, Vec::<String>::new());
-    assert_eq!(
-        std::fs::read_to_string(project_dir.join("rwv.lock")).unwrap(),
-        lock_before,
-        "the workweave's lock records its worktrees; update does not write it"
     );
 }
 

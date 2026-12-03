@@ -270,7 +270,6 @@ fn take(
     let dir = project_dir(ctx.active_path(), &project);
     let vcs = project_vcs();
     if let Run::Fresh(_) = run {
-        crate::workweave::refuse_symlinked_members(ctx.active_path(), &project)?;
         crate::diagnosis::settle_project_drift(views, &project, &dir)?;
     }
     let held = match run {
@@ -300,19 +299,12 @@ fn take(
                     "the op was started for project `{recorded}`, not `{project}`"
                 ));
             }
-            let pre_head = views
+            views
                 .store(&*vcs, &dir)
                 .ok()
                 .and_then(|view| view.saved_tip(&SavepointKey::Op(op.id.clone())))
                 .context("the op's starting state of the project repo is gone")?;
             op.refile(views, &savepoint_repos_in(ctx.active_path(), &dir))?;
-            let pre_manifest = manifest_at(vcs.as_ref(), &dir, pre_head.id())
-                .context("the project's rwv.toml did not parse when the sync began")?;
-            crate::workweave::refuse_symlinked_members_named(
-                ctx.active_path(),
-                &project,
-                &pre_manifest,
-            )?;
             let owner = crate::op_state::read_owner(&op.workspace)?
                 .context("the op record vanished while it was resumed")?;
             let from = take_in

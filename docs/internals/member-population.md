@@ -376,28 +376,17 @@ restoring an older manifest, and `doctor --fix` settles whatever
 `member-permissions` reports. A role change made in a workweave is local until it
 lands; other workspaces follow when they sync.
 
-## 8. Migration from symlinked members
+## 8. Repairing a member slot
 
-Older releases materialized a workweave's `reference` members as a symlink to
-the canonical clone. rwv no longer operates on that shape:
+A link at a member slot holds no checkout. `rwv doctor` reports it as
+`workweave-drift` `missing` (or `missing-unfetched`, when the canonical clone
+lacks the pinned revision), not as `standalone-in-workweave`: the clone-topology
+scan skips a slot that is a link, which would otherwise read as the canonical
+store. `materialize_member` removes the link before it makes the worktree, so
+`rwv doctor --fix` and `rwv update` in the workweave place the checkout; what
+the link pointed at is never touched. The slot of a member the workweave's
+`rwv.lock` does not pin has no finding.
 
-- **Refusal.** Every verb that walks a workweave's members — `sync`, `land`,
-  `abort`, `workweave create` (from a workweave) and `delete`,
-  `update --remote`, `status`, `lock`, `materialize` and `role` — refuses while any
-  member slot is a symlink, with the `workweave-drift` refusal naming
-  `rwv -C <workweave> doctor --fix` (`refuse_symlinked_members` in
-  `src/workweave.rs`). A symlink at a member slot in the primary is the
-  operator's own arrangement and is not refused.
-- **Repair.** `rwv doctor` reports a symlinked slot as a `workweave-drift`
-  finding — `symlink` when the canonical clone holds the revision the
-  workweave's `rwv.lock` pins (or, with no pin, the canonical clone's HEAD),
-  `symlink-unfetched` when it does not. `--fix` replaces a `symlink` slot with
-  a worktree at that revision, through `materialize_member`, so its files are
-  placed and settled like any member's; the link itself is removed and what it
-  pointed at is never touched. A `symlink-unfetched` slot needs the revision
-  first: `rwv update` run in the workweave brings the pinned revision into the
-  canonical clone, cloning it if absent, then creates the worktree in place of
-  the link.
 - **Relink.** `materialize_member` is also the repair for a member whose
   checkout is gone or whose worktree link dangles (`workweave-drift`
   `missing` and `dangling-link`, and `rwv update` in the workweave). It acts on

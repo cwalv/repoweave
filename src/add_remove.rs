@@ -70,7 +70,7 @@ fn create_worktree_in_workweave(
     recurse_submodules: SubmoduleRecursion,
 ) -> anyhow::Result<()> {
     let dest = workweave_dir.join(repo_path.as_path());
-    if !crate::workweave::is_symlinked_member(&dest) && dest.exists() {
+    if dest.exists() {
         crate::settle::settle(vcs, &dest, role)?;
         return Ok(());
     }

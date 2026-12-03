@@ -193,7 +193,6 @@ fn shared_members(
         })
         .filter(|held| {
             views.handle(held.vcs.as_ref(), &held.dir).is_ok()
-                && !crate::workweave::is_symlinked_member(&held.dir)
                 && !crate::workweave::is_dangling_link(&held.dir)
         })
         .collect())

@@ -359,5 +359,5 @@ A release drops the repair arms for on-disk states older than some version. The 
 ## Related
 
 - [File formats reference](../reference/formats.md) — `rwv.toml`, `rwv.lock`, and `.rwv-workweave` schemas
-- [Doctor findings reference](../reference/doctor-findings.md) — `legacy-manifest-format`, `unmigrated`, `workweave-drift`, and `unparseable-project`
+- [Doctor findings reference](../reference/doctor-findings.md) — `unmigrated`, `workweave-drift`, and `unparseable-project`
 - [Reconcile repos with the lock](./reconcile-repos.md) — verifying lock alignment once formats are migrated

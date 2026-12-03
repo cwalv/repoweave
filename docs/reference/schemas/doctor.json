@@ -392,31 +392,17 @@
     "DriftKind": {
       "oneOf": [
         {
-          "description": "Nothing at the slot, and the canonical clone holds the pinned revision.",
+          "description": "No checkout at the slot (nothing, or a link), and the canonical clone holds the pinned revision.",
           "type": "string",
           "enum": [
             "missing"
           ]
         },
         {
-          "description": "Nothing at the slot, and the canonical clone does not hold the pinned revision, or is not on disk.",
+          "description": "No checkout at the slot (nothing, or a link), and the canonical clone does not hold the pinned revision, or is not on disk.",
           "type": "string",
           "enum": [
             "missing-unfetched"
-          ]
-        },
-        {
-          "description": "A symlink at the slot, dangling or not, and the canonical clone holds the pinned revision.",
-          "type": "string",
-          "enum": [
-            "symlink"
-          ]
-        },
-        {
-          "description": "A symlink at the slot, and the canonical clone does not hold the pinned revision, or is not on disk.",
-          "type": "string",
-          "enum": [
-            "symlink-unfetched"
           ]
         },
         {

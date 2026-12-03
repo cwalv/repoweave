@@ -898,10 +898,8 @@ impl CheckViolation {
                 | RegistrationDirectoryKind::HeldByOperation => ReportOnly,
             },
             CheckViolation::WorkweaveDrift { kind, .. } => match kind {
-                DriftKind::Missing | DriftKind::Symlink | DriftKind::DanglingLink => Auto,
-                DriftKind::MissingUnfetched | DriftKind::SymlinkUnfetched | DriftKind::Extra => {
-                    ReportOnly
-                }
+                DriftKind::Missing | DriftKind::DanglingLink => Auto,
+                DriftKind::MissingUnfetched | DriftKind::Extra => ReportOnly,
                 DriftKind::DanglingLinkUnfetched => Consented("--abandon-lost-pins"),
             },
             CheckViolation::RecordDrift { kind, .. } => match kind {
@@ -1034,8 +1032,6 @@ impl CheckViolation {
                 DriftKind::Extra => Warning,
                 DriftKind::Missing
                 | DriftKind::MissingUnfetched
-                | DriftKind::Symlink
-                | DriftKind::SymlinkUnfetched
                 | DriftKind::DanglingLink
                 | DriftKind::DanglingLinkUnfetched => Error,
             },
@@ -1601,17 +1597,13 @@ pub enum PermissionsKind {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum DriftKind {
-    /// Nothing at the slot, and the canonical clone holds the pinned revision.
+    /// No checkout at the slot (nothing, or a link), and the canonical clone
+    /// holds the pinned revision.
     Missing,
-    /// Nothing at the slot, and the canonical clone does not hold the pinned
+    /// No checkout at the slot (nothing, or a link), and the canonical clone
+    /// does not hold the pinned
     /// revision, or is not on disk.
     MissingUnfetched,
-    /// A symlink at the slot, dangling or not, and the canonical clone holds
-    /// the pinned revision.
-    Symlink,
-    /// A symlink at the slot, and the canonical clone does not hold the pinned
-    /// revision, or is not on disk.
-    SymlinkUnfetched,
     /// A checkout exists for a path `rwv.lock` names and the manifest does
     /// not: a member removed by hand from `rwv.toml`.
     Extra,
@@ -6054,11 +6046,10 @@ fn scan_clone_topology(
         for (_ww_name, ww_dir) in &workweaves {
             let ww_checkout = ww_dir.join(repo.as_path());
 
-            // Reached through the link, a symlinked member reads as the
-            // canonical store itself and would classify as
-            // `StandaloneInWorkweave`. It is reported as `workweave-drift`
-            // instead.
-            if crate::workweave::is_symlinked_member(&ww_checkout) {
+            // Reached through a link, the slot reads as the canonical store
+            // itself and would classify as `StandaloneInWorkweave`; the link
+            // holds no checkout and is reported as a missing one.
+            if ww_checkout.is_symlink() {
                 continue;
             }
 
@@ -6280,7 +6271,7 @@ fn scan_workspace_alignment(
     }
     for (repo_path, entry) in manifest.iter_entries() {
         let dir = workspace.join(repo_path.as_path());
-        if !dir.is_dir() || crate::workweave::is_symlinked_member(&dir) {
+        if !dir.is_dir() {
             continue;
         }
         let member_vcs = crate::vcs::vcs_for(entry.vcs_type);
@@ -6356,7 +6347,7 @@ fn scan_uninitialized_submodules_in_workweaves(
                 continue;
             }
             let worktree = workweave_dir.join(repo_path.as_path());
-            if crate::workweave::is_symlinked_member(&worktree) || !worktree.is_dir() {
+            if !worktree.is_dir() {
                 continue;
             }
             let empty_paths = crate::workweave::scan_uninitialized_submodules(&worktree);
@@ -6435,7 +6426,6 @@ fn repair_uninitialized_submodules(
         for (repo, entry) in loaded.manifest.iter_entries() {
             let member = workweave_dir.join(repo.as_path());
             if entry.recurse_submodules == crate::manifest::SubmoduleRecursion::Skip
-                || crate::workweave::is_symlinked_member(&member)
                 || !member.is_dir()
                 || crate::workweave::scan_uninitialized_submodules(&member).is_empty()
             {
@@ -6872,7 +6862,6 @@ fn repair_member_permissions(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GapSlot {
     Empty,
-    Symlink,
     DanglingLink,
 }
 
@@ -6900,8 +6889,6 @@ impl MemberGap {
         let kind = match (self.slot, self.local) {
             (GapSlot::Empty, true) => DriftKind::Missing,
             (GapSlot::Empty, false) => DriftKind::MissingUnfetched,
-            (GapSlot::Symlink, true) => DriftKind::Symlink,
-            (GapSlot::Symlink, false) => DriftKind::SymlinkUnfetched,
             (GapSlot::DanglingLink, true) => DriftKind::DanglingLink,
             (GapSlot::DanglingLink, false) => DriftKind::DanglingLinkUnfetched,
         };
@@ -6945,8 +6932,8 @@ fn scan_gaps(
             !in_its_op && matches!(crate::op_state::read_owner(&workweave_dir), Ok(Some(_)));
         for (repo, entry) in loaded.manifest.iter_entries() {
             let slot_path = workweave_dir.join(repo.as_path());
-            let slot = if crate::workweave::is_symlinked_member(&slot_path) {
-                GapSlot::Symlink
+            let slot = if slot_path.is_symlink() {
+                GapSlot::Empty
             } else if crate::workweave::is_dangling_link(&slot_path) {
                 if !ctx.primary_path().join(repo.as_path()).exists() {
                     continue;
@@ -6957,7 +6944,6 @@ fn scan_gaps(
             } else {
                 GapSlot::Empty
             };
-            let symlinked = slot == GapSlot::Symlink;
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let canonical = ctx.primary_path().join(repo.as_path());
             let canonical_is_repo = views.handle(&*vcs, &canonical).is_ok();
@@ -6968,10 +6954,6 @@ fn scan_gaps(
                 .map(|e| e.version.as_str().to_owned());
             let revision = match pinned {
                 Some(rev) => Some(rev),
-                None if symlinked => canonical_is_repo
-                    .then(|| views.head(&*vcs, &canonical).ok())
-                    .flatten()
-                    .map(|rev| rev.id().as_str().to_owned()),
                 None => continue,
             };
             let local = canonical_is_repo
@@ -7177,15 +7159,10 @@ fn repair_member_gaps(
                 how = born.summary(),
             ),
             Ok(born) => outln!(
-                "[fixed] core: created the checkout of {repo} in workweave {ww}: {how}{was}{files}",
+                "[fixed] core: created the checkout of {repo} in workweave {ww}: {how}{files}",
                 repo = gap.repo,
                 ww = gap.workweave,
                 how = born.summary(),
-                was = if gap.slot == GapSlot::Symlink {
-                    ", replacing its symlink"
-                } else {
-                    ""
-                },
                 files = crate::share::files_note(born.files),
             ),
             Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(format!(
@@ -7394,9 +7371,6 @@ fn repair_standalone_members(
     for (workweave, workweave_dir, loaded) in workweaves_in_scope(views, ctx, project_scope) {
         for (repo, entry) in loaded.manifest.iter_entries() {
             let slot = workweave_dir.join(repo.as_path());
-            if crate::workweave::is_symlinked_member(&slot) {
-                continue;
-            }
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
             let standalone = views
                 .store_handle(&*vcs, &slot)
@@ -9107,20 +9081,6 @@ impl CheckViolation {
                              pins, or is not on disk; `rwv update` run in that workweave \
                              fetches the revision into it, cloning it first if need be, and \
                              creates the checkout",
-                    ),
-                    DriftKind::Symlink => (
-                        "symlink instead of a checkout at",
-                        " — rwv no longer operates on a symlinked member; \
-                             `rwv doctor --fix` replaces the link with a linked checkout at the \
-                             revision rwv.lock pins, leaving what it points at untouched",
-                    ),
-                    DriftKind::SymlinkUnfetched => (
-                        "symlink instead of a checkout at",
-                        " — rwv no longer operates on a symlinked member, and the \
-                             canonical clone does not hold the revision rwv.lock pins, or is \
-                             not on disk; `rwv update` run in that workweave fetches the \
-                             revision into it, cloning it first if need be, and replaces the \
-                             link with a linked checkout",
                     ),
                     DriftKind::Extra => (
                         "leftover checkout of",
@@ -15103,13 +15063,9 @@ fn collect_doctor_violations(
     let mut scan_seen: std::collections::HashSet<(Option<WorkweaveId>, std::path::PathBuf)> =
         std::collections::HashSet::new();
 
-    let in_workweave = matches!(ctx.checkout, Checkout::Workweave { .. });
     for project in &input.projects {
         for repo_path in project.manifest.iter_repo_paths() {
             let abs = workspace_dir.join(repo_path.as_path());
-            if in_workweave && crate::workweave::is_symlinked_member(&abs) {
-                continue;
-            }
             if abs.exists() && scan_seen.insert((None, abs.clone())) {
                 index_scan.push((None, abs, repo_path.clone()));
             }
@@ -15122,9 +15078,6 @@ fn collect_doctor_violations(
             for project in &input.projects {
                 for repo_path in project.manifest.iter_repo_paths() {
                     let abs = ww_dir.join(repo_path.as_path());
-                    if crate::workweave::is_symlinked_member(&abs) {
-                        continue;
-                    }
                     if abs.exists() && scan_seen.insert((Some(ww.clone()), abs.clone())) {
                         index_scan.push((Some(ww.clone()), abs, repo_path.clone()));
                     }

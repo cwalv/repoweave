@@ -26,7 +26,6 @@ use crate::wire_token::wire_token;
 use crate::workspace::{
     project_dir, project_rel_path, AdvisoryOutput, Checkout, Resolution, WorkspaceContext,
 };
-use crate::workweave::refuse_symlinked_members;
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -4938,7 +4937,6 @@ fn guard_and_mark<'a>(
     let cwd_workspace_dir = cwd_ctx.active_path().to_path_buf();
     let cwd_project_name = cwd_ctx.require_bound_project()?.clone();
     let cwd_project_dir = project_dir(&cwd_workspace_dir, &cwd_project_name);
-    refuse_symlinked_members(&cwd_workspace_dir, &cwd_project_name)?;
 
     // The op's record is written before its claim on the target is taken, and
     // removed only after the claim is released, so a claim whose record is
@@ -5060,7 +5058,6 @@ fn guard_and_mark<'a>(
     .leasing(leased_in_place);
     let acquired = (|| -> anyhow::Result<op_state::AcquiredOp> {
         if let Some(dest) = &dest_workspace_dir {
-            refuse_symlinked_members(dest, &cwd_project_name)?;
             initial_record.target = Some(crate::path_spelling::CanonicalPath::of(dest));
             op_state::write_owner(&owner_workspace_dir, &initial_record)
                 .context("failed to record the workspace the landing moves")?;
@@ -10814,25 +10811,6 @@ fn abort_op(
         op_project_name.clone(),
         &AbortSide::of(workspace, &header).savepoint_key(&op_id),
     )?;
-    crate::workweave::refuse_symlinked_members_named(
-        &workspace_dir,
-        &op_project_name,
-        &cwd_project.manifest,
-    )?;
-    if let Some(other) = &other_workspace {
-        if let Ok(other_project) = project_to_abort(
-            views,
-            &project_dir(other.as_path(), &op_project_name),
-            op_project_name.clone(),
-            &AbortSide::of(other, &header).savepoint_key(&op_id),
-        ) {
-            crate::workweave::refuse_symlinked_members_named(
-                other.as_path(),
-                &op_project_name,
-                &other_project.manifest,
-            )?;
-        }
-    }
     if record.phase == op_state::OpPhase::Relock && record.take_in.is_some() {
         let sides = std::iter::once(workspace).chain(other_workspace.as_ref());
         for side in sides {

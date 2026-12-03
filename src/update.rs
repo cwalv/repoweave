@@ -676,9 +676,7 @@ fn materialize_workweave_members(
             continue;
         }
         let slot = ctx.active_path().join(repo_path.as_path());
-        let canonical = ctx.primary_path().join(repo_path.as_path());
-        let symlinked = crate::workweave::is_symlinked_member(&slot);
-        if !symlinked && !crate::workweave::is_dangling_link(&slot) && slot.exists() {
+        if !slot.is_symlink() && !crate::workweave::is_dangling_link(&slot) && slot.exists() {
             if crate::workweave::scan_uninitialized_submodules(&slot).is_empty() {
                 continue;
             }
@@ -696,14 +694,6 @@ fn materialize_workweave_members(
         let vcs = vcs_for(entry.vcs_type);
         let start = match lock.as_ref().and_then(|lock| lock.get_entry(repo_path)) {
             Some(pin) => pin.version.as_str().to_owned(),
-            None if symlinked => match views.head(&*vcs, &canonical) {
-                Ok(head) => head.id().as_str().to_owned(),
-                Err(e) => {
-                    kinds.push(None);
-                    failures.push(format!("{repo_path}: {e:#}"));
-                    continue;
-                }
-            },
             None => continue,
         };
         let step = crate::op_state::journal_linked(
@@ -1119,11 +1109,7 @@ fn align_checkouts(
                 ctx.active_path().join(rp.as_path()),
             )
         })
-        .filter(|(_, _, _, dir)| {
-            dir.exists()
-                && !crate::workweave::is_symlinked_member(dir)
-                && !crate::workweave::is_dangling_link(dir)
-        })
+        .filter(|(_, _, _, dir)| dir.exists() && !crate::workweave::is_dangling_link(dir))
         .collect();
     let results = run_in_parallel(&items, jobs, |_idx, (rp, entry, vcs, dir)| {
         let member = Member {

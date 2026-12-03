@@ -101,8 +101,8 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete` | Warning | Auto-fixable |
-| [`workweave-drift`](#workweave-drift) / `missing`, `symlink`, `dangling-link` | Error | Auto-fixable |
-| [`workweave-drift`](#workweave-drift) / `missing-unfetched`, `symlink-unfetched` | Error | Report-only |
+| [`workweave-drift`](#workweave-drift) / `missing`, `dangling-link` | Error | Auto-fixable |
+| [`workweave-drift`](#workweave-drift) / `missing-unfetched` | Error | Report-only |
 | [`workweave-drift`](#workweave-drift) / `dangling-link-unfetched` | Error | Report-only by default (`--abandon-lost-pins`) |
 | [`workweave-drift`](#workweave-drift) / `extra` | Warning | Report-only |
 | [`member-permissions`](#member-permissions) (`writable-reference`, `read-only-member`) | Warning | Auto-fixable |
@@ -1151,10 +1151,8 @@ member of a workweave, whatever its `role`, is a worktree of the canonical
 clone on the workweave's ephemeral branch. Doctor checks the workspace it runs
 in; from the primary, also every workweave of the projects in scope.
 
-A symlink at a member's slot, dangling or not, counts as no worktree. rwv does
-not operate on one, so the verbs that walk a workweave's members refuse with
-this token until it is replaced. Replacing it unlinks the symlink and never
-touches what it pointed at.
+A symlink at a member's slot, dangling or not, counts as no worktree.
+Replacing it unlinks the symlink and never touches what it pointed at.
 
 While a workweave records an operation in progress, a member it has no
 worktree for is not reported, here or as
@@ -1180,39 +1178,25 @@ locked. `rwv update` run in the workweave takes the same path.
 
 #### `missing`
 
-**Error. Auto-fixable.** Nothing is at the member's slot, and the canonical
-clone holds the workweave's branch or the revision `rwv.lock` pins.
+**Error. Auto-fixable.** No checkout is at the member's slot: nothing is there,
+or a symlink is, dangling or not. The canonical clone holds the workweave's
+branch or the revision `rwv.lock` pins.
 
 **What to do:** `rwv doctor --fix` creates the worktree on the workweave's
-branch at its own tip, or at the pinned revision where the branch is gone. No
-network is involved.
+branch at its own tip, or at the pinned revision where the branch is gone,
+removing a symlink first and leaving what it points at as it is. No network is
+involved.
 
 #### `missing-unfetched`
 
-**Error. Report-only.** Nothing is at the member's slot, and the canonical
-clone holds neither the workweave's branch nor the pinned revision, or is not
+**Error. Report-only.** No checkout is at the member's slot (nothing, or a
+symlink), and the canonical clone holds neither the workweave's branch nor the pinned revision, or is not
 on disk.
 
 **What to do:** `rwv update` run in the workweave fetches the pinned revision
 into the canonical clone, cloning the canonical clone first where it is not on
 disk, and creates the worktree. It moves no branch of the primary's. Doctor
 never fetches.
-
-#### `symlink`
-
-**Error. Auto-fixable.** A symlink is at the member's slot, and the canonical
-clone holds the revision `rwv.lock` pins — or, where the lock pins none, the
-canonical clone's HEAD, which is what the link showed.
-
-**What to do:** `rwv doctor --fix` replaces the link with a worktree at that
-revision.
-
-#### `symlink-unfetched`
-
-**Error. Report-only.** A symlink is at the member's slot, and the canonical
-clone does not hold the pinned revision, or is not on disk.
-
-**What to do:** as for `missing-unfetched`; the worktree replaces the link.
 
 #### `dangling-link`
 

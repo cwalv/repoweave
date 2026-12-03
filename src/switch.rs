@@ -292,10 +292,7 @@ fn judge_members(
 ) -> anyhow::Result<()> {
     for (path, entry) in manifest.iter_entries() {
         let dir = ctx.active_path().join(path.as_path());
-        if !dir.exists()
-            || crate::workweave::is_symlinked_member(&dir)
-            || crate::workweave::is_dangling_link(&dir)
-        {
+        if !dir.exists() || crate::workweave::is_dangling_link(&dir) {
             continue;
         }
         let vcs = vcs_for(entry.vcs_type);

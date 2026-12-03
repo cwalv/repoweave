@@ -823,15 +823,6 @@ fn with_target_surfaced(ctx: WorkspaceContext, use_workweave_flag: bool) -> Work
     ctx
 }
 
-/// [`crate::workweave::refuse_symlinked_members`] for the workspace a verb was
-/// invoked in, under the project it acts for.
-fn refuse_symlinked_members_here(ctx: &WorkspaceContext) -> anyhow::Result<()> {
-    match ctx.active_project() {
-        Some(project) => crate::workweave::refuse_symlinked_members(ctx.active_path(), project),
-        None => Ok(()),
-    }
-}
-
 fn reconcile_policy(
     command: Option<&Commands>,
     root: &Path,
@@ -1231,7 +1222,6 @@ pub fn run() -> anyhow::Result<()> {
                 });
             let undeclared =
                 consent::RemoveUndeclaredLinksConsent::from_flag(remove_undeclared_links);
-            refuse_symlinked_members_here(&ctx)?;
             activate::materialize(&ctx, consent, undeclared)?;
         }
         Some(Commands::Prime { no_suppress }) => {
@@ -1324,7 +1314,6 @@ pub fn run() -> anyhow::Result<()> {
             };
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-            refuse_symlinked_members_here(&ctx)?;
             let opts = activate::ActivateOptions {
                 no_materialize,
                 ..Default::default()
@@ -1435,7 +1424,6 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                refuse_symlinked_members_here(&ctx)?;
                 crate::member_settings::run_set_role(
                     &repo,
                     role,
@@ -1455,7 +1443,6 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                refuse_symlinked_members_here(&ctx)?;
                 crate::member_pin::run_pin(
                     &repo,
                     &rev,
@@ -1475,7 +1462,6 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                refuse_symlinked_members_here(&ctx)?;
                 crate::member_branch::run_set_branch(
                     crate::member_branch::SetBranch {
                         repo: &repo,
@@ -1499,7 +1485,6 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                refuse_symlinked_members_here(&ctx)?;
                 crate::member_split_branch::run(
                     &ctx,
                     &repos,
@@ -1518,7 +1503,6 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                refuse_symlinked_members_here(&ctx)?;
                 crate::member_url::run_set_url(
                     &repo,
                     &url,
@@ -1537,7 +1521,6 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                refuse_symlinked_members_here(&ctx)?;
                 crate::member_place::run_place(
                     &repo,
                     &ctx,
@@ -1556,7 +1539,6 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                refuse_symlinked_members_here(&ctx)?;
                 crate::member_settings::run_set_recurse_submodules(
                     &repo,
                     crate::manifest::SubmoduleRecursion::from(recurse),
@@ -1908,7 +1890,6 @@ pub fn run() -> anyhow::Result<()> {
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-            refuse_symlinked_members_here(&ctx)?;
             let commit = commit.then(|| lock::CommitMessage::from_flag(message));
             let acting = crate::selector::RepoFilter::parse(&[], &repos)?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &acting)?;
@@ -1934,9 +1915,7 @@ pub fn run() -> anyhow::Result<()> {
                 )
                 .is_ok()
             });
-            if manifest_loads {
-                refuse_symlinked_members_here(&ctx)?;
-            }
+            if manifest_loads {}
             let filter = selector.parse_filter()?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &filter)?;
             status::run_status(&ctx, OutputMode::from_flag(json), &filter)?;
@@ -2067,7 +2046,6 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                refuse_symlinked_members_here(&ctx)?;
                 crate::set_history::run(
                     &ctx,
                     crate::set_history::SetHistory { history, repo },
@@ -2450,7 +2428,6 @@ pub fn run() -> anyhow::Result<()> {
                 ..Default::default()
             };
             if let Some(remote_selection) = &remote_selection {
-                refuse_symlinked_members_here(&ctx)?;
                 let commit = commit.then(|| lock::CommitMessage::from_flag(message));
                 update_remote::run_update_remote(
                     &ctx,

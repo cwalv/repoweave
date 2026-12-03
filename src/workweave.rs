@@ -53,83 +53,12 @@ use crate::workweave_index;
 use anyhow::Context;
 use std::path::{Path, PathBuf};
 
-/// Whether the member slot at `path` is a symlink, dangling or not.
-///
-/// Older releases materialized `reference` members that way. Every member is
-/// now a worktree, and rwv no longer operates on a symlinked one: the verbs
-/// that walk a workweave's members refuse it, and `rwv doctor --fix` replaces
-/// it. [`Path::is_symlink`] does not follow the link, so a dangling one counts.
-pub fn is_symlinked_member(path: &Path) -> bool {
-    path.is_symlink()
-}
-
 /// Whether the checkout at `path` is a worktree whose link names a git
 /// directory that is not there: git cannot open it, though its files stand.
 pub fn is_dangling_link(path: &Path) -> bool {
     matches!(
         crate::git::git_dir_link(path),
         Some(crate::git::GitDirLink::Linked(git_dir)) if !git_dir.exists()
-    )
-}
-
-/// The members of the workweave at `workweave_dir` whose slot is a symlink.
-fn symlinked_members(workweave_dir: &Path, manifest: &Manifest) -> Vec<RepoPath> {
-    manifest
-        .iter_repo_paths()
-        .filter(|repo_path| is_symlinked_member(&workweave_dir.join(repo_path.as_path())))
-        .cloned()
-        .collect()
-}
-
-/// Refuse to walk the members of `project` in the workspace at
-/// `workspace_dir` while any of them is a symlink. A workspace that is not a
-/// workweave of `project` passes: a primary's member slots are the canonical
-/// clones themselves, and a symlink there is the operator's own arrangement.
-pub fn refuse_symlinked_members(workspace_dir: &Path, project: &ProjectName) -> anyhow::Result<()> {
-    if !is_workweave_of(workspace_dir, project)? {
-        return Ok(());
-    }
-    refuse_symlinked_members_of(workspace_dir, &load_manifest(workspace_dir, project)?)
-}
-
-fn is_workweave_of(workspace_dir: &Path, project: &ProjectName) -> anyhow::Result<bool> {
-    Ok(WorkweaveMarker::read(workspace_dir)?.is_some_and(|marker| marker.project() == project))
-}
-
-/// [`refuse_symlinked_members`] with the members `manifest` names, for a
-/// caller that read the project's manifest itself.
-pub fn refuse_symlinked_members_named(
-    workspace_dir: &Path,
-    project: &ProjectName,
-    manifest: &Manifest,
-) -> anyhow::Result<()> {
-    if !is_workweave_of(workspace_dir, project)? {
-        return Ok(());
-    }
-    refuse_symlinked_members_of(workspace_dir, manifest)
-}
-
-fn refuse_symlinked_members_of(workspace_dir: &Path, manifest: &Manifest) -> anyhow::Result<()> {
-    let linked = symlinked_members(workspace_dir, manifest);
-    if linked.is_empty() {
-        return Ok(());
-    }
-    crate::refuse!(
-        RefusalKind::WorkweaveDrift,
-        "workweave {dir} holds {n} member(s) as a symlink, a shape rwv no longer operates on:\n  \
-         {list}\n\n\
-         Every member is now a linked checkout. Run `rwv -C {at} doctor --fix` to replace each \
-         link with a linked checkout at the revision the workweave's rwv.lock pins; doctor names \
-         what a revision the canonical clone does not hold needs first. The clone a link \
-         points at is left untouched.",
-        dir = workspace_dir.display(),
-        at = crate::workspace::quoted(workspace_dir),
-        n = linked.len(),
-        list = linked
-            .iter()
-            .map(|r| r.as_str())
-            .collect::<Vec<_>>()
-            .join("\n  "),
     )
 }
 
@@ -1400,6 +1329,8 @@ impl Materialized {
 ///
 /// A registration whose directory is gone is dropped first, unless it is
 /// locked. A dangling checkout keeps its files: they are registered in place.
+/// A link standing at the slot holds no checkout: it is removed first, and
+/// what it points at is left as it is.
 ///
 /// With [`BranchPolicy::Fresh`] a surviving branch is not attached: the
 /// worktree must stand at `start`, so a branch standing elsewhere is refused
@@ -1430,9 +1361,9 @@ pub(crate) fn materialize_member(
         );
     }
     let dest = workweave_dir.join(repo_path.as_path());
-    if is_symlinked_member(&dest) {
+    if dest.is_symlink() {
         crate::symlink::remove(&dest)
-            .with_context(|| format!("failed to unlink the symlink at {}", dest.display()))?;
+            .with_context(|| format!("failed to remove the link at {}", dest.display()))?;
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
@@ -2317,7 +2248,6 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let views = &crate::views::Views::new();
     let project_vcs = project_vcs();
     workweave_index::require_clone(primary_root, project)?;
-    refuse_symlinked_members(source_root, project)?;
     crate::owned_state::require_readable_ledger(&project_dir(source_root, project))?;
     let flat = WorkweaveId {
         project: project.clone(),
@@ -2401,7 +2331,6 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
                 placements: Vec::new(),
             });
         }
-        refuse_symlinked_members(&workweave_dir, project)?;
         return reuse_existing_workweave(
             views,
             &ReuseRequest {
@@ -2998,10 +2927,7 @@ fn align_new_workweave(
     for (path, entry) in manifest.iter_entries() {
         let dir = root.join(path.as_path());
         let member_vcs = vcs_for(entry.vcs_type);
-        if is_symlinked_member(&dir)
-            || is_dangling_link(&dir)
-            || !views.handle(member_vcs.as_ref(), &dir).is_ok()
-        {
+        if is_dangling_link(&dir) || !views.handle(member_vcs.as_ref(), &dir).is_ok() {
             continue;
         }
         let member = crate::alignment::Member {
@@ -3783,7 +3709,6 @@ fn member_depth_checkouts(
     for repo_path in crate::workspace::scan_member_depth_repos(workweave_dir)
         .into_iter()
         .filter(|repo_path| !manifest.contains_repo(repo_path))
-        .filter(|repo_path| !is_symlinked_member(&workweave_dir.join(repo_path.as_path())))
     {
         let Some(vcs_type) =
             crate::manifest::VcsType::opening(&workweave_dir.join(repo_path.as_path()))?
@@ -5498,10 +5423,6 @@ fn delete_workweave_inner_at(
     }
     let manifest = load_manifest(ws_root, project)?;
     let workweave_dir = workweave_dir.to_path_buf();
-
-    if project_dir(&workweave_dir, project).exists() {
-        refuse_symlinked_members(&workweave_dir, project)?;
-    }
 
     // Tier-0 topology precondition: refuse when a per-repo checkout inside
     // the workweave is itself a canonical store with foreign dependents.

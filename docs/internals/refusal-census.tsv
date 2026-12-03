@@ -429,7 +429,7 @@ src/workweave.rs	unreadable-marker	tests/weave/weave_root_identity_test.rs	1
 src/workweave.rs	unrecognized-root-entries	tests/weave/workweave_delete_unlisted_checkout_test.rs	1
 src/workweave.rs	unregistered-workweave	-	1
 src/workweave.rs	unremovable-entries	tests/weave/refusal_repair_test.rs	1
-src/workweave.rs	workweave-drift	tests/integrations/symlinked_member_migration_test.rs	3
+src/workweave.rs	workweave-drift	-	2
 src/workweave_index.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	1
 src/workweave_index.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave_index.rs	unreadable-workweave-index	tests/scenario/scenario_harness_test/scenarios.rs	2

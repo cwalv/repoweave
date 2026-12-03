@@ -349,10 +349,7 @@ fn pick(
         vcs,
     };
     match run {
-        Run::Fresh(args) => {
-            crate::workweave::refuse_symlinked_members(ctx.active_path(), &here.project)?;
-            fresh(&here, args, output, reported)
-        }
+        Run::Fresh(args) => fresh(&here, args, output, reported),
         Run::Continue => {
             let (op, recorded, take_in) = Op::resume(ctx, OpVerb::CherryPick)?;
             views.enter_operation(op.id.clone());
@@ -368,19 +365,6 @@ fn pick(
                 .clone()
                 .context("the op record holds no port to resume")?;
             reported.rev = Some(record.rev.to_string());
-            if let Some(ours) = manifest_at(
-                here.vcs.as_ref(),
-                views,
-                &here.label(),
-                &here.dir,
-                &record.head,
-            )? {
-                crate::workweave::refuse_symlinked_members_named(
-                    ctx.active_path(),
-                    &here.project,
-                    &ours,
-                )?;
-            }
             act(&here, &op, record, true, output, reported)
         }
     }

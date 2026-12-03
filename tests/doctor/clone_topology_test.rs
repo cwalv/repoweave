@@ -343,22 +343,18 @@ fn lone_canonical_with_no_workweaves_is_clean() {
 // ===========================================================================
 // Symlinked member slots
 //
-// Older releases materialized a `reference` member as a *symlink* to the
-// single canonical weave-root clone. `git rev-parse --git-common-dir` follows
-// the symlink and resolves to `<weave>/<repo>/.git`, so the workweave
-// checkout's self-store equals its resolved store — the exact shape that
+// `git rev-parse --git-common-dir` follows a symlink and resolves to
+// `<weave>/<repo>/.git`, so a workweave slot that links to the canonical clone
+// has a self-store equal to its resolved store — the exact shape that
 // triggers `standalone-in-workweave`. The scan must not read through such a
-// link: it is unmigrated state, reported as `workweave-drift`, not a second
-// store.
+// link: it holds no checkout, and doctor reports it as a missing one.
 //
-// The adversarial requirement: the skip must distinguish a symlink from a
-// *real* standalone store (the genuine inversion case). If the skip is too
-// broad, it blinds the scanner to real corruption.
+// The skip must distinguish a symlink from a *real* standalone store (the
+// genuine inversion case), or it blinds the scanner to real corruption.
 // ===========================================================================
 
 /// Create a symlinked member slot at `ww_repo` pointing at the canonical clone
-/// `canon` — the shape older releases gave a `role: reference` member. The
-/// parent directory is created first; the symlink is the leaf.
+/// `canon`. The parent directory is created first; the symlink is the leaf.
 fn symlink_reference_checkout(ww_repo: &Path, canon: &Path) {
     std::fs::create_dir_all(ww_repo.parent().unwrap()).unwrap();
     repoweave::symlink::create(canon, ww_repo, repoweave::symlink::LinkTarget::Directory).unwrap();
@@ -372,8 +368,8 @@ fn symlink_reference_checkout(ww_repo: &Path, canon: &Path) {
 /// A workweave holding a *symlinked* member slot produces zero clone-topology
 /// violations. The symlink resolves through to the canonical store (its
 /// self-store equals its resolved store), which would look identical to
-/// `standalone-in-workweave` — but it is unmigrated state, not a second
-/// store, and the scan does not read through it.
+/// `standalone-in-workweave` — but it is a link, not a second store, and
+/// the scan does not read through it.
 #[test]
 fn symlinked_reference_in_workweave_is_clean() {
     let tmp = common::tempdir().unwrap();

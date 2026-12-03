@@ -50,8 +50,7 @@ revision the primary's own `rwv.lock` pins (at the workweave's pin when the
 primary pins none); no branch of theirs moves. It then gives the workweave its
 worktree for every member its `rwv.lock` pins and the workweave lacks —
 nothing at the slot, a symlink there, which is replaced, or a checkout whose
-worktree link dangles, which keeps its files; a symlinked member the lock does
-not pin starts from the canonical clone's HEAD. An `owned` or `fork` member's
+worktree link dangles, which keeps its files. An `owned` or `fork` member's
 worktree goes on the workweave's own branch at its own tip where that branch
 survives, and on that branch created at the pinned revision where it does not;
 a `dependency` or `reference` member's goes detached at the pinned revision, and
