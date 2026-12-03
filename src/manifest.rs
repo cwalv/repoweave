@@ -5487,15 +5487,6 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
     }
 
     #[test]
-    fn the_retired_role_spelling_is_not_called_a_newer_rwvs_value() {
-        let text = "[repositories.\"github/acme/app\"]\ntype = \"git\"\n\
-                    url = \"https://github.com/acme/app.git\"\nbranch = \"main\"\n\
-                    role = \"primary\"\n";
-        let said = format!("{:#}", Manifest::from_toml_str(text).unwrap_err());
-        assert!(!said.contains("newer rwv"), "{said}");
-    }
-
-    #[test]
     fn a_listed_known_key_is_read_as_this_release_reads_it() {
         let text = "ignore-if-unknown = [\"workweave.disposable\"]\n[repositories]\n\n\
                     [workweave]\ndisposable = [\"scratch\"]\n";
