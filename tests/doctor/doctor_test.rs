@@ -2507,6 +2507,14 @@ fn a_per_instance_consent_flag_has_no_bare_form() {
     }
 }
 
+/// A relative checkout name as a refusal renders it once located: the host's
+/// own spelling.
+fn native_tail(relative: &str) -> String {
+    repoweave::path_spelling::native_relative(relative)
+        .display()
+        .to_string()
+}
+
 /// A checkout both resolutions of edited drift name is two contradictory
 /// requests, refused before anything runs.
 #[test]
@@ -2529,7 +2537,7 @@ fn a_checkout_named_by_merge_and_set_aside_is_refused() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{err}");
     assert!(
-        err.contains("both name") && err.contains("github/a/b"),
+        err.contains("both name") && err.contains(&native_tail("github/a/b")),
         "{err}"
     );
 }
@@ -2548,7 +2556,8 @@ fn an_edited_drift_value_naming_no_scanned_checkout_is_refused() {
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success(), "{flag}: {err}");
         assert!(
-            err.contains("github/acme/nowhere") && err.contains("names no checkout of this run"),
+            err.contains(&native_tail("github/acme/nowhere"))
+                && err.contains("names no checkout of this run"),
             "{flag}: {err}"
         );
     }

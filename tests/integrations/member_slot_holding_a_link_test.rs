@@ -260,7 +260,10 @@ fn a_member_path_holding_a_link_is_reported_missing_and_doctor_fix_makes_the_che
     ] {
         let line = format!(
             "{}: removed a link to {}; creating the checkout in its place",
-            weave.seat.join(path).display(),
+            weave
+                .seat
+                .join(repoweave::path_spelling::native_relative(path))
+                .display(),
             target.display()
         );
         assert!(said.contains(&line), "missing `{line}` in:\n{said}");

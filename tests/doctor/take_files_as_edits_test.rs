@@ -89,7 +89,14 @@ fn a_checkout_the_run_does_not_report_is_refused_and_nothing_is_recorded() {
         &seat,
     );
 
-    assert!(said.contains("github/acme/nowhere"), "{said}");
+    assert!(
+        said.contains(
+            &repoweave::path_spelling::native_relative("github/acme/nowhere")
+                .display()
+                .to_string()
+        ),
+        "{said}"
+    );
     assert!(
         said.contains("names no checkout of this run's scope"),
         "{said}"

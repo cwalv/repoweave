@@ -233,7 +233,7 @@ fn a_below_floor_name_refuses_and_writes_nothing() {
     let out = doctor(&ws, &["--migrate"]);
     let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
     assert!(refusal.contains("unmigrated below-floor"), "{refusal}");
-    assert!(refusal.contains("docs-site/rwv.toml"), "{refusal}");
+    assert!(refusal.contains(&native("docs-site/rwv.toml")), "{refusal}");
     assert!(refusal.contains("install rwv 0.27.2"), "{refusal}");
 
     assert_eq!(
@@ -284,7 +284,7 @@ fn a_pre_flat_branch_refuses_below_the_floor_and_writes_nothing() {
     assert!(refusal.contains("rwv doctor --fix --all"), "{refusal}");
     assert!(
         refusal.contains("(branch `web-app--ww/x` of project `web-app`)")
-            && refusal.contains("github/org/web-app"),
+            && refusal.contains(&native("github/org/web-app")),
         "the place names the store, the branch and the project: {refusal}"
     );
 
@@ -312,4 +312,10 @@ fn migrate_on_a_current_weave_does_nothing_and_succeeds() {
         );
     }
     assert_eq!(every_file(tmp.path()), before);
+}
+
+fn native(relative: &str) -> String {
+    repoweave::path_spelling::native_relative(relative)
+        .display()
+        .to_string()
 }

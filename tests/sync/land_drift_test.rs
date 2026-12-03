@@ -5825,7 +5825,7 @@ fn a_killed_carry_is_named_with_its_flag_and_that_flag_clears_it() {
         &f,
         &format!(
             "`rwv doctor --fix --merge-edited-drift {}`",
-            f.ww_lib.display()
+            repoweave::path_spelling::command_word(&f.ww_lib)
         ),
         &merge(&f.ww_lib),
     );
@@ -5842,7 +5842,7 @@ fn a_killed_set_aside_is_named_with_its_flag_and_that_flag_clears_it() {
         &f,
         &format!(
             "`rwv doctor --fix --set-aside-edited-drift {}`",
-            f.ww_lib.display()
+            repoweave::path_spelling::command_word(&f.ww_lib)
         ),
         &set_aside(&f.ww_lib),
     );

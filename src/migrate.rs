@@ -477,7 +477,7 @@ impl Unmigrated {
         };
         format!(
             "{}: unmigrated {}: {what}. {then}",
-            self.place.as_str(),
+            crate::path_spelling::printed_path(self.place.as_str()).display(),
             self.sub_kind.token()
         )
     }

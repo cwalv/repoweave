@@ -3443,10 +3443,12 @@ mod tests {
         let dir = &tmp.path().join("p--ww");
         std::fs::create_dir_all(dir).unwrap();
         let primary = resolved_dir(dir, "primary");
-        let held = format!(
-            r#"{{"primary": "{primary}", "project": "p", "parent": "{primary}"}}"#,
-            primary = primary.display()
-        );
+        let held = serde_json::json!({
+            "primary": primary,
+            "project": "p",
+            "parent": primary,
+        })
+        .to_string();
         std::fs::write(dir.join(".rwv-workweave"), held).unwrap();
 
         let msg = WorkweaveMarker::read(dir).unwrap_err().to_string();
@@ -5085,10 +5087,7 @@ mod tests {
         std::fs::create_dir_all(&weave_dir).unwrap();
         std::fs::write(
             weave_dir.join(WORKWEAVE_MARKER_FILE),
-            format!(
-                r#"{{"primary": "{}", "project": "myproject"}}"#,
-                primary.display()
-            ),
+            serde_json::json!({"primary": primary, "project": "myproject"}).to_string(),
         )
         .unwrap();
 
@@ -5277,7 +5276,7 @@ mod tests {
     /// Every `MarkerDefect`, with a match that stops compiling when a variant
     /// is added. A new defect that nobody adds here is a defect the refusal
     /// test below would never see.
-    fn all_marker_defects() -> Vec<MarkerDefect<PathBuf>> {
+    fn all_marker_defects(marker_path: &StatePath) -> Vec<MarkerDefect<PathBuf>> {
         let all = vec![
             MarkerDefect::DanglingPrimary {
                 primary: PathBuf::from("/nowhere"),
@@ -5287,9 +5286,7 @@ mod tests {
                 primary: PathBuf::from("/ws"),
             },
             MarkerDefect::Unreadable {
-                detail:
-                    "/weave/ws--feat/.rwv-workweave is not a workweave marker this release reads"
-                        .to_string(),
+                detail: format!("{marker_path} is not a workweave marker this release reads"),
                 stores: TreeStores::Own,
             },
             MarkerDefect::Newer {
@@ -5370,7 +5367,7 @@ mod tests {
     #[test]
     fn require_exclusive_refuses_every_marker_defect() {
         let marker_path = WorkweaveMarker::path_in(Path::new("/weave/ws--feat"));
-        for defect in all_marker_defects() {
+        for defect in all_marker_defects(&marker_path) {
             let described = format!("{defect:?}");
             let err = RootObservation::MarkerUnverifiable {
                 marker_path: marker_path.clone(),
@@ -5449,10 +5446,7 @@ mod tests {
         std::fs::create_dir_all(&weave_dir).unwrap();
         std::fs::write(
             weave_dir.join(WORKWEAVE_MARKER_FILE),
-            format!(
-                r#"{{"primary": "{}", "project": "myproject"}}"#,
-                primary.display()
-            ),
+            serde_json::json!({"primary": primary, "project": "myproject"}).to_string(),
         )
         .unwrap();
 

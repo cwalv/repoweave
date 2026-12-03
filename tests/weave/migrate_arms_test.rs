@@ -192,7 +192,7 @@ fn a_lease_with_no_schema_is_the_same_choice() {
         &lease,
         format!(
             "{{\"id\": \"1779769917405921588\", \"owner\": \"{}\"}}",
-            w.seat.display()
+            common::json_escaped(&w.seat)
         ),
     )
     .unwrap();
@@ -500,7 +500,7 @@ fn a_current_operation_withholds_every_arm_in_its_workspace_but_not_the_other_wo
         format!(
             "{{\"schema\": 1, \"id\": \"1779769917405921588\", \"owner\": \"{}\", \
               \"release\": \"{}\"}}",
-            w.root.display(),
+            common::json_escaped(&w.root),
             env!("CARGO_PKG_VERSION")
         ),
     )
@@ -713,7 +713,7 @@ fn the_line_that_ends_a_hold_in_an_inactive_projects_workspace_runs_verbatim() {
         format!(
             "{{\"schema\": 1, \"id\": \"1779769917405921588\", \"owner\": \"{}\", \
               \"release\": \"{}\"}}",
-            w.root.display(),
+            common::json_escaped(&w.root),
             env!("CARGO_PKG_VERSION")
         ),
     )
