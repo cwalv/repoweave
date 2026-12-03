@@ -2178,6 +2178,8 @@ pub enum MarkerDefect<P> {
         primary: P,
     },
     Unmigrated {
+        #[serde(skip)]
+        #[schemars(skip)]
         earlier: crate::migrate::Earlier,
         primary: P,
     },

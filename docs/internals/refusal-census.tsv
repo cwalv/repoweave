@@ -112,7 +112,7 @@ src/cherry_pick.rs	unparseable-project commit	tests/scenario/scenario_harness_te
 src/cherry_pick.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/cli/dispatch.rs	(untokened:argv-shim)	-	1
 src/cli/dispatch.rs	(untokened:internal-invariant)	-	1
-src/cli/dispatch.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	7
+src/cli/dispatch.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	8
 src/cli/dispatch.rs	malformed-workweave-address	-	2
 src/cli/dispatch.rs	no-such-workweave	-	2
 src/cli/dispatch.rs	stale-registry-entry	tests/doctor/state_hygiene_test.rs	2
@@ -251,7 +251,7 @@ src/member_url.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/merge_upstream.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	1
 src/merge_upstream.rs	starting-state-unfiled	tests/sync/cherry_pick_starting_state_test.rs	2
 src/merge_upstream.rs	target dependents	tests/kill_matrix/kill_matrix_test.rs	1
-src/migrate.rs	(bare)	-	1
+src/migrate.rs	(untokened:internal-invariant)	-	1
 src/migrate.rs	unmigrated	tests/doctor/migrate_test.rs	2
 src/migrate/locate.rs	(untokened:environment-passthrough)	-	1
 src/migrate/locate.rs	no-weave-root	tests/weave/cwd_flag_test.rs	2

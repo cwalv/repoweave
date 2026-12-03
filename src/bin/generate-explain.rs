@@ -10023,7 +10023,8 @@ mod tests {
             "### `unparseable-project`\n\nhand-written\n\n### `pin`\n\nhand-written\n\n\
              ### `alignment`\n\nhand-written\n\n### `history-disagreement`\n\nhand-written\n\n\
              ### `missing-lock-merge-driver`\n\nhand-written\n\n\
-             ### `interrupted-checkout-write`\n\nhand-written\n\n",
+             ### `interrupted-checkout-write`\n\nhand-written\n\n\
+             ### `unmigrated`\n\nhand-written\n\n",
         );
         let spliced = splice_finding_entries(&stub).unwrap();
         assert!(spliced.contains(
@@ -10034,6 +10035,7 @@ mod tests {
         assert!(spliced.contains("#### `on-branch`"));
         assert!(spliced.contains("#### `config-legacy`"));
         assert!(spliced.contains("#### `remove`"));
+        assert!(spliced.contains("#### `index-path`"));
         assert!(!spliced.contains("hand-written"));
         assert!(spliced.ends_with("### `after`\n\nafter\n"));
         assert_eq!(

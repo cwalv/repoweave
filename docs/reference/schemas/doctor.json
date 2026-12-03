@@ -566,7 +566,7 @@
       }
     },
     "MarkerDefect": {
-      "description": "Why a `.rwv-workweave` file cannot witness the identity it claims.\n\n`Legacy` covers every YAML marker the marker migration can repair: `primary:` and a valid `project:` both present, with or without the `parent:` field that became required before the format changed (it backfills from `primary`). A YAML marker missing either — no `primary:` to backfill from, or no `project:` the migration can construct a `crate::manifest::ProjectName` from — is `Unreadable` instead: a defect naming a repair nothing performs is worse than one that names none.\n\n`Serialize`/`JsonSchema` so `check::WeaveRootIdentityConflictKind` can carry a defect into a doctor finding's wire shape — the same value the exclusivity check refuses on, its path respelled for the wire, not a re-description of it.",
+      "description": "Why a `.rwv-workweave` file cannot witness the identity it claims.\n\n`Unmigrated` is a marker `crate::migrate::recognize` knows an earlier release wrote. A YAML marker is `Unreadable`: nothing migrates it.\n\n`Serialize`/`JsonSchema` so `check::WeaveRootIdentityConflictKind` can carry a defect into a doctor finding's wire shape — the same value the exclusivity check refuses on, its path respelled for the wire, not a re-description of it.",
       "oneOf": [
         {
           "type": "object",
@@ -591,10 +591,10 @@
         {
           "type": "object",
           "required": [
-            "legacy"
+            "unmigrated"
           ],
           "properties": {
-            "legacy": {
+            "unmigrated": {
               "type": "object",
               "required": [
                 "primary"
@@ -1276,6 +1276,65 @@
         "error"
       ]
     },
+    "Standing": {
+      "description": "Where a site stands.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "to-do"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "line",
+            "state",
+            "why"
+          ],
+          "properties": {
+            "line": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "withheld"
+              ]
+            },
+            "why": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "line",
+            "state"
+          ],
+          "properties": {
+            "line": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "choice"
+              ]
+            }
+          }
+        }
+      ]
+    },
     "SubmoduleCommitKind": {
       "description": "Whether an uninitialized submodule's recorded commit is on this machine.",
       "oneOf": [
@@ -1312,6 +1371,14 @@
             "lock-attribute"
           ]
         }
+      ]
+    },
+    "UnmigratedSubKind": {
+      "type": "string",
+      "enum": [
+        "marker-name",
+        "index-path",
+        "below-floor"
       ]
     },
     "UnparseableProjectKind": {
@@ -2066,21 +2133,25 @@
           "type": "object",
           "required": [
             "kind",
-            "marker_path",
-            "primary"
+            "place",
+            "standing",
+            "sub_kind"
           ],
           "properties": {
             "kind": {
               "type": "string",
               "enum": [
-                "legacy-workweave-marker"
+                "unmigrated"
               ]
             },
-            "marker_path": {
+            "place": {
               "$ref": "#/definitions/WirePath"
             },
-            "primary": {
-              "$ref": "#/definitions/WirePath"
+            "standing": {
+              "$ref": "#/definitions/Standing"
+            },
+            "sub_kind": {
+              "$ref": "#/definitions/UnmigratedSubKind"
             }
           }
         },

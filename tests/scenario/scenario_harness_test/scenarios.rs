@@ -4343,8 +4343,8 @@ pub fn index_parent() -> Scenario {
 
 pub fn index_old_path() -> Scenario {
     let refused_as_old_path = |step: Step| {
-        step.expect(Exit::refuses_kind(RefusalKind::UnreadableWorkweaveIndex))
-            .claim(Claim::OutputContains("doctor --fix"))
+        step.expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+            .claim(Claim::OutputContains("doctor --migrate"))
             .claim(Claim::IndexFile {
                 machine: Machine::A,
                 at: IndexAt::Old,
@@ -4357,7 +4357,7 @@ pub fn index_old_path() -> Scenario {
             })
     };
     scenario(
-        "an index at the old path refuses its readers as unreadable until doctor rebuilds it",
+        "an index at the old path refuses its readers as unmigrated until doctor migrates it",
         vec![
             create("w1"),
             Step::rwv(
@@ -4396,7 +4396,7 @@ pub fn index_old_path() -> Scenario {
             )),
             refused_as_old_path(Step::rwv(&a(), &["workweave", "delete", "w1"]))
                 .claim(Claim::DirStands(Machine::A, ".workweaves/proj--w1")),
-            Step::rwv_printed(&a(), "rwv -C")
+            Step::rwv_printed_exactly(&a(), "rwv doctor --migrate")
                 .expect(Exit::Succeeds)
                 .claim(Claim::IndexFile {
                     machine: Machine::A,
@@ -32000,9 +32000,9 @@ pub fn dc26_migration() -> Scenario {
                 Tamper::MoveIndexToOldPath(Machine::A),
             ),
             Step::rwv(&a(), &["workweave", "list", "--project", "proj"])
-                .expect(Exit::refuses_kind(RefusalKind::UnreadableWorkweaveIndex))
-                .claim(Claim::OutputContains("doctor --fix")),
-            Step::rwv_printed(&a(), "rwv -C")
+                .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+                .claim(Claim::OutputContains("doctor --migrate")),
+            Step::rwv_printed_exactly(&a(), "rwv doctor --migrate")
                 .expect(Exit::Succeeds)
                 .claim(Claim::IndexFile {
                     machine: Machine::A,

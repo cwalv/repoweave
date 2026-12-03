@@ -2,13 +2,13 @@ use crate::path_spelling::CanonicalPath;
 use crate::refusal::RefusalKind;
 use std::path::{Path, PathBuf};
 
-/// The primary weave the directory `origin` belongs to, found without trusting
+/// The primary weave the directory `from` belongs to, found without trusting
 /// any workweave marker: the VCS's own registration of the project checkout
 /// names the clone, and the clone sits in the primary.
-pub(super) fn primary_of(origin: &Path) -> anyhow::Result<PathBuf> {
-    let origin = CanonicalPath::existing(origin)
-        .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {e:#}", origin.display()))?;
-    let Some(root) = origin
+pub(super) fn primary_of(from: &Path) -> anyhow::Result<PathBuf> {
+    let start = CanonicalPath::existing(from)
+        .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {e:#}", from.display()))?;
+    let Some(root) = start
         .as_path()
         .ancestors()
         .find(|dir| crate::workspace::is_workspace_root(dir))
@@ -16,7 +16,7 @@ pub(super) fn primary_of(origin: &Path) -> anyhow::Result<PathBuf> {
         crate::refuse!(
             RefusalKind::NoWeaveRoot,
             "{} is in no weave: no directory above it holds `projects/`",
-            origin.as_path().display()
+            start.as_path().display()
         );
     };
     let projects = crate::workspace::discover_projects(root);

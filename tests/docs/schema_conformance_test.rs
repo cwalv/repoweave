@@ -827,6 +827,26 @@ fn doctor_corpus_supplement() -> (Vec<CheckViolation>, Vec<Issue>) {
                 .then(|| repoweave::vcs::BackupName::new("main/kept-before-restore-0123")),
         }
     }));
+    violations.extend(
+        [
+            repoweave::migrate::Standing::Withheld {
+                why: "waiting on marker-name".into(),
+                line: "rwv doctor --migrate".into(),
+            },
+            repoweave::migrate::Standing::Choice {
+                line: "rwv -C /ws abort --discard-unreadable-record".into(),
+            },
+        ]
+        .map(|standing| CheckViolation::Unmigrated {
+            site: repoweave::migrate::Unmigrated {
+                sub_kind: repoweave::migrate::Earlier::Arm(repoweave::migrate::Arm::MarkerName),
+                place: repoweave::path_spelling::WirePath::of(&common::doctor_corpus::path(
+                    "/ws-seats/proj--w2/.rwv-workweave",
+                )),
+                standing,
+            },
+        }),
+    );
     violations.push(CheckViolation::Provenance {
         project: common::doctor_corpus::project(),
         repo: common::doctor_corpus::repo(),

@@ -408,11 +408,11 @@ fn floor_sites(
     found
 }
 
-/// `rwv doctor --migrate`, run from `origin`: locate the weave, refuse where
+/// `rwv doctor --migrate`, run from `from`: locate the weave, refuse where
 /// state older than the floor stands, run every arm in the order its
 /// dependencies give, and report what remains.
-pub fn run(origin: &Path) -> anyhow::Result<crate::check::Verdict> {
-    let primary = locate::primary_of(origin)?;
+pub fn run(from: &Path) -> anyhow::Result<crate::check::Verdict> {
+    let primary = locate::primary_of(from)?;
     run_in(LEDGER, &primary)
 }
 
@@ -489,7 +489,10 @@ pub fn reference_markdown(template: &str) -> anyhow::Result<String> {
     const RETIRED: &str = "{{RETIRED}}";
     for placeholder in [FLOOR, ARMS, RETIRED] {
         if template.matches(placeholder).count() != 1 {
-            anyhow::bail!("the migrations template must hold `{placeholder}` exactly once");
+            return Err(crate::untokened!(
+                InternalInvariant,
+                "the migrations template must hold `{placeholder}` exactly once"
+            ));
         }
     }
     let floor = format!(
@@ -736,7 +739,7 @@ mod tests {
 
     #[test]
     fn a_weave_holding_a_below_floor_row_refuses_and_writes_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let primary = tmp.path().join("weave");
         let project = primary.join("projects/p");
         std::fs::create_dir_all(&project).unwrap();

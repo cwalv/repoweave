@@ -271,18 +271,19 @@ fn the_documented_order_takes_a_v0_25_0_weave_to_a_clean_doctor() {
     let refused = rwv(seat, &["doctor"]);
     assert!(!refused.status.success());
     assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("legacy workweave marker"),
+        String::from_utf8_lossy(&refused.stderr).contains("unmigrated marker-name"),
         "{}",
         common::cli::describe(&refused)
     );
 
-    succeed(primary, &["doctor", "--fix"]);
+    succeed(primary, &["doctor", "--migrate"]);
     assert_eq!(marker(seat)["name"], "feat");
     assert!(
         common::index_file_of(weave.project()).is_file(),
         "the index is rebuilt in the project clone"
     );
     assert!(!common::old_path_index_of(weave.project()).exists());
+    succeed(primary, &["doctor", "--fix"]);
     let manifest = std::fs::read_to_string(weave.project().join("rwv.toml")).unwrap();
     assert!(manifest
         .lines()
@@ -349,7 +350,7 @@ fn step_8_prints_a_basedir_line_for_each_other_directory_and_each_clears() {
     as_v0_25_0(&weave, None);
     let primary = weave.root.as_path();
 
-    let out = rwv(primary, &["doctor", "--fix"]);
+    let out = rwv(primary, &["doctor", "--migrate"]);
     let text = text_of(&out);
     let lines = advised_lines(&text, "set-default-create-basedir");
     let [(_, one), (_, two)] = [&weave.others[0], &weave.others[1]];
@@ -373,6 +374,7 @@ fn step_8_prints_a_basedir_line_for_each_other_directory_and_each_clears() {
         .unwrap();
     let ran = common::run_advised(chosen, primary);
     assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+    succeed(primary, &["doctor", "--fix"]);
     succeed(primary, &["branch", "set-mode", "main", "declared"]);
     succeed(
         primary,
@@ -385,7 +387,7 @@ fn step_8_prints_a_basedir_line_for_each_other_directory_and_each_clears() {
             .is_dir(),
         "the recorded directory is where the next workweave is made"
     );
-    let again = said(primary, &["doctor", "--fix"]);
+    let again = said(primary, &["doctor", "--migrate"]);
     assert!(
         advised_lines(&again, "set-default-create-basedir").is_empty(),
         "the rebuild is done and prints no line again:\n{again}"
@@ -403,7 +405,7 @@ fn step_8_leaves_the_deletion_of_a_committed_old_index_for_the_operator() {
     common::git_in(&clone, &["commit", "-qm", "an index committed by hand"]);
     let held = common::git_in(&clone, &["rev-parse", "HEAD:.rwv-workweave-index"]);
 
-    succeed(&weave.root, &["doctor", "--fix"]);
+    succeed(&weave.root, &["doctor", "--migrate"]);
 
     assert!(!old.exists());
     assert_eq!(
@@ -479,6 +481,7 @@ fn step_3_declines_while_a_merge_rebase_or_cherry_pick_is_in_progress() {
     ];
     for (name, begin, end) in operations {
         let weave = weave_of_v0_25_0();
+        succeed(&weave.root, &["doctor", "--migrate"]);
         let clone = weave.project();
         std::fs::write(clone.join("notes.txt"), "base\n").unwrap();
         common::git_in(&clone, &["add", "notes.txt"]);

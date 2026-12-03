@@ -165,9 +165,9 @@ const INTENDED_REUSE: &[(&str, &[&str], &str)] = &[
         "the project carries a manifest in the retired format",
     ),
     (
-        "legacy-workweave-marker",
+        "unmigrated",
         &["doctor", "refusal"],
-        "the workweave marker is in the retired format",
+        "state an earlier release wrote, which rwv doctor --migrate migrates",
     ),
     (
         "missing-canonical-clone",
@@ -916,6 +916,7 @@ const INTENDED_SUBKIND_REUSE: &[(&str, &str)] = &[
     ("derived-state-stale", "AdvisoryKindOutput"),
     ("standalone-in-workweave", "CloneTopologyKind"),
     ("dangling-primary", "MarkerDefect"),
+    ("unmigrated", "MarkerDefect"),
     ("stale-registry-entry", "WorkweaveTreeIntegrityKind"),
     ("unreadable-marker", "WorkweaveTreeIntegrityKind"),
     ("unregistered-workweave", "WorkweaveTreeIntegrityKind"),
