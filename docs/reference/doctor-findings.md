@@ -2043,8 +2043,10 @@ with the release that started it, by its `--continue` or `rwv abort`. If none
 does, the refusal a landing prints names the one command that releases the
 claim on its target and no other:
 `rwv doctor --fix --project <project> --release-unreadable-claims-on <target>`.
-`rwv doctor --fix --release-unreadable-claims` releases every claim and guard
-this run reports here, in every project the run covers. Either gives up the
+`rwv doctor --fix --release-unreadable-claims <path>` releases the claim or
+guard at that path, once for each, the path the finding prints; it has no form
+that releases every one, and a path that is none of the run's findings
+refuses. Either gives up the
 claim a live landing of another release would hold, which is the consent the
 flag stands for, and the next landing into the target runs. A file that holds
 something else by the time the release reaches it, readable again or not, is

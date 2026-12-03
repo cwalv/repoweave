@@ -7415,11 +7415,14 @@ fn refuse_unreported_lost_pins(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn refuse_unreported_consents(
     held: &HeldDrift,
     claim_releases: &crate::cli::consent::ClaimReleases,
     findings: &DoctorFindings,
     kind_filter: Option<&KindFilter>,
+    project: Option<&ProjectName>,
+    unreadable_admitted: bool,
     claims_admitted: bool,
     holds_admitted: bool,
 ) -> anyhow::Result<()> {
@@ -7452,6 +7455,30 @@ fn refuse_unreported_consents(
                 RefusalKind::InapplicableFlag,
                 "`--take-files-as-edits {}` names a checkout this run does not report as \
                  holding no record of where it last stood",
+                named.display()
+            );
+        }
+    }
+    if let Some(release) = &claim_releases.unreadable {
+        let reported = findings.violations.iter().filter_map(|v| match v {
+            CheckViolation::ClaimUnreadable { file, .. } if unreadable_admitted => {
+                Some(file.as_path())
+            }
+            _ => None,
+        });
+        let reported: Vec<&Path> = reported.collect();
+        if let Some(target) = release.target_unreported(reported.iter().copied(), project) {
+            crate::refuse!(
+                RefusalKind::InapplicableFlag,
+                "`--release-unreadable-claims-on {target}` names a target none of the claims or \
+                 takeover guards this run reports as unreadable is on"
+            );
+        }
+        if let Some(named) = release.paths().unreported(reported.iter().copied()).first() {
+            crate::refuse!(
+                RefusalKind::InapplicableFlag,
+                "`--release-unreadable-claims {}` names no claim or takeover guard this run \
+                 reports as unreadable",
                 named.display()
             );
         }
@@ -9986,11 +10013,11 @@ impl CheckViolation {
             CheckViolation::ClaimUnreadable { file, seen } => format!(
                 "{}: claim-unreadable — it holds what this rwv does not read ({}): an rwv of \
                  another release took it, or it is corrupt. No landing takes it over. End that \
-                 landing with the release that started it; if none stands, `rwv doctor --fix \
-                 --release-unreadable-claims` releases it, and a live landing of another \
-                 release would lose its claim.",
+                 landing with the release that started it; if none stands, `{}` releases it, \
+                 and a live landing of another release would lose its claim.",
                 file.display(),
-                unreadable_claim_text(&seen)
+                unreadable_claim_text(&seen),
+                crate::consent_lines::release_unreadable_claims(&file)
             ),
             CheckViolation::ClaimHolderUnreachable { file, held_by } => format!(
                 "{}: claim-holder-unreachable — the filesystem has no file locks and the claim \
@@ -14481,6 +14508,8 @@ pub fn run_check(
             &claim_releases,
             &findings,
             kind_filter,
+            ctx.active_project(),
+            repairs(ViolationKind::ClaimUnreadable),
             repairs(ViolationKind::ClaimHolderUnreachable),
             repairs(ViolationKind::CheckoutBusy),
         )?;

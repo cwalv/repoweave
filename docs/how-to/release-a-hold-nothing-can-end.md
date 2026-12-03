@@ -5,7 +5,7 @@
 ```bash
 rwv doctor                                            # name each hold, and the line that ends it
 rwv doctor --fix --forget-gone-workspace <dir>        # a workspace directory that is gone for good
-rwv doctor --fix --release-unreadable-claims          # a claim whose bytes this release does not read
+rwv doctor --fix --release-unreadable-claims <path>   # a claim whose bytes this release does not read
 rwv doctor --fix --release-unreachable-claims <path>  # one claim whose holder is on a host this one cannot reach
 ```
 
@@ -42,7 +42,7 @@ A landing into a branch holds a claim on it until the landing ends. A claim that
 rwv doctor --fix --project web-app --release-unreadable-claims-on main
 ```
 
-`--release-unreadable-claims` releases every unreadable claim and takeover guard the run reports, in every project it covers. Both give up the claim a live landing of another release would hold. A file that holds something else by the time the release reaches it is left for the next report. Run either only once the release that took the claim has ended its landing with its own `--continue` or `rwv abort`, or is gone.
+`--release-unreadable-claims <path>` releases the one claim or takeover guard at the path the finding prints, once for each; it has no form that releases every one, and a path that is none of the run's findings refuses. Both give up the claim a live landing of another release would hold. A file that holds something else by the time the release reaches it is left for the next report. Run either only once the release that took the claim has ended its landing with its own `--continue` or `rwv abort`, or is gone.
 
 ## A claim whose holder is on another host
 

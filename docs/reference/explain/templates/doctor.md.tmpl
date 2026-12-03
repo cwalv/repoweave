@@ -19,7 +19,7 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins <checkout>].
            [--merge-edited-drift <checkout>]... [--set-aside-edited-drift <checkout>]...
            [--take-files-as-edits <checkout>]...
            [--abandon-interrupted] [--drop-unknown-keys] [--drop-unrecognized-refs]
-           [--release-unreadable-claims]
+           [--release-unreadable-claims <path>]...
            [--release-unreadable-claims-on <target>]
            [--release-unreachable-claims <path>]...
            [--forget-gone-workspace <dir>] [--kind <kind>]...
@@ -64,7 +64,7 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins <checkout>].
   checkout, so the flag has no form that names none: each
   `dangling-link-unfetched` finding prints the line with its checkout, and a
   path that is none of them refuses. Named for what it destroys.
-- `--release-unreadable-claims`, `--release-unreadable-claims-on <TARGET>`,
+- `--release-unreadable-claims <path>`, `--release-unreadable-claims-on <TARGET>`,
   `--release-unreachable-claims <path>` and `--forget-gone-workspace <dir>`
   (each refused without `--fix`) release a claim or hold that `--fix`
   otherwise only reports: a landing claim or takeover guard whose record this

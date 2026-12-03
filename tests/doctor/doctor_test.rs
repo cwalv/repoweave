@@ -2596,11 +2596,30 @@ fn an_unreadable_claim_is_reported_and_released_only_by_its_named_flag() {
     let bare = doctor(&["doctor", "--fix"]);
     assert!(claim.exists(), "a bare --fix releases nothing: {bare}");
     assert!(
-        bare.contains("--release-unreadable-claims"),
+        bare.contains(&format!(
+            "--release-unreadable-claims {}",
+            repoweave::path_spelling::command_word(&claim)
+        )),
         "the report names the flag that releases it: {bare}"
     );
 
-    let released = doctor(&["doctor", "--fix", "--release-unreadable-claims"]);
+    let elsewhere = doctor(&[
+        "doctor",
+        "--fix",
+        "--release-unreadable-claims",
+        project_dir.join("not-a-claim").to_str().unwrap(),
+    ]);
+    assert!(
+        claim.exists() && elsewhere.contains("names no claim or takeover guard"),
+        "a value naming no reported claim refuses and releases nothing: {elsewhere}"
+    );
+
+    let released = doctor(&[
+        "doctor",
+        "--fix",
+        "--release-unreadable-claims",
+        claim.to_str().unwrap(),
+    ]);
     assert!(
         !claim.exists(),
         "the named flag released the claim: {released}"
@@ -2618,7 +2637,7 @@ fn a_consent_flag_is_refused_without_fix() {
     let root = tmp.path().join("ws");
     std::fs::create_dir_all(root.join("projects")).unwrap();
     for flag in [
-        "--release-unreadable-claims",
+        "--release-unreadable-claims=x",
         "--release-unreadable-claims-on=main",
         "--abandon-lost-pins=x",
         "--merge-edited-drift=x",
@@ -2652,6 +2671,7 @@ fn a_per_instance_consent_flag_has_no_bare_form() {
         "--merge-edited-drift",
         "--set-aside-edited-drift",
         "--take-files-as-edits",
+        "--release-unreadable-claims",
         "--release-unreachable-claims",
     ] {
         let out = rwv_cmd()
@@ -2774,6 +2794,48 @@ fn a_release_on_one_target_leaves_every_other_unreadable_claim() {
     );
 }
 
+/// A target none of the reported unreadable claims is on refuses, naming it,
+/// and releases nothing.
+#[test]
+fn a_release_on_a_target_no_claim_is_on_is_refused() {
+    use repoweave::manifest::ProjectName;
+
+    let tmp = common::tempdir().unwrap();
+    let root = tmp.path().join("ws");
+    std::fs::create_dir_all(root.join("github")).unwrap();
+    let project_dir = root.join("projects").join("my-app");
+    write_manifest(&project_dir, &[]);
+    common::git_in(&project_dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join(".rwv-active"), "my-app\n").unwrap();
+    let dir = project_dir.join(".git").join("rwv-landings").join(
+        repoweave::landing_claim::claim_dir_name(&ProjectName::new("my-app").unwrap(), "main"),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    let claim = dir.join(".rwv-landing.lock");
+    std::fs::write(&claim, "garbage").unwrap();
+
+    let out = rwv_cmd()
+        .args([
+            "doctor",
+            "--fix",
+            "--project",
+            "my-app",
+            "--release-unreadable-claims-on",
+            "release",
+        ])
+        .current_dir(&root)
+        .output()
+        .expect("failed to spawn rwv doctor");
+
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(
+        err.contains("--release-unreadable-claims-on release"),
+        "{err}"
+    );
+    assert!(claim.exists(), "nothing was released: {err}");
+}
+
 /// A claim whose format this rwv does not write is a claim it does not read:
 /// reported as `claim-unreadable`, and released by the consent that releases
 /// those.
@@ -2812,7 +2874,12 @@ fn a_claim_of_another_format_is_unreadable_and_released_by_consent() {
 
     let reported = doctor(&["doctor", "--fix"]);
     assert!(claim.exists(), "--fix alone releases nothing: {reported}");
-    let released = doctor(&["doctor", "--fix", "--release-unreadable-claims"]);
+    let released = doctor(&[
+        "doctor",
+        "--fix",
+        "--release-unreadable-claims",
+        claim.to_str().unwrap(),
+    ]);
     assert!(!claim.exists(), "{released}");
     assert!(
         released.contains("[fixed] core: claim-unreadable at"),
@@ -2855,12 +2922,14 @@ fn a_claim_that_cannot_be_read_is_reported_and_never_released() {
     assert!(json.contains("\"claim-unopenable\""), "{json}");
     assert!(!json.contains("\"claim-unreadable\""), "{json}");
 
-    let released = doctor(&["doctor", "--fix", "--release-unreadable-claims"]);
+    let released = doctor(&[
+        "doctor",
+        "--fix",
+        "--release-unreadable-claims",
+        claim.to_str().unwrap(),
+    ]);
     assert!(claim.is_dir(), "nothing releases it: {released}");
-    assert!(
-        released.contains("claim-unopenable") && !released.contains("[fixed] core: claim"),
-        "{released}"
-    );
+    assert!(!released.contains("[fixed] core: claim"), "{released}");
 }
 
 /// Dead-op-lease doctor report names the repair verb AND shows age when

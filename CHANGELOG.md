@@ -15,10 +15,11 @@ or on the `rwv explain doctor` entry, reads `remote-url-mismatch`; the old
 token is not emitted. [Upgrade to a new
 rwv](docs/how-to/upgrade-rwv.md#names-a-machine-consumer-reads) lists it.
 
-### Breaking: four `rwv doctor --fix` consents name the instance they are for
+### Breaking: per-instance `rwv doctor --fix` consents name the instance they are for
 
 `--abandon-lost-pins`, `--merge-edited-drift`, `--set-aside-edited-drift`,
-`--take-files-as-edits` and `--release-unreachable-claims` each stand for a
+`--take-files-as-edits`, `--release-unreachable-claims` and
+`--release-unreadable-claims` each stand for a
 judgment about one checkout or one holder (are the pinned commits really gone,
 are the differences the branch's move reversed, does that host's process still
 run), and each applied that judgment to every instance a run found. Each now
@@ -33,6 +34,10 @@ refuses, naming it.
 | `--set-aside-edited-drift` | the checkout | `--set-aside-edited-drift <checkout>` |
 | `--take-files-as-edits` | the checkout | `--take-files-as-edits <checkout>` |
 | `--release-unreachable-claims` | the claim file, or the checkout of a `checkout-busy` `other-host` | `--release-unreachable-claims <path>` |
+| `--release-unreadable-claims` | the claim or takeover guard file | `--release-unreadable-claims <path>` |
+
+`--release-unreadable-claims-on <TARGET>` stays: it names one target's claim
+and guards, the line a landing's refusal prints.
 
 Each finding prints the line with its instance filled in, so the line it
 prints is the line to run. A checkout named by both `--merge-edited-drift` and

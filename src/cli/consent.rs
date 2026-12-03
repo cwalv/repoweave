@@ -395,37 +395,56 @@ pub struct DriftConsents {
 
 /// Proof that the operator consented to releasing the landing claims and
 /// takeover guards `rwv doctor` reports as unreadable, giving up the claim a
-/// live landing of another rwv release may hold: every one, or only those on
-/// one target. Minted from `--release-unreadable-claims` or
-/// `--release-unreadable-claims-on`.
+/// live landing of another rwv release may hold: those at the named paths,
+/// and those on the named target. Minted from `--release-unreadable-claims
+/// <PATH>` and `--release-unreadable-claims-on <TARGET>`.
 #[derive(Debug, Clone)]
-pub struct ReleaseUnreadableClaimsConsent(ClaimScope);
-
-#[derive(Debug, Clone)]
-enum ClaimScope {
-    Every,
-    Target(String),
+pub struct ReleaseUnreadableClaimsConsent {
+    paths: NamedPaths,
+    target: Option<String>,
 }
 
 impl ReleaseUnreadableClaimsConsent {
     /// Mint from the parsed flags: `Some` iff the operator passed either.
     /// `pub(in crate::cli)`: see [`DiscardUnlandedConsent::from_flag`]'s doc
     /// comment.
-    pub(in crate::cli) fn from_flags(every: bool, on_target: Option<String>) -> Option<Self> {
-        match on_target {
-            Some(target) => Some(Self(ClaimScope::Target(target))),
-            None => every.then_some(Self(ClaimScope::Every)),
-        }
+    pub(in crate::cli) fn from_values(
+        paths: Vec<std::path::PathBuf>,
+        on_target: Option<String>,
+    ) -> Option<Self> {
+        let paths = NamedPaths::of(paths);
+        (!paths.is_empty() || on_target.is_some()).then_some(Self {
+            paths,
+            target: on_target,
+        })
     }
 
     /// Whether `file`, a claim or takeover guard of `project`'s store, is
     /// within what the operator consented to release.
     pub fn admits(&self, file: &std::path::Path, project: Option<&ProjectName>) -> bool {
-        match &self.0 {
-            ClaimScope::Every => true,
-            ClaimScope::Target(target) => project
-                .is_some_and(|project| crate::landing_claim::is_on_target(file, project, target)),
-        }
+        self.paths.names(file)
+            || self.target.as_ref().is_some_and(|target| {
+                project.is_some_and(|project| {
+                    crate::landing_claim::is_on_target(file, project, target)
+                })
+            })
+    }
+
+    pub fn paths(&self) -> &NamedPaths {
+        &self.paths
+    }
+
+    /// The named target, when `file` is not on it or no project is given.
+    pub fn target_unreported<'a>(
+        &'a self,
+        reported: impl IntoIterator<Item = &'a std::path::Path>,
+        project: Option<&ProjectName>,
+    ) -> Option<&'a str> {
+        let target = self.target.as_deref()?;
+        let on_target = reported.into_iter().any(|file| {
+            project.is_some_and(|project| crate::landing_claim::is_on_target(file, project, target))
+        });
+        (!on_target).then_some(target)
     }
 }
 

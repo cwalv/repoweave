@@ -312,7 +312,7 @@ that names another format is a claim this rwv does not read. A claim whose
 bytes this rwv does not read, another release's included, or a takeover guard beside it that this rwv does not read,
 is never judged dead either: a landing waits on it and refuses
 `claim-unreadable`, and `rwv doctor` reports it and releases it only under
-`--fix --release-unreadable-claims`, or on one target only under
+`--fix --release-unreadable-claims <path>`, or on one target only under
 `--fix --release-unreadable-claims-on <target>`, which the refusal prints
 (`unreadable_claims`, `release_unreadable`, `is_on_target`), which removes a file only while it holds the bytes the
 same run reported. The removal is a compare and then an unlink, not one step:

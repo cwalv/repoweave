@@ -161,7 +161,7 @@ removed after it is released. A claim whose recorded workspace is here and
 holds no such op is dead and the next landing takes it over; a claim whose
 op is recorded is never taken from it; a claim whose workspace cannot be read
 is never judged dead (a landing waits on it and refuses; `rwv doctor --fix`
-releases it, and `--release-unreadable-claims` releases one whose bytes this
+releases it, and `--release-unreadable-claims <path>` releases one whose bytes this
 release does not read). Everything that takes no claim is guarded by the
 compare-and-swap of each move. `Aligner::refuse_claimed` refuses an alignment
 onto a branch a live claim names.

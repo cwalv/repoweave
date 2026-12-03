@@ -1809,8 +1809,8 @@ pub fn run() -> anyhow::Result<()> {
             };
             let abandon_lost_pins =
                 consent::AbandonLostPinsConsent::from_checkouts(located(abandon_lost_pins));
-            let release_unreadable_claims = consent::ReleaseUnreadableClaimsConsent::from_flags(
-                release_unreadable_claims,
+            let release_unreadable_claims = consent::ReleaseUnreadableClaimsConsent::from_values(
+                located(release_unreadable_claims),
                 release_unreadable_claims_on,
             );
             let claim_releases = consent::ClaimReleases::new(

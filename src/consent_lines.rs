@@ -33,6 +33,13 @@ pub(crate) fn abandon_lost_pins(checkout: &Path) -> String {
     )
 }
 
+pub(crate) fn release_unreadable_claims(held: &Path) -> String {
+    format!(
+        "rwv doctor --fix --release-unreadable-claims {}",
+        command_word(held)
+    )
+}
+
 pub(crate) fn release_unreachable_claims(held: &Path) -> String {
     format!(
         "rwv doctor --fix --release-unreachable-claims {}",

@@ -762,16 +762,14 @@ pub enum Commands {
         /// none of them refuses. Without this flag, `--fix` reports the checkout.
         #[arg(long, requires = "fix", value_name = "CHECKOUT")]
         abandon_lost_pins: Vec<Operand>,
-        /// With `--fix`, release every landing claim and takeover guard this
-        /// run reports as `claim-unreadable` and that still holds what it
-        /// held when reported: a landing of another rwv release that holds
-        /// one loses its claim. Without this flag, `--fix` reports them.
-        #[arg(
-            long,
-            requires = "fix",
-            conflicts_with = "release_unreadable_claims_on"
-        )]
-        release_unreadable_claims: bool,
+        /// With `--fix`, release the landing claim or takeover guard at this path
+        /// (repeatable) that this run reports as `claim-unreadable` and that still
+        /// holds what it held when reported: a landing of another rwv release that
+        /// holds it loses its claim. Each finding prints the line naming its
+        /// path; a path that is none of them refuses. Without this flag, `--fix`
+        /// reports them.
+        #[arg(long, requires = "fix", value_name = "PATH")]
+        release_unreadable_claims: Vec<Operand>,
         /// With `--fix`, release the landing claim and takeover guards on
         /// this target branch of the project that this run reports as
         /// `claim-unreadable` and that still hold what they held when
