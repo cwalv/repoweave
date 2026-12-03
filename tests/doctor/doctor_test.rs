@@ -1658,7 +1658,9 @@ fn a_yaml_workweave_marker_causes_error_on_rwv_invocation() {
         .current_dir(&ww_dir)
         .assert()
         .failure()
-        .stderr(predicate::str::contains("YAML workweave marker"));
+        .stderr(predicate::str::contains(
+            "is not a workweave marker this release reads",
+        ));
 }
 
 /// `rwv doctor` reports a YAML marker as unreadable, and `--fix` leaves it
@@ -1677,7 +1679,9 @@ fn doctor_reports_a_yaml_workweave_marker_as_unreadable_and_fix_leaves_it() {
         .stdout(predicate::str::contains(
             "workweave-tree-integrity/unreadable-marker",
         ))
-        .stdout(predicate::str::contains("YAML workweave marker"));
+        .stdout(predicate::str::contains(
+            "is not a workweave marker this release reads",
+        ));
 
     rwv_cmd()
         .args(["doctor", "--fix"])
@@ -1789,7 +1793,7 @@ fn doctor_does_not_report_a_legacy_marker_with_no_project() {
         "a marker with no project: must not be reported as unmigrated; got:\n{stdout_str}"
     );
     assert!(
-        stdout_str.contains("YAML workweave marker"),
+        stdout_str.contains("is not a workweave marker this release reads"),
         "it must instead be reported unreadable, naming the truth; got:\n{stdout_str}"
     );
 }

@@ -726,10 +726,9 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::WorkweaveTreeIntegrity {
             workweave_dir: path("/ws/.workweaves/proj--feat-a"),
             sub_kind: WorkweaveTreeIntegrityKind::UnreadableMarker {
-                detail: "/ws/.workweaves/proj--feat-a/.rwv-workweave is a legacy (YAML) \
-                         workweave marker with no `primary:` field, so it cannot be migrated \
-                         automatically. Write it by hand as JSON with the three required \
-                         fields: `primary`, `project`, and `parent`"
+                detail: "/ws/.workweaves/proj--feat-a/.rwv-workweave is not a workweave \
+                         marker this release reads. `rwv doctor --fix` restores it where the \
+                         project's workweave index lists the directory"
                     .into(),
             },
         },

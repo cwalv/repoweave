@@ -465,8 +465,7 @@ fn json_output_includes_workweave_tree_integrity_kind() {
 // 6b. Legacy marker with no `primary:` — unmigratable, must not go silent
 // ===========================================================================
 
-/// Write a legacy (YAML) `.rwv-workweave` marker with no `primary:` field —
-/// the shape nothing migrates.
+/// Write a `.rwv-workweave` marker with no `primary` field.
 fn write_marker_with_no_primary(ww_dir: &Path, project: &str) {
     std::fs::create_dir_all(ww_dir).unwrap();
     std::fs::write(
@@ -487,16 +486,13 @@ fn legacy_marker_with_no_primary_is_reported() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        stdout.contains("YAML workweave marker"),
+        stdout.contains("is not a workweave marker this release reads"),
         "doctor must not go silent on a legacy marker with no primary:; got:\n{stdout}"
     );
-    for field in ["primary", "project", "parent"] {
-        assert!(
-            stdout.contains(field),
-            "the report must name `{field}` as one of the three fields to write \
-             by hand; got:\n{stdout}"
-        );
-    }
+    assert!(
+        stdout.contains("workweave create <name> --project"),
+        "the report must name the verb that records the directory; got:\n{stdout}"
+    );
 }
 
 /// The regression this pins: `rwv doctor --fix` must not report nothing while
@@ -521,7 +517,7 @@ fn legacy_marker_with_no_primary_fix_neither_claims_nor_performs_a_repair() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        stdout.contains("YAML workweave marker"),
+        stdout.contains("is not a workweave marker this release reads"),
         "`--fix` must report the truth about a marker it cannot repair, not \
          stay silent; got:\n{stdout}"
     );
@@ -565,16 +561,13 @@ fn legacy_marker_with_no_project_is_reported() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        stdout.contains("YAML workweave marker"),
+        stdout.contains("is not a workweave marker this release reads"),
         "doctor must not go silent on a legacy marker with no project:; got:\n{stdout}"
     );
-    for field in ["primary", "project", "parent"] {
-        assert!(
-            stdout.contains(field),
-            "the report must name `{field}` as one of the three fields to write \
-             by hand; got:\n{stdout}"
-        );
-    }
+    assert!(
+        stdout.contains("workweave create <name> --project"),
+        "the report must name the verb that records the directory; got:\n{stdout}"
+    );
 
     let out = rwv()
         .args(["doctor", "--json"])
@@ -629,7 +622,7 @@ fn legacy_marker_with_no_project_fix_does_not_error() {
     let stdout = String::from_utf8_lossy(&stdout);
 
     assert!(
-        stdout.contains("YAML workweave marker"),
+        stdout.contains("is not a workweave marker this release reads"),
         "`--fix` must report the truth about a marker it cannot repair, not \
          stay silent; got:\n{stdout}"
     );

@@ -31,7 +31,6 @@ use crate::refusal::RefusalKind;
 use crate::registry::builtin_registry_names;
 use crate::state_file::{StateFile, StatePath};
 use anyhow::Context;
-use saphyr::{LoadableYamlNode, YamlOwned};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
@@ -2130,14 +2129,9 @@ impl WorkweaveMarker {
     ///
     /// Returns `Ok(None)` if the marker file is absent.
     ///
-    /// Returns `Err` if the file is present but is not a valid JSON marker.
-    /// A YAML-format marker with a `primary:` to migrate from (written before
-    /// markers were JSON, possibly also missing `parent:`) directs the
-    /// operator to `rwv doctor --fix`; one with no `primary:`, or anything
-    /// else unreadable, names what to write by hand instead — nothing
-    /// migrates a marker with no `primary:` of its own. All three fields
-    /// (`primary`, `project`, `parent`) must be present; there is no silent
-    /// backfill.
+    /// Returns `Err` if the file is present but is not a valid JSON marker,
+    /// naming the verb that restores or records it. Every field must be
+    /// present; there is no silent backfill.
     pub fn read(dir: &Path) -> anyhow::Result<Option<Self>> {
         let path = Self::path_in(dir);
         match observe_marker(&path) {
@@ -2164,7 +2158,8 @@ impl WorkweaveMarker {
 /// Why a `.rwv-workweave` file cannot witness the identity it claims.
 ///
 /// `Unmigrated` is a marker [`crate::migrate::recognize`] knows an earlier
-/// release wrote. A YAML marker is `Unreadable`: nothing migrates it.
+/// release wrote. Any other file that is not a current marker is
+/// `Unreadable`.
 ///
 /// `Serialize`/`JsonSchema` so `check::WeaveRootIdentityConflictKind` can
 /// carry a defect into a doctor finding's wire shape — the same value
@@ -2303,8 +2298,7 @@ impl MarkerDefect<PathBuf> {
                 detail,
                 stores: TreeStores::Own,
             } => format!(
-                "{detail}. Repair {}, or delete it to adopt this tree as a \
-                 standalone weave.",
+                "{detail}. Or delete {} to adopt this tree as a standalone weave.",
                 marker_path
             ),
             MarkerDefect::Unreadable {
@@ -2317,9 +2311,9 @@ impl MarkerDefect<PathBuf> {
                 };
                 format!(
                     "{detail}. This tree cannot be adopted as a weave of its own: its \
-                     checkouts are linked to the stores of {whose}. Repair {marker_path} \
-                     by hand; or copy out the files you need and, for a weave of your own, \
-                     run `rwv clone <the project's url>` in an empty directory."
+                     checkouts are linked to the stores of {whose}. Copy out the files \
+                     you need and, for a weave of your own, run `rwv clone <the project's \
+                     url>` in an empty directory."
                 )
             }
             MarkerDefect::Newer { cause } => crate::known_schema::WrittenByNewer {
@@ -2343,10 +2337,8 @@ enum MarkerPresence {
 /// Parse `.rwv-workweave` once, for both the readers that need a marker and
 /// the readers that must classify a broken one.
 ///
-/// Tries JSON first — the format every current write produces — and falls
-/// back to YAML only to recognize a legacy marker precisely enough to refuse
-/// it; a YAML parse
-/// failure past that point means the file witnesses neither format.
+/// A file that is not a current JSON marker, and that no arm of `rwv doctor
+/// --migrate` migrates, is damaged.
 ///
 /// `project_hint` is carried out of the defective arms because a root whose
 /// marker no verb may act on still presents a project (for surfacing), and
@@ -2397,31 +2389,18 @@ fn observe_marker(marker_path: &StatePath) -> MarkerPresence {
             project_hint: field("project").and_then(|project| ProjectName::new(project).ok()),
         };
     }
-    let docs = match YamlOwned::load_from_str(&content) {
-        Ok(docs) => docs,
-        Err(e) => {
-            return unreadable(
-                format!("failed to parse .rwv-workweave at {marker_path}: {e:#}"),
-                None,
-            );
-        }
-    };
-    let Some(raw) = docs.first().filter(|raw| raw.as_mapping().is_some()) else {
-        return unreadable(format!("{marker_path} is not a JSON or YAML mapping"), None);
-    };
-    let project_raw = raw.as_mapping_get("project").and_then(|v| v.as_str());
-    let project_hint = project_raw
-        .map(str::trim)
-        .filter(|project| !project.is_empty())
+    let held: Option<serde_json::Value> = serde_json::from_str(&content).ok();
+    let field = |key: &str| held.as_ref()?.get(key)?.as_str().map(str::to_owned);
+    let project_hint = field("project")
+        .map(|project| project.trim().to_owned())
         .and_then(|project| ProjectName::new(project).ok());
-    let field = |key: &str| raw.as_mapping_get(key).and_then(|v| v.as_str());
     if let (Some(parent), Some(project), None) = (field("parent"), &project_hint, field("name")) {
         return unreadable(
             format!(
                 "{marker_path} names a primary, a project and a parent but no workweave, and no \
                  workweave index records one for {dir}. This names it `<name>` and keeps what \
                  it holds:\n  rwv -C {} workweave create <name> --project {project} --dir {}",
-                quoted(Path::new(parent)),
+                quoted(Path::new(&parent)),
                 quoted(marker_path.dir()),
                 dir = marker_path.dir().display(),
             ),
@@ -2430,9 +2409,12 @@ fn observe_marker(marker_path: &StatePath) -> MarkerPresence {
     }
     unreadable(
         format!(
-            "{marker_path} is a YAML workweave marker, which no release since 0.16 \
-             writes and this one does not read. Write it by hand as JSON with the four \
-             required fields: `primary`, `project`, `name` and `parent`"
+            "{marker_path} is not a workweave marker this release reads. `rwv doctor --fix` \
+             restores it where the project's workweave index lists {dir}; otherwise this \
+             records the directory as workweave `<name>` and keeps what it holds:\n  \
+             rwv -C <parent> workweave create <name> --project <project> --dir {}",
+            quoted(marker_path.dir()),
+            dir = marker_path.dir().display(),
         ),
         project_hint,
     )
@@ -3409,74 +3391,49 @@ mod tests {
 
     #[test]
     fn workweave_marker_missing_parent_returns_error() {
-        // Legacy marker written before parent tracking: only primary and
-        // project fields present on disk. read() must reject the marker with
-        // an actionable error — no silent backfill.
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path();
-        let legacy = "primary: /home/user/weaveroot/primary\nproject: legacy-project\n";
-        std::fs::write(dir.join(".rwv-workweave"), legacy).unwrap();
+        let held = r#"{"primary": "/home/user/weaveroot/primary", "project": "p"}"#;
+        std::fs::write(dir.join(".rwv-workweave"), held).unwrap();
 
         let result = WorkweaveMarker::read(dir);
         assert!(
             result.is_err(),
-            "read() should fail for a legacy marker missing parent:"
+            "read() should fail for a marker missing parent:"
         );
         let msg = result.unwrap_err().to_string();
         assert!(
-            msg.contains("YAML workweave marker"),
-            "error should name it a YAML marker: {msg}"
+            msg.contains("workweave create <name> --project <project> --dir"),
+            "error should name the verb that records the directory: {msg}"
         );
     }
 
     #[test]
-    fn workweave_marker_missing_primary_is_unmigratable() {
+    fn workweave_marker_missing_primary_names_the_standing_verbs() {
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path();
-        let legacy = "project: legacy-project\n";
-        std::fs::write(dir.join(".rwv-workweave"), legacy).unwrap();
+        std::fs::write(dir.join(".rwv-workweave"), r#"{"project": "p"}"#).unwrap();
 
-        let result = WorkweaveMarker::read(dir);
-        assert!(
-            result.is_err(),
-            "read() should fail for a legacy marker missing primary:"
-        );
-        let msg = result.unwrap_err().to_string();
-        assert!(
-            !msg.contains("rwv doctor --fix"),
-            "nothing migrates a marker with no primary: to migrate from: {msg}"
-        );
-        for field in ["primary", "project", "name", "parent"] {
-            assert!(
-                msg.contains(field),
-                "the message must name `{field}` as one of the four fields to write \
-                 by hand: {msg}"
-            );
+        let msg = WorkweaveMarker::read(dir).unwrap_err().to_string();
+        for verb in ["rwv doctor --fix", "workweave create <name> --project"] {
+            assert!(msg.contains(verb), "the message must name `{verb}`: {msg}");
         }
+        assert!(!msg.contains("by hand"), "{msg}");
     }
 
     #[test]
-    fn workweave_marker_read_refuses_a_complete_yaml_marker() {
-        // Markers are JSON now. A YAML marker carrying every field —
-        // `primary`, `project`, and `parent` — is not silently accepted as
-        // usable just because it has the right shape; it is a legacy marker
-        // like any other, refused at read and convertible by migrate_legacy.
+    fn workweave_marker_read_refuses_a_marker_with_no_name_and_names_the_adopt() {
         let tmp = crate::tempdir().unwrap();
         let dir = &tmp.path().join("p--ww");
         std::fs::create_dir_all(dir).unwrap();
         let primary = resolved_dir(dir, "primary");
-        let yaml = format!(
-            "primary: {primary}\nproject: p\nparent: {primary}\n",
+        let held = format!(
+            r#"{{"primary": "{primary}", "project": "p", "parent": "{primary}"}}"#,
             primary = primary.display()
         );
-        std::fs::write(dir.join(".rwv-workweave"), yaml).unwrap();
+        std::fs::write(dir.join(".rwv-workweave"), held).unwrap();
 
-        let result = WorkweaveMarker::read(dir);
-        assert!(
-            result.is_err(),
-            "a complete YAML marker must still be refused, not silently parsed"
-        );
-        let msg = result.unwrap_err().to_string();
+        let msg = WorkweaveMarker::read(dir).unwrap_err().to_string();
         assert!(
             msg.contains("workweave create <name> --project p --dir"),
             "a marker no index names is reported with the adopt line: {msg}"
@@ -5105,14 +5062,17 @@ mod tests {
     }
 
     #[test]
-    fn observe_root_reads_a_yaml_marker_as_marker_unverifiable() {
+    fn observe_root_reads_a_marker_missing_fields_as_marker_unverifiable() {
         let tmp = crate::tempdir().unwrap();
         let primary = make_workspace(tmp.path(), "ws");
         let weave_dir = tmp.path().join("ws--feat");
         std::fs::create_dir_all(&weave_dir).unwrap();
         std::fs::write(
             weave_dir.join(WORKWEAVE_MARKER_FILE),
-            format!("primary: {}\nproject: myproject\n", primary.display()),
+            format!(
+                r#"{{"primary": "{}", "project": "myproject"}}"#,
+                primary.display()
+            ),
         )
         .unwrap();
 
@@ -5129,26 +5089,23 @@ mod tests {
                 assert_eq!(
                     project_hint.as_ref().map(ProjectName::as_str),
                     Some("myproject"),
-                    "a YAML marker still names its project, and surfacing needs it"
+                    "a damaged marker still names its project, and surfacing needs it"
                 );
             }
             other => panic!("expected MarkerUnverifiable, got {other:?}"),
         }
     }
 
-    /// A legacy marker with no `primary:` is not `Legacy` — that
-    /// classification is reserved for a shape `migrate_legacy` can actually
-    /// repair, and this one has nothing to backfill from.
     /// `unmigratable_marker_detail` is what a doctor scan reads instead of
     /// silently treating the broken marker as someone else's to report.
     #[test]
-    fn observe_root_reads_a_legacy_marker_with_no_primary_as_unreadable() {
+    fn observe_root_reads_a_marker_with_no_primary_as_unreadable() {
         let tmp = crate::tempdir().unwrap();
         let weave_dir = tmp.path().join("ws--feat");
         std::fs::create_dir_all(&weave_dir).unwrap();
         std::fs::write(
             weave_dir.join(WORKWEAVE_MARKER_FILE),
-            "project: myproject\n",
+            r#"{"project": "myproject"}"#,
         )
         .unwrap();
 
@@ -5173,23 +5130,14 @@ mod tests {
 
         let detail =
             unmigratable_marker_detail(&weave_dir).expect("an unreadable marker has a detail");
-        for field in ["primary", "project", "parent"] {
-            assert!(
-                detail.contains(field),
-                "the detail must name `{field}` as one of the three fields to write \
-                 by hand: {detail}"
-            );
-        }
+        assert!(
+            detail.contains("workweave create <name> --project"),
+            "the detail must name the verb that records the directory: {detail}"
+        );
     }
 
-    /// A legacy marker with `primary:` but no `project:` is not `Legacy` —
-    /// `migrate_legacy` has nothing to construct a `ProjectName` from, so
-    /// reporting it auto-fixable would advertise a repair `--fix` cannot
-    /// perform. Mirrors
-    /// `observe_root_reads_a_legacy_marker_with_no_primary_as_unreadable`
-    /// for the other required field.
     #[test]
-    fn observe_root_reads_a_legacy_marker_with_no_project_as_unreadable() {
+    fn observe_root_reads_a_marker_with_no_project_as_unreadable() {
         let tmp = crate::tempdir().unwrap();
         let primary = make_workspace(tmp.path(), "ws");
         let weave_dir = tmp.path().join("ws--feat");
@@ -5227,14 +5175,17 @@ mod tests {
     /// rejects rather than one that is absent — the pre-fix code silently
     /// dropped this into a `None` hint while still classifying `Legacy`.
     #[test]
-    fn observe_root_reads_a_legacy_marker_with_invalid_project_as_unreadable() {
+    fn observe_root_reads_a_marker_with_invalid_project_as_unreadable() {
         let tmp = crate::tempdir().unwrap();
         let primary = make_workspace(tmp.path(), "ws");
         let weave_dir = tmp.path().join("ws--feat");
         std::fs::create_dir_all(&weave_dir).unwrap();
         std::fs::write(
             weave_dir.join(WORKWEAVE_MARKER_FILE),
-            format!("primary: {}\nproject: my--project\n", primary.display()),
+            format!(
+                r#"{{"primary": "{}", "project": "my--project"}}"#,
+                primary.display()
+            ),
         )
         .unwrap();
 
@@ -5473,14 +5424,17 @@ mod tests {
     }
 
     #[test]
-    fn presented_project_answers_for_a_legacy_marker() {
+    fn presented_project_answers_for_a_marker_missing_fields() {
         let tmp = crate::tempdir().unwrap();
         let primary = make_workspace(tmp.path(), "ws");
         let weave_dir = tmp.path().join("ws--feat");
         std::fs::create_dir_all(&weave_dir).unwrap();
         std::fs::write(
             weave_dir.join(WORKWEAVE_MARKER_FILE),
-            format!("primary: {}\nproject: myproject\n", primary.display()),
+            format!(
+                r#"{{"primary": "{}", "project": "myproject"}}"#,
+                primary.display()
+            ),
         )
         .unwrap();
 
@@ -5489,8 +5443,8 @@ mod tests {
                 .presented_project()
                 .map(ProjectName::as_str),
             Some("myproject"),
-            "surfacing must keep working on a workweave `rwv doctor --fix` can \
-             still migrate"
+            "surfacing must keep working on a workweave whose marker `rwv doctor \
+             --fix` restores"
         );
     }
 

@@ -18,9 +18,9 @@ use std::path::Path;
 /// bare `rwv land` lands along, one hop toward the primary.
 ///
 /// All four fields (`primary`, `project`, `name`, `parent`) are required.
-/// Written and read as JSON; a YAML marker, or one missing `parent` or
-/// `name`, is a legacy marker, migrated by `rwv doctor --fix` or by the
-/// first verb run inside a workweave its project's index lists.
+/// Written and read as JSON; a file that is not one is restored by `rwv doctor
+/// --fix` where its project's index lists the directory, and recorded by
+/// `rwv workweave create --dir` where it does not.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkweaveMarker {
