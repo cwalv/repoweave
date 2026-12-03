@@ -3904,6 +3904,10 @@ role = "owned"
         let err = LockFile::from_path(&path).unwrap_err();
         assert!(err.downcast_ref::<NewerRwvLock>().is_none(), "{err:#}");
         assert!(
+            format!("{err:#}").contains(&path.display().to_string()),
+            "the error names the lock file: {err:#}"
+        );
+        assert!(
             format!("{err:#}").contains(&LockFile::unparseable_hint()),
             "{err:#}"
         );

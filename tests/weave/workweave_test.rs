@@ -1452,7 +1452,9 @@ fn create_refuses_and_preserves_a_branch_it_does_not_own() {
         .failure();
     let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
     assert!(
-        stderr.contains("unmigrated below-floor") && stderr.contains("rwv doctor --fix --all"),
+        stderr.contains("unmigrated below-floor")
+            && stderr.contains("(branch `web-app--stale-test/main` of project `web-app`)")
+            && stderr.contains("rwv doctor --fix --all"),
         "the refusal must name the bridge line; got:\n{stderr}"
     );
 

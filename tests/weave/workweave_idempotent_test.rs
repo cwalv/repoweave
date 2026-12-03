@@ -884,6 +884,10 @@ fn a_branch_in_the_pre_flat_shape_refuses_a_create_with_its_route() {
     assert!(stderr.contains("`<project>--<name>/<segment>`"), "{stderr}");
     assert!(stderr.contains("install rwv 0.25.0"), "{stderr}");
     assert!(stderr.contains("rwv doctor --fix --all"), "{stderr}");
+    assert!(
+        stderr.contains("(branch `web-app--old/x` of project `web-app`)"),
+        "{stderr}"
+    );
     assert!(!stderr.contains('{'), "{stderr}");
     assert!(!tmp.path().join(".workweaves/web-app--old").exists());
 }

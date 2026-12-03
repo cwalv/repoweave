@@ -354,6 +354,37 @@ pub fn historical(manifest_text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Borrowed(manifest_text)
 }
 
+/// The place of one branch the pre-flat scan found: the store holding it,
+/// the branch, and the project the workweave belongs to.
+fn branch_place(store: &Path, project: &str, branch: &str) -> PathBuf {
+    PathBuf::from(format!(
+        "{} (branch `{branch}` of project `{project}`)",
+        store.display()
+    ))
+}
+
+/// The refusal of a create that meets branches of the pre-flat shape under
+/// `flat` in `store`, naming each; `None` where none is.
+pub(crate) fn pre_flat_refusal(
+    store: &Path,
+    flat: &str,
+    branches: &[&str],
+) -> Option<anyhow::Error> {
+    let sites: Vec<(&'static Row, PathBuf)> = branches
+        .iter()
+        .filter_map(|observed| {
+            let project = flat.split_once("--").map_or(flat, |(project, _)| project);
+            match recognize(Subject::WeaveBranch { flat, observed }) {
+                Some(Earlier::BelowFloor(row)) => {
+                    Some((row, branch_place(store, project, observed)))
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    (!sites.is_empty()).then(|| floor_refusal(&sites))
+}
+
 fn floor_state(row: &Row) -> String {
     format!(
         "{} `{}`, which rwv {}–{} wrote",

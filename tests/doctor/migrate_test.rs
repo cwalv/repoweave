@@ -282,6 +282,11 @@ fn a_pre_flat_branch_refuses_below_the_floor_and_writes_nothing() {
     );
     assert!(refusal.contains("install rwv 0.25.0"), "{refusal}");
     assert!(refusal.contains("rwv doctor --fix --all"), "{refusal}");
+    assert!(
+        refusal.contains("(branch `web-app--ww/x` of project `web-app`)")
+            && refusal.contains("github/org/web-app"),
+        "the place names the store, the branch and the project: {refusal}"
+    );
 
     assert_eq!(every_file(tmp.path()), files);
     assert_eq!(every_ref(&repos), refs);

@@ -1847,13 +1847,9 @@ pub(crate) fn birth_ephemeral_worktree(
         .into_iter()
         .filter(|b| is_this_workweaves_namespace(b, ephemeral) && b != &raw)
         .collect();
-    if let Some(earlier) = occupied.first().and_then(|branch| {
-        crate::migrate::recognize(crate::migrate::Subject::WeaveBranch {
-            flat: raw.as_str(),
-            observed: branch.as_str(),
-        })
-    }) {
-        return Err(earlier.refusal(&store));
+    let occupying: Vec<&str> = occupied.iter().map(RawRefName::as_str).collect();
+    if let Some(refusal) = crate::migrate::pre_flat_refusal(&store, raw.as_str(), &occupying) {
+        return Err(refusal);
     }
     if policy == BranchPolicy::Fresh {
         if let Some(tip) = view.resolved_tip(&raw) {

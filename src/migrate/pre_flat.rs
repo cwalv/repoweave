@@ -41,7 +41,10 @@ pub(super) fn sites(
                             observed: branch.as_str(),
                         },
                     ) {
-                        found.push((row, dir.clone()));
+                        found.push((
+                            row,
+                            super::branch_place(&dir, project.as_str(), branch.as_str()),
+                        ));
                     }
                 }
             }
