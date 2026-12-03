@@ -248,6 +248,22 @@ fn a_member_path_holding_a_link_is_reported_missing_and_doctor_fix_makes_the_che
         .current_dir(&weave.seat)
         .output()
         .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (path, target) in [
+        (LINKED_PATH, &weave.linked_canonical),
+        (DANGLING_PATH, &weave.moved_from),
+    ] {
+        let line = format!(
+            "{}: removed a link to {}; creating the checkout in its place",
+            weave.seat.join(path).display(),
+            target.display()
+        );
+        assert!(said.contains(&line), "missing `{line}` in:\n{said}");
+    }
     assert!(
         out.status.success(),
         "doctor --fix must make the checkouts; stdout:\n{}\nstderr:\n{}",

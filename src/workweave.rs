@@ -1362,8 +1362,15 @@ pub(crate) fn materialize_member(
     }
     let dest = workweave_dir.join(repo_path.as_path());
     if dest.is_symlink() {
+        let target = std::fs::read_link(&dest)
+            .map(|t| t.display().to_string())
+            .unwrap_or_else(|_| "an unreadable target".to_owned());
         crate::symlink::remove(&dest)
             .with_context(|| format!("failed to remove the link at {}", dest.display()))?;
+        eprintln!(
+            "{}: removed a link to {target}; creating the checkout in its place",
+            dest.display()
+        );
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
