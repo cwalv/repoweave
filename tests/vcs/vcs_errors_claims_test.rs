@@ -10,7 +10,7 @@ const LIB: &str = "github/acme/lib";
 fn weave() -> (common::PushWorkspace, PathBuf, PathBuf) {
     let ws = common::build_workspace("app", &[(LIB, "owned")]);
     let root = ws.workspace.clone();
-    let lib = root.join(LIB);
+    let lib = common::under(&root, LIB);
     (ws, root, lib)
 }
 
