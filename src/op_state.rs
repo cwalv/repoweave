@@ -2501,12 +2501,21 @@ pub fn read_lease(workspace_dir: &Path) -> anyhow::Result<Option<LeaseRecord>> {
     } else {
         None
     };
-    if key_is_text("id") && key_is_text("owner") {
-        return Err(lease_of_another_release(&path, &json, shape_error.as_ref()));
-    }
-    let why = match shape_error {
-        Some(e) => format!("{e:#}"),
-        None => "it names no operation".to_owned(),
+    let why = if key_is_text("id") && key_is_text("owner") {
+        let detail = match &shape_error {
+            Some(e) => format!("in a shape this release does not read ({e:#})"),
+            None => "in a schema this release does not read".to_owned(),
+        };
+        format!(
+            "{writer} wrote it, {detail}. The rwv that wrote it ends the operation; if that \
+             release is newer than this one, upgrade rwv to it",
+            writer = writer_of(&json),
+        )
+    } else {
+        match &shape_error {
+            Some(e) => format!("{e:#}"),
+            None => "it names no operation".to_owned(),
+        }
     };
     crate::refuse!(
         RefusalKind::UnreadableOpLease,
@@ -2514,27 +2523,6 @@ pub fn read_lease(workspace_dir: &Path) -> anyhow::Result<Option<LeaseRecord>> {
          workspace cannot be told. This removes it, and nothing else; an operation that \
          still runs loses its hold on this workspace:\n  {discard}",
         discard = discard_unreadable_record_at(path.dir()),
-    )
-}
-
-fn lease_of_another_release(
-    path: &StatePath,
-    json: &str,
-    shape_error: Option<&serde_json::Error>,
-) -> anyhow::Error {
-    let writer = writer_of(json);
-    let detail = match shape_error {
-        Some(e) => format!("in a shape this release does not read ({e:#})"),
-        None => "in a schema this release does not read".to_owned(),
-    };
-    crate::refusal::refusal(
-        RefusalKind::UnreadableOpLease,
-        format!(
-            "the lease at {path} was written by {writer}, {detail}, so which operation holds \
-             this workspace is not read here, and removing it would end a hold that rwv \
-             still keeps. The rwv that wrote it ends the operation; if that release is newer \
-             than this one, upgrade rwv to it first"
-        ),
     )
 }
 
@@ -4627,21 +4615,20 @@ mod tests {
             let message = format!("{refused:#}");
             assert!(
                 message.contains("rwv 9.9.9")
-                    && message.contains("upgrade rwv")
-                    && !message.contains("abort --discard-unreadable-record"),
+                    && message.contains("upgrade rwv to it")
+                    && message.contains(&discard_unreadable_record_at(tmp.path())),
                 "{message}"
             );
         }
     }
 
     #[test]
-    fn a_lease_with_no_schema_is_another_releases_and_not_removed_by_the_discard() {
+    fn a_lease_with_no_schema_is_named_as_another_releases() {
         let tmp = crate::tempdir().unwrap();
         let refused = planted_lease(tmp.path(), r#"{"id": "1", "owner": "/owner/ws"}"#);
         let message = format!("{refused:#}");
         assert!(
-            message.contains("an rwv release that records no version")
-                && !message.contains("abort --discard-unreadable-record"),
+            message.contains("an rwv release that records no version in it wrote it"),
             "{message}"
         );
     }
