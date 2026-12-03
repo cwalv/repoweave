@@ -1,7 +1,7 @@
 //! `docs/how-to/upgrade-rwv.md` walked as written: a primary weave and one
 //! workweave in the shape v0.25.0 left on disk, taken through the page's
 //! steps (`rwv doctor --migrate`, then the standing findings) to a clean
-//! `rwv doctor --all`, and the behaviours the page's lines rely on.
+//! `rwv doctor --all`, and the behaviors the page's lines rely on.
 //!
 //! The v0.25.0 shape: a `.rwv-workweave` marker of `{primary, project,
 //! parent}` with no `name`; the workweave index at the project checkout's
