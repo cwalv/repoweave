@@ -7154,7 +7154,7 @@ fn live_member_slots(
         })
         .filter(|slot| {
             slot.is_dir()
-                && !crate::workweave::is_symlinked_member(slot)
+                && !slot.is_symlink()
                 && !crate::workweave::is_dangling_link(slot)
         })
         .collect()
