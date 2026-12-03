@@ -1,6 +1,7 @@
-//! Doc-claim anchor for `docs/how-to/upgrade-rwv.md`'s Step 1: a workweave
-//! marker with no `name` refuses every verb run inside its workweave, quoting
-//! the line that migrates it, and that line runs from where it is printed.
+//! Doc-claim anchor for `docs/how-to/upgrade-rwv.md`'s migrate step: a
+//! workweave marker with no `name` refuses every verb run inside its workweave,
+//! naming the line that migrates it, and that line runs from where it is
+//! printed.
 
 use crate::common;
 
@@ -38,34 +39,6 @@ fn earlier_release_weave(tmp: &Path) -> (PathBuf, PathBuf) {
     common::make_project_repo(&project_dir);
     let dirs = common::earlier_release_weave(&ws, tmp, "web-app", &["ww", "far", "nest"]);
     (ws, dirs[0].clone())
-}
-
-/// Step 1 quotes the refusal verbatim in a `text` fence. Nothing regenerates
-/// that page, so the quote drifts silently the moment the sentence changes.
-///
-/// Compared from `.rwv-workweave` onward: everything left of it is the
-/// `<workweave>` placeholder the page uses in place of an absolute path.
-#[test]
-fn step_1_quotes_the_refusal_the_binary_actually_prints() {
-    let page = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/how-to/upgrade-rwv.md"),
-    )
-    .unwrap();
-    let quoted = page
-        .lines()
-        .find(|line| line.starts_with("Error: ") && line.contains("unmigrated marker-name"))
-        .expect("Step 1 must quote the marker refusal");
-    let (_, quoted_tail) = quoted.split_once(".rwv-workweave").unwrap();
-
-    let tmp = common::tempdir().unwrap();
-    let (_, ww_dir) = earlier_release_weave(tmp.path());
-
-    common::rwv()
-        .arg("doctor")
-        .current_dir(&ww_dir)
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(quoted_tail.to_string()));
 }
 
 /// The line the refusal names, run verbatim with cwd never leaving the

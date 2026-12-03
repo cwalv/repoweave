@@ -2,7 +2,7 @@
 
 A project is shared through its repositories. Every machine that clones it reads the same committed `rwv.toml` and `rwv.lock`, and the branch records it publishes, and the machines upgrade `rwv` at different times. So two directions matter:
 
-- **A newer rwv reading what an older one wrote.** repoweave is alpha: a release may change a format in a clean break, and the next verb refuses until the change is migrated. [Upgrade rwv](../../how-to/upgrade-rwv.md) lists each migration and the repair that makes it.
+- **A newer rwv reading what an older one wrote.** repoweave is alpha: a release may change a format in a clean break, and the next verb refuses until the change is migrated. `rwv doctor --migrate` migrates it, and [Upgrade rwv](../../how-to/upgrade-rwv.md) gives the steps; [Migrations](../../reference/migrations.md) lists each migration, the releases that wrote the state it reads, and the oldest release it reads.
 - **An older rwv reading what a newer one wrote.** This is what a team on mixed releases meets the day one machine upgrades and pushes. This page states what rwv promises then.
 
 ## The promise
@@ -64,4 +64,4 @@ Each workspace also keeps files and refs that are not shared between machines: `
 | `refs/rwv/*` | A ref whose name the older rwv does not recognize is reported as [`unrecognized-starting-state-ref`](../../reference/doctor-findings.md#unrecognized-starting-state-ref) and left; only `rwv doctor --fix --drop-unrecognized-refs` removes it, keeping its commit as a restore point first. |
 | `.rwv-active` | [`unreadable-active-project`](../../reference/doctor-findings.md#unreadable-active-project); `rwv doctor --fix` removes it and `rwv activate` replaces it. |
 
-These refusals bind only releases that make them; a release before them may rebuild or rewrite such state instead. To go back to an older release, use a weave the newer one has not run in: clone the project afresh with the older `rwv`.
+These refusals bind only releases that make them; a release before them may rebuild or rewrite such state instead. To go back to an older release, use a weave the newer one has not run in: clone the project afresh with the older `rwv`. The one supported step to an older release is to the bridge a below-floor refusal of `rwv doctor --migrate` names, before the newer release has written to the weave: [Upgrade rwv](../../how-to/upgrade-rwv.md#4-below-the-floor) says how.

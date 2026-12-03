@@ -36,7 +36,7 @@ Task-shaped recipes. Each page leads with the command; the conceptual model is i
 - [Regenerate ecosystem workspace files](./regenerate-ecosystem-files.md) — `rwv doctor --fix` to re-author, `rwv materialize` to settle drift and run hooks
 - [Recover work an abort, a delete or a reset discarded](./recover-discarded-work.md) — `rwv restore-point list`, `show`, `restore`, `drop` and `prune`
 - [Release a hold nothing can end](./release-a-hold-nothing-can-end.md) — `rwv doctor --fix` with `--forget-gone-workspace`, `--release-unreadable-claims` and `--release-unreachable-claims <path>`
-- [Upgrade to a new rwv on an existing weave](./upgrade-rwv.md) — clearing marker, manifest, and lock refusals in order when upgrading `rwv`, and the pre-flat branch refusal
+- [Upgrade to a new rwv on an existing weave](./upgrade-rwv.md) — finish or abort operations, install both binaries, `rwv doctor --migrate`, the bridge below the floor, and the standing findings an upgrade leaves
 
 ## Release and integration
 

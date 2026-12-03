@@ -13,7 +13,7 @@ manifest's `url` does, so its token no longer names one remote. A script that
 branches on the `sub_kind` key of a `provenance` finding in `rwv doctor --json`,
 or on the `rwv explain doctor` entry, reads `remote-url-mismatch`; the old
 token is not emitted. [Upgrade to a new
-rwv](docs/how-to/upgrade-rwv.md#names-a-machine-consumer-reads) lists it.
+rwv](#upgrade-tokens-a-machine-consumer-reads-under-new-names) lists it.
 
 ### Breaking: per-instance `rwv doctor --fix` consents name the instance they are for
 
@@ -45,6 +45,99 @@ Each finding prints the line with its instance filled in, so the line it
 prints is the line to run. A checkout named by both `--merge-edited-drift` and
 `--set-aside-edited-drift` refuses. Where a script ran one flag for every
 instance, run `rwv doctor` and take the lines it prints.
+
+### Upgrade: from 0.26.x to this release
+
+[Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds for a weave 0.26.0 or 0.26.1 made.
+
+1. On the 0.26 binary, finish or end every operation in progress (`--continue` or `rwv abort`), and finish each checkout `rwv doctor --all` reports `set back` with the line its finding prints. This release reads such a checkout as one on no branch with its edits as plain edits, so nothing in it says which branch it left or that a merge is unfinished.
+2. Install this release, and run `rwv doctor --migrate` from anywhere in the weave. A 0.26 weave holds two things to migrate: the record of the generated files each project accepted (`.rwv-owned-digests`, `digests-format`), which is rewritten in place with every digest kept, so no generated file is read as edited that was not; and the trunk's missing `history` (`history-unset`), a choice only you can give. The run prints one `[choice]` line per branch that other branches land into, with the `branch set-history <linear|merge|ff-only>` line to run for it. Run each, giving the value, then `rwv doctor --migrate` again, until it reports nothing to migrate. An operation 0.26.1 left stopped is `op-record-schema`: its record is in schema 8 and this release writes schema 9, so the run prints `rwv -C <workspace> abort --discard-unreadable-record`, which moves nothing back and lists what it leaves.
+3. Run `rwv doctor --all` in the primary and in each workweave, and the lines it prints. A weave 0.26.1 made typically leaves `rwv update` for each workspace that never recorded what it aligns its members for (`rwv status` lists it as `project unaligned`), `rwv materialize` for a generated file whose inputs moved (`derived-state-stale`), and `rwv doctor --fix` for a project that was not active when the migration rewrote its files (`managed-file-drift`).
+
+### Upgrade: from 0.25.x to this release
+
+Steps 1 and 3 are the 0.26 steps above. In step 2, `rwv doctor --migrate` migrates everything 0.25 wrote that this release reads, in one run and in the order its arms depend on each other:
+
+- `marker-name`: every `.rwv-workweave` marker written with no `name` takes the name the project's workweave index records for its directory, wherever the directory is and nested workweaves included. A marker no index names stays, reported as `unreadable-marker` with the `rwv workweave create <name> --project <project> --dir <workweave>` line that names it, run in the primary.
+- `index-path`: the workweave index at `projects/<project>/.rwv-workweave-index` is written into the project clone, with the container it recorded as the basedir, and the old file is removed. A committed old file leaves its deletion for you to commit.
+- `member-keys`: `version` is renamed `branch`, `submodules = "skip"` is `recurse-submodules = false`, and `submodules = "local"` is dropped, in every checkout's `rwv.toml`, one commit holding only that. A landing's merge base that still names the old keys is read through the same rename and never rewritten.
+- `discard-unrecognized`: a `[workweave]` `discard-unrecognized` key (0.27.1) is removed.
+- `lock-driver`: the `rwv-ours` merge driver is replaced by `rwv-lock`, in the checked-out commit's `.gitattributes` and in the clone's config.
+- `digests-format`, `op-record-schema`, `branch-records` and `history-unset`: as above, with `branch-records` recording the primary's branch `declared` and each workweave's branch a feature onto the branch its parent workspace stands on, and `starting-state-refs` keeping, as a restore point, each commit no branch reaches among the refs an earlier release filed.
+
+Nothing is run for you that is a choice: the trunk's `history`, the discard of a stopped operation, and the adoption of a workweave no record names are printed as lines.
+
+### Breaking: `rwv doctor --migrate` migrates what an earlier release wrote, and `--fix` does not
+
+`rwv doctor --migrate` is a mode of `rwv doctor`: weave-wide, from the primary or from inside any workweave, whatever shape its marker or its project's index is in. It refuses `--all`, `--project`, `-w` and every other doctor flag, and prints a `[migrated]`, `[withheld]` or `[choice]` line per place; it exits 0 only when nothing remains, and a run killed part way is finished by running it again. `rwv doctor --fix` no longer migrates: it does not rewrite member keys, replace the lock merge driver, write the workweave index, or name a workweave's marker, and a verb that meets such state refuses, naming `rwv doctor --migrate`, in place of repairing it as a side effect. `rwv materialize` and `rwv activate` no longer rebuild an unreadable `.rwv-owned-digests`. [Migrations](docs/reference/migrations.md) lists every arm, the releases that wrote its state, and the floor.
+
+### Breaking: finding kinds and sub-kinds that name an earlier release's state are `unmigrated`
+
+`rwv doctor` reports the state of every migration arm as one kind, [`unmigrated`](docs/reference/doctor-findings.md#unmigrated), whose `sub_kind` is the arm's token: `marker-name`, `index-path`, `member-keys`, `discard-unrecognized`, `lock-driver`, `digests-format`, `op-record-schema`, `starting-state-refs`, `branch-records`, `history-unset`, and `below-floor` for state only a release below the floor wrote. It is itemized under `--kind unmigrated` and reported weave-wide whatever `--all` says. A script that branches on `kind` or `sub_kind` in `rwv doctor --json` reads these in place of the ones it replaces, none of which is emitted any more:
+
+| Replaced | Now |
+|---|---|
+| `legacy-workweave-marker` | `unmigrated` / `marker-name` |
+| `unmigrated-workweave` | `unmigrated` / `marker-name` |
+| `unparseable-project` / `pre-schema` | `unmigrated` / `member-keys`, or `discard-unrecognized` |
+| `missing-lock-merge-driver` / `attribute-legacy` and `config-legacy` | `unmigrated` / `lock-driver` |
+| the old-path half of `unreadable-workweave-index` / `rebuildable` | `unmigrated` / `index-path` |
+| the old-format half of `unreadable-owned-state` | `unmigrated` / `digests-format` |
+| the earlier shapes of `unrecognized-starting-state-ref` | `unmigrated` / `starting-state-refs` |
+| a `unset` refusal of `rwv sync`, `rwv land` and `rwv pull` for want of a `history` | `unmigrated` / `history-unset` |
+| `legacy-manifest-format`, `lock-pinned-by-name`, `workweave-drift` `symlink` and `symlink-unfetched` | none: below the floor, see below |
+
+The `--json` schema of `rwv doctor` carries the new kind, and `rwv explain unmigrated` serves its entry.
+
+### Breaking: state only a release below 0.25.0 wrote is refused, naming the release that migrates it
+
+`rwv doctor --migrate` reads what rwv 0.25.0 and later wrote. The arms for state only an older release wrote are removed, along with the findings, refusals and flags that served them:
+
+- A `rwv.yaml` project, and a YAML `.rwv-workweave` marker. A directory with no `rwv.toml` is `projectless-dir`, whose remedy is `rwv init <project> --history <h> --adopt-project-repo` and `rwv member add --adopt <path> --role <role>`; a marker that is not a current JSON marker is damaged, and a workweave's directory is adopted in place by `rwv workweave create <name> --project <project> --dir <workweave>` run in the primary.
+- `role = "primary"`, and the plain `merge=ours` lock driver, which reads as an absent driver (`missing-lock-merge-driver`, repaired by `rwv doctor --fix`).
+- A symlink at a member's path. It reads as a missing checkout (`workweave-drift` `missing` or `missing-unfetched`), and `rwv materialize` removes the link and says so, naming the slot and its target.
+- A lock entry pinned by a branch or tag name, and the `lock_pinned_by_name` field of `rwv status --json`. A lock pin is a commit id; a name is a lock that does not parse, which `rwv lock` and `rwv lock --commit` write afresh, pinning nothing until each member is pinned again.
+- A `[lock]` table in `rwv.toml`, a `workweave` field in `rwv.lock`, and workweave branches of the shape `<project>--<name>/<segment>`. Each is `unmigrated` / `below-floor`: `rwv doctor --migrate` writes nothing, lists every place, and names the release that migrates it (`[lock]`: rwv 0.27.2, `rwv -C <checkout> doctor --fix`; the pre-flat branches: rwv 0.25.0, `rwv doctor --fix --all`), then this release again. A `workweave` field in `rwv.lock` is read as damage, not as a newer rwv's: no release wrote one to a JSON lock.
+- The `.code-workspace` and `package.json` marker written as a bare `true`.
+- `rwv.toml` spellings that never shipped, `run`, `entry-point` and `retire`, are gone from the table of removed spellings, which now records the release that removed each.
+
+### Breaking: `.rwv-op-lease` carries a schema and the release that wrote it
+
+A lease records `schema` and `release` and is read strictly: a key it does not know, or another schema, refuses as [`unreadable-op-lease`](docs/reference/refusals.md#unreadable-op-lease), naming the release that wrote it and the upgrade. Every lease 0.27.2 and earlier wrote has neither, so it refuses the same way, as `unmigrated` / `op-record-schema`, and `rwv -C <workspace> abort --discard-unreadable-record` removes it with its operation's record.
+
+### Breaking: every verb that writes `rwv.lock` refuses a lock it cannot read
+
+A lock a newer rwv wrote, or one that does not parse, is refused by every verb that writes the lock from what it reads, wherever it reads it: the working tree, HEAD, or another commit a merge or replay takes in. That is `rwv cherry-pick`, `rwv pull --merge-upstream`, `rwv sync`, `rwv land` and a merge-history landing, `rwv member set-branch`, `add`, `remove`, `move`, `set-url`, `place` and `pin`, `rwv branch create` and `switch`, and `rwv workweave create`. Each read a lock that did not parse as holding no pins and wrote one that dropped them, and a newer lock as one it could rewrite. Nothing is written or committed; the refusal names the fix by where the lock is. `rwv lock` and `rwv lock --commit`, which compute every pin from the checkouts, still write a lock that does not parse afresh.
+
+### Breaking: the lock pin is a commit id, and `rwv status --json` lost `lock_pinned_by_name`
+
+A member's `version` in `rwv.lock` is typed as a commit id: a value that is not one fails the lock's parse instead of being resolved by name. `rwv status --json` no longer has the `lock_pinned_by_name` field, and the four verbs that printed a warning for a name-pinned lock no longer do. `rwv doctor` no longer reports `lock-pinned-by-name`.
+
+### Breaking: `rwv branch set-mode` says what it replaced, and `--json` carries `was`
+
+`rwv branch set-mode` prints `<branch>: <was> -> <now>` when it replaces a differing record, and `<branch> is already <record>; nothing to change` for an identical one, which writes and commits nothing. Its `--json` envelope gains `was`, the record the branch held before (`null` for none), and `record` is the record it holds now. A script that read `record` as the record written reads the same value; one that assumed no earlier record reads `was`. `rwv branch set-history <h>` for the value the branch already records prints `history is already <h>; nothing to change` and runs no activation and no commit.
+
+### Upgrade: tokens a machine consumer reads under new names
+
+A script that branches on `--json` output or on `rwv explain` tokens reads these under their current names:
+
+| Earlier name, as it was spelled | Name now |
+|---|---|
+| stale-worktree-registration (a `rwv doctor` finding) | `stale-checkout-registration` |
+| origin-url-mismatch (a `provenance` sub-kind of a `rwv doctor` finding) | `remote-url-mismatch` |
+| stale-op-state (a `rwv doctor` finding) | `op-stopped` |
+| in a raw worktree (a checkout state in a refusal) | `in a raw linked checkout` |
+| not-a-repo (a VCS failure kind) | `not-a-checkout` |
+| io, command-failed (VCS failure kinds) | `vcs-failed`, carrying `what` and `detail` |
+| checkout-replaced, ambiguous-revision (VCS failure kinds) | `refused`, its `why` naming the reason |
+| rwv backup (a verb: `list`, `drop`, `prune`) | `rwv restore-point` |
+| backups (a `--json` key of `rwv backup list` and `rwv status`) | `restore_points` |
+| backup (a `--json` field of `land`, `sync`, `pull`, `workweave delete` and `branch delete`) | `restore_point` |
+| backup.json (the `rwv backup list --json` schema) | `restore-point.json` |
+| savepoint-unfiled (a refusal) | `starting-state-unfiled` |
+| orphaned-savepoint (a `rwv doctor` finding) | `orphaned-starting-state` |
+| unrecognized-savepoint-ref (its sub-kind) | `unrecognized-starting-state-ref` |
+| pre-flat-branch-shape (a refusal) | `unmigrated` / `below-floor` |
 
 ## 0.27.2
 
@@ -347,7 +440,7 @@ as rwv's. A corrupt record refuses the same way.
   kinds renamed: `not-a-repo` is `not-a-checkout`; `io` and `command-failed`
   are `vcs-failed`, carrying `what` and `detail`; `checkout-replaced` and
   `ambiguous-revision` are `refused`, its `why` naming the reason. [Upgrade to a
-  new rwv](docs/how-to/upgrade-rwv.md#names-a-machine-consumer-reads) lists
+  new rwv](#upgrade-tokens-a-machine-consumer-reads-under-new-names) lists
   them.
 - Every `$schema` names the schema at the release's own tag.
 
@@ -815,6 +908,10 @@ another release that this one cannot read fails as unreadable with the verb
 that repairs it (`rwv doctor --fix`, `rwv materialize`, or the lease's own
 exit), not with a message naming the release that wrote it. Where a wrong read
 would be dangerous, the op record's schema number says which release wrote it.
+
+### Breaking: a member entry's `version` is `branch`, and `submodules` is `recurse-submodules`
+
+`rwv.toml` names the branch a member tracks with `branch` and its submodule setting with `recurse-submodules` (`true`, the default, or `false`); the earlier `version` and `submodules` keys are not read, and a project whose entries name one does not load. `submodules = "skip"` is `recurse-submodules = false`, and `submodules = "local"` is the default, so it is dropped. `rwv doctor --fix` renamed the keys in every checkout from this release to 0.27.2; later releases migrate them with `rwv doctor --migrate`.
 
 ### Verbs renamed, split or removed
 

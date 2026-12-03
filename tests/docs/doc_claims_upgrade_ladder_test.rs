@@ -1,7 +1,7 @@
 //! `docs/how-to/upgrade-rwv.md` walked as written: a primary weave and one
 //! workweave in the shape v0.25.0 left on disk, taken through the page's
-//! commands in the page's order to a clean `rwv doctor --all`, and the
-//! sentences of the page whose own commands those steps do not exercise.
+//! steps (`rwv doctor --migrate`, then the standing findings) to a clean
+//! `rwv doctor --all`, and the behaviours the page's lines rely on.
 //!
 //! The v0.25.0 shape: a `.rwv-workweave` marker of `{primary, project,
 //! parent}` with no `name`; the workweave index at the project checkout's
@@ -258,10 +258,10 @@ fn marker(dir: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(dir.join(".rwv-workweave")).unwrap()).unwrap()
 }
 
-/// The page's block, in its order, over the weave v0.25.0 left. Step 1
-/// (finish operations with the old binary) and the lines the page marks
-/// conditional (an old-format lock, a left operation, a Go weave's `go.sum`,
-/// a workweave other workweaves land into) do not apply to this weave.
+/// The page's steps, in their order, over the weave v0.25.0 left. Finishing
+/// operations with the old binary and the conditional lines (a left
+/// operation, a workweave other workweaves land into) do not apply to this
+/// weave.
 #[test]
 fn the_documented_order_takes_a_v0_25_0_weave_to_a_clean_doctor() {
     let weave = weave_of_v0_25_0();
@@ -325,11 +325,11 @@ fn advised_lines(text: &str, needle: &str) -> Vec<String> {
         .collect()
 }
 
-/// Step 8: with no container recorded, the rebuild prints a line for each
+/// The index migration: with no container recorded, the rebuild prints a line for each
 /// directory the existing workweaves stand in beside the default one, and a
 /// printed line, run as printed, sends the next workweave there.
 #[test]
-fn step_8_prints_a_basedir_line_for_each_other_directory_and_each_clears() {
+fn index_prints_a_basedir_line_for_each_other_directory_and_each_clears() {
     let weave = current_weave(&[("one", "seats-one"), ("two", "seats-two")]);
     as_v0_25_0(&weave, None);
     let primary = weave.root.as_path();
@@ -378,10 +378,10 @@ fn step_8_prints_a_basedir_line_for_each_other_directory_and_each_clears() {
     );
 }
 
-/// Step 8: an old index file committed to the project repo is removed from
+/// The index migration: an old index file committed to the project repo is removed from
 /// the working tree and its deletion is left uncommitted.
 #[test]
-fn step_8_leaves_the_deletion_of_a_committed_old_index_for_the_operator() {
+fn index_leaves_the_deletion_of_a_committed_old_index_for_the_operator() {
     let weave = weave_of_v0_25_0();
     let clone = weave.project();
     let old = common::old_path_index_of(&clone);
@@ -425,11 +425,11 @@ fn step_8_leaves_the_deletion_of_a_committed_old_index_for_the_operator() {
     );
 }
 
-/// Step 3: while a merge, rebase or cherry-pick is in progress in the project
+/// The member-keys migration: while a merge, rebase or cherry-pick is in progress in the project
 /// repo, `rwv doctor --fix` declines and changes nothing there; once the
 /// operation is ended the same command rewrites the keys.
 #[test]
-fn step_3_declines_while_a_merge_rebase_or_cherry_pick_is_in_progress() {
+fn member_keys_declines_while_a_merge_rebase_or_cherry_pick_is_in_progress() {
     type Begin = fn(&Path);
     type End = fn(&Path);
     let operations: [(&str, Begin, End); 3] = [
@@ -540,11 +540,11 @@ fn git_stopped(dir: &Path, args: &[&str]) {
     );
 }
 
-/// Step 4: a lock that does not parse is reported as such, `rwv lock` writes
+/// A lock that does not parse is reported as such, `rwv lock` writes
 /// a file that parses and pins no member, and `rwv member pin <repo> HEAD`
 /// gives the member its pin back.
 #[test]
-fn step_4_rwv_lock_alone_pins_nothing_and_member_pin_restores_it() {
+fn lock_rwv_lock_alone_pins_nothing_and_member_pin_restores_it() {
     let weave = current_weave(&[]);
     let primary = weave.root.as_path();
     let lock = weave.project().join("rwv.lock");
@@ -595,11 +595,11 @@ fn step_4_rwv_lock_alone_pins_nothing_and_member_pin_restores_it() {
     assert!(left.is_empty(), "{left:#?}");
 }
 
-/// Step 4's last line: `rwv member pin` without `--commit` leaves the rewritten
+/// The last line of the lock repair: `rwv member pin` without `--commit` leaves the rewritten
 /// `rwv.lock` uncommitted, which the next landing into the workspace refuses;
 /// with `--commit` it is committed and the landing goes on.
 #[test]
-fn step_4_member_pin_without_commit_leaves_a_lock_the_next_landing_refuses() {
+fn lock_member_pin_without_commit_leaves_a_lock_the_next_landing_refuses() {
     let weave = current_weave(&[]);
     let primary = weave.root.as_path();
     let primary_lib = common::under(primary, MEMBER);
@@ -696,12 +696,12 @@ fn a_checkout_v0_26_left_set_back_reads_as_on_no_branch_with_plain_edits() {
     }
 }
 
-/// Step 4 run in order over a committed lock in an earlier format: a landing
+/// The lock repair run in order over a committed lock in an earlier format: a landing
 /// before the step refuses naming the lock that does not parse, and once
 /// `rwv lock` and `rwv member pin <repo> HEAD --commit` have run, the lock the
 /// landing reads parses and the landing refuses nothing over it.
 #[test]
-fn step_4_run_in_order_leaves_a_committed_lock_a_landing_reads() {
+fn lock_run_in_order_leaves_a_committed_lock_a_landing_reads() {
     let weave = current_weave(&[]);
     let primary = weave.root.as_path();
     // raw lock bytes: a lock in a format the builder no longer writes.
@@ -751,12 +751,12 @@ const LEDGER_OF_V0_26: &str = r#"{
 }
 "#;
 
-/// Step 11: the record v0.26 left in the primary's project directory and in a
+/// The digests migration: the record v0.26 left in the primary's project directory and in a
 /// workweave's is reported by `rwv doctor` as `unmigrated` `digests-format`,
 /// outlives `rwv update`, and is written in the current shape in each by one
 /// `rwv doctor --migrate`.
 #[test]
-fn step_11_migrate_writes_the_record_v0_26_left_in_each_seat() {
+fn digests_migrate_writes_the_record_v0_26_left_in_each_seat() {
     let weave = current_weave(&[]);
     let seats = [weave.root.clone(), weave.seat.clone()];
     for seat in &seats {
@@ -793,10 +793,10 @@ fn step_11_migrate_writes_the_record_v0_26_left_in_each_seat() {
     }
 }
 
-/// Step 11 in a workweave: the record its own project directory holds is
+/// The digests migration in a workweave: the record its own project directory holds is
 /// reported by its own `rwv doctor`, whatever the primary's holds.
 #[test]
-fn step_11_a_workweaves_doctor_reports_its_own_record() {
+fn digests_a_workweaves_doctor_reports_its_own_record() {
     let weave = current_weave(&[]);
     let record = weave
         .seat
@@ -819,10 +819,10 @@ fn step_11_a_workweaves_doctor_reports_its_own_record() {
     );
 }
 
-/// Step 11's refusal: over the record v0.26 left, a verb that decides from it
+/// The digests refusal: over the record v0.26 left, a verb that decides from it
 /// refuses naming `rwv doctor --migrate`, and once that has run each runs.
 #[test]
-fn step_11_verbs_that_read_the_record_refuse_until_migrate_has_written_it() {
+fn digests_verbs_that_read_the_record_refuse_until_migrate_has_written_it() {
     let weave = current_weave(&[]);
     let primary = weave.root.as_path();
     std::fs::write(weave.project().join(".rwv-owned-digests"), LEDGER_OF_V0_26).unwrap();
