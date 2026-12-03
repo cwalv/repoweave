@@ -1728,7 +1728,7 @@ impl BackupWitness {
 // actually ON. Comparing any two of them is a legal line that is usually wrong,
 // so each has its own type.
 //
-// The split is the same move `ResolvedRevisionId` / `RawRevisionId` make in
+// The split is the same move `ResolvedRevisionId` / `CommitId` make in
 // this file: one parse boundary, one refined value per notion, no cross-type
 // comparison, and a `compile_fail` doctest per invariant so a later "make it
 // easier" `PartialEq`/`From` impl fails CI rather than passing review. A name
@@ -1741,8 +1741,7 @@ impl BackupWitness {
 /// A ref name as observed or as written: the parse boundary of the branch
 /// model.
 ///
-/// `RawRefName` is to ref names what [`RawRevisionId`] is to revisions. It
-/// wraps a string verbatim and, at the type level, we do not know whether
+/// `RawRefName` wraps a ref name string verbatim and, at the type level, we do not know whether
 /// it names a branch a manifest declared, a branch rwv minted, a branch a
 /// checkout is on, or a branch a human made by hand. Everything that
 /// enters the model from outside — a manifest scalar, a porcelain listing,

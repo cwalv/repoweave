@@ -7153,9 +7153,7 @@ fn live_member_slots(
                 .collect::<Vec<_>>()
         })
         .filter(|slot| {
-            slot.is_dir()
-                && !slot.is_symlink()
-                && !crate::workweave::is_dangling_link(slot)
+            slot.is_dir() && !slot.is_symlink() && !crate::workweave::is_dangling_link(slot)
         })
         .collect()
 }

@@ -1,7 +1,7 @@
 //! The branch model's type-level invariants, pinned **by error code**.
 //!
 //! The types carry `compile_fail` doctests, mirroring the precedent
-//! `RawRevisionId` set. Those are the enforcement that survives a refactor
+//! `ResolvedRevisionId` set. Those are the enforcement that survives a refactor
 //! — they fail in CI the day someone adds the `PartialEq` or the `From`
 //! impl to "make it easier". What they do **not** do is check *why* the
 //! snippet failed: on stable, rustdoc accepts the `Exxxx` annotation and
