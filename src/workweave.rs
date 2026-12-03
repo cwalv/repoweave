@@ -2301,8 +2301,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             project,
             name,
             &workweave_dir,
-            matches!(placement, Placement::Dir(_)),
-            Exit::from_directory(placement),
+            placement,
         )? {
             workweave_index::record_workweave(
                 primary_root,
@@ -3072,9 +3071,10 @@ fn adopt_in_place(
     project: &ProjectName,
     name: &WorkweaveName,
     dir: &Path,
-    named_by_dir: bool,
-    way_out: Exit,
+    placement: &Placement,
 ) -> anyhow::Result<Option<WorkweaveMarker>> {
+    let named_by_dir = matches!(placement, Placement::Dir(_));
+    let way_out = Exit::from_directory(placement);
     let primary = CanonicalPath::of(primary_root);
     let in_this_clone =
         crate::workspace::relation_primary(dir, project)?.as_ref() == Some(&primary);

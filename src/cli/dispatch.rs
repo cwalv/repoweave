@@ -1906,16 +1906,6 @@ pub fn run() -> anyhow::Result<()> {
                 project_override,
                 binding,
             )?;
-            // A project whose manifest does not load is status's to warn about
-            // and skip, not to refuse over.
-            let manifest_loads = ctx.active_project().is_none_or(|project| {
-                crate::manifest::Manifest::from_path(
-                    &crate::workspace::project_dir(ctx.active_path(), project)
-                        .join(crate::manifest::Manifest::FILE_NAME),
-                )
-                .is_ok()
-            });
-            if manifest_loads {}
             let filter = selector.parse_filter()?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &filter)?;
             status::run_status(&ctx, OutputMode::from_flag(json), &filter)?;
