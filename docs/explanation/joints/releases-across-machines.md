@@ -9,7 +9,7 @@ A project is shared through its repositories. Every machine that clones it reads
 
 An rwv never reads a shared file as if it said less than it does. A key, field or value it does not know makes it refuse, naming its own version and the upgrade, unless the file itself declares that key safe to ignore. In that case rwv reads the key as absent, says so, and keeps it.
 
-rwv keeps this promise from 0.27.2. An earlier release reads a key it does not know in `[workweave]`, and a field of a member's `rwv.lock` entry it does not read, as absent, and its `rwv doctor --fix` removes an unknown `rwv.toml` key; a machine on such a release reads a project a newer one wrote as saying less.
+rwv keeps this promise from 0.27.2. An earlier release reads a key it does not know in `[workweave]`, and a field of a member's `rwv.lock` entry it does not read, as absent; 0.27.0 and 0.27.1 also have `rwv doctor --fix` remove an unknown `rwv.toml` key. A machine on such a release reads a project a newer one wrote as saying less.
 
 Each release keeps the promise only for what it can recognize. A release reads the [`ignore-if-unknown`](../../reference/formats.md#ignore-if-unknown) list only if it is the first release with the list or a later one. To an earlier release the list is itself an unknown key, refused like any other, so the first project that lists a key is a one-time break for every machine still on such a release. [Upgrade rwv](../../how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote) says what to do about it.
 
@@ -40,7 +40,7 @@ A release adds a new lock field only while `rwv.toml` holds a key older releases
 
 ### The verbs that rewrite the lock
 
-The verbs that write the lock (`rwv lock`, `rwv lock --commit`, and `rwv member pin`, `set-branch`, `add`, `remove` and `move`) refuse a lock holding a field or value they do not know, as every reader does, naming the upgrade: the lock, the project's HEAD and its working tree stay as they were. Only a lock that does not parse for any other reason is written afresh, pinning nothing until each member is pinned again.
+Every verb that writes the lock refuses a lock holding a field or value it does not know, naming the upgrade, whether it reads that lock from the working tree, from HEAD, or from another commit it merges or replays: the lock, the project's HEAD and its working tree stay as they were. [Formats](../../reference/formats.md#the-verbs-that-write-the-lock) lists the verbs. A lock that does not parse for any other reason is refused too, by every verb that writes from it; only `rwv lock` and `rwv lock --commit`, which compute every pin from the checkouts, write it afresh, pinning nothing until each member is pinned again.
 
 ## Branch records
 
@@ -48,14 +48,14 @@ The records branch is published with the project and read by every machine (see 
 
 ## Machine-local state
 
-Each workspace also keeps files and refs that are not shared between machines: `.rwv-active`, the `.rwv-workweave` marker, the workweave index, the workspace's alignment state, `.rwv-owned-digests`, `.rwv-op` and its lease, claims, and the refs under `refs/rwv/`. [Formats](../../reference/formats.md) describes each one. They belong to the release that runs in that workspace.
+Each workspace also keeps files and refs that are not shared between machines: `.rwv-active`, the `.rwv-workweave` marker, the workweave index, the workspace's alignment state, `.rwv-owned-digests`, `.rwv-op` and its lease, claims, and the refs under `refs/rwv/`. [Formats](../../reference/formats.md) describes the files among them. They belong to the release that runs in that workspace.
 
 **Downgrading is not supported.** Once a newer rwv has run in a weave, an older one there meets state it may not read. Where a file holds only fields or values the older rwv does not know, it refuses, naming the field and the upgrade, and writes nothing; where a file is damaged some other way, it keeps the repair that file has always had. Per file:
 
 | State | What an older rwv does with a newer release's |
 |---|---|
-| `.rwv-op`, `.rwv-op-lease` | Every verb refuses as [`unreadable-op-record`](../../reference/doctor-findings.md#unreadable-op-record). Only `rwv abort --discard-unreadable-record` removes them, and it moves nothing back. |
-| Landing claims | A landing into that target refuses as [`claim-unreadable`](../../reference/doctor-findings.md#claim-unreadable). Only `--release-unreadable-claims` releases them. |
+| `.rwv-op`, `.rwv-op-lease` | `.rwv-op`: every verb that reads it refuses as [`unreadable-op-record`](../../reference/doctor-findings.md#unreadable-op-record). `.rwv-op-lease`: a lease written in another schema, or with a key this release does not know, refuses as [`unreadable-op-lease`](../../reference/refusals.md#unreadable-op-lease), naming the release that wrote it. Either way the refusal prints `rwv -C <workspace> abort --discard-unreadable-record`, which removes the record or lease, the leases it holds on other workspaces and its landing claims, and moves nothing back. A workspace gone for good is released by `rwv doctor --fix --forget-gone-workspace <dir>`. |
+| Landing claims | A landing into that target refuses as [`claim-unreadable`](../../reference/doctor-findings.md#claim-unreadable). `rwv doctor --fix --release-unreadable-claims-on <target>` releases the target's, `--release-unreadable-claims` every one the run reports, and `rwv abort --discard-unreadable-record` the claims of the operation it ends. |
 | A checkout's own records | A verb that would write the checkout refuses. |
 | `.rwv-owned-digests` | Every verb that decides from it refuses as [`unreadable-owned-state`](../../reference/doctor-findings.md#unreadable-owned-state), naming the upgrade; `rwv materialize` and `rwv activate`, which rebuild a damaged one, refuse to rebuild it. |
 | The workweave index | Verbs refuse as [`unreadable-workweave-index`](../../reference/doctor-findings.md#unreadable-workweave-index) `newer`, naming the upgrade, and `rwv doctor --fix` does not rebuild it. A damaged index is `rebuildable`, and `rwv doctor --fix` rebuilds it from the markers on disk, except while a workweave's marker is a newer rwv's. |

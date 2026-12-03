@@ -79,14 +79,20 @@ project branch is published without its record there and the rejection is
 reported as a fact (`publish` `records rejected`). A machine that opens the
 branch from that remote is asked to spell it once.
 
-Every verb that reads a record first merges the remotes' records branches into
-the local one, entry by entry. Entries for different branches never conflict. Two
+Every verb that reads a record merges the remotes' records branches into the
+local one, entry by entry: a verb that only reads (`rwv branch list`, `rwv
+status`, `rwv log`, `rwv fetch`) does the merge in memory and writes nothing,
+and a verb that writes a record, aligns, locks, lands or publishes commits the
+merge first. Entries for different branches never conflict. Two
 machines that recorded one branch name differently meet in one entry, which then
 holds both values (`target` `conflict`) and refuses the verbs that read that
 branch until `rwv branch set-mode` writes one; the conflict is never published, so
 it stays on the machine whose merge met it, as the second pusher alone meets a
-rejected push. An entry that does not parse is `target` `unreadable` for that
-branch alone, settled the same way. A record that would make a chain of targets
+rejected push. An entry that does not parse, or one a newer rwv wrote with a key or mode this
+rwv does not know, is `target` `unreadable` for that branch alone. Upgrading
+reads a newer rwv's entry; `rwv branch set-mode` overwrites an entry, so run
+against a newer rwv's it discards what that rwv recorded, and is for an entry
+that is damaged. A record that would make a chain of targets
 return to its own branch is refused when written and, when two machines each wrote
 half of one, settled when met (`target` `cycle`).
 

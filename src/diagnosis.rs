@@ -453,14 +453,15 @@ key's line names to write what was meant.";
 
 const MALFORMED_ENTRY: &str = "Any other reason the project did not load. The message names which \
 file failed and carries that file's remedy — the manifest is yours to edit, at the line the \
-parser names; the lock is restored from version control, or written afresh by `rwv lock`, which \
-then pins nothing until `rwv member pin` or `rwv update --remote` gives each member its pin. A \
+parser names; a lock that does not parse is restored from version control, or written afresh by \
+`rwv lock` or `rwv lock --commit`, which then pin nothing until `rwv member pin` or `rwv update \
+--remote` gives each member its pin. A \
 repository entry with no \
 `role` and an `enabled` that is not `true` or `false` are parse failures of this kind, each \
 naming the line and what was expected; keys the file does not take, where nothing else keeps it \
 from loading, are `unknown-key` instead. A field `rwv.lock` holds that this rwv does not read, at \
-the top level or in a member's entry, is named with the remedy of a lock a newer rwv wrote: \
-upgrade, as [Upgrade rwv](../how-to/upgrade-rwv.md) says. `rwv sync` and `rwv land` refuse with it when the \
+the top level or in a member's entry, is a lock a newer rwv wrote: upgrade, as [Upgrade rwv](../how-to/upgrade-rwv.md) says. No verb \
+writes it afresh, `rwv lock` included. `rwv sync` and `rwv land` refuse with it when the \
 project's `rwv.lock` does not load after the project repo is replayed, and `rwv abort` rolls \
 that operation back; an `rwv.toml` the replay or merge produced that does not parse stops as \
 `mid-operation` instead.

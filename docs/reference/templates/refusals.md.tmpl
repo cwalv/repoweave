@@ -24,8 +24,9 @@ same repos in its `refused` array, each with its `path`, `axis`, `state`,
 anything prints `{"$schema": "<url>", "refused": [...]}` instead.
 
 A refusal that names a condition prints `Error:` and its reason, then one route
-line naming the condition's token: a stable kebab-case name for the
-*condition* — not for the message, which may be reworded, and not for the site,
+line naming the condition's token: a kebab-case name for the *condition*, one
+token per condition, renamed before 1.0 only with a CHANGELOG entry that says
+so. It names neither the message, which may be reworded, nor the site,
 which may move. Every such message is written to stand on its own: it names
 what stopped and what unblocks. What an entry adds is the part a message cannot
 carry — why the rule exists, which exit applies under which circumstances, and

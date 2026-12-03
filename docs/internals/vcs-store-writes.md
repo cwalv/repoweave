@@ -85,7 +85,7 @@ filed under a `SavepointKey` (`src/op_state.rs`) so that abort can put it back.
   branch reaches. An operation's own cleanup drops its keys whole. A
   `RecordKey::Checkout` is never judged by a core record: its liveness is its
   checkout's.
-- A savepoint that outlives its record is reported as `orphaned-savepoint`.
+- A savepoint that outlives its record is reported as `orphaned-starting-state`.
 
 ### Journal intent and key, never results
 
@@ -252,6 +252,6 @@ Every operation and recovery rule reads each record in one form:
 
 A ref in rwv's namespace that no key, backup or record names (a key-only savepoint
 name an earlier release wrote, a namespace a later release added) is read as
-unclaimed and reported as `unrecognized-savepoint-ref`; `rwv doctor --fix` drops it
-after keeping its tip. What a release of rwv handed to a VCS structure the operator
+unclaimed and reported as `unrecognized-starting-state-ref`; plain `rwv doctor --fix`
+leaves it, and `--fix --drop-unrecognized-refs` drops it after keeping its tip. What a release of rwv handed to a VCS structure the operator
 also uses is the operator's afterward; rwv does not read it.

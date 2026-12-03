@@ -27,7 +27,7 @@ Each is a variant of `StateFile` (`src/state_file.rs`) and is written through
 | `.rwv-active` | primary weave root | the workspace | nothing: published whole |
 | `.rwv-workweave` | each workweave root | the workweave | nothing; restored from the index when missing or disagreeing |
 | `rwv-workweave-index` | store of the project clone | the project clone | nothing: published whole under its claim |
-| `rwv-workspace-state` | private dir of the project checkout | the workspace | nothing; unreadable reads as absent and is rewritten by the next `update` or `switch` |
+| `rwv-workspace-state` | private dir of the project checkout | the workspace | nothing; a file a newer rwv wrote refuses every reader as `newer-workspace-state`, and an unreadable one reads as absent and is rewritten by the next `update` or `switch` |
 | `rwv.lock` | project, tracked | history | nothing |
 | `.rwv-owned-digests` | project, machine-local | the workspace | nothing: published whole under its claim |
 | `.rwv-op` | the workspace that owns an operation | one operation | the record, by design; `rwv abort` or `--continue` ends it |
@@ -46,8 +46,9 @@ file's existence, and a holder on another host is cleared by
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`
 (`src/git/rwv_ref.rs`), which names it, its owner and how long it lives.
 `rwv doctor` reports a ref below `refs/rwv/` in no namespace as
-`unrecognized-savepoint-ref`; `rwv doctor --fix` keeps what it points at
-as a backup where no branch reaches it, then removes it.
+`unrecognized-starting-state-ref`. Plain `rwv doctor --fix` leaves it;
+`--drop-unrecognized-refs` keeps what it points at as a backup where no branch
+reaches it, then removes it.
 
 | Namespace | Owner | Lifetime | What it holds |
 |---|---|---|---|

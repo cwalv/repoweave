@@ -94,7 +94,7 @@ For what each file records, see [reference/formats](./formats.md) (`rwv.toml`, `
 
 ## Additive-schema guarantee
 
-Within a major `rwv` version, committed `--json` schemas only gain fields; they never remove or re-type an existing one. A plugin that reads `repos[].absolute_path` from `rwv status --json` keeps working across every patch and minor release; it breaks only at a major-version boundary, and that break is called out in the migration guide.
+Within a major `rwv` version, committed `--json` schemas only gain fields; they never remove or re-type an existing one. A plugin that reads `repos[].absolute_path` from `rwv status --json` keeps working across every patch and minor release; it breaks only at a major-version boundary, and that break is called out in the CHANGELOG.
 
 Pre-1.0 (`0.x`) does not carry this guarantee: schema breaks are permitted with changelog notice, and a plugin author targeting `0.x` accepts that.
 

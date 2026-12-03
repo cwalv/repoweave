@@ -634,7 +634,7 @@ error. Adding a shape of either kind is a `Shape` literal and the cells it
 names in `POINTS` rows.
 Two ends are by decision, the single-repo parity of a kill in a verb's last
 instant: a landing with `--retire` killed at `ending` or `records-write` leaves
-savepoints that `rwv doctor` reports as `orphaned-savepoint` and `rwv doctor
+savepoints that `rwv doctor` reports as `orphaned-starting-state` and `rwv doctor
 --fix` clears, keeping the seat's pre-rebase tips as backups; and one killed at
 `records-write` also leaves the record of the branch it deleted, which the next
 run of the deletion rule drops. Every cell passes on the tree.

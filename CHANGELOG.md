@@ -52,8 +52,8 @@ This release refuses, rather than reads as absent, what it does not know in a
 project's files and in the machine-local state of a weave, and 0.27.1 and
 earlier do not. Upgrade every machine that shares a project; a machine still
 on 0.27.1 or earlier reads an unknown `[workweave]` key, or a field of a
-member's `rwv.lock` entry it does not read, as absent, and its `rwv doctor
---fix` removes an unknown `rwv.toml` key. [Releases across
+member's `rwv.lock` entry it does not read, as absent, and on 0.27.0 and
+0.27.1 its `rwv doctor --fix` removes an unknown `rwv.toml` key. [Releases across
 machines](docs/explanation/joints/releases-across-machines.md) states what
 each release promises a project a newer one wrote.
 
@@ -89,8 +89,8 @@ one still refuses, and an unlisted unknown key still refuses. No verb edits the
 list: each write leaves it naming the keys present that are safe to ignore,
 and a merge of `rwv.toml` merges it entry by entry. No key is listed yet. The
 first release that lists one breaks every reader on 0.27.1 or earlier once:
-such a release refuses `ignore-if-unknown` as an unknown top-level key, and its
-`rwv doctor --fix` removes the list with the keys it names. Every machine sharing a
+such a release refuses `ignore-if-unknown` as an unknown top-level key, and on
+0.27.0 and 0.27.1 its `rwv doctor --fix` removes the list with the keys it names. Every machine sharing a
 project must run a release that reads the list before one lists a key.
 
 ### Breaking: the `[workweave]` `discard-unrecognized` setting is retired
@@ -392,7 +392,8 @@ or any of the project's workweaves.
   nearest one a verb writes, that verb with the value written under it.
   `rwv doctor --fix` removes such keys, and a retired `[lock]` table, keeping
   the checkout as a restore point first and committing only the removal; it
-  never renames a key.
+  never renames a key. (0.27.2 reverses the removal of unknown keys: see
+  below.)
 - A project whose only manifest is an earlier release's `rwv.yaml` migrates by
   verbs: `rwv init <name> --history <h> --adopt-project-repo` makes the
   repository at `projects/<name>/` the project, and `rwv member add --adopt

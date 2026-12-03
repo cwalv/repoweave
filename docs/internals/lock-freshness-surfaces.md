@@ -27,22 +27,22 @@ enumeration that decides what each can and cannot report.
 
 ## What writes the lock
 
-`rwv lock` (`lock` in `src/lock.rs`), `rwv update --remote`
-(`run_update_remote` in `src/update_remote.rs`) and the relock phase of
-`rwv sync` and `rwv land` (`run_relock` in `src/sync.rs`) write `rwv.lock`.
-`rwv update --remote` writes it once its worker pool has joined and every repo
-advanced; it and `rwv lock` both go through `write_project_lock`, so the
-snapshot they take is the same function of the manifest and the checkouts.
+The verbs that write `rwv.lock` are listed in
+[Formats](../reference/formats.md#the-verbs-that-write-the-lock). The freshness
+comparisons below read the snapshot `relock` (`src/lock.rs`) takes, the one
+function `rwv lock`, `rwv update --remote` and the relock phase of `rwv sync`
+and `rwv land` share: it is a function of the manifest and the checkouts.
 
-Every other verb that takes a project in reads the lock and writes nothing.
+Every verb that takes a project in and is not in that list reads the lock and writes nothing.
 `rwv clone` and `rwv update` (`bring_members` in `src/update.rs`) place each
 member at the commit its entry pins. When `bring_members` creates a member the
 lock has no entry for, or whose entry no ref in the clone reaches, it checks the
 member out on its declared branch at the remote tip and records nothing;
 `rwv clone` lists it as `pin` `none` or `pin` `unreachable` and exits with
 status 3, and `rwv update` leaves a present clone with no entry where it is.
-`rwv fetch` moves no checkout, and `rwv pull` writes no lock of its own: its
-`rwv update` step reads the lock the fast-forwarded project branch carries. A
+`rwv fetch` moves no checkout, and a fast-forwarding `rwv pull` writes no lock
+of its own: its `rwv update` step reads the lock the fast-forwarded project
+branch carries. A
 tip that differs from its entry after any of these is a state for `rwv doctor`
 to report as a `pin` sub-kind, not one the verb repairs.
 

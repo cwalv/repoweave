@@ -1,8 +1,9 @@
 # Doctor findings
 
-Every finding `rwv doctor` reports carries a stable kebab-case `kind` tag.
-This page has one entry per `kind`, under that exact token, so a finding you
-met in the terminal can be looked up without translation.
+Every finding `rwv doctor` reports carries a kebab-case `kind` tag: one token
+per condition. Before 1.0 a token is renamed only with a CHANGELOG entry that
+says so. This page has one entry per `kind`, under that exact token, so a
+finding you met in the terminal can be looked up without translation.
 
 Each `rwv doctor` line is written to stand on its own: it names the rule it is
 enforcing and the command that repairs it, and you should never need this page
@@ -329,7 +330,7 @@ Plain `--fix` leaves them where they stand: a key may be one a newer rwv wrote, 
 
 #### `malformed`
 
-**Error. Report-only.** Any other reason the project did not load. The message names which file failed and carries that file's remedy — the manifest is yours to edit, at the line the parser names; the lock is restored from version control, or written afresh by `rwv lock`, which then pins nothing until `rwv member pin` or `rwv update --remote` gives each member its pin. A repository entry with no `role` and an `enabled` that is not `true` or `false` are parse failures of this kind, each naming the line and what was expected; keys the file does not take, where nothing else keeps it from loading, are `unknown-key` instead. A field `rwv.lock` holds that this rwv does not read, at the top level or in a member's entry, is named with the remedy of a lock a newer rwv wrote: upgrade, as [Upgrade rwv](../how-to/upgrade-rwv.md) says. `rwv sync` and `rwv land` refuse with it when the project's `rwv.lock` does not load after the project repo is replayed, and `rwv abort` rolls that operation back; an `rwv.toml` the replay or merge produced that does not parse stops as `mid-operation` instead.
+**Error. Report-only.** Any other reason the project did not load. The message names which file failed and carries that file's remedy — the manifest is yours to edit, at the line the parser names; a lock that does not parse is restored from version control, or written afresh by `rwv lock` or `rwv lock --commit`, which then pin nothing until `rwv member pin` or `rwv update --remote` gives each member its pin. A repository entry with no `role` and an `enabled` that is not `true` or `false` are parse failures of this kind, each naming the line and what was expected; keys the file does not take, where nothing else keeps it from loading, are `unknown-key` instead. A field `rwv.lock` holds that this rwv does not read, at the top level or in a member's entry, is a lock a newer rwv wrote: upgrade, as [Upgrade rwv](../how-to/upgrade-rwv.md) says. No verb writes it afresh, `rwv lock` included. `rwv sync` and `rwv land` refuse with it when the project's `rwv.lock` does not load after the project repo is replayed, and `rwv abort` rolls that operation back; an `rwv.toml` the replay or merge produced that does not parse stops as `mid-operation` instead.
 
 `--fix` has no arm for it. Rewriting a manifest rwv could not parse would be guesswork, and choosing the commits a lock pins is a decision about state, not a repair.
 
@@ -1915,7 +1916,7 @@ listed in `rwv restore-point list`: nothing is lost.
 ### `unrecognized-starting-state-ref`
 
 **Warning. Report-only by default.** A ref below `refs/rwv/` in no namespace
-rwv writes (`pre-op`, `restore_point`), or one under `refs/rwv/pre-op/` that
+rwv writes (`pre-op`, `backup`, `records`), or one under `refs/rwv/pre-op/` that
 no op id names. This rwv did not file it: it is
 a hand-made ref, a damaged name, or one a newer rwv filed, which this one
 cannot tell apart. The finding carries the `ref_name` and the holding repo's

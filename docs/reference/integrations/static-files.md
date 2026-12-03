@@ -29,7 +29,7 @@ Each file listed in `files` must exist in the project directory (e.g., `projects
 | `{ path = "turbo.json" }` | the same as the plain string |
 | `{ path = ".tracker", from = "primary" }` | the primary's `projects/<project>/.tracker`, from every workweave of the project |
 
-A table takes `path` (required) and `from` (optional). `"primary"` is the only value `from` accepts. A table with any other key or value is reported as `malformed-settings` rather than read as a plain entry.
+A table takes `path` (required) and `from` (optional). `"primary"` is the only value `from` accepts. A table with any other key is refused when `rwv.toml` is parsed, reported by `rwv doctor` as `unparseable-project` `unknown key`; a `from` value other than `"primary"` is reported as `malformed-settings`. Neither is read as a plain entry.
 
 ### Branch content and shared state
 
@@ -248,7 +248,7 @@ Reported by `rwv doctor`.
 
 | Kind | Severity | Condition | Repair |
 |---|---|---|---|
-| [`malformed-settings`](../doctor-findings.md#malformed-settings) | error | A `files` entry that is neither a string nor a `{ path, from }` table — a table with another key, or a `from` value other than `"primary"`. | Correct the entry the message names. |
+| [`malformed-settings`](../doctor-findings.md#malformed-settings) | error | A `files` entry that is neither a string nor a `{ path, from }` table — a `from` value other than `"primary"`. A table with another key is `unparseable-project` `unknown key` instead. | Correct the entry the message names. |
 | [`config-rejected`](../doctor-findings.md#config-rejected) | error | A path appears in both `integrations.static-files.files` and `[workweave] link`. | Remove the name from one of the two. |
 | [`config-rejected`](../doctor-findings.md#config-rejected) | warning | A declared file is missing from `projects/<project>/`. In a workweave, primary-sourced entries (`from = "primary"`) are not checked against the workweave's own project directory, since that is not the copy they surface. | Create the file, or drop it from `files`. |
 | [`surfacing`](../doctor-findings.md#surfacing) | warning | The weave-root link for a declared file is missing or mis-resolved — for example, after a manual `rm` of a symlink, after enabling the integration in an existing workweave, or after a file is added to `files` after a workweave was created. A real file occupying the path is reported but never auto-clobbered. | `rwv doctor --fix` |

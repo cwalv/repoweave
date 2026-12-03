@@ -33,8 +33,9 @@ Enabled by default. The `[integrations.cargo-workspace]` table takes:
 | `workspace-package` | bool | `false` | See [`[workspace.package]`](#workspacepackage). |
 
 Any other key in the table is refused when `rwv.toml` is parsed, naming the
-accepted keys. An unknown key inside a `members."<repo>"` table, or a value of
-the wrong type anywhere in the table, is reported as `malformed-settings`
+accepted keys, and so is an unknown key inside a `members."<repo>"` table:
+`rwv doctor` reports either as `unparseable-project` `unknown key`. A value of
+the wrong type anywhere in the table is reported as `malformed-settings`
 instead.
 
 ### Members sub-path config
@@ -406,7 +407,7 @@ Reported by `rwv doctor`. Verify rows also print as warnings on `rwv activate`, 
 
 | Kind | Severity | Condition | Repair |
 |---|---|---|---|
-| [`malformed-settings`](../doctor-findings.md#malformed-settings) | error | A value of the wrong type in `[integrations.cargo-workspace]`, or an unknown key inside a `members."<repo>"` table. | Correct the field the message names. |
+| [`malformed-settings`](../doctor-findings.md#malformed-settings) | error | A value of the wrong type in `[integrations.cargo-workspace]`. An unknown key, inside a `members."<repo>"` table or elsewhere, is `unparseable-project` `unknown key` instead. | Correct the field the message names. |
 | [`tool-missing`](../doctor-findings.md#tool-missing) | warning | Active Rust work is present, but `cargo` is not on `PATH`. | Install `cargo`. |
 | [`config-rejected`](../doctor-findings.md#config-rejected) | error | An active Rust repo's root `Cargo.toml` declares `[workspace]` and the repo is not in `exclude`. | See [Nested workspaces](#nested-workspaces). |
 | [`managed-file-missing`](../doctor-findings.md#managed-file-missing) | warning | `Cargo.toml` or `Cargo.lock` is absent from the project directory, or `.cargo/config.toml` is absent while rwv has entries to write there. | `rwv doctor --fix` |

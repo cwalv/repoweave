@@ -761,14 +761,16 @@ its output. Exit status propagates, with
 signals mapped to `128 + sig`.
 
 **The envelope is environment variables.** `envelope_vars` projects
-`workspace::Resolution` (§7) into four variables: `RWV_VERSION`,
-`RWV_WORKSPACE`, `RWV_WORKWEAVE`, `RWV_PROJECT`. Presence of `RWV_WORKWEAVE`
-encodes the checkout kind; there is no `kind` field. rwv never reads these back
+`workspace::Resolution` (§7) into five variables: `RWV_VERSION`,
+`RWV_WORKSPACE`, `RWV_WORKWEAVE`, `RWV_WORKWEAVE_UNREGISTERED`, `RWV_PROJECT`.
+Presence of `RWV_WORKWEAVE` encodes the checkout kind; there is no `kind`
+field. rwv never reads these back
 — they are outputs only, and a plugin that wants to call rwv passes them as
 arguments (`src/plugins.rs`). The addressing flags rwv consumed (`-C`,
 `-w`, `--project`) never appear in the child's argv.
 
-Compatibility handling is exactly one mechanism: `RWV_VERSION`. There is no
+Compatibility handling between rwv and a plugin is exactly one mechanism:
+`RWV_VERSION`. There is no
 negotiation, no minimum-version check, and no capability handshake.
 
 ## 7. Output and generated artifacts

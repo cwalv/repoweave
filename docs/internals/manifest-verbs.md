@@ -33,6 +33,8 @@ teach the hand edit as the workflow.
 | `[workweave]` `link`, `copy` and `disposable` | `rwv workweave set-link`, `rwv workweave set-copy`, `rwv workweave set-disposable` |
 | a hand edit of any of these, committed | `rwv lock --commit` |
 | member-entry keys an earlier release wrote, and the retired `[lock]` table | `rwv doctor --fix` |
+| a key the file holds that this rwv does not take, in any table | `rwv doctor --fix --drop-unknown-keys`; plain `--fix` leaves it, as a newer rwv may have written it |
+| an entry at a workweave's root that nothing declares disposable, standing in the way of retiring it | `--discard-unrecognized` on `rwv workweave delete` or `rwv land --continue`, asked for per run; the standing answer is the `disposable` list, written by `rwv workweave set-disposable` |
 
 ## Where advice may still name an edit
 

@@ -431,8 +431,9 @@ execution stops at that step, the writes already made stay, and a rerun of
 does not read has the same aftermath.
 
 A ref at the key's own name, with nothing below it, is no savepoint: the
-store view lists it as unclaimed, and `rwv doctor --fix` reports and drops it
-as `unrecognized-savepoint-ref`, keeping its tip first. Savepoints live
+store view lists it as unclaimed, and `rwv doctor` reports it as
+`unrecognized-starting-state-ref`; `--fix --drop-unrecognized-refs` removes it,
+keeping its tip first, and plain `--fix` leaves it. Savepoints live
 exactly as long as the record: cleanup drops them with it, over every member
 either side listed before the op and after it, and `rwv abort` consumes
 them. They are the only refs an op owns. Abort does not attribute a tip to the op:
@@ -448,7 +449,7 @@ uncommitted edits a reset would discard, the commits a detached HEAD holds
 that no branch reaches, each `rebased` backup the op made that the restore does
 not reach (named, not kept again), and a savepoint's tip no branch reaches when
 abort drops the savepoint of a repo it leaves. A savepoint that outlives its record is not
-a backup either: `rwv doctor` reports it as `orphaned-savepoint`, and `--fix`
+a backup either: `rwv doctor` reports it as `orphaned-starting-state`, and `--fix`
 is what turns one that holds the last reference to its commits into a backup.
 
 ### Linked writes

@@ -1270,7 +1270,7 @@ Every JSON-capable verb emits a self-describing envelope:
 { "$schema": "<schema-url>", "<key>": [...] }
 ```
 
-- `"$schema"` is a stable URL per release.
+- `"$schema"` is one URL per release, the same for every run of that release.
 - `"<key>"` is verb-specific:
 
 | Verb | Envelope key |

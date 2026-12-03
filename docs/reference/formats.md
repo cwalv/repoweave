@@ -117,7 +117,7 @@ Per-integration config keys vary; see [reference/integrations](./integrations/in
 The block is as strict as the rest of the file. An `[integrations.<name>]` table whose `<name>` is not a built-in integration, a key its integration does not read, and an unknown key in a table nested in its settings (inside `[integrations.cargo-workspace.members."<repo>"]`, or a `{ path = "..." }` entry of `static-files` `files`) are refused as [Unknown keys](#unknown-keys) are:
 
 ```
-rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]` at line 4 (did you mean `hide-dotfiles`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix --drop-unknown-keys` removes it, keeping the checkout as a restore point, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
+rwv.toml takes no `hide-dotfile` in `[integrations.vscode-workspace]` at line 4 (did you mean `hide-dotfiles`?): a typo, or written by a newer rwv than this one (<version>): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix --drop-unknown-keys` removes it, keeping the checkout as a restore point, then `rwv integration set vscode-workspace hide-dotfiles 'false'` writes what was meant
 ```
 
 So does an `enabled` that is not `true` or `false`, such as `enabled = "false"`, which names the table and the line of the value:
@@ -153,7 +153,7 @@ Both lists default to empty and only apply to gitignored artifacts (secrets, loc
 A key no table of `rwv.toml` takes is refused wherever it stands: at the top level, in a member entry, in `[workweave]`, in an `[integrations]` table, or in a table nested in an integration's settings. Where the file would load without such keys, every verb that reads it refuses with [`unparseable-project`](./doctor-findings.md#unparseable-project) `unknown-key`, naming each key with its line and the key it is nearest to:
 
 ```
-rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a typo, or written by a newer rwv than this one (0.27.2): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix --drop-unknown-keys` removes it, keeping the checkout as a restore point, then `rwv workweave set-link .env` writes what was meant
+rwv.toml takes no `linkk` in `[workweave]` at line 7 (did you mean `link`?): a typo, or written by a newer rwv than this one (<version>): upgrade, as "Upgrade to a new rwv on an existing weave" says; `rwv doctor --fix --drop-unknown-keys` removes it, keeping the checkout as a restore point, then `rwv workweave set-link .env` writes what was meant
 ```
 
 Each such key is a typo, or was written by a newer rwv than the one reading the file: a setting a newer release added is refused by an older one, never read as absent, unless the file lists it in `ignore-if-unknown` (below). Where another machine's newer rwv wrote it, the remedy is to upgrade (see [Upgrade rwv](../how-to/upgrade-rwv.md#a-project-a-newer-rwv-wrote)). `rwv doctor --fix --drop-unknown-keys` keeps the checkout as a restore point (`rwv restore-point list`), removes the keys and commits only that removal; it never renames a key, and `rwv doctor --fix` alone leaves them. Where a key is nearest one a verb writes, the refusal names that verb filled with the value written under it (`branh = "dev"` in a member entry names `rwv member set-branch <member> dev`).
@@ -183,7 +183,7 @@ The list binds only an rwv that reads it: see [Releases across machines](../expl
 
 ## `rwv.lock` — pinned revisions
 
-Written by `rwv lock`, `rwv member add`, `rwv member pin` and `rwv update --remote`. Same repository table as `rwv.toml` but JSON, with `type`, `url` and a `version` that holds each repo's commit id — never a tag or branch name, even when a tag points at HEAD. A name can be moved or deleted after the lock is written; a commit id cannot.
+Written by the verbs [listed below](#the-verbs-that-write-the-lock). Same repository table as `rwv.toml` but JSON, with `type`, `url` and a `version` that holds each repo's commit id — never a tag or branch name, even when a tag points at HEAD. A name can be moved or deleted after the lock is written; a commit id cannot.
 
 ```json
 {
@@ -209,7 +209,18 @@ Written by `rwv lock`, `rwv member add`, `rwv member pin` and `rwv update --remo
 
 An older or hand-edited lock may still carry an entry pinned by a tag or branch name. Verbs that read the lock resolve it to wherever the name points now. `rwv clone`, `rwv update` and `rwv sync` warn, naming the entry; `rwv status` marks it and `rwv doctor` reports it as [`lock-pinned-by-name`](./doctor-findings.md#lock-pinned-by-name), in `--json` too. The next `rwv lock`, or a sync's relock, records the commit id.
 
-Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote; so does a value this rwv has no spelling for. The verbs that write the lock (`rwv lock`, `rwv lock --commit`, and `rwv member pin`, `set-branch`, `add`, `remove` and `move`) refuse such a lock the same way, writing and committing nothing, since an rwv that does not read a field cannot recompute it. A lock that does not parse for any other reason is written afresh by those verbs, pinning nothing.
+Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote; so does a value this rwv has no spelling for. Every verb that writes the lock refuses such a lock the same way, writing and committing nothing, since an rwv that does not read a field cannot recompute it. This holds for the lock it reads from the working tree, from HEAD, and from another commit it merges, replays or picks. A lock that does not parse for any other reason is refused too, naming the fix; only `rwv lock` and `rwv lock --commit`, which compute every pin from the checkouts, write it afresh, pinning nothing.
+
+### The verbs that write the lock
+
+- `rwv lock`, `rwv lock --commit`, `rwv update --remote` and `rwv member pin`: the pins are recomputed from the checkouts, or set by name.
+- `rwv member add`, `remove`, `move`, `set-branch`, `set-url` and `place`, `rwv branch create`, `rwv workweave create` and `rwv switch` where it adds entries: HEAD's lock is committed with the manifest edit.
+- `rwv sync`, `rwv land` and `rwv pull`, `--merge-upstream` included, and their `--continue`: the lock is recomputed for the landing, or built from both sides' pins.
+- `rwv cherry-pick`: the picked commit's pins are carried onto the branch.
+- `rwv init` writes a first lock where the project has none, and read no earlier one.
+- `rwv lock --merge-driver` merges the lock in a merge rwv does not make; a side it cannot read leaves the conflict standing.
+
+`rwv push`, `rwv doctor`, `rwv activate`, `rwv update` without `--remote`, and `rwv pull --reset-to-upstream` write none.
 
 `rwv.lock` is derived state. Do not hand-edit; it is recorded by `rwv lock` and the verbs that name a commit, by `rwv sync`, and by `rwv land`. See [lock-as-derived](../explanation/joints/lock-as-derived.md).
 

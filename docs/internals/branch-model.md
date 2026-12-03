@@ -149,7 +149,7 @@ exists and how long it lives:
 A **savepoint** is not a backup: it is filed per ref the operation may move
 (`SavepointKey`, `StoreOps::file_savepoints`), lasts
 one operation and serves `abort`; a savepoint that outlives its record is
-reported as `orphaned-savepoint` and converted to a backup by `rwv doctor --fix`
+reported as `orphaned-starting-state` and converted to a backup by `rwv doctor --fix`
 ([`op-state.md`](./op-state.md)). The abort slots hold what abort discards;
 abort attributes no tip to the operation (`GitVcs::keep_in_slot`).
 
