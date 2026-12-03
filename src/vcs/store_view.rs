@@ -138,6 +138,9 @@ pub struct Kept {
 pub struct Unclaimed {
     pub spelled: String,
     pub tip: Option<CommitId>,
+    /// The backend marks it as filed by an earlier release, which kept a
+    /// starting state under a shape this release does not file.
+    pub earlier: bool,
 }
 
 /// One thing a starting state saved.
@@ -720,6 +723,7 @@ impl StoreView {
                 .kept
                 .unclaimed
                 .iter()
+                .filter(|u| !u.earlier)
                 .map(|u| u.spelled.clone())
                 .collect(),
         }

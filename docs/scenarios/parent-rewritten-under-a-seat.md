@@ -24,7 +24,6 @@ workweave seat: <sandbox>/.workweaves/app--seat
 rwv workweave create: files of 1 member(s): <placed>
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--seat/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
 rwv workweave create: target-recorded: app--seat lands into app--parent
-rwv workweave create: target-recorded: app--parent records no history, so a landing or sync that needs more than a fast-forward refuses; give `--history <h>` for one run, or main records none: record it there with `rwv branch set-history <h>`
 $ git add seat.txt
 $ git commit -q -m 'seat: mine'
 $ rwv lock --commit

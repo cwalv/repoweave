@@ -70,11 +70,12 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`orphaned-clone`](#orphaned-clone) | Error | Report-only |
 | [`unknown-segment-clone`](#unknown-segment-clone) | Error | Report-only |
 | [`dangling-reference`](#dangling-reference) | Error | Report-only |
-| [`unparseable-project`](#unparseable-project) / `pre-schema` | Error | Auto-fixable |
 | [`unparseable-project`](#unparseable-project) / `unknown-key` | Error | Report-only by default (`--drop-unknown-keys`) |
 | [`unparseable-project`](#unparseable-project) / `malformed` | Error | Report-only |
+| [`legacy-manifest-format`](#legacy-manifest-format) | Error | Report-only |
 | [`pin`](#pin) / `none`, `unreachable`, `behind`, `unpinned`, `diverged` | Error | Report-only |
 | [`pin`](#pin) / `ahead` | Warning | Report-only |
+| [`lock-pinned-by-name`](#lock-pinned-by-name) | Warning | Report-only |
 | [`ignored-manifest-key`](#ignored-manifest-key) | Warning | Report-only |
 | [`listed-known-key`](#listed-known-key) | Warning | Report-only |
 | [`head-unreadable`](#head-unreadable) | Error | Report-only |
@@ -82,16 +83,15 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`projectless-dir`](#projectless-dir) | Warning | Auto-fixable |
 | [`abandoned-trash`](#abandoned-trash) | Warning | Auto-fixable |
 | [`unnameable-project`](#unnameable-project) | Warning | Report-only |
-| [`missing-lock-merge-driver`](#missing-lock-merge-driver) (`attribute-absent`, `attribute-legacy`, `config-absent`, `config-legacy`) | Warning | Auto-fixable |
+| [`missing-lock-merge-driver`](#missing-lock-merge-driver) (`attribute-absent`, `config-absent`) | Warning | Auto-fixable |
 | [`lock-merge-driver-unreadable`](#lock-merge-driver-unreadable) | Warning | Report-only |
 | [`phantom-merge-driver`](#phantom-merge-driver) | Warning | Report-only |
 | [`dangling-active-project`](#dangling-active-project) | Error | Auto-fixable |
 | [`unreadable-active-project`](#unreadable-active-project) | Error | Auto-fixable |
 | [`weave-root-identity-conflict`](#weave-root-identity-conflict) / `registered-workweave` | Error | Auto-fixable |
 | [`weave-root-identity-conflict`](#weave-root-identity-conflict) / `marker-unverifiable`, `unwitnessed` | Error | Report-only |
-| [`unmigrated`](#unmigrated) / `marker-name`, `index-path` | Error | Migrated by `rwv doctor --migrate` |
+| [`unmigrated`](#unmigrated) / `marker-name`, `index-path`, `member-keys`, `discard-unrecognized`, `lock-driver`, `digests-format`, `op-record-schema`, `starting-state-refs`, `branch-records`, `history-unset` | Error | Migrated by `rwv doctor --migrate` |
 | [`unmigrated`](#unmigrated) / `below-floor` | Error | Report-only |
-| [`unmigrated-workweave`](#unmigrated-workweave) | Warning | Report-only |
 | [`unreadable-holder`](#unreadable-holder) | Warning | Report-only by default (`--forget-gone-workspace`) |
 | [`unreadable-owned-state`](#unreadable-owned-state) | Error | Report-only |
 | [`unreadable-workweave-index`](#unreadable-workweave-index) / `rebuildable` | Error | Auto-fixable |
@@ -100,8 +100,8 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete` | Warning | Auto-fixable |
-| [`workweave-drift`](#workweave-drift) / `missing`, `dangling-link` | Error | Auto-fixable |
-| [`workweave-drift`](#workweave-drift) / `missing-unfetched` | Error | Report-only |
+| [`workweave-drift`](#workweave-drift) / `missing`, `symlink`, `dangling-link` | Error | Auto-fixable |
+| [`workweave-drift`](#workweave-drift) / `missing-unfetched`, `symlink-unfetched` | Error | Report-only |
 | [`workweave-drift`](#workweave-drift) / `dangling-link-unfetched` | Error | Report-only by default (`--abandon-lost-pins`) |
 | [`workweave-drift`](#workweave-drift) / `extra` | Warning | Report-only |
 | [`member-permissions`](#member-permissions) (`writable-reference`, `read-only-member`) | Warning | Auto-fixable |
@@ -287,16 +287,15 @@ clone the URL a second time at the recorded path.
 
 A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` failed to parse.
 
-**Why.** A project rwv cannot see into must not read as a clean project with zero findings, so `rwv doctor` reports it at error severity. Its `message` names which of the two files failed and carries that file's remedy, and `manifest_path` always names the manifest, because it locates the project rather than the failure. A verb that reads the manifest at the checked-out tip refuses when it names member-entry keys an earlier release wrote: no verb reads them, and the repair is mechanical.
+**Why.** A project rwv cannot see into must not read as a clean project with zero findings, so `rwv doctor` reports it at error severity. Its `message` names which of the two files failed and carries that file's remedy, and `manifest_path` always names the manifest, because it locates the project rather than the failure. State an earlier release wrote in `rwv.toml` is not this kind: it is `unmigrated`, which `rwv doctor --migrate` migrates.
 
 **States.** A verb that judges a repo in one of these prints `rwv <verb>: <repo>: unparseable-project <state>`, with what the state lists beneath it, and refuses unless its row below says it completes.
 
 | State | Means | Refused by |
 |---|---|---|
-| `here` | the project's `rwv.toml` at the checked-out tip names member-entry keys an earlier release wrote, each listed with the key that replaces it | every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip the project with a warning |
 | `unknown key` | the project's `rwv.toml` holds keys it does not take, in any table at any depth, and would load without them: each a typo, or written by a newer rwv; each is listed where it stands, with the verb that writes the key it is nearest to, filled with the value written under it | every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip the project with a warning |
 | `malformed` | the project's `rwv.toml` or `rwv.lock` does not parse, listed with the file that failed and the parser's error | `rwv sync` and `rwv land`, when the `rwv.lock` committed at the project tip they read does not load, or the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project |
-| `at` | the `rwv.toml` at the tip of a live branch the verb acts on, not the checked-out one, names member-entry keys an earlier release wrote or does not parse, with the parser's error. `rwv doctor --fix` is offered for the keys an earlier release wrote; any other cause is fixed by a commit on that branch | the verbs that act on that branch |
+| `at` | the `rwv.toml` at the tip of a live branch the verb acts on, not the checked-out one, does not parse, with the parser's error; a commit on that branch fixes it | the verbs that act on that branch |
 | `mid-operation` | the `rwv.toml` the operation's merge or replay of the project repo produced does not parse, listed with the parser's error: the two sides merged as text without a conflict into a file that is not a manifest, or a conflict in it was resolved into one. Under merge history the merge is in progress and the merged file is in the working tree, marked resolved; continuing commits it in the merge. Under linear history the replay finished and the replayed tip holds the file; continuing makes the resolved file part of that commit, which the replay wrote and nothing has published. A resolved file that parses under a working file that differs and does not parse stops here too, before anything is committed. A copy of a picked commit that stopped on `rwv.toml` commits the resolved file, which must parse | `rwv sync`, `rwv land` and `rwv pull --merge-upstream` when they first read what the merge or replay produced, and their `--continue` while the resolved `rwv.toml` does not parse; `rwv cherry-pick --continue` while the resolved `rwv.toml` does not parse; `rwv abort` runs |
 | `commit` | the `rwv.toml` of a commit the verb reads by name does not parse, listed with the commit and the parser's error: one it copies from or compares with, or one it would check out or start a workweave at. The verb cannot tell which members the commit declares, so it moves and makes nothing; a commit is never rewritten, so nothing makes its `rwv.toml` parse | `rwv cherry-pick`, `rwv switch` to a commit, `rwv workweave create --at` |
 
@@ -304,22 +303,12 @@ A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` f
 
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
-| `here` | rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | here | commits only the rewrite; other edits stay uncommitted |
 | `unknown key` | remove the keys it does not take, committing only that | `rwv doctor --fix --drop-unknown-keys` | here | keeps the checkout as a restore point first; other edits stay uncommitted |
-| `at` | rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | where `<b>` is checked out | commits only the rewrite; other edits stay uncommitted |
 | `mid-operation` | edit rwv.toml until it parses, then mark it resolved | VCS action (git: `git -C <checkout> add -- <paths>`) | the checkout | marks the working file resolved as it stands; the operation is still in progress |
 | `mid-operation` | let the operation go on with the resolved rwv.toml | the stopped operation's `--continue` | here | a merge commits it in the merge; a replay makes it part of the replayed tip; it stops again while the resolved file does not parse |
 | `mid-operation` | abandon the operation that stopped | `rwv abort`, against the stopped operation's workspace | here | `rwv abort` moves only what the operation moved, back to where it found it |
 
-**Where this sits.** [Formats](./formats.md) states the member-entry keys; [Upgrade rwv](../how-to/upgrade-rwv.md) walks through the rewrite.
-
-#### `pre-schema`
-
-**Error. Auto-fixable.** The project's `rwv.toml` names member-entry keys an earlier release wrote: `version` where `branch` is now expected, or `submodules` where `recurse-submodules` is. Every verb that reads the manifest at the checked-out tip refuses with this kind, and `rwv explain unparseable-project` is its route line.
-
-**What to do:** `rwv doctor --fix`, run in the project's checkout. It renames the keys in place — `version` to `branch`, `submodules = "skip"` to `recurse-submodules = false`, and drops `submodules = "local"`, which is what an absent `recurse-submodules` means — keeping the file's comments and key order. It writes the rename into the working file and into the project's HEAD commit and commits only that, in one commit: any other edit to `rwv.toml`, and any edit to another file, stays uncommitted where it was. It declines, changing nothing, while another file is marked for the next commit or a rebase, merge or cherry-pick is in progress in the project repo, and says so; run it again once that is dealt with. A value of `submodules` other than `"local"` or `"skip"`, or an entry that names both a key and its replacement, is not guessed at: the repair names it and leaves the file.
-
-A commit other than the checked-out one that names the old keys is not reported and is not refused. It declares nothing to the verbs that read it, and its `rwv.lock` is read as any lock is.
+**Where this sits.** [Formats](./formats.md) states the member-entry keys; [Upgrade rwv](../how-to/upgrade-rwv.md) walks through the migration.
 
 #### `unknown-key`
 
@@ -338,6 +327,23 @@ Plain `--fix` leaves them where they stand: a key may be one a newer rwv wrote, 
 **Refused by.** `rwv sync` and `rwv land`, when the `rwv.lock` committed at the project tip they read does not load, or the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project
 
 **Choices.** None: the state prints no choice.
+
+### `legacy-manifest-format`
+
+**Error. Report-only.** A project directory holds an `rwv.yaml`, the name the
+manifest had before it became TOML, and no `rwv.toml`. It is reported at error
+severity because nothing in the project loads: without this finding the
+directory would read as having no manifest at all and be passed over in
+silence.
+
+**What to do:** make the repository the project with `rwv init <project>
+--history <linear|merge|ff-only> --adopt-project-repo`, then declare each
+member the `rwv.yaml` lists with `rwv member add --adopt <path> --role <role>`;
+the `rwv.yaml` is then read by nothing. `--fix` has no arm here, for the same reason as
+`unparseable-project` / `malformed` above and one more: the manifest is hand-authored, and
+the comments and key order you wrote have no mechanical translation between
+the two formats. A conversion that guessed at them would be worse than the
+refusal. See [Formats](./formats.md) for the shape to write.
 
 ### `pin`
 
@@ -508,6 +514,21 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | C3: take the incoming; yours is kept in a restore point | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 
+### `lock-pinned-by-name`
+
+**Warning. Report-only.** An `rwv.lock` entry holds a tag or branch name where a
+commit id belongs. The entry resolves to wherever the name points now, and to
+nothing once the name is gone, so it pins nothing. `path` names the repo,
+`project` the lock's project, and `version` the name the entry holds. An entry
+holding a full commit id raises nothing, and a lock that is absent or clean of
+names raises nothing.
+
+`rwv status` marks the same entry (`lock_pinned_by_name` in `--json`), and
+`rwv doctor --locked` prints the same warning beside the entry. `rwv clone`,
+`rwv update` and `rwv sync` warn about it on stderr and proceed.
+
+**What to do:** run `rwv lock`, which records the commit id each name points at.
+
 ### `ignored-manifest-key`
 
 **Warning. Report-only.** The project's `rwv.toml` holds a key this rwv does
@@ -594,13 +615,10 @@ which is what makes it a namespace rather than a stray.
 
 **What to do:** an empty directory holds nothing: `rwv doctor --fix` removes it.
 One that holds something is reported with its entry count and first names, and
-is left. If it is a repository, `rwv init <project> --history
-<linear|merge|ff-only> --adopt-project-repo` makes it the project and `rwv
-member add --adopt <path> --role <role>` declares each member it lists;
-otherwise move what you want out, remove the directory, and `rwv init <project>
---history <linear|merge|ff-only>` makes the project. A bare `rwv init` mints the
-directory, and refuses one that is already there. The finding carries
-`entry_count` and `first_entries`.
+is left: write an `rwv.toml` in it — a bare `[repositories]` table is enough —
+or move what you want out and remove the directory. `rwv init` is not the
+repair: it mints the directory, and refuses one that is already there. The
+finding carries `entry_count` and `first_entries`.
 
 ### `unnameable-project`
 
@@ -625,27 +643,23 @@ it needs to change — the name is the weave's, not the project repo's.
 
 ### `missing-lock-merge-driver`
 
-A project repo's lock merge driver is not set up as this release sets it up: the checked-out branch's committed attribute line for `rwv.lock` is absent or names a driver an earlier release wrote, or the clone's config does not define the driver's command or still defines the earlier one.
+A project repo's lock merge driver is not set up as this release sets it up: the checked-out branch's committed attribute line for `rwv.lock` is absent, or the clone's config does not define the driver's command.
 
-**Why.** A merge rwv does not make merges `rwv.lock` through the lock merge driver: pins merge three-way, and a merge the driver cannot settle is left conflicted with both pins marked. Without the attribute line git merges the lock as text; without the config it falls back to text, or fails into a conflict. The driver an earlier release set up kept one side of every lock merge silently, so its line and config are migrated, never honored. Every verb that writes the project repo or its lock refuses until `rwv doctor --fix` migrates it, and `rwv doctor` reports it instead.
+**Why.** A merge rwv does not make merges `rwv.lock` through the lock merge driver: pins merge three-way, and a merge the driver cannot settle is left conflicted with both pins marked. Without the attribute line git merges the lock as text; without the config it falls back to text, or fails into a conflict. Every verb that writes the project repo or its lock refuses until `rwv doctor --fix` sets it up, and `rwv doctor` reports it instead. The driver an earlier release set up, which kept one side of every lock merge, is `unmigrated`, not this kind.
 
 **States.** A verb that judges a repo in one of these prints `rwv <verb>: <repo>: missing-lock-merge-driver <state>`, with what the state lists beneath it, and refuses unless its row below says it completes.
 
 | State | Means | Refused by |
 |---|---|---|
 | `attribute absent` | as of the checked-out commit `rwv.lock` is not assigned the `rwv-lock` merge driver, so a merge rwv does not make merges the lock as text | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
-| `attribute legacy` | as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours`, a driver an earlier release wrote that kept one side of every lock merge | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
 | `config absent` | the clone's config does not define the lock merge driver's command, so git merges the lock as text | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
-| `config legacy` | the clone's config defines a driver that keeps one side: the `merge.rwv-ours` entry an earlier release wrote, or `merge.rwv-lock` naming a command other than `rwv lock --merge-driver %O %A %B` | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
 | `attribute absent` | set up the lock merge driver: rewrite the attribute line, committing only that, and replace the config | `rwv doctor --fix` | the checkout | commits only the rewritten line; other edits stay uncommitted |
-| `attribute legacy` | set up the lock merge driver: rewrite the attribute line, committing only that, and replace the config | `rwv doctor --fix` | the checkout | commits only the rewritten line; other edits stay uncommitted |
 | `config absent` | set up the lock merge driver: rewrite the attribute line, committing only that, and replace the config | `rwv doctor --fix` | the checkout | commits only the rewritten line; other edits stay uncommitted |
-| `config legacy` | set up the lock merge driver: rewrite the attribute line, committing only that, and replace the config | `rwv doctor --fix` | the checkout | commits only the rewritten line; other edits stay uncommitted |
 
 **Where this sits.** [Lock as derived](../explanation/joints/lock-as-derived.md); [Upgrade rwv](../how-to/upgrade-rwv.md).
 
@@ -655,23 +669,11 @@ A project repo's lock merge driver is not set up as this release sets it up: the
 
 **What to do:** `rwv doctor --fix`, run in the project's checkout. It puts the line last in the working file and in the checked-out commit's file and commits only that line; an attribute source outside the file that still outranks it is named and left for you to remove; any other edit to `.gitattributes` stays uncommitted, and anything else marked for the next commit stays marked. It declines, changing nothing, while a merge, rebase or cherry-pick is in progress in the project repo. Another branch carries its own file and is migrated where it is checked out.
 
-#### `attribute-legacy`
-
-**Warning. Auto-fixable.** As of the checked-out commit, `rwv.lock` is assigned `merge=rwv-ours`, the driver an earlier release wrote, which kept one side of every lock merge. It is not honored.
-
-**What to do:** `rwv doctor --fix`, as above: it replaces the line with `rwv.lock merge=rwv-lock`, last in the file, committing only that.
-
 #### `config-absent`
 
 **Warning. Auto-fixable.** The clone's config does not define `merge.rwv-lock.driver`. Config does not travel with a clone, so a clone rwv did not make has none; every workweave shares its clone's.
 
-**What to do:** `rwv doctor --fix`. It sets `merge.rwv-lock.driver` to `rwv lock --merge-driver %O %A %B`, which git runs by finding `rwv` on `PATH`; a configuration scope that outranks the clone's own and defines it otherwise is named and left for you to remove.
-
-#### `config-legacy`
-
-**Warning. Auto-fixable.** The clone's config still defines `merge.rwv-ours.driver`, the driver an earlier release planted, or defines `merge.rwv-lock.driver` as a command other than `rwv lock --merge-driver %O %A %B`.
-
-**What to do:** `rwv doctor --fix`. It replaces the config: the earlier entries are removed and `merge.rwv-lock.driver` names rwv's command; a configuration scope that outranks the clone's own and defines it otherwise is named and left for you to remove.
+**What to do:** `rwv doctor --fix`. It sets `merge.rwv-lock.driver` to `rwv lock --merge-driver %O %A %B`, which git runs by finding `rwv` on `PATH`; a configuration scope that outranks the clone's own and defines it otherwise is named and left for you to remove. A definition an earlier release wrote is `unmigrated` `lock-driver`, which `rwv doctor --migrate` replaces.
 
 ### `lock-merge-driver-unreadable`
 
@@ -788,28 +790,41 @@ State an earlier release wrote, which this release does not read until `rwv doct
 
 **Error. Migrated by `rwv doctor --migrate`.** A project's workweave index at `projects/<project>/.rwv-workweave-index`, inside the project checkout. See [`index-path`](./migrations.md#index-path).
 
+#### `member-keys`
+
+**Error. Migrated by `rwv doctor --migrate`.** A member entry of `rwv.toml` that names `version` where `branch` is now expected, or `submodules` where `recurse-submodules` is. See [`member-keys`](./migrations.md#member-keys).
+
+#### `discard-unrecognized`
+
+**Error. Migrated by `rwv doctor --migrate`.** A `discard-unrecognized` key in the `[workweave]` table of `rwv.toml`, and any `ignore-if-unknown` entry that names it. See [`discard-unrecognized`](./migrations.md#discard-unrecognized).
+
+#### `lock-driver`
+
+**Error. Migrated by `rwv doctor --migrate`.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours` or `merge=ours`, or the clone's config defines `merge.rwv-ours` for it. See [`lock-driver`](./migrations.md#lock-driver).
+
+#### `digests-format`
+
+**Error. Migrated by `rwv doctor --migrate`.** A project's `.rwv-owned-digests` that is a flat map from each generated file's name to its digest, in a workspace's project directory. See [`digests-format`](./migrations.md#digests-format).
+
+#### `op-record-schema`
+
+**Error. Migrated by `rwv doctor --migrate`.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, a lease with no schema. See [`op-record-schema`](./migrations.md#op-record-schema).
+
+#### `starting-state-refs`
+
+**Error. Migrated by `rwv doctor --migrate`.** A starting-state ref in rwv's `pre-abort` namespace, or one in its `pre-op` namespace with nothing below the operation's key, in a project's store or a member's. See [`starting-state-refs`](./migrations.md#starting-state-refs).
+
+#### `branch-records`
+
+**Error. Migrated by `rwv doctor --migrate`.** A branch that a workspace of the weave stands on, and that holds no record of how it lands: the branch each project's primary checkout stands on, or the branch of a workweave its project's index records. See [`branch-records`](./migrations.md#branch-records).
+
+#### `history-unset`
+
+**Error. Migrated by `rwv doctor --migrate`.** A branch that other branches land into, checked out in a workspace whose `rwv.toml` gives no top-level `history`. See [`history-unset`](./migrations.md#history-unset).
+
 #### `below-floor`
 
 **Error. Report-only.** A retired name an earlier release wrote, older than rwv 0.25.0. The finding names the release that migrates it and the line to run there; then install this release again and run `rwv doctor --migrate`. See [the migration reference](./migrations.md).
-
-### `unmigrated-workweave`
-
-**Warning. Report-only.** A workweave whose own checkout of the project still
-holds what an earlier release wrote there: member-entry keys in its
-`rwv.toml` (`pre-schema-keys` in `--json` `parts`), or a `.gitattributes`
-that assigns `rwv.lock` no `rwv-lock` merge driver in force
-(`lock-attribute`). Each workweave's branch carries its own `rwv.toml` and
-`.gitattributes`, so the primary's `rwv doctor --fix` does not migrate them,
-and the workweave's verbs that read the manifest or write the lock refuse
-until its own does. Reported from the primary, for every workweave a
-project's index records or a checkout of its clone is registered in.
-
-**What to do:** run the line the finding prints, which is `rwv doctor --fix`
-run in that workweave:
-
-```bash
-rwv -C <workweave> doctor --fix
-```
 
 ### `unreadable-holder`
 
@@ -1136,8 +1151,10 @@ member of a workweave, whatever its `role`, is a worktree of the canonical
 clone on the workweave's ephemeral branch. Doctor checks the workspace it runs
 in; from the primary, also every workweave of the projects in scope.
 
-A symlink at a member's slot, dangling or not, counts as no worktree.
-Replacing it unlinks the symlink and never touches what it pointed at.
+A symlink at a member's slot, dangling or not, counts as no worktree. rwv does
+not operate on one, so the verbs that walk a workweave's members refuse with
+this token until it is replaced. Replacing it unlinks the symlink and never
+touches what it pointed at.
 
 While a workweave records an operation in progress, a member it has no
 worktree for is not reported, here or as
@@ -1163,25 +1180,39 @@ locked. `rwv update` run in the workweave takes the same path.
 
 #### `missing`
 
-**Error. Auto-fixable.** No checkout is at the member's slot: nothing is there,
-or a symlink is, dangling or not. The canonical clone holds the workweave's
-branch or the revision `rwv.lock` pins.
+**Error. Auto-fixable.** Nothing is at the member's slot, and the canonical
+clone holds the workweave's branch or the revision `rwv.lock` pins.
 
 **What to do:** `rwv doctor --fix` creates the worktree on the workweave's
-branch at its own tip, or at the pinned revision where the branch is gone,
-removing a symlink first and leaving what it points at as it is. No network is
-involved.
+branch at its own tip, or at the pinned revision where the branch is gone. No
+network is involved.
 
 #### `missing-unfetched`
 
-**Error. Report-only.** No checkout is at the member's slot (nothing, or a
-symlink), and the canonical clone holds neither the workweave's branch nor the pinned revision, or is not
+**Error. Report-only.** Nothing is at the member's slot, and the canonical
+clone holds neither the workweave's branch nor the pinned revision, or is not
 on disk.
 
 **What to do:** `rwv update` run in the workweave fetches the pinned revision
 into the canonical clone, cloning the canonical clone first where it is not on
 disk, and creates the worktree. It moves no branch of the primary's. Doctor
 never fetches.
+
+#### `symlink`
+
+**Error. Auto-fixable.** A symlink is at the member's slot, and the canonical
+clone holds the revision `rwv.lock` pins — or, where the lock pins none, the
+canonical clone's HEAD, which is what the link showed.
+
+**What to do:** `rwv doctor --fix` replaces the link with a worktree at that
+revision.
+
+#### `symlink-unfetched`
+
+**Error. Report-only.** A symlink is at the member's slot, and the canonical
+clone does not hold the pinned revision, or is not on disk.
+
+**What to do:** as for `missing-unfetched`; the worktree replaces the link.
 
 #### `dangling-link`
 

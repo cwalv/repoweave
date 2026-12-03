@@ -488,7 +488,7 @@ fn manifest_at(
     dir: &Path,
     commit: &CommitId,
 ) -> Option<Manifest> {
-    Manifest::from_toml_str(&text_at(vcs, views, dir, commit, Manifest::FILE_NAME)?).ok()
+    Manifest::at_commit(&text_at(vcs, views, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
 /// The lock a replayed commit carries: each pin the original commit changed
@@ -597,7 +597,7 @@ pub(crate) fn remap_project(
     for written in &replayed.written {
         let carried = tip_manifest.filter(|_| replayed.written.last() == Some(written));
         let manifest = match carried {
-            Some(text) => Manifest::from_toml_str(text).ok(),
+            Some(text) => Manifest::at_commit(text).ok(),
             None => manifest_at(vcs, views, dir, written),
         };
         let members: Vec<RepoPath> = match manifest {

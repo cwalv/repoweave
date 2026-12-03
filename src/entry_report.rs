@@ -115,7 +115,7 @@ fn published(
         .history()
         .text(tip.id(), Manifest::FILE_NAME)
         .ok()??;
-    Manifest::from_other_commit(&text)
+    Manifest::at_commit(&text)
         .ok()
         .map(|manifest| entries_of(&manifest))
 }
@@ -140,7 +140,7 @@ fn target_entries(
         .history()
         .text(tip.id(), Manifest::FILE_NAME)
         .ok()??;
-    Manifest::from_other_commit(&text)
+    Manifest::at_commit(&text)
         .ok()
         .map(|manifest| entries_of(&manifest))
 }

@@ -261,7 +261,7 @@ pub(super) fn naming_known(
 }
 
 /// The list as rwv writes it: one entry per line.
-pub(super) fn array(list: &[String]) -> toml_edit::Value {
+pub(crate) fn array(list: &[String]) -> toml_edit::Value {
     let mut array = toml_edit::Array::new();
     for entry in list {
         let mut value = toml_edit::Value::from(entry.as_str());

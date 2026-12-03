@@ -173,11 +173,10 @@ impl Axis {
                       findings, so `rwv doctor` reports it at error severity. Its `message` \
                       names which of the two files failed and carries that file's remedy, and \
                       `manifest_path` always names the manifest, because it locates the project \
-                      rather than the failure. A verb that reads the manifest at the checked-out \
-                      tip refuses when it names member-entry keys an earlier release wrote: no \
-                      verb reads them, and the repair is mechanical.",
+                      rather than the failure. State an earlier release wrote in `rwv.toml` is not \
+                      this kind: it is `unmigrated`, which `rwv doctor --migrate` migrates.",
                 sits: "[Formats](./formats.md) states the member-entry keys; \
-                       [Upgrade rwv](../how-to/upgrade-rwv.md) walks through the rewrite.",
+                       [Upgrade rwv](../how-to/upgrade-rwv.md) walks through the migration.",
             },
             Self::Target => &KindRow {
                 condition: "A weave branch's record cannot be used: the branch has none, two \
@@ -280,18 +279,16 @@ impl Axis {
             Self::MissingLockMergeDriver => &KindRow {
                 condition: "A project repo's lock merge driver is not set up as this release \
                             sets it up: the checked-out branch's committed attribute line for \
-                            `rwv.lock` is absent or names a driver an earlier release wrote, or \
-                            the clone's config does not define the driver's command or still \
-                            defines the earlier one.",
+                            `rwv.lock` is absent, or the clone's config does not define the \
+                            driver's command.",
                 why: "A merge rwv does not make merges `rwv.lock` through the lock merge \
                       driver: pins merge three-way, and a merge the driver cannot settle is \
                       left conflicted with both pins marked. Without the attribute line git \
                       merges the lock as text; without the config it falls back to text, or \
-                      fails into a conflict. The driver an earlier release set up kept one \
-                      side of every lock merge silently, so its line and config are migrated, \
-                      never honored. Every verb that writes the project repo or its lock \
-                      refuses until `rwv doctor --fix` migrates it, and `rwv doctor` reports \
-                      it instead.",
+                      fails into a conflict. Every verb that writes the project repo or its lock \
+                      refuses until `rwv doctor --fix` sets it up, and `rwv doctor` reports it \
+                      instead. The driver an earlier release set up, which kept one side of \
+                      every lock merge, is `unmigrated`, not this kind.",
                 sits: "[Lock as derived](../explanation/joints/lock-as-derived.md); \
                        [Upgrade rwv](../how-to/upgrade-rwv.md).",
             },
@@ -392,7 +389,6 @@ impl Axis {
                     severity: sub_kind.severity(),
                     fix: sub_kind.fix_disposition(),
                     entry: match sub_kind {
-                        crate::check::UnparseableProjectKind::PreSchema => PRE_SCHEMA_ENTRY,
                         crate::check::UnparseableProjectKind::UnknownKey => UNKNOWN_KEY_ENTRY,
                         crate::check::UnparseableProjectKind::Malformed => MALFORMED_ENTRY,
                     },
@@ -412,26 +408,6 @@ before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project c
 composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` \
 and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, \
 `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead";
-
-const PRE_SCHEMA_ENTRY: &str = "The project's `rwv.toml` names member-entry keys an earlier \
-release wrote: `version` where `branch` is now expected, or `submodules` where \
-`recurse-submodules` is. Every verb that reads the manifest at the checked-out tip refuses with \
-this kind, and `rwv explain unparseable-project` is its route line.
-
-**What to do:** `rwv doctor --fix`, run in the project's checkout. It renames the keys in place \
-— `version` to `branch`, `submodules = \"skip\"` to `recurse-submodules = false`, and drops \
-`submodules = \"local\"`, which is what an absent `recurse-submodules` means — keeping the \
-file's comments and key order. It writes the rename into the working file and into the project's \
-HEAD commit and commits only that, in one commit: any other edit to `rwv.toml`, and any edit to \
-another file, stays uncommitted where it was. It declines, changing nothing, while another file \
-is marked for the next commit or a rebase, merge or cherry-pick is in progress in the project repo, and says so; run \
-it again once that is dealt with. A value of `submodules` other than `\"local\"` or \
-`\"skip\"`, or an entry that names both a key and its replacement, is not guessed at: the repair \
-names it and leaves the file.
-
-A commit other than the checked-out one that names the old keys is not reported and is not \
-refused. It declares nothing to the verbs that read it, and its `rwv.lock` is read as any lock \
-is.";
 
 const UNKNOWN_KEY_ENTRY: &str =
     "The project's `rwv.toml` holds keys it does not take, in any table \
@@ -560,16 +536,13 @@ pub enum State {
     PublishWithheld,
     PublishRecordsRejected,
     PublishNoPin,
-    UnparseableProjectHere,
     UnparseableProjectUnknownKey,
     UnparseableProjectMalformed,
     UnparseableProjectAt,
     UnparseableProjectMidOperation,
     UnparseableProjectCommit,
     MissingLockMergeDriverAttributeAbsent,
-    MissingLockMergeDriverAttributeLegacy,
     MissingLockMergeDriverConfigAbsent,
-    MissingLockMergeDriverConfigLegacy,
     InterruptedCheckoutWriteCreate,
     InterruptedCheckoutWriteRemove,
     PinWouldBeUnreachable,
@@ -611,7 +584,6 @@ pub enum State {
     PinWaived,
     ProtectedDeclared,
     ProtectedDeclaredMode,
-    HistoryUnset,
     HistoryContradicted,
     HistoryNotFastForward,
     HistoryDisagreement,
@@ -636,7 +608,7 @@ pub struct StateRow {
 }
 
 impl State {
-    pub const ALL: [State; 93] = [
+    pub const ALL: [State; 89] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -685,16 +657,13 @@ impl State {
         Self::PublishWithheld,
         Self::PublishRecordsRejected,
         Self::PublishNoPin,
-        Self::UnparseableProjectHere,
         Self::UnparseableProjectUnknownKey,
         Self::UnparseableProjectMalformed,
         Self::UnparseableProjectAt,
         Self::UnparseableProjectMidOperation,
         Self::UnparseableProjectCommit,
         Self::MissingLockMergeDriverAttributeAbsent,
-        Self::MissingLockMergeDriverAttributeLegacy,
         Self::MissingLockMergeDriverConfigAbsent,
-        Self::MissingLockMergeDriverConfigLegacy,
         Self::InterruptedCheckoutWriteCreate,
         Self::InterruptedCheckoutWriteRemove,
         Self::TargetNoTarget,
@@ -709,7 +678,6 @@ impl State {
         Self::TargetDependentCheckedOut,
         Self::TargetDependentOnAnotherMachine,
         Self::TargetDependentMovedMidOperation,
-        Self::HistoryUnset,
         Self::HistoryContradicted,
         Self::HistoryNotFastForward,
         Self::HistoryDisagreement,
@@ -1268,17 +1236,6 @@ impl State {
                 offers: &[Form::C25],
                 verb_offers: &[],
             },
-            Self::UnparseableProjectHere => &StateRow {
-                axis: Axis::UnparseableProject,
-                name: "here",
-                means: "the project's `rwv.toml` at the checked-out tip names member-entry keys \
-                        an earlier release wrote, each listed with the key that replaces it",
-                refused_by: "every verb that reads the project's `rwv.toml`; `rwv doctor` \
-                             reports it instead, and `rwv status` and `rwv prime` skip the \
-                             project with a warning",
-                offers: &[Form::DoctorFix],
-                verb_offers: &[],
-            },
             Self::UnparseableProjectUnknownKey => &StateRow {
                 axis: Axis::UnparseableProject,
                 name: "unknown key",
@@ -1308,12 +1265,10 @@ impl State {
                 axis: Axis::UnparseableProject,
                 name: "at",
                 means: "the `rwv.toml` at the tip of a live branch the verb acts on, not the \
-                        checked-out one, names member-entry keys an earlier release wrote or \
-                        does not parse, with the parser's error. `rwv doctor --fix` is offered \
-                        for the keys an earlier release wrote; any other cause is fixed by a \
-                        commit on that branch",
+                        checked-out one, does not parse, with the parser's error; a commit on \
+                        that branch fixes it",
                 refused_by: "the verbs that act on that branch",
-                offers: &[Form::DoctorFixOnBranch],
+                offers: &[],
                 verb_offers: &[],
             },
             Self::UnparseableProjectMidOperation => &StateRow {
@@ -1383,15 +1338,6 @@ impl State {
                 offers: &[Form::MigrateLockDriver],
                 verb_offers: &[],
             },
-            Self::MissingLockMergeDriverAttributeLegacy => &StateRow {
-                axis: Axis::MissingLockMergeDriver,
-                name: "attribute legacy",
-                means: "as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours`, a \
-                        driver an earlier release wrote that kept one side of every lock merge",
-                refused_by: LOCK_DRIVER_REFUSED_BY,
-                offers: &[Form::MigrateLockDriver],
-                verb_offers: &[],
-            },
             Self::MissingLockMergeDriverConfigAbsent => &StateRow {
                 axis: Axis::MissingLockMergeDriver,
                 name: "config absent",
@@ -1417,16 +1363,6 @@ impl State {
                         deleting all of it",
                 refused_by: INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY,
                 offers: &[Form::FinishCheckoutWrite],
-                verb_offers: &[],
-            },
-            Self::MissingLockMergeDriverConfigLegacy => &StateRow {
-                axis: Axis::MissingLockMergeDriver,
-                name: "config legacy",
-                means: "the clone's config defines a driver that keeps one side: the \
-                        `merge.rwv-ours` entry an earlier release wrote, or `merge.rwv-lock` \
-                        naming a command other than `rwv lock --merge-driver %O %A %B`",
-                refused_by: LOCK_DRIVER_REFUSED_BY,
-                offers: &[Form::MigrateLockDriver],
                 verb_offers: &[],
             },
             Self::PinWouldBeUnreachable => &StateRow {
@@ -1857,26 +1793,6 @@ impl State {
                 offers: &[Form::CarryAgain, Form::LostRace],
                 verb_offers: &[],
             },
-            Self::HistoryUnset => &StateRow {
-                axis: Axis::History,
-                name: "unset",
-                means: "integrating this repo needs more than a fast-forward, and the branch it \
-                        moves into records no `history` for it: neither the member's own nor \
-                        the top-level one",
-                refused_by: "a verb that takes a target's work in or lands work into it, \
-                             where a fast-forward does not do it",
-                offers: &[
-                    Form::C23OneRun,
-                    Form::C23RootSetHistory,
-                    Form::C23RootSetHistoryRepo,
-                    Form::C23ChainSetHistory,
-                    Form::C23ChainSetHistoryRepo,
-                    Form::C23SetHistory,
-                    Form::C23SetHistoryRepo,
-                    Form::C23Rerun,
-                ],
-                verb_offers: &[],
-            },
             Self::HistoryContradicted => &StateRow {
                 axis: Axis::History,
                 name: "contradicted",
@@ -2061,9 +1977,7 @@ impl State {
             workspace: None,
             dependents_workspace: None,
             target_workspace: None,
-            root_workspace: None,
             late: Vec::new(),
-            chain_lines: Vec::new(),
             untracked: false,
             reference: false,
             removes_store: false,
@@ -2116,9 +2030,6 @@ pub enum ChoiceId {
     C19,
     C22,
     C23,
-    C23OneRun,
-    C23Root,
-    C23Chain,
     C24,
     C25,
     C26,
@@ -2337,27 +2248,6 @@ impl ChoiceId {
             Self::C23 => &ChoiceRow {
                 id: Some("C23"),
                 phrase: "say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only`",
-                keeps_work: "records only",
-            },
-            Self::C23OneRun => &ChoiceRow {
-                id: Some("C23a"),
-                phrase: "for this run alone, say how `<T>` accepts landings, as one of `linear`, \
-                         `merge` or `ff-only`; nothing is recorded",
-                keeps_work: "records nothing",
-            },
-            Self::C23Root => &ChoiceRow {
-                id: Some("C23b"),
-                phrase: "record it for good where the chain `<T>` lands into ends, on `<R>`; \
-                         this does not unblock this run, which `--history` does, since `<T>` \
-                         takes the record in only by `rwv sync`",
-                keeps_work: "records only",
-            },
-            Self::C23Chain => &ChoiceRow {
-                id: Some("C23c"),
-                phrase: "record `<h>` for good on each link of the chain `<T>` lands into that \
-                         records nothing, root side first, so each landing compares `<h>` with \
-                         `<h>`; this does not unblock this run, which `--history` does, since a \
-                         link takes the record in only by `rwv sync`",
                 keeps_work: "records only",
             },
             Self::C24 => &ChoiceRow {
@@ -2733,7 +2623,6 @@ pub enum Where {
     WhereBranchCheckedOut,
     BranchNotCheckedOut,
     OnTarget,
-    OnChainRoot,
     WithFeature,
     DependentsWorkspace,
     Nowhere,
@@ -2752,7 +2641,6 @@ impl Where {
             Self::WhereBranchCheckedOut => "where `<b>` is checked out",
             Self::BranchNotCheckedOut => "a workspace where `<W>` is not checked out",
             Self::OnTarget => "a workspace on `<T>`",
-            Self::OnChainRoot => "a workspace on `<R>`",
             Self::WithFeature => "the workspace with that feature",
             Self::DependentsWorkspace => "the dependent's workspace, on its machine",
             Self::Nowhere => "nowhere",
@@ -2866,12 +2754,6 @@ pub enum Form {
     C22,
     C23SetHistory,
     C23SetHistoryRepo,
-    C23Rerun,
-    C23OneRun,
-    C23RootSetHistory,
-    C23RootSetHistoryRepo,
-    C23ChainSetHistory,
-    C23ChainSetHistoryRepo,
     C24,
     C25,
     C25AtCherryPick,
@@ -2902,7 +2784,6 @@ pub enum Form {
     DoctorFix,
     RemoveUnknownKeys,
     SplitMemberBranch,
-    DoctorFixOnBranch,
     LockDirty,
     UpdateRemoteDirty,
     KeepRecordedHistory,
@@ -2975,7 +2856,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 144] = [
+    pub const ALL: [Form; 137] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3040,12 +2921,6 @@ impl Form {
         Self::C22,
         Self::C23SetHistory,
         Self::C23SetHistoryRepo,
-        Self::C23Rerun,
-        Self::C23OneRun,
-        Self::C23RootSetHistory,
-        Self::C23RootSetHistoryRepo,
-        Self::C23ChainSetHistory,
-        Self::C23ChainSetHistoryRepo,
         Self::C24,
         Self::C25,
         Self::C25AtCherryPick,
@@ -3074,7 +2949,6 @@ impl Form {
         Self::OpenSwitch,
         Self::OpenWorkweave,
         Self::DoctorFix,
-        Self::DoctorFixOnBranch,
         Self::LockDirty,
         Self::UpdateRemoteDirty,
         Self::KeepRecordedHistory,
@@ -3577,42 +3451,6 @@ impl Form {
                 at: W::OnTarget,
                 shipped: true,
             },
-            Self::C23Rerun => &FormRow {
-                choice: C::C23,
-                steps: &[Rerun("--history <h>")],
-                at: W::Here,
-                shipped: true,
-            },
-            Self::C23OneRun => &FormRow {
-                choice: C::C23OneRun,
-                steps: &[Rerun("--history <h>")],
-                at: W::Here,
-                shipped: true,
-            },
-            Self::C23RootSetHistory => &FormRow {
-                choice: C::C23Root,
-                steps: &[Rwv("rwv branch set-history <h>")],
-                at: W::OnChainRoot,
-                shipped: true,
-            },
-            Self::C23RootSetHistoryRepo => &FormRow {
-                choice: C::C23Root,
-                steps: &[Rwv("rwv branch set-history <h> --repo <m>")],
-                at: W::OnChainRoot,
-                shipped: true,
-            },
-            Self::C23ChainSetHistory => &FormRow {
-                choice: C::C23Chain,
-                steps: &[Rwv("rwv branch set-history <h>")],
-                at: W::Any,
-                shipped: true,
-            },
-            Self::C23ChainSetHistoryRepo => &FormRow {
-                choice: C::C23Chain,
-                steps: &[Rwv("rwv branch set-history <h> --repo <m>")],
-                at: W::Any,
-                shipped: true,
-            },
             Self::C24 => &FormRow {
                 choice: C::C24,
                 steps: &[Do(Action::Detach {
@@ -3800,12 +3638,6 @@ impl Form {
                 choice: C::RemoveUnknownKeys,
                 steps: &[Rwv("rwv doctor --fix --drop-unknown-keys")],
                 at: W::Here,
-                shipped: true,
-            },
-            Self::DoctorFixOnBranch => &FormRow {
-                choice: C::DoctorFix,
-                steps: &[Rwv("rwv doctor --fix")],
-                at: W::WhereBranchCheckedOut,
                 shipped: true,
             },
             Self::LockDirty => &FormRow {
@@ -4283,9 +4115,7 @@ pub struct Judging {
     workspace: Option<PathBuf>,
     dependents_workspace: Option<PathBuf>,
     target_workspace: Option<PathBuf>,
-    root_workspace: Option<PathBuf>,
     late: Vec<Form>,
-    chain_lines: Vec<String>,
     untracked: bool,
     reference: bool,
     removes_store: bool,
@@ -4339,22 +4169,11 @@ impl Judging {
         self
     }
 
-    /// Leave out the forms of these choices, where the judging knows they
-    /// cannot run: the state's row says what it can offer.
-    /// `rwv doctor --fix` only where `text`, the `rwv.toml` that was read,
-    /// names member-entry keys an earlier release wrote, the one thing it
-    /// rewrites; otherwise a line says a commit on `branch` fixes it.
-    pub fn doctor_fix_for(self, text: Option<&str>, branch: impl fmt::Display) -> Self {
-        let rewrites = text.is_some_and(|text| {
-            matches!(crate::manifest::rewrite_pre_schema_keys(text), Ok(Some(_)))
-        });
-        if rewrites {
-            return self;
-        }
+    /// A line saying a commit on `branch` fixes its `rwv.toml`.
+    pub fn fixed_on_branch(self, branch: impl fmt::Display) -> Self {
         self.listing([format!(
             "a commit on {branch} that makes its rwv.toml parse fixes it"
         )])
-        .without(&[ChoiceId::DoctorFix])
     }
 
     /// The refusal stands in front of removing the repo's only store, so no
@@ -4364,6 +4183,8 @@ impl Judging {
         self
     }
 
+    /// Leave out the forms of these choices, where the judging knows they
+    /// cannot run: the state's row says what it can offer.
     pub fn without(mut self, choices: &[ChoiceId]) -> Self {
         self.without.extend_from_slice(choices);
         self
@@ -4505,25 +4326,6 @@ impl Judging {
         self.bindings.get(placeholder).map(String::as_str)
     }
 
-    /// The branch the chain `<T>` lands into ends on, bound as `<R>`, and the
-    /// workspace holding it where the choices that record there run. Where
-    /// none has it checked out they are not offered.
-    pub fn on_chain_root(mut self, root: &str, workspace: Option<PathBuf>) -> Self {
-        self = self.bind("<R>", root);
-        match workspace {
-            Some(workspace) => self.root_workspace = Some(workspace),
-            None => self.without_at.push(Where::OnChainRoot),
-        }
-        self
-    }
-
-    /// The commands the chain choices print, each addressed to the workspace
-    /// it runs in, where more than one workspace takes part.
-    pub fn with_chain_lines(mut self, lines: Vec<String>) -> Self {
-        self.chain_lines = lines;
-        self
-    }
-
     /// Print these forms after the others, where the judging knows they send
     /// the operator back.
     pub fn last(mut self, forms: &[Form]) -> Self {
@@ -4600,7 +4402,6 @@ impl Judging {
                 .target_workspace
                 .as_deref()
                 .or(self.workspace.as_deref()),
-            Where::OnChainRoot => self.root_workspace.as_deref().or(self.workspace.as_deref()),
             Where::DependentsWorkspace => self.dependents_workspace.as_deref(),
             _ => None,
         }
@@ -4676,18 +4477,15 @@ impl Judging {
                 choice: form.row().choice,
                 phrase: form.phrase(&self.bindings),
                 at: form.row().at.at(&self.places),
-                run: if self.chain_lines.is_empty() || form.row().choice != ChoiceId::C23Chain {
-                    form.lines(vcs, self.verb)
-                } else {
-                    self.chain_lines.clone()
-                }
-                .iter()
-                .map(|line| for_spelled_project(fill(line, &self.command_bindings())))
-                .map(|line| match self.addressed_to(*form) {
-                    Some(workspace) => in_workspace(&line, workspace),
-                    None => line,
-                })
-                .collect(),
+                run: form
+                    .lines(vcs, self.verb)
+                    .iter()
+                    .map(|line| for_spelled_project(fill(line, &self.command_bindings())))
+                    .map(|line| match self.addressed_to(*form) {
+                        Some(workspace) => in_workspace(&line, workspace),
+                        None => line,
+                    })
+                    .collect(),
             })
             .collect();
         Judged {
@@ -6055,21 +5853,12 @@ fn report_at<'a>(link: &'a (dyn std::error::Error + 'static)) -> Option<Cow<'a, 
     if let Some(refused) = link.downcast_ref::<Refused>() {
         return Some(Cow::Borrowed(&refused.0));
     }
-    let (state, path, listing) =
-        if let Some(pre_schema) = link.downcast_ref::<crate::manifest::PreSchemaManifest>() {
-            (
-                State::UnparseableProjectHere,
-                pre_schema.path.as_deref()?,
-                pre_schema.listing(),
-            )
-        } else {
-            let unknown = link.downcast_ref::<crate::manifest::UnknownManifestKeys>()?;
-            (
-                State::UnparseableProjectUnknownKey,
-                unknown.path.as_deref()?,
-                unknown.listing(),
-            )
-        };
+    let unknown = link.downcast_ref::<crate::manifest::UnknownManifestKeys>()?;
+    let (state, path, listing) = (
+        State::UnparseableProjectUnknownKey,
+        unknown.path.as_deref()?,
+        unknown.listing(),
+    );
     let repo = crate::workspace::project_rel_path_of_manifest(path)?;
     let mut report = Report::default();
     report.add(
@@ -6529,6 +6318,7 @@ mod tests {
                 State::PinWaived,
                 State::PublishRecordsRejected,
                 State::UnparseableProjectMalformed,
+                State::UnparseableProjectAt,
                 State::UnparseableProjectCommit
             ],
             "a state that offers nothing is a decision the table records, not an omission"
@@ -6766,7 +6556,7 @@ mod tests {
             "{interrupted}"
         );
         assert!(
-            driver.contains("\n#### `config-legacy`\n\n**Warning. Auto-fixable.** "),
+            driver.contains("\n#### `config-absent`\n\n**Warning. Auto-fixable.** "),
             "{driver}"
         );
         assert!(pin.starts_with("### `pin`\n"), "{pin}");
@@ -6781,7 +6571,7 @@ mod tests {
         );
         assert!(entry.starts_with("### `unparseable-project`\n"), "{entry}");
         assert!(
-            entry.contains("\n#### `pre-schema`\n\n**Error. Auto-fixable.** "),
+            entry.contains("\n#### `unknown-key`\n\n**Error. Report-only by default.** "),
             "{entry}"
         );
         assert!(

@@ -50,3 +50,27 @@ fn marker_primary(root: &Path) -> Option<PathBuf> {
     let primary = PathBuf::from(held.get("primary")?.as_str()?);
     crate::workspace::is_workspace_root(&primary).then_some(primary)
 }
+
+/// One checkout of a project: the workspace it sits in, and its directory.
+pub(super) struct Checkout {
+    pub(super) workspace: PathBuf,
+    pub(super) dir: PathBuf,
+}
+
+/// Every checkout of every project in the weave: the primary's, then each
+/// workspace a checkout of the project's clone is registered in.
+pub(super) fn checkouts(views: &crate::views::Views, primary: &Path) -> Vec<Checkout> {
+    let mut found = Vec::new();
+    for project in crate::workspace::discover_projects(primary) {
+        let roots = std::iter::once(primary.to_path_buf()).chain(
+            crate::workweave::linked_workspace_roots(views, primary, &project),
+        );
+        for workspace in roots {
+            let dir = crate::workspace::project_dir(&workspace, &project);
+            if dir.is_dir() {
+                found.push(Checkout { workspace, dir });
+            }
+        }
+    }
+    found
+}

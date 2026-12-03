@@ -9704,7 +9704,7 @@ mod tests {
             "\n",
             "`dropped-repo-has-unique-commits`, `tool-missing`, `head-not-on-branch`, `rebase-failed`,\n",
             "[`alignment`](#x) (`detached`), `missing-lock-merge-driver` (`attribute-absent`,\n",
-            "`attribute-legacy`), `workweave-drift` (`.rwv-workweave` is gone).\n",
+            "`config-absent`), `workweave-drift` (`.rwv-workweave` is gone).\n",
             "`rwv workweave create pr-42`, `rwv workweave list`,\n",
             "`rwv -w myproj--hotfix land`, `rwv workweave\n",
             // rwv-advice: not-an-invocation
@@ -10033,7 +10033,7 @@ mod tests {
         assert!(spliced.contains("#### `malformed`"));
         assert!(spliced.contains("#### `unreachable`"));
         assert!(spliced.contains("#### `on-branch`"));
-        assert!(spliced.contains("#### `config-legacy`"));
+        assert!(spliced.contains("#### `config-absent`"));
         assert!(spliced.contains("#### `remove`"));
         assert!(spliced.contains("#### `index-path`"));
         assert!(!spliced.contains("hand-written"));

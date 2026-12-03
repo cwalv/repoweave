@@ -181,33 +181,30 @@ rwv member add --adopt <path> --role <role>   # once per member rwv.yaml lists
 
 ## Step 3 — member-entry keys an earlier release wrote
 
-An `rwv.toml` whose member entries name `version` for the tracked branch, or `submodules` for the submodule setting, does not load. Every verb that reads the manifest at the checked-out tip refuses with `unparseable-project`, and `rwv doctor` reports it as [`unparseable-project`](../reference/doctor-findings.md#unparseable-project) / `pre-schema`:
+An `rwv.toml` whose member entries name `version` for the tracked branch, or `submodules` for the submodule setting, does not load. Every verb that reads the manifest at the checked-out tip refuses with `unmigrated`, and `rwv doctor` reports it as [`unmigrated`](../reference/doctor-findings.md#unmigrated) / `member-keys`:
 
 ```text
-[error: unparseable-project/pre-schema] core: <project>: failed to parse rwv.toml at <dir>/rwv.toml: rwv.toml names member-entry keys an earlier release wrote: `version` is now `branch` in <member>; `rwv doctor --fix` rewrites them and commits only that rewrite: TOML parse error at line 4, column 1
+[error: unmigrated/member-keys] core: <dir>/rwv.toml: unmigrated member-keys: A member entry of `rwv.toml` that names `version` where `branch` is now expected, or `submodules` where `recurse-submodules` is. `rwv doctor --migrate` migrates it
 ```
 
-A verb that reads the manifest refuses instead, naming the same repair:
+A verb that reads the manifest refuses instead, naming the same migration:
 
 ```text
-rwv lock: projects/<project>: unparseable-project here
-    <member>: `version` is now `branch`
-choices:
-  rewrite the keys an earlier release wrote, committing only that
-    rwv doctor --fix
+rwv lock: <dir>/rwv.toml: unmigrated member-keys (...). `rwv doctor --migrate` migrates it, from here or from anywhere in the weave:
+  rwv doctor --migrate
 
-rwv explain unparseable-project
+rwv explain unmigrated
 ```
 
-Run the repair from the project's checkout: in the primary weave root, then inside each workweave, whose checkout carries its own `rwv.toml`; the primary's `rwv doctor --all` names each workweave still to do as [`unmigrated-workweave`](../reference/doctor-findings.md#unmigrated-workweave), with its line:
+Run the migration from anywhere in the weave: it reaches every checkout, each carrying its own `rwv.toml`, and `rwv doctor --all` reports each still to do as [`unmigrated`](../reference/doctor-findings.md#unmigrated), with its line:
 
 ```bash
-rwv doctor --fix
+rwv doctor --migrate
 ```
 
 It renames `version` to `branch` and `submodules = "skip"` to `recurse-submodules = false`, and drops `submodules = "local"`, which is what an absent `recurse-submodules` means. Comments and key order stay. It makes one commit holding only that rename, and leaves every other uncommitted edit, to `rwv.toml` and to other files, where it was. It declines, changing nothing, while another file is staged or a rebase, merge or cherry-pick is in progress in the project repo; deal with that, then run it again.
 
-A commit other than the checked-out one that still names the old keys declares nothing to the commands that read it, such as `rwv sync` reading the target's `rwv.toml`. Its `rwv.lock`, whose format did not change, is still read, so its pins still count.
+A commit other than the checked-out one that still names the old keys is read through the same rename by the commands that read it, such as `rwv sync` reading the target's `rwv.toml`; it is never rewritten. Its `rwv.lock`, whose format did not change, is still read, so its pins still count.
 
 ## Step 4 — a stale-format lock
 

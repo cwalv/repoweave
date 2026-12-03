@@ -733,9 +733,7 @@ impl Sides {
         Ok(Self {
             ours,
             theirs,
-            base: base_commit
-                .as_ref()
-                .and_then(|b| base_manifest_at(vcs, dir, b)),
+            base: base_commit.as_ref().and_then(|b| manifest_at(vcs, dir, b)),
             our_lock: lock_at(vcs, dir, head)?,
             their_lock: lock_at(vcs, dir, target_tip)?,
             base_lock: base_commit
@@ -917,10 +915,7 @@ pub(crate) fn unparseable_target(
                 .collect::<Vec<_>>(),
         )
         .bind("<b>", &landing.target)
-        .doctor_fix_for(
-            crate::vcs::text_at(vcs, dir, &landing.target_tip, Manifest::FILE_NAME).as_deref(),
-            &landing.target,
-        )
+        .fixed_on_branch(&landing.target)
         .where_checked_out(
             vcs,
             views,
@@ -934,25 +929,14 @@ pub(crate) fn unparseable_target(
 
 fn manifest_error_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {
     let text = crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
-    Manifest::from_toml_str(&text)
-        .err()
-        .map(|e| format!("{e:#}"))
+    Manifest::at_commit(&text).err().map(|e| format!("{e:#}"))
 }
 
-/// The `rwv.toml` a merge base declares, as a base the two sides are judged
-/// against: one naming member-entry keys an earlier release wrote reads as
-/// `rwv doctor --fix` rewrites it, so the rewrite alone is no change of either
-/// side.
-pub(crate) fn base_manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    let text = crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
-    Manifest::from_toml_str(&text).ok().or_else(|| {
-        let rewritten = crate::manifest::rewrite_pre_schema_keys(&text).ok()??;
-        Manifest::from_toml_str(&rewritten).ok()
-    })
-}
-
+/// The `rwv.toml` `commit` declares, read through the migration of what an
+/// earlier release wrote, so a merge base naming the old keys is a base the
+/// two sides are judged against, and the rewrite alone is no change of either.
 pub(crate) fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    Manifest::from_toml_str(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
+    Manifest::at_commit(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Option<LockFile>> {
@@ -1553,10 +1537,7 @@ pub fn rejudge_resolved(
                 resumed.target_tip.short()
             ))
             .bind("<b>", resumed.target)
-            .doctor_fix_for(
-                crate::vcs::text_at(vcs, &dir, resumed.target_tip, Manifest::FILE_NAME).as_deref(),
-                resumed.target,
-            )
+            .fixed_on_branch(resumed.target)
             .where_checked_out(vcs, views, &dir, resumed.target, resumed.project)?
             .checkout(&dir)
             .judge(vcs)
@@ -1604,9 +1585,7 @@ pub fn rejudge_resolved(
     let sides = Sides {
         ours,
         theirs,
-        base: base_commit
-            .as_ref()
-            .and_then(|b| base_manifest_at(vcs, &dir, b)),
+        base: base_commit.as_ref().and_then(|b| manifest_at(vcs, &dir, b)),
         our_lock: None,
         their_lock: None,
         base_lock: None,
@@ -2456,8 +2435,8 @@ impl Composing<'_> {
         let history =
             match crate::set_history::governing(recorded, one_run, member, &scoped, vcs, views) {
                 Ok(history) => history,
-                Err(judged) => {
-                    report.add(*judged);
+                Err(unsettled) => {
+                    unsettled.into_report(report)?;
                     return Ok(Composed::FastForward);
                 }
             };

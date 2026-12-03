@@ -1938,7 +1938,7 @@ fn manifest_at_revision(
                 project_dir.display()
             )
         })?;
-    Manifest::from_other_commit(&content).with_context(|| {
+    Manifest::at_commit(&content).with_context(|| {
         format!(
             "failed to parse {} at revision {} in {}",
             Manifest::FILE_NAME,
@@ -3632,7 +3632,7 @@ impl OpContext<'_> {
             vcs,
             views,
         )
-        .map_err(|judged| judged.refused())?;
+        .map_err(crate::set_history::Unsettled::refused)?;
         let in_range = crate::set_history::merge_in_range(vcs, views, dir, &head, &onto)?;
         let (how, merged) = if relation.contains_other() {
             (Integration::Merge, in_range)
@@ -10405,8 +10405,10 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
         match op_state::read_lease(here.as_path()) {
             Ok(Some(lease)) => lease.owner,
             Ok(None) => crate::refuse!(RefusalKind::NoOpRecorded, "no operation in progress"),
-            Err(e) if crate::refusal::kind_of(&e) == Some(RefusalKind::UnreadableOpLease) => {
-                eprintln!("{e:#}");
+            Err(e) if op_state::is_unreadable_state(&e) => {
+                if crate::refusal::kind_of(&e) != Some(RefusalKind::Unmigrated) {
+                    eprintln!("{e:#}");
+                }
                 op_state::clear_lease(here.as_path());
                 eprintln!(
                     "removed the unreadable lease at {}",
@@ -10422,8 +10424,10 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
     };
     let record = OwnerRecord::path_in(owner.as_path());
     match op_state::read_owner(owner.as_path()) {
-        Err(e) if crate::refusal::kind_of(&e) == Some(RefusalKind::UnreadableOpRecord) => {
-            eprintln!("{e:#}");
+        Err(e) if op_state::is_unreadable_state(&e) => {
+            if crate::refusal::kind_of(&e) != Some(RefusalKind::Unmigrated) {
+                eprintln!("{e:#}");
+            }
         }
         Err(e) => return Err(e),
         Ok(Some(_)) => crate::refuse!(
@@ -15174,7 +15178,11 @@ mod tests {
         let vcs = git_vcs();
         let declared =
             manifest_at_revision(vcs.as_ref(), &crate::views::Views::new(), &repo, &old).unwrap();
-        assert!(declared.is_empty(), "the old keys declare no member");
+        assert_eq!(
+            declared.len(),
+            1,
+            "the old keys are read through the migration"
+        );
         assert_eq!(
             manifest_at_revision(vcs.as_ref(), &crate::views::Views::new(), &repo, &current)
                 .unwrap()

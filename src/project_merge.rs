@@ -1046,7 +1046,7 @@ fn read_manifest_at(
         .history()
         .text(commit, Manifest::FILE_NAME)
         .ok()??;
-    Manifest::from_toml_str(&text).ok()
+    Manifest::at_commit(&text).ok()
 }
 
 /// Why a merge or replay whose `rwv.toml` was removed stops.

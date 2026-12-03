@@ -58,6 +58,9 @@ pub(crate) fn refuse_unmigrated(
             dir.display()
         )
     })?;
+    if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::LockDriver(setup)) {
+        return Err(earlier.refusal(dir));
+    }
     let mut report = Report::default();
     for gap in MissingLockMergeDriverKind::of(setup) {
         let judging = gap.state().of(&repo).project_repo().checkout(dir);
@@ -121,17 +124,28 @@ pub(crate) struct Migrated {
     pub(crate) outranked: Vec<String>,
 }
 
-/// Set the lock merge driver up in the project repo `dir`: the declaration
-/// rewritten in the checked-out commit, committing only that, and in the
-/// working copy with its other edits in place; the definition replaced.
+/// Which parts of the setup a run sets up, by how they stand.
+#[derive(Clone, Copy)]
+pub(crate) struct SetUp {
+    /// The state of a part this run sets up; every other state is left.
+    pub(crate) standing: LockDriverPart,
+    /// Whether the declaration may be rewritten here.
+    pub(crate) declaring: bool,
+}
+
+/// Set up the parts of the lock merge driver in the project repo `dir` that
+/// stand as `what.standing`: the declaration rewritten in the checked-out
+/// commit, committing only that, and in the working copy with its other edits
+/// in place; the definition replaced.
 ///
 /// The commit holds the rewrite alone, whatever else is staged; it is
 /// withheld, the working copy then left alone too, while an operation is in
 /// progress.
-pub(crate) fn migrate(
+pub(crate) fn set_up(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
+    what: SetUp,
 ) -> anyhow::Result<Migrated> {
     let mut migrated = Migrated::default();
     let Some(driver) = vcs.project(dir)?.merge_driver() else {
@@ -139,7 +153,11 @@ pub(crate) fn migrate(
     };
     let checkout = views.handle(vcs, dir)?;
     let setup = driver.state(&checkout)?;
-    if setup.declaration != LockDriverPart::Current {
+    let declaring = setup.declaration == what.standing && what.declaring;
+    let defining = setup.definition == what.standing;
+    if declaring {
+        views.finish_own_in(vcs, dir, crate::vcs::Operation::Commit)?;
+        crate::test_pause::point("migrate:lock-driver:declaration");
         let head = views.head(vcs, dir).ok();
         let rewritten = match &head {
             Some(head) => driver.declare(&checkout, DeclareIn::Commit(head.id()))?,
@@ -160,7 +178,7 @@ pub(crate) fn migrate(
                     dir,
                     &declared.file,
                     declared.text.as_bytes(),
-                    "chore: set up the rwv.lock merge driver (rwv doctor --fix)",
+                    "chore: set up the rwv.lock merge driver (rwv doctor)",
                     &mut || {
                         working = Some(driver.declare(&checkout, DeclareIn::WorkingCopy)?);
                         Ok(())
@@ -175,19 +193,20 @@ pub(crate) fn migrate(
             }
         }
     }
-    if setup.definition != LockDriverPart::Current {
+    if defining {
+        crate::test_pause::point("migrate:lock-driver:definition");
         driver.install(&checkout)?;
         migrated.defined = true;
     }
     let after = driver.state(&checkout)?;
-    if after.definition != LockDriverPart::Current {
+    if defining && after.definition != LockDriverPart::Current {
         migrated.outranked.push(format!(
             "{}'s merge driver is still defined otherwise: a configuration scope that outranks \
              the clone's own defines it; remove that definition",
             LockFile::FILE_NAME
         ));
     }
-    if after.declaration != LockDriverPart::Current && migrated.withheld.is_none() {
+    if declaring && after.declaration != LockDriverPart::Current && migrated.withheld.is_none() {
         migrated.outranked.push(format!(
             "{} is still assigned another merge driver: an attribute source that outranks the \
              project repo's own declaration assigns it; remove that assignment",
@@ -449,7 +468,7 @@ fn manifest_at(
         .history()
         .text(commit, Manifest::FILE_NAME)
         .ok()??;
-    Manifest::from_toml_str(&text).ok()
+    Manifest::at_commit(&text).ok()
 }
 
 fn declared_at(

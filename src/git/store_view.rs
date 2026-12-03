@@ -145,12 +145,14 @@ impl GitVcs {
                     None => kept.unclaimed.push(Unclaimed {
                         spelled: refname.to_owned(),
                         tip: Some(tip),
+                        earlier: !below.contains('/') && below.parse::<SavepointKey>().is_ok(),
                     }),
                 }
             } else {
                 kept.unclaimed.push(Unclaimed {
                     spelled: refname.to_owned(),
                     tip: Some(tip),
+                    earlier: refname.starts_with(super::rwv_ref::EARLIER_PRE_ABORT_PREFIX),
                 });
             }
         }
@@ -332,6 +334,7 @@ impl GitVcs {
                 .is_some_and(|tip| !commits.contains(&tip.as_str()))
             {
                 u.tip = None;
+                u.earlier = false;
             }
         }
         Ok(())
@@ -781,6 +784,7 @@ impl GitVcs {
             let entry = Self::write_backup_ref(run_in, &BackupSource::DetachedHead, &at, None)?;
             effects.push(Effect::Backup { entry, kept: true });
         }
+        crate::test_pause::point("unclaimed-ref-kept");
         Self::run(
             ["update-ref", "-d", &unclaimed.spelled, tip.as_str()],
             run_in,

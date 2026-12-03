@@ -184,7 +184,7 @@ pub(crate) fn members_manifest(
         .history()
         .text(head.id(), Manifest::FILE_NAME)?
         .ok_or_else(|| crate::refusal::file_not_at(project_dir, head.id(), Manifest::FILE_NAME))?;
-    Manifest::from_toml_str(&text)
+    Manifest::at_commit(&text)
 }
 
 fn repos_of_project(

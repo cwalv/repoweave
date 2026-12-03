@@ -53,6 +53,102 @@ left anywhere in the weave.
 
 **Refused by** every verb that reads the workweave index.
 
+### `member-keys`
+
+**Written by** rwv 0.17.0 to 0.25.0. **Waits on** nothing.
+
+**State.** A member entry of `rwv.toml` that names `version` where `branch` is now expected, or `submodules` where `recurse-submodules` is.
+
+**Why it changed.** The keys were renamed so each says what it holds: the branch a member tracks, and whether its submodules are recursed into.
+
+**What `--migrate` does.** Renames the keys in place, keeping the file's comments and key order: `version` becomes `branch`, `submodules = "skip"` becomes `recurse-submodules = false`, and `submodules = "local"`, which is what an absent `recurse-submodules` means, is dropped. It writes the working file and the project's HEAD commit of it, and commits only that, in one commit: any other edit to `rwv.toml`, and any edit to another file, stays uncommitted where it was. It withholds the commit while a rebase, merge or cherry-pick is in progress in the project repo. A value of `submodules` other than `"local"` or `"skip"`, or an entry that names both a key and its replacement, is not guessed at: the line names it and leaves the file. Every commit that still names the keys is read through the same rename, never rewritten.
+
+**Refused by** every verb that reads the project's `rwv.toml`.
+
+### `discard-unrecognized`
+
+**Written by** rwv 0.27.1 to 0.27.1. **Waits on** nothing.
+
+**State.** A `discard-unrecognized` key in the `[workweave]` table of `rwv.toml`, and any `ignore-if-unknown` entry that names it.
+
+**Why it changed.** Removing what nothing declares disposable at a workweave's root is asked for on each run, with `--discard-unrecognized` on `rwv workweave delete`, or on the continue of a stopped `rwv land --retire`, so no setting holds it.
+
+**What `--migrate` does.** Removes the key and the `ignore-if-unknown` entries that name it, in the working file and in HEAD's, committing only that, together with what `member-keys` rewrites in the same file.
+
+**Refused by** every verb that reads the project's `rwv.toml`.
+
+### `lock-driver`
+
+**Written by** rwv 0.13.0 to 0.25.0. **Waits on** nothing.
+
+**State.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours` or `merge=ours`, or the clone's config defines `merge.rwv-ours` for it.
+
+**Why it changed.** That driver kept one side of every lock merge, so the lock lost the other side's pins. The `rwv-lock` driver merges pins three-way.
+
+**What `--migrate` does.** Replaces the lock's line in HEAD's `.gitattributes` with `rwv.lock merge=rwv-lock`, last in the file, committing only that, and in the working file with its other edits in place; installs the `rwv-lock` definition in the clone's config, then unsets the superseded keys. A missing line or definition is not this state: `rwv doctor --fix` sets it up. It withholds the commit while a rebase, merge or cherry-pick is in progress in the project repo.
+
+**Refused by** every verb that writes the project repo or its lock.
+
+### `digests-format`
+
+**Written by** rwv 0.14.0 to 0.26.1. **Waits on** nothing.
+
+**State.** A project's `.rwv-owned-digests` that is a flat map from each generated file's name to its digest, in a workspace's project directory.
+
+**Why it changed.** The record of the generated files rwv accepted also records the weave-root links rwv surfaced, so it holds two fields, `generated` and `surfaced-links`.
+
+**What `--migrate` does.** Writes the ledger as `{"generated": <the map>, "surfaced-links": []}`, under the ledger's claim, in every workspace for every project. Every digest is kept, so what rwv accepted is still what it accepted. It activates nothing and installs no hooks.
+
+**Refused by** every verb that decides from the record of accepted generations, `rwv materialize` and `rwv activate` included.
+
+### `op-record-schema`
+
+**Written by** rwv 0.6.0 to 0.26.1. **Waits on** `marker-name`, `index-path`.
+
+**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, a lease with no schema.
+
+**Why it changed.** An operation record is read only by the release that wrote its schema: this release can neither resume an earlier one nor roll it back, so what it holds is released by discarding it.
+
+**What `--migrate` does.** Prints the line that discards the record, `rwv -C <workspace> abort --discard-unreadable-record`, and runs nothing: the discard moves nothing back, so it is the operator's to choose. The line is printed once the workspace's `rwv.toml` is migrated, so the discard names every member it leaves. `starting-state-refs` waits until no such record stands anywhere.
+
+**Refused by** every verb that finds the workspace held by the operation, and `rwv abort`.
+
+### `starting-state-refs`
+
+**Written by** rwv 0.5.0 to 0.25.0. **Waits on** `op-record-schema`.
+
+**State.** A starting-state ref in rwv's `pre-abort` namespace, or one in its `pre-op` namespace with nothing below the operation's key, in a project's store or a member's.
+
+**Why it changed.** A starting state is filed one ref per thing it saved, under its operation's key, so it can be listed and put back; the refs an earlier release filed hold one commit each and no more.
+
+**What `--migrate` does.** Keeps each commit no branch reaches as a restore point, reusing the one that already holds it, then drops the ref. Nothing is lost: `rwv restore-point list` names what was kept. It waits until no old operation record stands anywhere, because such a record's starting states are those refs.
+
+**Refused by** no verb; `rwv doctor` reports it.
+
+### `branch-records`
+
+**Written by** rwv 0.9.0 to 0.25.0. **Waits on** `marker-name`, `index-path`.
+
+**State.** A branch that a workspace of the weave stands on, and that holds no record of how it lands: the branch each project's primary checkout stands on, or the branch of a workweave its project's index records.
+
+**Why it changed.** A weave branch's record says whether it is declared, tracked by `rwv.toml`, or a feature, and the branch it lands into; the verbs that pin, align or land read it.
+
+**What `--migrate` does.** Writes the record: the primary's branch `declared`, and each workweave's branch a feature onto the branch its recorded parent workspace stands on, as `rwv workweave create` records a new seat. It writes only where the branch holds no record, so it never replaces one, and records nothing for a branch no workspace stands on.
+
+**Refused by** every verb that reads the record of the branch it stands on.
+
+### `history-unset`
+
+**Written by** rwv 0.17.0 to 0.26.1. **Waits on** `member-keys`, `discard-unrecognized`, `lock-driver`, `digests-format`, `branch-records`.
+
+**State.** A branch that other branches land into, checked out in a workspace whose `rwv.toml` gives no top-level `history`.
+
+**Why it changed.** `history` says how a landing composes work onto its target, `linear`, `merge` or `ff-only`; a weave that gave none is asked, because the choice changes the target's history and is never defaulted.
+
+**What `--migrate` does.** Prints the line that sets it, `rwv -C <workspace> branch set-history <linear|merge|ff-only>`, once every other arm has migrated what that verb reads, and runs nothing.
+
+**Refused by** `rwv sync`, `rwv land` and `rwv pull` onto the target.
+
 
 ## Retired names
 

@@ -12,11 +12,23 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+mod branch_records;
+mod content;
+mod digests_format;
+mod discard_unrecognized;
+mod history_unset;
+mod hold;
 mod index_path;
 mod locate;
+mod lock_driver;
 mod marker_name;
+mod member_keys;
+#[cfg(test)]
+mod model_link;
+mod op_record;
 mod pre_flat;
 pub mod removed_spellings;
+mod starting_state_refs;
 
 /// The oldest release whose state an arm migrates.
 const MIGRATES_FROM: Release = Release(0, 25, 0);
@@ -41,6 +53,14 @@ impl std::fmt::Display for Release {
 pub enum Arm {
     MarkerName,
     IndexPath,
+    MemberKeys,
+    DiscardUnrecognized,
+    LockDriver,
+    DigestsFormat,
+    OpRecordSchema,
+    StartingStateRefs,
+    BranchRecords,
+    HistoryUnset,
 }
 
 /// What an arm's page entry says.
@@ -52,7 +72,18 @@ struct ArmEntry {
 }
 
 impl Arm {
-    const ALL: [Arm; 2] = [Arm::MarkerName, Arm::IndexPath];
+    const ALL: [Arm; 10] = [
+        Arm::MarkerName,
+        Arm::IndexPath,
+        Arm::MemberKeys,
+        Arm::DiscardUnrecognized,
+        Arm::LockDriver,
+        Arm::DigestsFormat,
+        Arm::OpRecordSchema,
+        Arm::StartingStateRefs,
+        Arm::BranchRecords,
+        Arm::HistoryUnset,
+    ];
 
     fn token(self) -> String {
         crate::wire_token::wire_token(&self)
@@ -62,6 +93,14 @@ impl Arm {
         match self {
             Arm::MarkerName => (Release(0, 17, 0), Release(0, 25, 0)),
             Arm::IndexPath => (Release(0, 13, 0), Release(0, 25, 0)),
+            Arm::MemberKeys => (Release(0, 17, 0), Release(0, 25, 0)),
+            Arm::DiscardUnrecognized => (Release(0, 27, 1), Release(0, 27, 1)),
+            Arm::LockDriver => (Release(0, 13, 0), Release(0, 25, 0)),
+            Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 26, 1)),
+            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 26, 1)),
+            Arm::StartingStateRefs => (Release(0, 5, 0), Release(0, 25, 0)),
+            Arm::BranchRecords => (Release(0, 9, 0), Release(0, 25, 0)),
+            Arm::HistoryUnset => (Release(0, 17, 0), Release(0, 26, 1)),
         }
     }
 
@@ -69,6 +108,42 @@ impl Arm {
         match self {
             Arm::MarkerName => &[],
             Arm::IndexPath => &[Arm::MarkerName],
+            Arm::OpRecordSchema => &[Arm::MarkerName, Arm::IndexPath],
+            Arm::StartingStateRefs => &[Arm::OpRecordSchema],
+            Arm::BranchRecords => &[Arm::MarkerName, Arm::IndexPath],
+            Arm::HistoryUnset => &[
+                Arm::MemberKeys,
+                Arm::DiscardUnrecognized,
+                Arm::LockDriver,
+                Arm::DigestsFormat,
+                Arm::BranchRecords,
+            ],
+            Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::LockDriver | Arm::DigestsFormat => {
+                &[]
+            }
+        }
+    }
+
+    /// The arms a printed choice's verb reads where it runs, beyond `after`.
+    #[cfg(test)]
+    fn needs(self) -> &'static [Arm] {
+        match self {
+            Arm::OpRecordSchema => &[Arm::MemberKeys],
+            Arm::HistoryUnset => &[
+                Arm::MemberKeys,
+                Arm::DiscardUnrecognized,
+                Arm::LockDriver,
+                Arm::DigestsFormat,
+                Arm::BranchRecords,
+            ],
+            Arm::MarkerName
+            | Arm::IndexPath
+            | Arm::MemberKeys
+            | Arm::DiscardUnrecognized
+            | Arm::LockDriver
+            | Arm::DigestsFormat
+            | Arm::StartingStateRefs
+            | Arm::BranchRecords => &[],
         }
     }
 
@@ -102,6 +177,119 @@ impl Arm {
                          removes the old file. An index already there is kept. It waits for \
                          `marker-name`, which reads the names the old file records.",
                 refused_by: "every verb that reads the workweave index",
+            },
+            Arm::MemberKeys => &ArmEntry {
+                state: "A member entry of `rwv.toml` that names `version` where `branch` is \
+                        now expected, or `submodules` where `recurse-submodules` is.",
+                why: "The keys were renamed so each says what it holds: the branch a member \
+                      tracks, and whether its submodules are recursed into.",
+                effect: "Renames the keys in place, keeping the file's comments and key order: \
+                         `version` becomes `branch`, `submodules = \"skip\"` becomes \
+                         `recurse-submodules = false`, and `submodules = \"local\"`, which is \
+                         what an absent `recurse-submodules` means, is dropped. It writes the \
+                         working file and the project's HEAD commit of it, and commits only \
+                         that, in one commit: any other edit to `rwv.toml`, and any edit to \
+                         another file, stays uncommitted where it was. It withholds the commit \
+                         while a rebase, merge or cherry-pick is in progress in the project \
+                         repo. A value of `submodules` other than `\"local\"` or `\"skip\"`, or \
+                         an entry that names both a key and its replacement, is not guessed \
+                         at: the line names it and leaves the file. Every commit that still \
+                         names the keys is read through the same rename, never rewritten.",
+                refused_by: "every verb that reads the project's `rwv.toml`",
+            },
+            Arm::DiscardUnrecognized => &ArmEntry {
+                state: "A `discard-unrecognized` key in the `[workweave]` table of `rwv.toml`, \
+                        and any `ignore-if-unknown` entry that names it.",
+                why: "Removing what nothing declares disposable at a workweave's root is asked \
+                      for on each run, with `--discard-unrecognized` on `rwv workweave delete`, \
+                      or on the continue of a stopped `rwv land --retire`, so no setting holds \
+                      it.",
+                effect: "Removes the key and the `ignore-if-unknown` entries that name it, in \
+                         the working file and in HEAD's, committing only that, together with \
+                         what `member-keys` rewrites in the same file.",
+                refused_by: "every verb that reads the project's `rwv.toml`",
+            },
+            Arm::LockDriver => &ArmEntry {
+                state: "`.gitattributes` assigns `rwv.lock` `merge=rwv-ours` or `merge=ours`, or \
+                        the clone's config defines `merge.rwv-ours` for it.",
+                why: "That driver kept one side of every lock merge, so the lock lost the \
+                      other side's pins. The `rwv-lock` driver merges pins three-way.",
+                effect: "Replaces the lock's line in HEAD's `.gitattributes` with `rwv.lock \
+                         merge=rwv-lock`, last in the file, committing only that, and in the \
+                         working file with its other edits in place; installs the `rwv-lock` \
+                         definition in the clone's config, then unsets the superseded keys. A \
+                         missing line or definition is not this state: `rwv doctor --fix` \
+                         sets it up. It withholds the commit while a rebase, merge or \
+                         cherry-pick is in progress in the project repo.",
+                refused_by: "every verb that writes the project repo or its lock",
+            },
+            Arm::DigestsFormat => &ArmEntry {
+                state: "A project's `.rwv-owned-digests` that is a flat map from each generated \
+                        file's name to its digest, in a workspace's project directory.",
+                why: "The record of the generated files rwv accepted also records the \
+                      weave-root links rwv surfaced, so it holds two fields, `generated` and \
+                      `surfaced-links`.",
+                effect: "Writes the ledger as `{\"generated\": <the map>, \"surfaced-links\": \
+                         []}`, under the ledger's claim, in every workspace for every \
+                         project. Every digest is kept, so what rwv accepted is still what \
+                         it accepted. It activates nothing and installs no hooks.",
+                refused_by: "every verb that decides from the record of accepted generations, \
+                             `rwv materialize` and `rwv activate` included",
+            },
+            Arm::OpRecordSchema => &ArmEntry {
+                state: "A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier \
+                        release wrote: a record with no schema or in schema 8, a lease with \
+                        no schema.",
+                why: "An operation record is read only by the release that wrote its schema: \
+                      this release can neither resume an earlier one nor roll it back, so \
+                      what it holds is released by discarding it.",
+                effect: "Prints the line that discards the record, `rwv -C <workspace> abort \
+                         --discard-unreadable-record`, and runs nothing: the discard moves \
+                         nothing back, so it is the operator's to choose. The line is printed \
+                         once the workspace's `rwv.toml` is migrated, so the discard names \
+                         every member it leaves. `starting-state-refs` waits until no such \
+                         record stands anywhere.",
+                refused_by: "every verb that finds the workspace held by the operation, and \
+                             `rwv abort`",
+            },
+            Arm::StartingStateRefs => &ArmEntry {
+                state: "A starting-state ref in rwv's `pre-abort` namespace, or one in its \
+                        `pre-op` namespace with nothing below the operation's key, in a \
+                        project's store or a member's.",
+                why: "A starting state is filed one ref per thing it saved, under its \
+                      operation's key, so it can be listed and put back; the refs an earlier \
+                      release filed hold one commit each and no more.",
+                effect: "Keeps each commit no branch reaches as a restore point, reusing the \
+                         one that already holds it, then drops the ref. Nothing is lost: \
+                         `rwv restore-point list` names what was kept. It waits until no old \
+                         operation record stands anywhere, because such a record's starting \
+                         states are those refs.",
+                refused_by: "no verb; `rwv doctor` reports it",
+            },
+            Arm::BranchRecords => &ArmEntry {
+                state: "A branch that a workspace of the weave stands on, and that holds no \
+                        record of how it lands: the branch each project's primary checkout \
+                        stands on, or the branch of a workweave its project's index records.",
+                why: "A weave branch's record says whether it is declared, tracked by \
+                      `rwv.toml`, or a feature, and the branch it lands into; the verbs that \
+                      pin, align or land read it.",
+                effect: "Writes the record: the primary's branch `declared`, and each \
+                         workweave's branch a feature onto the branch its recorded parent \
+                         workspace stands on, as `rwv workweave create` records a new seat. It \
+                         writes only where the branch holds no record, so it never replaces \
+                         one, and records nothing for a branch no workspace stands on.",
+                refused_by: "every verb that reads the record of the branch it stands on",
+            },
+            Arm::HistoryUnset => &ArmEntry {
+                state: "A branch that other branches land into, checked out in a workspace \
+                        whose `rwv.toml` gives no top-level `history`.",
+                why: "`history` says how a landing composes work onto its target, `linear`, \
+                      `merge` or `ff-only`; a weave that gave none is asked, because the \
+                      choice changes the target's history and is never defaulted.",
+                effect: "Prints the line that sets it, `rwv -C <workspace> branch set-history \
+                         <linear|merge|ff-only>`, once every other arm has migrated what that \
+                         verb reads, and runs nothing.",
+                refused_by: "`rwv sync`, `rwv land` and `rwv pull` onto the target",
             },
         }
     }
@@ -142,7 +330,7 @@ enum Route {
 /// A name an earlier release wrote in a namespace rwv owns. Rows are never
 /// removed: a name retired is never written again, and a reader calls an
 /// unknown name a newer rwv's only where no row holds it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Row {
     subject: LedgerSubject,
     name: &'static str,
@@ -178,7 +366,7 @@ const LEDGER: &[Row] = &[
 ];
 
 /// What a reader learns from [`recognize`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Earlier {
     Arm(Arm),
     BelowFloor(&'static Row),
@@ -301,6 +489,12 @@ pub enum Subject<'a> {
     Manifest(&'a str),
     Lock(&'a str),
     WeaveBranch { flat: &'a str, observed: &'a str },
+    LockDriver(crate::vcs::LockDriverSetup),
+    Ledger(&'a str),
+    OpRecord(&'a str),
+    OpLease(&'a str),
+    Branch { dir: &'a Path, name: &'a str },
+    History(Option<crate::manifest::History>),
     IndexFile(&'a crate::state_file::StatePath),
 }
 
@@ -314,6 +508,24 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
         Subject::Marker { text, dir } => {
             marker_name::recognizes(text, dir).then_some(Earlier::Arm(Arm::MarkerName))
         }
+        Subject::Branch { dir, name } => {
+            branch_records::recognizes(dir, name).then_some(Earlier::Arm(Arm::BranchRecords))
+        }
+        Subject::History(recorded) => recorded
+            .is_none()
+            .then_some(Earlier::Arm(Arm::HistoryUnset)),
+        Subject::OpRecord(json) => {
+            op_record::recognizes_record(json).then_some(Earlier::Arm(Arm::OpRecordSchema))
+        }
+        Subject::OpLease(json) => {
+            op_record::recognizes_lease(json).then_some(Earlier::Arm(Arm::OpRecordSchema))
+        }
+        Subject::Ledger(text) => {
+            digests_format::recognizes(text).then_some(Earlier::Arm(Arm::DigestsFormat))
+        }
+        Subject::LockDriver(setup) => {
+            lock_driver::recognizes(setup).then_some(Earlier::Arm(Arm::LockDriver))
+        }
         Subject::IndexFile(path) => {
             (path.file() == crate::state_file::StateFile::OldPathWorkweaveIndex && path.exists())
                 .then_some(Earlier::Arm(Arm::IndexPath))
@@ -326,6 +538,15 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
                     row.subject == LedgerSubject::ManifestTable && table.contains_key(row.name)
                 })
                 .map(Earlier::BelowFloor)
+                .or_else(|| {
+                    if member_keys::recognizes(text) {
+                        Some(Earlier::Arm(Arm::MemberKeys))
+                    } else if discard_unrecognized::recognizes(text) {
+                        Some(Earlier::Arm(Arm::DiscardUnrecognized))
+                    } else {
+                        None
+                    }
+                })
         }
         Subject::Lock(text) => {
             let serde_json::Value::Object(held) = serde_json::from_str(text).ok()? else {
@@ -351,7 +572,14 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
 /// `rwv.toml` at a commit other than a checkout's working state, read
 /// through the transforms of the arms that migrate it.
 pub fn historical(manifest_text: &str) -> std::borrow::Cow<'_, str> {
-    std::borrow::Cow::Borrowed(manifest_text)
+    let mut text = std::borrow::Cow::Borrowed(manifest_text);
+    if let Ok(Some(next)) = member_keys::transform(&text) {
+        text = std::borrow::Cow::Owned(next);
+    }
+    if let Some(next) = discard_unrecognized::transform(&text) {
+        text = std::borrow::Cow::Owned(next);
+    }
+    text
 }
 
 /// The place of one branch the pre-flat scan found: the store holding it,
@@ -460,6 +688,13 @@ fn arm_sites(views: &crate::views::Views, primary: &Path, arm: Arm) -> Vec<Unmig
     match arm {
         Arm::MarkerName => marker_name::sites(views, primary),
         Arm::IndexPath => index_path::sites(primary),
+        Arm::MemberKeys | Arm::DiscardUnrecognized => content::sites(views, primary, arm),
+        Arm::LockDriver => lock_driver::sites(views, primary),
+        Arm::DigestsFormat => digests_format::sites(views, primary),
+        Arm::OpRecordSchema => op_record::sites(views, primary),
+        Arm::StartingStateRefs => starting_state_refs::sites(views, primary),
+        Arm::BranchRecords => branch_records::sites_found(views, primary),
+        Arm::HistoryUnset => history_unset::sites_found(views, primary),
     }
 }
 
@@ -521,6 +756,13 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
             None => match arm {
                 Arm::MarkerName => marker_name::migrate(&views, primary)?,
                 Arm::IndexPath => index_path::migrate(&views, primary)?,
+                Arm::MemberKeys | Arm::DiscardUnrecognized => content::migrate(&views, primary)?,
+                Arm::LockDriver => lock_driver::migrate(&views, primary)?,
+                Arm::DigestsFormat => digests_format::migrate(&views, primary)?,
+                Arm::OpRecordSchema => op_record::migrate(&views, primary)?,
+                Arm::StartingStateRefs => starting_state_refs::migrate(&views, primary)?,
+                Arm::BranchRecords => branch_records::migrate(&views, primary)?,
+                Arm::HistoryUnset => history_unset::migrate(&views, primary)?,
             },
         }
     }
@@ -538,11 +780,14 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
     Ok(crate::check::Verdict::Fail)
 }
 
-fn to_do(views: &crate::views::Views, primary: &Path, arm: Arm) -> Vec<Unmigrated> {
-    arm_sites(views, primary, arm)
-        .into_iter()
-        .filter(|site| !matches!(site.standing, Standing::Choice { .. }))
-        .collect()
+/// A line saying `arm` left the site at `place` as it was, and the line that
+/// clears why.
+fn withheld(arm: Arm, place: &Path, why: &str, line: &str) {
+    outln!(
+        "[withheld] {}: {}: {why}\n  {line}",
+        arm.token(),
+        place.display()
+    );
 }
 
 fn waiting_on(views: &crate::views::Views, primary: &Path, arm: Arm) -> Option<Arm> {
@@ -553,7 +798,7 @@ fn waiting_on(views: &crate::views::Views, primary: &Path, arm: Arm) -> Option<A
             continue;
         }
         seen.push(dep);
-        if !to_do(views, primary, dep).is_empty() {
+        if !arm_sites(views, primary, dep).is_empty() {
             return Some(dep);
         }
         pending.extend_from_slice(dep.after());
@@ -774,6 +1019,10 @@ mod tests {
         );
     }
 
+    fn edges(arm: Arm) -> Vec<Arm> {
+        arm.after().iter().chain(arm.needs()).copied().collect()
+    }
+
     #[test]
     fn every_removed_spelling_was_removed_at_or_after_the_floor() {
         for removal in removed_spellings::REMOVALS {
@@ -787,9 +1036,9 @@ mod tests {
     }
 
     #[test]
-    fn after_is_acyclic_and_choices_wait_on_arms_not_themselves() {
+    fn after_and_needs_together_are_acyclic() {
         fn reaches(from: Arm, target: Arm, seen: &mut Vec<Arm>) -> bool {
-            from.after().iter().any(|dep| {
+            edges(from).iter().any(|dep| {
                 *dep == target
                     || (!seen.contains(dep) && {
                         seen.push(*dep);
@@ -803,6 +1052,16 @@ mod tests {
                 "{} waits on itself",
                 arm.token()
             );
+        }
+    }
+
+    #[test]
+    fn the_run_order_lists_every_arm_after_the_arms_it_waits_on() {
+        for (at, arm) in Arm::ALL.iter().enumerate() {
+            for dep in edges(*arm) {
+                let before = Arm::ALL.iter().position(|held| *held == dep).unwrap();
+                assert!(before < at, "{} runs before {}", arm.token(), dep.token());
+            }
         }
     }
 

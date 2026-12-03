@@ -23,6 +23,10 @@ pub(super) enum Lifetime {
     UntilDropped,
 }
 
+/// The prefix of the refs an earlier release filed an abort's starting states
+/// under, which no current ref shares.
+pub(super) const EARLIER_PRE_ABORT_PREFIX: &str = "refs/rwv/pre-abort/";
+
 impl RwvRef {
     pub(super) const ALL: [Self; 3] = [Self::PreOp, Self::Backup, Self::Records];
 

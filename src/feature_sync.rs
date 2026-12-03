@@ -683,7 +683,7 @@ struct Planned {
 }
 
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    Manifest::from_toml_str(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
+    Manifest::at_commit(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Option<LockFile>> {
@@ -817,15 +817,21 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         .store_handle(vcs, dir)?
         .history()
         .text(&source, Manifest::FILE_NAME);
-    let source_text = source_manifest.as_ref().ok().cloned().flatten();
     let theirs = match source_manifest
         .map_err(anyhow::Error::from)
         .and_then(|text| {
             text.ok_or_else(|| crate::refusal::file_not_at(dir, &source, Manifest::FILE_NAME))
         })
-        .and_then(|text| Manifest::from_toml_str(&text))
-    {
+        .and_then(|text| {
+            match crate::migrate::recognize(crate::migrate::Subject::Manifest(&text)) {
+                Some(earlier) => Err(earlier.refusal(dir)),
+                None => Manifest::at_commit(&text),
+            }
+        }) {
         Ok(theirs) => Some(theirs),
+        Err(e) if crate::refusal::kind_of(&e) == Some(crate::refusal::RefusalKind::Unmigrated) => {
+            return Err(e)
+        }
         Err(e) => {
             let judging = State::UnparseableProjectAt
                 .of(&label)
@@ -833,7 +839,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 .subject(sync.source_name())
                 .listing([format!("{e:#}")])
                 .bind("<b>", sync.source_name())
-                .doctor_fix_for(source_text.as_deref(), sync.source_name())
+                .fixed_on_branch(sync.source_name())
                 .by_verb("sync")
                 .where_checked_out(vcs, views, dir, sync.source_name(), &sync.project)?;
             return Err(judging.judge(vcs).refused());
@@ -848,7 +854,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         .next();
     let base_manifest = base_commit
         .as_ref()
-        .and_then(|b| crate::land::base_manifest_at(vcs, dir, b));
+        .and_then(|b| crate::land::manifest_at(vcs, dir, b));
     let history = match &sync.from {
         SyncFrom::Target(_) => PinHistory::of(views, vcs, dir, &source)?.since(&head),
         SyncFrom::From(_) => PinHistory::default(),
@@ -996,8 +1002,8 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                     Integration::Merge => Act::Merge(source.clone()),
                 }
             }
-            Err(judged) => {
-                report.add(*judged);
+            Err(unsettled) => {
+                unsettled.into_report(&mut report)?;
                 Act::Nothing
             }
         }
@@ -1524,8 +1530,8 @@ fn plan_member(
                     Integration::Merge => Act::Merge(source.clone()),
                 }
             }
-            Err(judged) => {
-                report.add(*judged);
+            Err(unsettled) => {
+                unsettled.into_report(report)?;
                 Act::Nothing
             }
         }
@@ -2527,7 +2533,7 @@ fn integration_now(
     });
     let history =
         crate::set_history::governing(recorded, sync.history, repo.is_some(), scoped, vcs, views)
-            .map_err(|judged| judged.refused())?;
+            .map_err(crate::set_history::Unsettled::refused)?;
     let in_range = crate::set_history::merge_in_range(vcs, views, dir, head, source)?;
     let (how, merged) = crate::set_history::integration(history, in_range);
     if how == Integration::Merge {

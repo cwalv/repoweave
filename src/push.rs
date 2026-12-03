@@ -478,10 +478,7 @@ fn resolve(
                     .subject(&branch)
                     .listing([format!("{e:#}")])
                     .bind("<b>", &branch)
-                    .doctor_fix_for(
-                        crate::vcs::text_at(pvcs, &dir, tip.id(), Manifest::FILE_NAME).as_deref(),
-                        &branch,
-                    )
+                    .fixed_on_branch(&branch)
                     .by_verb("push")
                     .judge(pvcs)
                     .refused())

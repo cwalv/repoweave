@@ -103,9 +103,9 @@ refusals page lists the kind with a link and holds no entry for it.
 `explain::lookup` does not depend on which page carries an entry, so `rwv
 explain <kind>` and `rwv explain <kind>/<sub-kind>` resolve it either way.
 
-**A typed error can be a state of the table.** `PreSchemaManifest` reaches the
+**A typed error can be a state of the table.** `UnknownManifestKeys` reaches the
 funnel through `?`; `diagnosis::report_of` reads it as the judged line
-`unparseable-project here` for the project it was read in, named by the weave
+`unparseable-project unknown key` for the project it was read in, named by the weave
 root that `WorkspaceContext::resolve_unbound` finds from the manifest's
 directory. It stays a typed error for `rwv doctor`, which classifies a finding
 by it, and has no `RefusalKind`: a token naming a kind the table carries would

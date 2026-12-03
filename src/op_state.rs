@@ -1885,58 +1885,24 @@ pub fn discard_unreadable_record_at(workspace: &Path) -> String {
 
 fn unreadable_record(path: &StatePath, why: &str) -> anyhow::Error {
     let discard = discard_unreadable_record_at(path.dir());
-    let migrations = migrations_before_discard(path.dir());
-    let ends = if migrations.is_empty() {
-        format!(
-            "This ends the operation, removing the record and releasing what the operation \
-             holds; it moves nothing back and lists what it leaves:\n  {discard}"
-        )
-    } else {
-        format!(
-            "An earlier release left the workspace holding it, so it is migrated first, then \
-             the last line ends the operation, removing the record and releasing what the \
-             operation holds; it moves nothing back and lists what it leaves:\n  {}\n  \
-             {discard}",
-            migrations.join("\n  ")
-        )
-    };
     crate::refusal::refusal(
         RefusalKind::UnreadableOpRecord,
-        format!("the operation record at {path} cannot be read: {why}. {ends}"),
+        format!(
+            "the operation record at {path} cannot be read: {why}. This ends the operation, \
+             removing the record and releasing what the operation holds; it moves nothing back \
+             and lists what it leaves:\n  {discard}"
+        ),
     )
 }
 
-/// The migrations an earlier release's workspace at `dir` needs before the
-/// discard there can run and name every member it leaves: its marker, which
-/// the primary migrates, then each manifest of a project repo stopped in no
-/// VCS operation, which it migrates itself. A stopped project repo is listed
-/// by the discard whatever its manifest holds.
-fn migrations_before_discard(dir: &Path) -> Vec<String> {
-    let mut verbs = Vec::new();
-    let marker = crate::workspace::WorkweaveMarker::path_in(dir);
-    let unmigrated_marker = marker.read_to_string().is_ok_and(|text| {
-        crate::migrate::recognize(crate::migrate::Subject::Marker { text: &text, dir }).is_some()
-    });
-    if unmigrated_marker {
-        verbs.push(format!(
-            "rwv -C {} doctor --migrate",
-            crate::workspace::quoted(dir)
-        ));
-    }
-    let vcs = crate::vcs::project_vcs();
-    let views = crate::views::Views::new();
-    let earlier_manifest = crate::workspace::discover_projects(dir)
-        .iter()
-        .map(|project| crate::workspace::project_dir(dir, project))
-        .filter(|project_dir| views.mid_operation(&*vcs, project_dir).is_none())
-        .filter_map(|project_dir| {
-            std::fs::read_to_string(project_dir.join(crate::manifest::Manifest::FILE_NAME)).ok()
-        })
-        .any(|text| !crate::manifest::pre_schema_keys(&text).is_empty());
-    if earlier_manifest {
-        verbs.push(doctor_fix_in(dir));
-    }
-    verbs
+/// Whether `failure` is a refusal over an operation record or lease that
+/// cannot be read, whoever wrote it: the state `rwv abort
+/// --discard-unreadable-record` ends.
+pub(crate) fn is_unreadable_state(failure: &anyhow::Error) -> bool {
+    matches!(
+        crate::refusal::kind_of(failure),
+        Some(RefusalKind::UnreadableOpRecord | RefusalKind::UnreadableOpLease)
+    ) || crate::refusal::kind_of(failure) == Some(RefusalKind::Unmigrated)
 }
 
 /// The line that releases what the workspace at `gone`, no longer there,
@@ -1989,11 +1955,10 @@ pub fn holding(workspace: &Path) -> Option<Holding> {
             abort: abort_command_at(&owner),
         },
         Ok(None) => Holding::EndedBy(vec![doctor_fix_in(workspace)]),
-        Err(_) => {
-            let mut lines = migrations_before_discard(&owner);
-            lines.push(discard_unreadable_record_at(&owner));
-            Holding::EndedBy(lines)
+        Err(e) if crate::refusal::kind_of(&e) == Some(RefusalKind::Unmigrated) => {
+            Holding::EndedBy(vec!["rwv doctor --migrate".to_owned()])
         }
+        Err(_) => Holding::EndedBy(vec![discard_unreadable_record_at(&owner)]),
     })
 }
 
@@ -2025,6 +1990,9 @@ fn refuse_other_schema(path: &StatePath, json: &str) -> anyhow::Result<()> {
     if record.get("schema").and_then(serde_json::Value::as_u64) == Some(u64::from(OP_RECORD_SCHEMA))
     {
         return Ok(());
+    }
+    if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::OpRecord(json)) {
+        return Err(earlier.refusal(&path.reported()));
     }
     let writer = writer_of(json);
     let schema = match record.get("schema") {
@@ -2508,6 +2476,11 @@ pub fn read_lease(workspace_dir: &Path) -> anyhow::Result<Option<LeaseRecord>> {
     } else {
         None
     };
+    if shape_error.is_none() {
+        if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::OpLease(&json)) {
+            return Err(earlier.refusal(&path.reported()));
+        }
+    }
     let why = if key_is_text("id") && key_is_text("owner") {
         let detail = match &shape_error {
             Some(e) => format!("in a shape this release does not read ({e:#})"),
@@ -3471,7 +3444,7 @@ mod tests {
     }
 
     #[test]
-    fn a_record_of_the_released_eighth_schema_is_refused_naming_its_writer_and_the_discard() {
+    fn a_record_of_the_released_eighth_schema_is_refused_through_the_registry() {
         let tmp = crate::tempdir().unwrap();
         let d = serde_json::Value::from(tmp.path().display().to_string());
         std::fs::write(
@@ -3487,19 +3460,18 @@ mod tests {
         let refused = read_owner(tmp.path()).unwrap_err();
         assert_eq!(
             crate::refusal::kind_of(&refused),
-            Some(RefusalKind::UnreadableOpRecord)
+            Some(RefusalKind::Unmigrated)
         );
         let message = format!("{refused:#}");
         assert!(
-            message.contains("0.26.1")
-                && message.contains("record schema 8")
-                && message.contains(&discard_unreadable_record_at(tmp.path())),
+            message.contains("unmigrated op-record-schema")
+                && message.contains("rwv doctor --migrate"),
             "{message}"
         );
     }
 
     #[test]
-    fn a_record_of_an_older_schema_is_refused_by_every_reader_naming_its_release() {
+    fn a_record_with_no_schema_is_refused_by_every_reader_through_the_registry() {
         let tmp = crate::tempdir().unwrap();
         a_record_in(tmp.path(), "");
         for refused in [
@@ -3509,13 +3481,12 @@ mod tests {
             let refused = refused.unwrap_err();
             assert_eq!(
                 crate::refusal::kind_of(&refused),
-                Some(RefusalKind::UnreadableOpRecord)
+                Some(RefusalKind::Unmigrated)
             );
             let message = format!("{refused:#}");
             assert!(
-                message.contains("an rwv release that records no version")
-                    && message.contains("resumes or aborts it")
-                    && message.contains(&discard_unreadable_record_at(tmp.path())),
+                message.contains("unmigrated op-record-schema")
+                    && message.contains("rwv doctor --migrate"),
                 "{message}"
             );
         }
@@ -4630,12 +4601,17 @@ mod tests {
     }
 
     #[test]
-    fn a_lease_with_no_schema_is_named_as_another_releases() {
+    fn a_lease_with_no_schema_is_refused_through_the_registry() {
         let tmp = crate::tempdir().unwrap();
         let refused = planted_lease(tmp.path(), r#"{"id": "1", "owner": "/owner/ws"}"#);
+        assert_eq!(
+            crate::refusal::kind_of(&refused),
+            Some(RefusalKind::Unmigrated)
+        );
         let message = format!("{refused:#}");
         assert!(
-            message.contains("an rwv release that records no version in it wrote it"),
+            message.contains("unmigrated op-record-schema")
+                && message.contains("rwv doctor --migrate"),
             "{message}"
         );
     }

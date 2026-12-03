@@ -158,6 +158,8 @@ fn read_ledger(state_dir: &Path) -> anyhow::Result<Ledger> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerFault {
     pub cause: String,
+    /// An earlier release wrote it: the registry names what migrates it.
+    pub earlier: Option<crate::migrate::Earlier>,
     /// It names a field or a value this rwv does not know: a newer rwv wrote
     /// it, and rebuilding it would discard what that rwv recorded.
     pub newer: bool,
@@ -172,19 +174,32 @@ impl std::fmt::Display for LedgerFault {
 fn parse_ledger(state_dir: &Path) -> Result<Ledger, LedgerFault> {
     let malformed = |cause: String| LedgerFault {
         cause,
+        earlier: None,
         newer: false,
     };
     match ledger_path(state_dir).read_to_string() {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ledger::default()),
         Err(e) => Err(malformed(format!("read failed: {e:#}"))),
-        Ok(text) => {
-            crate::known_schema::from_json::<Ledger>(&text).map_err(|unread| match unread {
+        Ok(text) => crate::known_schema::from_json::<Ledger>(&text).map_err(|unread| {
+            if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::Ledger(&text))
+            {
+                return LedgerFault {
+                    cause: unread.cause().to_string(),
+                    earlier: Some(earlier),
+                    newer: false,
+                };
+            }
+            match unread {
                 crate::known_schema::Unread::Newer(cause) if Ledger::holds_a_field_of(&text) => {
-                    LedgerFault { cause, newer: true }
+                    LedgerFault {
+                        cause,
+                        earlier: None,
+                        newer: true,
+                    }
                 }
                 unread => malformed(format!("parse failed: {}", unread.cause())),
-            })
-        }
+            }
+        }),
     }
 }
 
@@ -196,6 +211,9 @@ pub fn require_readable_ledger(state_dir: &Path) -> anyhow::Result<()> {
 
 /// The refusal every reader of an unreadable ledger at `state_dir` gives.
 pub fn unreadable_refusal(state_dir: &Path, fault: &LedgerFault) -> anyhow::Error {
+    if let Some(earlier) = fault.earlier {
+        return earlier.refusal(&ledger_path(state_dir).reported());
+    }
     if fault.newer {
         return crate::refusal::refusing(
             RefusalKind::UnreadableOwnedState,
@@ -240,13 +258,18 @@ struct Ledger {
 
 impl Ledger {
     /// Whether `text` is an object naming a field this ledger has. Every
-    /// ledger since this shape writes `generated`; the flat map of file names
-    /// an earlier release wrote names none, and is no newer rwv's.
+    /// ledger since this shape writes `generated`; a flat map of file names
+    /// names none, and is no newer rwv's.
     fn holds_a_field_of(text: &str) -> bool {
         let fields = crate::integration::settings_struct_keys::<Ledger>();
         serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text)
             .is_ok_and(|held| held.keys().any(|key| fields.contains(&key.as_str())))
     }
+}
+
+/// Whether `text` is a JSON object naming a field of the ledger.
+pub(crate) fn names_a_ledger_field(text: &str) -> bool {
+    Ledger::holds_a_field_of(text)
 }
 
 /// Where `dir`'s ledger lives.
@@ -878,13 +901,17 @@ pub fn forget_owned_digest(dir: &Path, file_name: &str) -> anyhow::Result<()> {
 pub fn reset_unreadable_ledger(dir: &Path) -> anyhow::Result<Option<LedgerFault>> {
     match unreadable_ledger(dir) {
         None => return Ok(None),
-        Some(fault) if fault.newer => return Err(unreadable_refusal(dir, &fault)),
+        Some(fault) if fault.newer || fault.earlier.is_some() => {
+            return Err(unreadable_refusal(dir, &fault))
+        }
         Some(_) => {}
     }
     LedgerClaim::hold(dir, |claim| {
         let fault_under_claim = unreadable_ledger_for_edit(claim);
         match &fault_under_claim {
-            Some(fault) if fault.newer => return Err(unreadable_refusal(dir, fault)),
+            Some(fault) if fault.newer || fault.earlier.is_some() => {
+                return Err(unreadable_refusal(dir, fault))
+            }
             Some(_) => write_owned_digests(claim, &Ledger::default())?,
             None => {}
         }
@@ -1297,16 +1324,22 @@ mod tests {
     }
 
     #[test]
-    fn the_flat_map_an_earlier_release_wrote_is_rebuilt_not_refused_as_newer() {
+    fn the_flat_map_an_earlier_release_wrote_is_migrated_not_rebuilt_or_refused_as_newer() {
         let tmp = crate::tempdir().unwrap();
-        std::fs::write(
-            tmp.path().join(OWNED_DIGESTS_FILE),
-            r#"{"Cargo.lock":"sha256:00"}"#,
-        )
-        .unwrap();
-        assert!(unreadable_ledger(tmp.path()).is_some_and(|fault| !fault.newer));
-        assert!(reset_unreadable_ledger(tmp.path()).unwrap().is_some());
-        assert_eq!(unreadable_ledger(tmp.path()), None);
+        let path = tmp.path().join(OWNED_DIGESTS_FILE);
+        let flat = r#"{"Cargo.lock":"sha256:00"}"#;
+        std::fs::write(&path, flat).unwrap();
+        assert!(unreadable_ledger(tmp.path())
+            .is_some_and(|fault| !fault.newer && fault.earlier.is_some()));
+        let refused = reset_unreadable_ledger(tmp.path()).unwrap_err();
+        assert_eq!(
+            crate::refusal::kind_of(&refused),
+            Some(RefusalKind::Unmigrated),
+            "{refused:#}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), flat);
+        let refused = read_owned_digests(tmp.path()).unwrap_err();
+        assert!(format!("{refused:#}").contains("rwv doctor --migrate"));
     }
 
     #[test]

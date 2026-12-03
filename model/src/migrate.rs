@@ -112,6 +112,131 @@ const fn bit(arm: u8) -> u16 {
     1 << arm
 }
 
+/// The kinds of arm the explorer models. The code maps each of its arms to
+/// one, and each of these to the arms it stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shape {
+    /// A marker given its name from the records.
+    Names,
+    /// The index moved to where it is kept now.
+    Index,
+    /// A choice printed for an old operation record, once the workspace's
+    /// content is migrated, and withheld from the refs until none stands.
+    ChoiceAfterHolds,
+    /// Starting-state refs kept as restore points, after the records.
+    RefsAfterRecords,
+    /// A tracked file's transform, committed alone, then the working file.
+    CommittedContent,
+    /// A machine-local file replaced in place.
+    UncommittedContent,
+    /// Configuration a clone shares.
+    Config,
+    /// A weave branch's record, written where none stands.
+    Record,
+    /// A choice printed once the arms its verb reads are clear.
+    ChoiceWithNeeds,
+}
+
+impl Shape {
+    pub const ALL: [Shape; ARMS as usize] = [
+        Shape::Names,
+        Shape::Index,
+        Shape::ChoiceAfterHolds,
+        Shape::RefsAfterRecords,
+        Shape::CommittedContent,
+        Shape::Config,
+        Shape::UncommittedContent,
+        Shape::Record,
+        Shape::ChoiceWithNeeds,
+    ];
+
+    fn arm(self) -> u8 {
+        match self {
+            Shape::Names => MARKER,
+            Shape::Index => INDEX,
+            Shape::ChoiceAfterHolds => OP_RECORD,
+            Shape::RefsAfterRecords => REFS,
+            Shape::CommittedContent => CONTENT,
+            Shape::Config => DRIVER,
+            Shape::UncommittedContent => LEDGER,
+            Shape::Record => RECORDS,
+            Shape::ChoiceWithNeeds => HISTORY,
+        }
+    }
+
+    fn of(arm: u8) -> Shape {
+        Shape::ALL
+            .into_iter()
+            .find(|shape| shape.arm() == arm)
+            .expect("every arm has a shape")
+    }
+
+    fn shapes(set: u16) -> Vec<Shape> {
+        Shape::ALL
+            .into_iter()
+            .filter(|shape| set & bit(shape.arm()) != 0)
+            .collect()
+    }
+
+    /// The shapes whose sites must be clear before this shape's run,
+    /// transitively.
+    pub fn after(self) -> Vec<Shape> {
+        Self::shapes(after(self.arm()))
+    }
+
+    /// The shapes a choice of this shape's verb reads.
+    pub fn needs(self) -> Vec<Shape> {
+        Self::shapes(needs(self.arm()))
+    }
+
+    /// The test pause points the code passes between this shape's writes,
+    /// in the order of its steps.
+    pub fn pauses(self) -> &'static [&'static str] {
+        match self {
+            Shape::Names => &["migrate:marker-name:marker"],
+            Shape::Index => &["migrate:index-path:index", "migrate:index-path:old-file"],
+            Shape::ChoiceAfterHolds | Shape::ChoiceWithNeeds => &[],
+            Shape::RefsAfterRecords => &["migrate:starting-state-refs:ref"],
+            Shape::CommittedContent => &["migrate:member-keys:manifest"],
+            Shape::Config => &[
+                "migrate:lock-driver:declaration",
+                "migrate:lock-driver:definition",
+            ],
+            Shape::UncommittedContent => &["migrate:digests-format:ledger"],
+            Shape::Record => &["migrate:branch-records:record"],
+        }
+    }
+
+    /// What the explorer's steps of this shape write, one per step.
+    pub fn steps(self) -> &'static [&'static str] {
+        match self {
+            Shape::Names => &["marker written with its name"],
+            Shape::Index => &["the new index written", "the old index file removed"],
+            Shape::ChoiceAfterHolds | Shape::ChoiceWithNeeds => &[],
+            Shape::RefsAfterRecords => &["restore point taken", "starting-state ref dropped"],
+            Shape::CommittedContent => &[
+                "HEAD's transform committed",
+                "staged text transformed",
+                "working file transformed",
+            ],
+            Shape::Config => &[
+                "the current driver definition installed",
+                "the superseded driver keys unset",
+            ],
+            Shape::UncommittedContent => &["ledger replaced"],
+            Shape::Record => &["record written"],
+        }
+    }
+
+    /// The shape the explorer holds for the arm named `name`.
+    pub fn named(name: &str) -> Option<Shape> {
+        NAMES
+            .iter()
+            .position(|held| *held == name)
+            .map(|arm| Shape::of(arm as u8))
+    }
+}
+
 /// The arms whose sites must be clear before the arm runs, transitively.
 fn after(arm: u8) -> u16 {
     match arm {
@@ -123,10 +248,11 @@ fn after(arm: u8) -> u16 {
     }
 }
 
-/// The arms a printed choice's verb reads.
+/// The arms a printed choice's verb reads. An arm that prints no choice
+/// needs none.
 fn needs(arm: u8) -> u16 {
     match arm {
-        MARKER => bit(INDEX),
+        MARKER | INDEX | REFS | CONTENT | DRIVER | LEDGER | RECORDS => 0,
         OP_RECORD => bit(CONTENT),
         _ => bit(CONTENT) | bit(DRIVER) | bit(LEDGER) | bit(RECORDS),
     }
@@ -286,7 +412,7 @@ fn site(cfg: &Cfg, s: &mut S, arm: u8, i: usize, sub: u8) -> Site {
             if name_available(s, i) {
                 wrote(cfg, s, arm, i);
                 s.ws[i].marker = Marker::Current;
-                Site::Wrote(format!("{place}: marker written with its name"), None)
+                Site::Wrote(format!("{place}: {}", Shape::Names.steps()[0]), None)
             } else {
                 Site::Skip
             }
@@ -305,11 +431,11 @@ fn site(cfg: &Cfg, s: &mut S, arm: u8, i: usize, sub: u8) -> Site {
             match (cfg.mutants.old_file_first, sub) {
                 (false, 0) => {
                     list(cfg, s);
-                    Site::Wrote("the new index written".into(), Some(1))
+                    Site::Wrote(Shape::Index.steps()[0].into(), Some(1))
                 }
                 (false, _) => {
                     remove(cfg, s);
-                    Site::Wrote("the old index file removed".into(), None)
+                    Site::Wrote(Shape::Index.steps()[1].into(), None)
                 }
                 (true, 0) => {
                     remove(cfg, s);
@@ -329,23 +455,35 @@ fn site(cfg: &Cfg, s: &mut S, arm: u8, i: usize, sub: u8) -> Site {
             if sub == 0 && (cfg.mutants.second_restore_point || s.ws[i].restore_points == 0) {
                 wrote(cfg, s, arm, i);
                 s.ws[i].restore_points += 1;
-                return Site::Wrote(format!("{place}: restore point taken"), Some(1));
+                return Site::Wrote(
+                    format!("{place}: {}", Shape::RefsAfterRecords.steps()[0]),
+                    Some(1),
+                );
             }
             wrote(cfg, s, arm, i);
             s.ws[i].refs = false;
-            Site::Wrote(format!("{place}: starting-state ref dropped"), None)
+            Site::Wrote(
+                format!("{place}: {}", Shape::RefsAfterRecords.steps()[1]),
+                None,
+            )
         }
         CONTENT => {
             let w = s.ws[i];
             if sub == 0 && !w.head_new {
                 wrote(cfg, s, arm, i);
                 s.ws[i].head_new = true;
-                return Site::Wrote(format!("{place}: HEAD's transform committed"), Some(1));
+                return Site::Wrote(
+                    format!("{place}: {}", Shape::CommittedContent.steps()[0]),
+                    Some(1),
+                );
             }
             if sub <= 1 && w.staged == Staged::Old {
                 wrote(cfg, s, arm, i);
                 s.ws[i].staged = Staged::New;
-                return Site::Wrote(format!("{place}: staged text transformed"), Some(2));
+                return Site::Wrote(
+                    format!("{place}: {}", Shape::CommittedContent.steps()[1]),
+                    Some(2),
+                );
             }
             if s.ws[i].work_new {
                 return Site::Skip;
@@ -356,25 +494,31 @@ fn site(cfg: &Cfg, s: &mut S, arm: u8, i: usize, sub: u8) -> Site {
             if cfg.mutants.working_from_head {
                 w.work_edit = false;
             }
-            Site::Wrote(format!("{place}: working file transformed"), None)
+            Site::Wrote(
+                format!("{place}: {}", Shape::CommittedContent.steps()[2]),
+                None,
+            )
         }
         DRIVER => {
             if s.driver == 0 {
                 wrote(cfg, s, arm, 0);
                 s.driver = 1;
-                return Site::Wrote("the current driver definition installed".into(), Some(1));
+                return Site::Wrote(Shape::Config.steps()[0].into(), Some(1));
             }
             if s.driver == 1 {
                 wrote(cfg, s, arm, 0);
                 s.driver = 2;
-                return Site::Wrote("the superseded driver keys unset".into(), None);
+                return Site::Wrote(Shape::Config.steps()[1].into(), None);
             }
             Site::Skip
         }
         LEDGER => {
             wrote(cfg, s, arm, i);
             s.ws[i].ledger_new = true;
-            Site::Wrote(format!("{place}: ledger replaced"), None)
+            Site::Wrote(
+                format!("{place}: {}", Shape::UncommittedContent.steps()[0]),
+                None,
+            )
         }
         RECORDS => {
             if i > 0 && !s.ws[i].listed {
@@ -382,7 +526,7 @@ fn site(cfg: &Cfg, s: &mut S, arm: u8, i: usize, sub: u8) -> Site {
             }
             wrote(cfg, s, arm, i);
             s.ws[i].record = true;
-            Site::Wrote(format!("{place}: record written"), None)
+            Site::Wrote(format!("{place}: {}", Shape::Record.steps()[0]), None)
         }
         _ => {
             print_choice(cfg, s, arm, i);

@@ -108,7 +108,7 @@ pub(crate) fn committed_files(
         .and_then(|text| {
             text.ok_or_else(|| crate::refusal::file_not_at(dir, at.id(), Manifest::FILE_NAME))
         })
-        .and_then(|text| Manifest::from_toml_str(&text));
+        .and_then(|text| Manifest::at_commit(&text));
     let lock = match history.text(at.id(), LockFile::FILE_NAME)? {
         Some(text) => Some(LockFile::from_json_str(&text)?),
         None => None,

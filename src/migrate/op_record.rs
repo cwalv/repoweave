@@ -1,0 +1,118 @@
+use super::{content, locate, Arm, Earlier, Standing, Unmigrated};
+use crate::op_state::{discard_unreadable_record_at, LeaseRecord, OwnerRecord};
+use std::path::{Path, PathBuf};
+
+/// The schema 0.26 wrote its operation records in.
+const PREVIOUS_RECORD_SCHEMA: u64 = 8;
+
+fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    match serde_json::from_str(json).ok()? {
+        serde_json::Value::Object(held) => Some(held),
+        _ => None,
+    }
+}
+
+fn names(held: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> bool {
+    keys.iter()
+        .all(|key| held.get(*key).is_some_and(serde_json::Value::is_string))
+}
+
+/// An operation record with no schema, or in the schema before the current
+/// one.
+pub(super) fn recognizes_record(json: &str) -> bool {
+    object(json).is_some_and(|held| {
+        names(&held, &["id", "verb"])
+            && held
+                .get("schema")
+                .is_none_or(|schema| schema.as_u64() == Some(PREVIOUS_RECORD_SCHEMA))
+    })
+}
+
+/// An operation lease with no schema.
+pub(super) fn recognizes_lease(json: &str) -> bool {
+    object(json).is_some_and(|held| names(&held, &["id", "owner"]) && !held.contains_key("schema"))
+}
+
+struct Site {
+    workspace: PathBuf,
+    place: PathBuf,
+}
+
+fn workspaces(views: &crate::views::Views, primary: &Path) -> Vec<PathBuf> {
+    let mut found = vec![primary.to_path_buf()];
+    for checkout in locate::checkouts(views, primary) {
+        if !found.contains(&checkout.workspace) {
+            found.push(checkout.workspace);
+        }
+    }
+    found
+}
+
+fn found_in(workspace: &Path) -> Vec<Site> {
+    let record = OwnerRecord::path_in(workspace);
+    let lease = LeaseRecord::path_in(workspace);
+    let mut sites = Vec::new();
+    if record
+        .read_to_string()
+        .is_ok_and(|json| recognizes_record(&json))
+    {
+        sites.push(Site {
+            workspace: workspace.to_path_buf(),
+            place: record.reported(),
+        });
+    }
+    if lease
+        .read_to_string()
+        .is_ok_and(|json| recognizes_lease(&json))
+    {
+        sites.push(Site {
+            workspace: workspace.to_path_buf(),
+            place: lease.reported(),
+        });
+    }
+    sites
+}
+
+fn all(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
+    workspaces(views, primary)
+        .iter()
+        .flat_map(|workspace| found_in(workspace))
+        .collect()
+}
+
+pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
+    all(views, primary)
+        .into_iter()
+        .map(|site| {
+            Unmigrated::at(
+                Earlier::Arm(Arm::OpRecordSchema),
+                &site.place,
+                Standing::Choice {
+                    line: discard_unreadable_record_at(&site.workspace),
+                },
+            )
+        })
+        .collect()
+}
+
+/// Print each line that ends an old operation, for the workspaces whose
+/// manifests no longer wait on `member-keys`.
+pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
+    for site in all(views, primary) {
+        if let Some(blocker) = content::pending_in(views, primary, &site.workspace) {
+            super::withheld(
+                Arm::OpRecordSchema,
+                &site.place,
+                &format!("waiting on {}", blocker.token()),
+                "rwv doctor --migrate",
+            );
+            continue;
+        }
+        outln!(
+            "[choice] op-record-schema: {}\n  {}",
+            site.place.display(),
+            discard_unreadable_record_at(&site.workspace)
+        );
+    }
+    Ok(())
+}

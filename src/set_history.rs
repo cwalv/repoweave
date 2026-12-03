@@ -246,72 +246,50 @@ pub(crate) fn governing(
     scoped: impl Fn(crate::diagnosis::State) -> crate::diagnosis::Judging,
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
-) -> Result<History, Box<crate::diagnosis::Judged>> {
-    use crate::diagnosis::{Form, State};
+) -> Result<History, Unsettled> {
     if let Some(judged) = contradicted(recorded, one_run, member, &scoped, vcs, views) {
-        return Err(Box::new(judged));
+        return Err(Unsettled::Judged(Box::new(judged)));
     }
-    let set = if member {
-        Form::C23SetHistoryRepo
-    } else {
-        Form::C23SetHistory
-    };
     match (recorded, one_run) {
         (Some(recorded), _) => Ok(recorded),
         (None, Some(one_run)) => Ok(one_run),
         (None, None) => {
-            let judging =
-                scoped(State::HistoryUnset).subject("the target records no history for it");
-            let judging = match feature_chain_root(views, &judging) {
-                Some(root) => match (root.history, root.unset_links.is_empty()) {
-                    (Some(history), false) => {
-                        let repo = judging
-                            .bound("<m>")
-                            .map(|m| format!(" --repo {m}"))
-                            .unwrap_or_default();
-                        let lines = root
-                            .unset_links
-                            .iter()
-                            .map(|(_, workspace)| {
-                                crate::diagnosis::in_workspace(
-                                    &format!("rwv branch set-history {history}{repo}"),
-                                    workspace,
-                                )
-                            })
-                            .collect();
-                        judging
-                            .bind("<h>", history)
-                            .with_chain_lines(lines)
-                            .only_forms(&[
-                                Form::C23OneRun,
-                                if member {
-                                    Form::C23ChainSetHistoryRepo
-                                } else {
-                                    Form::C23ChainSetHistory
-                                },
-                            ])
-                    }
-                    (Some(history), true) => {
-                        judging.bind("<h>", history).only_forms(&[Form::C23OneRun])
-                    }
-                    (None, _) => judging
-                        .on_chain_root(&root.branch, root.workspace)
-                        .only_forms(&[
-                            Form::C23OneRun,
-                            if member {
-                                Form::C23RootSetHistoryRepo
-                            } else {
-                                Form::C23RootSetHistory
-                            },
-                        ]),
-                },
-                None => judging.on_target(vcs, views).only_forms(&[
-                    Form::C23SetHistory,
-                    set,
-                    Form::C23Rerun,
-                ]),
-            };
-            Err(Box::new(judging.judge(vcs)))
+            let judging = scoped(crate::diagnosis::State::HistoryContradicted);
+            let at = judging.bound("<records>").or(judging.bound("<T>"));
+            let earlier = crate::migrate::recognize(crate::migrate::Subject::History(None))
+                .expect("a target that records no history is unset");
+            Err(Unsettled::Earlier(
+                earlier.refusal(std::path::Path::new(at.unwrap_or("the target"))),
+            ))
+        }
+    }
+}
+
+/// Why no setting governs a repo's integration.
+pub(crate) enum Unsettled {
+    /// A judged refusal: `--history` against what the target records.
+    Judged(Box<crate::diagnosis::Judged>),
+    /// The target records no history, which the registry names.
+    Earlier(anyhow::Error),
+}
+
+impl Unsettled {
+    pub(crate) fn refused(self) -> anyhow::Error {
+        match self {
+            Self::Judged(judged) => judged.refused(),
+            Self::Earlier(refusal) => refusal,
+        }
+    }
+
+    /// Take a judged refusal into `report` beside the rest; the registry's
+    /// refusal stands alone and comes back.
+    pub(crate) fn into_report(self, report: &mut crate::diagnosis::Report) -> anyhow::Result<()> {
+        match self {
+            Self::Judged(judged) => {
+                report.add(*judged);
+                Ok(())
+            }
+            Self::Earlier(refusal) => Err(refusal),
         }
     }
 }
@@ -319,25 +297,6 @@ pub(crate) fn governing(
 struct ChainRoot {
     branch: String,
     history: Option<History>,
-    workspace: Option<std::path::PathBuf>,
-    unset_links: Vec<(String, std::path::PathBuf)>,
-}
-
-/// Where the judged target is a feature, the branch its chain of landing
-/// records ends on and what that records for the judged repo.
-fn feature_chain_root(
-    views: &crate::views::Views,
-    judging: &crate::diagnosis::Judging,
-) -> Option<ChainRoot> {
-    let records_dir = std::path::Path::new(judging.bound("<records>")?);
-    let target = judging.bound("<T>")?;
-    chain_root(
-        crate::vcs::project_vcs().as_ref(),
-        views,
-        records_dir,
-        target,
-        judging.bound("<m>"),
-    )
 }
 
 fn history_on(
@@ -355,7 +314,7 @@ fn history_on(
         .find(|b| b.local && b.name == branch)?
         .tip;
     let manifest = crate::vcs::text_at(vcs, dir, &tip, Manifest::FILE_NAME)
-        .and_then(|text| Manifest::from_toml_str(&text).ok())?;
+        .and_then(|text| Manifest::at_commit(&text).ok())?;
     match member {
         Some(member) => manifest
             .iter_entries()
@@ -379,33 +338,12 @@ fn chain_root(
     if !matches!(view.lookup(&at), Lookup::Value(Record::Feature { .. })) {
         return None;
     }
-    let mut links = vec![at.clone()];
     while let Lookup::Value(Record::Feature { target, .. }) = view.lookup(&at) {
         at = target;
-        if matches!(view.lookup(&at), Lookup::Value(Record::Feature { .. })) {
-            links.push(at.clone());
-        }
     }
-    let history = history_on(vcs, views, records_dir, at.as_str(), member);
-    let unset_links = match history {
-        Some(_) => links
-            .iter()
-            .rev()
-            .filter(|link| history_on(vcs, views, records_dir, link.as_str(), member).is_none())
-            .filter_map(|link| {
-                Some((
-                    link.as_str().to_owned(),
-                    crate::diagnosis::workspace_holding(vcs, views, records_dir, link.as_str())?,
-                ))
-            })
-            .collect(),
-        None => Vec::new(),
-    };
     Some(ChainRoot {
+        history: history_on(vcs, views, records_dir, at.as_str(), member),
         branch: at.as_str().to_owned(),
-        history,
-        workspace: crate::diagnosis::workspace_holding(vcs, views, records_dir, at.as_str()),
-        unset_links,
     })
 }
 
@@ -427,7 +365,7 @@ pub(crate) fn unset_history_advisory(
         .find(|b| b.name == target.as_str())?
         .tip;
     let text = crate::vcs::text_at(vcs, project_dir, &tip, Manifest::FILE_NAME)?;
-    if Manifest::from_toml_str(&text).ok()?.history.is_some() {
+    if Manifest::at_commit(&text).ok()?.history.is_some() {
         return None;
     }
     let fix = match root.history {

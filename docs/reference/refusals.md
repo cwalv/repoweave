@@ -424,7 +424,6 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `unset` | integrating this repo needs more than a fast-forward, and the branch it moves into records no `history` for it: neither the member's own nor the top-level one | a verb that takes a target's work in or lands work into it, where a fast-forward does not do it |
 | `contradicted` | the run names a `history` for one run, and the branch it moves into records another for this repo | a verb that takes a target's work in or lands work into it, run with a `history` for one run |
 | `not fast-forward` | the branch records `ff-only` for this repo, and the landing is not a fast-forward: the target has work the source has not taken in | a landing into a branch that records `ff-only` |
 
@@ -432,14 +431,6 @@ The others follow.
 
 | State | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|---|
-| `unset` | C23a: for this run alone, say how `<T>` accepts landings, as one of `linear`, `merge` or `ff-only`; nothing is recorded | rerun with `--history <h>` | here | records nothing |
-| `unset` | C23b: record it for good where the chain `<T>` lands into ends, on `<R>`; this does not unblock this run, which `--history` does, since `<T>` takes the record in only by `rwv sync` | `rwv branch set-history <h>` | a workspace on `<R>` | records only |
-| `unset` | C23b: record it for good where the chain `<T>` lands into ends, on `<R>`; this does not unblock this run, which `--history` does, since `<T>` takes the record in only by `rwv sync` | `rwv branch set-history <h> --repo <m>` | a workspace on `<R>` | records only |
-| `unset` | C23c: record `<h>` for good on each link of the chain `<T>` lands into that records nothing, root side first, so each landing compares `<h>` with `<h>`; this does not unblock this run, which `--history` does, since a link takes the record in only by `rwv sync` | `rwv branch set-history <h>` | any workspace | records only |
-| `unset` | C23c: record `<h>` for good on each link of the chain `<T>` lands into that records nothing, root side first, so each landing compares `<h>` with `<h>`; this does not unblock this run, which `--history` does, since a link takes the record in only by `rwv sync` | `rwv branch set-history <h> --repo <m>` | any workspace | records only |
-| `unset` | C23: say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only` | `rwv branch set-history <h>` | a workspace on `<T>` | records only |
-| `unset` | C23: say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only` | `rwv branch set-history <h> --repo <m>` | a workspace on `<T>` | records only |
-| `unset` | C23: say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only` | rerun with `--history <h>` | here | records only |
 | `contradicted` | C23: say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only` | `rwv branch set-history <h>` | a workspace on `<T>` | records only |
 | `contradicted` | C23: say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only` | `rwv branch set-history <h> --repo <m>` | a workspace on `<T>` | records only |
 | `contradicted` | integrate by the setting the branch records | rerun without `--history` | here | nothing changes |
@@ -1115,18 +1106,6 @@ there.
 |---|---|---|---|
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 
-### `unparseable-project/here`
-
-**Means.** the project's `rwv.toml` at the checked-out tip names member-entry keys an earlier release wrote, each listed with the key that replaces it
-
-**Refused by.** every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip the project with a warning
-
-**Choices.**
-
-| Choice | Spelled | Where | Keeps work because |
-|---|---|---|---|
-| rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | here | commits only the rewrite; other edits stay uncommitted |
-
 ### `unparseable-project/unknown key`
 
 **Means.** the project's `rwv.toml` holds keys it does not take, in any table at any depth, and would load without them: each a typo, or written by a newer rwv; each is listed where it stands, with the verb that writes the key it is nearest to, filled with the value written under it
@@ -1141,15 +1120,11 @@ there.
 
 ### `unparseable-project/at`
 
-**Means.** the `rwv.toml` at the tip of a live branch the verb acts on, not the checked-out one, names member-entry keys an earlier release wrote or does not parse, with the parser's error. `rwv doctor --fix` is offered for the keys an earlier release wrote; any other cause is fixed by a commit on that branch
+**Means.** the `rwv.toml` at the tip of a live branch the verb acts on, not the checked-out one, does not parse, with the parser's error; a commit on that branch fixes it
 
 **Refused by.** the verbs that act on that branch
 
-**Choices.**
-
-| Choice | Spelled | Where | Keeps work because |
-|---|---|---|---|
-| rewrite the keys an earlier release wrote, committing only that | `rwv doctor --fix` | where `<b>` is checked out | commits only the rewrite; other edits stay uncommitted |
+**Choices.** None: the state prints no choice.
 
 ### `unparseable-project/mid-operation`
 
@@ -1185,33 +1160,9 @@ there.
 |---|---|---|---|
 | set up the lock merge driver: rewrite the attribute line, committing only that, and replace the config | `rwv doctor --fix` | the checkout | commits only the rewritten line; other edits stay uncommitted |
 
-### `missing-lock-merge-driver/attribute legacy`
-
-**Means.** as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours`, a driver an earlier release wrote that kept one side of every lock merge
-
-**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
-
-**Choices.**
-
-| Choice | Spelled | Where | Keeps work because |
-|---|---|---|---|
-| set up the lock merge driver: rewrite the attribute line, committing only that, and replace the config | `rwv doctor --fix` | the checkout | commits only the rewritten line; other edits stay uncommitted |
-
 ### `missing-lock-merge-driver/config absent`
 
 **Means.** the clone's config does not define the lock merge driver's command, so git merges the lock as text
-
-**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
-
-**Choices.**
-
-| Choice | Spelled | Where | Keeps work because |
-|---|---|---|---|
-| set up the lock merge driver: rewrite the attribute line, committing only that, and replace the config | `rwv doctor --fix` | the checkout | commits only the rewritten line; other edits stay uncommitted |
-
-### `missing-lock-merge-driver/config legacy`
-
-**Means.** the clone's config defines a driver that keeps one side: the `merge.rwv-ours` entry an earlier release wrote, or `merge.rwv-lock` naming a command other than `rwv lock --merge-driver %O %A %B`
 
 **Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
 
@@ -1388,25 +1339,6 @@ there.
 |---|---|---|---|
 | carry each dependent again from where it now stands, its new commits with it | `rwv sync --continue` | here | the dependents are judged again before any moves; a replay that conflicts stops as the first did |
 | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
-
-### `history/unset`
-
-**Means.** integrating this repo needs more than a fast-forward, and the branch it moves into records no `history` for it: neither the member's own nor the top-level one
-
-**Refused by.** a verb that takes a target's work in or lands work into it, where a fast-forward does not do it
-
-**Choices.**
-
-| Choice | Spelled | Where | Keeps work because |
-|---|---|---|---|
-| C23a: for this run alone, say how `<T>` accepts landings, as one of `linear`, `merge` or `ff-only`; nothing is recorded | rerun with `--history <h>` | here | records nothing |
-| C23b: record it for good where the chain `<T>` lands into ends, on `<R>`; this does not unblock this run, which `--history` does, since `<T>` takes the record in only by `rwv sync` | `rwv branch set-history <h>` | a workspace on `<R>` | records only |
-| C23b: record it for good where the chain `<T>` lands into ends, on `<R>`; this does not unblock this run, which `--history` does, since `<T>` takes the record in only by `rwv sync` | `rwv branch set-history <h> --repo <m>` | a workspace on `<R>` | records only |
-| C23c: record `<h>` for good on each link of the chain `<T>` lands into that records nothing, root side first, so each landing compares `<h>` with `<h>`; this does not unblock this run, which `--history` does, since a link takes the record in only by `rwv sync` | `rwv branch set-history <h>` | any workspace | records only |
-| C23c: record `<h>` for good on each link of the chain `<T>` lands into that records nothing, root side first, so each landing compares `<h>` with `<h>`; this does not unblock this run, which `--history` does, since a link takes the record in only by `rwv sync` | `rwv branch set-history <h> --repo <m>` | any workspace | records only |
-| C23: say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only` | `rwv branch set-history <h>` | a workspace on `<T>` | records only |
-| C23: say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only` | `rwv branch set-history <h> --repo <m>` | a workspace on `<T>` | records only |
-| C23: say how `<T>` accepts landings, `<h>` being `linear`, `merge` or `ff-only` | rerun with `--history <h>` | here | records only |
 
 ### `history/contradicted`
 
@@ -2141,6 +2073,20 @@ leaves the workweave on its own branch rather than on a shared one. For an
 unborn branch, make an initial commit first.
 
 **Where this sits.** [Workweave lifecycle](../explanation/joints/workweave-lifecycle.md).
+
+### `pre-flat-branch-shape`
+
+**Condition.** A workweave's branch name is occupied by branches of the shape
+`<project>--<name>/<segment>`, which an earlier release minted.
+
+**Why.** The VCS cannot hold both a branch and branches below its name, and
+this release does not read the old shape.
+
+**Exits.** Step through the bridge version the message names: install it, run
+`rwv doctor --fix --all` until `rwv doctor --all` reports clean, then upgrade
+again. A branch made by hand is the operator's to rename or delete.
+
+**Where this sits.** [Upgrade rwv](../how-to/upgrade-rwv.md).
 
 ### `inapplicable-flag`
 

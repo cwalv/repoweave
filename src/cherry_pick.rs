@@ -176,7 +176,7 @@ fn manifest_at(
     let Some(text) = text_at(vcs, views, dir, commit, Manifest::FILE_NAME) else {
         return Ok(None);
     };
-    Manifest::from_other_commit(&text)
+    Manifest::at_commit(&text)
         .map(Some)
         .map_err(|error| unparseable_commit(vcs, label, dir, commit, &error))
 }
@@ -222,7 +222,7 @@ pub(crate) fn branch_tip_manifest(
         return Ok(None);
     };
     let branch = branch.to_string();
-    match Manifest::from_toml_str(&text) {
+    match Manifest::at_commit(&text) {
         Ok(manifest) => Ok(Some(manifest)),
         Err(e) => Err(State::UnparseableProjectAt
             .of(label)
@@ -230,7 +230,7 @@ pub(crate) fn branch_tip_manifest(
             .subject(&branch)
             .listing([format!("{e:#}")])
             .bind("<b>", &branch)
-            .doctor_fix_for(Some(&text), &branch)
+            .fixed_on_branch(&branch)
             .by_verb(verb)
             .judge(vcs)
             .refused()),
@@ -238,8 +238,7 @@ pub(crate) fn branch_tip_manifest(
 }
 
 /// `manifest`, read at `commit` in the project repo `label` at `dir`, with a
-/// file that is there and does not parse, and is no earlier release's,
-/// refused as [`unparseable_commit`].
+/// file that is there and does not parse refused as [`unparseable_commit`].
 pub(crate) fn refuse_unparseable_at(
     vcs: &dyn Vcs,
     label: impl std::fmt::Display,
@@ -248,10 +247,7 @@ pub(crate) fn refuse_unparseable_at(
     manifest: anyhow::Result<Manifest>,
 ) -> anyhow::Result<anyhow::Result<Manifest>> {
     match manifest {
-        Err(error)
-            if !error.is::<crate::manifest::PreSchemaManifest>()
-                && error.downcast_ref::<crate::vcs::VcsError>().is_none() =>
-        {
+        Err(error) if error.downcast_ref::<crate::vcs::VcsError>().is_none() => {
             Err(unparseable_commit(vcs, label, dir, commit, &error))
         }
         read => Ok(read),

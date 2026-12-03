@@ -60,7 +60,7 @@ Keyed by canonical local path (`<registry>/<owner>/<repo>`). Each entry:
 | `recurse-submodules` | no | `true` (the default, and not written when rwv writes the file) or `false`. See [Submodules](#submodules). |
 | `history` | no | `linear`, `merge` or `ff-only`: how this branch accepts landings of this member, overriding the top-level `history`. See [`history`](#history). |
 
-Any other key in an entry is refused as an [unknown key](#unknown-keys) unless [`ignore-if-unknown`](#ignore-if-unknown) lists it. `version` and `submodules`, the retired spellings of `branch` and `recurse-submodules`, are rejected too: a project whose entries name one does not load, and `rwv doctor` reports it as [`unparseable-project`](./doctor-findings.md#unparseable-project) / `pre-schema`. `rwv doctor --fix` renames the keys in place and commits only that rename; see [Upgrade rwv](../how-to/upgrade-rwv.md).
+Any other key in an entry is refused as an [unknown key](#unknown-keys) unless [`ignore-if-unknown`](#ignore-if-unknown) lists it. `version` and `submodules`, the retired spellings of `branch` and `recurse-submodules`, are rejected too: a project whose entries name one does not load, and `rwv doctor` reports it as [`unmigrated`](./doctor-findings.md#unmigrated) / `member-keys`. `rwv doctor --migrate` renames the keys in place and commits only that rename; see [Upgrade rwv](../how-to/upgrade-rwv.md).
 
 `branch` is branch-only by design: the manifest declares which branch to *track*, while `rwv.lock` records the exact commit SHA you *are* on. Specifically:
 

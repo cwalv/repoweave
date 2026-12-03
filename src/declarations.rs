@@ -58,7 +58,7 @@ impl LiveDeclarations {
                 let Some(text) = store.history().text(tip.tip.id(), Manifest::FILE_NAME)? else {
                     continue;
                 };
-                let Ok(manifest) = Manifest::from_toml_str(&text) else {
+                let Ok(manifest) = Manifest::at_commit(&text) else {
                     continue;
                 };
                 for (path, entry) in manifest.iter_entries() {

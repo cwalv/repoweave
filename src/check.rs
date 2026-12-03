@@ -247,18 +247,6 @@ pub enum CheckViolation {
         sub_kind: WeaveRootIdentityConflictKind<PathBuf>,
     },
 
-    /// A workweave whose checkout of its project still holds what an earlier
-    /// release wrote there and only `rwv doctor --fix` run inside it
-    /// migrates: member-entry keys in its `rwv.toml`, or a `.gitattributes`
-    /// that assigns `rwv.lock` no current merge driver. Its verbs that read
-    /// the manifest or write the lock refuse until then. Reported from the
-    /// primary, which knows every workweave the weave records.
-    UnmigratedWorkweave {
-        workweave_dir: PathBuf,
-        project: ProjectName,
-        parts: Vec<UnmigratedPart>,
-    },
-
     /// A workspace that may hold an operation cannot be read: an index that
     /// does not parse, a directory a record or registration names that is
     /// not there, or a record that names no operation this rwv reads. While
@@ -858,9 +846,7 @@ impl CheckViolation {
             CheckViolation::ClaimHolderUnreachable { .. } => {
                 Consented("--release-unreachable-claims")
             }
-            CheckViolation::ClaimUnopenable { .. } | CheckViolation::UnmigratedWorkweave { .. } => {
-                ReportOnly
-            }
+            CheckViolation::ClaimUnopenable { .. } => ReportOnly,
             CheckViolation::InterruptedCheckoutWrite { sub_kind, .. } => sub_kind.fix_disposition(),
             CheckViolation::CheckoutBusy {
                 sub_kind: CheckoutBusyKind::OtherHost,
@@ -1004,7 +990,6 @@ impl CheckViolation {
             | CheckViolation::MissingCanonicalClone { .. }
             | CheckViolation::UninitializedSubmodule { .. }
             | CheckViolation::PhantomMergeDriver { .. }
-            | CheckViolation::UnmigratedWorkweave { .. }
             | CheckViolation::UnreadableHolder { .. } => Warning,
 
             CheckViolation::UnparseableProject { sub_kind, .. } => sub_kind.severity(),
@@ -1062,7 +1047,6 @@ impl CheckViolation {
                 ViolationKind::WeaveRootIdentityConflict
             }
             CheckViolation::Unmigrated { .. } => ViolationKind::Unmigrated,
-            CheckViolation::UnmigratedWorkweave { .. } => ViolationKind::UnmigratedWorkweave,
             CheckViolation::UnreadableHolder { .. } => ViolationKind::UnreadableHolder,
             CheckViolation::UnreadableOwnedState { .. } => ViolationKind::UnreadableOwnedState,
             CheckViolation::UnreadableWorkweaveIndex { .. } => {
@@ -1136,7 +1120,6 @@ pub enum ViolationKind {
     UnreadableActiveProject,
     WeaveRootIdentityConflict,
     Unmigrated,
-    UnmigratedWorkweave,
     UnreadableHolder,
     UnreadableOwnedState,
     UnreadableWorkweaveIndex,
@@ -1171,7 +1154,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 54] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1195,7 +1178,6 @@ impl ViolationKind {
         Self::UnreadableActiveProject,
         Self::WeaveRootIdentityConflict,
         Self::Unmigrated,
-        Self::UnmigratedWorkweave,
         Self::UnreadableHolder,
         Self::UnreadableOwnedState,
         Self::UnreadableWorkweaveIndex,
@@ -1249,26 +1231,6 @@ pub enum OrphanedStartingStateKind {
     Live,
 }
 
-/// What an earlier release left in a workweave's checkout of its project.
-#[derive(Debug, Serialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum UnmigratedPart {
-    /// Its `rwv.toml` names member-entry keys an earlier release wrote.
-    PreSchemaKeys,
-    /// Its `.gitattributes` assigns `rwv.lock` no driver, or the one an
-    /// earlier release set up.
-    LockAttribute,
-}
-
-impl UnmigratedPart {
-    fn phrase(self) -> &'static str {
-        match self {
-            Self::PreSchemaKeys => "member-entry keys in rwv.toml",
-            Self::LockAttribute => "no `rwv.lock merge=rwv-lock` line in force in .gitattributes",
-        }
-    }
-}
-
 /// Why a project's workweave index did not read, controlling `--fix` policy.
 #[derive(Debug, Serialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -1294,9 +1256,6 @@ impl UnreadableIndexKind {
 #[derive(Debug, Serialize, JsonSchema, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum UnparseableProjectKind {
-    /// `rwv.toml` names member-entry keys an earlier release wrote. `--fix`
-    /// renames them in place and commits only that rewrite.
-    PreSchema,
     /// `rwv.toml` holds keys it does not take, and nothing else. `--fix`
     /// with `--drop-unknown-keys` removes them, keeping the checkout as a
     /// restore point first, and commits only that removal.
@@ -1308,34 +1267,35 @@ pub enum UnparseableProjectKind {
 }
 
 impl UnparseableProjectKind {
-    pub const ALL: [Self; 3] = [Self::PreSchema, Self::UnknownKey, Self::Malformed];
+    pub const ALL: [Self; 2] = [Self::UnknownKey, Self::Malformed];
 
     pub fn severity(self) -> crate::integration::Severity {
         match self {
-            Self::PreSchema | Self::UnknownKey | Self::Malformed => {
-                crate::integration::Severity::Error
-            }
+            Self::UnknownKey | Self::Malformed => crate::integration::Severity::Error,
         }
     }
 
     pub fn fix_disposition(self) -> FixDisposition {
         match self {
-            Self::PreSchema => FixDisposition::Auto,
             Self::UnknownKey => FixDisposition::Consented("--drop-unknown-keys"),
             Self::Malformed => FixDisposition::ReportOnly,
         }
     }
 
     /// `failure`, a project that did not load, as the refusal its kind is:
-    /// an earlier release's keys as they are, anything else judged
-    /// `unparseable-project` `malformed`, listing the parser's words.
+    /// state a release wrote earlier as the refusal that names its migration,
+    /// anything else judged `unparseable-project` `malformed`, listing the
+    /// parser's words.
     pub(crate) fn refusal(
         failure: anyhow::Error,
         project: &crate::manifest::ProjectName,
         vcs: &dyn crate::vcs::Vcs,
     ) -> anyhow::Error {
+        if crate::refusal::kind_of(&failure) == Some(crate::refusal::RefusalKind::Unmigrated) {
+            return failure;
+        }
         match Self::of(&failure) {
-            Self::PreSchema | Self::UnknownKey => failure,
+            Self::UnknownKey => failure,
             Self::Malformed => {
                 let listing = format!("{failure:#}");
                 crate::diagnosis::State::UnparseableProjectMalformed
@@ -1349,11 +1309,6 @@ impl UnparseableProjectKind {
 
     pub(crate) fn of(failure: &anyhow::Error) -> Self {
         if failure
-            .chain()
-            .any(|link| link.is::<crate::manifest::PreSchemaManifest>())
-        {
-            Self::PreSchema
-        } else if failure
             .chain()
             .any(|link| link.is::<crate::manifest::UnknownManifestKeys>())
         {
@@ -2063,28 +2018,18 @@ pub(crate) fn checkout_hold_finding(
     })
 }
 
-/// Which part of a project repo's lock merge driver setup is missing or left
-/// as an earlier release wrote it.
+/// Which part of a project repo's lock merge driver setup is missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum MissingLockMergeDriverKind {
     /// The checked-out commit's `.gitattributes` assigns `rwv.lock` no driver.
     AttributeAbsent,
-    /// It assigns `merge=rwv-ours`, written by an earlier release.
-    AttributeLegacy,
     /// The clone's config does not define the driver's command.
     ConfigAbsent,
-    /// The clone's config defines a driver that keeps one side.
-    ConfigLegacy,
 }
 
 impl MissingLockMergeDriverKind {
-    pub const ALL: [Self; 4] = [
-        Self::AttributeAbsent,
-        Self::AttributeLegacy,
-        Self::ConfigAbsent,
-        Self::ConfigLegacy,
-    ];
+    pub const ALL: [Self; 2] = [Self::AttributeAbsent, Self::ConfigAbsent];
 
     pub fn severity(self) -> crate::integration::Severity {
         crate::integration::Severity::Warning
@@ -2098,25 +2043,17 @@ impl MissingLockMergeDriverKind {
         use crate::diagnosis::State;
         match self {
             Self::AttributeAbsent => State::MissingLockMergeDriverAttributeAbsent,
-            Self::AttributeLegacy => State::MissingLockMergeDriverAttributeLegacy,
             Self::ConfigAbsent => State::MissingLockMergeDriverConfigAbsent,
-            Self::ConfigLegacy => State::MissingLockMergeDriverConfigLegacy,
         }
     }
 
-    /// Every part of `setup` that is not as this release sets it up.
+    /// Every part of `setup` that is missing. A part an earlier release set
+    /// up is the registry's, not this kind's.
     pub(crate) fn of(setup: crate::vcs::LockDriverSetup) -> Vec<Self> {
         use crate::vcs::LockDriverPart;
-        let declaration = match setup.declaration {
-            LockDriverPart::Current => None,
-            LockDriverPart::Absent => Some(Self::AttributeAbsent),
-            LockDriverPart::Superseded => Some(Self::AttributeLegacy),
-        };
-        let definition = match setup.definition {
-            LockDriverPart::Current => None,
-            LockDriverPart::Absent => Some(Self::ConfigAbsent),
-            LockDriverPart::Superseded => Some(Self::ConfigLegacy),
-        };
+        let declaration =
+            (setup.declaration == LockDriverPart::Absent).then_some(Self::AttributeAbsent);
+        let definition = (setup.definition == LockDriverPart::Absent).then_some(Self::ConfigAbsent);
         declaration.into_iter().chain(definition).collect()
     }
 
@@ -2135,13 +2072,6 @@ impl MissingLockMergeDriverKind {
                  cherry-pick is in progress in the project repo. Another branch carries its own \
                  file and is migrated where it is checked out."
             }
-            Self::AttributeLegacy => {
-                "As of the checked-out commit, `rwv.lock` is assigned `merge=rwv-ours`, the \
-                 driver an earlier release wrote, which kept one side of every lock merge. It \
-                 is not honored.\n\n\
-                 **What to do:** `rwv doctor --fix`, as above: it replaces the line with \
-                 `rwv.lock merge=rwv-lock`, last in the file, committing only that."
-            }
             Self::ConfigAbsent => {
                 "The clone's config does not define `merge.rwv-lock.driver`. Config does not \
                  travel with a clone, so a clone rwv did not make has none; every workweave \
@@ -2149,16 +2079,8 @@ impl MissingLockMergeDriverKind {
                  **What to do:** `rwv doctor --fix`. It sets `merge.rwv-lock.driver` to \
                  `rwv lock --merge-driver %O %A %B`, which git runs by finding `rwv` on `PATH`; a \
                  configuration scope that outranks the clone's own and defines it otherwise is \
-                 named and left for you to remove."
-            }
-            Self::ConfigLegacy => {
-                "The clone's config still defines `merge.rwv-ours.driver`, the driver an \
-                 earlier release planted, or defines `merge.rwv-lock.driver` as a command other \
-                 than `rwv lock --merge-driver %O %A %B`.\n\n\
-                 **What to do:** `rwv doctor --fix`. It replaces the config: the earlier \
-                 entries are removed and `merge.rwv-lock.driver` names rwv's command; a \
-                 configuration scope that outranks the clone's own and defines it otherwise is \
-                 named and left for you to remove."
+                 named and left for you to remove. A definition an earlier release wrote is \
+                 `unmigrated` `lock-driver`, which `rwv doctor --migrate` replaces."
             }
         }
     }
@@ -2932,11 +2854,6 @@ pub enum ViolationOutput {
         place: WirePath,
         standing: crate::migrate::Standing,
     },
-    UnmigratedWorkweave {
-        workweave_dir: WirePath,
-        project: ProjectName,
-        parts: Vec<UnmigratedPart>,
-    },
     UnreadableHolder {
         why: String,
         line: String,
@@ -3514,15 +3431,6 @@ impl ViolationOutput {
                 sub_kind: site.sub_kind,
                 place: site.place,
                 standing: site.standing,
-            },
-            CheckViolation::UnmigratedWorkweave {
-                workweave_dir,
-                project,
-                parts,
-            } => Self::UnmigratedWorkweave {
-                workweave_dir: WirePath::of(&workweave_dir),
-                project,
-                parts,
             },
             CheckViolation::UnreadableHolder {
                 why,
@@ -4125,49 +4033,8 @@ pub fn fix_dangling_parent(marker_dir: &Path, primary: &Path) -> anyhow::Result<
 // Pre-schema member-entry keys
 // ---------------------------------------------------------------------------
 
-/// What `--fix` did with a project's pre-schema `rwv.toml`.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PreSchemaFix {
-    /// The working file was rewritten; `committed` is whether HEAD's file was
-    /// too, in a commit holding nothing else.
-    Rewritten { committed: bool },
-    /// Nothing was touched, for the reason given.
-    Withheld(String),
-}
-
-/// Rename the pre-schema member-entry keys of the project's `rwv.toml`, in the
-/// working file and in HEAD's, and commit only HEAD's rewrite.
-///
-/// HEAD's rewrite is staged as content rather than from the working file, so
-/// the commit holds the rename and nothing else the working file carries, and
-/// the working file is then rewritten with its other edits in place.
-/// Withheld, with nothing touched, while an operation is in progress in the
-/// project repo or anything but `rwv.toml` is staged: a commit would carry it.
-pub(crate) fn fix_pre_schema_manifest(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    manifest_path: &Path,
-) -> anyhow::Result<PreSchemaFix> {
-    let rewritten = fix_manifest(
-        vcs,
-        views,
-        manifest_path,
-        &|text| Ok(crate::manifest::rewrite_pre_schema_keys(text)?),
-        &format!(
-            "{} names no key an earlier release wrote",
-            Manifest::FILE_NAME
-        ),
-        "chore: rewrite what an earlier release wrote in rwv.toml (rwv doctor --fix)",
-        false,
-    )?;
-    Ok(match rewritten {
-        ManifestFix::Rewritten { committed, .. } => PreSchemaFix::Rewritten { committed },
-        ManifestFix::Withheld(reason) => PreSchemaFix::Withheld(reason),
-    })
-}
-
 /// What [`fix_manifest`] did.
-enum ManifestFix {
+pub(crate) enum ManifestFix {
     /// The working file was rewritten; `committed` is whether HEAD's file was
     /// too, and `kept` the restore point of the checkout taken first, where one was.
     Rewritten {
@@ -4187,7 +4054,7 @@ enum ManifestFix {
 /// carries; the working file is then rewritten with its other edits in place.
 /// Withheld, with nothing touched, while an operation is in progress in the
 /// project repo.
-fn fix_manifest(
+pub(crate) fn fix_manifest(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
     manifest_path: &Path,
@@ -4202,9 +4069,7 @@ fn fix_manifest(
         .with_context(|| format!("{} has no directory", manifest_path.display()))?;
     let working = std::fs::read_to_string(manifest_path)
         .with_context(|| format!("failed to read {}", manifest_path.display()))?;
-    let Some(working_rewritten) = rewrite(&working)? else {
-        return Ok(ManifestFix::Withheld(nothing.to_owned()));
-    };
+    let working_rewritten = rewrite(&working)?;
     let committed = views.head(vcs, project_dir).ok().and_then(|head| {
         views
             .store_handle(vcs, project_dir)
@@ -4216,6 +4081,9 @@ fn fix_manifest(
         Some(text) => rewrite(&text)?,
         None => None,
     };
+    if working_rewritten.is_none() && committed_rewritten.is_none() {
+        return Ok(ManifestFix::Withheld(nothing.to_owned()));
+    }
     if committed_rewritten.is_some() {
         if let Some(op) = views.mid_operation(vcs, project_dir) {
             return Ok(ManifestFix::Withheld(format!(
@@ -4230,9 +4098,10 @@ fn fix_manifest(
             .map(|witness| witness.backup().name.to_string()),
         false => None,
     };
-    let mut write_working = || {
-        crate::durable_file::replace(manifest_path, working_rewritten.as_bytes())
-            .with_context(|| format!("failed to write {}", manifest_path.display()))
+    let mut write_working = || match &working_rewritten {
+        Some(text) => crate::durable_file::replace(manifest_path, text.as_bytes())
+            .with_context(|| format!("failed to write {}", manifest_path.display())),
+        None => Ok(()),
     };
     match &committed_rewritten {
         Some(committed_rewritten) => {
@@ -4319,16 +4188,18 @@ fn scan_unreadable_owned_state(ws_root: &Path) -> Vec<CheckViolation> {
         .into_iter()
         .filter_map(|project| {
             let project_dir = crate::workspace::project_dir(ws_root, &project);
-            crate::owned_state::unreadable_ledger(&project_dir).map(|fault| {
-                let active = presented.as_ref() == Some(&project);
-                CheckViolation::UnreadableOwnedState {
-                    state_path: crate::owned_state::ledger_path(&project_dir).reported(),
-                    project,
-                    error: fault.cause,
-                    active,
-                    newer: fault.newer,
-                }
-            })
+            crate::owned_state::unreadable_ledger(&project_dir)
+                .filter(|fault| fault.earlier.is_none())
+                .map(|fault| {
+                    let active = presented.as_ref() == Some(&project);
+                    CheckViolation::UnreadableOwnedState {
+                        state_path: crate::owned_state::ledger_path(&project_dir).reported(),
+                        project,
+                        error: fault.cause,
+                        active,
+                        newer: fault.newer,
+                    }
+                })
         })
         .collect()
 }
@@ -5640,7 +5511,7 @@ fn url_on_default_branch(
         .history()
         .text(tip.id(), crate::manifest::Manifest::FILE_NAME)
         .ok()??;
-    let manifest = crate::manifest::Manifest::from_other_commit(&text).ok()?;
+    let manifest = crate::manifest::Manifest::at_commit(&text).ok()?;
     manifest.get_entry(repo_path).map(|entry| entry.url.clone())
 }
 
@@ -7431,6 +7302,9 @@ fn scan_state_hygiene(
                     manifest_unsettled: crate::op_state::manifest_unsettled(&target.workspace_dir),
                 });
             }
+            Err(e)
+                if crate::refusal::kind_of(&e) == Some(crate::refusal::RefusalKind::Unmigrated) => {
+            }
             Err(e) => {
                 violations.push(CheckViolation::UnreadableOpRecord {
                     workspace_dir: target.workspace_dir.clone(),
@@ -7951,41 +7825,6 @@ pub struct UnreadableHolder {
     pub holds_state: bool,
     /// The project whose workweave index cannot be read, where that is why.
     pub unreadable_index_of: Option<ProjectName>,
-}
-
-/// Each workweave the weave records, in `project_scope` when one is given,
-/// whose checkout of its project holds what only `rwv doctor --fix` run there
-/// migrates.
-fn scan_unmigrated_workweaves(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    primary: &Path,
-    project_scope: Option<&ProjectName>,
-) -> Vec<CheckViolation> {
-    crate::workweave::list_workweave_dirs(views, primary)
-        .into_iter()
-        .filter(|(id, _)| project_scope.is_none_or(|scope| &id.project == scope))
-        .filter_map(|(id, dir)| {
-            let checkout = project_dir(&dir, &id.project);
-            let mut parts = Vec::new();
-            let manifest =
-                std::fs::read_to_string(checkout.join(Manifest::FILE_NAME)).unwrap_or_default();
-            if !crate::manifest::pre_schema_keys(&manifest).is_empty() {
-                parts.push(UnmigratedPart::PreSchemaKeys);
-            }
-            let declared = crate::lock_driver::driver_state(vcs, views, &checkout).map(|setup| {
-                setup.is_none_or(|setup| setup.declaration == crate::vcs::LockDriverPart::Current)
-            });
-            if declared.is_ok_and(|current| !current) {
-                parts.push(UnmigratedPart::LockAttribute);
-            }
-            (!parts.is_empty()).then_some(CheckViolation::UnmigratedWorkweave {
-                workweave_dir: dir,
-                project: id.project,
-                parts,
-            })
-        })
-        .collect()
 }
 
 /// Every workspace of a weave that may hold an operation record, from the
@@ -9154,22 +8993,6 @@ impl CheckViolation {
             } => format!(
                 "{project}: {}",
                 crate::manifest::listed_known_line(&entry, &key)
-            ),
-            CheckViolation::UnmigratedWorkweave {
-                workweave_dir,
-                project,
-                parts,
-            } => format!(
-                "{}: its checkout of project `{project}` holds what an earlier release wrote \
-                 ({}), which `rwv doctor --fix` migrates only where it runs; until then its \
-                 verbs refuse:\n  rwv -C {} doctor --fix",
-                workweave_dir.display(),
-                parts
-                    .iter()
-                    .map(|part| part.phrase())
-                    .collect::<Vec<_>>()
-                    .join("; "),
-                crate::workspace::quoted(&workweave_dir)
             ),
             CheckViolation::UnreadableHolder {
                 why,
@@ -11400,38 +11223,27 @@ fn relist_this_root(
     }
 }
 
-/// Rewrite each pre-schema `rwv.toml` of this workspace before the world is
-/// loaded, so the repairs that read a project, the lock merge driver's among
-/// them, see it in the same run. A rewrite withheld or failed here is left
-/// for the `unparseable-project` finding's arm, which reports why.
-fn repair_pre_schema_manifests(
+/// Remove the keys each `rwv.toml` of this workspace does not take, where
+/// `--drop-unknown-keys` consents, before the world is loaded, so the repairs
+/// that read a project see it in the same run. A removal withheld or failed
+/// here is left for the `unparseable-project` finding's arm, which reports
+/// why.
+fn drop_unknown_keys_before_load(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     project_scope: Option<&ProjectName>,
     dropping_unknown_keys: Option<crate::cli::consent::DropUnknownKeysConsent>,
 ) {
+    let Some(consent) = dropping_unknown_keys else {
+        return;
+    };
     let vcs = crate::vcs::project_vcs();
     for project in crate::workspace::discover_projects(ctx.active_path()) {
         if project_scope.is_some_and(|scope| scope != &project) {
             continue;
         }
         let manifest_path = project_dir(ctx.active_path(), &project).join(Manifest::FILE_NAME);
-        let Ok(text) = std::fs::read_to_string(&manifest_path) else {
-            continue;
-        };
-        let earlier_release = !crate::manifest::pre_schema_keys(&text).is_empty()
-            || crate::manifest::holds_retired_keys(&text);
-        if earlier_release {
-            match fix_pre_schema_manifest(vcs.as_ref(), views, &manifest_path) {
-                Ok(PreSchemaFix::Rewritten { committed }) => {
-                    announce_pre_schema_rewrite(&project, committed)
-                }
-                _ => continue,
-            }
-        }
-        if let Some(consent) = dropping_unknown_keys {
-            let _ = remove_unknown_keys(vcs.as_ref(), views, &project, &manifest_path, consent);
-        }
+        let _ = remove_unknown_keys(vcs.as_ref(), views, &project, &manifest_path, consent);
     }
 }
 
@@ -11476,15 +11288,6 @@ fn remove_unknown_keys(
         Ok(ManifestFix::Withheld(reason)) => Err(reason),
         Err(e) => Err(format!("{e:#}")),
     }
-}
-
-fn announce_pre_schema_rewrite(project: &ProjectName, committed: bool) {
-    let note = if committed {
-        ", committing only that rewrite"
-    } else {
-        "; its commit holds none, so there is nothing to commit"
-    };
-    outln!("[fixed] core: {project}: rewrote what an earlier release wrote in rwv.toml{note}");
 }
 
 /// `--fix` arms that repair the workspace rather than a collected finding.
@@ -11597,7 +11400,15 @@ fn apply_workspace_repairs(
         {
             continue;
         }
-        match crate::lock_driver::migrate(vcs, views, &project_repo) {
+        match crate::lock_driver::set_up(
+            vcs,
+            views,
+            &project_repo,
+            crate::lock_driver::SetUp {
+                standing: crate::vcs::LockDriverPart::Absent,
+                declaring: true,
+            },
+        ) {
             Ok(migrated) => {
                 if migrated.outranked.is_empty() {
                     if migrated.committed {
@@ -13354,43 +13165,6 @@ fn apply_finding_repairs(
                 },
             },
 
-            CheckViolation::UnparseableProject {
-                project,
-                manifest_path,
-                sub_kind: UnparseableProjectKind::PreSchema,
-                ..
-            } => match fix_pre_schema_manifest(world.project_vcs.as_ref(), views, manifest_path) {
-                Ok(PreSchemaFix::Rewritten { committed }) => {
-                    announce_pre_schema_rewrite(project, committed);
-                    match held.dropping_unknown_keys.map(|consent| {
-                        remove_unknown_keys(
-                            world.project_vcs.as_ref(),
-                            views,
-                            project,
-                            manifest_path,
-                            consent,
-                        )
-                    }) {
-                        None | Some(Ok(_)) => true,
-                        Some(Err(reason)) => {
-                            fix_errors.push(format!("{project}: rwv.toml not rewritten: {reason}"));
-                            false
-                        }
-                    }
-                }
-                Ok(PreSchemaFix::Withheld(reason)) => {
-                    fix_errors.push(format!("{project}: rwv.toml not rewritten: {reason}"));
-                    false
-                }
-                Err(e) => {
-                    fix_errors.push(crate::integration::IssueMessage::failed(
-                        format!("{project}: rwv.toml not rewritten"),
-                        &e,
-                    ));
-                    false
-                }
-            },
-
             _ => false,
         };
         if !repaired {
@@ -14174,7 +13948,7 @@ pub fn run_check(
             repair_interrupted_checkout_writes(views, ctx, &mut fix_errors);
         }
         if repairs(ViolationKind::UnparseableProject) {
-            repair_pre_schema_manifests(views, ctx, project_scope, dropping_unknown_keys);
+            drop_unknown_keys_before_load(views, ctx, project_scope, dropping_unknown_keys);
         }
         if repairs(ViolationKind::WorkweaveDrift) {
             repair_member_gaps(
@@ -14438,6 +14212,7 @@ struct UnparseableProject {
     manifest_path: PathBuf,
     message: String,
     sub_kind: UnparseableProjectKind,
+    earlier: bool,
 }
 
 impl UnparseableProject {
@@ -14451,6 +14226,8 @@ impl UnparseableProject {
             manifest_path,
             message: format!("{failure:#}"),
             sub_kind: UnparseableProjectKind::of(failure),
+            earlier: crate::refusal::kind_of(failure)
+                == Some(crate::refusal::RefusalKind::Unmigrated),
         }
     }
 }
@@ -14907,7 +14684,7 @@ fn collect_doctor_violations(
         ctx.active_path(),
     ));
 
-    for unparseable in &world.unparseable_projects {
+    for unparseable in world.unparseable_projects.iter().filter(|p| !p.earlier) {
         violations.push(CheckViolation::UnparseableProject {
             project: unparseable.project.clone(),
             manifest_path: unparseable.manifest_path.clone(),
@@ -15195,15 +14972,6 @@ fn collect_doctor_violations(
             dir: target.abs.clone(),
         })
     }));
-
-    if matches!(ctx.checkout, Checkout::Primary { .. }) {
-        violations.extend(scan_unmigrated_workweaves(
-            project_vcs.as_ref(),
-            views,
-            ctx.primary_path(),
-            project_scope,
-        ));
-    }
 
     for project in &input.projects {
         let project_repo = project_dir(workspace_dir, &project.name);

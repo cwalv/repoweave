@@ -61,7 +61,7 @@ pub(crate) fn committed_manifest(
     let Some(text) = committed_text(vcs, views, project_dir) else {
         return Ok(None);
     };
-    Manifest::from_toml_str(&text)
+    Manifest::at_commit(&text)
         .map(Some)
         .with_context(|| format!("the committed {} does not parse", Manifest::FILE_NAME))
 }

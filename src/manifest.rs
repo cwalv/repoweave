@@ -810,233 +810,6 @@ impl From<SubmoduleRecursion> for bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Pre-schema member-entry keys
-// ---------------------------------------------------------------------------
-
-/// A member-entry key an earlier release wrote, and the key that replaced it.
-const PRE_SCHEMA_KEYS: [(&str, &str); 2] =
-    [("version", "branch"), ("submodules", "recurse-submodules")];
-
-/// One member entry naming a key an earlier release wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PreSchemaKey {
-    pub member: String,
-    pub key: &'static str,
-    pub replacement: &'static str,
-}
-
-/// `rwv.toml` names member-entry keys an earlier release wrote.
-///
-/// It is the one parse failure `rwv doctor --fix` repairs, and a commit other
-/// than the checked-out tip holding one declares nothing.
-#[derive(Debug)]
-pub struct PreSchemaManifest {
-    pub keys: Vec<PreSchemaKey>,
-    /// The file it was read from; none for text that was not read from one.
-    pub path: Option<PathBuf>,
-    cause: Option<toml::de::Error>,
-}
-
-impl PreSchemaManifest {
-    /// One line per renamed key: the member, the key it names, the key it
-    /// should name.
-    pub fn listing(&self) -> Vec<String> {
-        self.keys
-            .iter()
-            .map(|k| format!("{}: `{}` is now `{}`", k.member, k.key, k.replacement))
-            .collect()
-    }
-}
-
-impl fmt::Display for PreSchemaManifest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(path) = &self.path {
-            write!(
-                f,
-                "failed to parse {} at {}: ",
-                Manifest::FILE_NAME,
-                path.display()
-            )?;
-        }
-        f.write_str(&format!(
-            "{} names member-entry keys an earlier release wrote: ",
-            Manifest::FILE_NAME
-        ))?;
-        let renamed: Vec<String> = PRE_SCHEMA_KEYS
-            .iter()
-            .filter_map(|(key, replacement)| {
-                let members: Vec<&str> = self
-                    .keys
-                    .iter()
-                    .filter(|k| k.key == *key)
-                    .map(|k| k.member.as_str())
-                    .collect();
-                (!members.is_empty())
-                    .then(|| format!("`{key}` is now `{replacement}` in {}", members.join(", ")))
-            })
-            .collect();
-        write!(
-            f,
-            "{}; `rwv doctor --fix` rewrites them and commits only that rewrite",
-            renamed.join("; ")
-        )
-    }
-}
-
-impl std::error::Error for PreSchemaManifest {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.cause
-            .as_ref()
-            .map(|cause| cause as &(dyn std::error::Error + 'static))
-    }
-}
-
-/// Keys an earlier release read and this one does not, each with why it went.
-/// A retired name is never given a new meaning: a release that still reads it
-/// would read the new value with the old one. `rwv doctor --fix` removes them.
-const RETIRED_KEYS: &[(&[&str], &str)] = &[(
-    &["workweave", "discard-unrecognized"],
-    "`discard-unrecognized` in `[workweave]` was retired: removing what nothing declares \
-         disposable at a workweave's root is asked for on each run, with \
-         `--discard-unrecognized` on `rwv workweave delete`, or on the continue of a stopped \
-         `rwv land --retire`",
-)];
-
-/// The retired keys `content` holds, each with why it went; empty when
-/// `content` is not TOML.
-fn retired_keys(content: &str) -> Vec<&'static str> {
-    let Ok(document) = content.parse::<toml::Table>() else {
-        return Vec::new();
-    };
-    RETIRED_KEYS
-        .iter()
-        .filter(|(path, _)| {
-            let Some((last, parents)) = path.split_last() else {
-                return false;
-            };
-            let mut table = &document;
-            for parent in parents {
-                match table.get(*parent) {
-                    Some(toml::Value::Table(inner)) => table = inner,
-                    _ => return false,
-                }
-            }
-            table.contains_key(*last)
-        })
-        .map(|(_, why)| *why)
-        .collect()
-}
-
-/// Whether `content` holds a key an earlier release read and this one retired.
-pub fn holds_retired_keys(content: &str) -> bool {
-    !retired_keys(content).is_empty()
-}
-
-fn remove_retired_keys(document: &mut toml_edit::DocumentMut) -> bool {
-    let mut removed = false;
-    for (path, _) in RETIRED_KEYS {
-        let Some((last, parents)) = path.split_last() else {
-            continue;
-        };
-        let mut item = Some(document.as_item_mut());
-        for parent in parents.iter() {
-            item = item.and_then(|item| item.get_mut(*parent));
-        }
-        if let Some(table) = item.and_then(toml_edit::Item::as_table_like_mut) {
-            if table.remove(last).is_some() {
-                removed = true;
-                let retired: Vec<census::Segment> = path
-                    .iter()
-                    .map(|key| census::Segment::Key((*key).to_owned()))
-                    .collect();
-                drop_entries_naming(document, &retired);
-            }
-        }
-    }
-    removed
-}
-
-fn drop_entries_naming(document: &mut toml_edit::DocumentMut, path: &[census::Segment]) {
-    let Some(list) = document
-        .get(ignore_list::KEY)
-        .and_then(toml_edit::Item::as_array)
-    else {
-        return;
-    };
-    let kept: Vec<String> = list
-        .iter()
-        .filter_map(toml_edit::Value::as_str)
-        .filter(|entry| !ignore_list::Pattern::parse(entry).is_ok_and(|p| p.matches(path)))
-        .map(str::to_owned)
-        .collect();
-    if kept.len() == list.len() {
-        return;
-    }
-    match kept.is_empty() {
-        true => {
-            document.remove(ignore_list::KEY);
-        }
-        false => {
-            document.insert(
-                ignore_list::KEY,
-                toml_edit::Item::Value(ignore_list::array(&kept)),
-            );
-        }
-    }
-}
-
-/// The member entries of `content` that name a key an earlier release wrote,
-/// in member order; empty when `content` is not TOML at all.
-pub fn pre_schema_keys(content: &str) -> Vec<PreSchemaKey> {
-    let Ok(document) = content.parse::<toml::Table>() else {
-        return Vec::new();
-    };
-    let Some(members) = document.get("repositories").and_then(toml::Value::as_table) else {
-        return Vec::new();
-    };
-    members
-        .iter()
-        .filter_map(|(member, entry)| Some((member, entry.as_table()?)))
-        .flat_map(|(member, entry)| {
-            PRE_SCHEMA_KEYS
-                .iter()
-                .filter(|(key, _)| entry.contains_key(*key))
-                .map(|(key, replacement)| PreSchemaKey {
-                    member: member.clone(),
-                    key,
-                    replacement,
-                })
-        })
-        .collect()
-}
-
-/// Why a pre-schema `rwv.toml` cannot be rewritten mechanically.
-#[derive(Debug, PartialEq, Eq)]
-pub enum PreSchemaRewriteError {
-    NotToml(String),
-    BothSpellings { member: String, key: &'static str },
-    UnknownValue { member: String, value: String },
-}
-
-impl fmt::Display for PreSchemaRewriteError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotToml(cause) => write!(f, "{} is not TOML: {cause}", Manifest::FILE_NAME),
-            Self::BothSpellings { member, key } => write!(
-                f,
-                "{member} names both `{key}` and its replacement; keep the one you mean"
-            ),
-            Self::UnknownValue { member, value } => write!(
-                f,
-                "{member}: `submodules = {value}` is neither \"local\" nor \"skip\""
-            ),
-        }
-    }
-}
-
-impl std::error::Error for PreSchemaRewriteError {}
-
 /// A key `rwv.toml` does not take, where it stood, and the value written
 /// under it.
 #[derive(Debug, Clone, PartialEq)]
@@ -1466,84 +1239,6 @@ impl fmt::Display for UnknownManifestKeys {
 }
 
 impl std::error::Error for UnknownManifestKeys {}
-
-/// `content` with every pre-schema member-entry key rewritten in place, its
-/// comments and order kept: `version` becomes `branch`, `submodules = "skip"`
-/// becomes `recurse-submodules = false`, and `submodules = "local"`, which is
-/// what an absent `recurse-submodules` means, is dropped. `None` when it names
-/// none.
-pub fn rewrite_pre_schema_keys(content: &str) -> Result<Option<String>, PreSchemaRewriteError> {
-    use toml_edit::{DocumentMut, Item, Key, Value};
-
-    let mut document: DocumentMut = content
-        .parse()
-        .map_err(|e: toml_edit::TomlError| PreSchemaRewriteError::NotToml(format!("{e:#}")))?;
-    let mut rewrote = remove_retired_keys(&mut document);
-    let Some(members) = document
-        .get_mut("repositories")
-        .and_then(Item::as_table_like_mut)
-    else {
-        return Ok(rewrote.then(|| document.to_string()));
-    };
-    for (member, entry) in members.iter_mut() {
-        let Some(entry) = entry.as_table_like_mut() else {
-            continue;
-        };
-        let member = member.get().to_owned();
-        let names: Vec<String> = entry.iter().map(|(name, _)| name.to_owned()).collect();
-        if !names
-            .iter()
-            .any(|name| PRE_SCHEMA_KEYS.iter().any(|(old, _)| old == name))
-        {
-            continue;
-        }
-        for (old, new) in PRE_SCHEMA_KEYS {
-            if names.iter().any(|n| n == old) && names.iter().any(|n| n == new) {
-                return Err(PreSchemaRewriteError::BothSpellings { member, key: old });
-            }
-        }
-        let mut kept: Vec<(Key, Item)> = Vec::with_capacity(names.len());
-        for name in &names {
-            let (key, item) = entry
-                .get_key_value(name)
-                .map(|(key, item)| (key.clone(), item.clone()))
-                .expect("a name just listed from the table is in it");
-            kept.push((key, item));
-        }
-        entry.clear();
-        for (key, item) in kept {
-            match key.get() {
-                "version" => {
-                    let renamed = Key::new("branch").with_leaf_decor(key.leaf_decor().clone());
-                    entry.entry_format(&renamed).or_insert(item);
-                }
-                "submodules" => match item.as_str() {
-                    Some("local") => {}
-                    Some("skip") => {
-                        let mut value = Value::from(false);
-                        if let Some(old) = item.as_value() {
-                            *value.decor_mut() = old.decor().clone();
-                        }
-                        let renamed = Key::new("recurse-submodules")
-                            .with_leaf_decor(key.leaf_decor().clone());
-                        entry.entry_format(&renamed).or_insert(Item::Value(value));
-                    }
-                    _ => {
-                        return Err(PreSchemaRewriteError::UnknownValue {
-                            member,
-                            value: item.to_string().trim().to_owned(),
-                        })
-                    }
-                },
-                _ => {
-                    entry.entry_format(&key).or_insert(item);
-                }
-            }
-        }
-        rewrote = true;
-    }
-    Ok(rewrote.then(|| document.to_string()))
-}
 
 // ---------------------------------------------------------------------------
 // Integration config — per-integration overrides in `rwv.toml`
@@ -2617,22 +2312,16 @@ impl Manifest {
         {
             return Err(earlier.refusal(path));
         }
-        Self::from_toml_str(&content).map_err(|e| match e.downcast::<PreSchemaManifest>() {
-            Ok(pre_schema) => anyhow::Error::new(PreSchemaManifest {
+        Self::from_toml_str(&content).map_err(|e| match e.downcast::<UnknownManifestKeys>() {
+            Ok(unknown) => anyhow::Error::new(UnknownManifestKeys {
                 path: Some(path.to_path_buf()),
-                ..pre_schema
+                ..unknown
             }),
-            Err(e) => match e.downcast::<UnknownManifestKeys>() {
-                Ok(unknown) => anyhow::Error::new(UnknownManifestKeys {
-                    path: Some(path.to_path_buf()),
-                    ..unknown
-                }),
-                Err(e) => e.context(format!(
-                    "failed to parse {} at {}",
-                    Self::FILE_NAME,
-                    path.display()
-                )),
-            },
+            Err(e) => e.context(format!(
+                "failed to parse {} at {}",
+                Self::FILE_NAME,
+                path.display()
+            )),
         })
     }
 
@@ -2659,9 +2348,9 @@ impl Manifest {
     /// nearest accepted spelling.
     /// Any failure carries [`Self::unparseable_hint`] as its context, with the
     /// parser's own error kept as the source — the remedy is the same however
-    /// the file broke, but only the parser can say where. A file naming
-    /// member-entry keys an earlier release wrote fails as
-    /// [`PreSchemaManifest`] instead, whose remedy is `rwv doctor --fix`.
+    /// the file broke, but only the parser can say where. State an earlier
+    /// release wrote fails through the migration registry instead, naming
+    /// `rwv doctor --migrate`.
     pub fn from_toml_str(content: &str) -> anyhow::Result<Self> {
         let read = Self::deserialize(toml::Deserializer::new(content));
         let document = content.parse::<toml::Table>().ok();
@@ -2696,7 +2385,12 @@ impl Manifest {
         };
         let cause = match read {
             Ok(mut manifest)
-                if unknown.is_empty() && (listed.is_empty() || !holds_retired_keys(content)) =>
+                if unknown.is_empty()
+                    && (listed.is_empty()
+                        || crate::migrate::recognize(crate::migrate::Subject::Manifest(
+                            content,
+                        ))
+                        .is_none()) =>
             {
                 manifest.ignored = listed;
                 manifest.listed_known = listed_known;
@@ -2708,24 +2402,6 @@ impl Manifest {
         if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::Manifest(content))
         {
             return Err(earlier.refusal(Path::new(Self::FILE_NAME)));
-        }
-        let keys = pre_schema_keys(content);
-        if !keys.is_empty() {
-            return Err(anyhow::Error::new(PreSchemaManifest {
-                keys,
-                path: None,
-                cause,
-            }));
-        }
-        let retired = retired_keys(content);
-        if !retired.is_empty() {
-            return Err(crate::untokened!(
-                Owed,
-                "{} holds what an earlier release read: {}; `rwv doctor --fix` removes it, \
-                 committing only that",
-                Self::FILE_NAME,
-                retired.join("; ")
-            ));
         }
         let Some(e) = cause else {
             return Err(anyhow::Error::new(UnknownManifestKeys {
@@ -2750,28 +2426,10 @@ impl Manifest {
         }
     }
 
-    /// Parse `rwv.toml` as read at a commit other than the checked-out tip.
-    ///
-    /// A file naming keys an earlier release wrote declares nothing: no
-    /// member, no integration, no setting. Nothing of it is interpreted.
-    pub fn from_other_commit(content: &str) -> anyhow::Result<Self> {
-        match Self::from_toml_str(content) {
-            Err(e) if e.is::<PreSchemaManifest>() => Ok(Self::declaring_nothing()),
-            read => read,
-        }
-    }
-
-    fn declaring_nothing() -> Self {
-        Self {
-            history: None,
-            repositories: BTreeMap::new(),
-            integrations: BTreeMap::new(),
-            workweave: None,
-            renamed: Vec::new(),
-            ignore_if_unknown: Vec::new(),
-            ignored: Vec::new(),
-            listed_known: Vec::new(),
-        }
+    /// Parse `rwv.toml` as read at a commit other than a checkout's working
+    /// state, through the transforms of the arms that migrate it.
+    pub fn at_commit(content: &str) -> anyhow::Result<Self> {
+        Self::from_toml_str(&crate::migrate::historical(content))
     }
 
     /// Makes `change` to the manifest `path` holds and writes it back as an
@@ -5527,7 +5185,11 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
         let text = "ignore-if-unknown = [\"workweave.discard-unrecognized\"]\n[repositories]\n\n\
                     [workweave]\ndiscard-unrecognized = true\n";
         let said = format!("{:#}", Manifest::from_toml_str(text).unwrap_err());
-        assert!(said.contains("was retired"), "{said}");
+        assert!(
+            said.contains("unmigrated discard-unrecognized")
+                && said.contains("rwv doctor --migrate"),
+            "{said}"
+        );
     }
 
     #[test]
@@ -5719,7 +5381,7 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
         let text =
             "ignore-if-unknown = [\"workweave.discard-unrecognized\", \"workweave.other\"]\n\
                     [repositories]\n\n[workweave]\ndiscard-unrecognized = true\nother = 1\n";
-        let rewritten = rewrite_pre_schema_keys(text).unwrap().unwrap();
+        let rewritten = crate::migrate::historical(text).into_owned();
         assert!(!rewritten.contains("discard-unrecognized"), "{rewritten}");
         assert!(rewritten.contains("\"workweave.other\""), "{rewritten}");
         Manifest::from_toml_str(&rewritten).unwrap_or_else(|e| panic!("{e:#}"));
