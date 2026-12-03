@@ -17,10 +17,7 @@ use std::collections::BTreeMap;
 const PHRASES: [&str; 4] = ["earlier release", "earlier rwv", "older release", "legacy"];
 
 /// File, then the string literals of it that carry a phrase.
-const CEILINGS: &[(&str, usize)] = &[
-    ("check.rs", 3),
-    ("diagnosis.rs", 4),
-];
+const CEILINGS: &[(&str, usize)] = &[("check.rs", 3), ("diagnosis.rs", 4)];
 
 /// The string literals of production text `code`, skipping comments and
 /// character literals.
