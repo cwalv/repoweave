@@ -438,7 +438,7 @@ fn an_unset_history_is_a_choice_line_that_runs_clean_once_the_other_arms_are_don
     );
     let line = |workspace: &Path| {
         format!(
-            "rwv -C {} branch set-history <linear|merge|ff-only>",
+            "rwv -C {} branch set-history --project web <linear|merge|ff-only>",
             repoweave::path_spelling::command_word(workspace)
         )
     };
@@ -453,7 +453,10 @@ fn an_unset_history_is_a_choice_line_that_runs_clean_once_the_other_arms_are_don
     );
 
     for workspace in [&w.root, &w.seat] {
-        let ran = rwv_at(workspace, &["branch", "set-history", "linear"]);
+        let ran = rwv_at(
+            workspace,
+            &["branch", "set-history", "--project", "web", "linear"],
+        );
         assert!(
             ran.status.success(),
             "the printed line runs clean: {}",
@@ -573,4 +576,167 @@ fn a_weave_0_26_1_left_reaches_no_unmigrated_finding_by_the_mode_and_its_lines()
         !findings.iter().any(|f| f.starts_with("unmigrated")),
         "{findings:?}"
     );
+}
+
+fn unset_history_of(workspace: &Path, project: &str) {
+    let manifest = workspace.join("projects").join(project).join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let without: String = text
+        .lines()
+        .filter(|line| !line.starts_with("history"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&manifest, without).unwrap();
+    common::git_in(
+        workspace.join("projects").join(project),
+        &["commit", "-qam", "no history"],
+    );
+}
+
+fn printed_lines(text: &str) -> Vec<String> {
+    let mut lines = text.lines();
+    let mut found = Vec::new();
+    while let Some(line) = lines.next() {
+        if line.starts_with("[choice]") {
+            found.push(lines.next().unwrap().trim().to_owned());
+        }
+    }
+    found
+}
+
+fn every_printed_line_converges_an_inactive_project_from(start: impl Fn(&Weave) -> &Path) {
+    let w = weave();
+    succeeded(rwv_at(
+        &w.root,
+        &["init", "api", "--history", "linear", "--no-activate"],
+    ));
+    succeeded(rwv_at(&w.root, &["lock", "--commit", "--project", "api"]));
+    succeeded(rwv_at(
+        &w.root,
+        &["workweave", "create", "aw", "--project", "api"],
+    ));
+    let api_seat = w.root.parent().unwrap().join(".workweaves/api--aw");
+    unset_history_of(&w.root, "api");
+    unset_history_of(&api_seat, "api");
+    assert!(
+        std::fs::read_to_string(w.root.join(".rwv-active"))
+            .unwrap()
+            .contains("web"),
+        "web stays the active project"
+    );
+
+    let from = start(&w);
+    let out = migrate(from);
+    let text = said(&out);
+    let lines = printed_lines(&text);
+    assert!(
+        !lines.is_empty() && lines.iter().all(|l| l.contains("--project api")),
+        "{text}"
+    );
+    for line in &lines {
+        let ran = common::run_advised(&line.replace("<linear|merge|ff-only>", "linear"), from);
+        assert!(
+            ran.status.success(),
+            "{line}: {}",
+            common::cli::describe(&ran)
+        );
+        assert!(
+            !said(&ran).contains("nothing to change"),
+            "{line} acted on the active project: {}",
+            said(&ran)
+        );
+    }
+    let done = migrate(from);
+    assert!(done.status.success(), "{}", said(&done));
+}
+
+#[test]
+fn a_printed_line_names_its_project_so_an_inactive_one_converges_from_the_primary() {
+    every_printed_line_converges_an_inactive_project_from(|w| &w.root);
+}
+
+#[test]
+fn a_printed_line_names_its_project_so_an_inactive_one_converges_from_a_nested_workweave() {
+    every_printed_line_converges_an_inactive_project_from(|w| &w.nested);
+}
+
+#[test]
+fn the_discard_line_of_an_inactive_projects_workspace_runs_verbatim() {
+    let w = weave();
+    succeeded(rwv_at(
+        &w.root,
+        &["init", "api", "--history", "linear", "--no-activate"],
+    ));
+    succeeded(rwv_at(&w.root, &["lock", "--commit", "--project", "api"]));
+    succeeded(rwv_at(
+        &w.root,
+        &["workweave", "create", "aw", "--project", "api"],
+    ));
+    let api_seat = w.root.parent().unwrap().join(".workweaves/api--aw");
+    let record = api_seat.join(".rwv-op");
+    std::fs::write(&record, old_record("1779769917405921588")).unwrap();
+
+    let out = migrate(&w.root);
+    let text = said(&out);
+    let lines = printed_lines(&text);
+    assert!(
+        lines.iter().any(|l| l.contains("abort")),
+        "the discard line is printed: {text}"
+    );
+    for line in &lines {
+        let ran = common::run_advised(line, &w.root);
+        assert!(
+            ran.status.success(),
+            "{line}: {}",
+            common::cli::describe(&ran)
+        );
+    }
+    assert!(!record.exists());
+    assert!(migrate(&w.root).status.success());
+}
+
+#[test]
+fn the_line_that_ends_a_hold_in_an_inactive_projects_workspace_runs_verbatim() {
+    let w = weave();
+    succeeded(rwv_at(
+        &w.root,
+        &["init", "api", "--history", "linear", "--no-activate"],
+    ));
+    succeeded(rwv_at(&w.root, &["lock", "--commit", "--project", "api"]));
+    succeeded(rwv_at(
+        &w.root,
+        &["workweave", "create", "aw", "--project", "api"],
+    ));
+    let api_seat = w.root.parent().unwrap().join(".workweaves/api--aw");
+    std::fs::write(
+        api_seat.join(".rwv-op-lease"),
+        format!(
+            "{{\"schema\": 1, \"id\": \"1779769917405921588\", \"owner\": \"{}\", \
+              \"release\": \"{}\"}}",
+            w.root.display(),
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        api_seat.join("projects/api/.rwv-owned-digests"),
+        FLAT_LEDGER,
+    )
+    .unwrap();
+
+    let text = said(&migrate(&w.root));
+    let clear = text
+        .lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("rwv -C") && l.ends_with("doctor --fix"))
+        .unwrap_or_else(|| panic!("the withheld line names the line that ends the hold: {text}"))
+        .to_owned();
+    let ran = common::run_advised(&clear, &w.root);
+    assert!(
+        said(&ran).contains("[fixed] core: dead-op-lease"),
+        "{clear}: {}",
+        common::cli::describe(&ran)
+    );
+    let done = migrate(&w.root);
+    assert!(done.status.success(), "{}", said(&done));
 }

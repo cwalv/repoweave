@@ -3,9 +3,8 @@ use crate::manifest::{Manifest, ProjectName};
 use crate::records::{BranchName, Store};
 use std::path::{Path, PathBuf};
 
-const LINE: &str = "branch set-history <linear|merge|ff-only>";
-
 struct Site {
+    project: ProjectName,
     workspace: PathBuf,
     dir: PathBuf,
 }
@@ -48,15 +47,23 @@ fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
             let landed_into = !view.dependents(&branch).is_empty();
             let unset = content::committed(views, &dir).is_some_and(|text| unset_at(&text));
             if landed_into && unset {
-                found.push(Site { workspace, dir });
+                found.push(Site {
+                    project: project.clone(),
+                    workspace,
+                    dir,
+                });
             }
         }
     }
     found
 }
 
-fn line(workspace: &Path) -> String {
-    format!("rwv -C {} {LINE}", crate::workspace::quoted(workspace))
+fn line(site: &Site) -> String {
+    format!(
+        "rwv -C {} branch set-history --project {} <linear|merge|ff-only>",
+        crate::workspace::quoted(&site.workspace),
+        site.project
+    )
 }
 
 pub(super) fn sites_found(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
@@ -66,9 +73,7 @@ pub(super) fn sites_found(views: &crate::views::Views, primary: &Path) -> Vec<Un
             Unmigrated::at(
                 Earlier::Arm(Arm::HistoryUnset),
                 &site.dir.join(Manifest::FILE_NAME),
-                Standing::Choice {
-                    line: line(&site.workspace),
-                },
+                Standing::Choice { line: line(&site) },
             )
         })
         .collect()
@@ -89,7 +94,7 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
         outln!(
             "[choice] history-unset: {}\n  {}",
             place.display(),
-            line(&site.workspace)
+            line(&site)
         );
     }
     Ok(())
