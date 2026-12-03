@@ -205,9 +205,8 @@ fn a_defined_rwv_driver_is_not_a_violation() {
 #[test]
 fn driver_names_outside_the_rwv_namespace_are_not_doctors_business() {
     // `union` is git's own; `ours` is the plain name a third-party repo may
-    // define for itself (and the legacy spelling rwv migrated away from
-    // precisely because it collides with such repos). Neither is rwv's to
-    // have an opinion about, and `-merge` unsets rather than assigns.
+    // define for itself. Neither is rwv's to have an opinion about, and
+    // `-merge` unsets rather than assigns.
     let weave = Weave::new();
     weave.write_attributes(
         &weave.member_repo(),

@@ -1386,9 +1386,8 @@ impl State {
             Self::MissingLockMergeDriverAttributeLegacy => &StateRow {
                 axis: Axis::MissingLockMergeDriver,
                 name: "attribute legacy",
-                means: "as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours` or \
-                        `merge=ours`, a driver an earlier release wrote that kept one side of \
-                        every lock merge",
+                means: "as of the checked-out commit `rwv.lock` is assigned `merge=rwv-ours`, a \
+                        driver an earlier release wrote that kept one side of every lock merge",
                 refused_by: LOCK_DRIVER_REFUSED_BY,
                 offers: &[Form::MigrateLockDriver],
                 verb_offers: &[],

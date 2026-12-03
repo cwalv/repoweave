@@ -920,8 +920,7 @@ fn an_unborn_branch_reads_the_working_declaration() {
 fn every_driver_an_earlier_release_assigned_the_lock_is_superseded() {
     for text in [
         "rwv.lock merge=rwv-ours\n",
-        "rwv.lock merge=ours\n",
-        "*.png binary\nrwv.lock merge=rwv-lock\nrwv.lock merge=ours\n",
+        "*.png binary\nrwv.lock merge=rwv-lock\nrwv.lock merge=rwv-ours\n",
     ] {
         let dir = init_repo();
         commit_attributes(dir.path(), text);
@@ -934,9 +933,19 @@ fn every_driver_an_earlier_release_assigned_the_lock_is_superseded() {
 }
 
 #[test]
+fn the_plain_ours_driver_is_no_rwv_declaration() {
+    let dir = init_repo();
+    commit_attributes(dir.path(), "rwv.lock merge=ours\n");
+    assert_eq!(setup(dir.path()).declaration, LockDriverPart::Absent);
+}
+
+#[test]
 fn a_superseded_line_the_current_one_outranks_is_not_in_force() {
     let dir = init_repo();
-    commit_attributes(dir.path(), "rwv.lock merge=ours\nrwv.lock merge=rwv-lock\n");
+    commit_attributes(
+        dir.path(),
+        "rwv.lock merge=rwv-ours\nrwv.lock merge=rwv-lock\n",
+    );
     assert_eq!(setup(dir.path()).declaration, LockDriverPart::Current);
 }
 

@@ -411,7 +411,7 @@ const DERIVED_CONTENT_DRIVER_CONFIG_KEY: &str = "merge.rwv-ours.driver";
 
 /// Driver names earlier releases assigned to the lock. A lock line naming one
 /// is migrated, never honored: each kept one side of every lock merge.
-const SUPERSEDED_LOCK_DRIVERS: [&str; 2] = [DERIVED_CONTENT_DRIVER_NAME, "ours"];
+const SUPERSEDED_LOCK_DRIVERS: [&str; 1] = [DERIVED_CONTENT_DRIVER_NAME];
 
 /// The config earlier releases planted in a project repo for the first of
 /// those names.
@@ -6393,7 +6393,7 @@ mod merge_driver_vocabulary_tests {
     #[test]
     fn a_declaration_rewrite_puts_the_one_current_lock_line_last_and_keeps_the_rest() {
         let text =
-            "docs/** merge=rwv-ours\nrwv.lock merge=ours\r\n* text=auto\nrwv.lock merge=rwv-ours";
+            "docs/** merge=rwv-ours\nrwv.lock merge=rwv-ours\r\n* text=auto\nrwv.lock merge=rwv-ours";
         let rewritten = declare_lock_driver_in(Some(text)).expect("a superseded line is rewritten");
         assert_eq!(
             rewritten,

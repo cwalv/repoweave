@@ -2115,8 +2115,7 @@ pub(crate) fn checkout_hold_finding(
 pub enum MissingLockMergeDriverKind {
     /// The checked-out commit's `.gitattributes` assigns `rwv.lock` no driver.
     AttributeAbsent,
-    /// It assigns `merge=rwv-ours` or `merge=ours`, written by an earlier
-    /// release.
+    /// It assigns `merge=rwv-ours`, written by an earlier release.
     AttributeLegacy,
     /// The clone's config does not define the driver's command.
     ConfigAbsent,
@@ -2182,9 +2181,9 @@ impl MissingLockMergeDriverKind {
                  file and is migrated where it is checked out."
             }
             Self::AttributeLegacy => {
-                "As of the checked-out commit, `rwv.lock` is assigned `merge=rwv-ours` or \
-                 `merge=ours`, the driver an earlier release wrote, which kept one side of every \
-                 lock merge. It is not honored.\n\n\
+                "As of the checked-out commit, `rwv.lock` is assigned `merge=rwv-ours`, the \
+                 driver an earlier release wrote, which kept one side of every lock merge. It \
+                 is not honored.\n\n\
                  **What to do:** `rwv doctor --fix`, as above: it replaces the line with \
                  `rwv.lock merge=rwv-lock`, last in the file, committing only that."
             }

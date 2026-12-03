@@ -770,7 +770,7 @@ pub fn set_up_lock_driver(project_dir: impl AsRef<std::path::Path>) {
         .filter(|line| {
             !matches!(
                 line.trim(),
-                "rwv.lock merge=rwv-ours" | "rwv.lock merge=ours" | "rwv.lock merge=rwv-lock"
+                "rwv.lock merge=rwv-ours" | "rwv.lock merge=rwv-lock"
             )
         })
         .map(|line| format!("{line}\n"))

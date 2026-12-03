@@ -628,7 +628,7 @@ fn a_clone_of_a_project_with_a_legacy_attribute_is_reported_and_doctor_fix_clear
     let tmp = common::tempdir().unwrap();
     let root = tmp.path().join("ws");
     std::fs::create_dir_all(root.join("projects")).unwrap();
-    let bare = bare_project(tmp.path(), "legacy", Some("rwv.lock merge=ours\n"));
+    let bare = bare_project(tmp.path(), "legacy", Some("rwv.lock merge=rwv-ours\n"));
     let out = common::rwv()
         .args(["clone", &common::file_url(&bare)])
         .current_dir(&root)
