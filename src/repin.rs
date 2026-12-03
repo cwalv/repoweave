@@ -89,7 +89,7 @@ impl Repin {
 pub(crate) fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
     lock.into_iter()
         .flat_map(LockFile::iter_entries)
-        .filter_map(|(path, entry)| Some((path.clone(), entry.version.as_commit_id()?)))
+        .map(|(path, entry)| (path.clone(), entry.version.clone()))
         .collect()
 }
 
@@ -393,8 +393,7 @@ pub(crate) fn copy_with_lock(
         parent_lock
             .as_ref()
             .and_then(|lock| lock.get_entry(member))
-            .and_then(|entry| entry.version.as_commit_id())
-            .as_ref()
+            .map(|entry| &entry.version)
             == Some(pin)
     };
     let mapped: Vec<Annotation> = records

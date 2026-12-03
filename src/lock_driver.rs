@@ -281,8 +281,7 @@ fn pins_of(text: &str) -> Option<(Held, BTreeMap<RepoPath, LockEntry>)> {
     let lock = LockFile::from_json_str(text).ok()?;
     let mut held = Held::default();
     for (path, entry) in lock.iter_entries() {
-        held.pins
-            .insert(path.clone(), entry.version.as_commit_id()?);
+        held.pins.insert(path.clone(), entry.version.clone());
     }
     Some((held, lock.repo_map().clone()))
 }
@@ -415,7 +414,7 @@ fn decide(
         let entry = [&yours_entries, &incoming_entries, &base_entries]
             .into_iter()
             .filter_map(|entries| entries.get(member))
-            .find(|entry| entry.version.as_commit_id().as_ref() == Some(pin))
+            .find(|entry| &entry.version == pin)
             .expect("a merged pin is one a side holds");
         lock.insert_entry(member.clone(), entry.clone());
     }
@@ -500,17 +499,5 @@ impl Reach for MemberReach<'_> {
             Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
             reached => reached.ok(),
         }
-    }
-
-    fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
-        let entry = self.manifest?.get_entry(member)?;
-        self.views
-            .handle(
-                &*vcs_for(entry.vcs_type),
-                &self.root?.join(member.as_path()),
-            )
-            .ok()?
-            .resolve(&crate::vcs::Spelled::in_lock(name))
-            .ok()?
     }
 }

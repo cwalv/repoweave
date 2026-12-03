@@ -887,19 +887,11 @@ impl crate::lock_merge::Reach for CheckoutReach<'_> {
             .and_then(|store| store.history().is_ancestor(ancestor, of))
             .ok()
     }
-
-    fn named(&self, _: &RepoPath, name: &str) -> Option<CommitId> {
-        self.views
-            .handle(self.vcs, self.dir)
-            .ok()?
-            .resolve(&crate::vcs::Spelled::in_lock(name))
-            .ok()?
-    }
 }
 
 fn pin_of(lock: Option<&LockFile>, path: &RepoPath) -> Option<CommitId> {
     lock.and_then(|lock| lock.get_entry(path))
-        .and_then(|e| e.version.as_commit_id())
+        .map(|e| e.version.clone())
 }
 
 /// The line for a target whose `rwv.toml` at the tip the landing reads does

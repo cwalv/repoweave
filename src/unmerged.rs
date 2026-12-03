@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::lock_merge::{Held, Reach};
+use crate::lock_merge::Held;
 use crate::manifest::{LockFile, Manifest, RepoPath};
 use crate::vcs::{CommitId, CommitInfo, Vcs};
 
@@ -52,16 +52,13 @@ pub(crate) struct Finding {
 struct Reader<'a> {
     vcs: &'a dyn Vcs,
     dir: &'a Path,
-    members: &'a [Member<'a>],
     cache: HashMap<CommitId, Held>,
 }
 
 impl Reader<'_> {
     fn held(&mut self, commit: &CommitId) -> &Held {
         if !self.cache.contains_key(commit) {
-            let held = held_from(self.vcs, self.dir, commit, &self.members, |lock| {
-                lock.ok().flatten()
-            });
+            let held = held_from(self.vcs, self.dir, commit, |lock| lock.ok().flatten());
             self.cache.insert(commit.clone(), held);
         }
         &self.cache[commit]
@@ -69,17 +66,12 @@ impl Reader<'_> {
 }
 
 /// The pins and declared branches `commit` of the project repo at `dir`
-/// holds, a pin by name as the commit `members` resolves it to; a file that
+/// holds, a file that
 /// is absent holds nothing, and a lock that does not parse refuses: what a
 /// write builds from it must not lose the pins it could not read.
-pub(crate) fn held_at(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    commit: &CommitId,
-    members: &dyn Reach,
-) -> anyhow::Result<Held> {
+pub(crate) fn held_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Held> {
     let mut failure = None;
-    let held = held_from(vcs, dir, commit, members, |lock| {
+    let held = held_from(vcs, dir, commit, |lock| {
         lock.unwrap_or_else(|e| {
             failure = Some(e);
             None
@@ -95,7 +87,6 @@ fn held_from(
     vcs: &dyn Vcs,
     dir: &Path,
     commit: &CommitId,
-    members: &dyn Reach,
     settle: impl FnOnce(anyhow::Result<Option<LockFile>>) -> Option<LockFile>,
 ) -> Held {
     let store = vcs.open_store(dir).ok();
@@ -108,13 +99,7 @@ fn held_from(
     );
     if let Some(lock) = settle(lock) {
         for (path, entry) in lock.iter_entries() {
-            let pin = entry
-                .version
-                .as_commit_id()
-                .or_else(|| members.named(path, entry.version.as_str()));
-            if let Some(pin) = pin {
-                held.pins.insert(path.clone(), pin);
-            }
+            held.pins.insert(path.clone(), entry.version.clone());
         }
     }
     if let Some(manifest) =
@@ -128,22 +113,6 @@ fn held_from(
         }
     }
     held
-}
-
-impl<'a> Reach for &'a [Member<'a>] {
-    fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
-        reaches(self.iter().find(|m| m.path == member)?, ancestor, of)
-    }
-
-    fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
-        let member = self.iter().find(|m| m.path == member)?;
-        member
-            .vcs
-            .open(&member.dir)
-            .ok()?
-            .resolve(&crate::vcs::Spelled::in_lock(name))
-            .ok()?
-    }
 }
 
 /// Whether `ancestor` reaches `of`; `None` unless the clone holds both, since
@@ -172,7 +141,6 @@ pub(crate) fn analyze(
     let mut reader = Reader {
         vcs: project_vcs,
         dir: project_dir,
-        members,
         cache: HashMap::new(),
     };
     let tip_held = reader.held(tip).clone();

@@ -35,7 +35,6 @@ mod late_added_member_test;
 mod lock_by_name_test;
 mod lock_commit_whole_file_test;
 mod lock_merge_driver_test;
-mod lock_pinned_by_name_test;
 mod lock_test;
 mod log_test;
 mod newer_lock_history_test;

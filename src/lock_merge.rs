@@ -28,9 +28,6 @@ pub enum Parent {
 pub trait Reach {
     /// Whether `of` contains `ancestor`.
     fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool>;
-    /// The commit `name` points at now, for a lock entry that pins the
-    /// member by name.
-    fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId>;
 }
 
 /// What a merge of two project commits has to settle.
@@ -186,10 +183,6 @@ mod tests {
                         .iter()
                         .any(|(a, o)| commit(*a) == *ancestor && commit(*o) == *of),
             )
-        }
-
-        fn named(&self, _: &RepoPath, _: &str) -> Option<CommitId> {
-            None
         }
     }
 

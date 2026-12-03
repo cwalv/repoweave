@@ -543,7 +543,7 @@ impl<'a> OffRemote<'a> {
             .checked_out
             .as_ref()
             .and_then(|lock| lock.get_entry(member))
-            .and_then(|entry| entry.version.as_commit_id());
+            .map(|entry| entry.version.clone());
         let holding = |commit: &crate::vcs::CommitId| {
             if held.as_ref() != Some(commit) {
                 return crate::pins::Holding::NotHeld;

@@ -1429,10 +1429,7 @@ fn lock_commit_leaves_staged_non_lock_changes_staged() {
 // ============================================================================
 
 #[test]
-fn lock_file_from_path_yields_raw_entries() {
-    // LockFile::from_path is the parse boundary: it produces a LockFile
-    // whose entries' versions are RawRevisionId — no canonical-SHA
-    // resolution has happened yet.
+fn a_lock_pinned_by_name_is_malformed_not_a_newer_releases() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
     let repo_path = "github/acme/server";
@@ -1447,13 +1444,17 @@ fn lock_file_from_path_yields_raw_entries() {
         &[(repo_path, "https://github.com/acme/server.git", "v1.0.0")],
     );
 
-    let lock = repoweave::manifest::LockFile::from_path(&lock_path).unwrap();
-    let entry = &lock.repo_map()
-        [&repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal")];
-    // The static type of `entry.version` is `RawRevisionId`. We can only
-    // ask for its string identity — there is no `display_str()` or
-    // canonical-SHA accessor (those live on ResolvedRevisionId).
-    assert_eq!(entry.version, repoweave::vcs::RawRevisionId::new("v1.0.0"));
+    let err = repoweave::manifest::LockFile::from_path(&lock_path).unwrap_err();
+    let said = format!("{err:#}");
+    assert!(said.contains("v1.0.0"), "{said}");
+    assert!(
+        !said.contains("newer rwv"),
+        "a name where a commit id belongs is damage, not a newer release: {said}"
+    );
+    assert!(
+        said.contains(&repoweave::manifest::LockFile::unparseable_hint()),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1529,8 +1530,8 @@ fn a_resolved_tag_form_entry_is_written_back_as_its_commit_id() {
     let entry = &reparsed.repo_map()
         [&repoweave::manifest::RepoPath::new(repo_path).expect("known-safe literal")];
     assert_eq!(
-        entry.version,
-        repoweave::vcs::RawRevisionId::new(sha.as_str()),
+        entry.version.as_str(),
+        sha.as_str(),
         "a resolved entry must be written as its commit id, got: {}",
         std::fs::read_to_string(&out_path).unwrap()
     );

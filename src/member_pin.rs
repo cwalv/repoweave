@@ -152,7 +152,7 @@ pub fn run_pin(
     eprintln!(
         "rwv member pin: {path}: pinned at {} (was {})",
         to.id().short(),
-        was.as_ref().map_or("none", |was| was.short_display())
+        was.as_ref().map_or("none", |was| was.short())
     );
     let old_pin = match crate::alignment::pin_of(vcs.as_ref(), views, dir, old.as_ref(), &path) {
         Err(e) if matches!(e.why(), Some(crate::vcs::Why::Ambiguous { .. })) => Pin::Unreachable,

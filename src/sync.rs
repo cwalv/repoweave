@@ -4435,7 +4435,6 @@ fn run_preconditions_after_acquire(
     cwd_ctx: &WorkspaceContext,
     cwd_project_name: &ProjectName,
     dest: Option<(&Path, &Path)>,
-    dest_workspace_name: &str,
     started_as: &[String],
 ) -> anyhow::Result<PreconditionOutcome> {
     refuse_busy_checkouts(views, cwd_project_dir, cwd_workspace_dir)?;
@@ -4507,7 +4506,6 @@ fn run_preconditions_after_acquire(
     if let (Some(tip_class), Ok(_)) = (snapshot.source_class.as_ref(), &tip_manifest) {
         judge_unreachable_target_pins(tip_class, read_root, &mut report);
     }
-    let cwd_workspace_name_str = workspace_name(cwd_ctx)?;
     let cwd_class = {
         let (resolved, unresolvable) = match cwd_project.lock.as_ref() {
             Some(raw) => {
@@ -4566,21 +4564,6 @@ fn run_preconditions_after_acquire(
             })
         })
         .collect();
-    let sides = [
-        (cwd_workspace_name_str.as_str(), cwd_project.lock.as_ref()),
-        (dest_workspace_name, Some(&snapshot.raw_source_lock)),
-    ];
-    for (workspace, lock) in sides {
-        for (repo_path, version) in lock.into_iter().flat_map(|l| l.entries_pinned_by_name()) {
-            eprintln!(
-                "warning: {}",
-                crate::lock::pinned_by_name_warning(
-                    format_args!("{workspace}/{repo_path}"),
-                    version
-                )
-            );
-        }
-    }
     let source = crate::land::Source {
         typed: started_as,
         ahead: &ahead,
@@ -4761,10 +4744,7 @@ fn judge_unpinned_refs(
         let Some(entry) = manifest.get_entry(repo_path) else {
             continue;
         };
-        let Some(pin) = lock
-            .get_entry(repo_path)
-            .and_then(|e| e.version.as_commit_id())
-        else {
+        let Some(pin) = lock.get_entry(repo_path).map(|e| e.version.clone()) else {
             continue;
         };
         let vcs = vcs_for(entry.vcs_type);
@@ -5101,7 +5081,6 @@ fn guard_and_mark<'a>(
         dest_project_dir
             .as_deref()
             .zip(dest_workspace_dir.as_deref()),
-        &source_workspace_name,
         &started_as,
     );
     for report in &refreshed {
@@ -6621,11 +6600,7 @@ struct RepoRelation {
 /// (naming the unknown revision), preserving the old lock-freshness diagnostic.
 struct LockClassification {
     relations: Vec<RepoRelation>,
-    unresolvable: Vec<(
-        RepoPath,
-        crate::vcs::RawRevisionId,
-        crate::manifest::VcsType,
-    )>,
+    unresolvable: Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
 }
 
 /// Classify every manifest repo's committed lock SHA against its on-disk HEAD.
@@ -6642,11 +6617,7 @@ fn classify_lock_relations(
     workspace_dir: &Path,
     manifest: &Manifest,
     resolved_lock: Option<&crate::manifest::ResolvedLockFile>,
-    unresolvable: Vec<(
-        RepoPath,
-        crate::vcs::RawRevisionId,
-        crate::manifest::VcsType,
-    )>,
+    unresolvable: Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
 ) -> LockClassification {
     let mut out = Vec::new();
     for (repo_path, entry) in manifest.iter_entries() {
@@ -7262,13 +7233,9 @@ fn repinned_made(
     };
     let now: std::collections::BTreeMap<RepoPath, CommitId> = lock
         .iter_entries()
-        .filter_map(|(path, entry)| Some((path.clone(), entry.version.as_commit_id()?)))
+        .map(|(path, entry)| (path.clone(), entry.version.clone()))
         .collect();
-    let reach = SourceReach {
-        root: &ctx.cwd_workspace_dir,
-        manifest,
-    };
-    let second = crate::unmerged::held_at(vcs, dir, target, &reach)?;
+    let second = crate::unmerged::held_at(vcs, dir, target)?;
     Ok(repinned(ctx, manifest, &second.pins, &now))
 }
 
@@ -7707,10 +7674,9 @@ fn pin_source_snapshot(
         .resolve_versions(views, source_workspace_root);
     // A commit id names one commit in every workspace on the store, so an
     // entry the source holds no checkout for still resolves in the canonical
-    // clone. A name does not: it can point elsewhere in each workspace.
+    // clone.
     for (repo_path, entry) in raw_source_lock.iter_entries() {
         if source_lock.contains_repo(repo_path)
-            || !entry.version.is_commit_id()
             || source_workspace_root.join(repo_path.as_path()).exists()
         {
             continue;
@@ -7923,15 +7889,6 @@ impl crate::lock_merge::Reach for SourceReach<'_> {
             .and_then(|store| store.history().is_ancestor(ancestor, of))
             .ok()
     }
-
-    fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
-        let entry = self.manifest.get_entry(member)?;
-        vcs_for(entry.vcs_type)
-            .open(&self.root.join(member.as_path()))
-            .ok()?
-            .resolve(&Spelled::in_lock(name))
-            .ok()?
-    }
 }
 
 /// The landing's lock: the three-way merge of the source's and the
@@ -7964,7 +7921,7 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
         root: &ctx.cwd_workspace_dir,
         manifest,
     };
-    let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit, &reach);
+    let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit);
     let base = views
         .store_handle(vcs, dir)?
         .history()
@@ -9144,10 +9101,7 @@ fn journal_alignment(
         crate::shared_members::held_by_presented(views, dest_workspace_dir, &ctx.cwd_project_name);
     let mut aligning = Vec::new();
     for (path, entry) in landed.manifest.iter_entries() {
-        let Some(pin) = lock
-            .get_entry(path)
-            .and_then(|entry| entry.version.as_commit_id())
-        else {
+        let Some(pin) = lock.get_entry(path).map(|entry| entry.version.clone()) else {
             continue;
         };
         if others.contains(path) {

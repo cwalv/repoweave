@@ -14,7 +14,7 @@ use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::registry;
 use crate::skipped::{SkipReason, SkippedEffect};
-use crate::vcs::{vcs_for, CommitId, PinOutcome, RawRevisionId, Spelled, Vcs, VcsError};
+use crate::vcs::{vcs_for, CommitId, PinOutcome, Spelled, Vcs, VcsError};
 use crate::workspace::{
     observe_root, project_dir, Checkout, Resolution, RootObservation, WorkspaceContext,
 };
@@ -846,12 +846,6 @@ pub(crate) fn bring_members(
                 );
             }
         }
-        for (repo_path, version) in lock.entries_pinned_by_name() {
-            eprintln!(
-                "rwv {verb}: warning: {}",
-                crate::lock::pinned_by_name_warning(repo_path, version)
-            );
-        }
     }
 
     // Snapshot the work list. BTreeMap iteration is deterministic, so the
@@ -1474,7 +1468,7 @@ fn resolve_pin(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     store: &Path,
-    pin: &RawRevisionId,
+    pin: &CommitId,
 ) -> Result<Option<CommitId>, VcsError> {
     views
         .handle(vcs, store)?
@@ -1489,7 +1483,7 @@ fn make_pin_local(
     repo_path: &RepoPath,
     entry: &RepoEntry,
     store: &Path,
-    pin: &RawRevisionId,
+    pin: &CommitId,
     emit: &dyn Fn(&str),
 ) -> MemberStep {
     let reached = MemberStep::Ok {

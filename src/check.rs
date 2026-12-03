@@ -11,9 +11,7 @@ use crate::manifest::{
 use crate::op_state::SavepointKey;
 use crate::path_spelling::{CanonicalPath, WirePath};
 use crate::refusal::{refusal, RefusalKind};
-use crate::vcs::{
-    CommitId, Holds, LeftBehind, PathStanding, RawRevisionId, ResolvedRevisionId, VcsError,
-};
+use crate::vcs::{CommitId, Holds, LeftBehind, PathStanding, ResolvedRevisionId, VcsError};
 use crate::workspace::{project_dir, project_rel_path, projects_dir, PointerContent, Resolution};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -185,15 +183,6 @@ pub enum CheckViolation {
         dir: PathBuf,
         derived: String,
         error: String,
-    },
-
-    /// An `rwv.lock` entry that names a tag or branch where a commit id
-    /// belongs. It resolves to wherever the name points now, so it pins
-    /// nothing. Report-only: `rwv lock` rewrites the entry.
-    LockPinnedByName {
-        project: ProjectName,
-        repo: RepoPath,
-        version: RawRevisionId,
     },
 
     /// A key of `rwv.toml` this release does not know, read as absent because
@@ -845,7 +834,6 @@ impl CheckViolation {
             | CheckViolation::HeadUnreadable { .. }
             | CheckViolation::ProjectsDirUnreadable { .. }
             | CheckViolation::UnnameableProject { .. }
-            | CheckViolation::LockPinnedByName { .. }
             | CheckViolation::IgnoredManifestKey { .. }
             | CheckViolation::ListedKnownKey { .. }
             | CheckViolation::UnreadableOwnedState { .. }
@@ -991,7 +979,6 @@ impl CheckViolation {
             | CheckViolation::ProjectlessDir { .. }
             | CheckViolation::AbandonedTrash { .. }
             | CheckViolation::UnnameableProject { .. }
-            | CheckViolation::LockPinnedByName { .. }
             | CheckViolation::IgnoredManifestKey { .. }
             | CheckViolation::ListedKnownKey { .. }
             | CheckViolation::WorkweaveTreeIntegrity { .. }
@@ -1065,7 +1052,6 @@ impl CheckViolation {
             CheckViolation::ProjectlessDir { .. } => ViolationKind::ProjectlessDir,
             CheckViolation::AbandonedTrash { .. } => ViolationKind::AbandonedTrash,
             CheckViolation::UnnameableProject { .. } => ViolationKind::UnnameableProject,
-            CheckViolation::LockPinnedByName { .. } => ViolationKind::LockPinnedByName,
             CheckViolation::IgnoredManifestKey { .. } => ViolationKind::IgnoredManifestKey,
             CheckViolation::ListedKnownKey { .. } => ViolationKind::ListedKnownKey,
             CheckViolation::DanglingActiveProject { .. } => ViolationKind::DanglingActiveProject,
@@ -1144,7 +1130,6 @@ pub enum ViolationKind {
     ProjectlessDir,
     AbandonedTrash,
     UnnameableProject,
-    LockPinnedByName,
     IgnoredManifestKey,
     ListedKnownKey,
     DanglingActiveProject,
@@ -1186,7 +1171,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 55] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1204,7 +1189,6 @@ impl ViolationKind {
         Self::ProjectlessDir,
         Self::AbandonedTrash,
         Self::UnnameableProject,
-        Self::LockPinnedByName,
         Self::IgnoredManifestKey,
         Self::ListedKnownKey,
         Self::DanglingActiveProject,
@@ -2910,13 +2894,6 @@ pub enum ViolationOutput {
         derived: String,
         error: String,
     },
-    LockPinnedByName {
-        path: String,
-        absolute_path: WirePath,
-        project: ProjectName,
-        /// The tag or branch name the lock entry holds.
-        version: String,
-    },
     IgnoredManifestKey {
         project: ProjectName,
         /// The key's path in `rwv.toml`, as a TOML reader writes it.
@@ -3496,16 +3473,6 @@ impl ViolationOutput {
                 absolute_path: WirePath::of(&dir),
                 derived,
                 error,
-            },
-            CheckViolation::LockPinnedByName {
-                project,
-                repo,
-                version,
-            } => Self::LockPinnedByName {
-                absolute_path: abs(workspace_dir, &repo),
-                path: repo.to_string(),
-                project: project.clone(),
-                version: version.as_str().to_owned(),
             },
             CheckViolation::IgnoredManifestKey { project, key } => Self::IgnoredManifestKey {
                 project: project.clone(),
@@ -6577,23 +6544,6 @@ fn scan_ignored_manifest_keys(projects: &[Project]) -> Vec<CheckViolation> {
         .collect()
 }
 
-/// A `lock-pinned-by-name` finding for each entry of a project's `rwv.lock`
-/// that holds a tag or branch name rather than a commit id.
-fn scan_locks_pinned_by_name(projects: &[Project]) -> Vec<CheckViolation> {
-    projects
-        .iter()
-        .filter_map(|project| project.lock.as_ref().map(|lock| (project, lock)))
-        .flat_map(|(project, lock)| {
-            lock.entries_pinned_by_name()
-                .map(|(repo, version)| CheckViolation::LockPinnedByName {
-                    project: project.name.clone(),
-                    repo: repo.clone(),
-                    version: version.clone(),
-                })
-        })
-        .collect()
-}
-
 /// A `pin` finding for each member of a project with a lock whose checkout
 /// does not stand at the commit that lock pins for it, and for each member the
 /// lock has no entry for.
@@ -9195,14 +9145,6 @@ impl CheckViolation {
                 dir.display(),
                 Manifest::FILE_NAME,
             ),
-            CheckViolation::LockPinnedByName {
-                project,
-                repo,
-                version,
-            } => format!(
-                "{project}: {}",
-                crate::lock::pinned_by_name_warning(&repo, &version)
-            ),
             CheckViolation::IgnoredManifestKey { project, key } => {
                 format!("{project}: {}", key.ignored_line())
             }
@@ -11373,7 +11315,7 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
         // `resolve_versions`) still get a diagnostic.
         let raw_entries = raw_lock.repo_map().clone();
         let (resolved, failures) = raw_lock.resolve_versions(views, &workspace_dir);
-        let unresolved: std::collections::BTreeMap<RepoPath, crate::vcs::RawRevisionId> = failures
+        let unresolved: std::collections::BTreeMap<RepoPath, CommitId> = failures
             .into_iter()
             .map(|(path, raw, _)| (path, raw))
             .collect();
@@ -11382,20 +11324,13 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
             let vcs = vcs_for(raw_entry.vcs_type);
             let repo_abs = workspace_dir.join(repo_path.as_path());
 
-            if !raw_entry.version.is_commit_id() {
-                outln!(
-                    "warning: {}",
-                    crate::lock::pinned_by_name_warning(repo_path, &raw_entry.version)
-                );
-            }
-
             let actual = match views.head(&*vcs, &repo_abs) {
                 Ok(rev) => rev,
                 Err(_) => {
                     outln!(
                         "{repo_path}: missing on disk (lock pins {}); run `rwv update` to \
                          materialize it",
-                        raw_entry.version.short_display()
+                        raw_entry.version.short()
                     );
                     any_drift = true;
                     continue;
@@ -11405,7 +11340,7 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
             if let Some(raw_rev) = unresolved.get(repo_path) {
                 outln!(
                     "{repo_path}: lock pins unknown revision {}",
-                    raw_rev.short_display()
+                    raw_rev.short()
                 );
                 any_drift = true;
                 continue;
@@ -14938,7 +14873,6 @@ fn collect_doctor_violations(
         _ => true,
     });
     violations.extend(leftovers);
-    violations.extend(scan_locks_pinned_by_name(&input.projects));
     violations.extend(scan_ignored_manifest_keys(&input.projects));
     let mut unjudged: Vec<String> = Vec::new();
     let mut unrecorded: Vec<UnrecordedCheckout> = Vec::new();

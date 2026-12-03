@@ -241,11 +241,6 @@ fn a_named_head_picks_the_release_tag_over_a_transient_one() {
 fn revision_id_tag_form_equals_sha_form_after_resolve() {
     // Acceptance scenario (c) — at the ResolvedRevisionId layer: a tag-form
     // id resolved against the repo compares equal to the head-form SHA id.
-    // Post-split: a `RawRevisionId` cannot be compared to a
-    // `ResolvedRevisionId` at all (no `PartialEq`), so the only assertion
-    // that remains is the canonical-SHA equality after resolving.
-    // The compile-time invariant is exercised by the `compile_fail`
-    // doc-test in `vcs.rs`.
     let dir = init_repo();
     let p = dir.path();
     common::git_in(p, &["tag", "v1.0.0"]);
@@ -591,31 +586,19 @@ fn revision_id_serialize_canonical_when_no_display() {
 }
 
 #[test]
-fn raw_revision_id_deserializes_scalar_verbatim() {
-    // Post-split: lock-file scalars deserialize into `RawRevisionId`,
-    // not `ResolvedRevisionId`. `ResolvedRevisionId` has no `Deserialize`
-    // impl on purpose — resolution to a canonical SHA is path-rooted and
-    // cannot happen at the deserializer layer.
-    let r: repoweave::vcs::RawRevisionId = serde_json::from_str("\"v1.0.0\"").unwrap();
-    assert_eq!(r.as_str(), "v1.0.0");
-}
-
-#[test]
 fn revision_id_round_trip_scalar() {
     let original = ResolvedRevisionId::from_canonical(
         repoweave::vcs::CommitId::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
         Some("v1.0.0".to_string()),
     );
     let json = serde_json::to_string(&original).unwrap();
-    // Round-trip through the parse boundary: a resolved value serializes
-    // as a single scalar, and re-parsing it lands in `RawRevisionId`
-    // (deserialize only ever yields raw — re-resolution requires a repo).
-    let restored: repoweave::vcs::RawRevisionId = serde_json::from_str(&json).unwrap();
+    // A resolved value serializes as a single scalar, and re-parsing it
+    // lands in a `CommitId`; re-resolution requires a repo.
+    let restored: repoweave::vcs::CommitId = serde_json::from_str(&json).unwrap();
     assert_eq!(
         restored.as_str(),
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     );
-    assert!(restored.is_commit_id());
 }
 
 // ============================================================================
@@ -695,52 +678,6 @@ fn the_head_commit_is_an_id_and_its_tag_is_a_display_name() {
 // ============================================================================
 // Stage D: raw-vs-resolved invariants
 // ============================================================================
-
-#[test]
-fn raw_revision_id_equality_is_string_identity() {
-    // RawRevisionId carries the YAML scalar verbatim; equality is string
-    // identity, not any kind of commit-identity. Two distinct strings are
-    // distinct values even if they would resolve to the same SHA in some
-    // repo — resolution is the boundary that produces SHA-identity.
-    use repoweave::vcs::RawRevisionId;
-    let a = RawRevisionId::new("v1.0.0");
-    let b = RawRevisionId::new("v1.0.0");
-    let c = RawRevisionId::new("v2.0.0");
-    assert_eq!(a, b);
-    assert_ne!(a, c);
-}
-
-#[test]
-fn raw_revision_id_roundtrips_through_the_lock_codec() {
-    // The parse boundary: a raw value serializes to a single scalar and
-    // deserializes back into a RawRevisionId with the original string.
-    use repoweave::vcs::RawRevisionId;
-    let original = RawRevisionId::new("v0.3.4");
-    let json = serde_json::to_string(&original).unwrap();
-    let restored: RawRevisionId = serde_json::from_str(&json).unwrap();
-    assert_eq!(restored, original);
-    assert_eq!(restored.as_str(), "v0.3.4");
-}
-
-#[test]
-fn raw_revision_id_tag_resolves_to_head_sha() {
-    // The resolution boundary in miniature: given a repo whose HEAD is at
-    // a tag `v1.0.0`, a `RawRevisionId::new("v1.0.0")` fed through
-    // Resolving produces a `ResolvedRevisionId` whose
-    // canonical SHA matches `vcs::head_commit`.
-    use repoweave::vcs::RawRevisionId;
-    let dir = init_repo();
-    let p = dir.path();
-    common::git_in(p, &["tag", "v1.0.0"]);
-
-    let raw = RawRevisionId::new("v1.0.0");
-    let vcs = git_vcs();
-    let resolved = resolve(p, raw.as_str()).unwrap();
-    let head = repoweave::views::Views::new().head(&*vcs, p).unwrap();
-    assert_eq!(resolved, head);
-    // Display preserves the tag form for human-readable output / lock writes.
-    assert_eq!(resolved.display_str(), "v1.0.0");
-}
 
 // ============================================================================
 // A remote's copy of a branch, as the store view reads it

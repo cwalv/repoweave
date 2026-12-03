@@ -6,7 +6,7 @@
 use crate::integration::Integration;
 use crate::registry::RegistryName;
 use crate::state_file::{StateFile, StatePath};
-use crate::vcs::{RawRevisionId, ResolvedRevisionId, TrackingRef};
+use crate::vcs::{CommitId, ResolvedRevisionId, TrackingRef};
 use crate::workspace::PROJECTS_DIR;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -2930,7 +2930,7 @@ pub struct LockEntry {
     #[serde(rename = "type")]
     pub vcs_type: VcsType,
     pub url: RepoUrl,
-    pub version: RawRevisionId,
+    pub version: crate::vcs::CommitId,
 }
 
 /// A parsed `rwv.lock` file — entries carry raw, unresolved version
@@ -3014,7 +3014,7 @@ impl ResolvedLockEntry {
         LockEntry {
             vcs_type: self.vcs_type,
             url: self.url.clone(),
-            version: crate::vcs::RawRevisionId::new(self.version.id().as_str()),
+            version: self.version.id().clone(),
         }
     }
 }
@@ -3070,16 +3070,6 @@ impl LockFile {
     /// Return `true` if the lock file contains an entry for `path`.
     pub fn contains_repo(&self, path: &RepoPath) -> bool {
         self.repositories.contains_key(path)
-    }
-
-    /// Entries whose version is a name rather than a commit id. Such an
-    /// entry is not a pin: it resolves to wherever the name points when the
-    /// lock is read, and to nothing once the name is gone.
-    pub fn entries_pinned_by_name(&self) -> impl Iterator<Item = (&RepoPath, &RawRevisionId)> {
-        self.repositories
-            .iter()
-            .filter(|(_, entry)| !entry.version.is_commit_id())
-            .map(|(path, entry)| (path, &entry.version))
     }
 
     /// Return a reference to the underlying `BTreeMap` of repositories.
@@ -3193,7 +3183,7 @@ impl LockFile {
     ///   before resolving (or keep a clone).
     /// - Repos whose `version` cannot be resolved by the local repo
     ///   (e.g. a tag or SHA the clone has never seen) are returned in
-    ///   the failure list as `(RepoPath, RawRevisionId)` so callers can
+    ///   the failure list as `(RepoPath, CommitId)` so callers can
     ///   surface the unresolved string in a diagnostic.
     ///
     /// Takes `self` (not `&mut self`) because the raw → resolved
@@ -3203,10 +3193,10 @@ impl LockFile {
         self,
         views: &crate::views::Views,
         workspace_dir: &Path,
-    ) -> (ResolvedLockFile, Vec<(RepoPath, RawRevisionId, VcsType)>) {
+    ) -> (ResolvedLockFile, Vec<(RepoPath, CommitId, VcsType)>) {
         let LockFile { repositories } = self;
         let mut resolved = BTreeMap::new();
-        let mut failures: Vec<(RepoPath, RawRevisionId, VcsType)> = Vec::new();
+        let mut failures: Vec<(RepoPath, CommitId, VcsType)> = Vec::new();
         for (repo_path, entry) in repositories {
             let repo_abs = workspace_dir.join(repo_path.as_path());
             let LockEntry {

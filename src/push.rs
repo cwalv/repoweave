@@ -1285,7 +1285,7 @@ fn judge_member(
                 .lock
                 .as_ref()
                 .and_then(|lock| lock.get_entry(path))
-                .map(|entry| entry.version.short_display().to_owned())
+                .map(|entry| entry.version.short().to_owned())
                 .unwrap_or_default();
             refusals.add(judging(State::PinUnreachable).subject(version).judge(vcs));
             return Ok(());
@@ -2423,7 +2423,7 @@ fn gate_reachability(
         let Some(pin) = pin else {
             gate.add(
                 judging(State::PinUnreachable)
-                    .subject(entry.version.short_display())
+                    .subject(entry.version.short())
                     .judge(vcs),
             );
             continue;

@@ -7,9 +7,7 @@ use crate::manifest::{
 };
 use crate::repin::Naming;
 use crate::selector::RepoFilter;
-use crate::vcs::{
-    project_vcs, vcs_for, On, RawRevisionId, Relation, ResolvedRevisionId, Spelled, Vcs,
-};
+use crate::vcs::{project_vcs, vcs_for, CommitId, On, Relation, ResolvedRevisionId, Spelled, Vcs};
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,11 +63,7 @@ fn build_commit_message(
     let mut msg = format!("lock: {}", summary.join(", "));
     msg.push_str("\n\n");
     for (path, entry) in &changed {
-        msg.push_str(&format!(
-            "  - {}: {}\n",
-            path,
-            entry.version.short_display()
-        ));
+        msg.push_str(&format!("  - {}: {}\n", path, entry.version.short()));
     }
     for path in &dropped {
         msg.push_str(&format!("  - {path}: dropped\n"));
@@ -188,19 +182,6 @@ pub fn generate_lock(
     }
 
     Ok(ResolvedLockFile { repositories })
-}
-
-/// The warning for a lock entry pinned by name, spelled once for every verb
-/// that reads a lock and proceeds on it.
-pub(crate) fn pinned_by_name_warning(
-    entry: impl std::fmt::Display,
-    version: &crate::vcs::RawRevisionId,
-) -> String {
-    format!(
-        "{entry}: lock pins `{version}`, a name rather than a commit id; it resolves to \
-         wherever that name points now, and to nothing once it is gone. `rwv lock` \
-         records the commit id"
-    )
 }
 
 /// Write a lock file as JSON into `project_dir`.
@@ -595,7 +576,7 @@ struct Recorded {
     path: RepoPath,
     dir: PathBuf,
     vcs_type: crate::manifest::VcsType,
-    was: Option<RawRevisionId>,
+    was: Option<CommitId>,
     to: ResolvedRevisionId,
     how: How,
 }
@@ -780,7 +761,7 @@ fn judge_member(
                 },
                 _ => Some(format!(
                     "the pin {} is in no ref here",
-                    was.as_ref().map_or("", |v| v.short_display())
+                    was.as_ref().map_or("", |v| v.short())
                 )),
             };
             match backwards {
@@ -1137,7 +1118,7 @@ pub(crate) fn with_pins<'a>(
             LockEntry {
                 vcs_type: entry.vcs_type,
                 url: entry.url.clone(),
-                version: RawRevisionId::new(to.id().as_str()),
+                version: to.id().clone(),
             },
         );
     }
@@ -1200,7 +1181,7 @@ fn report_recorded(
                 repinned_line(
                     verb,
                     path,
-                    one.was.as_ref().map_or("", |was| was.short_display()),
+                    one.was.as_ref().map_or("", |was| was.short()),
                     to
                 )
             ),

@@ -11,8 +11,8 @@ use crate::diagnosis::{Judged, JudgedOutput, Report, State};
 use crate::manifest::{LockFile, Manifest, RepoKey};
 use crate::parallel::OutputMode;
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, CommitSummary, Range, RawRefName, RawRevisionId,
-    ResolvedRevisionId, Spelled, TrackingRef, Vcs, VcsError,
+    project_vcs, vcs_for, CommitId, CommitSummary, Range, RawRefName, ResolvedRevisionId, Spelled,
+    TrackingRef, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 
@@ -176,7 +176,7 @@ enum Measure<'a> {
 }
 
 enum Base<'a> {
-    Pin(&'a RawRevisionId),
+    Pin(&'a CommitId),
     Tip(&'a ResolvedRevisionId),
     NotPinned,
 }

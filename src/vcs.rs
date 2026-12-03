@@ -288,14 +288,13 @@ impl<'de> serde::Deserialize<'de> for CommitId {
 ///
 /// Every constructor takes a [`CommitId`] or parses into one
 /// ([`ResolvedRevisionId::from_rev_parse_output`]), so there is no way to
-/// mint a `ResolvedRevisionId` from a free string; a recorded scalar that
-/// may be a name is a [`RawRevisionId`] until it is resolved.
+/// mint a `ResolvedRevisionId` from a free string.
 ///
 /// Serde: only `Serialize`, and it writes the commit id, never the
 /// display form. What is serialized is read back as a pin, and a tag or
 /// branch name can move or vanish after it is written. Deserialization
-/// deliberately is not implemented; lock-file parsing yields
-/// [`RawRevisionId`] which must then be resolved against the on-disk repo.
+/// deliberately is not implemented; lock-file parsing yields a
+/// [`CommitId`], which is then resolved against the on-disk repo.
 #[derive(Debug, Clone)]
 pub struct ResolvedRevisionId {
     canonical: CommitId,
@@ -389,93 +388,8 @@ impl serde::Serialize for ResolvedRevisionId {
     }
 }
 
-// Deliberately no `Deserialize` impl: see the type-level docs. Lock-file
-// scalars deserialize into `RawRevisionId`; the only way to obtain a
-// `ResolvedRevisionId` is via path-rooted resolution.
-
-/// A raw, unresolved revision identifier as it appears in a lock file.
-///
-/// `RawRevisionId` wraps the recorded scalar verbatim — it may be a tag name,
-/// a branch name, or a 40-hex SHA, and at the type level we do not know
-/// which. This is the only revision type that participates in lock-file
-/// *parsing* (the [`serde::Deserialize`] entry point). It is intentionally
-/// not interchangeable with [`ResolvedRevisionId`]: there is no `PartialEq`
-/// between the two, and `RawRevisionId` cannot be fed to commit-id
-/// operations such as a bring's advance. To turn a raw value into a value
-/// safe for SHA comparison, run it through
-/// [`crate::manifest::LockFile::resolve_versions`] (which resolves it as a
-/// [`Spelled`] lock revision in the on-disk checkout).
-///
-/// `Display`, `Serialize`, and `Eq` all operate on the string verbatim
-/// ("same name"). Useful for "did this lock entry change name between two
-/// reads"; not useful (and not provided) for "do these point at the same
-/// commit".
-///
-/// # Compile-time invariant
-///
-/// A `RawRevisionId` cannot be compared against a `ResolvedRevisionId`.
-/// The following doc-test fails to compile — this is the type system
-/// enforcing the contract that motivated the split.
-///
-/// ```compile_fail
-/// use repoweave::vcs::{CommitId, RawRevisionId, ResolvedRevisionId};
-/// let raw = RawRevisionId::new("v1.0.0");
-/// let resolved = ResolvedRevisionId::from_canonical(
-///     CommitId::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap(),
-///     Some("v1.0.0".to_string()),
-/// );
-/// let _ = raw == resolved; // E0308: expected RawRevisionId, found ResolvedRevisionId
-/// ```
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RawRevisionId(String);
-
-impl RawRevisionId {
-    /// Construct from any string. Public because lock-file deserialization
-    /// and tests need to mint raw values; the string is treated as opaque.
-    pub fn new(s: impl Into<String>) -> Self {
-        Self(s.into())
-    }
-
-    /// Borrow the underlying string.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// Whether the recorded string is a full commit id rather than a name
-    /// (a tag, a branch, an abbreviated id) that resolves to wherever it
-    /// points when read.
-    pub fn is_commit_id(&self) -> bool {
-        self.as_commit_id().is_some()
-    }
-
-    /// The recorded string as a [`CommitId`], when it is one.
-    pub fn as_commit_id(&self) -> Option<CommitId> {
-        CommitId::parse(&self.0).ok()
-    }
-
-    /// The recorded string as operator text shows it.
-    pub fn short_display(&self) -> &str {
-        short_revision(&self.0)
-    }
-}
-
-impl fmt::Display for RawRevisionId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl serde::Serialize for RawRevisionId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for RawRevisionId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer).map(Self)
-    }
-}
+// Deliberately no `Deserialize` impl: see the type-level docs. The only way to
+// obtain a `ResolvedRevisionId` is via path-rooted resolution.
 
 /// One commit of a [`Range`] as a one-line summary.
 ///

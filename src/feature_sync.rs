@@ -1315,7 +1315,7 @@ fn plan_member(
     let pin = inputs
         .their_lock
         .and_then(|lock| lock.get_entry(path))
-        .and_then(|e| e.version.as_commit_id());
+        .map(|e| e.version.clone());
     let Some(pin) = pin else {
         return Ok(Some(member));
     };
@@ -2805,15 +2805,6 @@ impl Reach for MemberReach<'_> {
             .and_then(|store| store.history().is_ancestor(ancestor, of))
             .ok()
     }
-
-    fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
-        let entry = self.manifest.get_entry(member)?;
-        vcs_for(entry.vcs_type)
-            .open(&self.root.join(member.as_path()))
-            .ok()?
-            .resolve(&Spelled::in_lock(name))
-            .ok()?
-    }
 }
 
 /// Discard the uncommitted versions of the files the integrations author in
@@ -2883,7 +2874,7 @@ fn relock(
         root: sync.ctx.active_path(),
         manifest: &manifest,
     };
-    let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit, &reach);
+    let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit);
     let theirs = held(source)?;
     let pins = if reset_project {
         let mut pins = theirs.pins.clone();

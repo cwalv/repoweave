@@ -66,7 +66,6 @@ fn both_changed(
 pub(crate) fn member_merges_planned(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
-    root: &Path,
     dir: &Path,
     sides: &Sides,
     derived: &DerivedContentPolicy,
@@ -91,12 +90,7 @@ pub(crate) fn member_merges_planned(
         .merge_bases(&sides.first, &sides.second)?
         .into_iter()
         .next();
-    let reach = MemberReach {
-        views,
-        root,
-        manifest: &manifest,
-    };
-    let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit, &reach);
+    let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit);
     let base_held = base.as_ref().map(held).transpose()?;
     let (first, second) = (held(&sides.first)?, held(&sides.second)?);
     let merged_declared: BTreeMap<RepoPath, String> = manifest
@@ -516,18 +510,6 @@ impl Reach for MemberReach<'_> {
             reached => reached.ok(),
         }
     }
-
-    fn named(&self, member: &RepoPath, name: &str) -> Option<CommitId> {
-        let entry = self.manifest.get_entry(member)?;
-        self.views
-            .handle(
-                vcs_for(entry.vcs_type).as_ref(),
-                &self.root.join(member.as_path()),
-            )
-            .ok()?
-            .resolve(&crate::vcs::Spelled::in_lock(name))
-            .ok()?
-    }
 }
 
 /// One project merge: what it joins and the workspace it runs in.
@@ -624,12 +606,7 @@ impl ProjectMerge<'_> {
             refuse_unparseable_working_manifest(vcs, &repo, &dir, &self.resume, &text)?;
         }
 
-        let reach = MemberReach {
-            views,
-            root: self.ctx.active_path(),
-            manifest: &manifest,
-        };
-        let held = |commit: &CommitId| crate::unmerged::held_at(vcs, &dir, commit, &reach);
+        let held = |commit: &CommitId| crate::unmerged::held_at(vcs, &dir, commit);
         let base_held = base.as_ref().map(held).transpose()?;
         let (first_held, second_held) = (held(&sides.first)?, held(&sides.second)?);
         let merged_declared: BTreeMap<RepoPath, String> = manifest

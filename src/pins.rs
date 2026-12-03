@@ -69,14 +69,12 @@ pub(crate) fn live_pins(
                 continue;
             };
             for (path, entry) in lock.iter_entries() {
-                if let Some(commit) = entry.version.as_commit_id() {
-                    pins.entry(path.clone()).or_default().push(LivePin {
-                        commit,
-                        project: project.clone(),
-                        branch: branch.branch.clone(),
-                        held_by: format!("{project} {}", branch.label),
-                    });
-                }
+                pins.entry(path.clone()).or_default().push(LivePin {
+                    commit: entry.version.clone(),
+                    project: project.clone(),
+                    branch: branch.branch.clone(),
+                    held_by: format!("{project} {}", branch.label),
+                });
             }
         }
     }

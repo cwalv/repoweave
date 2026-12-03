@@ -38,7 +38,7 @@ use repoweave::manifest::{ProjectName, RepoPath, Role, WorkweaveId, WorkweaveNam
 use repoweave::migrate::{Arm, Earlier, Standing, Subject, Unmigrated};
 use repoweave::op_state::{OpVerb, SavepointKey};
 use repoweave::path_spelling::WirePath;
-use repoweave::vcs::{RawRevisionId, ResolvedRevisionId};
+use repoweave::vcs::ResolvedRevisionId;
 use repoweave::workspace::MarkerDefect;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -174,7 +174,6 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::ProjectlessDir { .. } => "projectless-dir".into(),
         CheckViolation::AbandonedTrash { .. } => "abandoned-trash".into(),
         CheckViolation::UnnameableProject { .. } => "unnameable-project".into(),
-        CheckViolation::LockPinnedByName { .. } => "lock-pinned-by-name".into(),
         CheckViolation::IgnoredManifestKey { .. } => "ignored-manifest-key".into(),
         CheckViolation::ListedKnownKey { .. } => "listed-known-key".into(),
         CheckViolation::DanglingActiveProject { .. } => "dangling-active-project".into(),
@@ -533,11 +532,6 @@ pub fn corpus() -> Vec<CheckViolation> {
             error: "'bad--name' is not a valid project name: contains `--` or starts/ends \
                     with `-`, ambiguous against the `--` that joins project to workweave."
                 .into(),
-        },
-        CheckViolation::LockPinnedByName {
-            project: project(),
-            repo: repo(),
-            version: RawRevisionId::new("v1.2.0"),
         },
         CheckViolation::IgnoredManifestKey {
             project: project(),

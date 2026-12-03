@@ -1363,12 +1363,6 @@ mod doctor_json {
             derived: String,
             error: String,
         },
-        LockPinnedByName {
-            path: String,
-            absolute_path: String,
-            project: String,
-            version: String,
-        },
         IgnoredManifestKey {
             project: String,
             key: String,

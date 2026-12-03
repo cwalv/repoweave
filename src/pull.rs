@@ -730,7 +730,6 @@ fn merge_project(
                 crate::project_merge::member_merges_planned(
                     vcs.as_ref(),
                     views,
-                    ctx.active_path(),
                     dir,
                     &sides,
                     &crate::vcs::DerivedContentPolicy::keep_incoming(sides.first.clone()),

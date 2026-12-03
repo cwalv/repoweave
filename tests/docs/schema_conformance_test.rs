@@ -1417,7 +1417,6 @@ fn status_repos() -> Vec<RepoStatus> {
                 branch: (!sparse).then(|| "main".to_owned()),
                 tip: (!sparse).then(|| sha('a')),
                 lock_sha: (!sparse).then(|| sha('b')),
-                lock_pinned_by_name: sparse,
                 relation,
                 mid_op: MidOperation::all().nth(i),
                 edits: repoweave::status::EditCounts {

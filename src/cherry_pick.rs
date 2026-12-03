@@ -289,7 +289,7 @@ fn lock_at(
 fn pins_of(lock: Option<&LockFile>) -> BTreeMap<RepoPath, CommitId> {
     lock.into_iter()
         .flat_map(LockFile::iter_entries)
-        .filter_map(|(path, entry)| Some((path.clone(), entry.version.as_commit_id()?)))
+        .map(|(path, entry)| (path.clone(), entry.version.clone()))
         .collect()
 }
 

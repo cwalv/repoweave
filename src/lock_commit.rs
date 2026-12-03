@@ -7,7 +7,7 @@ use crate::entry_report::{between, entries_of, MemberChange};
 use crate::lock::{CommitMessage, Relocking, WholeFile};
 use crate::manifest::{History, LockEntry, LockFile, Manifest, RepoPath, Role};
 use crate::member_branch::{BranchEntry, Creation, EntryStep, Loaded};
-use crate::vcs::{project_vcs, vcs_for, RawRevisionId};
+use crate::vcs::{project_vcs, vcs_for};
 use crate::workspace::WorkspaceContext;
 use std::collections::BTreeSet;
 
@@ -157,7 +157,7 @@ pub(crate) fn run(
                 LockEntry {
                     vcs_type: change.now.vcs_type,
                     url: change.now.url.clone(),
-                    version: RawRevisionId::new(pin.id().as_str()),
+                    version: pin.id().clone(),
                 },
             );
         }
@@ -277,7 +277,7 @@ pub(crate) fn run(
                 LockEntry {
                     vcs_type: entry.vcs_type,
                     url: entry.url.clone(),
-                    version: RawRevisionId::new(pin.id().as_str()),
+                    version: pin.id().clone(),
                 },
             );
         }

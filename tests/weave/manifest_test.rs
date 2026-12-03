@@ -4,7 +4,7 @@ use repoweave::manifest::{
     CargoWorkspaceConfig, LockFile, Manifest, PatchMode, Project, ProjectName, RepoPath, Role,
     VcsType,
 };
-use repoweave::vcs::{RawRefName, RawRevisionId, TrackingRef};
+use repoweave::vcs::{CommitId, RawRefName, TrackingRef};
 
 use crate::common;
 
@@ -57,12 +57,12 @@ const LOCK_JSON: &str = r#"{
     "github/acme/server": {
       "type": "git",
       "url": "https://github.com/acme/server.git",
-      "version": "abc123def456"
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     "github/acme/client": {
       "type": "git",
       "url": "https://github.com/acme/client.git",
-      "version": "789000aabbcc"
+      "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
   }
 }
@@ -73,7 +73,7 @@ const MINIMAL_LOCK_JSON: &str = r#"{
     "github/acme/server": {
       "type": "git",
       "url": "https://github.com/acme/server.git",
-      "version": "abc123def456"
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     }
   }
 }
@@ -226,7 +226,10 @@ fn lock_parses_repositories() {
     let server =
         &lock.repo_map()[&RepoPath::new("github/acme/server").expect("known-safe literal")];
     assert_eq!(server.vcs_type, VcsType::Git);
-    assert_eq!(server.version, RawRevisionId::new("abc123def456"));
+    assert_eq!(
+        server.version,
+        CommitId::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap()
+    );
 }
 
 #[test]
@@ -322,12 +325,12 @@ fn project_from_dir_manifest_and_lock() {
             (
                 "github/acme/server",
                 "https://github.com/acme/server.git",
-                "abc123def456",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             ),
             (
                 "github/acme/client",
                 "https://github.com/acme/client.git",
-                "789000aabbcc",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             ),
         ],
     );

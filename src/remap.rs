@@ -3,7 +3,7 @@
 
 use crate::manifest::{LockEntry, LockFile, Manifest, RepoKey, RepoPath};
 use crate::op_state::{Keyed, Rebasing};
-use crate::vcs::{vcs_for, CommitId, RawRefName, RawRevisionId, RecordKey, Replayed, Vcs};
+use crate::vcs::{vcs_for, CommitId, RawRefName, RecordKey, Replayed, Vcs};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -368,15 +368,12 @@ fn image_in(
 
 fn map_pin(
     member: &RepoPath,
-    pin: &RawRevisionId,
+    pin: &CommitId,
     replays: &BTreeMap<RepoPath, Vec<MemberReplay>>,
-) -> RawRevisionId {
-    let Some(commit) = pin.as_commit_id() else {
-        return pin.clone();
-    };
-    match image_in(member, &commit, replays) {
+) -> CommitId {
+    match image_in(member, pin, replays) {
         None => pin.clone(),
-        Some(Image::Replayed(now) | Image::Dropped(now)) => RawRevisionId::new(now.as_str()),
+        Some(Image::Replayed(now) | Image::Dropped(now)) => now,
     }
 }
 
@@ -394,8 +391,7 @@ pub(crate) fn remapped(
     replays: &BTreeMap<RepoPath, Vec<MemberReplay>>,
 ) -> Vec<Remapped> {
     let pin = |lock: &LockFile, member: &RepoPath| {
-        lock.get_entry(member)
-            .and_then(|entry| entry.version.as_commit_id())
+        lock.get_entry(member).map(|entry| entry.version.clone())
     };
     let mut remapped: Vec<Remapped> = Vec::new();
     for (original, now) in images {
@@ -662,11 +658,7 @@ pub(crate) fn remap_project(
                 &parent,
                 rendered.into_bytes(),
                 carried.map(|text| text.as_bytes().to_vec()),
-                &mut |member, pin| {
-                    map_pin(member, &RawRevisionId::new(pin.as_str()), replays)
-                        .as_commit_id()
-                        .unwrap_or_else(|| pin.clone())
-                },
+                &mut |member, pin| map_pin(member, pin, replays),
             )?
         };
         became.push((written.clone(), parent.clone()));

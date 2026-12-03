@@ -293,9 +293,6 @@ pub struct RepoStatus {
     pub branch: Option<String>,
     pub tip: Option<String>,
     pub lock_sha: Option<String>,
-    /// `true` when the lock entry holds a tag or branch name rather than a
-    /// commit id; `rwv lock` records the commit id.
-    pub lock_pinned_by_name: bool,
     pub relation: LockRelation,
     pub mid_op: Option<MidOperation>,
     /// The checkout's uncommitted files, counted; all zero for a clean
@@ -599,13 +596,11 @@ pub fn run_status(
                 // missing repos, but the raw lock still has the entry).
                 let raw_lock_entry = lock.as_ref().and_then(|(raw, _)| raw.get_entry(repo_path));
                 let raw_lock_sha = raw_lock_entry.map(|e| e.version.as_str().to_owned());
-                let lock_pinned_by_name = raw_lock_entry.is_some_and(|e| !e.version.is_commit_id());
                 entries.push(RepoStatus {
                     path: repo_path.to_string(),
                     branch: None,
                     tip: None,
                     lock_sha: raw_lock_sha,
-                    lock_pinned_by_name,
                     relation: LockRelation::Missing,
                     mid_op: None,
                     edits: EditCounts::default(),
@@ -629,7 +624,6 @@ pub fn run_status(
                 // `failures`) but the SHA cannot be resolved on disk.
                 let raw_lock_entry = lock.as_ref().and_then(|(raw, _)| raw.get_entry(repo_path));
                 let raw_lock_sha = raw_lock_entry.map(|e| e.version.as_str().to_owned());
-                let lock_pinned_by_name = raw_lock_entry.is_some_and(|e| !e.version.is_commit_id());
 
                 let branch = checkout_branch(vcs.as_ref(), views, &repo_abs);
 
@@ -668,7 +662,6 @@ pub fn run_status(
                     branch,
                     tip: tip.map(|r| r.display_str().to_owned()),
                     lock_sha: raw_lock_sha,
-                    lock_pinned_by_name,
                     relation: LockRelation::Unreachable,
                     mid_op,
                     edits: EditCounts::of(vcs.as_ref(), views, &repo_abs),
@@ -865,10 +858,6 @@ pub fn run_status(
                 branch,
                 tip: tip.map(|r| r.display_str().to_owned()),
                 lock_sha: lock_sha.map(|r| r.display_str().to_owned()),
-                lock_pinned_by_name: lock
-                    .as_ref()
-                    .and_then(|(raw, _)| raw.get_entry(repo_path))
-                    .is_some_and(|e| !e.version.is_commit_id()),
                 relation,
                 mid_op,
                 edits: EditCounts::of(vcs.as_ref(), views, &repo_abs),
@@ -1311,14 +1300,9 @@ fn print_table(entries: &[RepoStatus]) {
             .mid_op
             .map(|op| format!("  [{op}]"))
             .unwrap_or_default();
-        let by_name = if entry.lock_pinned_by_name {
-            "  [pinned by name; run `rwv lock`]"
-        } else {
-            ""
-        };
 
         outln!(
-            "{:<path_w$}  {:<branch_w$}  {:<tip_w$}  lock: {:<lock_w$}  [{}]{}{}{}",
+            "{:<path_w$}  {:<branch_w$}  {:<tip_w$}  lock: {:<lock_w$}  [{}]{}{}",
             entry.path,
             branch,
             tip,
@@ -1326,7 +1310,6 @@ fn print_table(entries: &[RepoStatus]) {
             entry.relation,
             mid,
             entry.edits.shown(),
-            by_name,
             path_w = path_w,
             branch_w = branch_w,
             tip_w = tip_w,
@@ -1357,7 +1340,6 @@ mod tests {
                 branch: Some("main".into()),
                 tip: Some("abc123".into()),
                 lock_sha: Some("abc123".into()),
-                lock_pinned_by_name: false,
                 relation: LockRelation::Ok,
                 mid_op: None,
                 edits: EditCounts::default(),
@@ -1476,7 +1458,6 @@ mod tests {
                 branch: Some("app--wwb/app--wwa/main".into()),
                 tip: Some("deadbeef".into()),
                 lock_sha: Some("deadbeef".into()),
-                lock_pinned_by_name: false,
                 relation: LockRelation::Ok,
                 mid_op: None,
                 edits: EditCounts::default(),

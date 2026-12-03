@@ -219,7 +219,7 @@ impl EntryStep {
                 crate::manifest::LockEntry {
                     vcs_type: entry.vcs_type,
                     url: entry.url.clone(),
-                    version: crate::vcs::RawRevisionId::new(pin.id().as_str()),
+                    version: pin.id().clone(),
                 },
             );
         }
@@ -605,7 +605,7 @@ fn start_of_new_branch(
 }
 
 enum TargetPin {
-    Pinned(crate::vcs::RawRevisionId),
+    Pinned(crate::vcs::CommitId),
     Lacks,
     Refused,
 }
@@ -809,7 +809,7 @@ pub(crate) fn judge_entries(
                 crate::manifest::LockEntry {
                     vcs_type: after.vcs_type,
                     url: after.url.clone(),
-                    version: crate::vcs::RawRevisionId::new(pin.id().as_str()),
+                    version: pin.id().clone(),
                 },
             );
         }
@@ -929,7 +929,7 @@ pub(crate) fn apply_entries(
                 crate::manifest::LockEntry {
                     vcs_type: entry.vcs_type,
                     url: entry.url.clone(),
-                    version: crate::vcs::RawRevisionId::new(pin.id().as_str()),
+                    version: pin.id().clone(),
                 },
             ))
         })
@@ -1118,7 +1118,7 @@ pub(crate) fn set_branch_as(
                 crate::manifest::LockEntry {
                     vcs_type: after.vcs_type,
                     url: after.url.clone(),
-                    version: crate::vcs::RawRevisionId::new(pin.id().as_str()),
+                    version: pin.id().clone(),
                 },
             );
         }
@@ -1223,7 +1223,7 @@ pub(crate) fn set_branch_as(
                 crate::manifest::LockEntry {
                     vcs_type,
                     url: lock_url.clone(),
-                    version: crate::vcs::RawRevisionId::new(pin.id().as_str()),
+                    version: pin.id().clone(),
                 },
             );
         } else if let (Some(url), Some(held)) = (&url_now, l.get_entry(&member_for_lock).cloned()) {
