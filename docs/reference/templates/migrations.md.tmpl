@@ -1,0 +1,39 @@
+# Migrations
+
+`rwv doctor --migrate` migrates state an earlier release wrote. It runs from the
+primary weave or from inside any workweave, whatever shape that workweave's marker
+or its project's index is in, and it is always weave-wide: every project, every
+workweave. It takes no other flag. `rwv doctor --fix` never runs it, and any other
+verb that meets such state refuses, naming it.
+
+```bash
+rwv doctor --migrate
+```
+
+It prints one `[migrated] <arm>: <place>: <what it wrote>` line per site, a
+`[withheld] <arm>: <place>: <why>` line, followed by the line that clears it, for a
+site it left, and exits 0 only when nothing remains. A weave holding nothing from
+an earlier release prints that and exits 0, and a second run does nothing. A kill
+anywhere in it is finished by running it again.
+
+Plain `rwv doctor` reports each place as one finding, [`unmigrated`](./doctor-findings.md#unmigrated),
+whose sub-kind is the arm's token below.
+
+## The floor
+
+{{FLOOR}}
+
+## Arms
+
+Arms run in the order given here, each only once every arm it waits on has no site
+left anywhere in the weave.
+
+{{ARMS}}
+
+## Retired names
+
+Every name an earlier release wrote in a namespace rwv owns is kept here, so that a
+name which a newer release might also write is never taken for one, and so that state
+older than the floor is refused with the release that migrates it.
+
+{{RETIRED}}

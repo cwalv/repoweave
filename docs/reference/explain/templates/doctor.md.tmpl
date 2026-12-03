@@ -23,7 +23,12 @@ rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins <checkout>].
            [--release-unreadable-claims-on <target>]
            [--release-unreachable-claims <path>]...
            [--forget-gone-workspace <dir>] [--kind <kind>]...
+rwv doctor --migrate
 ```
+
+- `--migrate` migrates state an earlier release wrote, weave-wide, from the
+  primary or from inside any workweave, and takes no other flag. `--fix`
+  never runs it. See `rwv explain unmigrated`.
 
 - `--all` runs checks across every project under `projects/` and enables
   weave-wide orphan detection (repos on disk that belong to no project).

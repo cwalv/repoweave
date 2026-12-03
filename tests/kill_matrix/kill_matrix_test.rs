@@ -28,7 +28,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use crate::common;
-use crate::common::scenario_runner::{self, Claim, Exit, Scenario, Step};
+use crate::common::scenario_runner::{self, Claim, Exit, Scenario, Step, Tamper};
 use crate::common::scenario_sandbox::{Machine, Place, Remote, Repo, Sandbox, SecondProject, Seed};
 use common::scenario_steps::{
     a, b, create, feature_onto_stable, main_checked_out_nowhere, main_moves_app, port_me_on_main,
@@ -481,6 +481,17 @@ fn unrecorded_edited_seat() -> Vec<Step> {
     ]
 }
 
+fn earlier_release_seat() -> Vec<Step> {
+    vec![
+        create("w"),
+        Step::tamper("a marker with no name", Tamper::NamelessMarker(ww("w"))),
+        Step::tamper(
+            "the index at the old path",
+            Tamper::MoveIndexToOldPath(Machine::A),
+        ),
+    ]
+}
+
 fn lib_moved_upstream() -> Vec<Step> {
     vec![
         Step::new_machine(Machine::B),
@@ -543,6 +554,7 @@ fn port_seat() -> Vec<Step> {
 const MERGE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--merge-edited-drift", LIB];
 const SET_ASIDE_EDITED_DRIFT: &[&str] = &["doctor", "--fix", "--set-aside-edited-drift", LIB];
 const TAKE_FILES_AS_EDITS: &[&str] = &["doctor", "--fix", "--take-files-as-edits", LIB];
+const MIGRATE: &[&str] = &["doctor", "--migrate"];
 const SWITCH_TO_STABLE: &[&str] = &["switch", "stable"];
 const REMOVE_DOCS_DELETING: &[&str] = &["member", "remove", DOCS, "--delete"];
 const DELETE_SEAT: &[&str] = &["workweave", "delete", "w"];
@@ -1332,6 +1344,23 @@ pub(super) const SHAPES: &[Shape] = &[
         seed: default_seed,
         start: TAKE_FILES_AS_EDITS,
         resume: TAKE_FILES_AS_EDITS,
+        at: seat_w,
+        target: None,
+        stop: None,
+        abort_after: "",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Repair,
+        interrupted_at: None,
+        bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "doctor_migrate",
+        setup: earlier_release_seat,
+        seed: default_seed,
+        start: MIGRATE,
+        resume: MIGRATE,
         at: seat_w,
         target: None,
         stop: None,
@@ -3255,6 +3284,27 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &["land_linear_manifest_stop", "land_linear_own_stop", "land_linear_waiting", "land_merge_own_stop"],
         timing_dependent: false,
         elsewhere: "only a landing takes the lease on a primary whose checkouts it fast-forwards in place.",
+    },
+    Row {
+        point: "migrate:index-path:index",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` writes the index an earlier release kept at the old path afresh.",
+    },
+    Row {
+        point: "migrate:index-path:old-file",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` removes the index an earlier release kept at the old path.",
+    },
+    Row {
+        point: "migrate:marker-name:marker",
+        cells: &[("doctor_migrate", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only `rwv doctor --migrate` writes the name into a marker an earlier release wrote without one.",
     },
     Row {
         point: "move-clearing",

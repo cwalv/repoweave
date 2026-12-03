@@ -6253,6 +6253,7 @@ fn fix_text(fix: crate::check::FixDisposition) -> &'static str {
     match fix {
         crate::check::FixDisposition::Auto => "Auto-fixable.",
         crate::check::FixDisposition::ReportOnly => "Report-only.",
+        crate::check::FixDisposition::Migrate => "Migrated by `rwv doctor --migrate`.",
         crate::check::FixDisposition::Consented(_) => "Report-only by default.",
     }
 }
@@ -6262,9 +6263,9 @@ fn consent_note(fix: crate::check::FixDisposition, entry: &str) -> String {
         crate::check::FixDisposition::Consented(flag) => {
             format!("Bare `rwv doctor --fix` leaves it; `{flag}` repairs it. {entry}")
         }
-        crate::check::FixDisposition::Auto | crate::check::FixDisposition::ReportOnly => {
-            entry.to_owned()
-        }
+        crate::check::FixDisposition::Auto
+        | crate::check::FixDisposition::ReportOnly
+        | crate::check::FixDisposition::Migrate => entry.to_owned(),
     }
 }
 

@@ -402,10 +402,14 @@ fn render_refusals_page(template: &str) -> anyhow::Result<String> {
 /// page, once, because where the entry sits is for the page's author to say.
 fn splice_finding_entries(page: &str) -> anyhow::Result<String> {
     let mut lines: Vec<String> = page.lines().map(str::to_owned).collect();
-    for (axis, entry) in
-        repoweave::diagnosis::finding_entries_markdown(repoweave::manifest::VcsType::Git)
-    {
-        let token = axis.token();
+    let entries = repoweave::diagnosis::finding_entries_markdown(repoweave::manifest::VcsType::Git)
+        .into_iter()
+        .map(|(axis, entry)| (axis.token(), entry))
+        .chain(std::iter::once((
+            "unmigrated".to_owned(),
+            repoweave::migrate::finding_entry(),
+        )));
+    for (token, entry) in entries {
         let heading = format!("### `{token}`");
         let at: Vec<usize> = lines
             .iter()
@@ -1813,7 +1817,8 @@ fn run_env_input_check(root: &Path) -> anyhow::Result<Vec<String>> {
 
 /// Published tokens that spell git's working-copy model: a finding kind, a
 /// sub-kind, a refusal kind or axis, or a state name. The workweave index is
-/// rwv's own record, so `workweave-index` is not git's index.
+/// rwv's own record, so `workweave-index` and the `index-path` arm that
+/// migrates it are not git's index.
 fn check_published_tokens_have_no_git_words(
     tokens: impl IntoIterator<Item = (&'static str, String)>,
 ) -> Vec<String> {
@@ -1823,7 +1828,7 @@ fn check_published_tokens_have_no_git_words(
     .unwrap();
     tokens
         .into_iter()
-        .filter(|(_, token)| !token.contains("workweave-index"))
+        .filter(|(_, token)| !token.contains("workweave-index") && token != "index-path")
         .filter_map(|(table, token)| {
             words.find(&token).map(|word| {
                 format!(
@@ -5324,6 +5329,18 @@ fn main() -> anyhow::Result<()> {
         let mut schema = schema_refusal();
         schema.push('\n');
         write_if_changed(&schemas_dir.join("refusal.json"), &schema)?;
+
+        let migrations_template_path = root.join("docs/reference/templates/migrations.md.tmpl");
+        let migrations_template = fs::read_to_string(&migrations_template_path).map_err(|e| {
+            anyhow::anyhow!(
+                "missing migrations template at {}: {e:#}",
+                migrations_template_path.display()
+            )
+        })?;
+        write_if_changed(
+            &root.join("docs/reference/migrations.md"),
+            &repoweave::migrate::reference_markdown(&migrations_template)?,
+        )?;
     }
 
     write_if_changed(

@@ -300,20 +300,11 @@ pub enum CheckViolation {
         unreadable_index_of: Option<ProjectName>,
     },
 
-    /// A `.rwv-workweave` marker file this build cannot use as-is: YAML
-    /// (markers are JSON now), possibly also missing the `parent:` field
-    /// required before the format changed. Auto-fixable: rewrite the file as
-    /// JSON, backfilling `parent: <primary value>` where it is absent.
-    LegacyWorkweaveMarker {
-        /// Absolute path to the offending `.rwv-workweave` file.
-        marker_path: PathBuf,
-        /// The `primary:` value from the marker, used as the backfill value
-        /// when `parent:` is itself absent.
-        primary: PathBuf,
-    },
+    /// State an earlier release wrote, which `rwv doctor --migrate` migrates,
+    /// or older than any arm migrates. Reported weave-wide.
+    Unmigrated { site: crate::migrate::Unmigrated },
 
-    /// A workweave index that exists but does not parse, at the path it lives
-    /// at or at the old path, so nothing derived from it is evaluated: the
+    /// A workweave index that exists but does not parse, so nothing derived from it is evaluated: the
     /// recorded placements.
     ///
     /// Reported so the state names itself. Without it every marker-bearing
@@ -834,6 +825,8 @@ pub enum FixDisposition {
     /// `--fix` repairs it only when the operator also passes this flag; bare
     /// `--fix` reports it and moves nothing.
     Consented(&'static str),
+    /// `--fix` does not touch it; `rwv doctor --migrate` migrates it.
+    Migrate,
     /// `--fix` does not touch it.
     ReportOnly,
 }
@@ -881,10 +874,14 @@ impl CheckViolation {
 
             CheckViolation::DanglingActiveProject { .. }
             | CheckViolation::UnreadableActiveProject { .. }
-            | CheckViolation::LegacyWorkweaveMarker { .. }
             | CheckViolation::DeadOpLease { .. }
             | CheckViolation::ClaimOwnerUnreachable { .. }
             | CheckViolation::MemberPermissions { .. } => Auto,
+
+            CheckViolation::Unmigrated { site } => match site.sub_kind {
+                crate::migrate::Earlier::Arm(_) => FixDisposition::Migrate,
+                crate::migrate::Earlier::BelowFloor(_) => ReportOnly,
+            },
 
             CheckViolation::ClaimUnreadable { .. } => Consented("--release-unreadable-claims"),
             CheckViolation::ClaimHolderUnreachable { .. } => {
@@ -1000,6 +997,7 @@ impl CheckViolation {
             | CheckViolation::WeaveRootIdentityConflict { .. }
             | CheckViolation::UnreadableWorkweaveIndex { .. }
             | CheckViolation::UnreadableOwnedState { .. }
+            | CheckViolation::Unmigrated { .. }
             | CheckViolation::CloneTopology { .. }
             | CheckViolation::CheckoutInterrupted { .. } => Error,
 
@@ -1016,7 +1014,6 @@ impl CheckViolation {
             | CheckViolation::LockPinnedByName { .. }
             | CheckViolation::IgnoredManifestKey { .. }
             | CheckViolation::ListedKnownKey { .. }
-            | CheckViolation::LegacyWorkweaveMarker { .. }
             | CheckViolation::WorkweaveTreeIntegrity { .. }
             | CheckViolation::Alignment { .. }
             | CheckViolation::StaleCheckoutRegistration { .. }
@@ -1101,7 +1098,7 @@ impl CheckViolation {
             CheckViolation::WeaveRootIdentityConflict { .. } => {
                 ViolationKind::WeaveRootIdentityConflict
             }
-            CheckViolation::LegacyWorkweaveMarker { .. } => ViolationKind::LegacyWorkweaveMarker,
+            CheckViolation::Unmigrated { .. } => ViolationKind::Unmigrated,
             CheckViolation::UnmigratedWorkweave { .. } => ViolationKind::UnmigratedWorkweave,
             CheckViolation::UnreadableHolder { .. } => ViolationKind::UnreadableHolder,
             CheckViolation::UnreadableOwnedState { .. } => ViolationKind::UnreadableOwnedState,
@@ -1177,7 +1174,7 @@ pub enum ViolationKind {
     DanglingActiveProject,
     UnreadableActiveProject,
     WeaveRootIdentityConflict,
-    LegacyWorkweaveMarker,
+    Unmigrated,
     UnmigratedWorkweave,
     UnreadableHolder,
     UnreadableOwnedState,
@@ -1238,7 +1235,7 @@ impl ViolationKind {
         Self::DanglingActiveProject,
         Self::UnreadableActiveProject,
         Self::WeaveRootIdentityConflict,
-        Self::LegacyWorkweaveMarker,
+        Self::Unmigrated,
         Self::UnmigratedWorkweave,
         Self::UnreadableHolder,
         Self::UnreadableOwnedState,
@@ -2987,9 +2984,10 @@ pub enum ViolationOutput {
         #[serde(rename = "sub_kind")]
         sub_kind: WeaveRootIdentityConflictKind<WirePath>,
     },
-    LegacyWorkweaveMarker {
-        marker_path: WirePath,
-        primary: WirePath,
+    Unmigrated {
+        sub_kind: crate::migrate::Earlier,
+        place: WirePath,
+        standing: crate::migrate::Standing,
     },
     UnmigratedWorkweave {
         workweave_dir: WirePath,
@@ -3586,12 +3584,10 @@ impl ViolationOutput {
                 pointer_project: pointer_project.map(|p| p.to_string()),
                 sub_kind: sub_kind.into_wire(),
             },
-            CheckViolation::LegacyWorkweaveMarker {
-                marker_path,
-                primary,
-            } => Self::LegacyWorkweaveMarker {
-                marker_path: WirePath::of(&marker_path),
-                primary: WirePath::of(&primary),
+            CheckViolation::Unmigrated { site } => Self::Unmigrated {
+                sub_kind: site.sub_kind,
+                place: site.place,
+                standing: site.standing,
             },
             CheckViolation::UnmigratedWorkweave {
                 workweave_dir,
@@ -4142,60 +4138,6 @@ fn scan_project_dir_for_legacy(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Legacy-workweave-marker scanning and fixing
-// ---------------------------------------------------------------------------
-
-/// One workweave directory whose `.rwv-workweave` file is a legacy (YAML)
-/// marker rather than the current JSON shape.
-#[derive(Debug, Clone)]
-pub struct LegacyWorkweaveMarkerFile {
-    /// Absolute path to the `.rwv-workweave` file.
-    pub marker_path: PathBuf,
-    /// The `primary:` value read from the file (used as the backfill value
-    /// when the file's `parent:` is itself absent).
-    pub primary: PathBuf,
-}
-
-/// Collect the `.rwv-workweave` files this build cannot use as-is, in the
-/// workweave containers and in every workspace a linked checkout of a
-/// project clone sits in, wherever it is.
-///
-/// A marker is "legacy" if it parses as YAML but not as the current JSON
-/// shape — with or without `parent:` present. A directory whose marker fails
-/// to parse at all, or whose legacy marker has no `primary:` of its own to
-/// report, is not included — both are
-/// `crate::workspace::legacy_marker_primary`'s call, the single parse of
-/// `.rwv-workweave` behind this scan.
-pub fn scan_for_legacy_workweave_markers(
-    views: &crate::views::Views,
-    ws_root: &Path,
-) -> Vec<LegacyWorkweaveMarkerFile> {
-    let in_containers = workweave_containers_for_scan(ws_root)
-        .into_iter()
-        .filter_map(|container| std::fs::read_dir(container.as_path()).ok())
-        .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
-        .filter(|dir| dir.is_dir());
-    let linked = crate::workspace::discover_projects(ws_root)
-        .into_iter()
-        .flat_map(|project| linked_roots(views, ws_root, &project));
-    let mut found = Vec::new();
-    let mut seen = BTreeSet::new();
-    for dir in in_containers.chain(linked) {
-        if !seen.insert(CanonicalPath::of(&dir)) {
-            continue;
-        }
-        if let Some(primary) = crate::workspace::legacy_marker_primary(&dir) {
-            found.push(LegacyWorkweaveMarkerFile {
-                marker_path: crate::workspace::WorkweaveMarker::path_in(&dir).reported(),
-                primary,
-            });
-        }
-    }
-    found.sort_by(|a, b| a.marker_path.cmp(&b.marker_path));
-    found
-}
-
 /// Enumerate the distinct workweave containers to scan for reconciliation.
 ///
 /// Every project records its own basedir in its workweave index; the
@@ -4271,20 +4213,6 @@ fn workweave_containers_for_scan(ws_root: &Path) -> BTreeSet<CanonicalPath> {
         }
     }
     containers
-}
-
-/// Rewrite a legacy `.rwv-workweave` file as JSON, backfilling
-/// `parent: <primary>` where `parent:` is absent.
-///
-/// Idempotent: if the file is already a JSON marker, it is not rewritten.
-/// Returns `true` if the file was rewritten, `false` if it was already
-/// up to date.
-pub fn fix_legacy_workweave_marker(finding: &LegacyWorkweaveMarkerFile) -> anyhow::Result<bool> {
-    let dir = finding
-        .marker_path
-        .parent()
-        .expect(".rwv-workweave marker path always has a parent directory");
-    crate::workspace::WorkweaveMarker::migrate_legacy(dir)
 }
 
 /// Re-point a `dangling-parent` workweave marker's `parent:` field to
@@ -5006,25 +4934,17 @@ fn other_name_for(
     .unwrap_or_else(|| name.clone())
 }
 
-/// What [`rebuild_workweave_index`] did.
-pub enum RebuiltIndex {
-    /// The index was written listing `names`, with the basedir the earlier
-    /// release's file recorded, or with none, while the workweaves stand in
-    /// `elsewhere`, directories other than the default basedir.
-    Replaced {
-        names: Vec<WorkweaveName>,
-        basedir: Option<CanonicalPath>,
-        elsewhere: BTreeSet<CanonicalPath>,
-    },
-    /// The index read by the time its claim was held; the file at the old
-    /// path was removed.
-    OldPathRemoved,
+/// What [`rebuild_workweave_index`] wrote: the workweaves it lists, and the
+/// directories other than the default basedir they stand in.
+pub struct RebuiltIndex {
+    pub names: Vec<WorkweaveName>,
+    pub elsewhere: BTreeSet<CanonicalPath>,
 }
 
 /// Rebuild `project`'s unreadable workweave index from the markers of the
 /// workweaves the project clone's linked checkouts sit in, wherever their
 /// directories are; `None` where the index read by the time its claim was
-/// held and no file stood at the old path.
+/// held.
 pub fn rebuild_workweave_index(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -5061,16 +4981,8 @@ pub fn rebuild_workweave_index(
         .filter_map(|(_, path, _)| path.as_path().parent().map(CanonicalPath::of))
         .filter(|dir| *dir != default)
         .collect();
-    Ok(
-        crate::workweave_index::rebuild(ws_root, project, &found)?.map(|rebuilt| match rebuilt {
-            crate::workweave_index::Rebuilt::Replaced { basedir } => RebuiltIndex::Replaced {
-                names,
-                basedir,
-                elsewhere,
-            },
-            crate::workweave_index::Rebuilt::OldPathRemoved => RebuiltIndex::OldPathRemoved,
-        }),
-    )
+    Ok(crate::workweave_index::rebuild(ws_root, project, &found)?
+        .then_some(RebuiltIndex { names, elsewhere }))
 }
 
 /// The line that records `dir` as the directory `project`'s new workweaves
@@ -5088,19 +5000,11 @@ pub fn set_basedir_command(
 }
 
 /// What the `--fix` of an unreadable index says it did, past the names.
-fn rebuilt_basedir_text(
+pub(crate) fn rebuilt_basedir_text(
     ws_root: &Path,
     project: &crate::manifest::ProjectName,
-    basedir: Option<&CanonicalPath>,
     elsewhere: &BTreeSet<CanonicalPath>,
 ) -> String {
-    if let Some(basedir) = basedir {
-        return format!(
-            "; new workweaves are created in {}, the container the earlier release's index \
-             recorded",
-            basedir.as_path().display()
-        );
-    }
     let default = crate::workweave_index::default_basedir(ws_root);
     if elsewhere.is_empty() {
         return format!(
@@ -5479,6 +5383,15 @@ pub fn scan_workweave_tree_integrity(
             }
         }
     }
+    for project in crate::workspace::discover_projects(ws_root) {
+        for root in linked_roots(views, ws_root, &project) {
+            if crate::workspace::unmigratable_marker_detail(&root).is_some()
+                && seen.insert(CanonicalPath::of(&root))
+            {
+                dirs.push(root);
+            }
+        }
+    }
     dirs.sort();
 
     // Phase 1: per-directory checks (unregistered-dir, foreign-primary,
@@ -5506,11 +5419,8 @@ pub fn scan_workweave_tree_integrity(
             continue;
         }
 
-        // Try to parse the marker. A marker `migrate_legacy` can repair is
-        // handled by the separate legacy-workweave-marker check; we skip it
-        // here (it gets a `LegacyWorkweaveMarker` violation instead, which
-        // directs the operator to `--fix`). Anything else broken about the
-        // marker is not that check's to report, so it is this one's.
+        // A marker an arm of `rwv doctor --migrate` migrates is reported as
+        // `unmigrated`; anything else broken about it is this check's.
         let marker = match crate::workspace::WorkweaveMarker::read(dir) {
             Ok(Some(m)) => m,
             Ok(None) => {
@@ -9402,11 +9312,7 @@ impl CheckViolation {
                     ""
                 }
             ),
-            CheckViolation::LegacyWorkweaveMarker { marker_path, .. } => format!(
-                "{} is a legacy workweave marker an earlier release wrote, in YAML or with no \
-                     `parent` or `name`; run `rwv doctor --fix` to migrate it",
-                marker_path.display()
-            ),
+            CheckViolation::Unmigrated { site } => site.description(),
             CheckViolation::UnreadableOwnedState {
                 project,
                 state_path,
@@ -11601,35 +11507,6 @@ pub fn run_check_locked(ctx: &crate::workspace::WorkspaceContext) -> anyhow::Res
     })
 }
 
-/// Repairs that have to land before the workspace is read. A legacy marker
-/// leaves a workweave unusable, so migrating it is what lets the rest of the
-/// run resolve context at all.
-///
-/// The `[fixed]` announcement each arm prints is a checked surface, not
-/// chatter: tests/doctor/doctor_fix_authority_test.rs binds every announcement in
-/// this file to a finding [`CheckViolation::fix_disposition`] marks Auto or
-/// Consented. An arm added here for a report-only finding fails there
-/// instead of running unsanctioned.
-fn apply_prelude_repairs(
-    views: &crate::views::Views,
-    ctx: &crate::workspace::WorkspaceContext,
-    fix_errors: &mut FixErrors,
-) {
-    for finding in scan_for_legacy_workweave_markers(views, ctx.primary_path()) {
-        match fix_legacy_workweave_marker(&finding) {
-            Ok(true) => outln!(
-                "[fixed] core: migrated legacy workweave marker {}",
-                finding.marker_path.display()
-            ),
-            Ok(false) => {}
-            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
-                "legacy workweave marker fix failed",
-                &e,
-            )),
-        }
-    }
-}
-
 /// List the root this run stands in where its marker and its project checkout
 /// now agree and the index does not: a repair above can be what makes the
 /// checkout a worktree of the project clone again, which the reconcile ahead
@@ -12953,11 +12830,7 @@ fn apply_finding_repairs(
 
             CheckViolation::UnreadableWorkweaveIndex { project, .. } => {
                 match rebuild_workweave_index(views, ctx.primary_path(), project) {
-                    Ok(Some(RebuiltIndex::Replaced {
-                        names,
-                        basedir,
-                        elsewhere,
-                    })) => {
+                    Ok(Some(RebuiltIndex { names, elsewhere })) => {
                         outln!(
                             "[fixed] core: unreadable-workweave-index of project `{project}`: \
                              rebuilt it listing {} workweave(s) the project clone's \
@@ -12969,20 +12842,7 @@ fn apply_finding_repairs(
                                 .map(ToString::to_string)
                                 .collect::<Vec<_>>()
                                 .join(", "),
-                            rebuilt_basedir_text(
-                                ctx.primary_path(),
-                                project,
-                                basedir.as_ref(),
-                                &elsewhere
-                            ),
-                        );
-                        true
-                    }
-                    Ok(Some(RebuiltIndex::OldPathRemoved)) => {
-                        outln!(
-                            "[fixed] core: unreadable-workweave-index of project `{project}`: \
-                             removed the file an earlier release kept at the old path; the \
-                             index the project clone keeps reads"
+                            rebuilt_basedir_text(ctx.primary_path(), project, &elsewhere),
                         );
                         true
                     }
@@ -14444,9 +14304,6 @@ pub fn run_check(
                 )),
             }
         }
-        if repairs(ViolationKind::LegacyWorkweaveMarker) {
-            apply_prelude_repairs(views, ctx, &mut fix_errors);
-        }
         if repairs(ViolationKind::InterruptedCheckoutWrite) {
             repair_interrupted_checkout_writes(views, ctx, &mut fix_errors);
         }
@@ -15222,12 +15079,11 @@ fn collect_doctor_violations(
         });
     }
 
-    for finding in scan_for_legacy_workweave_markers(views, ctx.primary_path()) {
-        violations.push(CheckViolation::LegacyWorkweaveMarker {
-            marker_path: finding.marker_path,
-            primary: finding.primary,
-        });
-    }
+    violations.extend(
+        crate::migrate::scan(ctx.primary_path())
+            .into_iter()
+            .map(|site| CheckViolation::Unmigrated { site }),
+    );
 
     violations.extend(scan_workweave_tree_integrity(views, ctx.primary_path()));
     violations.extend(scan_unreadable_owned_state(workspace_dir));

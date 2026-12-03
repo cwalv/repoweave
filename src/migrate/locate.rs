@@ -1,0 +1,52 @@
+use crate::path_spelling::CanonicalPath;
+use crate::refusal::RefusalKind;
+use std::path::{Path, PathBuf};
+
+/// The primary weave the directory `origin` belongs to, found without trusting
+/// any workweave marker: the VCS's own registration of the project checkout
+/// names the clone, and the clone sits in the primary.
+pub(super) fn primary_of(origin: &Path) -> anyhow::Result<PathBuf> {
+    let origin = CanonicalPath::existing(origin)
+        .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {e:#}", origin.display()))?;
+    let Some(root) = origin
+        .as_path()
+        .ancestors()
+        .find(|dir| crate::workspace::is_workspace_root(dir))
+    else {
+        crate::refuse!(
+            RefusalKind::NoWeaveRoot,
+            "{} is in no weave: no directory above it holds `projects/`",
+            origin.as_path().display()
+        );
+    };
+    let projects = crate::workspace::discover_projects(root);
+    for project in &projects {
+        if let Some(primary) = crate::workspace::relation_primary(root, project)? {
+            return Ok(primary.as_path().to_path_buf());
+        }
+    }
+    if projects.is_empty() {
+        if let Some(primary) = marker_primary(root) {
+            return Ok(primary);
+        }
+        if crate::workspace::WorkweaveMarker::path_in(root).exists() {
+            crate::refuse!(
+                RefusalKind::NoWeaveRoot,
+                "{root}: no project checkout is left here to say which weave this workweave \
+                 belongs to, and its marker does not name one that is there. Name the primary \
+                 weave:\n  rwv -C <primary> doctor --migrate",
+                root = root.display()
+            );
+        }
+    }
+    Ok(root.to_path_buf())
+}
+
+fn marker_primary(root: &Path) -> Option<PathBuf> {
+    let text = crate::workspace::WorkweaveMarker::path_in(root)
+        .read_to_string()
+        .ok()?;
+    let held: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let primary = PathBuf::from(held.get("primary")?.as_str()?);
+    crate::workspace::is_workspace_root(&primary).then_some(primary)
+}

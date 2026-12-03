@@ -2376,13 +2376,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             .judge(project_vcs.as_ref())
             .refused());
         }
-        if WorkweaveMarker::name_legacy_at(
-            &workweave_dir,
-            &CanonicalPath::of(primary_root),
-            project,
-            name,
-        )? || rename_duplicate_claimant(views, primary_root, project, name, &workweave_dir)?
-        {
+        if rename_duplicate_claimant(views, primary_root, project, name, &workweave_dir)? {
             let marker = WorkweaveMarker::read(&workweave_dir)?.ok_or_else(|| {
                 crate::untokened!(
                     InternalInvariant,

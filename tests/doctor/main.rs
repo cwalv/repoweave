@@ -29,6 +29,7 @@ mod landing_claim_repair_test;
 mod leftover_checkout_test;
 mod lock_merge_driver_unreadable_repair_test;
 mod lock_totality_agreement_test;
+mod migrate_test;
 mod orphaned_clone_advice_test;
 mod phantom_merge_driver_test;
 mod provenance_test;

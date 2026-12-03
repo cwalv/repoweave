@@ -1102,6 +1102,23 @@ pub fn run() -> anyhow::Result<()> {
         Some(operand) => resolve_cwd_override(operand, &cwd)?,
     };
 
+    // `doctor --migrate` finds the weave by the VCS's own registration, since
+    // the marker and the index it would otherwise read are what it migrates.
+    if let Some(Commands::Doctor { migrate: true, .. }) = &cli.command {
+        if cli.workweave_flag.is_some() {
+            crate::refuse!(
+                RefusalKind::InapplicableFlag,
+                "`rwv doctor --migrate` is weave-wide and takes no `-w`: it selects one \
+                 workweave by reading the index, which may be what there is to migrate. Run \
+                 it from the primary or from inside any workweave, or place it with `-C`."
+            );
+        }
+        if crate::migrate::run(workspace_origin.as_path())? == check::Verdict::Fail {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
     // Step 2: workweave selection — registry lookup when -w is given.
     // `workweave_flag_project` carries the project parsed from `-w <proj>--<name>`.
     // When absent, dispatch uses `workspace_origin` directly.
@@ -1795,6 +1812,7 @@ pub fn run() -> anyhow::Result<()> {
             drop_unrecognized_refs,
             kind,
             project,
+            migrate: _,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = with_target_surfaced(

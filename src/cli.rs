@@ -854,6 +854,19 @@ pub enum Commands {
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
+        /// Migrate state an earlier release wrote, in every project and every workweave of the weave: run from the primary or from inside any workweave. Prints a line per site migrated and the line to run for what only you can decide; refuses, writing nothing, where state older than this release migrates stands. Takes no other flag. See `rwv explain unmigrated`.
+        #[arg(
+            long,
+            conflicts_with_all = [
+                "locked", "fix", "json", "all", "abandon_lost_pins",
+                "release_unreadable_claims", "release_unreadable_claims_on",
+                "release_unreachable_claims", "forget_gone_workspace",
+                "merge_edited_drift", "set_aside_edited_drift", "take_files_as_edits",
+                "abandon_interrupted", "drop_unknown_keys", "drop_unrecognized_refs",
+                "kind", "project",
+            ]
+        )]
+        migrate: bool,
     },
 
     /// Add, remove, pin or configure a member repo

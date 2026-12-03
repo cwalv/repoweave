@@ -699,7 +699,7 @@ fn earlier_release_index(tmp: &Path, container: Option<&Path>) -> (PathBuf, Path
     (ws, seats)
 }
 
-/// The rehearsal's primary `rwv doctor --fix` on a 0.25.0 weave whose
+/// The rehearsal's primary `rwv doctor --migrate` on a 0.25.0 weave whose
 /// workweaves live in a container of their own, then `rwv workweave create`:
 /// the new workweave goes where the earlier release put them, not beside the
 /// primary.
@@ -709,19 +709,20 @@ fn the_rebuild_carries_the_earlier_release_container_into_the_basedir() {
     let seats = tmp.path().join("seats");
     let (ws, seats) = earlier_release_index(tmp.path(), Some(&seats));
 
-    let fixed = rwv()
-        .args(["doctor", "--fix"])
+    let migrated = rwv()
+        .args(["doctor", "--migrate"])
         .current_dir(&ws)
         .output()
         .unwrap();
-    let stdout = String::from_utf8_lossy(&fixed.stdout);
+    assert!(
+        migrated.status.success(),
+        "{}",
+        common::cli::describe(&migrated)
+    );
+    let stdout = String::from_utf8_lossy(&migrated.stdout);
     let carried = repoweave::path_spelling::resolve(&seats).unwrap();
     assert!(
-        stdout.contains(&format!(
-            "new workweaves are created in {}, the container the earlier release's index \
-             recorded",
-            carried.display()
-        )),
+        stdout.contains(&format!("new workweaves go in {}", carried.display())),
         "{stdout}"
     );
     assert_eq!(
@@ -746,12 +747,17 @@ fn a_rebuild_that_cannot_know_the_basedir_prints_the_line_that_records_it() {
     let tmp = common::tempdir().unwrap();
     let (ws, seats) = earlier_release_index(tmp.path(), None);
 
-    let fixed = rwv()
-        .args(["doctor", "--fix"])
+    let migrated = rwv()
+        .args(["doctor", "--migrate"])
         .current_dir(&ws)
         .output()
         .unwrap();
-    let stdout = String::from_utf8_lossy(&fixed.stdout);
+    assert!(
+        migrated.status.success(),
+        "{}",
+        common::cli::describe(&migrated)
+    );
+    let stdout = String::from_utf8_lossy(&migrated.stdout);
     assert!(
         stdout.contains("no basedir was recorded, so new workweaves are created in"),
         "{stdout}"
@@ -1003,9 +1009,9 @@ fn a_dir_workweave_named_otherwise_than_its_directory_survives_a_lost_entry() {
     assert!(!far.exists());
 }
 
-/// A marker written before markers carried their workweave's name is
-/// migrated with the name its project's index records: by the first verb run
-/// inside the workweave, and by `rwv doctor --fix` in the primary.
+/// A marker written before markers carried their workweave's name refuses
+/// every verb run inside it, naming the migration, which runs from there and
+/// takes the name the project's index records.
 #[test]
 fn a_marker_without_a_name_takes_the_one_its_index_records() {
     let tmp = common::tempdir().unwrap();
@@ -1025,75 +1031,27 @@ fn a_marker_without_a_name_takes_the_one_its_index_records() {
         .assert()
         .success();
     let marker = far.join(".rwv-workweave");
-    let unnamed = || {
-        let mut json: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
-        json.as_object_mut().unwrap().remove("name").unwrap();
-        std::fs::write(&marker, serde_json::to_string_pretty(&json).unwrap()).unwrap();
-    };
-    let name = || {
-        let json: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
-        json["name"].as_str().map(str::to_owned)
-    };
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("name").unwrap();
+    std::fs::write(&marker, serde_json::to_string_pretty(&json).unwrap()).unwrap();
 
-    unnamed();
     let out = rwv().args(["status"]).current_dir(&far).output().unwrap();
-    assert!(out.status.success(), "{}", common::cli::describe(&out));
-    assert_eq!(name().as_deref(), Some("far"));
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(refusal.contains("rwv doctor --migrate"), "{refusal}");
+    assert_eq!(marker_name(&far), None, "a refusing verb writes nothing");
 
-    unnamed();
-    rwv()
-        .args(["doctor", "--fix"])
-        .current_dir(&ws)
-        .assert()
-        .success();
-    assert_eq!(name().as_deref(), Some("far"));
+    let out = rwv()
+        .args(["doctor", "--migrate"])
+        .current_dir(&far)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(marker_name(&far).as_deref(), Some("far"));
 }
 
-/// The weave an earlier release left: markers with no `name`, and the index
-/// at the project checkout's `.rwv-workweave-index` as `name: path`, holding
-/// the workweaves `listed` names. Returns the directories of `ww` (default
-/// container), `far` (`--dir` outside it) and `nest` (made from `ww`).
 fn weave_an_earlier_release_left(ws: &Path, tmp: &Path, listed: &[&str]) -> [PathBuf; 3] {
-    let far = tmp.join("elsewhere").join("far");
-    let create = |name: &str, from: &Path, dir: Option<&Path>| {
-        let mut cmd = rwv();
-        cmd.args(["workweave", "create", "--project", "web-app", name]);
-        if let Some(dir) = dir {
-            cmd.arg("--dir").arg(dir);
-        }
-        cmd.current_dir(from).assert().success();
-    };
-    create("ww", ws, None);
-    let ww = tmp.join(".workweaves").join("web-app--ww");
-    create("far", ws, Some(&far));
-    create("nest", &ww, None);
-    let nest = tmp.join(".workweaves").join("web-app--nest");
-    let dirs = [ww, far, nest];
-    let mut old = serde_json::Map::new();
-    for (name, dir) in ["ww", "far", "nest"].iter().zip(&dirs) {
-        let marker = dir.join(".rwv-workweave");
-        let mut json: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
-        json.as_object_mut().unwrap().remove("name").unwrap();
-        std::fs::write(&marker, serde_json::to_string_pretty(&json).unwrap()).unwrap();
-        if listed.contains(name) {
-            old.insert((*name).to_owned(), serde_json::json!(dir.to_string_lossy()));
-        }
-    }
-    std::fs::remove_file(index_path(ws, "web-app")).unwrap();
-    std::fs::write(
-        ws.join("projects/web-app/.rwv-workweave-index"),
-        serde_json::to_string_pretty(&serde_json::json!({
-            "container": tmp.join(".workweaves").to_string_lossy(),
-            "workweaves": old,
-            "receipts": [],
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    dirs
+    common::earlier_release_weave(ws, tmp, "web-app", listed)
 }
 
 fn marker_name(dir: &Path) -> Option<String> {
@@ -1117,160 +1075,90 @@ fn listed_workweaves(ws: &Path) -> Vec<String> {
         .collect()
 }
 
-/// One `rwv doctor --fix` in the primary names every workweave an earlier
-/// release left from the index that release kept, `--dir` ones included,
-/// before it removes that index.
+/// One `rwv doctor --migrate` names every workweave an earlier release left
+/// from the index that release kept, `--dir` ones included, writes the index
+/// the clone keeps and removes the old one: driven once from the primary and
+/// once from inside the nested workweave, which refuses every other verb.
 #[test]
-fn one_doctor_fix_names_every_workweave_from_the_index_an_earlier_release_kept() {
-    let tmp = common::tempdir().unwrap();
-    let ws = make_workspace(tmp.path(), "web-app");
-    let dirs = weave_an_earlier_release_left(&ws, tmp.path(), &["ww", "far", "nest"]);
+fn one_doctor_migrate_names_every_workweave_from_the_index_an_earlier_release_kept() {
+    for from_inside in [false, true] {
+        let tmp = common::tempdir().unwrap();
+        let ws = make_workspace(tmp.path(), "web-app");
+        let dirs = weave_an_earlier_release_left(&ws, tmp.path(), &["ww", "far", "nest"]);
 
-    let out = rwv()
-        .args(["status"])
-        .current_dir(&dirs[1])
-        .output()
-        .unwrap();
-    common::cli::refused(&out, RefusalKind::LegacyWorkweaveMarker);
+        let out = rwv()
+            .args(["status"])
+            .current_dir(&dirs[1])
+            .output()
+            .unwrap();
+        let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+        assert!(refusal.contains("rwv doctor --migrate"), "{refusal}");
 
-    let out = rwv()
-        .args(["doctor", "--fix"])
-        .current_dir(&ws)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", common::cli::describe(&out));
-    for (dir, name) in dirs.iter().zip(["ww", "far", "nest"]) {
-        assert_eq!(marker_name(dir).as_deref(), Some(name), "{}", dir.display());
-        let out = rwv().args(["status"]).current_dir(dir).output().unwrap();
+        let from = if from_inside { &dirs[2] } else { &ws };
+        let out = rwv()
+            .args(["doctor", "--migrate"])
+            .current_dir(from)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{}", common::cli::describe(&out));
+        for (dir, name) in dirs.iter().zip(["ww", "far", "nest"]) {
+            assert_eq!(marker_name(dir).as_deref(), Some(name), "{}", dir.display());
+            let out = rwv().args(["status"]).current_dir(dir).output().unwrap();
+            assert!(out.status.success(), "{}", common::cli::describe(&out));
+        }
+        assert_eq!(listed_workweaves(&ws), ["far", "nest", "ww"]);
+        assert!(!ws.join("projects/web-app/.rwv-workweave-index").exists());
+
+        let again = rwv()
+            .args(["doctor", "--migrate"])
+            .current_dir(from)
+            .output()
+            .unwrap();
+        assert!(again.status.success(), "{}", common::cli::describe(&again));
+        assert!(
+            String::from_utf8_lossy(&again.stdout).contains("nothing from an earlier release"),
+            "{}",
+            common::cli::describe(&again)
+        );
     }
-    assert_eq!(listed_workweaves(&ws), ["far", "nest", "ww"]);
-    assert!(!ws.join("projects/web-app/.rwv-workweave-index").exists());
 }
 
-/// A workweave an earlier release left that no index records and whose
-/// directory's name renders none is reported with the verb that names it,
-/// which runs as printed.
+/// A workweave an earlier release left that no index records is no site of
+/// `--migrate`: one run migrates the rest, the index included, and exits 0,
+/// and plain `rwv doctor` reports the root with the verb that names it.
 #[test]
-fn a_workweave_no_record_names_is_reported_with_the_verb_that_names_it() {
+fn a_workweave_no_record_names_is_left_standing_while_the_rest_migrates() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path(), "web-app");
     let dirs = weave_an_earlier_release_left(&ws, tmp.path(), &["ww", "nest"]);
     let far = &dirs[1];
 
     let out = rwv()
-        .args(["doctor", "--fix"])
+        .args(["doctor", "--migrate"])
         .current_dir(&ws)
         .output()
         .unwrap();
-    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert_eq!(marker_name(far), None);
+    assert_eq!(marker_name(&dirs[0]).as_deref(), Some("ww"));
+    assert_eq!(marker_name(&dirs[2]).as_deref(), Some("nest"));
+    assert!(
+        !ws.join("projects/web-app/.rwv-workweave-index").exists(),
+        "the index moved in the same run"
+    );
+
+    let out = rwv().args(["doctor"]).current_dir(&ws).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !text.contains("unmigrated"),
+        "a root no record names is not unmigrated state:\n{text}"
+    );
     let line = text
         .lines()
         .map(str::trim)
-        .find(|line| line.starts_with("rwv ") && line.contains("workweave create"))
+        .find(|line| line.contains("workweave create"))
         .unwrap_or_else(|| panic!("no naming verb printed:\n{text}"));
-    let words = shell_words(line);
-    let out = rwv().args(&words[1..]).current_dir(far).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{line}:\n{}",
-        common::cli::describe(&out)
-    );
-
-    assert_eq!(marker_name(far).as_deref(), Some("far"));
-    assert_eq!(listed_workweaves(&ws), ["far", "nest", "ww"]);
-    let out = rwv()
-        .args(["doctor", "--fix"])
-        .current_dir(&ws)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{}", common::cli::describe(&out));
-    let out = rwv().args(["status"]).current_dir(far).output().unwrap();
-    assert!(out.status.success(), "{}", common::cli::describe(&out));
-}
-
-/// The rehearsal's unnamed `--dir` seat while another seat still holds the
-/// operation an earlier release left stopped, leasing the primary: the naming
-/// line comes after the lines that end that operation, and each line, run as
-/// printed in that order, succeeds.
-#[test]
-fn the_naming_verb_follows_the_lines_that_end_an_operation_holding_the_primary() {
-    let tmp = common::tempdir().unwrap();
-    let ws = make_workspace(tmp.path(), "web-app");
-    let dirs = weave_an_earlier_release_left(&ws, tmp.path(), &["ww", "nest"]);
-    let (holder, far) = (&dirs[0], &dirs[1]);
-    std::fs::write(
-        holder.join(".rwv-op"),
-        serde_json::to_string_pretty(&serde_json::json!({
-            "id": "1794770581161624583",
-            "verb": "sync-to",
-            "strategy": "rebase",
-            "project": "web-app",
-            "source": holder,
-            "target": ws,
-            "retire": false,
-            "phase": "replay",
-            "advanced_tips": {},
-            "overrides": [],
-            "started_at": "2026-11-15T19:23:01Z",
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    std::fs::write(
-        ws.join(".rwv-op-lease"),
-        serde_json::to_string_pretty(&serde_json::json!({
-            "schema": 1,
-            "release": "0.0.0",
-            "id": "1794770581161624583",
-            "owner": holder,
-            "created_at": "2026-11-15T19:23:01Z",
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
-    let out = rwv()
-        .args(["doctor", "--fix"])
-        .current_dir(&ws)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    let at = text
-        .find("names no workweave")
-        .unwrap_or_else(|| panic!("no naming finding:\n{text}"));
-    let lines: Vec<&str> = text[at..]
-        .lines()
-        .skip(1)
-        .map(str::trim)
-        .take_while(|line| line.starts_with("rwv "))
-        .collect();
-    assert!(
-        lines.len() > 1 && lines.last().unwrap().contains("workweave create"),
-        "{text}"
-    );
-    assert!(
-        lines.iter().all(|line| line.starts_with(&format!(
-            "rwv -C {}",
-            repoweave::path_spelling::command_word(
-                &repoweave::path_spelling::resolve(&ws).unwrap()
-            )
-        )) || line
-            .contains(&repoweave::path_spelling::command_word(holder))),
-        "{lines:?}"
-    );
-    for line in &lines {
-        let words = shell_words(line);
-        let out = rwv().args(&words[1..]).current_dir(&ws).output().unwrap();
-        assert!(
-            out.status.success(),
-            "{line}:\n{}",
-            common::cli::describe(&out)
-        );
-    }
-    assert_eq!(marker_name(far).as_deref(), Some("far"));
+    assert!(line.contains("--project web-app"), "{line}");
 }
 
 /// A workweave directory renamed by hand: `rwv doctor --all --fix` records

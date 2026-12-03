@@ -75,6 +75,7 @@
 - [CLI](./reference/cli.md)
 - [Doctor findings](./reference/doctor-findings.md)
 - [Refusals](./reference/refusals.md)
+- [Migrations](./reference/migrations.md)
 - [VCS errors](./reference/vcs-errors.md)
 - [Plugin protocol](./reference/plugin-protocol.md)
 - [rwv each](./reference/rwv-each.md)

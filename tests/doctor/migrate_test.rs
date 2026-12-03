@@ -1,0 +1,269 @@
+//! `rwv doctor --migrate`: where it runs, what it refuses, what `--fix` and
+//! plain `rwv doctor` do about what it migrates, and the floor.
+
+use std::path::{Path, PathBuf};
+
+use crate::common;
+use common::rwv;
+use repoweave::refusal::RefusalKind;
+
+fn init_repo_with_commit(path: &Path) {
+    std::fs::create_dir_all(path).unwrap();
+    common::git_in(path, &["init", "--initial-branch=main"]);
+    common::git_in(path, &["config", "user.email", "test@test.com"]);
+    common::git_in(path, &["config", "user.name", "Test"]);
+    std::fs::write(path.join("README"), "init").unwrap();
+    common::git_in(path, &["add", "."]);
+    common::git_in(path, &["commit", "-m", "initial"]);
+}
+
+/// A primary weave with two projects, each holding one member.
+fn two_project_weave(tmp: &Path) -> PathBuf {
+    let ws = tmp.join("ws");
+    for project in ["web-app", "docs-site"] {
+        let repo_path = ws.join("github/org").join(project);
+        init_repo_with_commit(&repo_path);
+        let project_dir = ws.join("projects").join(project);
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(
+            project_dir.join("rwv.toml"),
+            format!(
+                "[repositories.\"github/org/{project}\"]\ntype = \"git\"\nurl = \"file://{}\"\n\
+                 branch = \"main\"\nrole = \"owned\"\n",
+                common::url_path(&repo_path)
+            ),
+        )
+        .unwrap();
+        common::make_project_repo(&project_dir);
+    }
+    ws
+}
+
+fn doctor(dir: &Path, args: &[&str]) -> std::process::Output {
+    rwv()
+        .arg("doctor")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+fn unmigrated_kinds(ws: &Path) -> Vec<String> {
+    let out = doctor(ws, &["--json", "--all"]);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("doctor --json: {e}\n{}", common::cli::describe(&out)));
+    doc["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["kind"] == "unmigrated")
+        .map(|v| v["sub_kind"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn every_file(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                stack.push(path);
+            } else if kind.is_file() {
+                files.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+fn every_ref(repos: &[PathBuf]) -> Vec<String> {
+    repos
+        .iter()
+        .map(|repo| common::git_in(repo, &["for-each-ref"]))
+        .collect()
+}
+
+/// The refusals of `--migrate` with another flag, each its own invocation.
+#[test]
+fn migrate_refuses_every_other_flag_and_writes_nothing() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    let dirs = common::earlier_release_weave(&ws, tmp.path(), "web-app", &["ww", "far", "nest"]);
+    let before = every_file(tmp.path());
+
+    let others: &[&[&str]] = &[
+        &["--all"],
+        &["--project", "web-app"],
+        &["--fix"],
+        &["--json"],
+        &["--locked"],
+        &["--kind", "unmigrated"],
+        &["--fix", "--abandon-lost-pins"],
+        &["--abandon-lost-pins"],
+        &["--release-unreadable-claims"],
+        &["--release-unreadable-claims-on", "main"],
+        &["--release-unreachable-claims"],
+        &["--forget-gone-workspace", "/nowhere"],
+        &["--merge-edited-drift"],
+        &["--set-aside-edited-drift"],
+        &["--take-files-as-edits"],
+        &["--abandon-interrupted"],
+        &["--drop-unknown-keys"],
+        &["--drop-unrecognized-refs"],
+    ];
+    for other in others {
+        let out = doctor(&ws, &[&["--migrate"], *other].concat());
+        assert!(
+            !out.status.success(),
+            "`--migrate {}` must refuse:\n{}",
+            other.join(" "),
+            common::cli::describe(&out)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--migrate"),
+            "`--migrate {}` must say which flag it refuses beside:\n{}",
+            other.join(" "),
+            common::cli::describe(&out)
+        );
+        assert_eq!(
+            every_file(tmp.path()),
+            before,
+            "`{}` wrote",
+            other.join(" ")
+        );
+    }
+
+    let out = rwv()
+        .args(["-w", "web-app--ww", "doctor", "--migrate"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    common::cli::refused(&out, RefusalKind::InapplicableFlag);
+    assert_eq!(every_file(tmp.path()), before, "`-w` wrote");
+    assert!(dirs.iter().all(|dir| dir.join(".rwv-workweave").exists()));
+}
+
+/// Plain `rwv doctor` reports each place a migration finds, weave-wide
+/// whatever `--all` says, and `--fix` migrates none of it.
+#[test]
+fn doctor_reports_what_migrate_migrates_and_fix_leaves_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    let dirs = common::earlier_release_weave(&ws, tmp.path(), "web-app", &["ww", "far", "nest"]);
+
+    let mut kinds = unmigrated_kinds(&ws);
+    kinds.sort();
+    kinds.dedup();
+    assert_eq!(kinds, ["index-path", "marker-name"]);
+    let scoped = doctor(&ws, &["--json", "--project", "docs-site"]);
+    let doc: serde_json::Value = serde_json::from_slice(&scoped.stdout).unwrap();
+    assert!(
+        doc["violations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "unmigrated"),
+        "reported whatever project is in scope"
+    );
+
+    let before = every_file(tmp.path());
+    let fixed = doctor(&ws, &["--fix"]);
+    assert!(
+        !String::from_utf8_lossy(&fixed.stdout).contains("[fixed] core: migrated"),
+        "{}",
+        common::cli::describe(&fixed)
+    );
+    for dir in &dirs {
+        let held: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(".rwv-workweave")).unwrap())
+                .unwrap();
+        assert!(held.get("name").is_none(), "--fix named {}", dir.display());
+    }
+    assert!(ws.join("projects/web-app/.rwv-workweave-index").exists());
+    assert_eq!(
+        every_file(tmp.path())
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".rwv-workweave")
+                || path.ends_with(".rwv-workweave-index"))
+            .collect::<Vec<_>>(),
+        before
+            .into_iter()
+            .filter(|(path, _)| path.ends_with(".rwv-workweave")
+                || path.ends_with(".rwv-workweave-index"))
+            .collect::<Vec<_>>()
+    );
+
+    let out = rwv()
+        .args(["workweave", "create", "again", "--project", "web-app"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    common::cli::refused(&out, RefusalKind::Unmigrated);
+
+    let out = doctor(&ws, &["--migrate"]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(
+        unmigrated_kinds(&ws).is_empty(),
+        "nothing is left to migrate after a run"
+    );
+}
+
+/// A weave holding a name the floor has passed refuses, listing the bridge,
+/// and every file and ref stands exactly as it was.
+#[test]
+fn a_below_floor_name_refuses_and_writes_nothing() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::earlier_release_weave(&ws, tmp.path(), "web-app", &["ww", "far", "nest"]);
+    let manifest = ws.join("projects/docs-site/rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{text}\n[lock]\nmode = \"tag\"\n")).unwrap();
+
+    let repos = [
+        ws.join("projects/web-app"),
+        ws.join("projects/docs-site"),
+        ws.join("github/org/web-app"),
+    ];
+    let files = every_file(tmp.path());
+    let refs = every_ref(&repos);
+
+    let out = doctor(&ws, &["--migrate"]);
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(refusal.contains("unmigrated below-floor"), "{refusal}");
+    assert!(refusal.contains("docs-site/rwv.toml"), "{refusal}");
+    assert!(refusal.contains("install rwv 0.27.2"), "{refusal}");
+
+    assert_eq!(
+        every_file(tmp.path()),
+        files,
+        "a floor refusal writes nothing"
+    );
+    assert_eq!(every_ref(&repos), refs);
+
+    let kinds = unmigrated_kinds(&ws);
+    assert!(kinds.contains(&"below-floor".to_owned()), "{kinds:?}");
+}
+
+/// A `--migrate` on a weave holding nothing says so and succeeds, from the
+/// primary and from inside a workweave.
+#[test]
+fn migrate_on_a_current_weave_does_nothing_and_succeeds() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
+    let seat = tmp.path().join(".workweaves/web-app--ww");
+    let before = every_file(tmp.path());
+    for from in [&ws, &seat] {
+        let out = doctor(from, &["--migrate"]);
+        assert!(out.status.success(), "{}", common::cli::describe(&out));
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("nothing from an earlier release"),
+            "{}",
+            common::cli::describe(&out)
+        );
+    }
+    assert_eq!(every_file(tmp.path()), before);
+}

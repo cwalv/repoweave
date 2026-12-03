@@ -171,12 +171,22 @@ fn write_marker(dir: &Path, primary: &Path, project: &str, parent: &Path) {
     .unwrap();
 }
 
-/// A marker written before `parent:` became required — `MarkerDefect::Legacy`.
-fn write_legacy_marker(dir: &Path, primary: &Path, project: &str) {
+/// A marker with no `name`, which the project's index records one for —
+/// `MarkerDefect::Unmigrated`.
+fn write_unmigrated_marker(dir: &Path, primary: &Path, project: &str, name: &str) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(
         dir.join(".rwv-workweave"),
-        format!("primary: {}\nproject: {project}\n", primary.display()),
+        serde_json::json!({ "primary": primary, "project": project, "parent": primary })
+            .to_string(),
+    )
+    .unwrap();
+    repoweave::workweave_index::record_workweave(
+        primary,
+        &repoweave::manifest::ProjectName::new(project).unwrap(),
+        &repoweave::manifest::WorkweaveName::new(name).unwrap(),
+        repoweave::path_spelling::CanonicalPath::of(dir),
+        repoweave::path_spelling::CanonicalPath::of(primary),
     )
     .unwrap();
 }
@@ -791,7 +801,7 @@ fn doctor_reports_a_distinct_marker_unverifiable_finding_per_defect() {
     std::fs::write(dangling.join(".rwv-active"), "demo\n").unwrap();
 
     let legacy = container.join("demo--legacy");
-    write_legacy_marker(&legacy, &ws, "demo");
+    write_unmigrated_marker(&legacy, &ws, "demo", "legacy");
     std::fs::write(legacy.join(".rwv-active"), "demo\n").unwrap();
 
     let unreadable = container.join("demo--unreadable");
@@ -816,7 +826,7 @@ fn doctor_reports_a_distinct_marker_unverifiable_finding_per_defect() {
         "got: {dangling_line}"
     );
     assert!(
-        legacy_line.contains("missing the required `parent` or `name` field"),
+        legacy_line.contains("unmigrated marker-name"),
         "got: {legacy_line}"
     );
     assert!(
@@ -875,7 +885,7 @@ fn doctor_reports_a_distinct_marker_unverifiable_finding_per_defect() {
         }
     };
     assert_eq!(defect_tag(&dangling), "dangling-primary");
-    assert_eq!(defect_tag(&legacy), "legacy");
+    assert_eq!(defect_tag(&legacy), "unmigrated");
     assert_eq!(defect_tag(&unreadable), "unreadable");
 }
 
@@ -966,14 +976,20 @@ fn each_marker_defect_refuses_under_the_token_doctor_publishes_for_it() {
     assert_eq!(dangling.kind().token(), wire_tag(&dangling));
 
     assert_eq!(
-        MarkerDefect::Legacy {
+        MarkerDefect::Unmigrated {
+            earlier: repoweave::migrate::Earlier::Arm(repoweave::migrate::Arm::MarkerName),
             primary: PathBuf::from("/ws"),
         }
         .kind()
         .token(),
-        CheckViolation::LegacyWorkweaveMarker {
-            marker_path: PathBuf::from("/ws/.rwv-workweave"),
-            primary: PathBuf::from("/ws"),
+        CheckViolation::Unmigrated {
+            site: repoweave::migrate::Unmigrated {
+                sub_kind: repoweave::migrate::Earlier::Arm(repoweave::migrate::Arm::MarkerName),
+                place: repoweave::path_spelling::WirePath::of(std::path::Path::new(
+                    "/ws/.rwv-workweave"
+                )),
+                standing: repoweave::migrate::Standing::ToDo,
+            },
         }
         .kind()
         .to_string()

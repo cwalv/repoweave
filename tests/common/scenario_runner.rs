@@ -304,6 +304,9 @@ pub enum Tamper {
     /// Overwrite the op-state lease with text no parser reads.
     CorruptOpLease(Place),
     DeleteIndex(Machine),
+    /// Remove the `name` the marker carries, as the release that wrote none
+    /// left it.
+    NamelessMarker(Place),
     /// Overwrite the index with what `content` holds.
     CorruptIndex(Machine, &'static str),
     /// Write the index as an earlier release kept it: at the top of the
@@ -2487,6 +2490,18 @@ impl Run<'_> {
                     return Err(format!("{}: no replay record", git_dir.display()));
                 }
                 Ok(())
+            }
+            Tamper::NamelessMarker(at) => {
+                let marker = sb.place_root(at).join(".rwv-workweave");
+                let text = std::fs::read_to_string(&marker).map_err(|e| io(&marker, e))?;
+                let mut value: serde_json::Value = serde_json::from_str(&text)
+                    .map_err(|e| format!("{}: {e}", marker.display()))?;
+                value
+                    .as_object_mut()
+                    .ok_or_else(|| format!("{}: not an object", marker.display()))?
+                    .remove("name");
+                std::fs::write(&marker, serde_json::to_string_pretty(&value).unwrap())
+                    .map_err(|e| io(&marker, e))
             }
             Tamper::DeleteIndex(machine) => {
                 let index = sb.index_file(*machine);

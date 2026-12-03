@@ -481,14 +481,8 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
     }
 
     let out = rwv(&parked.seat.root, &["status"]);
-    let refusal = common::cli::refused(&out, RefusalKind::LegacyWorkweaveMarker);
-    assert!(
-        refusal.contains(&format!(
-            "rwv -C {} doctor --fix",
-            repoweave::path_spelling::command_word(&target)
-        )),
-        "{refusal}"
-    );
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(refusal.contains("rwv doctor --migrate"), "{refusal}");
 
     let out = rwv(&target, &["status"]);
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -499,8 +493,8 @@ fn ended_by_the_lines_its_refusal_prints_in_order(
         .collect();
     let expected = [
         format!(
-            "rwv -C {} doctor --fix",
-            repoweave::path_spelling::command_word(&target)
+            "rwv -C {} doctor --migrate",
+            repoweave::path_spelling::command_word(&parked.seat.root)
         ),
         format!(
             "rwv -C {} doctor --fix",

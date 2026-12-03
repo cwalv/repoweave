@@ -171,8 +171,9 @@ pub enum RefusalKind {
     /// `.rwv-active` is empty, unreadable, or holds text that is not a project
     /// name.
     UnreadableActiveProject,
-    /// A `.rwv-workweave` marker in the YAML shape `--fix` migrates.
-    LegacyWorkweaveMarker,
+    /// State an earlier release wrote, which `rwv doctor --migrate` migrates,
+    /// or state older than any arm migrates.
+    Unmigrated,
     /// A `.rwv-workweave` marker that parses as neither current nor
     /// migratable.
     UnreadableMarker,

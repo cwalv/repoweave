@@ -21,11 +21,8 @@
 //! ```
 //!
 //! `basedir` is present only once `workweave set-default-create-basedir` has
-//! written it. A file at `projects/<project>/.rwv-workweave-index`, where
-//! earlier releases kept the index, is read by nothing: every read of the
-//! index refuses it as unreadable, naming the rebuild, which writes the index
-//! afresh from the workweave markers, with the container that file records
-//! as the basedir, and removes the old file.
+//! written it. A file at `projects/<project>/.rwv-workweave-index` is read by
+//! nothing: every read of the index refuses it through [`crate::migrate`].
 //!
 //! ## Advisory, validated before use
 //!
@@ -98,25 +95,48 @@ pub fn old_path_file(primary_root: &Path, project: &ProjectName) -> StatePath {
     StateFile::OldPathWorkweaveIndex.in_dir(&project_dir(primary_root, project))
 }
 
-/// The name the index an earlier release kept at the old path records for
-/// the workweave at `dir`, for the migration that rewrites that release's
-/// markers. That release recorded each workweave as `name: path`.
-pub(crate) fn old_path_name_at(
-    primary_root: &Path,
-    project: &ProjectName,
-    dir: &Path,
-) -> Option<WorkweaveName> {
+/// What the file at the old path records.
+pub(crate) struct OldPathIndex {
+    pub container: Option<CanonicalPath>,
+    pub workweaves: Vec<(WorkweaveName, PathBuf)>,
+}
+
+impl OldPathIndex {
+    pub fn name_at(&self, dir: &Path) -> Option<WorkweaveName> {
+        self.workweaves
+            .iter()
+            .find(|(_, path)| CanonicalPath::of(path).same_directory(dir))
+            .map(|(name, _)| name.clone())
+    }
+}
+
+/// The file at the old path, read as far as it reads; `None` where there is
+/// no such file or it holds no JSON object.
+pub(crate) fn old_path_listing(primary_root: &Path, project: &ProjectName) -> Option<OldPathIndex> {
     let content = old_path_file(primary_root, project).read_to_string().ok()?;
     let index: serde_json::Value = serde_json::from_str(&content).ok()?;
-    index
-        .get("workweaves")?
-        .as_object()?
-        .iter()
-        .find(|(_, path)| {
-            path.as_str()
-                .is_some_and(|path| CanonicalPath::of(Path::new(path)).same_directory(dir))
+    let container = index
+        .get("container")
+        .and_then(|container| container.as_str())
+        .map(Path::new)
+        .filter(|container| container.is_absolute())
+        .map(CanonicalPath::of);
+    let workweaves = index
+        .get("workweaves")
+        .and_then(|listed| listed.as_object())
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, path)| {
+            Some((
+                WorkweaveName::new(name.as_str()).ok()?,
+                PathBuf::from(path.as_str()?),
+            ))
         })
-        .and_then(|(name, _)| WorkweaveName::new(name.as_str()).ok())
+        .collect();
+    Some(OldPathIndex {
+        container,
+        workweaves,
+    })
 }
 
 /// The directory the project's clone shares with its worktrees, when
@@ -188,16 +208,10 @@ pub fn require_clone(primary_root: &Path, project: &ProjectName) -> anyhow::Resu
 
 fn refuse_old_path_file(primary_root: &Path, project: &ProjectName) -> anyhow::Result<()> {
     let path = old_path_file(primary_root, project);
-    if path.exists() {
-        crate::refuse!(
-            RefusalKind::UnreadableWorkweaveIndex,
-            "the workweave index of project {project} is at {path}, where an earlier release \
-             kept it and this one does not read it. This rebuilds it from the workweaves on \
-             disk and removes that file:\n  {rebuild}",
-            rebuild = rebuild_command(primary_root),
-        );
+    match crate::migrate::recognize(crate::migrate::Subject::IndexFile(&path)) {
+        Some(earlier) => Err(earlier.refusal(&path.reported())),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Read the index file for `(primary_root, project)`.
@@ -251,80 +265,82 @@ pub fn rebuild_command(primary_root: &Path) -> String {
     )
 }
 
-/// The container the index an earlier release kept at the old path records:
-/// the directory that release placed new workweaves under.
-fn old_path_container(primary_root: &Path, project: &ProjectName) -> Option<CanonicalPath> {
-    let content = old_path_file(primary_root, project).read_to_string().ok()?;
-    let index: serde_json::Value = serde_json::from_str(&content).ok()?;
-    let container = Path::new(index.get("container")?.as_str()?);
-    container
-        .is_absolute()
-        .then(|| CanonicalPath::of(container))
-}
-
-/// What [`rebuild`] wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Rebuilt {
-    /// The index was replaced, with the basedir the earlier release's file
-    /// recorded as its container where that file names one.
-    Replaced { basedir: Option<CanonicalPath> },
-    /// The index read by the time the claim was held; only the file at the
-    /// old path was removed.
-    OldPathRemoved,
-}
-
 /// Replace the unreadable index of `(primary_root, project)` with one listing
-/// `found`, each workweave with the parent its marker records, and remove the
-/// file an earlier release kept the index in, carrying the container it
-/// records into the basedir. An index that reads by the time the claim is
-/// held is left as it is, and one a newer rwv wrote refuses.
+/// `found`, each workweave with the parent its marker records. An index that
+/// reads by the time the claim is held is left as it is, and one a newer rwv
+/// wrote refuses. `false` where nothing was replaced.
 pub fn rebuild(
     primary_root: &Path,
     project: &ProjectName,
     found: &[(WorkweaveName, CanonicalPath, CanonicalPath)],
-) -> anyhow::Result<Option<Rebuilt>> {
+) -> anyhow::Result<bool> {
     IndexClaim::hold_unchecked(primary_root, project, |claim| {
-        let old = old_path_file(primary_root, project);
-        let had_old = old.exists();
-        let replaces = match read_for_edit(claim) {
+        match read_for_edit(claim) {
             Err(e) if crate::known_schema::is_written_by_newer(&e) => return Err(e),
             Err(e)
-                if crate::refusal::kind_of(&e) == Some(RefusalKind::UnreadableWorkweaveIndex) =>
-            {
-                true
-            }
-            Ok(None) => had_old,
-            _ => false,
-        };
-        if !replaces {
-            if had_old {
-                old.remove()
-                    .with_context(|| format!("failed to remove {old}"))?;
-            }
-            return Ok(had_old.then_some(Rebuilt::OldPathRemoved));
+                if crate::refusal::kind_of(&e) == Some(RefusalKind::UnreadableWorkweaveIndex) => {}
+            _ => return Ok(false),
         }
-        let basedir = old_path_container(primary_root, project);
-        let index = WorkweaveIndex {
-            basedir: basedir.clone(),
-            workweaves: found
-                .iter()
-                .map(|(name, path, parent)| {
-                    (
-                        name.clone(),
-                        IndexedWorkweave {
-                            path: path.clone(),
-                            parent: parent.clone(),
-                        },
-                    )
-                })
-                .collect(),
+        write(claim, &listing(None, found))?;
+        Ok(true)
+    })
+}
+
+fn listing(
+    basedir: Option<CanonicalPath>,
+    found: &[(WorkweaveName, CanonicalPath, CanonicalPath)],
+) -> WorkweaveIndex {
+    WorkweaveIndex {
+        basedir,
+        workweaves: found
+            .iter()
+            .map(|(name, path, parent)| {
+                (
+                    name.clone(),
+                    IndexedWorkweave {
+                        path: path.clone(),
+                        parent: parent.clone(),
+                    },
+                )
+            })
+            .collect(),
+    }
+}
+
+/// What [`write_from_old_path`] wrote.
+pub(crate) enum FromOldPath {
+    /// The index was written listing the workweaves, with the container the
+    /// old file records as its basedir.
+    Written { basedir: Option<CanonicalPath> },
+    /// An index already read; only the old file went.
+    Kept,
+}
+
+/// Write `(primary_root, project)`'s index listing `found`, with the
+/// container the file at the old path records as its basedir, then remove that
+/// file. An index that already reads is kept, a rerun after a kill writes the
+/// same index again, and the removal is the last write.
+pub(crate) fn write_from_old_path(
+    primary_root: &Path,
+    project: &ProjectName,
+    found: &[(WorkweaveName, CanonicalPath, CanonicalPath)],
+) -> anyhow::Result<FromOldPath> {
+    IndexClaim::hold_unchecked(primary_root, project, |claim| {
+        let old = old_path_file(primary_root, project);
+        let basedir = old_path_listing(primary_root, project).and_then(|old| old.container);
+        let outcome = match read_for_edit(claim) {
+            Err(e) if crate::known_schema::is_written_by_newer(&e) => return Err(e),
+            Ok(Some(_)) => FromOldPath::Kept,
+            Ok(None) | Err(_) => {
+                crate::test_pause::point("migrate:index-path:index");
+                write(claim, &listing(basedir.clone(), found))?;
+                FromOldPath::Written { basedir }
+            }
         };
-        write(claim, &index)?;
-        if had_old {
-            old.remove()
-                .with_context(|| format!("failed to remove {old} after rebuilding"))?;
-        }
-        Ok(Some(Rebuilt::Replaced { basedir }))
+        crate::test_pause::point("migrate:index-path:old-file");
+        old.remove()
+            .with_context(|| format!("failed to remove {old}"))?;
+        Ok(outcome)
     })
 }
 
@@ -969,12 +985,12 @@ mod tests {
             let err = result.expect_err("a file at the old path must refuse");
             assert_eq!(
                 crate::refusal::kind_of(&err),
-                Some(RefusalKind::UnreadableWorkweaveIndex),
+                Some(RefusalKind::Unmigrated),
                 "{err:#}"
             );
             assert!(
-                format!("{err:#}").contains(&rebuild_command(&primary)),
-                "the refusal must name the rebuild: {err:#}"
+                format!("{err:#}").contains("rwv doctor --migrate"),
+                "the refusal must name the migration: {err:#}"
             );
         }
         assert_eq!(
@@ -993,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rebuild_writes_the_index_from_the_markers_and_removes_the_old_path_file() {
+    fn the_migration_writes_the_index_from_the_markers_and_removes_the_old_path_file() {
         let tmp = crate::tempdir().unwrap();
         let primary = tmp.path().join("ws");
         let project = make_project(&primary, "web-app");
@@ -1015,12 +1031,10 @@ mod tests {
             CanonicalPath::of(&primary),
         )];
 
-        assert_eq!(
-            rebuild(&primary, &project, &found).unwrap(),
-            Some(Rebuilt::Replaced {
-                basedir: Some(CanonicalPath::of(&container))
-            })
-        );
+        assert!(matches!(
+            write_from_old_path(&primary, &project, &found).unwrap(),
+            FromOldPath::Written { basedir } if basedir == Some(CanonicalPath::of(&container))
+        ));
 
         assert!(!old_path_file(&primary, &project).exists());
         let index = read(&primary, &project).unwrap().unwrap();
@@ -1034,9 +1048,8 @@ mod tests {
             Some(CanonicalPath::of(&container)),
             "the container the old file recorded is where new workweaves go"
         );
-        assert_eq!(
-            rebuild(&primary, &project, &found).unwrap(),
-            None,
+        assert!(
+            !rebuild(&primary, &project, &found).unwrap(),
             "nothing left to rebuild"
         );
     }
@@ -1061,7 +1074,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rebuild_leaves_a_readable_index_and_removes_the_old_path_file_beside_it() {
+    fn the_migration_leaves_a_readable_index_and_removes_the_old_path_file_beside_it() {
         let tmp = crate::tempdir().unwrap();
         let primary = tmp.path().join("ws");
         let project = make_project(&primary, "web-app");
@@ -1069,10 +1082,10 @@ mod tests {
         record(&primary, &project, "a");
         write_old_path(&primary, &project, br#"{"workweaves":{"b":"/old/b"}}"#);
 
-        assert_eq!(
-            rebuild(&primary, &project, &[]).unwrap(),
-            Some(Rebuilt::OldPathRemoved)
-        );
+        assert!(matches!(
+            write_from_old_path(&primary, &project, &[]).unwrap(),
+            FromOldPath::Kept
+        ));
 
         assert!(!old_path_file(&primary, &project).exists());
         let index = read(&primary, &project).unwrap().unwrap();

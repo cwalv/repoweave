@@ -12,7 +12,8 @@ rwv doctor --fix --all
 rwv doctor --all                    # finish every checkout it reports `set back` (see below) before upgrading
 
 # 2. After installing the new binaries, in the primary:
-rwv -C <primary> doctor --fix       # migrate every .rwv-workweave marker, the workweave index and its basedir, reference worktrees, and this checkout's rwv.toml member keys and lock merge driver (Steps 1, 3, 8 and 9)
+rwv doctor --migrate                # migrate every .rwv-workweave marker and the workweave index and its basedir, in every project and workweave (Steps 1 and 8)
+rwv -C <primary> doctor --fix       # reference worktrees, and this checkout's rwv.toml member keys and lock merge driver (Steps 3 and 9)
 rwv -C <primary> lock               # only if rwv.lock is in an old format: it is written afresh, pinning nothing (Step 4)
 
 # 3. Only if an operation an earlier release left is still recorded: the
@@ -51,8 +52,8 @@ For resting state on disk, installing a newer `rwv` does not touch existing file
 | File | Where it comes from | Remedy |
 |---|---|---|
 | `.rwv-op` / `.rwv-op-lease` | In-flight sync state | Finish or run `rwv abort` on the **old** binary before upgrading; left in progress, the lines the refusal prints end it |
-| `.rwv-workweave` & member slots | Written by `rwv` itself | `rwv doctor --fix` from the primary weave migrates them |
-| `projects/<project>/.rwv-workweave-index` | Written by `rwv` itself | `rwv doctor --fix` rebuilds the index in the project clone from the workweave markers, records the container it named as the basedir, and removes the old file (Step 8) |
+| `.rwv-workweave` | Written by `rwv` itself | `rwv doctor --migrate`, from the primary or from inside any workweave, migrates them (Step 1) |
+| `projects/<project>/.rwv-workweave-index` | Written by `rwv` itself | `rwv doctor --migrate` writes the index in the project clone from the workweave markers, records the container it named as the basedir, and removes the old file (Step 8) |
 | `rwv.yaml` → `rwv.toml` | Hand-authored by you | Rewrite as `rwv.toml` and delete `rwv.yaml` (no `--fix` arm) |
 | `version` and `submodules` keys in `rwv.toml` | Hand-authored by you | `rwv doctor --fix` renames them to `branch` and `recurse-submodules` and commits only that rename |
 | `rwv.lock` | Generated output | `rwv lock` writes a file that does not parse afresh, pinning nothing; `rwv member pin` gives each member its pin again |
@@ -140,28 +141,26 @@ A script you keep in a directory earlier on `PATH` than the new install shadows 
 
 From inside a workweave, the marker is checked first, then the manifest, then the lock. Each step below quotes the refusal you will see and the command that clears it.
 
-## Step 1 — a legacy workweave marker
+## Step 1 — a workweave marker with no name
 
-A `.rwv-workweave` written by an older `rwv` lacks the workweave's `name` (and, older still, `parent`, or is YAML). Every command run from inside that workweave refuses immediately, including `rwv doctor` itself, and names the command that migrates it:
+A `.rwv-workweave` written by an older `rwv` lacks the workweave's `name`. Every command run from inside that workweave refuses immediately, including `rwv doctor` itself, and names the command that migrates it, which runs from there:
 
 ```text
-Error: <workweave>/.rwv-workweave is a legacy workweave marker, written by an earlier release (YAML, or missing the required `parent` or `name` field). Run `rwv doctor --fix` from the primary weave, not from inside this workweave: resolving the marker precedes the repair, so a self-invoked `--fix` hits this same refusal and changes nothing:
-  rwv -C <primary> doctor --fix
+Error: <workweave>/.rwv-workweave: unmigrated marker-name (A `.rwv-workweave` marker written as JSON with `primary`, `project` and `parent` and no `name`, which rwv 0.17.0–0.25.0 wrote). `rwv doctor --migrate` migrates it, from here or from anywhere in the weave:
+  rwv doctor --migrate
 ```
-
-Resolving which workspace the command is running in happens before `doctor`'s repair logic runs, so a self-invoked `--fix` inside the workweave cannot rewrite its own marker. Run it from the primary weave:
 
 ```bash
-rwv -C <primary> doctor --fix
+rwv doctor --migrate
 ```
 
-One run migrates every marker a checkout of the project clone sits in, wherever its directory is, `--dir` workweaves included, and every marker in a workweave container. Each takes the name the project's workweave index records for its directory, read from the file an earlier release kept at `projects/<project>/.rwv-workweave-index` while it stands; the same run then rebuilds the index (Step 8) and removes that file. A workweave the index does not list takes the name its directory name `<project>--<name>` spells. One whose name nothing records is reported with the command that names it, run in the primary as printed:
+One run migrates every marker a checkout of the project clone sits in, wherever its directory is, `--dir` workweaves included, and every marker in a workweave container. Each takes the name the project's workweave index records for its directory, read from the file an earlier release kept at `projects/<project>/.rwv-workweave-index` while it stands, else from the index the project clone keeps; the same run then writes the index (Step 8) and removes that file. A marker no index records a name for is not migrated: `rwv doctor` reports it as `unreadable-marker`, with the command that names it, run in the primary as printed:
 
 ```bash
 rwv -C <primary> workweave create <name> --project <project> --dir <workweave>
 ```
 
-It writes the name into the marker and records the workweave, changing nothing else there. While an operation another workspace holds leases the primary, as one an earlier release left stopped does, `workweave create` refuses there, so the finding prints the lines that end that operation first and the naming line last; run them in that order. The same pass replaces any legacy symlinked `reference` member slots with read-only git worktrees and settles file permissions.
+It writes the name into the marker and records the workweave, changing nothing else there. `rwv doctor --fix` replaces any symlinked `reference` member slots with read-only git worktrees and settles file permissions.
 
 ## Step 2 — a legacy project manifest
 
@@ -279,17 +278,13 @@ A member of a workweave that still carries the branch shape an earlier release u
 
 ## Step 8 — a workweave index at the old path
 
-An earlier release kept each project's workweave index at `projects/<project>/.rwv-workweave-index`. The index now lives in the project clone, in the directory its worktrees share, so the primary and every workweave reach one copy and a clean of the project's working tree cannot remove it. A file left at the old path is read by nothing as the index: every verb that reads it refuses as `unreadable-workweave-index`, whatever shape the file is in, and names the command that rebuilds it.
+An earlier release kept each project's workweave index at `projects/<project>/.rwv-workweave-index`. The index now lives in the project clone, in the directory its worktrees share, so the primary and every workweave reach one copy and a clean of the project's working tree cannot remove it. A file left at the old path is read by nothing as the index: every verb that reads it refuses as `unmigrated`, whatever shape the file is in, and names the command that migrates it.
 
 ```bash
-rwv -C <primary> doctor --fix
+rwv doctor --migrate
 ```
 
-The rebuild runs after the markers are migrated (Step 1), so it lists the workweave each checkout of the project clone sits in, by the name its `.rwv-workweave` marker records, writes the index into the project clone with the container the old file recorded as the basedir, so `rwv workweave create` keeps placing new workweaves where the earlier release did, and removes the old file. Where no file records a container, the fix says where new workweaves will be created and prints, for each other directory the existing workweaves stand in, the line that records it:
-
-```bash
-rwv -C <primary> workweave set-default-create-basedir <dir> --project <project>
-```
+The migration runs after the markers are migrated (Step 1), so it lists the workweave each checkout of the project clone sits in, by the name its `.rwv-workweave` marker records, writes the index into the project clone with the container the old file recorded as the basedir, so `rwv workweave create` keeps placing new workweaves where the earlier release did, and removes the old file.
 
 If the old file was committed to the project repo, the removal leaves the deletion for you to commit.
 
@@ -364,5 +359,5 @@ A release drops the repair arms for on-disk states older than some version. The 
 ## Related
 
 - [File formats reference](../reference/formats.md) — `rwv.toml`, `rwv.lock`, and `.rwv-workweave` schemas
-- [Doctor findings reference](../reference/doctor-findings.md) — `legacy-manifest-format`, `legacy-workweave-marker`, `workweave-drift`, and `unparseable-project`
+- [Doctor findings reference](../reference/doctor-findings.md) — `legacy-manifest-format`, `unmigrated`, `workweave-drift`, and `unparseable-project`
 - [Reconcile repos with the lock](./reconcile-repos.md) — verifying lock alignment once formats are migrated

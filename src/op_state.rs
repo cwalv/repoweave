@@ -1913,8 +1913,15 @@ fn unreadable_record(path: &StatePath, why: &str) -> anyhow::Error {
 /// by the discard whatever its manifest holds.
 fn migrations_before_discard(dir: &Path) -> Vec<String> {
     let mut verbs = Vec::new();
-    if let Some(primary) = crate::workspace::legacy_marker_primary(dir) {
-        verbs.push(doctor_fix_in(&primary));
+    let marker = crate::workspace::WorkweaveMarker::path_in(dir);
+    let unmigrated_marker = marker.read_to_string().is_ok_and(|text| {
+        crate::migrate::recognize(crate::migrate::Subject::Marker { text: &text, dir }).is_some()
+    });
+    if unmigrated_marker {
+        verbs.push(format!(
+            "rwv -C {} doctor --migrate",
+            crate::workspace::quoted(dir)
+        ));
     }
     let vcs = crate::vcs::project_vcs();
     let views = crate::views::Views::new();

@@ -166,7 +166,7 @@ fn candidate_projects(root: &Path, presence: &MarkerPresence) -> anyhow::Result<
     match presence {
         MarkerPresence::Usable(marker) => Ok(vec![marker.project().clone()]),
         MarkerPresence::Defective {
-            defect: MarkerDefect::Legacy { .. },
+            defect: MarkerDefect::Unmigrated { .. },
             project_hint,
             ..
         } => Ok(project_hint.iter().cloned().collect()),
@@ -191,16 +191,16 @@ fn candidate_projects(root: &Path, presence: &MarkerPresence) -> anyhow::Result<
 
 /// Where the records at `root` disagree, if they do.
 ///
-/// None while the index the other two are judged against is at the old path:
-/// it is read by nothing until it is converted, and the verbs that read it
-/// refuse then.
+/// None while the marker is one an arm of `rwv doctor --migrate` migrates, or
+/// the index the other two are judged against is at the old path: nothing
+/// restores either, and the verbs that read them refuse.
 pub fn disagreement_at(
     views: &crate::views::Views,
     root: &Path,
 ) -> anyhow::Result<Option<Disagreement>> {
     let presence = observe_marker(&WorkweaveMarker::path_in(root));
     if let MarkerPresence::Defective {
-        defect: MarkerDefect::Newer { .. },
+        defect: MarkerDefect::Newer { .. } | MarkerDefect::Unmigrated { .. },
         ..
     } = presence
     {

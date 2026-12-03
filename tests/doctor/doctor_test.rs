@@ -1395,9 +1395,10 @@ mod doctor_json {
             root: String,
             pointer_project: Option<String>,
         },
-        LegacyWorkweaveMarker {
-            marker_path: String,
-            primary: String,
+        Unmigrated {
+            sub_kind: String,
+            place: String,
+            standing: serde_json::Value,
         },
         UnmigratedWorkweave {
             workweave_dir: String,
@@ -1627,127 +1628,65 @@ mod doctor_json {
 }
 
 // ===========================================================================
-// Legacy workweave marker — missing `parent:` field
+// A YAML workweave marker
 // ===========================================================================
 
-/// A `.rwv-workweave` marker missing `parent:` causes any rwv invocation from
-/// inside that workweave to fail with a clear, actionable error.
+fn yaml_marker_workweave(tmp: &std::path::Path, root: &std::path::Path) -> std::path::PathBuf {
+    // The default container: doctor's scan always covers it, with no
+    // registry entry required: these markers are hand-written, not created
+    // via `rwv workweave create`.
+    let ww_dir = tmp.join(".workweaves").join("ws--feat");
+    std::fs::create_dir_all(&ww_dir).unwrap();
+    let yaml = format!(
+        "primary: {}\nproject: my-app\n",
+        repoweave::path_spelling::resolve(root).unwrap().display()
+    );
+    std::fs::write(ww_dir.join(".rwv-workweave"), yaml).unwrap();
+    ww_dir
+}
+
+/// A YAML `.rwv-workweave` marker causes any rwv invocation from inside that
+/// workweave to refuse, naming what the marker holds.
 #[test]
-fn legacy_workweave_marker_causes_error_on_rwv_invocation() {
+fn a_yaml_workweave_marker_causes_error_on_rwv_invocation() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
-    // The default container: doctor's scan always covers it, with no
-    // registry entry required — these markers are hand-written, not
-    // created via `rwv workweave create`.
-    let ww_dir_container = tmp.path().join(".workweaves");
-    std::fs::create_dir_all(&ww_dir_container).unwrap();
-    let ww_dir = ww_dir_container.join("ws--feat");
-    std::fs::create_dir_all(&ww_dir).unwrap();
+    let ww_dir = yaml_marker_workweave(tmp.path(), &root);
 
-    // Write a legacy marker without `parent:`.
-    let legacy_marker = format!(
-        "primary: {}\nproject: my-app\n",
-        repoweave::path_spelling::resolve(&root).unwrap().display()
-    );
-    std::fs::write(ww_dir.join(".rwv-workweave"), &legacy_marker).unwrap();
-
-    // Any rwv invocation from the workweave should fail with a helpful message.
     rwv_cmd()
         .arg("status")
         .current_dir(&ww_dir)
         .assert()
         .failure()
-        .stderr(
-            predicate::str::contains("legacy workweave marker")
-                .or(predicate::str::contains("parent")),
-        )
-        .stderr(predicate::str::contains("rwv doctor --fix"));
+        .stderr(predicate::str::contains("YAML workweave marker"));
 }
 
-/// `rwv doctor` reports `legacy-workweave-marker` for every workweave
-/// with a marker missing `parent:`.
+/// `rwv doctor` reports a YAML marker as unreadable, and `--fix` leaves it
+/// as it is: nothing migrates it.
 #[test]
-fn doctor_reports_legacy_workweave_marker() {
+fn doctor_reports_a_yaml_workweave_marker_as_unreadable_and_fix_leaves_it() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
-    // The default container: doctor's scan always covers it, with no
-    // registry entry required — these markers are hand-written, not
-    // created via `rwv workweave create`.
-    let ww_dir_container = tmp.path().join(".workweaves");
-    std::fs::create_dir_all(&ww_dir_container).unwrap();
-    let ww_dir = ww_dir_container.join("ws--feat");
-    std::fs::create_dir_all(&ww_dir).unwrap();
-
-    // Write a legacy marker without `parent:`.
-    let legacy_marker = format!(
-        "primary: {}\nproject: my-app\n",
-        repoweave::path_spelling::resolve(&root).unwrap().display()
-    );
-    std::fs::write(ww_dir.join(".rwv-workweave"), &legacy_marker).unwrap();
+    let ww_dir = yaml_marker_workweave(tmp.path(), &root);
+    let before = std::fs::read_to_string(ww_dir.join(".rwv-workweave")).unwrap();
 
     rwv_cmd()
         .arg("doctor")
         .current_dir(&root)
         .assert()
-        // Exits non-zero because there is a warning (exit 0 = no issues).
-        // doctor currently exits 1 only on errors; warnings produce exit 0.
-        // The important invariant is that the message appears.
-        .stdout(
-            predicate::str::contains("legacy workweave marker")
-                .or(predicate::str::contains(".rwv-workweave")),
-        )
-        .stdout(predicate::str::contains("rwv doctor --fix"));
-}
+        .stdout(predicate::str::contains(
+            "workweave-tree-integrity/unreadable-marker",
+        ))
+        .stdout(predicate::str::contains("YAML workweave marker"));
 
-/// `rwv doctor --fix` appends `parent:` to a legacy marker, then doctor
-/// reports clean (no more legacy-marker violation).
-#[test]
-fn doctor_fix_migrates_legacy_workweave_marker() {
-    let tmp = common::tempdir().unwrap();
-    let root = make_workspace(tmp.path(), "ws");
-    let primary_canon = repoweave::path_spelling::resolve(&root).unwrap();
-    // The default container: doctor's scan always covers it, with no
-    // registry entry required — these markers are hand-written, not
-    // created via `rwv workweave create`.
-    let ww_dir_container = tmp.path().join(".workweaves");
-    std::fs::create_dir_all(&ww_dir_container).unwrap();
-    let ww_dir = ww_dir_container.join("my-app--feat");
-    std::fs::create_dir_all(&ww_dir).unwrap();
-
-    // Write a legacy marker without `parent:`.
-    let legacy_marker = format!("primary: {}\nproject: my-app\n", primary_canon.display());
-    std::fs::write(ww_dir.join(".rwv-workweave"), &legacy_marker).unwrap();
-
-    // `rwv doctor --fix` should migrate the marker.
     rwv_cmd()
         .args(["doctor", "--fix"])
         .current_dir(&root)
         .assert()
-        .stdout(
-            predicate::str::contains("[fixed]").and(predicate::str::contains("workweave marker")),
-        );
-
-    // After fix, the marker file must be JSON carrying a `parent` field.
-    let migrated = std::fs::read_to_string(ww_dir.join(".rwv-workweave")).unwrap();
-    let migrated_json: serde_json::Value = serde_json::from_str(&migrated)
-        .unwrap_or_else(|e| panic!("marker must be JSON after --fix ({e}), got:\n{migrated}"));
-    assert!(
-        migrated_json["parent"].is_string(),
-        "marker must carry a parent field after --fix, got:\n{migrated}"
-    );
-
-    // A second `rwv doctor` run should no longer report the violation.
-    let stdout = rwv_cmd()
-        .arg("doctor")
-        .current_dir(&root)
-        .assert()
-        .get_output()
-        .stdout
-        .clone();
-    let stdout_str = String::from_utf8_lossy(&stdout);
-    assert!(
-        !stdout_str.contains("legacy workweave marker"),
-        "doctor must not report legacy-workweave-marker after --fix; got:\n{stdout_str}"
+        .stdout(predicate::str::contains("[fixed]").not());
+    assert_eq!(
+        std::fs::read_to_string(ww_dir.join(".rwv-workweave")).unwrap(),
+        before
     );
 }
 
@@ -1781,16 +1720,13 @@ fn doctor_does_not_report_an_unparseable_marker_as_legacy() {
         .clone();
     let stdout_str = String::from_utf8_lossy(&stdout);
     assert!(
-        !stdout_str.contains("legacy workweave marker"),
+        !stdout_str.contains("unmigrated"),
         "an unparseable marker is a different failure mode, not \
-         legacy-workweave-marker; got:\n{stdout_str}"
+         unmigrated; got:\n{stdout_str}"
     );
 }
 
-/// A legacy marker (missing `parent:`) that also has no `primary:` of its
-/// own is not reported — the finding exists to tell `--fix` what to
-/// backfill, and there is nothing to backfill from. Pins the same
-/// pre-observe_marker behavior as the unparseable case above.
+/// A marker with no `primary:` of its own is not unmigrated state.
 #[test]
 fn doctor_does_not_report_a_legacy_marker_with_no_primary() {
     let tmp = common::tempdir().unwrap();
@@ -1814,16 +1750,15 @@ fn doctor_does_not_report_a_legacy_marker_with_no_primary() {
         .clone();
     let stdout_str = String::from_utf8_lossy(&stdout);
     assert!(
-        !stdout_str.contains("legacy workweave marker"),
-        "a legacy marker with no primary: has nothing for --fix to \
-         backfill from and must not be reported; got:\n{stdout_str}"
+        !stdout_str.contains("unmigrated"),
+        "a marker with no primary: is no migration's and must not be reported as \
+         unmigrated; got:\n{stdout_str}"
     );
 }
 
-/// A legacy marker with `primary:` but no `project:` is not reported as
-/// `legacy-workweave-marker` — `--fix` has nothing to construct a
-/// `ProjectName` from. Mirrors `doctor_does_not_report_a_legacy_marker_with_no_primary`
-/// for the other required field.
+/// A marker with `primary:` but no `project:` is not unmigrated state.
+/// Mirrors `doctor_does_not_report_a_legacy_marker_with_no_primary` for the
+/// other required field.
 #[test]
 fn doctor_does_not_report_a_legacy_marker_with_no_project() {
     let tmp = common::tempdir().unwrap();
@@ -1850,21 +1785,16 @@ fn doctor_does_not_report_a_legacy_marker_with_no_project() {
         .clone();
     let stdout_str = String::from_utf8_lossy(&stdout);
     assert!(
-        !stdout_str.contains("run `rwv doctor --fix` to migrate"),
-        "a legacy marker with no project: has nothing for --fix to \
-         construct and must not be reported as legacy-workweave-marker \
-         (auto-fixable); got:\n{stdout_str}"
+        !stdout_str.contains("unmigrated"),
+        "a marker with no project: must not be reported as unmigrated; got:\n{stdout_str}"
     );
     assert!(
-        stdout_str.contains("cannot be migrated automatically"),
+        stdout_str.contains("YAML workweave marker"),
         "it must instead be reported unreadable, naming the truth; got:\n{stdout_str}"
     );
 }
 
-/// The bug `doctor --fix` used to have on this shape: `legacy-workweave-marker`
-/// was reported auto-fixable on `primary:` alone, and `--fix` errored because
-/// `migrate_legacy` separately required `project:`. Now that classification
-/// requires both, `--fix` runs clean (nothing here for it to fix).
+/// `--fix` runs clean on a marker with no `project:`: nothing here for it to fix.
 #[test]
 fn doctor_fix_does_not_error_on_legacy_marker_with_no_project() {
     let tmp = common::tempdir().unwrap();

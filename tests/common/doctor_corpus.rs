@@ -35,7 +35,9 @@ use repoweave::integration::{MemberIncompatibility, Observed};
 use repoweave::integrations::cargo_workspace::CargoSkewOccurrence;
 use repoweave::integrations::GoWork;
 use repoweave::manifest::{ProjectName, RepoPath, Role, WorkweaveId, WorkweaveName};
+use repoweave::migrate::{Arm, Earlier, Standing, Subject, Unmigrated};
 use repoweave::op_state::{OpVerb, SavepointKey};
+use repoweave::path_spelling::WirePath;
 use repoweave::vcs::{RawRevisionId, ResolvedRevisionId};
 use repoweave::workspace::MarkerDefect;
 use std::collections::HashMap;
@@ -191,7 +193,15 @@ pub fn case_token(v: &CheckViolation) -> String {
                 "weave-root-identity-conflict/unwitnessed".into()
             }
         },
-        CheckViolation::LegacyWorkweaveMarker { .. } => "legacy-workweave-marker".into(),
+        CheckViolation::Unmigrated { site } => {
+            format!(
+                "unmigrated/{}",
+                serde_json::to_value(site.sub_kind)
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+            )
+        }
         CheckViolation::UnmigratedWorkweave { .. } => "unmigrated-workweave".into(),
         CheckViolation::UnreadableHolder { .. } => "unreadable-holder".into(),
         CheckViolation::UnreadableOwnedState { .. } => "unreadable-owned-state".into(),
@@ -584,7 +594,8 @@ pub fn corpus() -> Vec<CheckViolation> {
             pointer_project: Some(project()),
             sub_kind: WeaveRootIdentityConflictKind::MarkerUnverifiable {
                 marker_path: path("/ws/.rwv-workweave"),
-                defect: MarkerDefect::Legacy {
+                defect: MarkerDefect::Unmigrated {
+                    earlier: Earlier::Arm(Arm::MarkerName),
                     primary: path("/ws"),
                 },
             },
@@ -596,9 +607,27 @@ pub fn corpus() -> Vec<CheckViolation> {
                 detail: "no registry entry".into(),
             },
         },
-        CheckViolation::LegacyWorkweaveMarker {
-            marker_path: path("/ws/.rwv-workweave"),
-            primary: path("/ws"),
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::MarkerName),
+                place: WirePath::of(&path("/ws-seats/proj--w1/.rwv-workweave")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: repoweave::migrate::recognize(Subject::Manifest("[lock]\n"))
+                    .expect("the ledger holds the `[lock]` table"),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::IndexPath),
+                place: WirePath::of(&path("/ws/projects/proj/.rwv-workweave-index")),
+                standing: Standing::ToDo,
+            },
         },
         CheckViolation::UnmigratedWorkweave {
             workweave_dir: path("/ws-seats/proj--w1"),

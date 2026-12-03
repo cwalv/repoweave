@@ -517,6 +517,57 @@ pub fn old_path_index_of(clone: impl AsRef<std::path::Path>) -> std::path::PathB
     clone.as_ref().join(".rwv-workweave-index")
 }
 
+/// The weave rwv 0.25.0 left: workweaves `ww` (default container), `far`
+/// (`--dir` outside it) and `nest` (made from inside `ww`), each marker with no
+/// `name`, and the index at the project checkout's old path as `name: path`
+/// for the workweaves `listed` names. Returns their directories.
+pub fn earlier_release_weave(
+    ws: &std::path::Path,
+    tmp: &std::path::Path,
+    project: &str,
+    listed: &[&str],
+) -> [std::path::PathBuf; 3] {
+    let far = tmp.join("elsewhere").join("far");
+    let create = |name: &str, from: &std::path::Path, dir: Option<&std::path::Path>| {
+        let mut cmd = rwv();
+        cmd.args(["workweave", "create", "--project", project, name]);
+        if let Some(dir) = dir {
+            cmd.arg("--dir").arg(dir);
+        }
+        cmd.current_dir(from).assert().success();
+    };
+    create("ww", ws, None);
+    let ww = tmp.join(".workweaves").join(format!("{project}--ww"));
+    create("far", ws, Some(&far));
+    create("nest", &ww, None);
+    let nest = tmp.join(".workweaves").join(format!("{project}--nest"));
+    let dirs = [ww, far, nest];
+    let mut old = serde_json::Map::new();
+    for (name, dir) in ["ww", "far", "nest"].iter().zip(&dirs) {
+        let marker = dir.join(".rwv-workweave");
+        let mut json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+        json.as_object_mut().unwrap().remove("name").unwrap();
+        std::fs::write(&marker, serde_json::to_string_pretty(&json).unwrap()).unwrap();
+        if listed.contains(name) {
+            old.insert((*name).to_owned(), serde_json::json!(dir.to_string_lossy()));
+        }
+    }
+    let project_dir = ws.join("projects").join(project);
+    std::fs::remove_file(index_file_of(&project_dir)).unwrap();
+    std::fs::write(
+        old_path_index_of(&project_dir),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "container": tmp.join(".workweaves").to_string_lossy(),
+            "workweaves": old,
+            "receipts": [],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    dirs
+}
+
 /// `read_to_string` modulo git's eol filter: under `core.autocrlf` a
 /// checkout spells text content CRLF, which is the same content to git and
 /// not what a content assertion is about.

@@ -660,8 +660,10 @@ if run_stage drift; then
     # committing the regenerated output, this fails.
     # Also regenerates docs/reference/prime/overview.md from its template,
     # docs/reference/refusals.md from its template and the state-to-choices
-    # table in src/diagnosis.rs, and the entries of
-    # docs/reference/doctor-findings.md that table shares with a finding,
+    # table in src/diagnosis.rs, docs/reference/migrations.md from its template
+    # and the registry in src/migrate.rs, and the entries of
+    # docs/reference/doctor-findings.md that table and registry share with a
+    # finding,
     # and docs/internals/refusal-census.tsv from the refusal sites in src/
     # and the tests that read them.
     # A pass says only that the paths below match what the generator
@@ -671,9 +673,9 @@ if run_stage drift; then
     # Release with the test stages' features, so the generator reuses the
     # build they made rather than compiling the library a second time.
     cargo run --release --features test-pause --quiet --example generate-explain
-    git diff --exit-code -- docs/reference/explain/ docs/reference/schemas/ docs/reference/prime/ docs/reference/refusals.md docs/reference/doctor-findings.md docs/internals/refusal-census.tsv || {
+    git diff --exit-code -- docs/reference/explain/ docs/reference/schemas/ docs/reference/prime/ docs/reference/refusals.md docs/reference/migrations.md docs/reference/doctor-findings.md docs/internals/refusal-census.tsv || {
         status=$?
-        printf 'explain artifacts changed by regeneration — commit them (this check compares the regenerated docs/reference/explain, docs/reference/schemas, docs/reference/prime, docs/reference/refusals.md, docs/reference/doctor-findings.md and docs/internals/refusal-census.tsv against the index; it does not inspect files the generator does not write; an entry of doctor-findings.md that the state-to-choices table generates is changed in the table, not in the page)\n' >&2
+        printf 'explain artifacts changed by regeneration — commit them (this check compares the regenerated docs/reference/explain, docs/reference/schemas, docs/reference/prime, docs/reference/refusals.md, docs/reference/migrations.md, docs/reference/doctor-findings.md and docs/internals/refusal-census.tsv against the index; it does not inspect files the generator does not write; an entry of doctor-findings.md that the state-to-choices table or the migration registry generates is changed there, not in the page)\n' >&2
         exit "$status"
     }
 fi

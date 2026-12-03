@@ -88,6 +88,7 @@ fn describe(d: FixDisposition) -> String {
         FixDisposition::Auto => "Auto-fixable".to_string(),
         FixDisposition::Consented(flag) => format!("Report-only by default ({flag})"),
         FixDisposition::ReportOnly => "Report-only".to_string(),
+        FixDisposition::Migrate => "Migrated by `rwv doctor --migrate`".to_string(),
     }
 }
 
@@ -102,6 +103,7 @@ fn mark(tag: &str) -> Option<Option<FixDisposition>> {
         "Warning" | "Error" => None,
         "Auto-fixable" => Some(FixDisposition::Auto),
         "Report-only" => Some(FixDisposition::ReportOnly),
+        "Migrated by `rwv doctor --migrate`" => Some(FixDisposition::Migrate),
         // The flag is checked against the register's own, from the body.
         "Report-only by default" => Some(FixDisposition::Consented("")),
         _ => return None,
@@ -261,6 +263,7 @@ fn page_gaps(page: &str, register: &BTreeMap<String, FixDisposition>) -> Vec<Str
         let agrees = match (entry.disposition, expected) {
             (FixDisposition::Auto, FixDisposition::Auto) => true,
             (FixDisposition::ReportOnly, FixDisposition::ReportOnly) => true,
+            (FixDisposition::Migrate, FixDisposition::Migrate) => true,
             (FixDisposition::Consented(_), FixDisposition::Consented(flag)) => {
                 if entry.body.contains(flag) {
                     true
@@ -532,6 +535,9 @@ fn fix_cell_agrees(text: &str, expected: FixDisposition) -> Option<bool> {
     }
     if text == "Report-only" {
         return Some(matches!(expected, FixDisposition::ReportOnly));
+    }
+    if text == "Migrated by `rwv doctor --migrate`" {
+        return Some(matches!(expected, FixDisposition::Migrate));
     }
     if let Some(rest) = text.strip_prefix("Report-only by default (`") {
         let flag = rest.trim_end_matches("`)");
@@ -1142,6 +1148,22 @@ fn disagreement(
     claim: Claim,
     register: &BTreeMap<String, FixDisposition>,
 ) -> Vec<String> {
+    let prefix = format!("{token}/");
+    let kinds: Vec<&FixDisposition> = register
+        .iter()
+        .filter(|(key, _)| key.starts_with(&prefix))
+        .map(|(_, disposition)| disposition)
+        .collect();
+    if register.get(token).is_none() && !kinds.is_empty() {
+        return match claim {
+            Claim::Stated(stated) if kinds.iter().any(|kind| **kind != stated) => vec![format!(
+                "src/check.rs:{line}: `{site}` says {}, and its sub-kinds do not all agree",
+                describe(stated)
+            )],
+            Claim::Unreadable(why) => vec![format!("src/check.rs:{line}: `{site}` {why}")],
+            _ => Vec::new(),
+        };
+    }
     let Some(expected) = register.get(token) else {
         return vec![format!(
             "src/check.rs:{line}: `{site}` maps to token `{token}`, which the register does \
@@ -1376,11 +1398,6 @@ enum Binding {
 fn repair_bindings() -> Vec<(&'static str, Binding)> {
     use Binding::{Findings, NoVariant};
     vec![
-        // --- apply_prelude_repairs -------------------------------------
-        (
-            "migrated legacy workweave marker",
-            Findings(&["legacy-workweave-marker"]),
-        ),
         // --- repair_member_gaps ----------------------------------------
         (
             "created the checkout of",
@@ -1746,10 +1763,6 @@ fn every_repair_announcement_is_bound_to_a_repairable_finding() {
 fn the_repair_walk_actually_reads_the_arms() {
     let announcements = fixed_announcements(CHECK_RS);
     let per_fn = |name: &str| announcements.iter().filter(|a| a.function == name).count();
-    assert!(
-        per_fn("apply_prelude_repairs") >= 1,
-        "the walk sees no repair announcement in `apply_prelude_repairs`"
-    );
     assert!(
         per_fn("apply_workspace_repairs") >= 1,
         "the walk sees no repair announcement in `apply_workspace_repairs` — the \

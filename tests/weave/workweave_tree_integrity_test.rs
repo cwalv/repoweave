@@ -466,7 +466,7 @@ fn json_output_includes_workweave_tree_integrity_kind() {
 // ===========================================================================
 
 /// Write a legacy (YAML) `.rwv-workweave` marker with no `primary:` field —
-/// the shape `migrate_legacy` cannot repair no matter what else it carries.
+/// the shape nothing migrates.
 fn write_marker_with_no_primary(ww_dir: &Path, project: &str) {
     std::fs::create_dir_all(ww_dir).unwrap();
     std::fs::write(
@@ -487,7 +487,7 @@ fn legacy_marker_with_no_primary_is_reported() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        stdout.contains("cannot be migrated automatically"),
+        stdout.contains("YAML workweave marker"),
         "doctor must not go silent on a legacy marker with no primary:; got:\n{stdout}"
     );
     for field in ["primary", "project", "parent"] {
@@ -521,7 +521,7 @@ fn legacy_marker_with_no_primary_fix_neither_claims_nor_performs_a_repair() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        stdout.contains("cannot be migrated automatically"),
+        stdout.contains("YAML workweave marker"),
         "`--fix` must report the truth about a marker it cannot repair, not \
          stay silent; got:\n{stdout}"
     );
@@ -542,8 +542,7 @@ fn legacy_marker_with_no_primary_fix_neither_claims_nor_performs_a_repair() {
 // ===========================================================================
 
 /// Write a legacy (YAML) `.rwv-workweave` marker with no `project:` field —
-/// the shape `migrate_legacy` cannot repair, since it has no `ProjectName` to
-/// construct.
+/// the shape nothing migrates.
 fn write_marker_with_no_project(ww_dir: &Path, primary: &Path) {
     std::fs::create_dir_all(ww_dir).unwrap();
     let primary_str =
@@ -566,7 +565,7 @@ fn legacy_marker_with_no_project_is_reported() {
     let stdout = String::from_utf8_lossy(&out.stdout);
 
     assert!(
-        stdout.contains("cannot be migrated automatically"),
+        stdout.contains("YAML workweave marker"),
         "doctor must not go silent on a legacy marker with no project:; got:\n{stdout}"
     );
     for field in ["primary", "project", "parent"] {
@@ -588,9 +587,7 @@ fn legacy_marker_with_no_project_is_reported() {
     let violations = json["violations"].as_array().expect("violations is array");
 
     assert!(
-        !violations
-            .iter()
-            .any(|v| v["kind"] == "legacy-workweave-marker"),
+        !violations.iter().any(|v| v["kind"] == "unmigrated"),
         "a marker with no project: has nothing for --fix to construct and must \
          not be reported auto-fixable; violations: {violations:?}"
     );
@@ -610,12 +607,8 @@ fn legacy_marker_with_no_project_is_reported() {
     );
 }
 
-/// The bug this pins: `legacy-workweave-marker` used to be reported
-/// auto-fixable on `primary:` alone, and `--fix` errored (non-zero exit)
-/// because `migrate_legacy` separately required `project:` — an advertised
-/// repair nothing performed. Classification now requires both fields, so
-/// this shape is `unreadable-marker` (report-only) instead, and `--fix`
-/// exits clean with the marker untouched.
+/// A marker with no `project:` is `unreadable-marker` (report-only), and
+/// `--fix` exits clean with the marker untouched.
 #[test]
 fn legacy_marker_with_no_project_fix_does_not_error() {
     let tmp = common::tempdir().unwrap();
@@ -636,7 +629,7 @@ fn legacy_marker_with_no_project_fix_does_not_error() {
     let stdout = String::from_utf8_lossy(&stdout);
 
     assert!(
-        stdout.contains("cannot be migrated automatically"),
+        stdout.contains("YAML workweave marker"),
         "`--fix` must report the truth about a marker it cannot repair, not \
          stay silent; got:\n{stdout}"
     );

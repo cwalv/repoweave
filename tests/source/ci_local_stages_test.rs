@@ -124,6 +124,7 @@ fn fixture_repo() -> tempfile::TempDir {
         std::fs::write(root.join(sub).join("placeholder.txt"), "generated\n").unwrap();
     }
     std::fs::write(root.join("docs/reference/refusals.md"), "generated\n").unwrap();
+    std::fs::write(root.join("docs/reference/migrations.md"), "generated\n").unwrap();
     std::fs::write(
         root.join("docs/reference/doctor-findings.md"),
         "generated\n",
@@ -472,7 +473,7 @@ fn drift_stage_exits_non_zero_and_names_the_remedy_on_real_drift() {
         stdout_of(&out)
     );
     assert!(stderr_of(&out).contains(
-        "explain artifacts changed by regeneration — commit them (this check compares the regenerated docs/reference/explain, docs/reference/schemas, docs/reference/prime, docs/reference/refusals.md, docs/reference/doctor-findings.md and docs/internals/refusal-census.tsv against the index; it does not inspect files the generator does not write; an entry of doctor-findings.md that the state-to-choices table generates is changed in the table, not in the page)"
+        "explain artifacts changed by regeneration — commit them (this check compares the regenerated docs/reference/explain, docs/reference/schemas, docs/reference/prime, docs/reference/refusals.md, docs/reference/migrations.md, docs/reference/doctor-findings.md and docs/internals/refusal-census.tsv against the index; it does not inspect files the generator does not write; an entry of doctor-findings.md that the state-to-choices table or the migration registry generates is changed there, not in the page)"
     ));
 }
 

@@ -42,8 +42,8 @@ These kinds carry a `sub_kind`: `alignment`, `checkout-busy`,
 `checkout-interrupted`, `clone-topology`,
 `dead-op-lease`, `interrupted-checkout-write`, `record-drift`, `member-permissions`,
 `missing-lock-merge-driver`, `orphaned-starting-state`, `pin`, `provenance`,
-`stale-checkout-registration`, `unparseable-project`, `uninitialized-submodule`,
-`unreadable-workweave-index`,
+`stale-checkout-registration`, `unmigrated`, `unparseable-project`,
+`uninitialized-submodule`, `unreadable-workweave-index`,
 `weave-root-identity-conflict`,
 `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`. Where the
 sub-kind decides the disposition the entry has a sub-heading per `sub_kind`;
@@ -91,7 +91,8 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unreadable-active-project`](#unreadable-active-project) | Error | Auto-fixable |
 | [`weave-root-identity-conflict`](#weave-root-identity-conflict) / `registered-workweave` | Error | Auto-fixable |
 | [`weave-root-identity-conflict`](#weave-root-identity-conflict) / `marker-unverifiable`, `unwitnessed` | Error | Report-only |
-| [`legacy-workweave-marker`](#legacy-workweave-marker) | Warning | Auto-fixable |
+| [`unmigrated`](#unmigrated) / `marker-name`, `index-path` | Error | Migrated by `rwv doctor --migrate` |
+| [`unmigrated`](#unmigrated) / `below-floor` | Error | Report-only |
 | [`unmigrated-workweave`](#unmigrated-workweave) | Warning | Report-only |
 | [`unreadable-holder`](#unreadable-holder) | Warning | Report-only by default (`--forget-gone-workspace`) |
 | [`unreadable-owned-state`](#unreadable-owned-state) | Error | Report-only |
@@ -780,13 +781,14 @@ primary's registry records this exact directory. The tree is a workweave, so
 #### `marker-unverifiable`
 
 **Report-only.** The marker itself cannot witness what it claims: it is
-unreadable, a legacy marker (YAML, or missing the required `parent` or `name` field),
-or names a `primary:` that verifies as no workspace at all. A marker that
+unreadable, one an earlier release wrote that `rwv doctor --migrate` has yet to
+migrate (JSON with no `name` field), or names a `primary:` that verifies as no
+workspace at all. A marker that
 cannot prove its own claim cannot prove which of the two files is the stray
 either.
 
-**What to do:** repair the marker first — `rwv doctor --fix` migrates a legacy
-one; an unreadable or dangling one needs a hand edit — then re-run `rwv
+**What to do:** repair the marker first — `rwv doctor --migrate` migrates an
+earlier release's; an unreadable or dangling one needs a hand edit — then re-run `rwv
 doctor` to classify the pointer against the repaired marker. Never
 auto-fixed: `--fix` does not touch `.rwv-active` here.
 
@@ -803,28 +805,23 @@ Deleting either one automatically would be a guess, and the wrong guess
 destroys operator state: the marker carries `primary` and `parent` values that
 exist nowhere else.
 
-### `legacy-workweave-marker`
+### `unmigrated`
 
-**Warning. Auto-fixable.** A `.rwv-workweave` marker an earlier release wrote,
-which this build cannot use as written: one with no `name` field, or YAML
-(markers are JSON now), possibly also missing the `parent:` field required
-before the format changed. It is reported for every workweave a checkout of
-the project clone sits in, wherever its directory is, and for every directory
-in a workweave container.
+State an earlier release wrote, which this release does not read until `rwv doctor --migrate` has migrated it. Every site is reported weave-wide, whatever `--all` says, because the remedy is. Each sub-kind is an arm of [the migration reference](./migrations.md); `below-floor` is state older than any arm migrates.
 
-**What to do:** `rwv doctor --fix` rewrites the marker as JSON, backfilling
-`parent: <primary value>` where it is absent, and with the name the project's
-workweave index records for that directory. While the index an earlier release
-kept at `projects/<project>/.rwv-workweave-index` stands, the name is read from
-that file, so run the fix before anything removes it. A workweave no index
-lists takes the name its directory's name `<project>--<name>` spells. One whose
-name nothing records is reported with the verb that names it,
-`rwv -C <primary> workweave create <name> --project <project> --dir <dir>`,
-which writes the name into the marker and records the workweave as it
-stands. While an operation holds the primary, the lines that end it are
-printed before it, in the order they run. Run `--fix` from the primary weave: from inside the workweave the
-marker refuses before any verb dispatches, naming `rwv -C <primary> doctor
---fix`.
+**What to do:** run `rwv doctor --migrate`. It runs from the primary or from inside any workweave, and `rwv doctor --fix` never runs it.
+
+#### `marker-name`
+
+**Error. Migrated by `rwv doctor --migrate`.** A `.rwv-workweave` marker written as JSON with `primary`, `project` and `parent` and no `name`. See [`marker-name`](./migrations.md#marker-name).
+
+#### `index-path`
+
+**Error. Migrated by `rwv doctor --migrate`.** A project's workweave index at `projects/<project>/.rwv-workweave-index`, inside the project checkout. See [`index-path`](./migrations.md#index-path).
+
+#### `below-floor`
+
+**Error. Report-only.** A retired name an earlier release wrote, older than rwv 0.25.0. The finding names the release that migrates it and the line to run there; then install this release again and run `rwv doctor --migrate`. See [the migration reference](./migrations.md).
 
 ### `unmigrated-workweave`
 
@@ -920,8 +917,7 @@ the current content matters, inspect it before you re-derive.
 ### `unreadable-workweave-index`
 
 A workweave index that exists and does not read, in the project clone's shared
-directory or at the old path an earlier release kept it at
-(`projects/<project>/.rwv-workweave-index`). Everything derived from it is
+directory. Everything derived from it is
 unevaluated: the recorded placements. Every verb that reads it, which is every
 verb run in one of the project's workweaves, refuses with this kind.
 
@@ -931,9 +927,8 @@ adopt or prune against an unreadable index would fail on the same error.
 
 #### `rebuildable`
 
-**Error. Auto-fixable.** The index does not parse, or it stands at the old
-path: a corrupt file, or one an earlier release wrote. The refusal names
-`rwv -C <primary> doctor --fix`.
+**Error. Auto-fixable.** The index does not parse: a corrupt file. The refusal
+names `rwv -C <primary> doctor --fix`.
 
 **What to do:** `rwv doctor --fix`, run in the primary or in any of the
 project's workweaves, rebuilds the index from what the workweaves on disk
@@ -941,12 +936,10 @@ record: each checkout the project clone links, wherever its directory is,
 sits in a workweave whose `.rwv-workweave` marker holds its project, name and
 parent. A workweave without such a marker is not listed. While a marker the
 rebuild would read was written by a newer rwv, the rebuild refuses, naming it
-and the upgrade, rather than drop that workweave. The basedir is the
-container a file an earlier release kept at the old path records. Where
-nothing records one, the fix names the default basedir new workweaves will be
-created in and, for each other directory the existing workweaves stand in,
-prints `rwv -C <primary> workweave set-default-create-basedir <dir> --project
-<project>`, which records it. The rebuild removes a file at the old path.
+and the upgrade, rather than drop that workweave. The fix names the default basedir new workweaves will be created in and, for
+each other directory the existing workweaves stand in, prints `rwv -C
+<primary> workweave set-default-create-basedir <dir> --project <project>`,
+which records it.
 
 #### `newer`
 
@@ -1066,11 +1059,11 @@ otherwise repeat this about every other sibling. It is still enumerated under
 #### `unreadable-marker`
 
 **Warning. Report-only.** A `.rwv-workweave` marker that parses as neither
-current JSON nor a legacy shape `rwv doctor --fix` can migrate — most often
-YAML with no `primary:` field for the migration to backfill from — or JSON
-naming a field or a value this rwv does not know. Every marker rwv has ever
-written carries all three required fields, so the first is hand-corruption or
-a truncated write, not a shape upgrading produces. The second was written by a
+current JSON nor a shape `rwv doctor --migrate` migrates: YAML, JSON that names
+a primary, a project and a parent but no workweave and that no workweave index
+records one for (its line is `rwv -C <parent> workweave create <name> --project
+<project> --dir <dir>`), or JSON naming a field or a value this rwv does not
+know. The first is hand-corruption or a truncated write. The last was written by a
 newer rwv: the message names the field and says to upgrade, every verb run in
 that workweave refuses as `unreadable-marker`, and nothing restores the marker
 from the index.
