@@ -781,6 +781,30 @@ mod tests {
         assert!(recognize_in(&ROWS, Subject::Manifest("[workweave]\n")).is_none());
     }
 
+    #[test]
+    fn the_lock_workweave_field_is_recognized_and_has_no_bridge() {
+        let found = recognize(Subject::Lock(r#"{"workweave":"x","repositories":{}}"#));
+        assert!(matches!(
+            found,
+            Some(Earlier::BelowFloor(row)) if row.route == Route::NoBridge
+        ));
+        assert!(recognize(Subject::Lock(r#"{"later":1,"repositories":{}}"#)).is_none());
+    }
+
+    #[test]
+    fn a_branch_below_a_workweaves_flat_name_is_the_pre_flat_shape() {
+        let observed = |observed| Subject::WeaveBranch {
+            flat: "p--ww",
+            observed,
+        };
+        assert!(matches!(
+            recognize(observed("p--ww/x")),
+            Some(Earlier::BelowFloor(row)) if matches!(row.route, Route::Bridge { release, .. } if release == Release(0, 25, 0))
+        ));
+        assert!(recognize(observed("p--ww")).is_none());
+        assert!(recognize(observed("p--ww2/x")).is_none());
+    }
+
     fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut files = Vec::new();
         let mut stack = vec![dir.to_path_buf()];

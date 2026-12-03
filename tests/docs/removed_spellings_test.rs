@@ -63,6 +63,7 @@ fn the_table_covers_every_verb_the_changelog_lists_as_removed_since_0_24() {
         .map(|sub| sub.get_name().to_owned())
         .collect();
     let plugins = ["each", "v", "myeach"];
+    let never_released = ["run", "entry-point", "retire"];
     let mut missing = Vec::new();
     for piece in since_0_24.split("`rwv ").skip(1) {
         let word: String = piece
@@ -72,7 +73,8 @@ fn the_table_covers_every_verb_the_changelog_lists_as_removed_since_0_24() {
         let known = current.contains(&word) || plugins.contains(&word.as_str());
         let covered = REMOVALS
             .iter()
-            .any(|r| r.form == Form::Verb && r.under == [word.as_str()]);
+            .any(|r| r.form == Form::Verb && r.under == [word.as_str()])
+            || never_released.contains(&word.as_str());
         if !word.starts_with('-')
             && !word.is_empty()
             && !known
@@ -86,12 +88,12 @@ fn the_table_covers_every_verb_the_changelog_lists_as_removed_since_0_24() {
         missing.is_empty(),
         "verbs the CHANGELOG names that are neither current nor in the removed table: {missing:?}"
     );
-    for verb in ["run", "entry-point", "retire"] {
+    for verb in never_released {
         assert!(
-            REMOVALS
+            !REMOVALS
                 .iter()
                 .any(|r| r.form == Form::Verb && r.under == [verb]),
-            "{verb}"
+            "{verb} was in no release, so no refusal names a successor for it"
         );
     }
 }

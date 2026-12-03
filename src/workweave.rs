@@ -2301,6 +2301,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             project,
             name,
             &workweave_dir,
+            matches!(placement, Placement::Dir(_)),
             Exit::from_directory(placement),
         )? {
             workweave_index::record_workweave(
@@ -3058,9 +3059,9 @@ pub fn hand_over_seat(created: anyhow::Result<PathBuf>) -> anyhow::Result<PathBu
 /// return it; `None` where `dir` is no workweave of `project` this create may
 /// record, so the caller judges it as an existing workweave.
 ///
-/// `dir` is recorded when its project checkout is a linked checkout of
-/// `project`'s clone in `primary_root` and its marker is not usable (absent,
-/// damaged, an earlier shape), or is usable and names a workweave another
+/// `dir` is recorded when `--dir` named it, its project checkout is a linked
+/// checkout of `project`'s clone in `primary_root` and its marker is not usable
+/// (absent, damaged, an earlier shape), or when its marker is usable and names a workweave another
 /// directory's marker claims too, with the index recording `dir` under none.
 /// A newer release's marker and a usable one naming another workweave are
 /// refused, and nothing is written.
@@ -3071,6 +3072,7 @@ fn adopt_in_place(
     project: &ProjectName,
     name: &WorkweaveName,
     dir: &Path,
+    named_by_dir: bool,
     way_out: Exit,
 ) -> anyhow::Result<Option<WorkweaveMarker>> {
     let primary = CanonicalPath::of(primary_root);
@@ -3096,7 +3098,7 @@ fn adopt_in_place(
             Ok(None)
         }
         crate::workspace::MarkerHeld::Unusable => {
-            if !in_this_clone {
+            if !named_by_dir || !in_this_clone {
                 return Ok(None);
             }
             if let Some(held) = recorded.as_ref().filter(|held| *held != name) {

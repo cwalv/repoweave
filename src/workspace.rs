@@ -5287,7 +5287,9 @@ mod tests {
                 primary: PathBuf::from("/ws"),
             },
             MarkerDefect::Unreadable {
-                detail: "failed to parse .rwv-workweave".to_string(),
+                detail:
+                    "/weave/ws--feat/.rwv-workweave is not a workweave marker this release reads"
+                        .to_string(),
                 stores: TreeStores::Own,
             },
             MarkerDefect::Newer {

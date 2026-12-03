@@ -24,7 +24,7 @@ projects/project aligned for main
 target: project project (.rwv-active)
 # the project's own setup script, if it has one, is run by hand
 $ rwv run project install
-Error: unknown verb `run`: no core verb and no `rwv-run` on `$PATH`. rwv has no `run` verb: bootstrap a machine with `rwv clone` into a new directory, install the toolchains the project pins, and run the project's own setup script. Try `rwv --help` for the list of core verbs.
+Error: unknown verb `run`: no core verb and no `rwv-run` on `$PATH`. Try `rwv --help` for the list of core verbs.
 
 rwv explain unknown-verb
 [exit 1]

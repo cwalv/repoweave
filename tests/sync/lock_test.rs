@@ -1317,10 +1317,11 @@ fn a_lock_pinned_by_name_is_malformed_not_a_newer_releases() {
         &[(repo_path, "https://github.com/acme/server.git")],
     );
     let lock_path = project_dir.join("rwv.lock");
-    common::fixture_lock(
-        &project_dir,
-        &[(repo_path, "https://github.com/acme/server.git", "v1.0.0")],
-    );
+    std::fs::write(
+        &lock_path,
+        r#"{"repositories": {"github/acme/server": {"type": "git", "url": "https://github.com/acme/server.git", "version": "v1.0.0"}}}"#,
+    )
+    .unwrap();
 
     let err = repoweave::manifest::LockFile::from_path(&lock_path).unwrap_err();
     let said = format!("{err:#}");

@@ -1452,13 +1452,8 @@ fn create_refuses_and_preserves_a_branch_it_does_not_own() {
         .failure();
     let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
     assert!(
-        stderr.contains("web-app--stale-test/main"),
-        "the refusal must name the branch that is in the way; got:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("rwv doctor --fix"),
-        "the refusal must name the command that migrates rwv's own legacy refs; \
-         got:\n{stderr}"
+        stderr.contains("unmigrated below-floor") && stderr.contains("rwv doctor --fix --all"),
+        "the refusal must name the bridge line; got:\n{stderr}"
     );
 
     // The branch and its unique commit survive untouched.

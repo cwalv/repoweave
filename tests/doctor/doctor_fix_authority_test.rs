@@ -1401,7 +1401,7 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         // --- repair_member_gaps ----------------------------------------
         (
             "created the checkout of",
-            Findings(&["workweave-drift/missing", "workweave-drift/symlink"]),
+            Findings(&["workweave-drift/missing"]),
         ),
         (
             "relinked the checkout of",

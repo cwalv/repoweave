@@ -70,7 +70,7 @@ Any other key in an entry is refused as an [unknown key](#unknown-keys) unless [
 - **`rwv clone`** and **`rwv update`** check a new clone out on the local counterpart of the branch `branch` names, and `rwv update` puts a present checkout there too, moving it off another branch only where every commit it holds stays on some other ref.
 - **`rwv clone`**, **`rwv update`** and **`rwv sync`** align checkouts to the 40-character commit SHA in `rwv.lock`. A member that `rwv clone` or `rwv update` clones and the lock has no entry for is checked out at the tip of `branch` instead; neither verb records it, and neither does `rwv lock`: `rwv member pin` and `rwv update --remote` give a member its first pin.
 
-The role for your own code is spelled `role = "owned"`; a manifest spelling it `primary` fails to parse. See [reference/roles — Migrating from `role: primary`](./roles.md#migrating-from-role-primary).
+The role for your own code is spelled `role = "owned"`; a manifest spelling it any other way fails to parse.
 
 #### Submodules
 
