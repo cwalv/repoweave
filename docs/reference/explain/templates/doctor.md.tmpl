@@ -152,6 +152,13 @@ rwv doctor --migrate
   file, the flag refuses (`inapplicable-flag`), as it does for a path that is
   no checkout of the run.
 
+A value naming a checkout already in the state its flag produces (a checkout already
+relinked, recorded, resolved, or whose hold is released) succeeds with `<path>: already
+<state>; nothing to do`, so a run killed part way is finished by running the same command
+again; a value naming nothing the run covers refuses. A released claim file leaves no
+trace, so `--release-unreadable-claims`, `--release-unreadable-claims-on` and a claim-file
+value of `--release-unreachable-claims` keep the refusal.
+
 **`--fix` deletes no branch.** Branches are deleted by the deletion rule, run
 by `rwv branch delete`, `rwv workweave delete` and `rwv land --retire`;
 doctor reports where a checkout stands against the branch it should be on

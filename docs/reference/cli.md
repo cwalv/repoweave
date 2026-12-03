@@ -808,6 +808,13 @@ A repo whose alignment or pin `rwv doctor` cannot read is an error of the run: i
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 | `--migrate` | Migrate state an earlier release wrote, in every project and every workweave of the weave, run from the primary or from inside any workweave: the [`unmigrated`](./doctor-findings.md#unmigrated) findings, which `--fix` never repairs. Prints one `[migrated]` line per site and exits `0` only when nothing remains; a second run does nothing. Refuses, writing nothing, with every other flag, with `-w`, and where state older than this release migrates stands, naming the release that does. See [Migrations](./migrations.md) |
 
+A value naming a checkout already in the state its flag produces (a checkout already
+relinked, recorded, resolved, or whose hold is released) succeeds with `<path>: already
+<state>; nothing to do`, so a run killed part way is finished by running the same command
+again; a value naming nothing the run covers refuses. A released claim file leaves no
+trace, so `--release-unreadable-claims`, `--release-unreadable-claims-on` and a claim-file
+value of `--release-unreachable-claims` keep the refusal.
+
 Without `--kind`, the exit code is non-zero when any finding is an error, and a warning leaves it at `0` — text and `--json` alike. `--fix` exits non-zero when a repair it attempted failed or refused, or an error finding remains.
 
 See [Doctor findings](./doctor-findings.md) for the complete catalog of wire `--kind` / `sub_kind` tokens, their severities (`error` vs `warning`), and their `--fix` dispositions.

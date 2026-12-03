@@ -463,7 +463,7 @@ fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
         "doctor",
         "--fix",
         "--release-unreachable-claims",
-        w.lib().to_str().unwrap(),
+        w.root.join("nowhere").to_str().unwrap(),
     ]);
     assert!(!elsewhere.status.success(), "{}", said(&elsewhere));
     assert!(
@@ -484,6 +484,17 @@ fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
     ]));
 
     assert!(released.contains("released it"), "{released}");
+    let again = w.run_lockless(&[
+        "doctor",
+        "--fix",
+        "--release-unreachable-claims",
+        project.to_str().unwrap(),
+    ]);
+    assert!(
+        said(&again).contains("already released; nothing to do"),
+        "{}",
+        said(&again)
+    );
     let doctor = said(&w.run_lockless(&["doctor"]));
     assert!(doctor.contains("checkout-interrupted keyless"), "{doctor}");
     let ended = said(&w.run_lockless(&["doctor", "--fix", "--abandon-interrupted"]));

@@ -82,7 +82,7 @@ src/check.rs	alignment on branch	tests/doctor/benign_staleness_test.rs	2
 src/check.rs	alignment on branch with stray commits	tests/doctor/benign_staleness_test.rs	2
 src/check.rs	alignment project detached	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/check.rs	alignment unaligned	-	2
-src/check.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	9
+src/check.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	8
 src/check.rs	interrupted-checkout-write create	-	1
 src/check.rs	interrupted-checkout-write remove	-	1
 src/check.rs	missing-lock-merge-driver attribute absent	tests/sync/lock_merge_driver_test.rs	1

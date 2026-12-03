@@ -90,8 +90,23 @@ fn a_checkout_the_run_does_not_report_is_refused_and_nothing_is_recorded() {
     );
 
     assert!(said.contains("github/acme/nowhere"), "{said}");
-    assert!(said.contains("does not report"), "{said}");
+    assert!(
+        said.contains("names no checkout of this run's scope"),
+        "{said}"
+    );
     assert_eq!(common::git_in(&app, &["reflog", "show", "HEAD"]), log);
+}
+
+#[test]
+fn the_same_command_run_again_finds_the_checkout_already_recorded() {
+    let (_w, seat, app) = unrecorded_seat();
+    let args = ["--fix", "--take-files-as-edits", app.to_str().unwrap()];
+    assert!(doctor(&args, &seat).contains("recorded that its files stand"));
+
+    let said = doctor(&args, &seat);
+
+    assert!(said.contains("already recorded; nothing to do"), "{said}");
+    assert!(!said.contains("names no checkout"), "{said}");
 }
 
 #[test]

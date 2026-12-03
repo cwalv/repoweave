@@ -11081,10 +11081,8 @@ pub fn moved_and_edited_doctor() -> Scenario {
                 .claim(Claim::OutputLacks("moved.txt")),
             Step::git(&me, Repo::Lib, &["stash", "push", "-q"]),
             Step::rwv(&me, &["doctor", "--fix", "--merge-edited-drift", LIB])
-                .expect(Exit::refuses_kind(RefusalKind::InapplicableFlag))
-                .claim(Claim::OutputContains(
-                    "that checkout holds no file both moved by its branch and edited",
-                )),
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("already resolved; nothing to do")),
         ],
     )
 }

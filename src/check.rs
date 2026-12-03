@@ -7299,10 +7299,53 @@ fn repair_member_gaps(
     }
 }
 
+/// The first of `unreported` that `covered` does not hold, after saying of
+/// each that it does that it already stands in `state`.
+fn first_not_already<'a>(
+    unreported: &[&'a Path],
+    covered: impl Fn(&Path) -> bool,
+    state: &str,
+) -> Option<&'a Path> {
+    for named in unreported {
+        if !covered(named) {
+            return Some(named);
+        }
+        outln!("{}: already {state}; nothing to do", named.display());
+    }
+    None
+}
+
+fn live_member_slots(
+    views: &crate::views::Views,
+    ctx: &crate::workspace::WorkspaceContext,
+    project_scope: Option<&ProjectName>,
+) -> Vec<PathBuf> {
+    workweaves_in_scope(views, ctx, project_scope)
+        .into_iter()
+        .flat_map(|(_, dir, loaded)| {
+            loaded
+                .manifest
+                .iter_entries()
+                .map(|(repo, _)| dir.join(repo.as_path()))
+                .collect::<Vec<_>>()
+        })
+        .filter(|slot| {
+            slot.is_dir()
+                && !crate::workweave::is_symlinked_member(slot)
+                && !crate::workweave::is_dangling_link(slot)
+        })
+        .collect()
+}
+
+fn same_place(a: &Path, b: &Path) -> bool {
+    CanonicalPath::of(a) == CanonicalPath::of(b)
+}
+
 fn refuse_unreported_lost_pins(
     consent: &crate::cli::consent::AbandonLostPinsConsent,
     admitted: bool,
     gaps: &[MemberGap],
+    live_slots: &[PathBuf],
 ) -> anyhow::Result<()> {
     let reported = gaps
         .iter()
@@ -7310,15 +7353,19 @@ fn refuse_unreported_lost_pins(
         .map(|gap| gap.workweave_dir.join(gap.repo.as_path()))
         .filter(|_| admitted)
         .collect::<Vec<_>>();
-    match consent
+    let unreported = consent
         .checkouts()
-        .unreported(reported.iter().map(PathBuf::as_path))
-        .first()
-    {
+        .unreported(reported.iter().map(PathBuf::as_path));
+    match first_not_already(
+        &unreported,
+        |named| live_slots.iter().any(|slot| same_place(slot, named)),
+        "relinked",
+    ) {
         Some(named) => crate::refuse!(
             RefusalKind::InapplicableFlag,
-            "`--abandon-lost-pins {}` names a checkout this run does not report as \
-             `dangling-link-unfetched`, whose pinned revision and branch are in no clone",
+            "`--abandon-lost-pins {}` names no member checkout of this run's scope, and none \
+             it reports as `dangling-link-unfetched`, whose pinned revision and branch are in \
+             no clone",
             named.display()
         ),
         None => Ok(()),
@@ -7360,11 +7407,22 @@ fn refuse_unreported_consents(
                 kind_filter.is_none_or(|filter| filter.admits_issue(&checkout.issue()))
             })
             .map(|checkout| checkout.at.as_path());
-        if let Some(named) = taking.checkouts().unreported(reported).first() {
+        let unreported = taking.checkouts().unreported(reported);
+        let recorded = |named: &Path| {
+            findings
+                .repo_locations
+                .values()
+                .any(|at| same_place(at, named))
+                && !findings
+                    .unrecorded
+                    .iter()
+                    .any(|checkout| same_place(&checkout.at, named))
+        };
+        if let Some(named) = first_not_already(&unreported, recorded, "recorded") {
             crate::refuse!(
                 RefusalKind::InapplicableFlag,
-                "`--take-files-as-edits {}` names a checkout this run does not report as \
-                 holding no record of where it last stood",
+                "`--take-files-as-edits {}` names no checkout of this run's scope, and none \
+                 it reports as holding no record of where it last stood",
                 named.display()
             );
         }
@@ -7405,7 +7463,18 @@ fn refuse_unreported_consents(
             } if holds_admitted => Some(dir.as_path()),
             _ => None,
         });
-        if let Some(named) = release.paths().unreported(reported).first() {
+        let unreported = release.paths().unreported(reported);
+        let released = |named: &Path| {
+            findings
+                .repo_locations
+                .values()
+                .any(|at| same_place(at, named))
+                && !findings.violations.iter().any(|v| {
+                    matches!(v, CheckViolation::CheckoutBusy { dir, sub_kind: CheckoutBusyKind::OtherHost, .. }
+                        if same_place(dir, named))
+                })
+        };
+        if let Some(named) = first_not_already(&unreported, released, "released") {
             crate::refuse!(
                 RefusalKind::InapplicableFlag,
                 "`--release-unreachable-claims {}` names no claim file or checkout hold whose \
@@ -14256,6 +14325,7 @@ pub fn run_check(
             consent,
             repairs(ViolationKind::WorkweaveDrift),
             &scan_member_gaps(&crate::views::Views::new(), ctx, project_scope),
+            &live_member_slots(&crate::views::Views::new(), ctx, project_scope),
         )?;
     }
     {
@@ -14448,22 +14518,9 @@ pub fn run_check(
 
     held.refused.into_result()?;
     if fix && !held.unread && !held.refreshed {
-        for (dir, resolution) in held.resolving.named() {
-            if !held
-                .engaged
-                .contains(&crate::path_spelling::CanonicalPath::of(dir))
-            {
-                let flag = match resolution {
-                    crate::vcs::EditResolution::Merge => "--merge-edited-drift",
-                    crate::vcs::EditResolution::SetAside => "--set-aside-edited-drift",
-                };
-                crate::refuse!(
-                    crate::refusal::RefusalKind::InapplicableFlag,
-                    "`{flag} {}`: that checkout holds no file both moved by its branch and \
-                     edited, so there is no edit to resolve against a moved tip; where no move \
-                     of a checkout's branch under it is shown, its differences are edits",
-                    dir.display()
-                );
+        for (dir, _) in held.resolving.named() {
+            if !held.engaged.contains(&CanonicalPath::of(dir)) {
+                outln!("{}: already resolved; nothing to do", dir.display());
             }
         }
     }

@@ -36,6 +36,8 @@ refuses, naming it.
 | `--release-unreachable-claims` | the claim file, or the checkout of a `checkout-busy` `other-host` | `--release-unreachable-claims <path>` |
 | `--release-unreadable-claims` | the claim or takeover guard file | `--release-unreadable-claims <path>` |
 
+A value naming a checkout already in the state its flag produces (a checkout already relinked, recorded, resolved, or whose hold is released) succeeds with `<path>: already <state>; nothing to do`, so a run killed part way is finished by running the same command again; a value naming nothing the run covers refuses. A released claim file leaves no trace, so `--release-unreadable-claims`, `--release-unreadable-claims-on` and a claim-file value of `--release-unreachable-claims` keep the refusal.
+
 `--release-unreadable-claims-on <TARGET>` stays: it names one target's claim
 and guards, the line a landing's refusal prints.
 

@@ -2441,6 +2441,24 @@ fn edited_against_a_move(f: &Fixture) {
     f.move_from_elsewhere("ww/project", "notes.txt", "three\n");
 }
 
+/// The merge of a checkout whose edits have been resolved and committed finds
+/// nothing to do and says so, so a killed run is finished by running it again.
+#[test]
+fn the_merge_run_again_on_a_resolved_checkout_says_it_is_already_resolved() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    common::cli::run(&merge(&f.ww_lib), &f.ww);
+    common::git_in(&f.ww_lib, &["checkout", "--theirs", "--", "notes.txt"]);
+    common::git_in(&f.ww_lib, &["add", "notes.txt"]);
+    common::git_in(&f.ww_lib, &["commit", "-q", "-a", "-m", "mine"]);
+
+    let out = common::cli::run(&merge(&f.ww_lib), &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("already resolved; nothing to do"), "{said}");
+    assert!(!said.contains("inapplicable-flag"), "{said}");
+}
+
 /// A carry's restore point marks each path the carry planned, and `--carried`
 /// prints the version the carry planned for one: what it wrote there, conflict
 /// included.
@@ -5062,8 +5080,8 @@ fn take_files_as_edits_is_refused_without_fix() {
     );
 }
 
-/// A checkout that holds a record of where it stood has nothing for the flag
-/// to take: its edits are edits already and the run writes nothing.
+/// A checkout that holds a record of where it stood is already in the state
+/// the flag produces: the run writes nothing and says so.
 #[test]
 fn take_files_as_edits_writes_nothing_to_a_recorded_checkout() {
     let f = fixture();
@@ -5072,9 +5090,8 @@ fn take_files_as_edits_writes_nothing_to_a_recorded_checkout() {
 
     let out = common::cli::run(&take_files_as_edits(&f.ww_lib), &f.ww);
 
-    assert!(!out.status.success(), "{}", common::cli::describe(&out));
     assert!(
-        common::cli::describe(&out).contains("does not report"),
+        common::cli::describe(&out).contains("already recorded; nothing to do"),
         "{}",
         common::cli::describe(&out)
     );

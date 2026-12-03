@@ -553,7 +553,7 @@ fn a_pin_lost_with_the_deleted_clone_is_given_up_under_consent_keeping_the_files
         .unwrap();
     assert!(!other.status.success(), "{}", text(&other));
     assert!(
-        text(&other).contains("names a checkout this run does not report"),
+        text(&other).contains("names no member checkout of this run's scope"),
         "{}",
         text(&other)
     );
@@ -574,6 +574,19 @@ fn a_pin_lost_with_the_deleted_clone_is_given_up_under_consent_keeping_the_files
         relinked.contains("the commit the canonical clone stands on; its pinned revision")
             && relinked.contains("was given up"),
         "{relinked}"
+    );
+
+    let again = common::rwv()
+        .args(["doctor", "--fix", "--abandon-lost-pins"])
+        .arg(w.checkout())
+        .current_dir(&w.primary)
+        .output()
+        .unwrap();
+    assert!(again.status.success(), "{}", text(&again));
+    assert!(
+        text(&again).contains("already relinked; nothing to do"),
+        "{}",
+        text(&again)
     );
 
     let canonical_head = head(&w.canonical());
