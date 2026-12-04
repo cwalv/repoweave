@@ -340,7 +340,6 @@ fn enter_destination(
         &sides.to,
         Some(&manifest),
         lock.as_ref().map(|lock| (views, lock)),
-        &[],
         opts,
     );
     let on_disk = Manifest::from_path(&to_dir.join(Manifest::FILE_NAME)).ok();
@@ -428,7 +427,6 @@ fn leave_source(
         &sides.from,
         Some(&manifest),
         lock.as_ref().map(|lock| (views, lock)),
-        &[],
         opts,
     );
     let on_disk = Manifest::from_path(&from_dir.join(Manifest::FILE_NAME)).ok();

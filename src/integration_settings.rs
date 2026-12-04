@@ -137,13 +137,13 @@ pub fn run_set_enabled(
     let name_for_edit = name.to_owned();
     let apply = move |m: &mut Manifest| m.set_integration_enabled(&name_for_edit, enabled);
     if was == stated {
-        settle_manifest(ctx, &project, None, &[], opts)?;
+        settle_manifest(ctx, &project, None, opts)?;
         commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
         eprintln!("[integrations.{name}] already has enabled = {enabled}; nothing to change");
     } else {
         manifest.set_integration_enabled(name, enabled);
         let landed =
-            settle_manifest(ctx, &project, Some(&manifest), &[], opts).and_then(
+            settle_manifest(ctx, &project, Some(&manifest), opts).and_then(
                 |()| match enabled {
                     true => Ok(()),
                     false => crate::activate::strip_disabled(ctx.active_path(), &project).map(drop),
@@ -226,13 +226,13 @@ pub fn run_swap(
         m.set_integration_enabled(&to_for_edit, true);
     };
     if !from_is_on {
-        settle_manifest(ctx, &project, None, &[], opts)?;
+        settle_manifest(ctx, &project, None, opts)?;
         commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
         eprintln!("`{from}` is already off and `{to}` on; nothing to change");
         return Ok(());
     }
     apply(&mut manifest);
-    let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts)
+    let landed = settle_manifest(ctx, &project, Some(&manifest), opts)
         .and_then(|()| crate::activate::strip_disabled(ctx.active_path(), &project).map(drop));
     let committed = if landed.is_ok() {
         commit_change(views, ctx, &project, &project_dir, &before, apply, message)
@@ -319,7 +319,7 @@ pub fn run_set(
     };
     let message = format!("integration set {name} {key}\n\n  - {name}: {key} {spelled}");
     if held == value {
-        settle_manifest(ctx, &project, None, &[], opts)?;
+        settle_manifest(ctx, &project, None, opts)?;
         commit_change(views, ctx, &project, &project_dir, &before, apply, message)?;
         match &value {
             Some(value) => {
@@ -330,7 +330,7 @@ pub fn run_set(
         return Ok(());
     }
     manifest.set_integration_setting(name, key, value.clone());
-    let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts);
+    let landed = settle_manifest(ctx, &project, Some(&manifest), opts);
     let committed = if landed.is_ok() {
         commit_change(views, ctx, &project, &project_dir, &before, apply, message)
     } else {

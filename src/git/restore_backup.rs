@@ -1438,10 +1438,7 @@ pub(super) fn guard_backups(
     store: &Path,
     names: &[BackupName],
 ) -> Result<Vec<BackupGuard>, VcsError> {
-    let common = crate::path_spelling::printed_path(GitVcs::run_trimmed(
-        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        store,
-    )?);
+    let common = super::topology::of(store)?.common_dir.clone();
     let mut held: Vec<(String, BackupHeld)> = Vec::new();
     for (dir, private) in checkouts(&common) {
         if let Some(marker) = super::bracket::read_marker(&private)? {

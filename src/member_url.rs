@@ -395,7 +395,6 @@ impl SetUrl {
             &loaded.project,
             Some(&manifest),
             relocked.as_ref().map(|lock| (views, lock)),
-            &[],
             opts,
         )?;
         views.wrote_files(&dir);

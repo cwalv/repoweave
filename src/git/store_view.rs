@@ -156,10 +156,7 @@ impl GitVcs {
                 });
             }
         }
-        let common = crate::path_spelling::printed_path(Self::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            run_in,
-        )?);
+        let common = super::topology::of(run_in)?.common_dir.clone();
         for (dir, private) in super::restore_backup::checkouts(&common) {
             if let Ok(Some(record)) = super::checkout_record::read(&private) {
                 kept.records

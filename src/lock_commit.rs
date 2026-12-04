@@ -329,7 +329,6 @@ pub(crate) fn run(
         ctx,
         &loaded.project,
         None,
-        &[],
         crate::activate::ActivateOptions {
             hooks_never_run: true,
             ..Default::default()

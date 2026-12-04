@@ -48,6 +48,7 @@ mod restore_plan_tests;
 mod rwv_ref;
 mod scratch;
 mod store_view;
+mod topology;
 mod view;
 mod whole_state;
 
@@ -1733,16 +1734,10 @@ impl GitVcs {
             }
         }
         let git_dir_of = |dir: &Path| -> Result<PathBuf, VcsError> {
-            Ok(printed_path(Self::run_trimmed(
-                ["rev-parse", "--absolute-git-dir"],
-                dir,
-            )?))
+            Ok(topology::of(dir)?.git_dir.clone())
         };
         let own = git_dir_of(checkout)?;
-        let common = printed_path(Self::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            checkout,
-        )?);
+        let common = topology::of(checkout)?.common_dir.clone();
         let mut pending = vec![own.clone()];
         if CanonicalPath::of(&own) == CanonicalPath::of(&common) {
             pending.extend(subdirectories(&common.join("worktrees")));
@@ -1787,11 +1782,10 @@ impl GitVcs {
     }
 
     fn registration_dir(store: &Path, checkout: &Path) -> Result<Option<PathBuf>, VcsError> {
-        let common = Self::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            &Self::work_dir_for_store(store),
-        )?;
-        let dir = printed_path(&common).join("worktrees");
+        let common = topology::of(&Self::work_dir_for_store(store))?
+            .common_dir
+            .clone();
+        let dir = common.join("worktrees");
         let registrations = match std::fs::read_dir(&dir) {
             Ok(registrations) => registrations,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1829,11 +1823,10 @@ impl GitVcs {
         else {
             return Ok(None);
         };
-        let common = Self::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            &Self::work_dir_for_store(store),
-        )?;
-        let registration = printed_path(&common).join("worktrees").join(id);
+        let common = topology::of(&Self::work_dir_for_store(store))?
+            .common_dir
+            .clone();
+        let registration = common.join("worktrees").join(id);
         let Ok(noted) = std::fs::read_to_string(registration.join("gitdir")) else {
             return Ok(None);
         };
@@ -2259,13 +2252,9 @@ struct Registrations {
 
 impl Registrations {
     fn of(dir: &Path) -> Option<Registrations> {
-        let common = GitVcs::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            dir,
-        )
-        .ok()?;
+        let common = topology::of(dir).ok()?;
         Some(Registrations {
-            root: CanonicalPath::of(Path::new(&common))
+            root: CanonicalPath::of(&common.common_dir)
                 .as_path()
                 .join("worktrees"),
         })
@@ -2428,15 +2417,8 @@ impl GitVcs {
     /// the bisect with nothing to resume from. That is the state the
     /// detached-MOVE precondition exists to see.
     pub fn mid_op_state(repo: &Path) -> Option<MidOperation> {
-        let git_dir = match Self::run_trimmed(["rev-parse", "--git-dir"], repo) {
-            Ok(s) => {
-                let p = printed_path(&s);
-                if p.is_absolute() {
-                    p
-                } else {
-                    repo.join(p)
-                }
-            }
+        let git_dir = match topology::of(repo) {
+            Ok(topology) => topology.git_dir.clone(),
             Err(_) => return None,
         };
         view::marker(&git_dir).and_then(crate::vcs::StoppedKind::mid_operation)

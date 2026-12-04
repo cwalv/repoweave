@@ -1,7 +1,7 @@
 use super::history::GitHistory;
 use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
 use crate::op_state::SavepointKey;
-use crate::path_spelling::{printed_path, CanonicalPath};
+use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, Publish,
     RawRefName, RestorePointMark, SavepointDrop, SavepointFiling, Spelled, StoreView, Upstream,
@@ -291,7 +291,7 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         files: crate::vcs::CheckoutFiles,
         key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Born, VcsError> {
-        super::linked::create(
+        let born = super::linked::create(
             &GitVcs,
             &self.run_in(),
             &self.common_dir,
@@ -299,7 +299,9 @@ impl crate::vcs::LinkedCheckouts for GitStore {
             on,
             files,
             key,
-        )
+        );
+        super::topology::forget_all();
+        born
     }
 
     fn remove_checkout(
@@ -308,14 +310,18 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         seen: &CheckoutView,
         key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Removed, VcsError> {
-        super::linked::remove(&self.run_in(), &self.common_dir, c, seen, key)
+        let removed = super::linked::remove(&self.run_in(), &self.common_dir, c, seen, key);
+        super::topology::forget_all();
+        removed
     }
 
     fn repair_registrations(
         &self,
         repair: crate::vcs::RegistrationRepair<'_>,
     ) -> Result<(crate::vcs::Repaired, Effect), VcsError> {
-        let repaired = super::linked::repair(&self.run_in(), repair)?;
+        let repaired = super::linked::repair(&self.run_in(), repair);
+        super::topology::forget_all();
+        let repaired = repaired?;
         Ok((repaired, self.checkouts_now()?))
     }
 
@@ -324,7 +330,9 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         dir: &Path,
         how: crate::vcs::RecoverHow,
     ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
-        let recovered = super::linked::recover(&self.run_in(), &self.common_dir, dir, how)?;
+        let recovered = super::linked::recover(&self.run_in(), &self.common_dir, dir, how);
+        super::topology::forget_all();
+        let recovered = recovered?;
         let mut effects = vec![self.checkouts_now()?];
         if let crate::vcs::LinkedRecovered::Finished { kept: Some(entry) } = &recovered {
             effects.push(Effect::Backup {
@@ -613,29 +621,18 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
             store_path_in(dir).display()
         )));
     };
-    let answer = GitVcs::run_trimmed(
-        [
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--git-dir",
-            "--git-common-dir",
-        ],
-        dir,
-    )
-    .map_err(|e| match e {
+    let topology = super::topology::of(dir).map_err(|e| match e {
         VcsError::Failed { ran: false, .. } => e,
         e => unreadable(format!("{e:#}")),
     })?;
-    let [top, private_dir, common_dir] = answer.lines().collect::<Vec<_>>()[..] else {
-        return Err(unreadable(format!("git answered {answer:?}")));
+    let Some(top) = &topology.top else {
+        return Err(unreadable(format!(
+            "{} names no checkout root",
+            dir.display()
+        )));
     };
-    let (top, private_dir, common_dir) = (
-        printed_path(top),
-        printed_path(private_dir),
-        printed_path(common_dir),
-    );
-    if !CanonicalPath::of(dir).same_directory(&top) {
+    let (private_dir, common_dir) = (topology.git_dir.clone(), topology.common_dir.clone());
+    if !CanonicalPath::of(dir).same_directory(top) {
         return Err(unreadable(format!(
             "git answers for the enclosing checkout at {}",
             top.display()
@@ -654,16 +651,14 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
 
 pub(in crate::git) fn open_store(at: &Path) -> Result<Store, VcsError> {
     let run_in = GitVcs::work_dir_for_store(at);
-    let common_dir = GitVcs::run_trimmed(
-        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        &run_in,
-    )
-    .map_err(|e| match (e, at.exists()) {
-        (e @ VcsError::Failed { ran: false, .. }, _) => e,
-        (e, true) => VcsError::unreadable(at.to_path_buf(), format!("{e:#}")),
-        (_, false) => VcsError::not_a_checkout(at.to_path_buf()),
-    })?;
-    Ok(registered(&printed_path(&common_dir), &run_in, false)?)
+    let common_dir = super::topology::of(&run_in)
+        .map(|topology| topology.common_dir.clone())
+        .map_err(|e| match (e, at.exists()) {
+            (e @ VcsError::Failed { ran: false, .. }, _) => e,
+            (e, true) => VcsError::unreadable(at.to_path_buf(), format!("{e:#}")),
+            (_, false) => VcsError::not_a_checkout(at.to_path_buf()),
+        })?;
+    Ok(registered(&common_dir, &run_in, false)?)
 }
 
 #[cfg(test)]

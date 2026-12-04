@@ -169,9 +169,6 @@ fn place_member(
 /// `cargo generate-lockfile` did to the disk has no inverse, so a failure there
 /// leaves the change standing and says so.
 ///
-/// `departing` names the checkouts the caller deletes once this lands; the
-/// files are authored as they stand without them.
-///
 /// Regeneration is withheld when an active repo the manifest declares is not
 /// on disk: the managed files are authored from the repos the run can see, so
 /// over a partial member set they would be rewritten without the rest. The
@@ -181,10 +178,9 @@ pub(crate) fn settle_manifest(
     ctx: &WorkspaceContext,
     project: &ProjectName,
     edited: Option<&Manifest>,
-    departing: &[RepoPath],
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
-    settle_manifest_and_lock(ctx, project, edited, None, departing, opts)
+    settle_manifest_and_lock(ctx, project, edited, None, opts)
 }
 
 /// [`settle_manifest`] for a change that also moves pins: `lock` is written
@@ -195,7 +191,6 @@ pub(crate) fn settle_manifest_and_lock(
     project: &ProjectName,
     edited: Option<&Manifest>,
     lock: Option<(&crate::views::Views, &LockFile)>,
-    departing: &[RepoPath],
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
     let root = ctx.active_path();
@@ -224,7 +219,7 @@ pub(crate) fn settle_manifest_and_lock(
         return Ok(());
     }
 
-    match activate_intent_for(project, ctx, opts, departing) {
+    match activate_intent_for(project, ctx, opts) {
         Ok(_) => {
             // Report only: the manifest change has already landed.
             for issue in crate::activate::member_incompatibilities(root, project, manifest) {
@@ -723,7 +718,6 @@ fn settle_and_commit(
         project,
         Some(manifest),
         Some((views, &lock)),
-        &[],
         opts,
     );
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME));
@@ -761,10 +755,10 @@ fn settle_registered(
     let pinned =
         crate::lock::read_old_lock(project_dir)?.is_some_and(|lock| lock.contains_repo(repo_path));
     if pinned || !canonical.exists() || manifest.get_entry(repo_path).is_none() {
-        return settle_manifest(ctx, project, None, &[], opts);
+        return settle_manifest(ctx, project, None, opts);
     }
     let (_, lock) = pinned_lock(project_dir, &manifest, repo_path, canonical, vcs, views)?;
-    let settled = settle_manifest_and_lock(ctx, project, None, Some((views, &lock)), &[], opts);
+    let settled = settle_manifest_and_lock(ctx, project, None, Some((views, &lock)), opts);
     let committed = commit_addition(
         ctx,
         project,
@@ -1569,10 +1563,6 @@ pub fn run_remove(
         None
     };
 
-    let departing: &[RepoPath] = match &plan {
-        Some(plan) if plan.removes_anything() => std::slice::from_ref(&repo_path),
-        _ => &[],
-    };
     crate::manifest_commit::judge(views, &project_dir)?;
     let unpinned = crate::lock::read_old_lock(&project_dir)?
         .filter(|lock| lock.contains_repo(&repo_path))
@@ -1585,7 +1575,6 @@ pub fn run_remove(
         &project,
         removed.is_some().then_some(&manifest),
         unpinned.as_ref().map(|lock| (views, lock)),
-        departing,
         opts,
     );
     let on_disk = Manifest::from_path(&manifest_path).ok();

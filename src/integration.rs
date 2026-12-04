@@ -147,12 +147,6 @@ impl<'a> IntegrationContext<'a> {
         self.config
     }
 
-    /// Every repo on disk under the registry directories, as the session found
-    /// it.
-    pub fn all_repos_on_disk(&self) -> &'a [RepoPath] {
-        self.base.session.repos_on_disk()
-    }
-
     /// Every project under `projects/`, as the session found it.
     pub fn all_project_paths(&self) -> &'a [ProjectName] {
         self.base.session.project_paths()

@@ -115,7 +115,7 @@ pub fn run_set_role(
     }
 
     if was == role {
-        settle_manifest(ctx, &project, None, &[], opts)?;
+        settle_manifest(ctx, &project, None, opts)?;
         let changed = if checked_out {
             crate::settle::settle(vcs.as_ref(), &member, role)
                 .with_context(|| format!("failed to settle the files of '{repo_path}'"))?
@@ -142,7 +142,7 @@ pub fn run_set_role(
 
     entry.role = role;
     manifest.insert_repo(repo_path.clone(), entry);
-    let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts);
+    let landed = settle_manifest(ctx, &project, Some(&manifest), opts);
 
     let on_disk = Manifest::from_path(&manifest_path)
         .ok()
@@ -219,7 +219,7 @@ pub fn run_set_recurse_submodules(
     let before = manifest.clone();
     crate::manifest_commit::judge(views, &project_dir)?;
     if was == recursion {
-        settle_manifest(ctx, &project, None, &[], opts)?;
+        settle_manifest(ctx, &project, None, opts)?;
         commit_entry(
             views,
             ctx,
@@ -239,7 +239,7 @@ pub fn run_set_recurse_submodules(
 
     entry.recurse_submodules = recursion;
     manifest.insert_repo(repo_path.clone(), entry);
-    let landed = settle_manifest(ctx, &project, Some(&manifest), &[], opts);
+    let landed = settle_manifest(ctx, &project, Some(&manifest), opts);
     let on_disk = Manifest::from_path(&manifest_path)
         .ok()
         .and_then(|m| m.get_entry(&repo_path).map(|e| e.recurse_submodules));

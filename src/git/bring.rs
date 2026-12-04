@@ -2261,10 +2261,7 @@ fn write_stored(
 }
 
 pub(super) fn common_dir_of(dir: &Path) -> Result<std::path::PathBuf, VcsError> {
-    Ok(crate::path_spelling::printed_path(GitVcs::run_trimmed(
-        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        dir,
-    )?))
+    Ok(super::topology::of(dir)?.common_dir.clone())
 }
 
 /// The view of the checkout at `dir`, read through its handle.
@@ -2273,10 +2270,7 @@ pub(super) fn view_of(dir: &Path) -> Result<CheckoutView, VcsError> {
 }
 
 pub(super) fn private_dir_of(dir: &Path) -> Result<std::path::PathBuf, VcsError> {
-    Ok(crate::path_spelling::printed_path(GitVcs::run_trimmed(
-        ["rev-parse", "--absolute-git-dir"],
-        dir,
-    )?))
+    Ok(super::topology::of(dir)?.git_dir.clone())
 }
 
 fn checkout_record(dir: &Path, id: crate::vcs::RecordId) -> Result<Option<OpRecord>, VcsError> {

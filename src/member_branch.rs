@@ -882,7 +882,6 @@ pub(crate) fn apply_entries(
         &loaded.project,
         Some(&manifest),
         touches_lock.then_some((views, &lock)),
-        &[],
         opts,
     )?;
     for (step, located, after) in &moved {
@@ -1171,7 +1170,6 @@ pub(crate) fn set_branch_as(
         &loaded.project,
         Some(&manifest),
         writes_lock.then_some((views, &new_lock)),
-        &[],
         opts,
     )?;
 

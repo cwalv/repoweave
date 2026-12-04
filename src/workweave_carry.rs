@@ -81,7 +81,6 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
         ctx,
         &loaded.project,
         (was != paths).then_some(&manifest),
-        &[],
         crate::activate::ActivateOptions {
             hooks_never_run: true,
             ..Default::default()

@@ -14242,12 +14242,13 @@ fn load_doctor_world(
 
     let workspace_dir = ctx.active_path().to_path_buf();
     let session = WorkspaceSession::new(&workspace_dir);
+    let repos_on_disk = crate::workspace::scan_repos_on_disk(&workspace_dir);
     let active_project: Option<crate::manifest::ProjectName> = ctx.active_project().cloned();
 
     let mut head_revisions = BTreeMap::new();
     let mut head_read_failures: Vec<(RepoPath, String)> = Vec::new();
     let mut detected: BTreeMap<RepoPath, crate::manifest::VcsType> = BTreeMap::new();
-    for repo_path in session.repos_on_disk() {
+    for repo_path in &repos_on_disk {
         let abs = workspace_dir.join(repo_path.as_path());
         let vcs = match crate::manifest::VcsType::opening(&abs) {
             Ok(Some(vcs_type)) => {
@@ -14355,7 +14356,7 @@ fn load_doctor_world(
             project
                 .manifest
                 .iter_entries()
-                .filter(|(repo, _)| !session.repos_on_disk().contains(repo))
+                .filter(|(repo, _)| !repos_on_disk.contains(repo))
                 .filter_map(|(repo, entry)| {
                     clone_at_placement(views, &workspace_dir, &project.manifest, repo, entry)
                         .map(|placed| ((project.name.clone(), repo.clone()), placed))
@@ -14373,7 +14374,7 @@ fn load_doctor_world(
 
     let input = CheckInput {
         known_repos,
-        repos_on_disk: session.repos_on_disk().to_vec(),
+        repos_on_disk,
         dangling_links,
         clones_at_placement,
         unknown_segment_repos,

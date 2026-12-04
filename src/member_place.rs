@@ -182,7 +182,6 @@ pub fn run_place(
         &loaded.project,
         Some(&manifest),
         rekeyed.as_ref().map(|lock| (views, lock)),
-        &[],
         opts,
     )?;
     views.wrote_files(&loaded.project_dir);

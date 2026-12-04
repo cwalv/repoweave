@@ -74,21 +74,6 @@ impl Views {
         Self::default()
     }
 
-    /// Whether some backend opens `dir`, holding the handle it opened.
-    pub fn opens(&self, dir: &Path) -> bool {
-        if self.lock().checkouts.contains_key(&CanonicalPath::of(dir)) {
-            return true;
-        }
-        let opened: Vec<crate::manifest::VcsType> = crate::manifest::VcsType::ALL
-            .into_iter()
-            .filter(|kind| {
-                self.handle(crate::vcs::vcs_for(*kind).as_ref(), dir)
-                    .is_ok()
-            })
-            .collect();
-        !opened.is_empty()
-    }
-
     /// From here on the views run steps of the operation `op`, whose writes
     /// carry its key.
     pub fn enter_operation(&self, op: crate::op_state::OpId) {

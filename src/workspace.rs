@@ -875,11 +875,7 @@ fn is_checkout(dir: &Path) -> bool {
 /// holding a narrower set than the manifests name is the shape that hides
 /// members from every disk-keyed scan at once.
 pub fn scan_repos_on_disk(root: &Path) -> Vec<RepoPath> {
-    scan_repos_opening(root, &is_checkout)
-}
-
-/// [`scan_repos_on_disk`], asking `opens` whether a directory is a checkout.
-fn scan_repos_opening(root: &Path, opens: &dyn Fn(&Path) -> bool) -> Vec<RepoPath> {
+    let opens = &is_checkout;
     let placements = manifest_placements(root);
     let walked = placements
         .segments
@@ -1110,48 +1106,31 @@ fn spelled_project_names(root: &Path) -> Vec<String> {
 // WorkspaceSession — computed-once workspace data
 // ---------------------------------------------------------------------------
 
-/// Computed-once workspace data: registries, repos on disk, and project paths.
+/// Computed-once workspace data: the container's kind and the project paths.
 ///
 /// Call [`WorkspaceSession::new`] once per command invocation to pay the scan
 /// cost a single time, then narrow it to each project with
 /// [`IntegrationContextBase::new`](crate::integration::IntegrationContextBase::new).
+/// It reads no member: the repos on disk are [`scan_repos_on_disk`]'s, for the
+/// callers that need them.
 pub struct WorkspaceSession {
     root: PathBuf,
     container_kind: ContainerKind,
-    repos_on_disk: Vec<RepoPath>,
     project_paths: Vec<ProjectName>,
 }
 
 impl WorkspaceSession {
-    /// Build a `WorkspaceSession` by scanning `root` once for the repos on
-    /// disk and once for the projects under `projects/`.
+    /// Build a `WorkspaceSession` by scanning `root` once for the projects
+    /// under `projects/`.
     pub fn new(root: &Path) -> Self {
-        Self::opening(root, &is_checkout)
-    }
-
-    /// [`WorkspaceSession::new`], asking `views` which directories are
-    /// checkouts: one it already holds is not opened again.
-    pub fn through(root: &Path, views: &crate::views::Views) -> Self {
-        Self::opening(root, &|dir| views.opens(dir))
-    }
-
-    fn opening(root: &Path, opens: &dyn Fn(&Path) -> bool) -> Self {
-        let repos_on_disk = scan_repos_opening(root, opens);
         let project_paths = discover_projects(root);
         let container_kind =
             observe_root(root).map_or(ContainerKind::Primary, |observed| observed.container_kind());
         Self {
             root: root.to_path_buf(),
             container_kind,
-            repos_on_disk,
             project_paths,
         }
-    }
-
-    /// This session as it stands once the `departing` checkouts are off disk.
-    pub fn without(mut self, departing: &[RepoPath]) -> Self {
-        self.repos_on_disk.retain(|repo| !departing.contains(repo));
-        self
     }
 
     /// The root this session observed.
@@ -1163,11 +1142,6 @@ impl WorkspaceSession {
     /// itself ([`RootObservation::container_kind`]).
     pub fn container_kind(&self) -> ContainerKind {
         self.container_kind
-    }
-
-    /// The repos found on disk (relative paths from workspace root).
-    pub fn repos_on_disk(&self) -> &[RepoPath] {
-        &self.repos_on_disk
     }
 
     /// The discovered project path names (directory names under `projects/`).

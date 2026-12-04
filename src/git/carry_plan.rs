@@ -751,9 +751,11 @@ fn branch_tip(checkout: &Path, branch: &str) -> Result<Option<CommitId>, VcsErro
 /// lets a branch be checked out or moved: its HEAD names the branch, or it
 /// is rebasing or bisecting it, which `worktree list` shows as detached.
 fn branch_in_use_elsewhere(checkout: &Path, branch: &str) -> Result<Option<PathBuf>, VcsError> {
-    let own_top = rev_parse_path(checkout, "--show-toplevel")?;
-    let own_dir = rev_parse_path(checkout, "--absolute-git-dir")?;
-    let common = rev_parse_path(checkout, "--git-common-dir")?;
+    let topology = super::topology::of(checkout)?;
+    let (own_dir, common) = (&topology.git_dir, &topology.common_dir);
+    let Some(own_top) = &topology.top else {
+        return Err(failed(&["rev-parse"], checkout, "git names no checkout root".to_owned()));
+    };
     let full = format!("refs/heads/{branch}");
     let listing = run(
         checkout,
@@ -772,7 +774,7 @@ fn branch_in_use_elsewhere(checkout: &Path, branch: &str) -> Result<Option<PathB
             }
         }
         if let (Some(path), Some(on)) = (path, on) {
-            if on == full && !same_dir(&path, &own_top) {
+            if on == full && !same_dir(&path, own_top) {
                 return Ok(Some(path));
             }
         }
@@ -781,7 +783,7 @@ fn branch_in_use_elsewhere(checkout: &Path, branch: &str) -> Result<Option<PathB
     if let Ok(entries) = std::fs::read_dir(common.join("worktrees")) {
         git_dirs.extend(entries.flatten().map(|e| e.path()));
     }
-    for dir in git_dirs.into_iter().filter(|dir| !same_dir(dir, &own_dir)) {
+    for dir in git_dirs.into_iter().filter(|dir| !same_dir(dir, own_dir)) {
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
         let rebasing = ["rebase-merge/head-name", "rebase-apply/head-name"]
             .into_iter()
@@ -794,16 +796,6 @@ fn branch_in_use_elsewhere(checkout: &Path, branch: &str) -> Result<Option<PathB
         }
     }
     Ok(None)
-}
-
-fn rev_parse_path(checkout: &Path, which: &str) -> Result<PathBuf, VcsError> {
-    let printed = run(
-        checkout,
-        &["rev-parse", "--path-format=absolute", which],
-        &[],
-        None,
-    )?;
-    Ok(printed_path(printed.trim()))
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {

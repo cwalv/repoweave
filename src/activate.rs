@@ -46,7 +46,7 @@ use crate::integration_runner::{
     run_verifications,
 };
 use crate::integrations::builtin_integrations;
-use crate::manifest::{IntegrationConfig, Manifest, ProjectName, RepoPath};
+use crate::manifest::{IntegrationConfig, Manifest, ProjectName};
 use crate::owned_state::{
     attested_owned_files, drifted_attested_owned_files, forget_owned_digest, ledger_path,
     reset_unreadable_ledger, stamp_owned_digest,
@@ -1011,7 +1011,7 @@ fn activate_at(
     skip: Option<HookSkip>,
     mode: ActivationMode,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    activate_in_phases(root, project, skip, mode, &[]).map_err(ActivationFailure::into_error)
+    activate_in_phases(root, project, skip, mode).map_err(ActivationFailure::into_error)
 }
 
 /// How far an activation got before it failed, which is what decides whether
@@ -1038,22 +1038,19 @@ impl ActivationFailure {
 
 /// Intent-mode activation for the checkout `ctx` resolved —
 /// [`activate_workweave_intent`] inside a workweave, [`activate_intent`] at
-/// primary — reporting how far it got when it fails. The files are authored
-/// as they stand once the `departing` checkouts are off disk.
+/// primary — reporting how far it got when it fails.
 pub(crate) fn activate_intent_for(
     project: &ProjectName,
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
-    departing: &[RepoPath],
 ) -> Result<Vec<SkippedEffect>, ActivationFailure> {
     match &ctx.checkout {
-        Checkout::Workweave { dir, .. } => workweave_intent(project, dir.as_path(), departing),
+        Checkout::Workweave { dir, .. } => workweave_intent(project, dir.as_path()),
         Checkout::Primary { .. } => activate_in_phases(
             ctx.primary_path(),
             project,
             opts.skip_reason(),
             ActivationMode::Intent,
-            departing,
         ),
     }
 }
@@ -1066,13 +1063,11 @@ fn activate_in_phases(
     project: &ProjectName,
     skip: Option<HookSkip>,
     mode: ActivationMode,
-    departing: &[RepoPath],
 ) -> Result<Vec<SkippedEffect>, ActivationFailure> {
     let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
     let manifest = Manifest::from_path(&manifest_path).map_err(ActivationFailure::BeforeHooks)?;
 
-    // Discover repos on disk and project paths (needed by IntegrationContext).
-    let session = WorkspaceSession::new(root).without(departing);
+    let session = WorkspaceSession::new(root);
 
     let builtin = builtin_integrations();
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
@@ -1851,7 +1846,6 @@ pub(crate) fn activate_workweave(
         project,
         opts.skip_reason(),
         ActivationMode::Context,
-        &[],
     )
 }
 
@@ -1870,7 +1864,7 @@ pub fn activate_workweave_intent(
     project: &ProjectName,
     workweave_dir: &Path,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    workweave_intent(project, workweave_dir, &[]).map_err(ActivationFailure::into_error)
+    workweave_intent(project, workweave_dir).map_err(ActivationFailure::into_error)
 }
 
 /// Author the files the project's integrations own that the checkout at
@@ -1898,7 +1892,6 @@ pub(crate) fn author_what_the_branch_lacks(
         project,
         Some(HookSkip::Unreported),
         ActivationMode::Intent,
-        &[],
     )
     .map_err(ActivationFailure::into_error)?;
     for (file, bytes) in stood {
@@ -1913,14 +1906,12 @@ pub(crate) fn author_what_the_branch_lacks(
 fn workweave_intent(
     project: &ProjectName,
     workweave_dir: &Path,
-    departing: &[RepoPath],
 ) -> Result<Vec<SkippedEffect>, ActivationFailure> {
     activate_in_phases(
         workweave_dir,
         project,
         Some(HookSkip::Reported(SkipReason::InsideWorkweave)),
         ActivationMode::Intent,
-        departing,
     )
 }
 
@@ -3296,26 +3287,9 @@ pub fn verify_surfacing(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> Vec<crate::integration::Issue> {
-    verify_surfacing_through(
-        project_vcs,
-        &crate::views::Views::new(),
-        root,
-        project,
-        manifest,
-    )
-}
-
-/// [`verify_surfacing`], asking `views` which directories are checkouts.
-pub fn verify_surfacing_through(
-    project_vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    root: &Path,
-    project: &ProjectName,
-    manifest: &Manifest,
-) -> Vec<crate::integration::Issue> {
     use crate::integration::{Issue, IssueKind, IssueSource, Severity};
 
-    let session = WorkspaceSession::through(root, views);
+    let session = WorkspaceSession::new(root);
     let sites = SurfacingSites::of(root);
     let presents_project = observe_root(root)
         .as_ref()
