@@ -85,7 +85,10 @@ fn workweave() -> WorkweaveId {
 /// settings, and two sub-kind enums (`$ref` into a nested `oneOf`).
 fn corpus() -> Vec<CheckViolation> {
     vec![
-        CheckViolation::OrphanedClone { path: repo() },
+        CheckViolation::OrphanedClone {
+            path: repo(),
+            workweave: None,
+        },
         CheckViolation::Pin {
             project: project(),
             repo: repo(),

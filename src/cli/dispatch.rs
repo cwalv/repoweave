@@ -1851,6 +1851,12 @@ pub fn run() -> anyhow::Result<()> {
                 )?;
             }
             let scope = check::Scope::from_all_flag(all);
+            let ctx = match (all, &ctx.checkout) {
+                (true, crate::workspace::Checkout::Workweave { .. }) if !locked => {
+                    WorkspaceContext::resolve_unbound(ctx.primary_path())?
+                }
+                _ => ctx,
+            };
             let verdict = if locked {
                 check::run_check_locked(&ctx)?
             } else if json {

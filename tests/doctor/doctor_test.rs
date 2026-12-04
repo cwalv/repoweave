@@ -1085,6 +1085,7 @@ mod doctor_json {
         let violations = vec![
             CheckViolation::OrphanedClone {
                 path: RepoPath::new("github/a/b").expect("known-safe literal"),
+                workweave: None,
             },
             CheckViolation::Pin {
                 project: ProjectName::new("p").unwrap(),

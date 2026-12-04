@@ -225,7 +225,9 @@ down, and only a filesystem that actually folds them will report them.
 ### `orphaned-clone`
 
 **Error. Report-only.** A directory under a registry path that no project's
-`rwv.toml` lists. rwv will not remove a directory it was never told about.
+`rwv.toml` lists. rwv will not remove a directory it was never told about. In a
+workweave it is a clone that workweave's own project does not list, and the
+finding carries the workweave.
 
 **What to do:** to register it, move it to the path its origin URL places it
 at under the primary weave root (the canonical path

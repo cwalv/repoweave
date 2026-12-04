@@ -27,8 +27,12 @@ use std::path::{Path, PathBuf};
 /// makes results testable without touching the filesystem.
 #[derive(Debug, Clone)]
 pub enum CheckViolation {
-    /// A directory under a registry path not listed in any project's `rwv.toml`.
-    OrphanedClone { path: RepoPath },
+    /// A directory under a registry path not listed in any project's `rwv.toml`,
+    /// or, in a workweave, not listed in that workweave's project's.
+    OrphanedClone {
+        path: RepoPath,
+        workweave: Option<WorkweaveId>,
+    },
 
     /// A VCS repo under a top-level directory that is neither a built-in
     /// registry segment nor named by any project manifest under the weave
@@ -2705,6 +2709,8 @@ pub enum ViolationOutput {
     OrphanedClone {
         path: String,
         absolute_path: WirePath,
+        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        workweave: Option<WorkweaveId>,
     },
     UnknownSegmentClone {
         path: String,
@@ -3239,9 +3245,10 @@ impl ViolationOutput {
         }
 
         match violation {
-            CheckViolation::OrphanedClone { path } => Self::OrphanedClone {
-                absolute_path: abs(workspace_dir, &path),
+            CheckViolation::OrphanedClone { path, workweave } => Self::OrphanedClone {
+                absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &path),
                 path: path.to_string(),
+                workweave,
             },
             CheckViolation::UnknownSegmentClone { path } => Self::UnknownSegmentClone {
                 absolute_path: abs(workspace_dir, &path),
@@ -6633,6 +6640,32 @@ fn scan_role_disagreements(
         .collect()
 }
 
+/// An `orphaned-clone` finding for each clone in a workweave that the
+/// workweave's own project does not list.
+fn scan_workweave_orphans(
+    views: &crate::views::Views,
+    ctx: &crate::workspace::WorkspaceContext,
+) -> Vec<CheckViolation> {
+    let mut found = Vec::new();
+    for (id, dir) in crate::workweave::list_workweave_dirs(views, ctx.primary_path()) {
+        let Ok(project) =
+            crate::manifest::Project::from_dir(&project_dir(&dir, &id.project), id.project.clone())
+        else {
+            continue;
+        };
+        let listed: BTreeSet<&RepoPath> = project.manifest.iter_repo_paths().collect();
+        for repo in crate::workspace::scan_repos_on_disk(&dir) {
+            if !listed.contains(&repo) {
+                found.push(CheckViolation::OrphanedClone {
+                    path: repo,
+                    workweave: Some(id.clone()),
+                });
+            }
+        }
+    }
+    found
+}
+
 /// A `history-disagreement` finding for each member the projects in scope
 /// list that two projects' live weave branches record different `history`
 /// for. Every live branch recording one is named, in scope or not.
@@ -8508,6 +8541,7 @@ pub fn find_violations(input: &CheckInput) -> Vec<CheckViolation> {
             if !input.known_repos.contains(repo_path) && !accounted.contains(repo_path) {
                 violations.push(CheckViolation::OrphanedClone {
                     path: repo_path.clone(),
+                    workweave: None,
                 });
             }
         }
@@ -8750,14 +8784,19 @@ impl CheckViolation {
                 first: first.clone(),
                 second: second.clone(),
             }),
-            CheckViolation::OrphanedClone { path } => format!(
-                "orphaned clone: {path} — not listed in any project's rwv.toml; to \
+            CheckViolation::OrphanedClone { path, workweave } => format!(
+                "orphaned clone: {path} — not listed in {}; to \
                      register it, move it to the path its remote's URL places it at under \
                      the primary weave root, unless it already sits there, and run \
                      `rwv member add --adopt` with that path; or remove it with `rwv member \
                      remove {path} --delete`, which refuses while it holds what no remote has \
                      or a remote does not answer; `rwv member remove {path} --delete \
-                     --discard-unpublished` removes it with what no remote is confirmed to hold"
+                     --discard-unpublished` removes it with what no remote is confirmed to hold",
+                match workweave {
+                    None => "any project's rwv.toml".to_owned(),
+                    Some(id) =>
+                        format!("the rwv.toml of project {}, in workweave {id}", id.project),
+                }
             ),
             CheckViolation::UnknownSegmentClone { path } => format!(
                 "unknown-segment clone: {path} — sits under a top-level directory no \
@@ -14852,12 +14891,15 @@ fn collect_doctor_violations(
     violations.extend(scan_role_disagreements(ctx, &input.projects));
     let leftovers = scan_leftover_checkouts(views, ctx, project_scope, &input.projects);
     violations.retain(|v| match v {
-        CheckViolation::OrphanedClone { path } => !leftovers.iter().any(|l| {
+        CheckViolation::OrphanedClone { path, .. } => !leftovers.iter().any(|l| {
             matches!(l, CheckViolation::WorkweaveDrift { workweave: None, repo, .. } if repo == path)
         }),
         _ => true,
     });
     violations.extend(leftovers);
+    if *reach == Reach::Weave {
+        violations.extend(scan_workweave_orphans(views, ctx));
+    }
     violations.extend(scan_ignored_manifest_keys(&input.projects));
     let mut unjudged: Vec<String> = Vec::new();
     let mut unrecorded: Vec<UnrecordedCheckout> = Vec::new();

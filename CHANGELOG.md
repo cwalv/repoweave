@@ -14,8 +14,12 @@ so the upgrade guide said to run it in every workweave. It now reports the
 integration findings of the primary and of every workweave, each led by where it
 is (`primary:` or `<project>--<name>:`), from wherever it runs; `--fix` still
 repairs only the workspace it runs in. The upgrade guide's step 5 is one run.
-The clone that keeps a project's workweave index is also opened once per run
-instead of once per workweave read.
+`rwv doctor --all` is the whole weave wherever it runs: in a workweave it now
+resolves from the primary and loads every project, and `orphaned-clone` is
+judged per workweave, a workweave's stray clone against that workweave's own
+project, and carries a `workweave` field in `--json`. The clone that keeps a
+project's workweave index is also opened once per run instead of once per
+workweave read.
 
 ### `rwv doctor` reads the part of the weave its scope names
 

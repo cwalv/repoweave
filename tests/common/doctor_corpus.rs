@@ -329,7 +329,7 @@ pub fn case_token(v: &CheckViolation) -> String {
 /// not `Clone`, and both renderers consume what they are handed.
 pub fn corpus() -> Vec<CheckViolation> {
     let mut v = vec![
-        CheckViolation::OrphanedClone { path: repo() },
+        CheckViolation::OrphanedClone { path: repo(), workweave: None },
         CheckViolation::UnknownSegmentClone { path: repo() },
         CheckViolation::DanglingReference {
             project: project(),

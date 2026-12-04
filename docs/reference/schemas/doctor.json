@@ -1402,6 +1402,13 @@
             },
             "path": {
               "type": "string"
+            },
+            "workweave": {
+              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         },

@@ -247,20 +247,34 @@ fn doctor_all_reports_the_integration_findings_of_every_workweave() {
     );
 }
 
-/// `--all` run in a seat reports the integration findings of the primary and
-/// of every other workweave too, each led by where it is, and its own unled.
+/// `--all` run in a seat is the whole weave's, as from the primary: it finds a
+/// defect in another project's workweave, reports the integration findings of
+/// every workweave, and judges each workweave's stray clones against that
+/// workweave's own project; a bare run in the seat reads none of it.
 #[test]
-fn doctor_all_in_a_seat_reports_the_integration_findings_of_the_rest_of_the_weave() {
+fn doctor_all_in_a_seat_is_the_whole_weave() {
     let w = weave_of(Seed::default().history("linear").integration());
+    edit_member(&w.other_project, Repo::Lib);
+    let stray = common::under(&w.other_project, "local/acme/stray");
+    std::fs::create_dir_all(&stray).unwrap();
+    common::git_in(&stray, &["init", "-q"]);
+
+    let found = kinds(&w.sb, &w.seat, &["--all"]);
+    for (kind, workweave) in [
+        ("working-tree-drift", "proj2--w1"),
+        ("orphaned-clone", "proj2--w1"),
+    ] {
+        assert!(
+            found.iter().any(|(k, ww)| k == kind && ww == workweave),
+            "{kind} in {workweave}: {found:?}"
+        );
+    }
     let all = issue_messages(&w.sb, &w.seat, &["--all"]);
-    for name in ["proj--w2: ", "proj2--w1: "] {
+    for name in ["proj--w1: ", "proj--w2: ", "proj2--w1: "] {
         assert!(all.iter().any(|m| m.starts_with(name)), "{name}: {all:?}");
     }
-    assert!(
-        all.iter().any(|m| m.starts_with("vscode-workspace")),
-        "its own: {all:?}"
-    );
-    assert!(!all.iter().any(|m| m.starts_with("proj--w1: ")), "{all:?}");
+    let bare = kinds(&w.sb, &w.seat, &[]);
+    assert!(!bare.iter().any(|(_, ww)| ww == "proj2--w1"), "{bare:?}");
 }
 
 /// The clone that keeps a project's workweave index is opened once per run,
