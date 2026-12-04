@@ -359,7 +359,7 @@ fn sources(
             let elsewhere = view
                 .as_ref()
                 .and_then(|view| view.commit_recorded_at(&w))
-                .map_or(true, |head| head != *at);
+                .is_none_or(|head| head != *at);
             let secondary = !primary.as_deref().is_some_and(|p| same(p, &w));
             (elsewhere, secondary, w)
         })
