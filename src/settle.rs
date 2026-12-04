@@ -256,7 +256,7 @@ pub fn unsettled(vcs: &dyn Vcs, member: &Path, role: Role) -> anyhow::Result<usi
         .count())
 }
 
-/// What an operation's savepoint says of a member's checkout.
+/// What the operation's own record says of a member's checkout.
 pub enum MovedFrom {
     /// The operation took none: it wrote nothing in the checkout.
     Untouched,

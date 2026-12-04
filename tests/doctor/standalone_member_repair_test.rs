@@ -147,6 +147,9 @@ fn tree_bytes(root: &Path) -> BTreeMap<PathBuf, (&'static str, u32, Vec<u8>)> {
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
+            if path.ends_with(".git/rwv-settled") {
+                continue;
+            }
             let meta = std::fs::symlink_metadata(&path).unwrap();
             #[cfg(unix)]
             let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions());
