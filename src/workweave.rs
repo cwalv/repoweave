@@ -4542,7 +4542,7 @@ pub(crate) fn require_saved(
     let Some(crate::vcs::RecordKey::Op { op, .. }) = key else {
         return Ok(());
     };
-    let on = views.on(vcs, dir)?;
+    let on = views.checkout(vcs, dir)?.on.clone();
     let saved = match views
         .store(vcs, dir)?
         .saved_checkout(&crate::op_state::SavepointKey::Op(op.clone()))
