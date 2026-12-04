@@ -202,6 +202,47 @@ fn delete_refuses_over_untracked_work_in_a_checkout_no_member_covers() {
     );
 }
 
+/// Each line the refusal prints for a checkout no member covers, a template
+/// with a `<placeholder>` aside, runs as printed from the weave, and the last
+/// of them deletes the workweave.
+#[test]
+fn the_lines_printed_over_untracked_work_in_an_unnamed_checkout_run_as_printed() {
+    let weave = weave();
+    let s1 = seat_with_a_stranded_dirty_checkout(&weave);
+
+    let out = delete(&weave, &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let printed: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("rwv ") || line.starts_with("git "))
+        .filter(|line| !line.contains('<'))
+        .filter(|line| {
+            !line.starts_with("rwv explain") && !line.starts_with("rwv workweave delete: ")
+        })
+        .collect();
+    assert!(!printed.is_empty(), "{stderr}");
+    for line in printed {
+        assert!(!line.contains(OUTSIDE), "{line}");
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", line]).current_dir(&weave.root);
+        for var in common::GIT_ENV_VARS {
+            command.env_remove(var);
+        }
+        command
+            .envs(common::git_config_env(&[]))
+            .env("PATH", common::path_finding_this_rwv());
+        let ran = command.output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{line}: {}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+    assert!(!s1.exists());
+}
+
 #[test]
 fn discard_uncommitted_waives_the_unlisted_checkout_too() {
     let weave = weave();
