@@ -126,20 +126,14 @@ pub fn holds_from(path: &Path) -> bool {
     beside(path).is_some_and(|trash| abandoned_in(&trash).iter().any(|from| from == path))
 }
 
-/// Every trash under the weave at `primary` that holds something: beside the
-/// member checkouts of the primary and of each workweave, and in each
-/// directory workweaves are made in.
-pub fn abandoned(primary: &Path) -> Vec<(PathBuf, Vec<PathBuf>)> {
-    let mut roots = vec![primary.to_path_buf()];
+/// Every trash that holds something: beside the member checkouts of each of
+/// `roots`, and in each directory the `workweaves` among them are made in.
+pub fn abandoned(roots: Vec<PathBuf>, workweaves: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
+    let mut roots = roots;
     let mut places: Vec<PathBuf> = Vec::new();
-    for project in crate::workspace::discover_projects(primary) {
-        if let Ok(Some(index)) = crate::workweave_index::read(primary, &project) {
-            for workweave in index.workweaves.values() {
-                let dir = workweave.path.as_path().to_path_buf();
-                places.extend(dir.parent().map(Path::to_path_buf));
-                roots.push(dir);
-            }
-        }
+    for dir in workweaves {
+        places.extend(dir.parent().map(Path::to_path_buf));
+        roots.push(dir.clone());
     }
     for root in roots {
         places.push(root.clone());

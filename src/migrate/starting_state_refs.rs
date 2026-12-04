@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 /// Every repo of the primary that holds a store: each project's own, then
 /// each member its manifest declares.
-fn repos(primary: &Path) -> Vec<(PathBuf, Box<dyn Vcs>)> {
+fn repos(primary: &Path, reach: &crate::reach::Reach) -> Vec<(PathBuf, Box<dyn Vcs>)> {
     let mut found: Vec<(PathBuf, Box<dyn Vcs>)> = Vec::new();
-    for project in crate::workspace::discover_projects(primary) {
+    for project in reach.projects(primary) {
         let dir = crate::workspace::project_dir(primary, &project);
         if !dir.is_dir() {
             continue;
@@ -44,8 +44,12 @@ fn earlier_in(views: &crate::views::Views, dir: &Path, vcs: &dyn Vcs) -> Vec<Unc
         .unwrap_or_default()
 }
 
-pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
-    repos(primary)
+pub(super) fn sites(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    repos(primary, reach)
         .into_iter()
         .filter(|(dir, vcs)| !earlier_in(views, dir, vcs.as_ref()).is_empty())
         .map(|(dir, _)| Unmigrated::at(Earlier::Arm(Arm::StartingStateRefs), &dir, Standing::ToDo))
@@ -54,7 +58,7 @@ pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrat
 
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
     let held = hold::current(primary);
-    for (dir, vcs) in repos(primary) {
+    for (dir, vcs) in repos(primary, &crate::reach::Reach::Weave) {
         let refs = earlier_in(views, &dir, vcs.as_ref());
         if refs.is_empty() {
             continue;

@@ -38,10 +38,10 @@ fn standing_on(
 /// and the branch of each workweave the index records, a feature onto the
 /// branch its recorded parent workspace stands on. Parents come before the
 /// branches that name them.
-fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
+fn sites(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reach) -> Vec<Site> {
     let vcs = crate::vcs::project_vcs();
     let mut found = Vec::new();
-    for project in crate::workspace::discover_projects(primary) {
+    for project in reach.projects(primary) {
         let Some((dir, root)) = standing_on(vcs.as_ref(), views, &project, primary) else {
             continue;
         };
@@ -50,7 +50,24 @@ fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
             .flatten();
         let mut standing: Vec<(PathBuf, BranchName)> = vec![(primary.to_path_buf(), root.clone())];
         let mut entries = Vec::new();
-        for entry in index.iter().flat_map(|index| index.workweaves.values()) {
+        let seat = match reach {
+            crate::reach::Reach::Seat { dir, .. } => index
+                .iter()
+                .flat_map(|index| index.workweaves.values())
+                .find(|entry| entry.path.same_directory(dir)),
+            _ => None,
+        };
+        let reads = |entry: &crate::workweave_index::IndexedWorkweave| match reach {
+            crate::reach::Reach::Seat { .. } => seat.is_some_and(|seat| {
+                std::ptr::eq(seat, entry) || seat.parent.same_directory(entry.path.as_path())
+            }),
+            _ => true,
+        };
+        for entry in index
+            .iter()
+            .flat_map(|index| index.workweaves.values())
+            .filter(|entry| reads(entry))
+        {
             if let Some((_, branch)) =
                 standing_on(vcs.as_ref(), views, &project, entry.path.as_path())
             {
@@ -75,7 +92,12 @@ fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
                 depth: 0,
             });
         }
-        for entry in entries {
+        for entry in entries.into_iter().filter(|entry| {
+            matches!(
+                reach,
+                crate::reach::Reach::Weave | crate::reach::Reach::Project(_)
+            ) || seat.is_some_and(|seat| std::ptr::eq(seat, *entry))
+        }) {
             let Some(branch) = branch_of(entry.path.as_path()) else {
                 continue;
             };
@@ -138,13 +160,17 @@ pub(super) fn recognizes(dir: &Path, branch: &str) -> bool {
         return false;
     };
     let views = crate::views::Views::new();
-    sites(&views, &primary)
+    sites(&views, &primary, &crate::reach::Reach::Weave)
         .iter()
         .any(|site| site.branch.as_str() == branch)
 }
 
-pub(super) fn sites_found(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
-    sites(views, primary)
+pub(super) fn sites_found(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    sites(views, primary, reach)
         .into_iter()
         .map(|site| {
             Unmigrated::at(
@@ -158,7 +184,7 @@ pub(super) fn sites_found(views: &crate::views::Views, primary: &Path) -> Vec<Un
 
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
     let vcs = crate::vcs::project_vcs();
-    for site in sites(views, primary) {
+    for site in sites(views, primary, &crate::reach::Reach::Weave) {
         let dir = crate::workspace::project_dir(&site.workspace, &site.project);
         if let Some(clear) = hold::current(&site.workspace) {
             super::withheld(

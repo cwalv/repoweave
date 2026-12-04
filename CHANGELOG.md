@@ -6,6 +6,25 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### `rwv doctor` reads the part of the weave its scope names
+
+A bare `rwv doctor` in a workweave read the primary, every sibling workweave and
+every other project's checkouts, then dropped from the report what was out of
+scope: it cost what `--all` cost, in a weave where one other project held twenty
+workweaves, thirty-seven seconds of `git status`. What a run reads now follows
+its scope. A bare run in a workweave reads that workweave's checkouts of the
+active project; in the primary, the primary's and those of each workweave of the
+active project; `--all` reads the weave. A run still reads the weave where a
+finding is judged against it: the history and pins other projects record for a
+member the project lists, the operation records that decide whether a starting
+state is orphaned, and the workweave registry of the project.
+
+Two findings change what they cover. `unmigrated` was reported for every site in
+the weave whatever the scope; it is now reported for the sites in what the run
+reads, as every other finding is, and `rwv doctor --migrate` still migrates the
+weave. A bare run in a workweave no longer reports a sibling workweave's
+findings or the primary's: `rwv doctor` in the primary, or `--all`, reports them.
+
 ### Breaking: the `provenance` sub-kind `origin-url-mismatch` is `remote-url-mismatch`
 
 The finding fires when none of a clone's remotes names the remote the
@@ -73,7 +92,7 @@ Nothing is run for you that is a choice: the trunk's `history`, the discard of a
 
 ### Breaking: finding kinds and sub-kinds that name an earlier release's state are `unmigrated`
 
-`rwv doctor` reports the state of every migration arm as one kind, [`unmigrated`](docs/reference/doctor-findings.md#unmigrated), whose `sub_kind` is the arm's token: `marker-name`, `index-path`, `member-keys`, `discard-unrecognized`, `lock-driver`, `digests-format`, `op-record-schema`, `starting-state-refs`, `branch-records`, `history-unset`, and `below-floor` for state only a release below the floor wrote. It is itemized under `--kind unmigrated` and reported weave-wide whatever `--all` says. A script that branches on `kind` or `sub_kind` in `rwv doctor --json` reads these in place of the ones it replaces, none of which is emitted any more:
+`rwv doctor` reports the state of every migration arm as one kind, [`unmigrated`](docs/reference/doctor-findings.md#unmigrated), whose `sub_kind` is the arm's token: `marker-name`, `index-path`, `member-keys`, `discard-unrecognized`, `lock-driver`, `digests-format`, `op-record-schema`, `starting-state-refs`, `branch-records`, `history-unset`, and `below-floor` for state only a release below the floor wrote. It is itemized under `--kind unmigrated`. A script that branches on `kind` or `sub_kind` in `rwv doctor --json` reads these in place of the ones it replaces, none of which is emitted any more:
 
 | Replaced | Now |
 |---|---|

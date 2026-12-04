@@ -7,6 +7,7 @@
 //! module names an arm or branches on a release number.
 
 use crate::path_spelling::WirePath;
+use crate::reach::Reach;
 use crate::refusal::RefusalKind;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -668,33 +669,38 @@ fn floor_refusal(sites: &[(&'static Row, PathBuf)]) -> anyhow::Error {
 
 /// Every place under the weave whose primary is `primary` that holds state an
 /// earlier release wrote. Reads only.
-pub fn scan(primary: &Path) -> Vec<Unmigrated> {
-    scan_in(LEDGER, primary)
+pub fn scan(primary: &Path, reach: &crate::reach::Reach) -> Vec<Unmigrated> {
+    scan_in(LEDGER, primary, reach)
 }
 
-fn scan_in(ledger: &'static [Row], primary: &Path) -> Vec<Unmigrated> {
+fn scan_in(ledger: &'static [Row], primary: &Path, reach: &crate::reach::Reach) -> Vec<Unmigrated> {
     let views = crate::views::Views::new();
-    let mut found = floor_sites(ledger, &views, primary)
+    let mut found = floor_sites(ledger, &views, primary, reach)
         .into_iter()
         .map(|(row, place)| Unmigrated::at(Earlier::BelowFloor(row), &place, Standing::ToDo))
         .collect::<Vec<_>>();
     for arm in Arm::ALL {
-        found.extend(arm_sites(&views, primary, arm));
+        found.extend(arm_sites(&views, primary, arm, reach));
     }
     found
 }
 
-fn arm_sites(views: &crate::views::Views, primary: &Path, arm: Arm) -> Vec<Unmigrated> {
+fn arm_sites(
+    views: &crate::views::Views,
+    primary: &Path,
+    arm: Arm,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
     match arm {
-        Arm::MarkerName => marker_name::sites(views, primary),
-        Arm::IndexPath => index_path::sites(primary),
-        Arm::MemberKeys | Arm::DiscardUnrecognized => content::sites(views, primary, arm),
-        Arm::LockDriver => lock_driver::sites(views, primary),
-        Arm::DigestsFormat => digests_format::sites(views, primary),
-        Arm::OpRecordSchema => op_record::sites(views, primary),
-        Arm::StartingStateRefs => starting_state_refs::sites(views, primary),
-        Arm::BranchRecords => branch_records::sites_found(views, primary),
-        Arm::HistoryUnset => history_unset::sites_found(views, primary),
+        Arm::MarkerName => marker_name::sites(views, primary, reach),
+        Arm::IndexPath => index_path::sites(primary, reach),
+        Arm::MemberKeys | Arm::DiscardUnrecognized => content::sites(views, primary, arm, reach),
+        Arm::LockDriver => lock_driver::sites(views, primary, reach),
+        Arm::DigestsFormat => digests_format::sites(views, primary, reach),
+        Arm::OpRecordSchema => op_record::sites(views, primary, reach),
+        Arm::StartingStateRefs => starting_state_refs::sites(views, primary, reach),
+        Arm::BranchRecords => branch_records::sites_found(views, primary, reach),
+        Arm::HistoryUnset => history_unset::sites_found(views, primary, reach),
     }
 }
 
@@ -702,13 +708,11 @@ fn floor_sites(
     ledger: &'static [Row],
     views: &crate::views::Views,
     primary: &Path,
+    reach: &crate::reach::Reach,
 ) -> Vec<(&'static Row, PathBuf)> {
     let mut found = Vec::new();
-    for project in crate::workspace::discover_projects(primary) {
-        let roots = std::iter::once(primary.to_path_buf()).chain(
-            crate::workweave::linked_workspace_roots(views, primary, &project),
-        );
-        for root in roots {
+    for project in reach.projects(primary) {
+        for root in reach.workspaces_of(views, primary, &project) {
             let path = crate::workspace::project_dir(&root, &project)
                 .join(crate::manifest::Manifest::FILE_NAME);
             let Ok(text) = std::fs::read_to_string(&path) else {
@@ -719,7 +723,7 @@ fn floor_sites(
             }
         }
     }
-    found.extend(pre_flat::sites(ledger, views, primary));
+    found.extend(pre_flat::sites(ledger, views, primary, reach));
     found
 }
 
@@ -733,18 +737,18 @@ pub fn run(from: &Path) -> anyhow::Result<crate::check::Verdict> {
 
 fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check::Verdict> {
     let views = crate::views::Views::new();
-    let below = floor_sites(ledger, &views, primary);
+    let below = floor_sites(ledger, &views, primary, &Reach::Weave);
     if !below.is_empty() {
         return Err(floor_refusal(&below));
     }
     let had = Arm::ALL
         .iter()
-        .any(|arm| !arm_sites(&views, primary, *arm).is_empty());
+        .any(|arm| !arm_sites(&views, primary, *arm, &Reach::Weave).is_empty());
     for arm in Arm::ALL {
         let blocker = waiting_on(&views, primary, arm);
         match blocker {
             Some(dep) => {
-                for site in arm_sites(&views, primary, arm) {
+                for site in arm_sites(&views, primary, arm, &Reach::Weave) {
                     outln!(
                         "[withheld] {}: {}: waiting on {}\n  rwv doctor --migrate",
                         arm.token(),
@@ -766,7 +770,7 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
             },
         }
     }
-    let remaining = scan_in(ledger, primary);
+    let remaining = scan_in(ledger, primary, &Reach::Weave);
     if remaining.is_empty() {
         if !had {
             outln!("rwv doctor --migrate: nothing from an earlier release to migrate");
@@ -798,7 +802,7 @@ fn waiting_on(views: &crate::views::Views, primary: &Path, arm: Arm) -> Option<A
             continue;
         }
         seen.push(dep);
-        if !arm_sites(views, primary, dep).is_empty() {
+        if !arm_sites(views, primary, dep, &Reach::Weave).is_empty() {
             return Some(dep);
         }
         pending.extend_from_slice(dep.after());
@@ -901,8 +905,9 @@ pub fn finding_entry() -> String {
         .collect::<String>();
     format!(
         "### `unmigrated`\n\nState an earlier release wrote, which this release does not \
-         read until `rwv doctor --migrate` has migrated it. Every site is reported weave-wide, \
-         whatever `--all` says, because the remedy is. Each sub-kind is an arm of \
+         read until `rwv doctor --migrate` has migrated it. Every site in the part of the weave \
+         the run reads is reported: a bare run reads the active project in the workspace it runs \
+         in, `--all` the weave. Each sub-kind is an arm of \
          [the migration reference](./migrations.md); `below-floor` is state older than any \
          arm migrates.\n\n**What to do:** run `rwv doctor --migrate`. It runs from the \
          primary or from inside any workweave, and `rwv doctor --fix` never runs it.\n{sub_kinds}\n\

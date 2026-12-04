@@ -146,8 +146,8 @@ fn migrate_refuses_every_other_flag_and_writes_nothing() {
     assert!(dirs.iter().all(|dir| dir.join(".rwv-workweave").exists()));
 }
 
-/// Plain `rwv doctor` reports each place a migration finds, weave-wide
-/// whatever `--all` says, and `--fix` migrates none of it.
+/// Plain `rwv doctor` reports each place a migration finds in the projects it
+/// reads, `--all` those of the weave, and `--fix` migrates none of it.
 #[test]
 fn doctor_reports_what_migrate_migrates_and_fix_leaves_it() {
     let tmp = common::tempdir().unwrap();
@@ -158,15 +158,19 @@ fn doctor_reports_what_migrate_migrates_and_fix_leaves_it() {
     kinds.sort();
     kinds.dedup();
     assert_eq!(kinds, ["index-path", "marker-name"]);
-    let scoped = doctor(&ws, &["--json", "--project", "docs-site"]);
-    let doc: serde_json::Value = serde_json::from_slice(&scoped.stdout).unwrap();
-    assert!(
+    let reported_in = |project: &str| {
+        let scoped = doctor(&ws, &["--json", "--project", project]);
+        let doc: serde_json::Value = serde_json::from_slice(&scoped.stdout).unwrap();
         doc["violations"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|v| v["kind"] == "unmigrated"),
-        "reported whatever project is in scope"
+            .any(|v| v["kind"] == "unmigrated")
+    };
+    assert!(reported_in("web-app"), "reported for the project in scope");
+    assert!(
+        !reported_in("docs-site"),
+        "state of a project out of scope is read only under `--all`"
     );
 
     let before = every_file(tmp.path());

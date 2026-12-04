@@ -750,7 +750,8 @@ pub enum Commands {
         #[arg(long, conflicts_with_all = ["locked", "fix"])]
         json: bool,
         /// Scan all projects and run weave-wide checks (orphan detection, cross-project stale locks, etc.).
-        /// By default only the active project is checked.
+        /// By default only the active project is checked, in the workspace doctor runs in: a workweave
+        /// reads itself, the primary reads itself and the project's workweaves.
         #[arg(long)]
         all: bool,
         /// With `--fix`, relink the workweave checkout at this path (repeatable) whose

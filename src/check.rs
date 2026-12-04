@@ -10,6 +10,7 @@ use crate::manifest::{
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::{CanonicalPath, WirePath};
+use crate::reach::Reach;
 use crate::refusal::{refusal, RefusalKind};
 use crate::vcs::{CommitId, Holds, LeftBehind, PathStanding, ResolvedRevisionId, VcsError};
 use crate::workspace::{project_dir, project_rel_path, projects_dir, PointerContent, Resolution};
@@ -262,7 +263,7 @@ pub enum CheckViolation {
     },
 
     /// State an earlier release wrote, which `rwv doctor --migrate` migrates,
-    /// or older than any arm migrates. Reported weave-wide.
+    /// or older than any arm migrates.
     Unmigrated { site: crate::migrate::Unmigrated },
 
     /// A workweave index that exists but does not parse, so nothing derived from it is evaluated: the
@@ -3963,12 +3964,12 @@ fn nested_workweave_findings(ws_root: &Path, dir: &Path) -> Vec<CheckViolation> 
     found
 }
 
-fn workweave_containers_for_scan(ws_root: &Path) -> BTreeSet<CanonicalPath> {
+fn workweave_containers_for_scan(ws_root: &Path, reach: &Reach) -> BTreeSet<CanonicalPath> {
     let mut containers = BTreeSet::new();
     containers.insert(CanonicalPath::of(&crate::workweave_index::default_basedir(
         ws_root,
     )));
-    for project in crate::workspace::discover_projects(ws_root) {
+    for project in reach.projects(ws_root) {
         if let Ok(Some(idx)) = crate::workweave_index::read(ws_root, &project) {
             if let Some(basedir) = idx.basedir {
                 containers.insert(basedir);
@@ -4207,6 +4208,7 @@ fn scan_unreadable_owned_state(ws_root: &Path) -> Vec<CheckViolation> {
 fn scan_registry_reconciliation(
     views: &crate::views::Views,
     ws_root: &Path,
+    reach: &Reach,
 ) -> Vec<CheckViolation> {
     let mut violations = Vec::new();
 
@@ -4219,7 +4221,7 @@ fn scan_registry_reconciliation(
     let primary = CanonicalPath::of(ws_root);
     let mut unreadable_index_projects: std::collections::HashSet<String> =
         std::collections::HashSet::new();
-    for project in crate::workspace::discover_projects(ws_root) {
+    for project in reach.projects(ws_root) {
         let old = crate::workweave_index::old_path_file(ws_root, &project);
         if old.exists() {
             unreadable_index_projects.insert(project.as_str().to_string());
@@ -4255,6 +4257,11 @@ fn scan_registry_reconciliation(
         };
         for (name, entry) in index.iter().flat_map(|idx| idx.workweaves.iter()) {
             let path = &entry.path;
+            if let Reach::Seat { dir, .. } = reach {
+                if !path.same_directory(dir) {
+                    continue;
+                }
+            }
             let validation =
                 crate::workweave::validate_registry_entry(&primary, &project, path.as_path());
             match validation {
@@ -4345,27 +4352,45 @@ fn scan_registry_reconciliation(
     // not a fact about it — `unreadable-workweave-index` above is.
     let mut seen_orphans = std::collections::HashSet::new();
     let mut seen_duplicates = std::collections::HashSet::new();
-    let linked = crate::workspace::discover_projects(ws_root)
-        .into_iter()
-        .flat_map(|project| {
-            linked_workweaves(views, ws_root, &project)
+    let candidates: Vec<(WorkweaveId, PathBuf)> = match reach {
+        Reach::Seat { project, dir } => crate::workspace::WorkweaveMarker::read(dir)
+            .ok()
+            .flatten()
+            .filter(|marker| marker.project() == project)
+            .map(|marker| {
+                (
+                    WorkweaveId {
+                        project: project.clone(),
+                        name: marker.name().clone(),
+                    },
+                    dir.clone(),
+                )
+            })
+            .into_iter()
+            .collect(),
+        Reach::Weave | Reach::Project(_) => {
+            let linked = reach.projects(ws_root).into_iter().flat_map(|project| {
+                linked_workweaves(views, ws_root, &project)
+                    .into_iter()
+                    .map(move |(marker, dir)| {
+                        (
+                            WorkweaveId {
+                                project: project.clone(),
+                                name: marker.name().clone(),
+                            },
+                            dir,
+                        )
+                    })
+            });
+            let in_containers = workweave_containers_for_scan(ws_root, reach)
                 .into_iter()
-                .map(move |(marker, dir)| {
-                    (
-                        WorkweaveId {
-                            project: project.clone(),
-                            name: marker.name().clone(),
-                        },
-                        dir,
-                    )
-                })
-        });
-    let in_containers = workweave_containers_for_scan(ws_root)
-        .into_iter()
-        .flat_map(|container| {
-            crate::workweave::doctor_scan_container(ws_root, container.as_path())
-        });
-    for (workweave, dir) in linked.chain(in_containers) {
+                .flat_map(|container| {
+                    crate::workweave::doctor_scan_container(ws_root, container.as_path())
+                });
+            linked.chain(in_containers).collect()
+        }
+    };
+    for (workweave, dir) in candidates {
         if unreadable_index_projects.contains(workweave.project.as_str()) {
             continue;
         }
@@ -4467,7 +4492,7 @@ pub(crate) fn workweave_claimants(
                 .get(name)
                 .map(|entry| entry.path.as_path().to_path_buf())
         });
-    let in_containers = workweave_containers_for_scan(ws_root)
+    let in_containers = workweave_containers_for_scan(ws_root, &Reach::Weave)
         .into_iter()
         .filter_map(|container| std::fs::read_dir(container.as_path()).ok())
         .flat_map(|entries| entries.flatten().map(|entry| entry.path()));
@@ -4864,13 +4889,20 @@ pub fn fix_stale_registry_entry(
 /// and dangling-active-project arms already have, and for the same reason —
 /// the evidence that classifies a tree (the registry) lives only at primary,
 /// so there is no per-weave view of it to bind to.
-fn scan_weave_root_identity(primary_root: &Path, active_path: &Path) -> Vec<CheckViolation> {
-    let mut roots: Vec<PathBuf> = vec![primary_root.to_path_buf(), active_path.to_path_buf()];
-    for container in workweave_containers_for_scan(primary_root) {
-        if let Ok(entries) = std::fs::read_dir(container.as_path()) {
-            for e in entries.flatten() {
-                if e.path().is_dir() {
-                    roots.push(e.path());
+fn scan_weave_root_identity(
+    primary_root: &Path,
+    active_path: &Path,
+    reach: &Reach,
+) -> Vec<CheckViolation> {
+    let mut roots: Vec<PathBuf> = vec![active_path.to_path_buf()];
+    if reach.includes_primary() {
+        roots.push(primary_root.to_path_buf());
+        for container in workweave_containers_for_scan(primary_root, reach) {
+            if let Ok(entries) = std::fs::read_dir(container.as_path()) {
+                for e in entries.flatten() {
+                    if e.path().is_dir() {
+                        roots.push(e.path());
+                    }
                 }
             }
         }
@@ -5077,6 +5109,7 @@ fn scan_confusable_siblings(ws_root: &Path, projects: &[Project]) -> Vec<CheckVi
 pub fn scan_workweave_tree_integrity(
     views: &crate::views::Views,
     ws_root: &Path,
+    reach: &Reach,
 ) -> Vec<CheckViolation> {
     let ws_canonical = CanonicalPath::of(ws_root);
 
@@ -5088,12 +5121,19 @@ pub fn scan_workweave_tree_integrity(
     // findings the registry-based design added; the marker-integrity
     // checks that follow are unchanged from the pre-registry era except
     // that they now iterate over every recorded container.
-    violations.extend(scan_registry_reconciliation(views, ws_root));
+    violations.extend(scan_registry_reconciliation(views, ws_root, reach));
 
     // Enumerate every unique container to scan for marker-shape issues.
-    let containers = workweave_containers_for_scan(ws_root);
+    let containers = match reach {
+        Reach::Seat { .. } => BTreeSet::new(),
+        Reach::Weave | Reach::Project(_) => workweave_containers_for_scan(ws_root, reach),
+    };
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    if let Reach::Seat { dir, .. } = reach {
+        seen.insert(CanonicalPath::of(dir));
+        dirs.push(dir.clone());
+    }
     for container in &containers {
         let entries = match std::fs::read_dir(container.as_path()) {
             Ok(e) => e,
@@ -5109,7 +5149,11 @@ pub fn scan_workweave_tree_integrity(
             }
         }
     }
-    for project in crate::workspace::discover_projects(ws_root) {
+    let linked_projects = match reach {
+        Reach::Seat { .. } => Vec::new(),
+        Reach::Weave | Reach::Project(_) => reach.projects(ws_root),
+    };
+    for project in linked_projects {
         for root in linked_roots(views, ws_root, &project) {
             if crate::workspace::unmigratable_marker_detail(&root).is_some()
                 && seen.insert(CanonicalPath::of(&root))
@@ -5828,15 +5872,14 @@ fn scan_clone_topology(
     views: &crate::views::Views,
     ws_root: &Path,
     repo_paths: &BTreeSet<RepoPath>,
+    reach: &Reach,
 ) -> Vec<CheckViolation> {
     let mut violations = Vec::new();
     if repo_paths.is_empty() {
         return violations;
     }
 
-    // Collect every workweave under this weave once; we iterate per-repo
-    // inside the loop.
-    let workweaves = crate::workweave::list_workweave_dirs(views, ws_root);
+    let workweaves = reach.workweaves(views, ws_root);
 
     for repo in repo_paths {
         let canonical_slot = ws_root.join(repo.as_path());
@@ -6002,35 +6045,35 @@ pub fn scan_alignment(
     views: &crate::views::Views,
     ws_root: &Path,
     projects: &[Project],
+    reach: &Reach,
+    accounting: &Result<crate::alignment::Accounting, String>,
     unjudged: &mut Vec<String>,
 ) -> Vec<CheckViolation> {
     let mut out = Vec::new();
-    let accounting = match crate::alignment::Accounting::scan(views, ws_root) {
+    let accounting = match accounting {
         Ok(accounting) => accounting,
         Err(e) => {
             unjudged.push(format!(
-                "what the weave's live branches declare could not be read: {e:#}"
+                "what the weave's live branches declare could not be read: {e}"
             ));
             return out;
         }
     };
+    let workweaves = reach.workweaves(views, ws_root);
     for project in projects {
-        let mut workspaces: Vec<PathBuf> = vec![ws_root.to_path_buf()];
+        let mut workspaces: Vec<PathBuf> = Vec::new();
+        if reach.includes_primary() {
+            workspaces.push(ws_root.to_path_buf());
+        }
         workspaces.extend(
-            crate::workweave::list_workweave_dirs(views, ws_root)
-                .into_iter()
+            workweaves
+                .iter()
                 .filter(|(id, _)| id.project == project.name)
-                .map(|(_, dir)| dir),
+                .map(|(_, dir)| dir.clone()),
         );
         for workspace in workspaces {
             scan_workspace_alignment(
-                views,
-                ws_root,
-                &workspace,
-                project,
-                &accounting,
-                &mut out,
-                unjudged,
+                views, ws_root, &workspace, project, accounting, &mut out, unjudged,
             );
         }
     }
@@ -6306,12 +6349,17 @@ fn workweaves_in_scope(
 
     let workweave_dirs: Vec<PathBuf> = match &ctx.checkout {
         Checkout::Workweave { .. } => vec![ctx.active_path().to_path_buf()],
-        Checkout::Primary { .. } => {
-            crate::workweave::list_workweave_dirs(views, ctx.primary_path())
-                .into_iter()
-                .map(|(_, dir)| dir)
-                .collect()
+        Checkout::Primary { .. } => match project_scope {
+            Some(project) => crate::workweave::list_workweave_dirs_of(
+                views,
+                ctx.primary_path(),
+                std::slice::from_ref(project),
+            ),
+            None => crate::workweave::list_workweave_dirs(views, ctx.primary_path()),
         }
+        .into_iter()
+        .map(|(_, dir)| dir)
+        .collect(),
     };
     workweave_dirs
         .into_iter()
@@ -6589,20 +6637,19 @@ fn scan_role_disagreements(
 /// list that two projects' live weave branches record different `history`
 /// for. Every live branch recording one is named, in scope or not.
 fn scan_history_disagreements(
-    views: &crate::views::Views,
-    ctx: &crate::workspace::WorkspaceContext,
     projects: &[Project],
+    accounting: &Result<crate::alignment::Accounting, String>,
     unjudged: &mut Vec<String>,
 ) -> Vec<CheckViolation> {
     let listed: BTreeSet<&RepoPath> = projects
         .iter()
         .flat_map(|project| project.manifest.iter_repo_paths())
         .collect();
-    let accounting = match crate::alignment::Accounting::scan(views, ctx.primary_path()) {
+    let accounting = match accounting {
         Ok(accounting) => accounting,
         Err(e) => {
             unjudged.push(format!(
-                "the history the weave's live branches record could not be read: {e:#}"
+                "the history the weave's live branches record could not be read: {e}"
             ));
             return Vec::new();
         }
@@ -7284,8 +7331,7 @@ fn scan_state_hygiene(
     repos: &[StateHygieneScanTarget],
     op_state_targets: &[StateHygieneOpStateTarget],
     primary: &Path,
-    moved: &[MovedCheckout],
-    gone: &[GoneWorkweave],
+    stale: &StaleRegistrationFacts,
 ) -> Vec<CheckViolation> {
     let mut violations = Vec::new();
 
@@ -7374,11 +7420,13 @@ fn scan_state_hygiene(
                     continue;
                 }
                 let registered = CanonicalPath::of(&worktree_path);
-                let stands_at = moved
+                let stands_at = stale
+                    .moved()
                     .iter()
                     .find(|checkout| CanonicalPath::of(&checkout.recorded) == registered)
                     .map(|checkout| checkout.stands.clone());
-                let recorded_in = gone
+                let recorded_in = stale
+                    .gone()
                     .iter()
                     .find(|workweave| CanonicalPath::of(&workweave.recorded).contains(&registered))
                     .map(|workweave| workweave.id.clone());
@@ -7991,6 +8039,36 @@ fn registers_under(
         })
 }
 
+/// What classifies a registration of a checkout that is gone: where a moved
+/// workweave now stands and which workweaves are gone. Each is read on first
+/// use, so a weave with no such registration reads neither.
+struct StaleRegistrationFacts<'a> {
+    views: &'a crate::views::Views,
+    ctx: &'a crate::workspace::WorkspaceContext,
+    moved: std::cell::OnceCell<Vec<MovedCheckout>>,
+    gone: std::cell::OnceCell<Vec<GoneWorkweave>>,
+}
+
+impl<'a> StaleRegistrationFacts<'a> {
+    fn new(views: &'a crate::views::Views, ctx: &'a crate::workspace::WorkspaceContext) -> Self {
+        Self {
+            views,
+            ctx,
+            moved: std::cell::OnceCell::new(),
+            gone: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn moved(&self) -> &[MovedCheckout] {
+        self.moved
+            .get_or_init(|| moved_checkouts(self.views, self.ctx))
+    }
+
+    fn gone(&self) -> &[GoneWorkweave] {
+        self.gone.get_or_init(|| gone_workweaves(self.ctx))
+    }
+}
+
 /// A workweave of this weave whose recorded directory is gone.
 pub struct GoneWorkweave {
     pub id: WorkweaveId,
@@ -8032,7 +8110,7 @@ fn moved_checkouts(
     ctx: &crate::workspace::WorkspaceContext,
 ) -> Vec<MovedCheckout> {
     let primary = CanonicalPath::of(ctx.primary_path());
-    let roots = workweave_containers_for_scan(ctx.primary_path())
+    let roots = workweave_containers_for_scan(ctx.primary_path(), &Reach::Weave)
         .into_iter()
         .filter_map(|container| std::fs::read_dir(container.as_path()).ok())
         .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
@@ -11354,7 +11432,7 @@ fn apply_workspace_repairs(
     // Only the registered-workweave arm is repairable — see
     // `WeaveRootIdentityConflictKind` for why the split is not symmetric.
     let identity_conflicts = if repairs(ViolationKind::WeaveRootIdentityConflict) {
-        scan_weave_root_identity(ctx.primary_path(), ctx.active_path())
+        scan_weave_root_identity(ctx.primary_path(), ctx.active_path(), &world.reach)
     } else {
         Vec::new()
     };
@@ -12235,9 +12313,9 @@ pub(crate) fn interrupted_checkout_judgings(
 
 /// The primary weave's clone of every member each project there lists, and
 /// each project repo: the stores every workspace's checkouts link to.
-fn primary_stores(primary: &Path) -> Vec<PathBuf> {
+fn primary_stores(primary: &Path, reach: &Reach) -> Vec<PathBuf> {
     let mut stores = Vec::new();
-    for name in crate::workspace::discover_projects(primary) {
+    for name in reach.projects(primary) {
         let dir = project_dir(primary, &name);
         if let Ok(project) = crate::manifest::Project::from_dir_skip_lock(&dir, name) {
             stores.extend(
@@ -12258,12 +12336,13 @@ fn primary_stores(primary: &Path) -> Vec<PathBuf> {
 fn repair_interrupted_checkout_writes(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
+    reach: &Reach,
     fix_errors: &mut FixErrors,
 ) {
     let vcs = crate::vcs::project_vcs();
     let mut seen = std::collections::HashSet::new();
     let mut stores = vec![ctx.active_path().to_path_buf()];
-    stores.extend(primary_stores(ctx.primary_path()));
+    stores.extend(primary_stores(ctx.primary_path(), reach));
     for store in stores {
         for finding in
             interrupted_checkout_writes(vcs.as_ref(), views, ctx.primary_path(), &store, &mut seen)
@@ -13945,7 +14024,12 @@ pub fn run_check(
             }
         }
         if repairs(ViolationKind::InterruptedCheckoutWrite) {
-            repair_interrupted_checkout_writes(views, ctx, &mut fix_errors);
+            repair_interrupted_checkout_writes(
+                views,
+                ctx,
+                &reach_of(scope, ctx.active_project(), ctx),
+                &mut fix_errors,
+            );
         }
         if repairs(ViolationKind::UnparseableProject) {
             drop_unknown_keys_before_load(views, ctx, project_scope, dropping_unknown_keys);
@@ -14178,6 +14262,7 @@ struct DoctorWorld {
     project_vcs: Box<dyn crate::vcs::Vcs>,
     active_project: Option<crate::manifest::ProjectName>,
     scope: Scope,
+    reach: Reach,
     input: CheckInput,
     unparseable_projects: Vec<UnparseableProject>,
     head_read_failures: Vec<(RepoPath, String)>,
@@ -14204,6 +14289,25 @@ impl DoctorWorld {
             Scope::Weave => None,
             Scope::ActiveProject => self.active_project.as_ref(),
         }
+    }
+}
+
+fn reach_of(
+    scope: Scope,
+    active_project: Option<&ProjectName>,
+    ctx: &crate::workspace::WorkspaceContext,
+) -> Reach {
+    match (scope, active_project, &ctx.checkout) {
+        (Scope::ActiveProject, Some(project), crate::workspace::Checkout::Workweave { .. }) => {
+            Reach::Seat {
+                project: project.clone(),
+                dir: ctx.active_path().to_path_buf(),
+            }
+        }
+        (Scope::ActiveProject, Some(project), crate::workspace::Checkout::Primary { .. }) => {
+            Reach::Project(project.clone())
+        }
+        _ => Reach::Weave,
     }
 }
 
@@ -14244,30 +14348,6 @@ fn load_doctor_world(
     let session = WorkspaceSession::new(&workspace_dir);
     let repos_on_disk = crate::workspace::scan_repos_on_disk(&workspace_dir);
     let active_project: Option<crate::manifest::ProjectName> = ctx.active_project().cloned();
-
-    let mut head_revisions = BTreeMap::new();
-    let mut head_read_failures: Vec<(RepoPath, String)> = Vec::new();
-    let mut detected: BTreeMap<RepoPath, crate::manifest::VcsType> = BTreeMap::new();
-    for repo_path in &repos_on_disk {
-        let abs = workspace_dir.join(repo_path.as_path());
-        let vcs = match crate::manifest::VcsType::opening(&abs) {
-            Ok(Some(vcs_type)) => {
-                detected.insert(repo_path.clone(), vcs_type);
-                crate::vcs::vcs_for(vcs_type)
-            }
-            Ok(None) => continue,
-            Err(e) => {
-                head_read_failures.push((repo_path.clone(), format!("{e:#}")));
-                continue;
-            }
-        };
-        match views.named_head(&*vcs, &abs) {
-            Ok(rev) => {
-                head_revisions.insert(repo_path.clone(), rev);
-            }
-            Err(e) => head_read_failures.push((repo_path.clone(), format!("{e:#}"))),
-        }
-    }
 
     let projects_dir_path = projects_dir(&workspace_dir);
     let projects_dir_read_error = match std::fs::read_dir(&projects_dir_path) {
@@ -14342,6 +14422,34 @@ fn load_doctor_world(
         }
     }
 
+    let mut head_revisions = BTreeMap::new();
+    let mut head_read_failures: Vec<(RepoPath, String)> = Vec::new();
+    let mut detected: BTreeMap<RepoPath, crate::manifest::VcsType> = BTreeMap::new();
+    let reach = reach_of(scope, active_project.as_ref(), ctx);
+    for repo_path in repos_on_disk
+        .iter()
+        .filter(|repo| reach == Reach::Weave || known_repos.contains(*repo))
+    {
+        let abs = workspace_dir.join(repo_path.as_path());
+        let vcs = match crate::manifest::VcsType::opening(&abs) {
+            Ok(Some(vcs_type)) => {
+                detected.insert(repo_path.clone(), vcs_type);
+                crate::vcs::vcs_for(vcs_type)
+            }
+            Ok(None) => continue,
+            Err(e) => {
+                head_read_failures.push((repo_path.clone(), format!("{e:#}")));
+                continue;
+            }
+        };
+        match views.named_head(&*vcs, &abs) {
+            Ok(rev) => {
+                head_revisions.insert(repo_path.clone(), rev);
+            }
+            Err(e) => head_read_failures.push((repo_path.clone(), format!("{e:#}"))),
+        }
+    }
+
     // Orphan detection is weave-wide by construction: a repo is orphaned only
     // if it belongs to *no* project, which a partial load cannot establish,
     // and a project whose manifest did not load may claim any clone.
@@ -14393,7 +14501,8 @@ fn load_doctor_world(
     let mut roots: Vec<PathBuf> = vec![workspace_dir.clone()];
     if let crate::workspace::Checkout::Primary { .. } = &ctx.checkout {
         roots.extend(
-            crate::workweave::list_workweave_dirs(views, ctx.primary_path())
+            reach
+                .workweaves(views, ctx.primary_path())
                 .into_iter()
                 .map(|(_, dir)| dir),
         );
@@ -14419,6 +14528,7 @@ fn load_doctor_world(
         project_vcs: crate::vcs::project_vcs(),
         active_project,
         scope,
+        reach,
         input,
         unparseable_projects,
         head_read_failures,
@@ -14631,6 +14741,7 @@ fn collect_doctor_violations(
     let backends = &world.backends;
     let project_vcs = crate::vcs::project_vcs();
     let project_scope = world.project_scope();
+    let reach = &world.reach;
 
     let mut violations = find_violations(input);
 
@@ -14653,10 +14764,11 @@ fn collect_doctor_violations(
     violations.extend(scan_ignored_manifest_keys(&input.projects));
     let mut unjudged: Vec<String> = Vec::new();
     let mut unrecorded: Vec<UnrecordedCheckout> = Vec::new();
+    let accounting =
+        crate::alignment::Accounting::scan(views, ctx.primary_path()).map_err(|e| format!("{e:#}"));
     violations.extend(scan_history_disagreements(
-        views,
-        ctx,
         &input.projects,
+        &accounting,
         &mut unjudged,
     ));
     violations.extend(scan_pins(views, ctx, world, &mut unjudged));
@@ -14683,6 +14795,7 @@ fn collect_doctor_violations(
     violations.extend(scan_weave_root_identity(
         ctx.primary_path(),
         ctx.active_path(),
+        reach,
     ));
 
     for unparseable in world.unparseable_projects.iter().filter(|p| !p.earlier) {
@@ -14695,12 +14808,16 @@ fn collect_doctor_violations(
     }
 
     violations.extend(
-        crate::migrate::scan(ctx.primary_path())
+        crate::migrate::scan(ctx.primary_path(), reach)
             .into_iter()
             .map(|site| CheckViolation::Unmigrated { site }),
     );
 
-    violations.extend(scan_workweave_tree_integrity(views, ctx.primary_path()));
+    violations.extend(scan_workweave_tree_integrity(
+        views,
+        ctx.primary_path(),
+        reach,
+    ));
     violations.extend(scan_unreadable_owned_state(workspace_dir));
     violations.extend(scan_confusable_siblings(
         ctx.primary_path(),
@@ -14753,16 +14870,17 @@ fn collect_doctor_violations(
         views,
         ctx.primary_path(),
         &input.known_repos,
+        reach,
     ));
 
-    violations.extend(
-        scan_alignment(views, ctx.primary_path(), &input.projects, &mut unjudged)
-            .into_iter()
-            .filter(|v| match (project_scope, v) {
-                (Some(active), CheckViolation::Alignment { project, .. }) => project == active,
-                _ => true,
-            }),
-    );
+    violations.extend(scan_alignment(
+        views,
+        ctx.primary_path(),
+        &input.projects,
+        reach,
+        &accounting,
+        &mut unjudged,
+    ));
 
     // Index-drift and working-tree-drift over every materialized worktree a
     // manifest names, plus — from primary — each workweave's copy. Deduped by
@@ -14784,7 +14902,7 @@ fn collect_doctor_violations(
     }
 
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
-        for (ww, ww_dir) in crate::workweave::list_workweave_dirs(views, ctx.primary_path()) {
+        for (ww, ww_dir) in reach.workweaves(views, ctx.primary_path()) {
             workweave_dirs.insert(ww.clone(), ww_dir.clone());
             for project in &input.projects {
                 for repo_path in project.manifest.iter_repo_paths() {
@@ -14939,11 +15057,10 @@ fn collect_doctor_violations(
         &hygiene_targets,
         &hygiene_op_state_targets,
         ctx.primary_path(),
-        &moved_checkouts(views, ctx),
-        &gone_workweaves(ctx),
+        &StaleRegistrationFacts::new(views, ctx),
     ));
     let mut linked_stores: Vec<PathBuf> = hygiene_targets.iter().map(|t| t.abs.clone()).collect();
-    linked_stores.extend(primary_stores(ctx.primary_path()));
+    linked_stores.extend(primary_stores(ctx.primary_path(), reach));
     let mut linked_seen = std::collections::HashSet::new();
     for store in &linked_stores {
         violations.extend(interrupted_checkout_writes(
@@ -15011,7 +15128,24 @@ fn collect_doctor_violations(
             error: error.clone(),
         });
     }
-    for (trash, trees) in crate::trash::abandoned(ctx.primary_path()) {
+    let (trash_roots, trash_workweaves) = match reach {
+        Reach::Seat { dir, .. } => (Vec::new(), vec![dir.clone()]),
+        Reach::Weave | Reach::Project(_) => (
+            vec![ctx.primary_path().to_path_buf()],
+            reach
+                .projects(ctx.primary_path())
+                .into_iter()
+                .filter_map(|project| {
+                    crate::workweave_index::read(ctx.primary_path(), &project)
+                        .ok()
+                        .flatten()
+                })
+                .flat_map(|index| index.workweaves.into_values())
+                .map(|workweave| workweave.path.as_path().to_path_buf())
+                .collect(),
+        ),
+    };
+    for (trash, trees) in crate::trash::abandoned(trash_roots, &trash_workweaves) {
         violations.push(CheckViolation::AbandonedTrash { trash, trees });
     }
     for dir in &world.project_scan.projectless {

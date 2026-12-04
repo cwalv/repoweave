@@ -32,8 +32,13 @@ fn holding(views: &crate::views::Views, dir: &Path, arm: Arm) -> bool {
         .any(|text| recognizes(arm, text))
 }
 
-pub(super) fn sites(views: &crate::views::Views, primary: &Path, arm: Arm) -> Vec<Unmigrated> {
-    locate::checkouts(views, primary)
+pub(super) fn sites(
+    views: &crate::views::Views,
+    primary: &Path,
+    arm: Arm,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    locate::checkouts(views, primary, reach)
         .into_iter()
         .filter(|checkout| holding(views, &checkout.dir, arm))
         .map(|checkout| {
@@ -50,7 +55,7 @@ pub(super) fn sites(views: &crate::views::Views, primary: &Path, arm: Arm) -> Ve
 /// and one commit each.
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
     let vcs = crate::vcs::project_vcs();
-    for checkout in locate::checkouts(views, primary) {
+    for checkout in locate::checkouts(views, primary, &crate::reach::Reach::Weave) {
         let arms: Vec<Arm> = ARMS
             .into_iter()
             .filter(|arm| holding(views, &checkout.dir, *arm))
@@ -140,7 +145,7 @@ pub(super) fn pending_in(
     workspace: &Path,
 ) -> Option<Arm> {
     let vcs = crate::vcs::project_vcs();
-    locate::checkouts(views, primary)
+    locate::checkouts(views, primary, &crate::reach::Reach::Weave)
         .into_iter()
         .filter(|checkout| checkout.workspace == workspace)
         .filter(|checkout| views.mid_operation(vcs.as_ref(), &checkout.dir).is_none())

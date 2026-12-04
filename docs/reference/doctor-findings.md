@@ -749,7 +749,7 @@ exist nowhere else.
 
 ### `unmigrated`
 
-State an earlier release wrote, which this release does not read until `rwv doctor --migrate` has migrated it. Every site is reported weave-wide, whatever `--all` says, because the remedy is. Each sub-kind is an arm of [the migration reference](./migrations.md); `below-floor` is state older than any arm migrates.
+State an earlier release wrote, which this release does not read until `rwv doctor --migrate` has migrated it. Every site in the part of the weave the run reads is reported: a bare run reads the active project in the workspace it runs in, `--all` the weave. Each sub-kind is an arm of [the migration reference](./migrations.md); `below-floor` is state older than any arm migrates.
 
 **What to do:** run `rwv doctor --migrate`. It runs from the primary or from inside any workweave, and `rwv doctor --fix` never runs it.
 

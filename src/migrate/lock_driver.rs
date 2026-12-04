@@ -8,9 +8,13 @@ pub(super) fn recognizes(setup: crate::vcs::LockDriverSetup) -> bool {
         || setup.definition == LockDriverPart::Superseded
 }
 
-pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
+pub(super) fn sites(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
     let vcs = crate::vcs::project_vcs();
-    locate::checkouts(views, primary)
+    locate::checkouts(views, primary, reach)
         .into_iter()
         .filter(|checkout| {
             crate::lock_driver::driver_state(vcs.as_ref(), views, &checkout.dir)
@@ -26,7 +30,7 @@ pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrat
 
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
     let vcs = crate::vcs::project_vcs();
-    for checkout in locate::checkouts(views, primary) {
+    for checkout in locate::checkouts(views, primary, &crate::reach::Reach::Weave) {
         let Some(setup) = crate::lock_driver::driver_state(vcs.as_ref(), views, &checkout.dir)?
         else {
             continue;

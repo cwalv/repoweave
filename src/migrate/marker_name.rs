@@ -39,14 +39,22 @@ struct Site {
     name: WorkweaveName,
 }
 
-fn sites_of(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
+fn sites_of(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reach) -> Vec<Site> {
     let primary_dir = CanonicalPath::of(primary);
     let mut dirs: BTreeSet<CanonicalPath> = BTreeSet::new();
     let mut containers: BTreeSet<CanonicalPath> = BTreeSet::new();
-    containers.insert(CanonicalPath::of(&crate::workweave_index::default_basedir(
-        primary,
-    )));
-    for project in crate::workspace::discover_projects(primary) {
+    if let crate::reach::Reach::Seat { dir, .. } = reach {
+        dirs.insert(CanonicalPath::of(dir));
+    } else {
+        containers.insert(CanonicalPath::of(&crate::workweave_index::default_basedir(
+            primary,
+        )));
+    }
+    let projects = match reach {
+        crate::reach::Reach::Seat { .. } => Vec::new(),
+        _ => reach.projects(primary),
+    };
+    for project in projects {
         dirs.extend(
             crate::workweave::linked_workspace_roots(views, primary, &project)
                 .iter()
@@ -79,7 +87,7 @@ fn sites_of(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
                 .ok()?;
             let held: Nameless = serde_json::from_str(&text).ok()?;
             let ours = CanonicalPath::of(&held.primary).same_directory(primary_dir.as_path());
-            let listed = crate::workspace::discover_projects(primary).contains(&held.project);
+            let listed = reach.projects(primary).contains(&held.project);
             let name = name_of(&held.primary, &held.project, dir.as_path())?;
             (ours && listed).then(|| Site {
                 dir: dir.as_path().to_path_buf(),
@@ -91,8 +99,12 @@ fn sites_of(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
         .collect()
 }
 
-pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
-    sites_of(views, primary)
+pub(super) fn sites(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    sites_of(views, primary, reach)
         .into_iter()
         .map(|site| {
             Unmigrated::at(
@@ -105,7 +117,7 @@ pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrat
 }
 
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
-    for site in sites_of(views, primary) {
+    for site in sites_of(views, primary, &crate::reach::Reach::Weave) {
         let name = site.name.clone();
         let marker =
             WorkweaveMarker::new(primary, site.project.clone(), name.clone(), &site.parent);

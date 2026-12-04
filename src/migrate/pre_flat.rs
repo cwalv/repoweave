@@ -6,9 +6,10 @@ pub(super) fn sites(
     ledger: &'static [Row],
     views: &crate::views::Views,
     primary: &Path,
+    reach: &crate::reach::Reach,
 ) -> Vec<(&'static Row, PathBuf)> {
     let mut found = Vec::new();
-    for project in crate::workspace::discover_projects(primary) {
+    for project in reach.projects(primary) {
         let Ok(Some(index)) = crate::workweave_index::read_current(primary, &project) else {
             continue;
         };

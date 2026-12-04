@@ -29,8 +29,12 @@ pub(super) fn transform(text: &str) -> Option<String> {
     serde_json::to_string_pretty(&current).ok()
 }
 
-pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
-    locate::checkouts(views, primary)
+pub(super) fn sites(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    locate::checkouts(views, primary, reach)
         .into_iter()
         .filter(|checkout| {
             ledger_path(&checkout.dir)
@@ -48,7 +52,7 @@ pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrat
 }
 
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
-    for checkout in locate::checkouts(views, primary) {
+    for checkout in locate::checkouts(views, primary, &crate::reach::Reach::Weave) {
         let path = ledger_path(&checkout.dir);
         if !path.read_to_string().is_ok_and(|text| recognizes(&text)) {
             continue;

@@ -59,13 +59,14 @@ pub(super) struct Checkout {
 
 /// Every checkout of every project in the weave: the primary's, then each
 /// workspace a checkout of the project's clone is registered in.
-pub(super) fn checkouts(views: &crate::views::Views, primary: &Path) -> Vec<Checkout> {
+pub(super) fn checkouts(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Checkout> {
     let mut found = Vec::new();
-    for project in crate::workspace::discover_projects(primary) {
-        let roots = std::iter::once(primary.to_path_buf()).chain(
-            crate::workweave::linked_workspace_roots(views, primary, &project),
-        );
-        for workspace in roots {
+    for project in reach.projects(primary) {
+        for workspace in reach.workspaces_of(views, primary, &project) {
             let dir = crate::workspace::project_dir(&workspace, &project);
             if dir.is_dir() {
                 found.push(Checkout { workspace, dir });

@@ -16,6 +16,7 @@ mod doctor_kind_filter_test;
 mod doctor_perf_test;
 mod doctor_pin_repair_test;
 mod doctor_pin_test;
+mod doctor_reach_test;
 mod doctor_render_parity_test;
 mod doctor_test;
 mod doctor_text_token_test;

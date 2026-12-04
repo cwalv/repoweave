@@ -4,7 +4,9 @@
 
 Run convention checks on the workspace. By default, checks are scoped to
 the active project: its manifest, lock, workspace files, and integration
-health (cargo-workspace, vscode-workspace, etc.). Use `--all` to run the
+health (cargo-workspace, vscode-workspace, etc.), in the workspace doctor
+runs in. Run in a workweave, it reads that workweave; run in the primary, it
+reads the primary and each workweave of the project. Use `--all` to run the
 full weave-wide scan that includes orphan detection across every project.
 
 The check is intentionally pure: filesystem scanning happens up front, then
@@ -34,7 +36,13 @@ rwv doctor --migrate
   weave-wide orphan detection (repos on disk that belong to no project).
   Without `--all`, only the active project is checked and orphan detection
   is skipped (a repo absent from the active project may belong to another
-  project — flagging it as orphaned would produce false positives).
+  project — flagging it as orphaned would produce false positives). What a
+  run reads follows that scope: a bare run in a workweave opens no other
+  workweave and no other project's checkouts, except where a finding is
+  judged against the weave itself (the history other projects record for a
+  member this project lists, the pins other projects hold for it, the
+  operation records that decide whether a starting state is orphaned, the
+  workweave registry of the project).
 - `--locked` exits zero iff every repo's tip matches its `rwv.lock`
   entry. Prints per-repo `ok` / `tip ≠ lock` lines to stdout. Useful
   as a scriptable precondition before `rwv sync` (note: `rwv sync`

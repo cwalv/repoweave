@@ -9,7 +9,10 @@ struct Site {
     dir: PathBuf,
 }
 
-fn workspaces(primary: &Path, project: &ProjectName) -> Vec<PathBuf> {
+fn workspaces(primary: &Path, project: &ProjectName, reach: &crate::reach::Reach) -> Vec<PathBuf> {
+    if let crate::reach::Reach::Seat { dir, .. } = reach {
+        return vec![dir.clone()];
+    }
     let mut found = vec![primary.to_path_buf()];
     if let Ok(Some(index)) = crate::workweave_index::read(primary, project) {
         found.extend(
@@ -27,16 +30,16 @@ fn unset_at(text: &str) -> bool {
         .is_ok_and(|table| !table.contains_key("history"))
 }
 
-fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
+fn sites(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reach) -> Vec<Site> {
     let vcs = crate::vcs::project_vcs();
     let mut found = Vec::new();
-    for project in crate::workspace::discover_projects(primary) {
+    for project in reach.projects(primary) {
         let store_dir = crate::workspace::project_dir(primary, &project);
         let Ok(store) = Store::open(vcs.as_ref(), views, &store_dir) else {
             continue;
         };
         let Ok(view) = store.view() else { continue };
-        for workspace in workspaces(primary, &project) {
+        for workspace in workspaces(primary, &project, reach) {
             let dir = crate::workspace::project_dir(&workspace, &project);
             let Ok(Some(name)) = crate::branch::checked_out(vcs.as_ref(), views, &dir) else {
                 continue;
@@ -66,8 +69,12 @@ fn line(site: &Site) -> String {
     )
 }
 
-pub(super) fn sites_found(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
-    sites(views, primary)
+pub(super) fn sites_found(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    sites(views, primary, reach)
         .into_iter()
         .map(|site| {
             Unmigrated::at(
@@ -80,7 +87,7 @@ pub(super) fn sites_found(views: &crate::views::Views, primary: &Path) -> Vec<Un
 }
 
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
-    for site in sites(views, primary) {
+    for site in sites(views, primary, &crate::reach::Reach::Weave) {
         let place = site.dir.join(Manifest::FILE_NAME);
         if let Some(clear) = hold::current(&site.workspace) {
             super::withheld(

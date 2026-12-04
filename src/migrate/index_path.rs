@@ -5,8 +5,9 @@ use crate::workspace::WorkweaveMarker;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-pub(super) fn sites(primary: &Path) -> Vec<Unmigrated> {
-    crate::workspace::discover_projects(primary)
+pub(super) fn sites(primary: &Path, reach: &crate::reach::Reach) -> Vec<Unmigrated> {
+    reach
+        .projects(primary)
         .into_iter()
         .map(|project| crate::workweave_index::old_path_file(primary, &project))
         .filter(|file| file.exists())

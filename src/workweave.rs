@@ -5994,10 +5994,24 @@ pub fn list_workweave_dirs(
     views: &crate::views::Views,
     ws_root: &Path,
 ) -> Vec<(WorkweaveId, PathBuf)> {
+    list_workweave_dirs_of(
+        views,
+        ws_root,
+        &crate::workspace::discover_projects(ws_root),
+    )
+}
+
+/// [`list_workweave_dirs`] for the workweaves of `projects` only: no other
+/// project's index or checkouts are read.
+pub fn list_workweave_dirs_of(
+    views: &crate::views::Views,
+    ws_root: &Path,
+    projects: &[ProjectName],
+) -> Vec<(WorkweaveId, PathBuf)> {
     let primary = CanonicalPath::of(ws_root);
     let mut seen = std::collections::HashSet::new();
     let mut result: Vec<(WorkweaveId, PathBuf)> = Vec::new();
-    for project in crate::workspace::discover_projects(ws_root) {
+    for project in projects.iter().cloned() {
         let recorded = workweave_index::read(ws_root, &project)
             .ok()
             .flatten()

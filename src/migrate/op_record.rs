@@ -38,9 +38,16 @@ struct Site {
     place: PathBuf,
 }
 
-fn workspaces(views: &crate::views::Views, primary: &Path) -> Vec<PathBuf> {
-    let mut found = vec![primary.to_path_buf()];
-    for checkout in locate::checkouts(views, primary) {
+fn workspaces(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    if reach.includes_primary() {
+        found.push(primary.to_path_buf());
+    }
+    for checkout in locate::checkouts(views, primary, reach) {
         if !found.contains(&checkout.workspace) {
             found.push(checkout.workspace);
         }
@@ -73,15 +80,19 @@ fn found_in(workspace: &Path) -> Vec<Site> {
     sites
 }
 
-fn all(views: &crate::views::Views, primary: &Path) -> Vec<Site> {
-    workspaces(views, primary)
+fn all(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reach) -> Vec<Site> {
+    workspaces(views, primary, reach)
         .iter()
         .flat_map(|workspace| found_in(workspace))
         .collect()
 }
 
-pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrated> {
-    all(views, primary)
+pub(super) fn sites(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    all(views, primary, reach)
         .into_iter()
         .map(|site| {
             Unmigrated::at(
@@ -98,7 +109,7 @@ pub(super) fn sites(views: &crate::views::Views, primary: &Path) -> Vec<Unmigrat
 /// Print each line that ends an old operation, for the workspaces whose
 /// manifests no longer wait on `member-keys`.
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
-    for site in all(views, primary) {
+    for site in all(views, primary, &crate::reach::Reach::Weave) {
         if let Some(blocker) = content::pending_in(views, primary, &site.workspace) {
             super::withheld(
                 Arm::OpRecordSchema,
