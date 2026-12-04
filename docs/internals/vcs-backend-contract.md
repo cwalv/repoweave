@@ -91,6 +91,7 @@ Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `bri
 
 - `ignored`: the files the VCS's ignore rules hide, which a view does not list, since listing them would cost every view's read a walk of ignored directories.
 - `at_rest`: where HEAD stands for a checkout nothing is stopped or held in, read without the edits a view lists, since deciding that a member need not move would otherwise cost every member a status.
+- `files_stand_at_head`: whether a checkout at rest has its files at the commit it stands on, by its own record of its moves and without the edits a view lists, since judging that a member needs no drift refresh would otherwise cost every member a status.
 - `picks`: a version of a conflicted path read region by region as the VCS marks them.
 - `uncompared`: the paths the VCS does not compare, asked of any path, which a view does not list.
 - `tracked`: what a checkout writes for each tracked file, which settling and placing read.

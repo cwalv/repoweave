@@ -122,6 +122,15 @@ const SEAM: &[Trait] = &[
                      move would otherwise cost every member a status",
                 ),
             ),
+            (
+                "files_stand_at_head",
+                Extra(
+                    "whether a checkout at rest has its files at the commit it stands on, by \
+                     its own record of its moves and without the edits a view lists, since \
+                     judging that a member needs no drift refresh would otherwise cost every \
+                     member a status",
+                ),
+            ),
             ("plan_bring", Designed),
             ("bring", Designed),
             ("commit", Designed),

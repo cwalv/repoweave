@@ -156,8 +156,7 @@ impl Views {
             .unwrap_or(false)
     }
 
-    /// The commit the checkout at `dir` stands on, read without the
-    /// checkout's edits where it is at rest.
+    /// The commit the checkout at `dir` stands on.
     pub fn head(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
         match self.at_rest(vcs, dir)? {
             Some(on) => on.head(dir),
@@ -188,9 +187,6 @@ impl Views {
     /// The operation the checkout at `dir` is stopped in; `None` too where
     /// no checkout reads there.
     pub fn mid_operation(&self, vcs: &dyn Vcs, dir: &Path) -> Option<MidOperation> {
-        if self.at_rest(vcs, dir).is_ok_and(|rest| rest.is_some()) {
-            return None;
-        }
         self.checkout(vcs, dir)
             .ok()?
             .stopped

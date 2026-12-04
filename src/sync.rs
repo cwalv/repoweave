@@ -4495,12 +4495,6 @@ fn refuse_busy_checkouts(
         if !dir.exists() {
             continue;
         }
-        if views
-            .at_rest(vcs.as_ref(), &dir)
-            .is_ok_and(|rest| rest.is_some())
-        {
-            continue;
-        }
         let Ok(view) = views.checkout(vcs.as_ref(), &dir) else {
             continue;
         };
@@ -8445,6 +8439,19 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         )
     })?;
     views.waited();
+    for (key, receiving) in &ctx.take_in.receiving {
+        let RepoKey::Member(path) = key else {
+            continue;
+        };
+        let dir = match (&receiving.moves, ctx.dest_workspace_dir.as_deref()) {
+            (op_state::Moves::InCheckout, Some(dest)) => dest.join(path.as_path()),
+            (op_state::Moves::InPlace { workspace }, _) => workspace.join(path.as_path()),
+            _ => continue,
+        };
+        if let Some(entry) = cwd_project_final.manifest.get_entry(path) {
+            let _ = views.checkout(&*vcs_for(entry.vcs_type), &dir);
+        }
+    }
     if let Some(moved) = target_moved(
         views,
         &ctx.cwd_project_name,
