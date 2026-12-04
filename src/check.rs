@@ -8747,7 +8747,8 @@ fn itemized_violations_to_issues(
         .into_iter()
         .filter_map(|v| {
             let token = token_of(&v);
-            v.into_text_issue(workspace_dir).map(|issue| ReportLine { token, issue })
+            v.into_text_issue(workspace_dir)
+                .map(|issue| ReportLine { token, issue })
         })
         .collect()
 }
@@ -15484,7 +15485,11 @@ mod misnamed_dir_text_tests {
                 detail: "the marker names no project".to_owned(),
             },
         };
-        let text = finding.into_text_issue(Path::new("/ws")).unwrap().message.to_string();
+        let text = finding
+            .into_text_issue(Path::new("/ws"))
+            .unwrap()
+            .message
+            .to_string();
         assert!(
             text.contains("remove the directory, which deletes every checkout in it"),
             "{text}"
