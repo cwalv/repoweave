@@ -68,18 +68,15 @@ fn stands(topology: &Topology) -> bool {
 }
 
 fn probe(dir: &Path, has_entry: bool) -> Result<Topology, VcsError> {
-    let mut args = vec![
-        "rev-parse",
-        "--path-format=absolute",
-        "--absolute-git-dir",
-        "--git-common-dir",
-    ];
+    let mut args = vec!["rev-parse", "--path-format=absolute"];
     if has_entry {
         args.push("--show-toplevel");
     }
+    args.extend(["--git-dir", "--git-common-dir"]);
     let answer = GitVcs::run_trimmed(args, dir)?;
     let mut lines = answer.lines();
-    let (Some(git_dir), Some(common_dir), top) = (lines.next(), lines.next(), lines.next()) else {
+    let top = has_entry.then(|| lines.next()).flatten();
+    let (Some(git_dir), Some(common_dir)) = (lines.next(), lines.next()) else {
         return Err(VcsError::unreadable(
             dir.to_path_buf(),
             format!("git answered {answer:?}"),
