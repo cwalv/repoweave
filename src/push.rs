@@ -344,7 +344,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         push_project,
     );
     let wanted = first.plan.contact(&members, push_project);
-    let judgement = if wanted.is_empty() {
+    let judgment = if wanted.is_empty() {
         first
     } else {
         contact(
@@ -370,7 +370,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
             push_project,
         )
     };
-    let plan = judgement
+    let plan = judgment
         .settle(&request)
         .map_err(|(reported, e)| json_refusal(&reported, e))?;
 
@@ -944,7 +944,7 @@ impl Plan {
 }
 
 /// What judging found: the plan, what it reported, and the refusal if any.
-struct Judgement {
+struct Judgment {
     plan: Plan,
     reported: Report,
     refusal: Option<anyhow::Error>,
@@ -952,7 +952,7 @@ struct Judgement {
     shows_reports: bool,
 }
 
-impl Judgement {
+impl Judgment {
     fn settle(self, request: &PushRequest<'_>) -> Result<Plan, (Report, anyhow::Error)> {
         if self.shows_reports && request.output == OutputMode::Text && !self.reported.is_empty() {
             eprint!("{}", self.reported.render("push"));
@@ -982,7 +982,7 @@ fn judge(
     project_url_remote: Option<&RemoteHandle>,
     fetched: &Fetched,
     push_project: bool,
-) -> Judgement {
+) -> Judgment {
     let mut refusals = Report::default();
     let mut reported = Report::default();
     let mut failures: Vec<String> = Vec::new();
@@ -1002,7 +1002,7 @@ fn judge(
         &mut failures,
         &mut plan,
     );
-    let finish = |plan, reported, refusal, shows_reports| Judgement {
+    let finish = |plan, reported, refusal, shows_reports| Judgment {
         plan,
         reported,
         refusal: Some(refusal),
@@ -1039,7 +1039,7 @@ fn judge(
                 .expect_err("a report holding a line refuses"),
             true,
         ),
-        (Ok(()), true) => Judgement {
+        (Ok(()), true) => Judgment {
             plan,
             reported,
             refusal: None,
