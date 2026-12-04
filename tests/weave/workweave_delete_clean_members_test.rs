@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::common::{self, cli};
+use crate::common;
 
 const PROJECT: &str = "app";
 const LIB: &str = "local/owner/lib";
