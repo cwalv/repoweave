@@ -6702,8 +6702,8 @@ fn published_feature() -> Vec<Step> {
 }
 
 /// follow-never-backward: `app`'s PR merges on the forge by a merge commit;
-/// `sync` moves `app` forward to it and pins it, and a second `sync` finds
-/// nothing to do.
+/// once `rwv fetch` brings it, `sync` moves `app` forward to it and pins it,
+/// and a second `sync` finds nothing to do.
 pub fn follow_never_backward() -> Scenario {
     let mut steps = published_feature();
     steps.extend([
@@ -6712,6 +6712,7 @@ pub fn follow_never_backward() -> Scenario {
             branch: "feat-x",
             how: MergeHow::Merge,
         }),
+        Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["sync"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("local/remotes/app: fast-forwarded"))
@@ -6732,8 +6733,8 @@ pub fn follow_never_backward() -> Scenario {
     scenario("follow-never-backward", steps)
 }
 
-/// no-c3-after-reset: `app`'s PR is squashed on the forge; `sync
-/// --reset-to-target` moves `app` to `main` keeping a restore point and listing the
+/// no-c3-after-reset: `app`'s PR is squashed on the forge; after `rwv fetch`,
+/// `sync --reset-to-target` moves `app` to `main` keeping a restore point and listing the
 /// work it drops; the reset branch, diverged from its push branch with nothing
 /// unpushed, is a fact to the next `sync`, and `push` skips it with no C3.
 pub fn no_c3_after_reset() -> Scenario {
@@ -6744,6 +6745,7 @@ pub fn no_c3_after_reset() -> Scenario {
             branch: "feat-x",
             how: MergeHow::Squash,
         }),
+        Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["sync", "--reset-to-target", "local/remotes/app"])
             .expect(Exit::Succeeds)
             .may_rewrite(&[Repo::App])
@@ -14682,6 +14684,7 @@ pub fn land_reports_an_unmoved_member_it_pins_beyond_the_target() -> Scenario {
                 branch: "main",
                 mark: "forge-lib",
             }),
+            Step::rwv(&ww("w"), &["fetch"]).expect(Exit::Succeeds),
             Step::rwv(&ww("w"), &["sync"]).expect(Exit::Succeeds),
             Step::commit(&ww("w"), Repo::App, "w-app"),
             Step::hand_edit(&a(), Repo::Lib, "README", "lib", "lib edited"),
