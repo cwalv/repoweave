@@ -1760,8 +1760,8 @@ impl State {
                         nowhere, or where its workspace records no commit it took in, nothing \
                         says where its own work begins, so the rebase cannot carry it. Nothing \
                         moves. A dependent holding nothing of its own is carried along instead, \
-                        and one whose workspace records what it took in is left where it stands \
-                        for its own next `rwv sync`",
+                        and one whose workspace records what it took in is left where it stands, \
+                        whatever it holds, for its own next `rwv sync`",
                 refused_by: "`rwv sync` and `rwv land` where they would rebase this branch; \
                              nothing moves",
                 offers: &[Form::C36Dependent, Form::C35, Form::OpenWorkweave],
@@ -1770,22 +1770,21 @@ impl State {
             Self::TargetDependentCheckedOut => &StateRow {
                 axis: Axis::Target,
                 name: "dependent checked out elsewhere",
-                means: "a branch whose record names this branch as the one it lands into holds \
-                        work of its own and is checked out in another workspace, where a \
-                        rebase of this branch cannot move it: the rebase replays this branch's \
-                        commits as new ones, and that branch's work would be left on the old \
-                        ones, which this branch would no longer hold. Nothing moves. One that \
-                        holds nothing beyond what its workspace recorded taking in is left \
-                        where it stands instead, and its own next `rwv sync` moves it; one in a \
-                        checkout outside a workspace, or in a workspace where an operation \
-                        stands or that records no commit it took in, is refused whatever it \
-                        holds",
+                means: "a branch whose record names this branch as the one it lands into is \
+                        checked out where it cannot be left to take the rebase in itself: in a \
+                        checkout outside a workspace, in a workspace where an operation stands, \
+                        or in one that records no commit it took in for a repo the rebase \
+                        moves. The rebase replays this branch's commits as new ones, and that \
+                        branch's work would be left on the old ones with nothing recording where \
+                        its own work begins. Nothing moves. A dependent checked out in a \
+                        workspace that records what it took in is left where it stands instead, \
+                        whatever it holds, and its own next `rwv sync` carries it",
                 refused_by: "`rwv sync` and `rwv land` where they would rebase this branch; \
                              nothing moves",
                 offers: &[
+                    Form::C36Dependent,
                     Form::C35,
                     Form::C35Retire,
-                    Form::C36Dependent,
                     Form::C16WorkweaveDelete,
                     Form::LostRace,
                 ],

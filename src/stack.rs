@@ -390,9 +390,10 @@ fn left_in_workspace(
 }
 
 /// Whether a dependent checked out in another workspace that holds `own`
-/// commits beyond what it took in is left where it stands.
-fn leaves_with(own: usize) -> bool {
-    own == 0
+/// commits beyond what it took in is left where it stands: its next sync
+/// carries exactly those, so any count is.
+fn leaves_with(_own: usize) -> bool {
+    true
 }
 
 /// Whether `parent`'s tips before the rewrite hold every copy of `dependent`

@@ -6935,22 +6935,33 @@ pub fn sync_json_reports_what_it_merged_and_rebased() -> Scenario {
 }
 
 /// A rebase that would rewrite a branch another feature lands into, cut from
-/// an older commit of it, refuses, naming it; a fast-forward does not.
+/// an older commit of it and checked out where nothing records what it took
+/// in, refuses, naming it; a fast-forward does not.
 pub fn sync_refuses_to_rewrite_under_dependents() -> Scenario {
     scenario(
         "sync refuses to rewrite a branch with dependents",
         vec![
             create("w"),
+            dependent_of(&ww("w"), "w2", "proj--w"),
+            Step::commit(&ww("w"), Repo::Lib, "w2-lib"),
+            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["switch", "proj--w"]).expect(Exit::Succeeds),
             Step::rwv(
-                &ww("w"),
-                &["workweave", "create", "--project", "proj", "w2"],
+                &a(),
+                &[
+                    "workweave",
+                    "create",
+                    "--project",
+                    "proj",
+                    "w2s",
+                    "--branch",
+                    "w2",
+                ],
             )
             .expect(Exit::Succeeds),
             Step::commit(&a(), Repo::Lib, "main-lib"),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
             Step::rwv(&ww("w"), &["sync"]).expect(Exit::Succeeds),
-            Step::commit(&ww("w2"), Repo::Lib, "w2-lib"),
-            Step::rwv(&ww("w2"), &["lock", "--commit"]).expect(Exit::Succeeds),
             Step::commit(&ww("w"), Repo::App, "w-app"),
             Step::commit(&a(), Repo::App, "main-app"),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
@@ -26034,13 +26045,13 @@ pub fn stack_merge_setting() -> Scenario {
 /// How `stack-checked-out`'s refusal is cleared.
 #[derive(Debug, Clone, Copy)]
 pub enum CheckedOutChoice {
-    /// C35, then its landed form: `w2` landed into `w1`, then retired.
+    /// `w2` left, then synced and landed with `--retire` there.
     LandThenRetire,
 }
 
-/// `stack-checked-out`: `w2` in a workweave of its own; `w1`'s `sync`
-/// moves nothing and prints `w2`'s state with its choices, no sequence;
-/// each choice, run as printed, then lets the rerun complete.
+/// `stack-checked-out`: `w2`, holding work, in a workweave of its own that
+/// records what it took in; `w1`'s `sync` leaves it where it stands, with its
+/// count; `w2`'s own sync carries exactly its work, and it lands.
 pub fn stack_checked_out(choice: CheckedOutChoice) -> Scenario {
     let mut steps = vec![
         Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
@@ -26056,31 +26067,15 @@ pub fn stack_checked_out(choice: CheckedOutChoice) -> Scenario {
         Step::rwv(&ww("w2"), &["lock", "--commit"]).expect(Exit::Succeeds),
     ];
     steps.extend(main_moves_app("main-app"));
-    steps.push(
-        Step::rwv(&ww("w1"), &["sync"])
-            .expect(Exit::refuses(Repo::Proj, State::TargetDependentCheckedOut))
-            .claim(Claim::JudgedOnly(
-                Repo::Proj,
-                State::TargetDependentCheckedOut,
-            ))
-            .claim(Claim::OutputContains("w2 lands into proj--w1"))
-            .claim(Claim::OutputContains(" land"))
-            .claim(Claim::OutputLacks("set-mode"))
-            .claim(Claim::OutputContains("rwv workweave delete w2"))
-            .claim(Claim::OutputLacks("then run"))
-            .claim(Claim::LocalStateUnchanged(ww("w1")))
-            .claim(Claim::LocalStateUnchanged(ww("w2"))),
-    );
     match choice {
         CheckedOutChoice::LandThenRetire => steps.extend([
-            Step::rwv_printed_holding(&ww("w1"), "rwv -C", " land").expect(Exit::Succeeds),
             Step::rwv(&ww("w1"), &["sync"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("'w2' is left where it stands"))
-                .claim(Claim::OutputContains("it holds nothing of its own")),
+                .claim(Claim::OutputContains("it holds 2 commit(s) of its own")),
             Step::rwv(&ww("w2"), &["sync"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputLacks("rebased onto")),
+                .claim(Claim::OutputContains("carrying its 1 own commit(s)")),
             Step::rwv(&ww("w2"), &["land", "--retire"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::WorkweaveGone(ww("w2"))),
@@ -26320,23 +26315,34 @@ pub fn a_dry_run_after_a_landing_refuses_what_the_real_push_refuses() -> Scenari
     )
 }
 
-/// `stack-not-containing`: `w2`, in a workweave of its own, was cut from an
-/// older commit of `w1`; `w1`'s `sync` prints `w2` as lacking `w1`'s tip,
-/// with C35, C12 and C36; C36, run in `w2`'s workspace, takes `w1` in, and
-/// the rerun shows the state that remains, checked out elsewhere.
+/// `stack-not-containing`: `w2`, holding work, was cut from an older commit
+/// of `w1` and opened in a workweave of its own, which records nothing it
+/// took in; `w1`'s `sync` prints `w2` as lacking `w1`'s tip, its own sync
+/// first and no retarget; that sync, run as printed, records what it took in,
+/// and the rerun leaves `w2` where it stands.
 pub fn stack_not_containing() -> Scenario {
     let mut steps = vec![
         Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
         create("w1"),
         Step::commit(&ww("w1"), Repo::App, "w1-app-1"),
         Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::commit(&ww("w1"), Repo::App, "w2-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
         Step::rwv(
-            &ww("w1"),
-            &["workweave", "create", "w2", "--new-branch", "w2"],
+            &a(),
+            &[
+                "workweave",
+                "create",
+                "--project",
+                "proj",
+                "w2s",
+                "--branch",
+                "w2",
+            ],
         )
         .expect(Exit::Succeeds),
-        Step::commit(&ww("w2"), Repo::App, "w2-app"),
-        Step::rwv(&ww("w2"), &["lock", "--commit"]).expect(Exit::Succeeds),
         Step::commit(&ww("w1"), Repo::App, "w1-app-2"),
         Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
     ];
@@ -26350,15 +26356,14 @@ pub fn stack_not_containing() -> Scenario {
             ))
             .claim(Claim::OutputContains(" land"))
             .claim(Claim::OutputLacks("set-mode"))
+            .claim(Claim::OutputLacks("rwv workweave create"))
             .claim(Claim::LocalStateUnchanged(ww("w1")))
-            .claim(Claim::LocalStateUnchanged(ww("w2"))),
+            .claim(Claim::LocalStateUnchanged(ww("w2s"))),
         Step::rwv_printed_holding(&ww("w1"), "rwv -C", " sync").expect(Exit::Succeeds),
         Step::rwv(&ww("w1"), &["sync"])
-            .expect(Exit::refuses(Repo::Proj, State::TargetDependentCheckedOut))
-            .claim(Claim::JudgedOnly(
-                Repo::Proj,
-                State::TargetDependentCheckedOut,
-            )),
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("'w2' is left where it stands"))
+            .claim(Claim::OutputContains("commit(s) of its own")),
     ]);
     scenario("stack: a dependent cut from an older commit", steps)
 }
@@ -26375,8 +26380,8 @@ pub enum ChildHolds {
 /// Retargeting `w2` off `w1` refuses either way, naming the stake. A child
 /// holding nothing of its own is left where it stands; its landing then
 /// refuses until its sync, which follows `w1`'s landed tip and replays
-/// nothing. One holding work refuses `w1`'s landing, naming its own sync
-/// first and no retarget, and once landed into `w1` is left in turn.
+/// nothing. One holding work is left the same way, with its count, and its
+/// sync carries exactly its own commits onto the landed tip.
 pub fn a_parent_seat_lands_past_a_child_seat(child: ChildHolds) -> Scenario {
     let mut steps = vec![
         Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
@@ -26448,25 +26453,33 @@ pub fn a_parent_seat_lands_past_a_child_seat(child: ChildHolds) -> Scenario {
         ]),
         ChildHolds::Work => steps.extend([
             Step::rwv(&ww("w1"), &["land"])
-                .expect(Exit::refuses(Repo::Proj, State::TargetDependentLacksTip))
-                .claim(Claim::JudgedOnly(
-                    Repo::Proj,
-                    State::TargetDependentLacksTip,
-                ))
-                .claim(Claim::OutputContains(
-                    "'w2' holds work of its own built on the old ones",
-                ))
-                .claim(Claim::OutputLacks("set-mode"))
-                .claim(Claim::LocalStateUnchanged(ww("w1")))
-                .claim(Claim::LocalStateUnchanged(ww("w2"))),
-            Step::rwv_printed_holding(&ww("w1"), "rwv -C", " land")
-                .expect(Exit::Succeeds)
-                .may_rewrite(&[Repo::App, Repo::Proj]),
-            Step::rwv(&ww("w1"), &["land"])
                 .expect(Exit::Succeeds)
                 .may_rewrite(&[Repo::App, Repo::Proj])
                 .claim(Claim::OutputContains("'w2' is left where it stands"))
-                .claim(Claim::OutputContains("it holds nothing of its own")),
+                .claim(Claim::OutputContains("it holds 2 commit(s) of its own"))
+                .claim(Claim::Lacks {
+                    at: ww("w2"),
+                    repo: Repo::App,
+                    rev: "HEAD",
+                    mark: "main-app",
+                }),
+            Step::rwv(&ww("w2"), &["land"])
+                .expect(Exit::refuses(Repo::App, State::PinOffLineage))
+                .claim(Claim::OutputContains("which was rewritten since"))
+                .claim(Claim::LocalStateUnchanged(ww("w2"))),
+            Step::rwv_printed_exactly(&ww("w2"), "rwv sync")
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("carrying its 1 own commit(s)"))
+                .claim(Claim::OutputContains("carrying its own commits beyond it"))
+                .claim(Claim::Contains {
+                    at: ww("w2"),
+                    repo: Repo::App,
+                    rev: "HEAD",
+                    mark: "main-app",
+                }),
+            Step::rwv(&ww("w2"), &["land", "--retire"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::WorkweaveGone(ww("w2"))),
         ]),
     }
     scenario("a parent seat lands past a child seat checked out", steps)
