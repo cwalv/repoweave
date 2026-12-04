@@ -6046,7 +6046,7 @@ pub fn scan_alignment(
     ws_root: &Path,
     projects: &[Project],
     reach: &Reach,
-    accounting: &Result<crate::alignment::Accounting, String>,
+    accounting: &anyhow::Result<crate::alignment::Accounting>,
     unjudged: &mut Vec<String>,
 ) -> Vec<CheckViolation> {
     let mut out = Vec::new();
@@ -6054,7 +6054,7 @@ pub fn scan_alignment(
         Ok(accounting) => accounting,
         Err(e) => {
             unjudged.push(format!(
-                "what the weave's live branches declare could not be read: {e}"
+                "what the weave's live branches declare could not be read: {e:#}"
             ));
             return out;
         }
@@ -6638,7 +6638,7 @@ fn scan_role_disagreements(
 /// for. Every live branch recording one is named, in scope or not.
 fn scan_history_disagreements(
     projects: &[Project],
-    accounting: &Result<crate::alignment::Accounting, String>,
+    accounting: &anyhow::Result<crate::alignment::Accounting>,
     unjudged: &mut Vec<String>,
 ) -> Vec<CheckViolation> {
     let listed: BTreeSet<&RepoPath> = projects
@@ -6649,7 +6649,7 @@ fn scan_history_disagreements(
         Ok(accounting) => accounting,
         Err(e) => {
             unjudged.push(format!(
-                "the history the weave's live branches record could not be read: {e}"
+                "the history the weave's live branches record could not be read: {e:#}"
             ));
             return Vec::new();
         }
@@ -14764,8 +14764,7 @@ fn collect_doctor_violations(
     violations.extend(scan_ignored_manifest_keys(&input.projects));
     let mut unjudged: Vec<String> = Vec::new();
     let mut unrecorded: Vec<UnrecordedCheckout> = Vec::new();
-    let accounting =
-        crate::alignment::Accounting::scan(views, ctx.primary_path()).map_err(|e| format!("{e:#}"));
+    let accounting = crate::alignment::Accounting::scan(views, ctx.primary_path());
     violations.extend(scan_history_disagreements(
         &input.projects,
         &accounting,

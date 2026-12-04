@@ -23509,10 +23509,11 @@ pub fn check_a_text_merge(how: TextMerge) -> Scenario {
                     .claim(Claim::OutputContains("projects/proj: edits unresolved"))
                     .claim(Claim::OutputContains("  rwv.toml")),
                 Step::rwv(&ww("w"), &["doctor"])
-                    .expect(Exit::Findings)
+                    .expect(Exit::Succeeds)
                     .claim(Claim::OutputContains(
                         "rwv.toml is unresolved: the check stopped a text merge of it",
-                    )),
+                    ))
+                    .claim(Claim::OutputLacks("history-unset")),
                 still(&ww("w"), &["sync", "--continue"]),
                 Step::rwv(&ww("w"), &["sync", "--continue", "--keep", "yours"])
                     .expect(Exit::refuses_kind(RefusalKind::OpParked))
