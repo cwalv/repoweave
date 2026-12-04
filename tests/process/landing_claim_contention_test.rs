@@ -333,6 +333,66 @@ fn a_taker_whose_dead_claim_went_with_its_directory_takes_the_claim() {
     assert_eq!(outcome, "ok", "the taker takes the claim: {outcome}");
 }
 
+/// A taker that read a dead claim meets the claims directory going as it
+/// guards the takeover, and its create fails with whatever the filesystem
+/// answers that race, not only ENOENT. A file standing where the directory
+/// was, removed a moment later, fails the guard's create and the remaking of
+/// the directory the same way on every platform. The taker waits it out and
+/// takes the claim.
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_taker_whose_claims_directory_cannot_be_made_for_a_moment_takes_the_claim() {
+    let tmp = common::tempdir().expect("tempdir");
+    let project_dir = tmp.path().join("project");
+    std::fs::create_dir_all(&project_dir).expect("project dir");
+    common::git_in(&project_dir, &["init", "-q", "-b", "main"]);
+    let results = tmp.path().join("results");
+    std::fs::create_dir_all(&results).expect("results dir");
+
+    let gone = workspace(tmp.path(), "gone");
+    let dead_op: OpId = "1".parse().expect("op id");
+    record(&gone, &dead_op);
+    let vcs = repoweave::git::git_vcs();
+    drop(
+        LandingClaim::take(
+            vcs.as_ref(),
+            &repoweave::views::Views::new(),
+            &project_dir,
+            &project(),
+            TARGET,
+            &dead_op,
+            &gone,
+        )
+        .expect("the dead op's claim"),
+    );
+    op_state::clear_owner(&gone);
+
+    let taker: OpId = "100".parse().expect("op id");
+    let mut cmd = Command::new(std::env::current_exe().expect("test binary path"));
+    cmd.args(common::test_name(claim_taker_child).selector());
+    cmd.env(CHILD_PROJECT, &project_dir);
+    cmd.env(CHILD_OWNER, workspace(tmp.path(), "taker"));
+    cmd.env(CHILD_OP, taker.as_str());
+    cmd.env(CHILD_RESULTS, &results);
+    let held =
+        common::pause::Paused::spawn(cmd, "landing-claim-dead-seen", &tmp.path().join("pause"))
+            .unwrap_or_else(|why| panic!("{why}"));
+
+    let claims = project_dir.join(".git").join("rwv-landings");
+    std::fs::remove_dir_all(&claims).expect("the directory goes");
+    std::fs::write(&claims, b"").expect("a file stands in its place");
+    let cleared = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        std::fs::remove_file(&claims).expect("the file goes");
+    });
+
+    let out = held.release();
+    cleared.join().expect("the file was cleared");
+    assert!(out.status.success(), "{out:?}");
+    let outcome = std::fs::read_to_string(results.join(taker.as_str())).expect("recorded");
+    assert_eq!(outcome, "ok", "the taker takes the claim: {outcome}");
+}
+
 /// A holder whose process runs but publishes nothing past the claim budget,
 /// as a holder stalled on a loaded host does, is waited on by a taker in
 /// another process until it releases, and the taker then gets the claim. The

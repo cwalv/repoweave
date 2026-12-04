@@ -684,6 +684,7 @@ fn take_within(
     let mut last_seen: Option<(Vec<u8>, Option<Vec<u8>>)> = None;
     let mut deadline = Instant::now() + wait;
     let mut announced: Option<String> = None;
+    let mut making_dir_until: Option<Instant> = None;
     loop {
         match path.create(&bytes) {
             Ok(()) => {
@@ -696,9 +697,18 @@ fn take_within(
                     running,
                 });
             }
-            Err(CreateNewError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-                std::fs::create_dir_all(path.dir())
-                    .with_context(|| format!("failed to make {}", path.dir().display()))?;
+            Err(CreateNewError::Io(e)) if directory_went(&e, path.dir()) => {
+                match std::fs::create_dir_all(path.dir()) {
+                    Ok(()) => making_dir_until = None,
+                    Err(e) => {
+                        let until = *making_dir_until.get_or_insert_with(|| Instant::now() + wait);
+                        if Instant::now() >= until {
+                            return Err(anyhow::Error::new(e)
+                                .context(format!("failed to make {}", path.dir().display())));
+                        }
+                        std::thread::sleep(crate::durable_file::CLAIM_POLL);
+                    }
+                }
                 continue;
             }
             Err(CreateNewError::Io(e)) => {
@@ -912,7 +922,7 @@ fn remove_dead(
             Err(CreateNewError::AlreadyExists) => {}
             // The claim's directory went with the release of the last claim in
             // it, and the dead claim with it: nothing is left to take over.
-            Err(CreateNewError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(CreateNewError::Io(e)) if directory_went(&e, parent_dir(&guard)) => {
                 return Ok(None)
             }
             Err(CreateNewError::Io(e)) => return Err(e.into()),
@@ -949,6 +959,19 @@ fn remove_dead(
     crate::durable_file::remove_named(&guard)?;
     removed?;
     Ok(None)
+}
+
+/// Whether a create in `dir` failed because `dir` is gone. A release removes
+/// the directory of its target's last claim while another landing may be
+/// creating in it, and a create or mkdir that meets that removal fails with
+/// whatever errno the filesystem gives the race (APFS has answered EINVAL),
+/// so any error with `dir` not standing is that removal's.
+fn directory_went(e: &std::io::Error, dir: &Path) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound || !dir.is_dir()
+}
+
+fn parent_dir(file: &Path) -> &Path {
+    file.parent().unwrap_or_else(|| Path::new("."))
 }
 
 /// What [`remove_dead`] removes: the claim, or a takeover guard beside it.
@@ -1155,6 +1178,39 @@ mod tests {
         beside.release().unwrap();
 
         assert!(!tmp.path().join("claims").exists());
+    }
+
+    /// A release removing the claims directory while a landing creates in it
+    /// fails the create, and then the mkdir, with whatever the filesystem
+    /// answers that race. A file standing where the directory goes, removed a
+    /// moment later, fails both the same way on every platform.
+    #[test]
+    fn a_claim_directory_that_cannot_be_made_for_a_moment_is_made_once_it_can() {
+        let tmp = crate::tempdir().unwrap();
+        let owner = tmp.path().join("one");
+        std::fs::create_dir_all(owner.join("projects")).unwrap();
+        record(&owner, &op(1));
+        let path = claim_in(tmp.path());
+        let in_the_way = tmp.path().join("claims");
+        std::fs::write(&in_the_way, b"").unwrap();
+        let cleared = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::remove_file(&in_the_way).unwrap();
+        });
+
+        let held = take_within(
+            path.clone(),
+            &p(),
+            "t",
+            &op(1),
+            &owner,
+            crate::durable_file::CLAIM_WAIT,
+        )
+        .unwrap();
+
+        cleared.join().unwrap();
+        assert_eq!(Holder::parse(&path.read().unwrap()).unwrap().op, op(1));
+        held.release().unwrap();
     }
 
     fn claims_on(tmp: &Path, target: &str) -> (std::path::PathBuf, StatePath) {
