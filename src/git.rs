@@ -1558,13 +1558,6 @@ fn tree_with_paths_from(
     })
 }
 
-/// True when the repo has any index or working-tree change against HEAD.
-///
-/// `None` when the probe itself failed — the caller cannot read that as clean.
-pub fn repo_is_dirty(repo: &Path) -> Option<bool> {
-    read_now(repo).ok().map(|view| view.reports_edits())
-}
-
 /// The only way to obtain a git backend from outside this module.
 ///
 /// The backend type itself is private, so a caller that wants git behavior

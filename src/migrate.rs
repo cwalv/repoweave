@@ -669,18 +669,26 @@ fn floor_refusal(sites: &[(&'static Row, PathBuf)]) -> anyhow::Error {
 
 /// Every place under the weave whose primary is `primary` that holds state an
 /// earlier release wrote. Reads only.
-pub fn scan(primary: &Path, reach: &crate::reach::Reach) -> Vec<Unmigrated> {
-    scan_in(LEDGER, primary, reach)
+pub fn scan(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    scan_in(LEDGER, views, primary, reach)
 }
 
-fn scan_in(ledger: &'static [Row], primary: &Path, reach: &crate::reach::Reach) -> Vec<Unmigrated> {
-    let views = crate::views::Views::new();
-    let mut found = floor_sites(ledger, &views, primary, reach)
+fn scan_in(
+    ledger: &'static [Row],
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<Unmigrated> {
+    let mut found = floor_sites(ledger, views, primary, reach)
         .into_iter()
         .map(|(row, place)| Unmigrated::at(Earlier::BelowFloor(row), &place, Standing::ToDo))
         .collect::<Vec<_>>();
     for arm in Arm::ALL {
-        found.extend(arm_sites(&views, primary, arm, reach));
+        found.extend(arm_sites(views, primary, arm, reach));
     }
     found
 }
@@ -770,7 +778,7 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
             },
         }
     }
-    let remaining = scan_in(ledger, primary, &Reach::Weave);
+    let remaining = scan_in(ledger, &crate::views::Views::new(), primary, &Reach::Weave);
     if remaining.is_empty() {
         if !had {
             outln!("rwv doctor --migrate: nothing from an earlier release to migrate");

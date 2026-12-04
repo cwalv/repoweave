@@ -14,6 +14,9 @@ fn workspaces(primary: &Path, project: &ProjectName, reach: &crate::reach::Reach
         return vec![dir.clone()];
     }
     let mut found = vec![primary.to_path_buf()];
+    if !reach.reads_workweave_checkouts() {
+        return found;
+    }
     if let Ok(Some(index)) = crate::workweave_index::read(primary, project) {
         found.extend(
             index

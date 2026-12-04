@@ -1,5 +1,6 @@
-//! What one `rwv doctor` run opens: a bare run in a seat reads that seat, the
-//! git it starts counted from git's own trace so the count holds on any host.
+//! What one `rwv doctor` run opens: a bare run in a seat reads that seat and a
+//! bare run in the primary reads the primary, the git it starts counted from
+//! git's own trace so the count holds on any host.
 
 #![cfg(unix)]
 
@@ -147,7 +148,8 @@ fn a_bare_doctor_in_a_seat_reports_the_seats_own_defect() {
 
 /// `--all` from the primary reads every workweave of every project, and
 /// finds a defect planted in a sibling seat and one planted in another
-/// project's workweave; a bare run there finds the first only.
+/// project's workweave; a bare run there finds neither and starts no git in
+/// either.
 #[test]
 fn doctor_all_finds_a_defect_in_a_sibling_seat_and_in_another_project() {
     let w = weave();
@@ -170,16 +172,37 @@ fn doctor_all_finds_a_defect_in_a_sibling_seat_and_in_another_project() {
 
     let bare = kinds(&w.sb, &primary, &[]);
     assert!(
-        bare.iter()
-            .any(|(kind, workweave)| kind == "working-tree-drift" && workweave == "proj--w2"),
-        "{bare:?}"
-    );
-    assert!(
-        !bare.iter().any(|(_, workweave)| workweave == "proj2--w1"),
+        !bare
+            .iter()
+            .any(|(kind, workweave)| kind == "working-tree-drift" && !workweave.is_empty()),
         "{bare:?}"
     );
     let ran = git_ran_in(&w.sb, &primary, &["doctor"]);
     assert_eq!(started_under(&ran, &w.other_project), 0, "{ran:?}");
+}
+
+/// A bare `rwv doctor` in the primary starts no git in any checkout of a
+/// workweave but its project repo, which it opens once to judge the
+/// registry's entry for it.
+#[test]
+fn a_bare_doctor_in_the_primary_reads_no_member_of_a_workweave() {
+    let w = weave();
+    edit_member(&w.sibling, Repo::App);
+    let primary = w.sb.place_root(&a());
+    let ran = git_ran_in(&w.sb, &primary, &["doctor"]);
+    for workweave in [&w.seat, &w.sibling] {
+        let own: Vec<_> = ran
+            .iter()
+            .filter(|dir| CanonicalPath::of(workweave).contains(&CanonicalPath::of(dir)))
+            .collect();
+        let project_repo = CanonicalPath::of(&workweave.join("projects").join("proj"));
+        let members = own
+            .iter()
+            .filter(|dir| !project_repo.contains(&CanonicalPath::of(dir)))
+            .count();
+        assert_eq!(members, 0, "{own:?}");
+        assert!(own.len() <= 1, "{own:?}");
+    }
 }
 
 /// The history two projects record for a member they share is judged against

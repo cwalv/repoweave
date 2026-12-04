@@ -6,7 +6,10 @@ Run convention checks on the workspace. By default, checks are scoped to
 the active project: its manifest, lock, workspace files, and integration
 health (cargo-workspace, vscode-workspace, etc.), in the workspace doctor
 runs in. Run in a workweave, it reads that workweave; run in the primary, it
-reads the primary and each workweave of the project. Use `--all` to run the
+reads the primary, and of each workweave of the project only what the primary
+records of it (its registry entry, its marker, its operation record), never
+the contents of its checkouts: a workweave's edits, alignment, permissions
+and clone topology are reported by a run in that workweave and by `--all`. Use `--all` to run the
 full weave-wide scan that includes orphan detection across every project and
 the integration findings of the primary and of every workweave, each led by
 where it is, and `orphaned-clone` per workweave against that workweave's own
@@ -42,7 +45,8 @@ rwv doctor --migrate
   is skipped (a repo absent from the active project may belong to another
   project — flagging it as orphaned would produce false positives). What a
   run reads follows that scope: a bare run in a workweave opens no other
-  workweave and no other project's checkouts, except where a finding is
+  workweave and no other project's checkouts, and a bare run in the primary
+  opens no workweave's checkouts and no other project's, except where a finding is
   judged against the weave itself (the history other projects record for a
   member this project lists, the pins other projects hold for it, the
   operation records that decide whether a starting state is orphaned, the

@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 pub enum Reach {
     /// Every project, the primary and every workweave.
     Weave,
-    /// One project, in the primary and in each workweave of it.
+    /// One project in the primary. Each workweave of it is judged from the
+    /// primary's registry, the workweave's marker and its checkout links; the
+    /// contents of its checkouts are read only by a `Weave` reach, or by the
+    /// workweave's own `Seat`.
     Project(ProjectName),
     /// One project in one workweave; the primary and the other workweaves are
     /// read only where a check's contract judges the seat against them.
@@ -34,6 +37,10 @@ impl Reach {
 
     pub fn includes_primary(&self) -> bool {
         !matches!(self, Reach::Seat { .. })
+    }
+
+    pub fn reads_workweave_checkouts(&self) -> bool {
+        !matches!(self, Reach::Project(_))
     }
 
     pub fn workweaves(

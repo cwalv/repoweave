@@ -46,7 +46,12 @@ fn from_the_primary_a_seats_unrecorded_checkout_is_named_with_the_command_for_th
     let log = common::git_in(&app, &["reflog", "show", "HEAD"]);
 
     let said = doctor(
-        &["--fix", "--take-files-as-edits", app.to_str().unwrap()],
+        &[
+            "--all",
+            "--fix",
+            "--take-files-as-edits",
+            app.to_str().unwrap(),
+        ],
         &w.workspace,
     );
 

@@ -61,7 +61,8 @@ fn sites(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reac
             crate::reach::Reach::Seat { .. } => seat.is_some_and(|seat| {
                 std::ptr::eq(seat, entry) || seat.parent.same_directory(entry.path.as_path())
             }),
-            _ => true,
+            crate::reach::Reach::Project(_) => false,
+            crate::reach::Reach::Weave => true,
         };
         for entry in index
             .iter()
@@ -93,10 +94,8 @@ fn sites(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reac
             });
         }
         for entry in entries.into_iter().filter(|entry| {
-            matches!(
-                reach,
-                crate::reach::Reach::Weave | crate::reach::Reach::Project(_)
-            ) || seat.is_some_and(|seat| std::ptr::eq(seat, *entry))
+            matches!(reach, crate::reach::Reach::Weave)
+                || seat.is_some_and(|seat| std::ptr::eq(seat, *entry))
         }) {
             let Some(branch) = branch_of(entry.path.as_path()) else {
                 continue;

@@ -198,9 +198,9 @@ fn doctor_detects_stale_index_in_workweave() {
         "workweave index should be stale before doctor"
     );
 
-    // Running doctor from the primary should report the workweave's stale index.
+    // Running doctor --all from the primary should report the workweave's stale index.
     rwv()
-        .args(["doctor"])
+        .args(["doctor", "--all"])
         .current_dir(&ws.primary_root)
         .assert()
         .stdout(
@@ -241,7 +241,7 @@ fn doctor_fix_refreshes_stale_index_without_touching_working_tree() {
 
     // Run doctor --fix from the primary.
     rwv()
-        .args(["doctor", "--fix"])
+        .args(["doctor", "--all", "--fix"])
         .current_dir(&ws.primary_root)
         .assert()
         .stdout(predicate::str::contains("fixed").or(predicate::str::contains("refreshed")));
@@ -286,7 +286,7 @@ fn doctor_fix_does_not_clobber_live_staged_changes() {
 
     // doctor --fix should report "manual review" / "live staged", not "[fixed]".
     rwv()
-        .args(["doctor", "--fix"])
+        .args(["doctor", "--all", "--fix"])
         .current_dir(&ws.primary_root)
         .assert()
         .stdout(
@@ -444,7 +444,7 @@ fn doctor_fix_refuses_non_reachable_index_tree() {
 
     // doctor --fix must NOT clear the staged content.
     rwv()
-        .args(["doctor", "--fix"])
+        .args(["doctor", "--all", "--fix"])
         .current_dir(&ws.primary_root)
         .assert()
         .stdout(

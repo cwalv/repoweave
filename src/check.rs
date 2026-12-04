@@ -5886,7 +5886,10 @@ fn scan_clone_topology(
         return violations;
     }
 
-    let workweaves = reach.workweaves(views, ws_root);
+    let workweaves = match reach.reads_workweave_checkouts() {
+        true => reach.workweaves(views, ws_root),
+        false => Vec::new(),
+    };
 
     for repo in repo_paths {
         let canonical_slot = ws_root.join(repo.as_path());
@@ -6072,12 +6075,14 @@ pub fn scan_alignment(
         if reach.includes_primary() {
             workspaces.push(ws_root.to_path_buf());
         }
-        workspaces.extend(
-            workweaves
-                .iter()
-                .filter(|(id, _)| id.project == project.name)
-                .map(|(_, dir)| dir.clone()),
-        );
+        if reach.reads_workweave_checkouts() {
+            workspaces.extend(
+                workweaves
+                    .iter()
+                    .filter(|(id, _)| id.project == project.name)
+                    .map(|(_, dir)| dir.clone()),
+            );
+        }
         for workspace in workspaces {
             scan_workspace_alignment(
                 views, ws_root, &workspace, project, accounting, &mut out, unjudged,
@@ -6408,6 +6413,7 @@ fn member_slots(
     ctx: &crate::workspace::WorkspaceContext,
     projects: &[Project],
     project_scope: Option<&ProjectName>,
+    reach: &Reach,
 ) -> Vec<MemberSlot> {
     use crate::workspace::Checkout;
 
@@ -6437,8 +6443,10 @@ fn member_slots(
             push(None, ctx.primary_path(), project);
         }
     }
-    for (workweave, dir, project) in workweaves_in_scope(views, ctx, project_scope) {
-        push(Some(workweave), &dir, &project);
+    if reach.reads_workweave_checkouts() {
+        for (workweave, dir, project) in workweaves_in_scope(views, ctx, project_scope) {
+            push(Some(workweave), &dir, &project);
+        }
     }
     slots
 }
@@ -6720,12 +6728,13 @@ fn repair_member_permissions(
     ctx: &crate::workspace::WorkspaceContext,
     projects: &[Project],
     project_scope: Option<&ProjectName>,
+    reach: &Reach,
     violations: Vec<CheckViolation>,
     fix_errors: &mut FixErrors,
 ) -> Vec<CheckViolation> {
     let mut settled: std::collections::HashSet<(Option<WorkweaveId>, RepoPath)> =
         std::collections::HashSet::new();
-    for slot in member_slots(views, ctx, projects, project_scope) {
+    for slot in member_slots(views, ctx, projects, project_scope, reach) {
         let location = match &slot.workweave {
             Some(ww) => format!("{ww}/{}", slot.repo),
             None => slot.repo.to_string(),
@@ -14263,6 +14272,7 @@ pub fn run_check(
                 ctx,
                 &world.input.projects,
                 world.project_scope(),
+                &world.reach,
                 violations,
                 &mut fix_errors,
             );
@@ -14888,7 +14898,7 @@ fn collect_doctor_violations(
     let member_gaps = scan_member_gaps(views, ctx, project_scope);
     violations.extend(member_gaps.iter().map(MemberGap::finding));
     violations.extend(
-        member_slots(views, ctx, &input.projects, project_scope)
+        member_slots(views, ctx, &input.projects, project_scope, reach)
             .iter()
             .filter_map(member_permissions_finding),
     );
@@ -14950,7 +14960,7 @@ fn collect_doctor_violations(
     }
 
     violations.extend(
-        crate::migrate::scan(ctx.primary_path(), reach)
+        crate::migrate::scan(views, ctx.primary_path(), reach)
             .into_iter()
             .map(|site| CheckViolation::Unmigrated { site }),
     );
@@ -15046,6 +15056,9 @@ fn collect_doctor_violations(
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
         for (ww, ww_dir) in reach.workweaves(views, ctx.primary_path()) {
             workweave_dirs.insert(ww.clone(), ww_dir.clone());
+            if !reach.reads_workweave_checkouts() {
+                continue;
+            }
             for project in &input.projects {
                 for repo_path in project.manifest.iter_repo_paths() {
                     let abs = ww_dir.join(repo_path.as_path());
@@ -15065,6 +15078,7 @@ fn collect_doctor_violations(
         let homes = std::iter::once((None, workspace_dir.clone())).chain(
             workweave_dirs
                 .iter()
+                .filter(|_| reach.reads_workweave_checkouts())
                 .map(|(ww, dir)| (Some(ww.clone()), dir.clone())),
         );
         for (ww, dir) in homes {
@@ -15110,7 +15124,9 @@ fn collect_doctor_violations(
             continue;
         }
 
-        if crate::git::repo_is_dirty(repo_abs) == Some(false)
+        if views
+            .checkout(vcs, repo_abs)
+            .is_ok_and(|view| !view.reports_edits())
             || stopped_in_recorded_operation(vcs, views, repo_abs)
         {
             continue;

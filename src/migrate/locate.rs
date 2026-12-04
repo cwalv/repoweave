@@ -67,6 +67,9 @@ pub(super) fn checkouts(
     let mut found = Vec::new();
     for project in reach.projects(primary) {
         for workspace in reach.workspaces_of(views, primary, &project) {
+            if workspace != primary && !reach.reads_workweave_checkouts() {
+                continue;
+            }
             let dir = crate::workspace::project_dir(&workspace, &project);
             if dir.is_dir() {
                 found.push(Checkout { workspace, dir });
