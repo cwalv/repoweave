@@ -1129,7 +1129,9 @@ pub(crate) fn populate_member_submodules(
     recurse_submodules: SubmoduleRecursion,
     prefix: &str,
 ) -> crate::share::SubmodulePopulation {
-    if recurse_submodules == SubmoduleRecursion::Skip {
+    if recurse_submodules == SubmoduleRecursion::Skip
+        || scan_uninitialized_submodules(member).is_empty()
+    {
         return crate::share::SubmodulePopulation::default();
     }
     let populated = crate::share::populate_submodules(vcs, views, member, role, &Filesystem);
@@ -2382,6 +2384,14 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // so a missing-HEAD failure leaves no partial workweave directory behind.
     preflight_check_sources(source_root, project, &manifest)?;
     preflight_check_heads(project_vcs.as_ref(), views, source_root, project, &manifest)?;
+    let leftovers = parent_leftovers(
+        project_vcs.as_ref(),
+        views,
+        source_root,
+        project,
+        &source_project,
+        &manifest,
+    );
 
     // Clear any orphaned `.git/worktrees/<name>` registrations left over from
     // a previous (failed or manually-deleted) create attempt. Without this
@@ -2788,7 +2798,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // registry entry becomes an on-disk orphan that consumers cannot address
     // by name, and silent auto-adoption in read paths is deliberately not
     // provided (see module docs).
-    workweave_index::record_workweave(
+    let waited_for_a_peer = workweave_index::record_workweave_waiting(
         primary_root,
         project,
         name,
@@ -2796,7 +2806,9 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         CanonicalPath::of(source_root),
     )
     .context("failed to record workweave in the primary-side registry")?;
-    views.waited();
+    if waited_for_a_peer {
+        views.waited();
+    }
 
     let vcs = project_vcs.as_ref();
     if let (Some(branch), Some(record)) = (&intent.branch, &intent.creating) {
@@ -2833,15 +2845,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     // All steps complete — defuse the rollback guard so Drop is a no-op.
     rollback.defuse();
 
-    report_parent_leftovers(
-        vcs,
-        views,
-        source_root,
-        project,
-        &project_dir,
-        &manifest,
-        &workweave_dir,
-    );
+    report_parent_leftovers(&leftovers, source_root, &workweave_dir);
 
     if let Some(cause) = hooks_failed {
         return Err(HooksIncomplete {
@@ -2957,17 +2961,16 @@ fn record_forked_at(
     crate::alignment::record_took_in(project_vcs().as_ref(), views, project_dir, branch, &tips)
 }
 
-/// Say what the parent holds uncommitted, which the new workweave does not
-/// carry: it starts from commits.
-fn report_parent_leftovers(
+/// What the parent holds uncommitted, which the new workweave does not carry:
+/// it starts from commits.
+fn parent_leftovers(
     project_vcs: &dyn Vcs,
     views: &crate::views::Views,
     source_root: &Path,
     project: &ProjectName,
     source_project: &Path,
     manifest: &Manifest,
-    workweave_dir: &Path,
-) {
+) -> Vec<String> {
     let mut held: Vec<String> = Vec::new();
     for name in views
         .checkout(project_vcs, source_project)
@@ -2988,6 +2991,10 @@ fn report_parent_leftovers(
             held.push(format!("{path} (uncommitted changes)"));
         }
     }
+    held
+}
+
+fn report_parent_leftovers(held: &[String], source_root: &Path, workweave_dir: &Path) {
     if !held.is_empty() {
         eprintln!(
             "rwv workweave create: {} holds uncommitted changes that stay there, as {} starts \

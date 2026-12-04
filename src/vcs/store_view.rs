@@ -665,6 +665,21 @@ impl StoreView {
             .find(|reg| !reg.home && crate::path_spelling::CanonicalPath::of(&reg.dir) == at)
     }
 
+    /// The commit the store records the checkout at `dir` standing on: the
+    /// tip of the branch it holds, or where it is detached. Nothing in the
+    /// checkout is read.
+    pub fn commit_recorded_at(&self, dir: &Path) -> Option<ResolvedRevisionId> {
+        let at = crate::path_spelling::CanonicalPath::of(dir);
+        let reg = self
+            .checkouts
+            .iter()
+            .find(|reg| crate::path_spelling::CanonicalPath::of(&reg.dir) == at)?;
+        match &reg.holds {
+            Some(branch) => self.resolved_tip(branch),
+            None => reg.at.clone().map(ResolvedRevisionId::from),
+        }
+    }
+
     pub fn gone_checkouts(&self) -> Vec<PathBuf> {
         self.registered(|reg| reg.gone)
     }

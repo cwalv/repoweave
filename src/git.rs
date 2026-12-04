@@ -4212,8 +4212,10 @@ impl GitVcs {
         // attempt that dies on a peer's has already authored it: the next one
         // checks the branch out instead of creating it, and the call is still
         // the one that authored it.
+        let mut retried = false;
         Self::awaiting_peer_registration(&store, Some(dest), UNWRITTEN_REGISTRATION_WAIT, || {
-            let created = self.local_branch_tip(&store, name)?.is_some();
+            let created = retried && self.local_branch_tip(&store, name)?.is_some();
+            retried = true;
             let argv = if created {
                 Argv::from(add).path(&dest_arg).text(branch)
             } else {

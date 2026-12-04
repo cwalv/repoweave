@@ -3081,6 +3081,10 @@ impl ContentIdentity {
     pub(crate) fn new(minted: impl Into<String>) -> Self {
         Self(minted.into())
     }
+
+    pub(crate) fn minted(&self) -> &str {
+        &self.0
+    }
 }
 
 /// Where a checkout's branch stands against where the checkout last put it.

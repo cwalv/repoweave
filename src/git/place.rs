@@ -8,6 +8,13 @@ use crate::vcs::{Placed, Placer, Placing, TrackedFile, TrackedFileKind, VcsError
 use std::collections::BTreeSet;
 use std::path::Path;
 
+/// What a checkout's index recorded when a placement began, with each entry
+/// described, so one read serves every step of the placement.
+struct Recorded {
+    entries: Vec<IndexEntry>,
+    tracked: Vec<TrackedFile>,
+}
+
 /// Whether a placement runs inside a create's bracket, passing its pause
 /// points.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,22 +28,36 @@ impl GitVcs {
         Self::describe(workspace, &Self::index_entries(workspace)?)
     }
 
+    fn recorded_in(workspace: &Path) -> Result<Recorded, VcsError> {
+        let entries = Self::index_entries(workspace)?;
+        let tracked = Self::describe(workspace, &entries)?;
+        Ok(Recorded { entries, tracked })
+    }
+
     /// Of `paths`, the files in `workspace` holding exactly the bytes and the
     /// executable bit a checkout writes for them, right now: each candidate
     /// hashed unfiltered and compared with the index's blob, since a view's
     /// edits compare after normalizing line endings.
+    #[cfg(test)]
     pub(super) fn holding(
         workspace: &Path,
         paths: &[String],
     ) -> Result<Vec<TrackedFile>, VcsError> {
+        Self::holding_of(workspace, &Self::recorded_in(workspace)?, paths)
+    }
+
+    fn holding_of(
+        workspace: &Path,
+        recorded: &Recorded,
+        paths: &[String],
+    ) -> Result<Vec<TrackedFile>, VcsError> {
         let asked: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-        let entries: Vec<IndexEntry> = Self::index_entries(workspace)?
-            .into_iter()
-            .filter(|e| asked.contains(e.path.as_str()))
-            .collect();
-        let candidates: Vec<(String, TrackedFile)> = entries
+        let candidates: Vec<(String, TrackedFile)> = recorded
+            .entries
             .iter()
-            .zip(Self::describe(workspace, &entries)?)
+            .zip(&recorded.tracked)
+            .filter(|(entry, _)| asked.contains(entry.path.as_str()))
+            .map(|(entry, file)| (entry, file.clone()))
             .filter(|(_, file)| match &file.kind {
                 TrackedFileKind::File {
                     executable,
@@ -61,15 +82,57 @@ impl GitVcs {
             .collect())
     }
 
+    /// Of `wanted`, the files in `workspace` holding exactly the bytes and
+    /// the executable bit a checkout writes for them: each file hashed
+    /// unfiltered and compared with the blob its identity was minted from.
+    /// `wanted` carries an identity only where a checkout writes the blob
+    /// verbatim, so the comparison needs nothing from `workspace`'s own index.
+    pub(super) fn holding_wanted(
+        workspace: &Path,
+        wanted: &[&TrackedFile],
+    ) -> Result<Vec<TrackedFile>, VcsError> {
+        let candidates: Vec<(&str, &TrackedFile)> = wanted
+            .iter()
+            .filter_map(|file| match &file.kind {
+                TrackedFileKind::File {
+                    executable,
+                    identity: Some(identity),
+                } => std::fs::symlink_metadata(workspace.join(&file.path))
+                    .is_ok_and(|meta| {
+                        meta.file_type().is_file() && executable_bit_matches(&meta, *executable)
+                    })
+                    .then(|| (identity.minted().split(' ').next().unwrap_or(""), *file)),
+                _ => None,
+            })
+            .collect();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let paths: Vec<&str> = candidates.iter().map(|(_, f)| f.path.as_str()).collect();
+        let hashes = Self::unfiltered_hashes(workspace, &paths)?;
+        Ok(candidates
+            .into_iter()
+            .zip(hashes)
+            .filter(|((blob, _), hash)| blob == hash)
+            .map(|((_, file), _)| file.clone())
+            .collect())
+    }
+
     /// Write every tracked file `workspace` records that is missing, leave
     /// every present one as it is, and run the hook the VCS's own checkout
     /// runs. Only the missing paths are named: `checkout-index -a` exits 1 for
     /// every file already present, so its status cannot tell a placed file
     /// from a failed write.
+    #[cfg(test)]
     pub(super) fn write_missing(workspace: &Path) -> Result<(), VcsError> {
-        let missing: Vec<String> = Self::index_entries(workspace)?
-            .into_iter()
-            .map(|e| e.path)
+        Self::write_missing_of(workspace, &Self::recorded_in(workspace)?)
+    }
+
+    fn write_missing_of(workspace: &Path, recorded: &Recorded) -> Result<(), VcsError> {
+        let missing: Vec<String> = recorded
+            .entries
+            .iter()
+            .map(|e| e.path.clone())
             .filter(|p| std::fs::symlink_metadata(workspace.join(p)).is_err())
             .collect();
         if !missing.is_empty() {
@@ -110,7 +173,8 @@ impl GitVcs {
         within: Within,
     ) -> Result<Placed, VcsError> {
         let in_create = within == Within::Create;
-        let tracked = Self::tracked_in(dir)?;
+        let recorded = Self::recorded_in(dir)?;
+        let tracked = &recorded.tracked;
         let offered: Vec<&TrackedFile> = match only {
             None => tracked.iter().collect(),
             Some(only) => {
@@ -134,7 +198,7 @@ impl GitVcs {
                 .collect(),
             Placing::OverIntact if shareable.is_empty() => Vec::new(),
             Placing::OverIntact => {
-                let intact: BTreeSet<String> = Self::holding(dir, &shareable)?
+                let intact: BTreeSet<String> = Self::holding_of(dir, &recorded, &shareable)?
                     .into_iter()
                     .map(|f| f.path)
                     .collect();
@@ -145,7 +209,9 @@ impl GitVcs {
                     .collect()
             }
         };
-        placer.plan(dir, &wanted, placing, &|at, paths| Self::holding(at, paths));
+        placer.plan(dir, &wanted, placing, &|at, wanted| {
+            Self::holding_wanted(at, wanted)
+        });
         let mut placed: Vec<String> = Vec::new();
         for file in &wanted {
             if placer.place(dir, &file.path, placing) {
@@ -156,14 +222,14 @@ impl GitVcs {
             }
         }
         if placing == Placing::IntoEmpty {
-            Self::write_missing(dir)?;
+            Self::write_missing_of(dir, &recorded)?;
         }
         if in_create {
             crate::test_pause::point("create-filled");
         }
         let holding: BTreeSet<String> = match placed.is_empty() {
             true => BTreeSet::new(),
-            false => Self::holding(dir, &placed)?
+            false => Self::holding_of(dir, &recorded, &placed)?
                 .into_iter()
                 .map(|f| f.path)
                 .collect(),

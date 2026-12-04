@@ -17,8 +17,9 @@
 //! the point's name to `<file>`, one per line, so a test can learn which
 //! points a run reaches without holding it at each.
 //!
-//! `RWV_TEST_GIT_TRACE=<file>` makes every git the process starts append its
-//! arguments to `<file>`, one start per line, so a test can count them.
+//! `RWV_TEST_GIT_TRACE=<file>` makes every git the process starts append the
+//! directory it runs in, a tab and its arguments to `<file>`, one start per
+//! line, so a test can count them and say where they ran.
 //!
 //! `RWV_TEST_EUID=<uid>` names the user id a workweave removal reads as its
 //! own, so a directory the test owns reads as another user's.
@@ -37,7 +38,14 @@ pub(crate) fn git_started(command: &std::process::Command) {
     #[cfg(feature = "test-pause")]
     if let Some(file) = std::env::var_os("RWV_TEST_GIT_TRACE") {
         let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
-        armed::trace_to(std::path::Path::new(&file), &args.join(" "));
+        let dir = command
+            .get_current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        armed::trace_to(
+            std::path::Path::new(&file),
+            &format!("{dir}\t{}", args.join(" ")),
+        );
     }
     #[cfg(not(feature = "test-pause"))]
     let _ = command;

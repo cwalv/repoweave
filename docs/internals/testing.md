@@ -730,17 +730,21 @@ leaving a process waiting behind it. A point sits immediately before a
 compare-and-swap, so what the test changes while the process waits is what
 the compare then reads. `RWV_TEST_PAUSE_TRACE=<file>` appends the name of every
 point a process passes to `<file>`, which is how a test learns what a verb
-reaches without holding it. `RWV_TEST_GIT_TRACE=<file>` appends the arguments
-of every git the process starts, one start per line, which is how a test
-counts them without a clock. Every rwv given the same file appends to it, and
-an rwv that git runs, such as the lock merge driver, inherits the variable. It is an
-instrument, not a gate: no test holds a command to a count. The harness is
+reaches without holding it. `RWV_TEST_GIT_TRACE=<file>` appends the directory and
+the arguments of every git the process starts, one start per line, which is how a
+test counts them, and says where they ran, without a clock. Every rwv given the same file appends to it, and
+an rwv that git runs, such as the lock merge driver, inherits the variable. The trace is an
+instrument; only `workweave create` is held to a count, by the test named below. The harness is
 `tests/common/spawn_count.rs`: `started_by` runs one command with its git traced
 and returns what it started, `project_with_two_workweaves` is the fixture the
 reports were taken on, and `table` renders a set of commands. Checked tests in
 `tests/scenario/git_spawns_test.rs` hold the instrument itself: the trace
 records what rwv starts, a second rwv appends to it, a command measured twice in
 one state starts the same git, and one that starts none counts zero.
+`creating_a_seat_starts_a_fixed_number_of_git_per_member_and_none_in_a_sibling_seat`
+holds a create to at most so many git in each parent member and each new member,
+and to none in any sibling seat; the numbers are the ones the create's remaining
+reads need, and a read added per member or per sibling reddens it.
 `git_spawns_test::git_started_per_command`, ignored by default, prints the count
 and a tally by arguments for each of the fixed set of commands in a project of
 three members and two workweaves; run it with `--ignored --nocapture` to

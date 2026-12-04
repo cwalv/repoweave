@@ -6,9 +6,10 @@
 //! in one state agree, so a count reported from it can be taken again. The
 //! ignored one prints, for a fixed set of commands in a project of three
 //! members and two workweaves, how many git each starts with a tally by
-//! arguments. It is an instrument: no test holds a command to a count.
+//! arguments. The last checked test holds `workweave create` to a count.
 
 use crate::common;
+use common::scenario_sandbox::Repo;
 use common::scenario_steps::{a, ww};
 use common::spawn_count::{project_with_two_workweaves, reported_commands, started_by, table};
 
@@ -55,7 +56,12 @@ fn the_trace_holds_each_git_a_command_starts_and_every_rwv_appends_to_it() {
         .map(str::to_owned)
         .collect();
     assert_eq!(
-        both,
+        both.iter()
+            .map(|line| line
+                .split_once('\t')
+                .map_or(line.as_str(), |(_, args)| args))
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
         [status.lines(), listed.lines()].concat(),
         "a second rwv appends its git after the first's, and runs alike trace alike"
     );
@@ -107,4 +113,54 @@ fn git_started_per_command() {
     }
     let sb = project_with_two_workweaves();
     eprintln!("{}", table(&sb, &reported_commands()));
+}
+
+const GIT_PER_MEMBER_IN_THE_PARENT: usize = 15;
+const GIT_PER_MEMBER_IN_THE_NEW_SEAT: usize = 29;
+
+#[test]
+fn creating_a_seat_starts_a_fixed_number_of_git_per_member_and_none_in_a_sibling_seat() {
+    if needs_trace() {
+        return;
+    }
+    let sb = project_with_two_workweaves();
+    let mut siblings = vec![ww("w1"), ww("w2")];
+    // A filesystem that clones files adds one hash of the source's files in
+    // the parent and one verification of the placed files in the seat.
+    for (withheld, name, extra) in [(Some("reflink,hard-link"), "w3", 0), (None, "w4", 1)] {
+        sb.withhold(withheld);
+        let started = started_by(
+            &sb,
+            &a(),
+            &["workweave", "create", "--project", "proj", name],
+            &sb.root.join("create"),
+        );
+        for sibling in &siblings {
+            assert_eq!(
+                started.touching(&sb.place_root(sibling)),
+                Vec::<&str>::new(),
+                "creating {name} reads no sibling seat: nothing it creates is checked out there"
+            );
+        }
+        for member in Repo::MEMBERS {
+            let in_parent = started.touching(&sb.checkout(&a(), member));
+            assert!(
+                in_parent.len() <= GIT_PER_MEMBER_IN_THE_PARENT + extra,
+                "{} git in the parent's {member:?} creating {name}, at most {}:\n{}",
+                in_parent.len(),
+                GIT_PER_MEMBER_IN_THE_PARENT + extra,
+                in_parent.join("\n")
+            );
+            let in_seat = started.touching(&sb.checkout(&ww(name), member));
+            assert!(
+                in_seat.len() <= GIT_PER_MEMBER_IN_THE_NEW_SEAT + extra,
+                "{} git in {name}'s {member:?}, at most {}:\n{}",
+                in_seat.len(),
+                GIT_PER_MEMBER_IN_THE_NEW_SEAT + extra,
+                in_seat.join("\n")
+            );
+        }
+        siblings.push(ww(name));
+    }
+    sb.withhold(None);
 }

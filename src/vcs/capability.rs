@@ -143,10 +143,10 @@ pub enum Placing {
     OverIntact,
 }
 
-/// Of `paths`, the files the checkout at the directory holds exactly as its
-/// record writes them: bytes and executable bit, compared without any
-/// conversion. The backend's answer, lent to a [`Placer`].
-pub type Holding<'a> = dyn Fn(&Path, &[String]) -> Result<Vec<TrackedFile>, VcsError> + 'a;
+/// Of the files `wanted` records, those the checkout at the directory holds
+/// exactly as `wanted` writes them: bytes and executable bit, compared
+/// without any conversion. The backend's answer, lent to a [`Placer`].
+pub type Holding<'a> = dyn Fn(&Path, &[&TrackedFile]) -> Result<Vec<TrackedFile>, VcsError> + 'a;
 
 /// Puts a checkout's files in place from somewhere other than the backend:
 /// told every file the checkout records that may be placed, then asked for

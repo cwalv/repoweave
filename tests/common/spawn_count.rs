@@ -3,8 +3,8 @@
 //! so every rwv sharing the file adds to it. The count comes from the binary,
 //! never from a clock, so two measurements of one command in one state agree.
 //!
-//! An instrument, not a budget: nothing here holds a command to a number. A
-//! test measures with [`started_by`] on a fixture of its own or on
+//! An instrument: nothing here holds a command to a number; a test that does
+//! says so itself. A test measures with [`started_by`] on a fixture of its own or on
 //! [`project_with_two_workweaves`], and [`table`] renders the fixed set of
 //! commands the spawn reports were taken over.
 
@@ -15,23 +15,37 @@ use super::scenario_runner::{self as runner, Scenario, Step};
 use super::scenario_sandbox::{Place, Repo, Sandbox, Seed};
 use super::scenario_steps::{a, create, ww};
 
-/// The arguments of every git one rwv command started, in order.
+/// The directory and arguments of every git one rwv command started, in
+/// order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Started(Vec<String>);
+pub struct Started(Vec<(String, String)>);
 
 impl Started {
-    pub fn lines(&self) -> &[String] {
-        &self.0
+    pub fn lines(&self) -> Vec<String> {
+        self.0.iter().map(|(_, args)| args.clone()).collect()
     }
 
     pub fn total(&self) -> usize {
         self.0.len()
     }
 
+    /// The arguments of each git that ran in `root` or below it, or that
+    /// names it in its arguments.
+    pub fn touching(&self, root: &Path) -> Vec<&str> {
+        let root = root.to_string_lossy();
+        self.0
+            .iter()
+            .filter(|(dir, args)| {
+                Path::new(dir).starts_with(root.as_ref()) || args.contains(root.as_ref())
+            })
+            .map(|(_, args)| args.as_str())
+            .collect()
+    }
+
     /// How many times each distinct argument list was started, most first.
     pub fn tally(&self) -> Vec<(usize, &str)> {
         let mut by_args: BTreeMap<&str, usize> = BTreeMap::new();
-        for args in &self.0 {
+        for (_, args) in &self.0 {
             *by_args.entry(args.as_str()).or_default() += 1;
         }
         let mut rows: Vec<(usize, &str)> = by_args.into_iter().map(|(a, n)| (n, a)).collect();
@@ -67,7 +81,10 @@ pub fn started_by(sb: &Sandbox, at: &Place, args: &[&str], trace: &Path) -> Star
         std::fs::read_to_string(trace)
             .unwrap_or_default()
             .lines()
-            .map(str::to_owned)
+            .map(|line| {
+                let (dir, args) = line.split_once('\t').unwrap_or(("", line));
+                (dir.to_owned(), args.to_owned())
+            })
             .collect(),
     )
 }

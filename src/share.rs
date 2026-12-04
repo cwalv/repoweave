@@ -289,7 +289,7 @@ impl Placer for SharePlacer<'_> {
             if modes.is_empty() {
                 continue;
             }
-            let asked: Vec<String> = uncovered.keys().map(|p| (*p).to_owned()).collect();
+            let asked: Vec<&TrackedFile> = uncovered.values().copied().collect();
             let Ok(held) = holding(&source.path, &asked) else {
                 continue;
             };
@@ -299,9 +299,6 @@ impl Placer for SharePlacer<'_> {
                 let Some(want) = uncovered.get(offered.path.as_str()).copied() else {
                     continue;
                 };
-                if offered.kind != want.kind {
-                    continue;
-                }
                 if links_only && !read_only(&source.path.join(&want.path)) {
                     continue;
                 }
@@ -353,14 +350,16 @@ fn sources(
         .store(vcs, store)
         .ok()
         .and_then(|view| view.home().map(Path::to_path_buf));
-    let mut found: Vec<(bool, bool, PathBuf)> = views
-        .store(vcs, store)
-        .map(|view| view.checkout_dirs())
-        .unwrap_or_default()
-        .into_iter()
+    let view = views.store(vcs, store).ok();
+    let mut found: Vec<(bool, bool, PathBuf)> = view
+        .iter()
+        .flat_map(|view| view.checkout_dirs())
         .filter(|w| w.is_dir() && !same(w, dest))
         .map(|w| {
-            let elsewhere = views.head(vcs, &w).map_or(true, |head| head != *at);
+            let elsewhere = view
+                .as_ref()
+                .and_then(|view| view.commit_recorded_at(&w))
+                .map_or(true, |head| head != *at);
             let secondary = !primary.as_deref().is_some_and(|p| same(p, &w));
             (elsewhere, secondary, w)
         })

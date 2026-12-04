@@ -112,6 +112,15 @@ pub(crate) struct ClaimFile {
     released: bool,
     holder: String,
     lock: Option<crate::liveness::LockedFile>,
+    waited: bool,
+}
+
+impl ClaimFile {
+    /// Whether taking the claim had to wait: a peer held it, or left one that
+    /// was taken over.
+    pub(crate) fn waited(&self) -> bool {
+        self.waited
+    }
 }
 
 /// Take the claim at `path`, waiting for a live peer's to go. A claim file
@@ -130,7 +139,10 @@ pub(crate) fn claim(path: &Path) -> Result<ClaimFile, ClaimError> {
 fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, ClaimError> {
     let holder = crate::liveness::holder_body();
     let mut deadline = std::time::Instant::now() + wait;
+    let mut attempts = 0;
     loop {
+        attempts += 1;
+        let waited = attempts > 1;
         let created = match create_new(path, holder.as_bytes()) {
             Ok(()) => true,
             Err(CreateNewError::AlreadyExists) => false,
@@ -152,6 +164,7 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                             released: false,
                             holder,
                             lock: Some(file),
+                            waited,
                         });
                     }
                     crate::liveness::Hold::Unavailable if created => {
@@ -160,6 +173,7 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                             released: false,
                             holder,
                             lock: None,
+                            waited,
                         });
                     }
                     crate::liveness::Hold::Unavailable => {
