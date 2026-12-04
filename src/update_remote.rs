@@ -380,7 +380,6 @@ fn update_for_project(
             project_name,
             &crate::op_state::SavepointKey::Op(op.id.clone()),
             OpVerb::UpdateRemote,
-            &|_| true,
         )?;
     }
     if matches!(ctx.checkout, Checkout::Primary { .. }) {

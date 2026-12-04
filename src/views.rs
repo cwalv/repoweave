@@ -144,6 +144,18 @@ impl Views {
         }
     }
 
+    /// Whether the checkout at `dir` is at rest with its files brought to
+    /// the commit it stands on, as its own record says, read without its
+    /// edits. `false` leaves the question to the whole view.
+    pub fn files_stand_at_head(&self, vcs: &dyn Vcs, dir: &Path) -> bool {
+        if self.at_rest(vcs, dir).ok().flatten().is_none() {
+            return false;
+        }
+        self.handle(vcs, dir)
+            .and_then(|handle| handle.files_stand_at_head())
+            .unwrap_or(false)
+    }
+
     /// The commit the checkout at `dir` stands on, read without the
     /// checkout's edits where it is at rest.
     pub fn head(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
@@ -176,6 +188,9 @@ impl Views {
     /// The operation the checkout at `dir` is stopped in; `None` too where
     /// no checkout reads there.
     pub fn mid_operation(&self, vcs: &dyn Vcs, dir: &Path) -> Option<MidOperation> {
+        if self.at_rest(vcs, dir).is_ok_and(|rest| rest.is_some()) {
+            return None;
+        }
         self.checkout(vcs, dir)
             .ok()?
             .stopped

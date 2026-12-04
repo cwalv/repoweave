@@ -41,7 +41,7 @@ pub(crate) fn record_clean(
 }
 
 fn record_one(views: &crate::views::Views, vcs: &dyn Vcs, dir: &Path, verb: &str) -> bool {
-    if !dir.exists() || views.handle(vcs, dir).is_err() {
+    if !dir.exists() || views.handle(vcs, dir).is_err() || views.files_stand_at_head(vcs, dir) {
         return false;
     }
     if !views.checkout(vcs, dir).is_ok_and(|view| recordable(&view)) {

@@ -1812,6 +1812,9 @@ pub(crate) fn refresh_drift_after(
     views: &crate::views::Views,
     dir: &Path,
 ) {
+    if views.files_stand_at_head(vcs, dir) {
+        return;
+    }
     let refreshed = crate::check::read_drift(vcs, views, dir).and_then(|reading| {
         crate::check::refresh_drift(vcs, views, dir, &reading).map_err(crate::cause::Cause::from)
     });
@@ -6788,7 +6791,7 @@ pub(crate) fn hold_on_drift(
     role: fn(crate::diagnosis::Judging) -> crate::diagnosis::Judging,
     verb: op_state::OpVerb,
 ) -> anyhow::Result<()> {
-    if !views.handle(vcs, dir).is_ok() {
+    if !views.handle(vcs, dir).is_ok() || views.files_stand_at_head(vcs, dir) {
         return Ok(());
     }
     let mut report = Report::default();
@@ -6845,7 +6848,6 @@ pub(crate) fn hold_on_member_drift(
     project: &ProjectName,
     key: &SavepointKey,
     verb: op_state::OpVerb,
-    written: &dyn Fn(&RepoPath) -> bool,
 ) -> anyhow::Result<()> {
     let vcs = project_vcs();
     let dir = crate::workspace::project_dir(workspace, project);
@@ -6862,9 +6864,6 @@ pub(crate) fn hold_on_member_drift(
         })?;
     for (path, entry) in manifest_at_revision(vcs.as_ref(), views, &dir, &savepoint)?.iter_entries()
     {
-        if !written(path) {
-            continue;
-        }
         hold_on_drift(
             vcs_for(entry.vcs_type).as_ref(),
             views,
@@ -6934,20 +6933,12 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     // converged repos no-op via `sync_one_repo`'s head-equals-target check.
     let snapshot = &ctx.snapshot;
 
-    let owner = op_state::read_owner(&ctx.owner_workspace_dir)
-        .ok()
-        .flatten();
     hold_on_member_drift(
         views,
         &ctx.cwd_workspace_dir,
         &ctx.cwd_project_name,
         &ctx.savepoint_key(),
         ctx.verb,
-        &|path| {
-            owner
-                .as_ref()
-                .is_none_or(|owner| may_file_a_starting_state(owner, AbortSide::Replay, path))
-        },
     )?;
 
     // CWD project tip — read before any side effects so Phase 1' has the
@@ -9312,9 +9303,10 @@ fn aligned_already(
     branch: &Option<String>,
 ) -> bool {
     standing(vcs, views, dir).is_some_and(|s| s.at == *pin && s.on == *branch)
-        && views
-            .checkout(vcs, dir)
-            .is_ok_and(|seen| matches!(seen.standing, crate::vcs::Standing::Current { .. }))
+        && (views.files_stand_at_head(vcs, dir)
+            || views
+                .checkout(vcs, dir)
+                .is_ok_and(|seen| matches!(seen.standing, crate::vcs::Standing::Current { .. })))
 }
 
 /// Where a checkout stands: its commit, and the branch it is on.

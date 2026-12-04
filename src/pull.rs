@@ -219,7 +219,6 @@ pub fn run_pull(
             &project_name,
             &crate::op_state::SavepointKey::Op(op.id.clone()),
             OpVerb::Pull,
-            &|_| true,
         )?;
     }
     if resumed.is_none() {

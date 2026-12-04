@@ -1847,9 +1847,6 @@ fn act(
         }
     }
     for (path, entry) in pre_manifest.iter_entries() {
-        if !moved.contains_key(path) {
-            continue;
-        }
         let dir = sync.ctx.active_path().join(path.as_path());
         let vcs = vcs_for(entry.vcs_type);
         if views.handle(&*vcs, &dir).is_ok() {

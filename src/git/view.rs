@@ -601,6 +601,27 @@ fn standing(
     }
 }
 
+/// Whether the checkout is at rest and the newest entry of its `HEAD` log
+/// is the commit it stands on, which is what [`standing`] reads as current
+/// without looking at edits.
+pub(super) fn files_stand_at_head(at: &Layout) -> Result<bool, VcsError> {
+    let Some(on) = at_rest(at)? else {
+        return Ok(false);
+    };
+    let (On::Branch {
+        tip: Some(head), ..
+    }
+    | On::Detached { at: head }) = &on
+    else {
+        return Ok(true);
+    };
+    let newest = match at.common_dir.join("reftable").is_dir() {
+        true => newest_head_log_entry(at.dir)?,
+        false => newest_logged(&at.private_dir.join("logs").join("HEAD")),
+    };
+    Ok(newest.as_ref() == Some(head))
+}
+
 /// An entry whose new id is all zeros records the ref's removal, not a
 /// commit the files were brought to, so it is passed over as `log -g` does.
 fn newest_logged(log: &Path) -> Option<CommitId> {

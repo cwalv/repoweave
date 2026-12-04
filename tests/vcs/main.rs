@@ -15,3 +15,4 @@ mod vcs_errors_claims_test;
 mod vcs_io_cause_arrival_test;
 mod vcs_test;
 mod vcs_tool_floor_test;
+mod views_reads_test;

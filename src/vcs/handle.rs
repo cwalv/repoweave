@@ -272,6 +272,11 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// [`CheckoutOps::view`] says what it holds. Reads no edits.
     fn at_rest(&self) -> Result<Option<super::On>, VcsError>;
 
+    /// Whether the checkout is at rest and its own record of its moves says
+    /// its files were brought to the commit it stands on. Reads no edits;
+    /// `false` where only [`CheckoutOps::view`] can say.
+    fn files_stand_at_head(&self) -> Result<bool, VcsError>;
+
     /// What [`CheckoutOps::bring`] would write from `seen`, writing nothing.
     /// Refuses only a state no bring could start from.
     fn plan_bring(&self, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError>;

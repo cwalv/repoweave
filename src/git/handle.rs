@@ -471,6 +471,14 @@ impl CheckoutOps for GitCheckout {
         })
     }
 
+    fn files_stand_at_head(&self) -> Result<bool, VcsError> {
+        super::view::files_stand_at_head(&super::view::Layout {
+            dir: &self.dir,
+            private_dir: self.private_dir()?,
+            common_dir: self.store.shared_dir(),
+        })
+    }
+
     fn at_rest(&self) -> Result<Option<On>, VcsError> {
         super::view::at_rest(&super::view::Layout {
             dir: &self.dir,
