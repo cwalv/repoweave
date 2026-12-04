@@ -174,7 +174,13 @@ fn sync_takes_in_once_the_edit_is_committed() {
 
     ok(&s.seat, &["sync"]);
 
-    assert_eq!(std::fs::read_to_string(s.seat_notes()).unwrap(), EDIT);
+    assert_eq!(
+        std::fs::read_to_string(s.seat_notes())
+            .unwrap()
+            .replace("\r\n", "\n"),
+        EDIT,
+        "the replayed commit is checked out as git writes it"
+    );
     assert!(s.seat_project().join("other.txt").exists());
 }
 

@@ -474,7 +474,8 @@ fn a_landing_refuses_a_role_change_to_the_targets_entry() {
 }
 
 /// The restore point `out` reports keeping `file` in, read back as the
-/// version of `file` it holds.
+/// version of `file` it holds, its line endings LF: a restore point keeps a
+/// file as git stores it, and an ambient `core.autocrlf` stores LF.
 fn kept_in_restore_point(out: &std::process::Output, file: &str, workspace: &Path) -> String {
     let stderr = String::from_utf8_lossy(&out.stderr);
     let said = format!("the uncommitted versions of {file} are kept as restore point ");
@@ -487,7 +488,11 @@ fn kept_in_restore_point(out: &std::process::Output, file: &str, workspace: &Pat
         &["restore-point", "show", "projects/demo", name, "--", file],
         workspace,
     );
-    String::from_utf8_lossy(&kept.stdout).into_owned()
+    lf(&String::from_utf8_lossy(&kept.stdout))
+}
+
+fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
 }
 
 #[test]
@@ -509,7 +514,7 @@ fn a_cherry_pick_keeps_an_uncommitted_version_of_a_file_rwv_writes_as_a_restore_
     let out = succeed(&["cherry-pick", "side"], &seat);
 
     assert!(weave.project_dir(&seat).join("port.txt").exists());
-    assert_eq!(kept_in_restore_point(&out, "Cargo.toml", &seat), text);
+    assert_eq!(kept_in_restore_point(&out, "Cargo.toml", &seat), lf(&text));
 }
 
 #[test]
@@ -531,5 +536,5 @@ fn a_sync_keeps_an_uncommitted_version_of_a_file_rwv_writes_as_a_restore_point_a
         .contains("left by an earlier regeneration"));
     assert_read_only(&other.join(&weave.beta), "another workweave, on its sync");
 
-    assert_eq!(kept_in_restore_point(&out, "Cargo.toml", &other), text);
+    assert_eq!(kept_in_restore_point(&out, "Cargo.toml", &other), lf(&text));
 }
