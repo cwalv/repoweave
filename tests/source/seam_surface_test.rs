@@ -114,6 +114,14 @@ const SEAM: &[Trait] = &[
             ("is_store_home", Designed),
             ("resolve", Designed),
             ("view", Designed),
+            (
+                "at_rest",
+                Extra(
+                    "where HEAD stands for a checkout nothing is stopped or held in, read \
+                     without the edits a view lists, since deciding that a member need not \
+                     move would otherwise cost every member a status",
+                ),
+            ),
             ("plan_bring", Designed),
             ("bring", Designed),
             ("commit", Designed),
