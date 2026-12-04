@@ -140,7 +140,9 @@ fn settle_held(checkout: &Checkout, member: &Path, role: Role) -> anyhow::Result
         changed += 1;
     }
     if let Some((record, text)) = settled_record(checkout, member, role) {
-        record.publish(text.as_bytes())?;
+        if !holds(&record, &text) {
+            record.publish(text.as_bytes())?;
+        }
     }
     Ok(changed)
 }
@@ -157,8 +159,11 @@ fn settled_record(checkout: &Checkout, member: &Path, role: Role) -> Option<(Sta
 }
 
 fn already_settled(checkout: &Checkout, member: &Path, role: Role) -> bool {
-    settled_record(checkout, member, role)
-        .is_some_and(|(record, text)| record.read().is_ok_and(|held| held == text.as_bytes()))
+    settled_record(checkout, member, role).is_some_and(|(record, text)| holds(&record, &text))
+}
+
+fn holds(record: &StatePath, text: &str) -> bool {
+    record.read().is_ok_and(|held| held == text.as_bytes())
 }
 
 /// What settling a member did.

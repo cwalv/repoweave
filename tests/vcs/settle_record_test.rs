@@ -138,3 +138,26 @@ fn a_record_that_is_absent_or_does_not_read_is_settled() {
         assert_eq!(mode(&dir.join("a.txt")), 0o444);
     }
 }
+
+#[test]
+fn a_settle_that_finds_its_record_current_does_not_rewrite_it() {
+    let tmp = common::tempdir().unwrap();
+    let dir = member(tmp.path());
+    let vcs = repoweave::git::git_vcs();
+    settle(vcs.as_ref(), &dir, Role::Reference).unwrap();
+    let written = std::fs::metadata(record_of(&dir))
+        .unwrap()
+        .modified()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+
+    settle(vcs.as_ref(), &dir, Role::Reference).unwrap();
+
+    assert_eq!(
+        std::fs::metadata(record_of(&dir))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        written
+    );
+}
