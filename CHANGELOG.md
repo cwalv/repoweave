@@ -21,6 +21,34 @@ project, and carries a `workweave` field in `--json`. The clone that keeps a
 project's workweave index is also opened once per run instead of once per
 workweave read.
 
+### Fixed: `rwv sync` and `rwv cherry-pick` discarded an uncommitted edit to a `static-files` source
+
+From 0.26.0 through 0.27.2, `rwv sync` and `rwv cherry-pick` discarded an
+uncommitted edit to a tracked file in the project repo that a `static-files`
+entry surfaces at the weave root, whenever the verb moved the project branch,
+including a fast-forward that did not touch the file. Nothing refused, no
+restore point was kept, and the edit was lost. Writing the edit through the
+weave-root link or in `projects/<project>/` made no difference. `rwv land`
+refused as `edits` `dirty`, as it does now.
+
+Both verbs set aside the uncommitted version of a file an integration writes,
+so that the regeneration after the move can rewrite it. They took every file
+an integration surfaces for one it writes, and a `static-files` source is a
+file the operator writes. Such a source is now judged like any other tracked
+file in the project repo: the verb refuses as `edits` `dirty` and names it, and
+the edit stays where it is.
+
+An uncommitted version of a file an integration does write, such as the
+operator's own lines in a `Cargo.toml` that rwv manages a region of, is still
+set aside and regenerated. The verb now keeps the checkout as a restore point
+first and names it on a line of its own, so `rwv restore-point show` and
+`restore` bring the version back.
+
+Up to 0.27.2, an authoring verb (`rwv member set-role`, `member add` and the
+other verbs that regenerate and commit the project repo) also committed an
+uncommitted edit to a `static-files` source along with its own change. That
+edit is now left uncommitted, like every other edit the verb did not make.
+
 ### `rwv doctor` reads the part of the weave its scope names
 
 A bare `rwv doctor` in a workweave read the primary, every sibling workweave and

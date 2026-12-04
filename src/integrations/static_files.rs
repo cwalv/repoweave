@@ -85,7 +85,7 @@ impl StaticFileEntry {
     }
 
     fn surfaced(&self) -> SurfacedFile {
-        let file = SurfacedFile::written_at_source(self.path.clone());
+        let file = SurfacedFile::operators(self.path.clone());
         if self.reads_primary() {
             file.from_primary()
         } else {
@@ -342,7 +342,7 @@ impl Integration for StaticFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integration::SurfacedCopy;
+    use crate::integration::{SurfacedAuthor, SurfacedCopy};
     use crate::manifest::IntegrationConfig;
 
     fn parse(toml: &str) -> Result<StaticFilesConfig, toml::de::Error> {
@@ -366,6 +366,11 @@ mod tests {
         let cfg = parse("files = [\"turbo.json\", { path = \"nx.json\" }]").unwrap();
         let copies: Vec<_> = cfg.files.iter().map(|f| f.surfaced().copy()).collect();
         assert_eq!(copies, [SurfacedCopy::Weave, SurfacedCopy::Weave]);
+        let authors: Vec<_> = cfg.files.iter().map(|f| f.surfaced().author()).collect();
+        assert_eq!(
+            authors,
+            [SurfacedAuthor::Operator, SurfacedAuthor::Operator]
+        );
     }
 
     #[test]
@@ -373,7 +378,7 @@ mod tests {
         let cfg = parse("files = [{ path = \".beads\", from = \"primary\" }]").unwrap();
         assert_eq!(
             cfg.files[0].surfaced(),
-            SurfacedFile::written_at_source(".beads").from_primary()
+            SurfacedFile::operators(".beads").from_primary()
         );
     }
 

@@ -140,6 +140,10 @@ defense, never the only report.
   `SurfacedFile::written_at_source` (the file is in the project directory
   before it is linked); `.from_primary()` makes the link read the primary's
   checkout. Declaring a file here means "surface this", not "rwv wrote this".
+  `SurfacedFile::operators` declares a file in the project directory that no
+  regeneration writes (every `static-files` entry): an authoring verb never
+  commits it, and a verb moving the project branch refuses over an
+  uncommitted edit to it rather than setting the edit aside.
   A `written_through_link` link stands over a file the tool has not written
   yet, and that is its accepted state: surfacing does not wait for the file
   and `verify` does not call the link stale. `check` says why the file is

@@ -473,8 +473,48 @@ fn a_landing_refuses_a_role_change_to_the_targets_entry() {
     assert_writable(&weave.ws.join(&weave.beta), "the target, refused");
 }
 
+/// The restore point `out` reports keeping `file` in, read back as the
+/// version of `file` it holds.
+fn kept_in_restore_point(out: &std::process::Output, file: &str, workspace: &Path) -> String {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let said = format!("the uncommitted versions of {file} are kept as restore point ");
+    let name = stderr
+        .lines()
+        .find_map(|l| l.split_once(&said))
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no set-aside line for {file}:\n{stderr}"));
+    let kept = succeed(
+        &["restore-point", "show", "projects/demo", name, "--", file],
+        workspace,
+    );
+    String::from_utf8_lossy(&kept.stdout).into_owned()
+}
+
 #[test]
-fn a_sync_sets_aside_an_uncommitted_version_of_a_file_rwv_generates_and_regenerates_it() {
+fn a_cherry_pick_keeps_an_uncommitted_version_of_a_file_rwv_writes_as_a_restore_point() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    succeed(&["branch", "create", "side", "--declared"], &weave.ws);
+    let project = weave.project_dir(&weave.ws);
+    std::fs::write(project.join("port.txt"), "port me\n").unwrap();
+    common::git_in(&project, &["add", "port.txt"]);
+    common::commit_staged(&project, "port me");
+    succeed(&["switch", "main"], &weave.ws);
+    let seat = weave.create("seat");
+
+    let generated = weave.project_dir(&seat).join("Cargo.toml");
+    let mut text = std::fs::read_to_string(&generated).unwrap();
+    text.push_str("\n# an edit outside the region rwv writes\n");
+    std::fs::write(&generated, &text).unwrap();
+    let out = succeed(&["cherry-pick", "side"], &seat);
+
+    assert!(weave.project_dir(&seat).join("port.txt").exists());
+    assert_eq!(kept_in_restore_point(&out, "Cargo.toml", &seat), text);
+}
+
+#[test]
+fn a_sync_keeps_an_uncommitted_version_of_a_file_rwv_writes_as_a_restore_point_and_regenerates_it()
+{
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());
     let other = weave.create("other");
@@ -485,9 +525,11 @@ fn a_sync_sets_aside_an_uncommitted_version_of_a_file_rwv_generates_and_regenera
     let mut text = std::fs::read_to_string(&generated).unwrap();
     text.push_str("\n# left by an earlier regeneration\n");
     std::fs::write(&generated, &text).unwrap();
-    succeed(&["sync"], &other);
+    let out = succeed(&["sync"], &other);
     assert!(!std::fs::read_to_string(&generated)
         .unwrap()
         .contains("left by an earlier regeneration"));
     assert_read_only(&other.join(&weave.beta), "another workweave, on its sync");
+
+    assert_eq!(kept_in_restore_point(&out, "Cargo.toml", &other), text);
 }

@@ -85,6 +85,12 @@ the weave root presents — the project's `rwv.toml` or `rwv.lock`, or a member'
 manifest an enabled integration reads, such as `Cargo.toml` — sync says so and
 names `rwv materialize`, the verb that re-derives the generated state.
 
+An uncommitted version of a file an enabled integration writes in the project
+repo does not refuse: sync keeps the checkout as a restore point, names it, sets
+the version aside and regenerates the file. Every other uncommitted change to a
+tracked project file refuses as `edits` `dirty`, a `static-files` source among
+them, since no integration writes one.
+
 Where a rebase resolved a declared derived path to the target's version, sync
 names the paths: what was replayed there is not what landed, and they want
 regenerating from their source of record.

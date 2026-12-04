@@ -36,7 +36,7 @@ pub(crate) fn authored_across(
         .iter()
         .copied()
         .chain(committed.as_ref())
-        .flat_map(|manifest| crate::activate::owned_paths(ctx.active_path(), project, manifest))
+        .flat_map(|manifest| crate::activate::authored_paths(ctx.active_path(), project, manifest))
         .collect()
 }
 

@@ -1020,7 +1020,7 @@ impl ProjectMerge<'_> {
             views.wrote_files(dir);
             settled?;
         }
-        let authored = crate::activate::owned_paths(root, self.project, manifest);
+        let authored = crate::activate::authored_paths(root, self.project, manifest);
         let dirty = views.checkout(vcs, dir).map(|view| view.reported_paths())?;
         let carried: Vec<&str> = dirty
             .iter()

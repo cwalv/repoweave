@@ -688,7 +688,7 @@ fn update_for_project(
             None => crate::activate::activate_intent_with_options(project_name, ctx, opts),
         }
         .context("failed to regenerate integration content after update")?;
-        authored = crate::activate::owned_paths(active_root, project_name, &project.manifest);
+        authored = crate::activate::authored_paths(active_root, project_name, &project.manifest);
 
         // Report at the moment of causation. Advancing members can raise what
         // they require above a go.work go-line (or any other

@@ -986,7 +986,8 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         }
     };
     if project_act != Act::Nothing {
-        let authored = crate::activate::owned_paths(sync.ctx.active_path(), &sync.project, &ours);
+        let authored =
+            crate::activate::authored_paths(sync.ctx.active_path(), &sync.project, &ours);
         let dirty: Vec<String> = views
             .checkout(vcs, dir)
             .map(|view| view.tracked_paths())?
@@ -1880,7 +1881,13 @@ fn act(
             relock(sync, &pre_head, &source, &moved, false, &resets)?;
         }
     } else {
-        set_aside_authored(sync, &pre_manifest)?;
+        let authored =
+            crate::activate::authored_paths(sync.ctx.active_path(), &sync.project, &pre_manifest);
+        if let Some(set_aside) =
+            crate::activate::set_aside_authored(vcs, views, &sync.dir, &authored)?
+        {
+            say(output, &set_aside.line(&sync.label()));
+        }
         take_project(sync, op, &head, &source, resets_project, output, reported)?;
         let fix = crate::project_merge::settle_replayed_manifest(
             vcs,
@@ -2915,34 +2922,6 @@ impl Reach for MemberReach<'_> {
             .and_then(|store| store.history().is_ancestor(ancestor, of))
             .ok()
     }
-}
-
-/// Discard the uncommitted versions of the files the integrations author in
-/// the project repo: the project branch is about to move under them, and
-/// settling regenerates each from the members it leaves.
-fn set_aside_authored(sync: &Sync<'_>, manifest: &Manifest) -> anyhow::Result<()> {
-    let views = sync.views;
-    let vcs = sync.vcs.as_ref();
-    let authored = crate::activate::owned_paths(sync.ctx.active_path(), &sync.project, manifest);
-    let captured: Vec<(String, Vec<u8>)> = views
-        .checkout(vcs, &sync.dir)
-        .map(|view| view.tracked_paths())?
-        .into_iter()
-        .filter(|path| authored.contains(path))
-        .map(|path| {
-            let bytes = std::fs::read(sync.dir.join(&path)).unwrap_or_default();
-            (path, bytes)
-        })
-        .collect();
-    if captured.is_empty() {
-        return Ok(());
-    }
-    let changes: Vec<(&Path, &[u8])> = captured
-        .iter()
-        .map(|(path, bytes)| (Path::new(path), bytes.as_slice()))
-        .collect();
-    views.discard_captured(vcs, &sync.dir, &changes)?;
-    Ok(())
 }
 
 /// The members `--reset-to-target` names: the lock commit re-pins them by

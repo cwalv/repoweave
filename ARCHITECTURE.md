@@ -716,10 +716,15 @@ them, because rwv derives their content and can simply rewrite it. That is why
 directly rather than a second helper under `integrations/`.
 
 Surfacing is the delivery layer in front of both axes. Each path an
-integration declares is a `SurfacedFile` (`src/integration.rs`) answering two
-questions: where the write that produces it lands (`SurfacedSource`), and which
+integration declares is a `SurfacedFile` (`src/integration.rs`) answering three
+questions: where the write that produces it lands (`SurfacedSource`), which
 project checkout the weave-root link reads (`SurfacedCopy` — the weave's own,
-or the primary's, which `static-files` asks for with `from = "primary"`).
+or the primary's, which `static-files` asks for with `from = "primary"`), and
+who writes its content (`SurfacedAuthor` — the integration's regeneration, or
+the operator alone, as for every `static-files` entry). Only the integration's
+files are `activate::authored_paths`: the set an authoring verb's commit
+carries, and the set a verb moving the project branch may set aside, keeping a
+restore point first, rather than refuse over as edits.
 `SurfacingSites::link` (`src/activate.rs`) turns a declaration into the one
 expected target that `surface_symlinks` creates and `verify_surfacing`
 checks: relative into the root's own `projects/`, or, for the primary's copy

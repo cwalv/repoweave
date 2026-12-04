@@ -400,11 +400,20 @@ pub enum SurfacedCopy {
     Primary,
 }
 
+/// Who writes a surfaced file's content: the integration's regeneration, or
+/// the operator alone, rwv only linking it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfacedAuthor {
+    Integration,
+    Operator,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SurfacedFile {
     name: String,
     source: SurfacedSource,
     copy: SurfacedCopy,
+    author: SurfacedAuthor,
 }
 
 impl SurfacedFile {
@@ -414,6 +423,7 @@ impl SurfacedFile {
             name: name.into(),
             source: SurfacedSource::WrittenThroughLink,
             copy: SurfacedCopy::Weave,
+            author: SurfacedAuthor::Integration,
         }
     }
 
@@ -424,6 +434,16 @@ impl SurfacedFile {
             name: name.into(),
             source: SurfacedSource::WrittenAtSource,
             copy: SurfacedCopy::Weave,
+            author: SurfacedAuthor::Integration,
+        }
+    }
+
+    /// Declare `name` as the operator's own file in the project directory,
+    /// which no regeneration writes.
+    pub fn operators(name: impl Into<String>) -> Self {
+        Self {
+            author: SurfacedAuthor::Operator,
+            ..Self::written_at_source(name)
         }
     }
 
@@ -447,6 +467,10 @@ impl SurfacedFile {
 
     pub fn copy(&self) -> SurfacedCopy {
         self.copy
+    }
+
+    pub fn author(&self) -> SurfacedAuthor {
+        self.author
     }
 
     /// Consume the declaration into its two halves, for a consumer building an

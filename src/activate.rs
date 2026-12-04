@@ -38,7 +38,8 @@ use anyhow::Context;
 
 use crate::cli::consent::{DriftConsent, RemoveUndeclaredLinksConsent};
 use crate::integration::{
-    Integration, IntegrationContextBase, OwnedPath, Severity, SurfacedCopy, SurfacedSource,
+    Integration, IntegrationContextBase, OwnedPath, Severity, SurfacedAuthor, SurfacedCopy,
+    SurfacedSource,
 };
 use crate::integration_runner::{
     build_detection_cache, disabled_integration_artifacts, enabled_integrations,
@@ -1921,19 +1922,25 @@ struct SurfacedEntry {
     integration: String,
     source: SurfacedSource,
     copy: SurfacedCopy,
+    author: SurfacedAuthor,
 }
 
 impl SurfacedEntry {
     /// Take in a second declaration of the same path. Written-through wins,
-    /// since suppressing a link a tool needs strands its output; and the
+    /// since suppressing a link a tool needs strands its output; the
     /// primary's copy wins, since a declarer asking for shared state is
-    /// asking for the one copy every workweave sees.
-    fn absorb(&mut self, source: SurfacedSource, copy: SurfacedCopy) {
+    /// asking for the one copy every workweave sees; and an integration's
+    /// authorship wins, since its regeneration writes the file whoever else
+    /// declares it.
+    fn absorb(&mut self, source: SurfacedSource, copy: SurfacedCopy, author: SurfacedAuthor) {
         if source == SurfacedSource::WrittenThroughLink {
             self.source = source;
         }
         if copy == SurfacedCopy::Primary {
             self.copy = copy;
+        }
+        if author == SurfacedAuthor::Integration {
+            self.author = author;
         }
     }
 }
@@ -1997,14 +2004,16 @@ fn compute_owned_set_in(
             .chain(integration.managed_files(&int_ctx))
         {
             let copy = f.copy();
+            let author = f.author();
             let (name, source) = f.into_parts();
             owned
                 .entry(name)
-                .and_modify(|held| held.absorb(source, copy))
+                .and_modify(|held| held.absorb(source, copy, author))
                 .or_insert_with(|| SurfacedEntry {
                     integration: integration.name().to_string(),
                     source,
                     copy,
+                    author,
                 });
         }
     }
@@ -2045,10 +2054,10 @@ pub(crate) fn regenerable_in_the_way(
     Ok(found)
 }
 
-/// The root-relative paths rwv owns for `project`: the
+/// The root-relative paths rwv surfaces for `project`: the
 /// `generated_files() ∪ managed_files()` union, without the declaring
-/// integration each came from. The path set an intent verb authors, and so
-/// the set its commit has to carry.
+/// integration each came from. [`authored_paths`] is the part a regeneration
+/// writes, and so the set an intent verb's commit has to carry.
 pub(crate) fn owned_paths(
     root: &Path,
     project: &ProjectName,
@@ -2057,6 +2066,73 @@ pub(crate) fn owned_paths(
     compute_owned_set(root, project, manifest)
         .into_keys()
         .collect()
+}
+
+/// The owned paths an integration's regeneration writes, whole or a region:
+/// every one but the operator's own files it only surfaces.
+pub(crate) fn authored_paths(
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> BTreeSet<String> {
+    compute_owned_set(root, project, manifest)
+        .into_iter()
+        .filter(|(_, entry)| entry.author == SurfacedAuthor::Integration)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The uncommitted versions of authored files a move of the project branch
+/// discarded, to be regenerated after it, and the restore point holding them.
+pub(crate) struct SetAside {
+    pub(crate) paths: Vec<String>,
+    pub(crate) restore_point: String,
+}
+
+impl SetAside {
+    pub(crate) fn line(&self, label: &str) -> String {
+        format!(
+            "{label}: the uncommitted versions of {} are kept as restore point {} \
+             (`rwv restore-point list`) and regenerated",
+            self.paths.join(", "),
+            self.restore_point
+        )
+    }
+}
+
+/// Discard the uncommitted versions of `authored` files in the checkout at
+/// `dir`, keeping the checkout's state as a restore point first.
+pub(crate) fn set_aside_authored(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    authored: &BTreeSet<String>,
+) -> anyhow::Result<Option<SetAside>> {
+    let captured: Vec<(String, Vec<u8>)> = views
+        .checkout(vcs, dir)
+        .map(|view| view.tracked_paths())?
+        .into_iter()
+        .filter(|path| authored.contains(path))
+        .map(|path| {
+            let bytes = std::fs::read(dir.join(&path)).unwrap_or_default();
+            (path, bytes)
+        })
+        .collect();
+    if captured.is_empty() {
+        return Ok(None);
+    }
+    let Some(kept) = views.keep_edits(vcs, dir)? else {
+        return Ok(None);
+    };
+    let changes: Vec<(&Path, &[u8])> = captured
+        .iter()
+        .map(|(path, bytes)| (Path::new(path), bytes.as_slice()))
+        .collect();
+    views.discard_captured(vcs, dir, &changes)?;
+    Ok(Some(SetAside {
+        paths: captured.into_iter().map(|(path, _)| path).collect(),
+        restore_point: kept.backup().name.to_string(),
+    }))
 }
 
 /// The owned paths whose link reads the weave's own checkout. A
@@ -5479,6 +5555,7 @@ mod tests {
             integration: "test".into(),
             source: SurfacedSource::WrittenThroughLink,
             copy,
+            author: SurfacedAuthor::Integration,
         }
     }
 
@@ -5532,19 +5609,30 @@ mod tests {
     }
 
     #[test]
-    fn a_second_declaration_coalesces_toward_written_through_and_the_primary() {
+    fn a_second_declaration_coalesces_toward_written_through_the_primary_and_an_integration() {
         let mut entry = SurfacedEntry {
             integration: "test".into(),
             source: SurfacedSource::WrittenAtSource,
             copy: SurfacedCopy::Primary,
+            author: SurfacedAuthor::Operator,
         };
-        entry.absorb(SurfacedSource::WrittenThroughLink, SurfacedCopy::Weave);
+        entry.absorb(
+            SurfacedSource::WrittenThroughLink,
+            SurfacedCopy::Weave,
+            SurfacedAuthor::Integration,
+        );
         assert_eq!(entry.source, SurfacedSource::WrittenThroughLink);
         assert_eq!(entry.copy, SurfacedCopy::Primary);
+        assert_eq!(entry.author, SurfacedAuthor::Integration);
 
         let mut entry = written_through(SurfacedCopy::Weave);
-        entry.absorb(SurfacedSource::WrittenAtSource, SurfacedCopy::Primary);
+        entry.absorb(
+            SurfacedSource::WrittenAtSource,
+            SurfacedCopy::Primary,
+            SurfacedAuthor::Operator,
+        );
         assert_eq!(entry.source, SurfacedSource::WrittenThroughLink);
         assert_eq!(entry.copy, SurfacedCopy::Primary);
+        assert_eq!(entry.author, SurfacedAuthor::Integration);
     }
 }

@@ -771,7 +771,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     let our_lock = lock_at(vcs, views, dir, &head)?;
     let our_pins = pins_of(our_lock.as_ref());
 
-    let authored = crate::activate::owned_paths(ctx.active_path(), &here.project, &ours);
+    let authored = crate::activate::authored_paths(ctx.active_path(), &here.project, &ours);
     let dirty: Vec<String> = views
         .checkout(vcs, dir)
         .map(|view| view.tracked_paths())?
@@ -1989,33 +1989,6 @@ fn copy_members(
     Ok(())
 }
 
-/// Discard the dirty files rwv writes itself, regenerated afterwards, so the
-/// project copy is not stopped by them.
-fn set_aside_authored(here: &Here<'_>, ours: &Manifest) -> anyhow::Result<()> {
-    let vcs = here.vcs.as_ref();
-    let authored = crate::activate::owned_paths(here.ctx.active_path(), &here.project, ours);
-    let captured: Vec<(String, Vec<u8>)> = here
-        .views
-        .checkout(vcs, &here.dir)
-        .map(|view| view.tracked_paths())?
-        .into_iter()
-        .filter(|path| authored.contains(path))
-        .map(|path| {
-            let bytes = std::fs::read(here.dir.join(&path)).unwrap_or_default();
-            (path, bytes)
-        })
-        .collect();
-    if captured.is_empty() {
-        return Ok(());
-    }
-    let changes: Vec<(&Path, &[u8])> = captured
-        .iter()
-        .map(|(path, bytes)| (Path::new(path), bytes.as_slice()))
-        .collect();
-    here.views.discard_captured(vcs, &here.dir, &changes)?;
-    Ok(())
-}
-
 /// Where the project copy stands: applied by this run, or by an earlier one
 /// that stopped, its conflicted paths listed, or committed by an earlier run
 /// that stopped before recording it.
@@ -2030,6 +2003,7 @@ fn start_project_copy(
     op: &Op,
     ours: &Manifest,
     record: &PickRecord,
+    output: OutputMode,
 ) -> anyhow::Result<ProjectCopy> {
     let views = here.views;
     let vcs = here.vcs.as_ref();
@@ -2049,7 +2023,7 @@ fn start_project_copy(
                 .context("a checkout in an operation is judged busy")?;
             return Err(busy.refused());
         }
-        let authored = crate::activate::owned_paths(here.ctx.active_path(), &here.project, ours);
+        let authored = crate::activate::authored_paths(here.ctx.active_path(), &here.project, ours);
         let dirty: Vec<String> = seen
             .tracked_paths()
             .into_iter()
@@ -2059,7 +2033,10 @@ fn start_project_copy(
             return Err(busy.refused());
         }
     }
-    set_aside_authored(here, ours)?;
+    let authored = crate::activate::authored_paths(here.ctx.active_path(), &here.project, ours);
+    if let Some(set_aside) = crate::activate::set_aside_authored(vcs, views, dir, &authored)? {
+        say(output, &set_aside.line(&label));
+    }
     let key = crate::op_state::journal_copying(&op.workspace, project_copying(record))?;
     crate::test_pause::point("cherry-pick-project-copy");
     let taken = crate::take_in::integrate(
@@ -2110,7 +2087,7 @@ fn commit_project(
     .unwrap_or_else(|| empty.clone());
     let ported = ported_tables(&base, &theirs, ours);
 
-    let (mut conflicted, applied) = match start_project_copy(here, op, ours, record)? {
+    let (mut conflicted, applied) = match start_project_copy(here, op, ours, record, output)? {
         ProjectCopy::Applied(paths) => (paths, true),
         ProjectCopy::Conflicted(paths) => (paths, false),
         ProjectCopy::Made(tip) => {
