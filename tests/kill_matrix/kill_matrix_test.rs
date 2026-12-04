@@ -2303,7 +2303,8 @@ fn already_ended(shape: &Shape, point: &str) -> bool {
 /// the records has deleted the seat's branch and not yet dropped its record;
 /// the next run of the deletion rule anywhere drops it
 /// (`a_stale_record_is_dropped_by_the_next_deletion_rule`); a workweave delete
-/// killed there leaves the same. Killed there, at its end, or with its seat
+/// killed there, or as it takes the project checkout's scratch once the
+/// members' branches are gone (a clean member takes none), leaves the same. Killed there, at its end, or with its seat
 /// moved into the trash, the next `rwv doctor --fix` keeps the seat's two
 /// pre-rebase tips as restore points.
 fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
@@ -2312,7 +2313,7 @@ fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
          only continued: refs/heads/rwv-records [records: set proj--w1 feature #2]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #2]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
-    } else if shape.id == "workweave_delete" && point == "records-write" {
+    } else if shape.id == "workweave_delete" && matches!(point, "records-write" | "scratch-taken") {
         "  only unkilled: refs/heads/rwv-records [records: drop proj--w #3]\n  \
          only continued: refs/heads/rwv-records [records: set proj--w feature #2]\n"
     } else if retires_its_seat(shape) && matches!(point, "ending" | "tree-trashed") {
