@@ -160,22 +160,24 @@ pub(crate) fn refuse_without_exclusive_publish(
 
 /// Where a project's clone keeps the index, remembered for the life of the
 /// process once found: finding it opens the clone, and a verb asks for it once
-/// per workweave it reads. A project with no clone is never remembered, so one
-/// made later in the same run is found.
+/// per workweave it reads. A remembered store that is gone is forgotten and
+/// found again, and a project with no clone is never remembered, so one made
+/// later in the same run is found.
 fn store_dir(primary_root: &Path, project: &ProjectName) -> Option<PathBuf> {
     static FOUND: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<(PathBuf, ProjectName), PathBuf>>,
     > = std::sync::OnceLock::new();
     let found = FOUND.get_or_init(Default::default);
     let key = (primary_root.to_path_buf(), project.clone());
-    if let Some(store) = found
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&key)
-        .cloned()
-    {
-        return Some(store);
+    let mut remembered = found.lock().unwrap_or_else(|e| e.into_inner());
+    match remembered.get(&key) {
+        Some(store) if store.is_dir() => return Some(store.clone()),
+        Some(_) => {
+            remembered.remove(&key);
+        }
+        None => {}
     }
+    drop(remembered);
     let store = locate_store(primary_root, project)?;
     found
         .lock()
@@ -776,6 +778,21 @@ mod tests {
             CanonicalPath::of(primary),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_store_removed_between_two_asks_is_not_returned_and_is_found_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let primary = tmp.path();
+        let project = make_project(primary, "web-app");
+        let first = store_dir(primary, &project).expect("the clone keeps the index");
+        assert_eq!(store_dir(primary, &project), Some(first.clone()));
+
+        std::fs::remove_dir_all(project_dir(primary, &project)).unwrap();
+        assert_eq!(store_dir(primary, &project), None);
+
+        init_project_clone(primary, &project);
+        assert_eq!(store_dir(primary, &project), Some(first));
     }
 
     fn claim_file(primary: &Path, project: &ProjectName) -> StatePath {
