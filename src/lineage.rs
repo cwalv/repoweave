@@ -17,36 +17,18 @@ pub(crate) struct HistoryPin {
 }
 
 impl HistoryPin {
-    pub(crate) fn absent_line(&self, member: &RepoPath, fetch: Fetch) -> String {
-        absent_line(member, &self.lock, &self.pin, fetch)
+    pub(crate) fn absent_line(&self, member: &RepoPath) -> String {
+        absent_line(member, &self.lock, &self.pin)
     }
 }
 
-/// Whether the verb judging a member fetched its remotes first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Fetch {
-    Made,
-    NotMade,
-}
-
-pub(crate) fn absent_line(
-    member: &RepoPath,
-    lock: &CommitId,
-    pin: &CommitId,
-    fetch: Fetch,
-) -> String {
+pub(crate) fn absent_line(member: &RepoPath, lock: &CommitId, pin: &CommitId) -> String {
     let (lock, pin) = (lock.short(), pin.short());
-    match fetch {
-        Fetch::Made => format!(
-            "{member}: history pin absent: {lock} pinned {pin}, which this clone still lacks \
-             after this sync's fetch, so it does not decide the base"
-        ),
-        Fetch::NotMade => format!(
-            "{member}: history pin absent: {lock} pinned {pin}, which this clone does not \
-             hold, so it does not decide the base here; `rwv sync` fetches and judges it, as \
-             do `rwv fetch` and a rerun"
-        ),
-    }
+    format!(
+        "{member}: history pin absent: {lock} pinned {pin}, which this clone does not hold, so \
+         it does not decide the base here; `rwv fetch` brings it where a remote holds it, and a \
+         rerun judges it"
+    )
 }
 
 /// Every pin each member had in the locks of a project branch's history,

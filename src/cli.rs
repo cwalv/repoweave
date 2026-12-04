@@ -429,7 +429,7 @@ pub enum Commands {
         /// Emit the result as one JSON envelope: outcomes, placements, members, reports, advisories, refusals, and whether the sync completed. See `rwv explain sync`.
         #[arg(long)]
         json: bool,
-        /// Run up to N per-repo fetches in parallel. Default: 1 (serial), unlike the other per-repo verbs' min(nproc, 8): each repo's rebase or merge runs that repo's VCS hooks (for git: pre-rebase, post-checkout, post-rewrite, post-merge), which may print to the terminal or prompt on it, so run side by side they would share it.
+        /// Align up to N members in parallel once the take-in is done. Default: 1 (serial), unlike the other per-repo verbs' min(nproc, 8): each checkout runs that repo's VCS hooks (for git: post-checkout), which may print to the terminal or prompt on it, so run side by side they would share it.
         #[arg(short = 'j', long = "jobs")]
         jobs: Option<usize>,
         /// Operate on this project instead of the active project (does not change `.rwv-active`)

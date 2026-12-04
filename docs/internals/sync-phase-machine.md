@@ -821,8 +821,8 @@ judge-then-act, and it runs under the same op record as `pull
    new work: `lineage::new_work` is empty), rebase (under a `linear` or `ff-only` target), merge (`--from`, a
    `merge` target, or a range holding a merge), or reset (`--reset-to-target`). Members with new
    work, and following members while the branch has dependents, are judged by
-   `lineage::judge_by_history`, after the sync's fetch of every repo. A pin
-   of the target's history this clone still lacks decides nothing; one that
+   `lineage::judge_by_history`, on refs as last fetched: the sync contacts
+   no remote. A pin of the target's history this clone lacks decides nothing; one that
    `PinHistory::considered` keeps is reported (`history pin absent`).
    Then the project branch's act, `push-branch` for every branch that would
    move (three ways for a divergence: unpushed, landed, rewritten), edits,

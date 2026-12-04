@@ -1679,23 +1679,35 @@ pub fn retire_keeps_the_only_store_of_a_landed_submodule_commit() -> Scenario {
     )
 }
 
-/// A sync whose fetch cannot reach a remote refuses and names the repo and
-/// what its fetch answered, not only how many failed.
-pub fn sync_names_the_repo_whose_fetch_failed() -> Scenario {
-    scenario(
-        "a sync names the repo whose fetch failed",
-        vec![
-            create("w"),
-            Step::commit(&ww("w"), Repo::App, "w-app"),
-            Step::unreachable(Remote::origin(Repo::App)),
-            Step::rwv(&ww("w"), &["sync"])
-                .expect(Exit::refuses_kind(RefusalKind::PartialRunAborted))
-                .claim(Claim::OutputContains(
-                    "could not complete the fetch of 1 repo(s)",
-                ))
-                .claim(Claim::OutputContains("\n  local/remotes/app: ")),
-        ],
-    )
+/// With every remote unreachable, a seat takes in a `main` that moved in this
+/// clone, rebasing its own `app` work, and lands into it: neither verb asks a
+/// remote anything, as `git rebase` and `git merge` of a local branch ask
+/// none.
+pub fn sync_and_land_contact_no_remote() -> Scenario {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w"),
+        Step::commit(&ww("w"), Repo::App, "w-app"),
+        Step::commit(&a(), Repo::App, "main-app"),
+        Step::commit(&a(), Repo::Lib, "main-lib"),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ];
+    steps.extend(
+        [Repo::Proj, Repo::App, Repo::Lib, Repo::Docs]
+            .map(|repo| Step::unreachable(Remote::origin(repo))),
+    );
+    steps.extend([
+        Step::rwv(&ww("w"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App])
+            .may_leave_unresolved(&[Repo::App]),
+        Step::git(&ww("w"), Repo::App, &["log", "-1", "--format=%s", "HEAD~1"])
+            .claim(Claim::OutputLine("main-app")),
+        Step::rwv(&ww("w"), &["land"]).expect(Exit::Succeeds),
+        Step::git(&a(), Repo::App, &["log", "-1", "--format=%s", "main"])
+            .claim(Claim::OutputLine("w-app")),
+    ]);
+    scenario("sync and land contact no remote", steps)
 }
 
 /// A member change a feature takes in from the branch it lands into is
@@ -6989,8 +7001,10 @@ pub fn sync_judges_a_diverged_push_branch(rewritten: bool) -> Scenario {
     }
 }
 
-/// absent-pin-unmerged: `main`'s tip pins a `lib` commit this clone lacks;
-/// `sync` refuses with C17, C25, C19 rather than judge on it.
+/// absent-pin-unmerged: `main` moves on its remote to pin a `lib` commit no
+/// clone here holds. The sync reads `main` as last fetched and takes nothing
+/// in; once `rwv fetch` brings `main`, the sync refuses with C17, C25, C19
+/// and C33 rather than judge on a pin this clone lacks.
 pub fn absent_pin_unmerged() -> Scenario {
     scenario(
         "absent-pin-unmerged",
@@ -7003,10 +7017,17 @@ pub fn absent_pin_unmerged() -> Scenario {
                 .pushes(Remote::origin(Repo::Proj), "main")
                 .may_leave_unresolved(&[Repo::Lib]),
             Step::rwv(&ww("w"), &["sync"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("already contains main")),
+            Step::rwv(&ww("w"), &["fetch"])
+                .expect(Exit::Succeeds)
+                .may_leave_unresolved(&[Repo::Lib]),
+            Step::rwv(&ww("w"), &["sync"])
                 .may_leave_unresolved(&[Repo::Lib])
                 .expect(Exit::refuses(Repo::Lib, State::PinUnreachable))
                 .claim(Claim::OutputContains("local/remotes/lib: pin unreachable"))
                 .claim(Claim::OutputContains("rwv member pin"))
+                .claim(Claim::OutputContains("rwv fetch"))
                 .claim(Claim::LocalStateUnchanged(ww("w"))),
         ],
     )
@@ -9138,8 +9159,7 @@ fn a_history_pin_no_clone_holds() -> Vec<Step> {
 /// [`a_history_pin_no_clone_holds`], then each seat lands or syncs with
 /// `app`'s remote unreachable from the second step on; no landing contacts a
 /// remote. A seat cut before the lock commit that pins the dropped commit
-/// notes it once, on either machine; a sync after its own fetch notes it as
-/// still lacked. A seat cut after that lock commit, or one synced past it,
+/// notes it once, on either machine, a sync as a landing does. A seat cut after that lock commit, or one synced past it,
 /// notes nothing, on a landing or a sync, though `main`'s re-pin record names
 /// the dropped commit as the pin `app` was moved off.
 pub fn landed_history_pin_no_ref_keeps() -> Scenario {
@@ -9153,7 +9173,7 @@ pub fn landed_history_pin_no_ref_keeps() -> Scenario {
             .may_rewrite(&[Repo::App])
             .may_leave_unresolved(&[Repo::App])
             .claim(absent())
-            .claim(Claim::OutputContains("after this sync's fetch")),
+            .claim(not_held()),
         Step::unreachable(Remote::origin(Repo::App)),
         Step::rwv(&ww("early"), &["land", "--history", "linear"])
             .expect(Exit::Succeeds)
@@ -10503,14 +10523,14 @@ fn b_lands(claims: &[Claim]) -> Step {
 
 /// [`a_colleagues_pin_b_lacks`] with `a-app` published nowhere, or on a
 /// branch B never fetched: either way B's landing contacts no remote, notes
-/// once that this clone does not hold `a-app`, naming `rwv sync`, and lands.
+/// once that this clone does not hold `a-app`, naming `rwv fetch`, and lands.
 pub fn a_history_pin_this_clone_lacks_is_noted_and_lands(publish: bool) -> Scenario {
     let mut steps = a_colleagues_pin_b_lacks(Colleague::Unshared, publish, Cut::Before);
     steps.push(
         b_lands(&[
             Claim::OutputOnce("local/remotes/app: history pin absent"),
             Claim::OutputContains("which this clone does not hold"),
-            Claim::OutputContains("`rwv sync` fetches and judges it"),
+            Claim::OutputContains("`rwv fetch` brings it where a remote holds it"),
             Claim::OutputLacks("no remote"),
         ])
         .expect(Exit::Succeeds),
@@ -10519,8 +10539,8 @@ pub fn a_history_pin_this_clone_lacks_is_noted_and_lands(publish: bool) -> Scena
 }
 
 /// [`a_colleagues_pin_b_lacks`] with `a-app` published and B's work carrying
-/// `shared`: `rwv sync`, as the note names it, fetches `a-app` with every
-/// other ref and finds the work's base, `shared`, off `main`'s lineage. From
+/// `shared`: once `rwv fetch`, as the note names it, brings `a-app` with every
+/// other ref, `rwv sync` finds the work's base, `shared`, off `main`'s lineage. From
 /// a seat cut before the lock commit pinning `a-app`, replaying under
 /// `linear`, it carries `w2`'s own commits beyond that base onto `main` and
 /// leaves `shared` behind, so the landing that follows lands them alone. From
@@ -10529,6 +10549,7 @@ pub fn a_history_pin_this_clone_lacks_is_noted_and_lands(publish: bool) -> Scena
 /// landing refuses the base as off lineage.
 pub fn a_colleagues_history_pin_is_judged_by_sync(cut: Cut) -> Scenario {
     let mut steps = a_colleagues_pin_b_lacks(Colleague::Shared, true, cut);
+    steps.push(Step::rwv(&b(), &["fetch"]).expect(Exit::Succeeds));
     let sync = Step::rwv(&b_ww("w2"), &["sync", "--history", "linear"])
         .may_leave_unresolved(&[Repo::App])
         .claim(Claim::OutputLacks("history pin absent"));

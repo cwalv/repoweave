@@ -1130,15 +1130,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
             }
             op_state::LandingReport::HistoryPinAbsent { repo, lock, pin } => {
                 if let RepoKey::Member(path) = repo {
-                    eprintln!(
-                        "rwv land: {}",
-                        crate::lineage::absent_line(
-                            path,
-                            lock,
-                            pin,
-                            crate::lineage::Fetch::NotMade
-                        )
-                    );
+                    eprintln!("rwv land: {}", crate::lineage::absent_line(path, lock, pin));
                 }
             }
             op_state::LandingReport::BeyondPin {

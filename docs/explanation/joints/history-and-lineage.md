@@ -146,20 +146,19 @@ held line lacks, a fast-forward onto another lineage, a rewritten declared branc
 
 The rule reads commits, so its answer depends on the clone in one case: a pin of the
 target's history that this clone lacks. A lacked pin can only make the base newer, and
-so turn a pass into a refusal. `rwv sync` judges after its fetch of every repo, so a
-colleague's commit published on a branch is judged as if it had always been here;
-a pin it still lacks does not decide the base. `rwv land` contacts no remote and
-judges on the pins this clone holds. Neither verb refuses for a lacked pin. Each
-reports one, once per run, as `history pin absent`, naming the pin and the lock commit
+so turn a pass into a refusal. Neither `rwv sync` nor `rwv land` contacts a remote:
+each judges on the pins this clone holds, and a pin it lacks does not decide the
+base. After `rwv fetch`, a colleague's commit published on a branch is judged as if it
+had always been here. Neither verb refuses for a lacked pin. Each reports one, once per run, as `history pin absent`, naming the pin and the lock commit
 that holds it, where that lock commit is one the source's project branch does not
 reach (a lock written since the two branches parted). An older one is not reported, so
 no pin is reported for ever.
 
-What stays outside the rule is a landing made without a sync on a clone that lacks a
-pin that would have refused the work. The landing then brings back commits the target
+What stays outside the rule is a landing made on a clone that lacks a pin that would
+have refused the work. The landing then brings back commits the target
 dropped, as merging them would in single-repo git, which checks nothing for a
-submodule commit that has gone. `rwv sync` first catches it wherever a branch or tag
-of the member's remotes still holds the pin.
+submodule commit that has gone. `rwv fetch` and a rerun catch it wherever a branch or
+tag of the member's remotes still holds the pin.
 
 ## The lock across a merge
 

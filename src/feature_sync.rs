@@ -82,7 +82,7 @@ struct Member {
     /// commit under a rebasing setting.
     merged: Option<CommitId>,
     /// Pins of the target's history the lineage rule considered that this
-    /// clone still lacks after the sync's fetch.
+    /// clone lacks.
     absent: Vec<crate::lineage::HistoryPin>,
 }
 
@@ -213,7 +213,7 @@ fn replay_reports(
                 repo: RepoKey::Member(member),
                 lock,
                 pin,
-            } => crate::lineage::absent_line(member, lock, pin, crate::lineage::Fetch::Made),
+            } => crate::lineage::absent_line(member, lock, pin),
             _ => continue,
         };
         say(output, &line);
@@ -429,38 +429,8 @@ fn fresh(
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
         crate::shared_members::refuse_moving(views, ctx.primary_path(), &project, &|_, _| true)?;
     }
-    let fetched = crate::fetch::fetch_repos(
-        views,
-        ctx,
-        &crate::member_selection::MemberSelection::new(crate::selector::RepoFilter::parse(
-            &[],
-            &[],
-        )?),
-        args.jobs,
-        OutputMode::Json,
-    )?;
-    if fetched.unconfirmed > 0 {
-        let causes: String = fetched
-            .records
-            .iter()
-            .filter(|record| record.status == crate::fetch::FetchStatus::Unconfirmed)
-            .map(|record| {
-                format!(
-                    "\n  {}: {}",
-                    record.path,
-                    record.message.as_deref().unwrap_or("no answer")
-                )
-            })
-            .collect();
-        crate::refuse!(
-            RefusalKind::PartialRunAborted,
-            "sync could not complete the fetch of {} repo(s); nothing was taken in{causes}",
-            fetched.unconfirmed
-        );
-    }
-    let read_after_the_fetch = &crate::views::Views::new();
     let sync = Sync {
-        views: read_after_the_fetch,
+        views,
         ctx,
         project,
         dir,
@@ -474,7 +444,6 @@ fn fresh(
         history: args.history,
         jobs: args.jobs,
     };
-    let views = read_after_the_fetch;
     let planned = plan(&sync, as_mode, &args.reset_to_target)?;
 
     let mut take_in = TakeInRecord {
@@ -561,7 +530,7 @@ fn fresh(
                     lock: absent.lock.clone(),
                     pin: absent.pin.clone(),
                 },
-                Some(absent.absent_line(&member.path, crate::lineage::Fetch::Made)),
+                Some(absent.absent_line(&member.path)),
             )?;
         }
         for line in member.report_lines() {
@@ -1332,6 +1301,7 @@ fn plan_member(
             .checkout(&mdir)
             .bind("<m>", path)
             .subject(what)
+            .by_verb("sync")
             .judge(mvcs)
     };
     if !views

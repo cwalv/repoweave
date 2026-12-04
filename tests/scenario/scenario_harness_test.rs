@@ -904,8 +904,8 @@ fn a_retire_keeps_the_only_store_of_a_landed_submodule_commit() {
 }
 
 #[test]
-fn a_sync_names_the_repo_whose_fetch_failed() {
-    runner::run(scenarios::sync_names_the_repo_whose_fetch_failed()).assert_fully_decided_green();
+fn sync_and_land_contact_no_remote() {
+    runner::run(scenarios::sync_and_land_contact_no_remote()).assert_fully_decided_green();
 }
 
 #[test]
@@ -2269,7 +2269,7 @@ every_scenario!(
     ),
     checkout_removal_asks_the_submodule_stores_of_a_workweave(scenarios::CheckoutRemovedBy::Retire),
     retire_keeps_the_only_store_of_a_landed_submodule_commit,
-    sync_names_the_repo_whose_fetch_failed,
+    sync_and_land_contact_no_remote,
     a_member_change_taken_in_from_the_target_is_reported_as_already_there,
     workweave_removal_with_no_submodule_store_asks_no_remote(false),
     workweave_removal_with_no_submodule_store_asks_no_remote(true),
@@ -7227,7 +7227,7 @@ fn a_history_pin_this_clone_lacks_is_noted_and_lands_whether_or_not_a_remote_hol
 }
 
 #[test]
-fn a_colleagues_history_pin_is_judged_by_the_fetch_sync_makes() {
+fn a_colleagues_history_pin_is_judged_by_sync_once_fetched() {
     for cut in [scenarios::Cut::Before, scenarios::Cut::After] {
         runner::run(scenarios::a_colleagues_history_pin_is_judged_by_sync(cut))
             .assert_fully_decided_green();

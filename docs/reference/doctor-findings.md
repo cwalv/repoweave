@@ -343,7 +343,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `diverged` | neither the checkout's commit nor the commit the lock pins is an ancestor of the other | `rwv push`; `rwv status` reports it |
 | `off lineage` | the member's work is built on a commit the branch it would move into lacks: its base, the newest commit of its first-parent chain that a lock in the target's history pins or built on, listed with the receiving branch | `rwv sync`, for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead); `rwv update --remote --merge-upstream` and `rwv pull --merge-upstream`, for a feature's member |
 | `not on declared branch` | the lock pins a commit that neither the member's declared branch nor its upstream reaches, so the checkout sits detached at the pin | `rwv member pin`, for a commit that neither reaches; `rwv cherry-pick`, for a `dependency` or `reference` member's pin it would carry; `rwv update` and `rwv status` report it |
-| `unreachable` | the lock pins a commit that no ref in the clone reaches; the checkout is on the declared branch at the tip of the remote's branch | `rwv push`; `rwv land`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it |
+| `unreachable` | the lock pins a commit that no ref in the clone reaches; the checkout is on the declared branch at the tip of the remote's branch | `rwv push`; `rwv sync` and `rwv land`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it |
 | `off remote` | a live lock pins a commit that no remote-tracking branch of the member reaches after the pruning fetch, listed with the locks that pin it. Choices print only in a workspace whose checked-out branch's lock holds the pin: a feature's offers publishing it, a declared branch's offers publishing it where the member's checkout holds the pin, else pinning another commit; elsewhere the state is a fact and offers waiting | nothing refuses; `rwv fetch` and `rwv pull` report it |
 | `backwards` | recording the commit the checkout is at would move the pin to one that does not descend from the pinned commit: it is behind the pin or has diverged from it, or the pinned commit is in no ref here | `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace they run in, before anything moves. A pin moves backward only by name: `rwv member pin`, a setter, or a hand edit of the member's entry that `rwv lock --commit` commits |
 | `unmerged` | a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. At a landing: the feature and the target each changed a `dependency` or `reference` member's pin since their merge base, and neither pin contains the other | `rwv push`; `rwv land`, before anything moves |
@@ -383,6 +383,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `unreachable` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `unreachable` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | `unreachable` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
+| `unreachable`, for `rwv sync` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
 | `unreachable`, for `rwv land` | C33: look for what may be published but not yet fetched | `rwv fetch` | any workspace | downloads only |
 | `off remote` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 | `off remote` | C7: publish it | `rwv push --repo <m>` | here | adds only |
@@ -420,7 +421,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 **Means.** the lock pins a commit that no ref in the clone reaches; the checkout is on the declared branch at the tip of the remote's branch
 
-**Refused by.** `rwv push`; `rwv land`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it
+**Refused by.** `rwv push`; `rwv sync` and `rwv land`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it
 
 **Choices.**
 
@@ -429,6 +430,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
+| C33: look for what may be published but not yet fetched (for `rwv sync`) | `rwv fetch` | any workspace | downloads only |
 | C33: look for what may be published but not yet fetched (for `rwv land`) | `rwv fetch` | any workspace | downloads only |
 
 #### `behind`

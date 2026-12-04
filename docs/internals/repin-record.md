@@ -113,8 +113,7 @@ pins disagree with the lock change waives nothing and is listed under
 `lineage::PinHistory::of` reads one lock per commit `rev-list --full-history
 -- rwv.lock` lists, and `lineage::judge` decides the base from the pins this
 clone holds; a pin it lacks decides nothing, and no verb fetches for it.
-`rwv sync` judges after its own fetch of every repo; `rwv land` fetches
-nothing.
+Neither `rwv sync` nor `rwv land` fetches.
 
 `PinHistory::considered` picks the lacked pins a verb reports as `history pin
 absent`: those a lock commit the source's project branch does not reach holds
@@ -127,15 +126,15 @@ reached the work only by a carry-in: a reset, fast-forward or re-pin onto
 commits the target pinned and moved off before the branches parted, or a hand
 merge of the project branches.
 
-What this does not cover, both on a landing made without a sync:
+What this does not cover, on a clone that lacks the pin:
 
-- A considered pin the clone lacks: the landing passes with the note where a
-  clone holding the pin refuses `pin` `off lineage`.
-- A carry-in onto an older pin the clone lacks: the landing passes with no
-  note.
+- A considered pin the clone lacks: the sync or landing passes with the note
+  where a clone holding the pin refuses `pin` `off lineage`.
+- A carry-in onto an older pin the clone lacks: the sync or landing passes
+  with no note.
 
-`rwv sync` judges after its fetch of every repo, so it refuses both wherever a
-branch or tag of a remote still holds the pin. Each lands work built on
+After `rwv fetch`, a rerun refuses both wherever a branch or tag of a remote
+still holds the pin. Each lands work built on
 commits the target dropped, and brings them back, as merging them does in
 single-repo git.
 

@@ -1054,13 +1054,13 @@ impl State {
                 name: "unreachable",
                 means: "the lock pins a commit that no ref in the clone reaches; the checkout \
                         is on the declared branch at the tip of the remote's branch",
-                refused_by: "`rwv push`; `rwv land`, for a pin of the target's lock as last \
-                             fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it \
-                             completes, lists the member and exits with status 3; `rwv \
-                             cherry-pick`, for a pin the ported commit or its parent holds; `rwv \
-                             status` reports it",
+                refused_by: "`rwv push`; `rwv sync` and `rwv land`, for a pin of the target's \
+                             lock as last fetched, naming `rwv fetch`; `rwv clone`, which does \
+                             not refuse: it completes, lists the member and exits with status 3; \
+                             `rwv cherry-pick`, for a pin the ported commit or its parent holds; \
+                             `rwv status` reports it",
                 offers: &[Form::AddRemote, Form::C25, Form::C19],
-                verb_offers: &[("land", Form::C33)],
+                verb_offers: &[("sync", Form::C33), ("land", Form::C33)],
             },
             Self::NameTaken => &StateRow {
                 axis: Axis::Name,
@@ -1902,7 +1902,7 @@ impl State {
                         last saw it hold, and this workspace did not write the change: the \
                         old and the new value, listed, and whether the change arrived by \
                         fetch or was written in another workspace of this clone",
-                refused_by: "`rwv sync` and `rwv land`, before anything is fetched or moved, \
+                refused_by: "`rwv sync` and `rwv land`, before anything moves, \
                              until the change is accepted or the old value restored; `rwv \
                              status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` \
                              report it",

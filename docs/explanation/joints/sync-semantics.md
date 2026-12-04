@@ -36,9 +36,12 @@ merge base's lock, with every member the sync moved at its new tip.
 
 The **lineage rule** judges each member before anything moves, and the **history
 setting** decides whether the work is rebased or merged; both are stated in
-[history and lineage](./history-and-lineage.md). Where a pin of the target's history is
-missing from this clone, `rwv sync` fetches first and judges after, which is why it is
-the step that catches lineage problems before a landing.
+[history and lineage](./history-and-lineage.md). The sync contacts no remote: like
+the VCS's own merge or rebase of a local branch (for git, `git merge` or `git rebase`), it judges the target, each receiving
+branch and their upstreams as last fetched. Taking in what a remote holds is the job of
+`rwv fetch` and `rwv pull`; what a stale clone would overwrite is caught where it would
+be overwritten, by `rwv push`, which refuses a branch behind or diverged from its push
+branch.
 
 **`--from <branch>`** merges another weave branch's history in, whatever the
 setting, and always as a merge commit: work moving between published branches
