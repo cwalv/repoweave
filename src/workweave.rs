@@ -3878,8 +3878,9 @@ fn refuse_if_checkouts_host_foreign_worktrees(
     let mut hazards: Vec<String> = Vec::new();
     let mut stranded: Vec<String> = Vec::new();
     let mut bring_in: Vec<String> = Vec::new();
+    let mut unnamed_stranded = false;
 
-    let mut check = |vcs: &dyn Vcs, checkout: &Path, label: String| {
+    let mut check = |vcs: &dyn Vcs, checkout: &Path, label: String, in_manifest: bool| {
         if !checkout.exists() {
             return;
         }
@@ -3926,7 +3927,6 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             hazards.push(lines.join("\n"));
             return;
         }
-        let weave_clone = crate::workspace::quoted(&ws_root.join(&label));
         let held_in = crate::workspace::quoted(checkout);
         let holding = match views
             .store(vcs, checkout)
@@ -3939,9 +3939,14 @@ fn refuse_if_checkouts_host_foreign_worktrees(
                     match store.history().commits(&view.unpushed(&facts.tip)) {
                         Ok(commits) if commits.is_empty() => None,
                         Ok(commits) => {
-                            bring_in.push(format!(
-                                "git -C {weave_clone} fetch {held_in} {branch}:{branch}"
-                            ));
+                            if in_manifest {
+                                let weave_clone = crate::workspace::quoted(&ws_root.join(&label));
+                                bring_in.push(format!(
+                                    "git -C {weave_clone} fetch {held_in} {branch}:{branch}"
+                                ));
+                            } else {
+                                unnamed_stranded = true;
+                            }
                             Some(format!("{branch} ({} commit(s))", commits.len()))
                         }
                         Err(_) => Some(format!("{branch} (could not be read)")),
@@ -3957,13 +3962,14 @@ fn refuse_if_checkouts_host_foreign_worktrees(
 
     // Project worktree.
     let project_wt = project_dir(workweave_dir, project);
-    check(project_vcs, &project_wt, project_rel_path(project));
+    check(project_vcs, &project_wt, project_rel_path(project), true);
 
     for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         check(
             checkout.vcs.as_ref(),
             &workweave_dir.join(checkout.repo_path.as_path()),
             checkout.label(),
+            checkout.in_manifest,
         );
     }
 
@@ -3989,21 +3995,38 @@ fn refuse_if_checkouts_host_foreign_worktrees(
         )
     }
     if !stranded.is_empty() {
+        let repair = if bring_in.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "Bring those commits into the weave's own clone of each repo the manifest \
+                 names, so that `rwv doctor --fix` run in the workweave makes the checkout a \
+                 worktree of it, then delete:\n  {}\n  rwv -C {} doctor --fix\n",
+                bring_in.join("\n  "),
+                crate::workspace::quoted(workweave_dir),
+            )
+        };
+        let exits = match (repair.is_empty(), unnamed_stranded) {
+            (_, true) if !repair.is_empty() => {
+                "A checkout the manifest does not name has no weave clone to bring its commits \
+                 into: move it out of the workweave, or remove it, then delete. "
+            }
+            (_, true) => {
+                "A checkout the manifest does not name has no weave clone to bring its commits \
+                 into. Move it out of the workweave, or remove it, then delete. "
+            }
+            _ => "Or move the clone out of the workweave, then delete. ",
+        };
         crate::refuse!(
             RefusalKind::StandaloneInWorkweave,
             "rwv workweave delete: refusing — the following checkout(s) inside workweave {} \
              are themselves canonical stores holding commits no remote has, and a restore point \
              written there would go with them:\n  {}\n\n\
-             Bring those commits into the weave's own clone of each, so that \
-             `rwv doctor --fix` run in the workweave makes the checkout a worktree of it, \
-             then delete:\n  {}\n  rwv -C {} doctor --fix\n\
-             Or move the clone out of the workweave, then delete. \
+             {repair}{exits}\
              `rwv doctor` reports the clone as `standalone-in-workweave`. \
              --discard-uncommitted and --discard-unlanded do not waive this refusal.",
             workweave_label,
             stranded.join("\n  "),
-            bring_in.join("\n  "),
-            crate::workspace::quoted(workweave_dir),
         )
     }
     Ok(())
