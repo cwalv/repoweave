@@ -602,7 +602,15 @@ pub fn run_set_mode(
             .judge(vcs.as_ref())
             .refused());
     };
-    if request.mode == Mode::Feature {
+    let store = Store::open(vcs.as_ref(), views, &dir)?;
+    let before = view_of(&store)?;
+    let standing = match (&request.mode, &target) {
+        (Mode::Declared, _) => Some(Record::Declared),
+        (Mode::Feature, Some(target)) => feature_record(&before, &branch, target).ok(),
+        (Mode::Feature, None) => unreachable!("dispatch requires --target with feature"),
+    }
+    .filter(|wanted| matches!(before.lookup(&branch), Lookup::Value(now) if now == *wanted));
+    if standing.is_none() && request.mode == Mode::Feature {
         let tip = ResolvedRevisionId::from(known.tip.clone());
         let manifest = views
             .store_handle(vcs.as_ref(), &dir)?
@@ -624,8 +632,6 @@ pub fn run_set_mode(
             report.into_result()?;
         }
     }
-    let store = Store::open(vcs.as_ref(), views, &dir)?;
-    let before = view_of(&store)?;
     if let Some(judged) = judge_leaving_target(
         vcs.as_ref(),
         views,
@@ -654,6 +660,7 @@ pub fn run_set_mode(
         unreachable!("the record just written reads as one value");
     };
     crate::alignment::store_record(vcs.as_ref(), views, &dir, &branch, &record)?;
+    let view = written.view;
     let was = match before.lookup(&branch) {
         Lookup::Value(was) => Some(was),
         _ => None,
@@ -672,11 +679,13 @@ pub fn run_set_mode(
     }
     report_dependents(
         &before,
-        &written.view,
+        &view,
         &branch,
         &ExistingBranches::of_checkout(vcs.as_ref(), views, &dir)?,
     );
-    if checked_out(vcs.as_ref(), views, &dir)?.as_deref() == Some(branch.as_str()) {
+    if was.as_ref() != Some(&record)
+        && checked_out(vcs.as_ref(), views, &dir)?.as_deref() == Some(branch.as_str())
+    {
         crate::update::align_after_switch(views, ctx, "branch set-mode")?;
     }
     if diverted.is_some() {

@@ -1080,7 +1080,7 @@ pub enum BranchAction {
         #[arg(long)]
         project: Option<String>,
     },
-    /// Record how a weave branch is used: `feature` work onto a target branch, or `declared`. Writes the record only; it moves no branch and no checkout.
+    /// Record how a weave branch is used: `feature` work onto a target branch, or `declared`. Writes the record and moves no branch; a workspace that has the branch checked out re-aligns its members to the new record, and a record that is already as asked changes nothing.
     ///
     /// Without a branch name the project repo's checked-out branch is recorded.
     /// `feature` takes `--target`, the branch the feature lands into, which

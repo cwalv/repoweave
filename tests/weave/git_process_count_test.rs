@@ -156,3 +156,34 @@ fn status_asks_each_checkouts_topology_once() {
         1
     );
 }
+
+#[test]
+fn branch_set_mode_of_a_record_already_as_asked_starts_no_git_in_any_member() {
+    let w = weave();
+    let ws = &w.workspace;
+    let scratch = w._tmp.path();
+    let created = common::rwv()
+        .args(["branch", "create", "f"])
+        .current_dir(ws)
+        .output()
+        .unwrap();
+    assert!(created.status.success());
+
+    let unchanged = traced(
+        &["branch", "set-mode", "f", "feature", "--target", "main"],
+        ws,
+        &scratch.join("unchanged.json"),
+    );
+    for member in MEMBERS {
+        assert_eq!(started_in(&unchanged, &ws.join(member)), 0, "{member}");
+    }
+
+    let changed = traced(
+        &["branch", "set-mode", "f", "declared"],
+        ws,
+        &scratch.join("changed.json"),
+    );
+    assert!(MEMBERS
+        .iter()
+        .any(|member| started_in(&changed, &ws.join(member)) > 0));
+}

@@ -1056,15 +1056,13 @@ fn opening_or_recording_a_feature_whose_name_a_live_branch_declares_is_refused()
     common::cli::refused(&run(&["switch", "feat-e"], ws), State::NameDeclared);
     assert_eq!(head_branch(&project).as_deref(), Some("main"));
 
-    common::cli::refused(
-        &run(
-            &[
-                "branch", "set-mode", "feat-e", "feature", "--target", "main",
-            ],
-            ws,
-        ),
-        State::NameDeclared,
+    let again = succeed(
+        &[
+            "branch", "set-mode", "feat-e", "feature", "--target", "main",
+        ],
+        ws,
     );
+    assert!(again.contains("nothing to change"), "{again}");
     assert!(record_of(ws, "feat-d").is_none());
     assert!(record_of(ws, "feat-e").unwrap().contains("feature"));
 }
