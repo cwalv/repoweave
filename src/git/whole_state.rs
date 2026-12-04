@@ -36,9 +36,6 @@ const INTENT_TO_ADD: &str = "rwv intent-to-add";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Kept {
     pub(super) commit: CommitId,
-    /// Nothing differs from HEAD: no edit, no next-commit change, no
-    /// conflict, no intent-to-add entry.
-    pub(super) clean: bool,
 }
 
 /// What a restore point holds, read back. A restore point that is a plain commit (a tip
@@ -298,19 +295,36 @@ pub(super) fn commit(
         format!("{WHOLE_STATE}\n\n{}", trailers.join("\n"))
     };
     let commit = commit_tree(checkout, &snapshot.working, &parents, &message)?;
-    let base_tree = match files_at {
-        Some(c) => {
-            GitVcs::run_trimmed(["rev-parse", &format!("{}^{{tree}}", c.as_str())], checkout)?
-        }
-        None => GitVcs::run_bytes_in(&["mktree"], checkout, &[], &[]).map(text)?,
-    };
-    let clean = record_parents.is_empty()
-        && snapshot.next_commit == base_tree
-        && snapshot.working == base_tree;
     Ok(Kept {
         commit: commit_id(checkout, &commit)?,
-        clean,
     })
+}
+
+impl Snapshot {
+    /// Nothing differs from `files_at`: no edit, no next-commit change, no
+    /// conflict, no intent-to-add entry. Writes no object.
+    pub(super) fn is_clean(
+        &self,
+        checkout: &Path,
+        files_at: Option<&CommitId>,
+    ) -> Result<bool, VcsError> {
+        let base_tree = match files_at {
+            Some(c) => {
+                GitVcs::run_trimmed(["rev-parse", &format!("{}^{{tree}}", c.as_str())], checkout)?
+            }
+            None => GitVcs::run_bytes_in(
+                &["hash-object", "-t", "tree", "--stdin"],
+                checkout,
+                &[],
+                &[],
+            )
+            .map(text)?,
+        };
+        Ok(self.stages.iter().all(Option::is_none)
+            && self.intent_to_add.is_none()
+            && self.next_commit == base_tree
+            && self.working == base_tree)
+    }
 }
 
 /// Keep `snapshot` as a restore point of `source` marked `mark`, its files standing
@@ -514,6 +528,14 @@ mod tests {
         commit(p, head.as_ref(), &snapshot(p, &[]).unwrap(), beside).unwrap()
     }
 
+    fn is_clean(p: &Path) -> bool {
+        let head = GitVcs::ref_tip(p, "HEAD").unwrap().map(|h| h.id().clone());
+        snapshot(p, &[])
+            .unwrap()
+            .is_clean(p, head.as_ref())
+            .unwrap()
+    }
+
     fn blob(dir: &Path, tree: &str, path: &str) -> String {
         git(dir, &["cat-file", "-p", &format!("{tree}:{path}")])
     }
@@ -526,8 +548,8 @@ mod tests {
         git(p, &["add", "a"]);
         std::fs::write(p.join("a"), "working\n").unwrap();
         std::fs::write(p.join("new"), "untracked\n").unwrap();
+        assert!(!is_clean(p));
         let kept = keep(p, None);
-        assert!(!kept.clean);
         let held = read(p, &kept.commit).unwrap();
         assert_eq!(blob(p, &held.working, "a"), "working");
         assert_eq!(blob(p, &held.next_commit, "a"), "staged");
@@ -594,9 +616,39 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_checkout_keeps_a_clean_state() {
+    fn a_clean_checkout_is_clean_and_each_kind_of_difference_is_not() {
         let d = repo();
-        assert!(keep(d.path(), None).clean);
+        let p = d.path();
+        assert!(is_clean(p));
+        std::fs::write(p.join(".gitignore"), "ign\n").unwrap();
+        git(p, &["add", ".gitignore"]);
+        git(p, &["commit", "-q", "-m", "ignore"]);
+        std::fs::write(p.join("ign"), "x\n").unwrap();
+        assert!(is_clean(p), "an ignored file is not kept");
+        std::fs::write(p.join("new"), "n\n").unwrap();
+        assert!(!is_clean(p), "an untracked file");
+        std::fs::remove_file(p.join("new")).unwrap();
+        std::fs::write(p.join("a"), "edit\n").unwrap();
+        assert!(!is_clean(p), "a working edit");
+        git(p, &["add", "a"]);
+        std::fs::write(p.join("a"), "a\n").unwrap();
+        assert!(!is_clean(p), "a staged change the working copy undid");
+        git(p, &["checkout", "-q", "HEAD", "--", "a"]);
+        assert!(is_clean(p));
+        std::fs::write(p.join("ita"), "later\n").unwrap();
+        git(p, &["add", "-N", "ita"]);
+        std::fs::remove_file(p.join("ita")).unwrap();
+        assert!(!is_clean(p), "an intent-to-add entry");
+    }
+
+    #[test]
+    fn an_unborn_checkout_is_clean_only_while_empty() {
+        let d = crate::tempdir().unwrap();
+        let p = d.path();
+        git(p, &["init", "-q"]);
+        assert!(is_clean(p));
+        std::fs::write(p.join("a"), "a\n").unwrap();
+        assert!(!is_clean(p));
     }
 
     #[test]
@@ -607,7 +659,6 @@ mod tests {
         std::fs::write(p.join("a"), "a\n").unwrap();
         git(p, &["add", "a"]);
         let kept = keep(p, None);
-        assert!(!kept.clean);
         let held = read(p, &kept.commit).unwrap();
         assert_eq!(held.files_at, None);
         assert_eq!(blob(p, &held.next_commit, "a"), "a");

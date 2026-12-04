@@ -367,10 +367,11 @@ pub(super) fn remove(
         _ => false,
     };
     let snapshot = whole_state::snapshot(&dir, &[])?;
-    let whole = whole_state::commit(&dir, head.as_ref(), &snapshot, whole_state::Beside::Nothing)?;
-    let kept = if whole.clean && !unreached {
+    let kept = if snapshot.is_clean(&dir, head.as_ref())? && !unreached {
         None
     } else {
+        let whole =
+            whole_state::commit(&dir, head.as_ref(), &snapshot, whole_state::Beside::Nothing)?;
         let tip = ResolvedRevisionId::from(whole.commit.clone());
         Some(GitVcs::write_backup_ref(
             &dir,

@@ -223,10 +223,10 @@ pub(super) fn keep_edits(
         }
     };
     let now = whole_state::snapshot(dir, &[])?;
-    let kept = whole_state::commit(dir, files_at.as_ref(), &now, whole_state::Beside::Nothing)?;
-    if kept.clean {
+    if now.is_clean(dir, files_at.as_ref())? {
         return Ok(None);
     }
+    let kept = whole_state::commit(dir, files_at.as_ref(), &now, whole_state::Beside::Nothing)?;
     let source = match seen.on.branch() {
         Some(b) => BackupSource::Branch(b.clone()),
         None => BackupSource::DetachedHead,

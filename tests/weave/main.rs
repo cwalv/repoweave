@@ -64,6 +64,7 @@ mod workweave_create_by_record_test;
 mod workweave_create_carried_lock_clean_test;
 mod workweave_create_carries_untracked_managed_files_test;
 mod workweave_create_file_placement_test;
+mod workweave_delete_clean_members_test;
 mod workweave_delete_topology_test;
 mod workweave_delete_unlisted_checkout_test;
 mod workweave_flag_test;
