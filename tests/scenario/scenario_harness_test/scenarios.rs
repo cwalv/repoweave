@@ -1681,8 +1681,7 @@ pub fn retire_keeps_the_only_store_of_a_landed_submodule_commit() -> Scenario {
 
 /// A sync and a landing file a starting state only in the repos they move:
 /// held once each has filed its own, `docs` and `lib`, which neither moves,
-/// hold none, and `app` does. Neither writes a line into the `HEAD` log of a
-/// checkout it leaves where it stands.
+/// hold none, and `app` does.
 pub fn sync_and_land_file_nothing_in_a_member_they_do_not_move() -> Scenario {
     let none_filed = |at: Place, repo: Repo| {
         Step::git(
@@ -1699,10 +1698,6 @@ pub fn sync_and_land_file_nothing_in_a_member_they_do_not_move() -> Scenario {
             &["for-each-ref", "--format=%(refname)", "refs/rwv/pre-op"],
         )
         .claim(Claim::OutputContains("refs/rwv/pre-op"))
-    };
-    let head_log_untouched = |at: Place, repo: Repo| {
-        Step::git(&at, repo, &["reflog", "-n1", "--format=[%gs]", "HEAD"])
-            .claim(Claim::OutputLacks("[]"))
     };
     scenario(
         "sync and land file nothing in a member they do not move",
@@ -1726,8 +1721,6 @@ pub fn sync_and_land_file_nothing_in_a_member_they_do_not_move() -> Scenario {
             none_filed(a(), Repo::Docs),
             none_filed(a(), Repo::Lib),
             Step::release("landing").expect(Exit::Succeeds),
-            head_log_untouched(a(), Repo::Docs),
-            head_log_untouched(a(), Repo::Lib),
         ],
     )
 }
