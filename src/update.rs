@@ -1531,12 +1531,6 @@ fn resolve_pin(
     store: &Path,
     pin: &CommitId,
 ) -> Result<Option<CommitId>, VcsError> {
-    if views
-        .head_at_rest(vcs, store)
-        .is_ok_and(|head| head.id() == pin)
-    {
-        return Ok(Some(pin.clone()));
-    }
     views
         .handle(vcs, store)?
         .resolve(&Spelled::in_lock(pin.as_str()))

@@ -76,6 +76,7 @@ compare-and-swap and published like any branch.
 | `rwv-hold` | `src/git/bracket.rs` | the checkout | the empty file; it is never removed. A writer holds it exclusive for one call, a reader shared for an instant, and the kernel lets go when the holder dies |
 | `rwv-marker` | `src/git/bracket.rs` | one call | the marker: the operation, its key, where it started, its intent, how far it got and the VCS process it runs. With no live holder and no running process it reads as interrupted, and only `recover` removes it |
 | `rwv-record` | `src/git/checkout_record.rs` | the checkout | the checkout's own record of a keyless write: a stop that waits, or an outcome not yet printed |
+| `rwv-settled` | `src/settle.rs` | the checkout | the commit and role (`read-only` or `writable`) the checkout's files were last settled for. A settle after an operation that wrote nothing in the member skips it while the record names the member's role and commit; a missing, stale or unreadable record is a settle, so a kill between the permission changes and the record, or a hand edit of either, costs one more settle |
 | `rwv-scratch-<pid>` and `rwv-scratch-<pid>-<name>` | `Scratch`, `src/git/scratch.rs`: the drift refresh's two indexes, the commit, records, backup and replay indexes, the merge checkout | one call | the files; the next call to start sweeps what no live process holds |
 
 ## What rwv keeps in the VCS's own structures

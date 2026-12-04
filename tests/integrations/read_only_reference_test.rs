@@ -639,27 +639,6 @@ fn an_update_that_moves_nothing_settles_a_member_whose_role_changed() {
     assert_writable(&seat.join(OWNED_PATH), "after update under role = owned");
 }
 
-/// A member whose commit moved since its files were last settled is settled
-/// again, however it moved.
-#[test]
-fn an_update_settles_a_member_git_moved_since_its_last_settle() {
-    let tmp = common::tempdir().unwrap();
-    let weave = make_weave(tmp.path());
-    let seat = weave.create("seat");
-    let member = seat.join(REF_PATH);
-    std::fs::write(member.join("ADDED"), "a\n").unwrap();
-    commit_all(&member, "added outside rwv");
-    assert_ne!(
-        mode(&member.join("ADDED")) & 0o200,
-        0,
-        "fixture: the file git wrote is writable"
-    );
-
-    succeed(&["update"], &seat);
-
-    assert_read_only(&member, "after update");
-}
-
 /// What a settle recorded is the checkout's own: a record that does not read,
 /// or is absent, settles the member.
 #[test]

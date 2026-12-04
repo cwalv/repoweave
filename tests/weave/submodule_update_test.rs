@@ -627,3 +627,18 @@ fn the_update_workweave_create_advises_for_unfetched_submodules_populates_the_ch
     assert_populated(&seat.join(&member));
     assert!(findings(&seat).is_empty());
 }
+
+#[test]
+fn a_checkout_without_a_gitmodules_file_records_no_submodule_and_reads_no_index() {
+    let tmp = common::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    init_repo(&repo, &["a.txt"]);
+    let plain = tmp.path().join("not-a-checkout");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let vcs = repoweave::git::git_vcs();
+    let store = vcs.open_store(&repo).unwrap();
+    let nested = store.nested().expect("git nests checkouts");
+
+    assert_eq!(nested.recorded(&plain).unwrap(), vec![]);
+}

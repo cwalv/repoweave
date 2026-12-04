@@ -207,3 +207,28 @@ fn update_decides_that_members_at_rest_need_not_move_without_reading_their_edits
         assert_eq!(reads_edits_in(&all, &ws.join(member)), 0, "{member}");
     }
 }
+
+fn ran(all: &[Started], checkout: &Path, verb: &str) -> usize {
+    all.iter()
+        .filter(|s| in_checkout(s, checkout))
+        .filter(|s| s.argv.iter().skip(1).any(|a| a == verb))
+        .count()
+}
+
+#[test]
+fn an_update_that_moves_no_member_lists_no_files_and_resolves_no_pin_in_any_of_them() {
+    let w = weave();
+    let ws = &w.workspace;
+    let log = w._tmp.path().join("trace.json");
+    traced(&["update"], ws, &log);
+    std::fs::remove_file(&log).unwrap();
+
+    let all = traced(&["update"], ws, &log);
+
+    for member in MEMBERS {
+        let checkout = ws.join(member);
+        for verb in ["ls-files", "check-attr", "--verify"] {
+            assert_eq!(ran(&all, &checkout, verb), 0, "{member}: git {verb}");
+        }
+    }
+}

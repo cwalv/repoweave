@@ -8,6 +8,7 @@ mod disk_scan_names_test;
 mod git_stdout_fidelity_test;
 mod porcelain_columns_test;
 mod remote_roles_test;
+mod settle_record_test;
 mod shared_file_conformance_test;
 mod snapshot_reads_test;
 mod vcs_errors_claims_test;

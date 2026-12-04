@@ -686,15 +686,6 @@ pub fn pin_of(
         return Ok(Pin::None);
     };
     let spelled = crate::vcs::Spelled::in_lock(entry.version.as_str());
-    if views
-        .head_at_rest(vcs, dir)
-        .is_ok_and(|head| *head.id() == entry.version)
-    {
-        return Ok(Pin::At(crate::vcs::ResolvedRevisionId::from_canonical(
-            entry.version.clone(),
-            Some(spelled.to_string()),
-        )));
-    }
     Ok(match views.handle(vcs, dir)?.resolve_spelled(&spelled)? {
         Some(at) => Pin::At(at),
         None => Pin::Unreachable,

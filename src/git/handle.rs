@@ -449,6 +449,17 @@ impl CheckoutOps for GitCheckout {
     }
 
     fn resolve(&self, spelled: &Spelled) -> Result<Option<CommitId>, VcsError> {
+        if let Ok(id) = CommitId::parse(spelled.as_str()) {
+            if self
+                .at_rest()
+                .ok()
+                .flatten()
+                .and_then(|on| on.commit().cloned())
+                .is_some_and(|head| head == id)
+            {
+                return Ok(Some(id));
+            }
+        }
         GitHistory::resolve(&self.dir, spelled)
     }
 
