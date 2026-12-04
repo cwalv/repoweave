@@ -74,9 +74,26 @@ fn probe(dir: &Path, has_entry: bool) -> Result<Topology, VcsError> {
     }
     args.extend(["--git-dir", "--git-common-dir"]);
     let answer = GitVcs::run_trimmed(args, dir)?;
-    let mut lines = answer.lines();
-    let top = has_entry.then(|| lines.next()).flatten();
-    let (Some(git_dir), Some(common_dir)) = (lines.next(), lines.next()) else {
+    let expected = 2 + usize::from(has_entry);
+    let answers: Vec<String> = match answer.lines().count() == expected {
+        true => answer.lines().map(str::to_owned).collect(),
+        false => {
+            // A newline inside a path splits git's one answer; each is asked alone.
+            let ask = |flag: &str| {
+                GitVcs::run_trimmed(["rev-parse", "--path-format=absolute", flag], dir)
+            };
+            let mut each = Vec::new();
+            if has_entry {
+                each.push(ask("--show-toplevel")?);
+            }
+            each.push(ask("--git-dir")?);
+            each.push(ask("--git-common-dir")?);
+            each
+        }
+    };
+    let mut answers = answers.iter();
+    let top = has_entry.then(|| answers.next()).flatten();
+    let (Some(git_dir), Some(common_dir)) = (answers.next(), answers.next()) else {
         return Err(VcsError::unreadable(
             dir.to_path_buf(),
             format!("git answered {answer:?}"),
@@ -108,7 +125,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_asked_again_once_the_git_entry_reads_differently() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let main = tmp.path().join("main");
         std::fs::create_dir(&main).unwrap();
         git(&main, &["init", "-q", "--initial-branch=main"]);

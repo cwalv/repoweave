@@ -195,7 +195,6 @@ fixture reaches one the way a verb does.
 | `project()` | The active project name |
 | `repos()` | Repo entries from the project's `rwv.toml`, as an ordered `(path, entry)` list |
 | `config()` | Per-integration config from the `[integrations.<name>]` table in `rwv.toml` |
-| `all_repos_on_disk()` | All repos found on disk under registry directories. Computed once, shared across integrations |
 | `all_project_paths()` | All project paths. Computed once, shared across integrations |
 | `workweave()` | The project's `[workweave]` config, if any. Present so an integration can detect a name claimed by two sections at once |
 

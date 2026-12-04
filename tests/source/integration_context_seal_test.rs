@@ -115,7 +115,6 @@ fn a_session_cannot_be_written_as_a_literal() {
             WorkspaceSession {
                 root,
                 container_kind: ContainerKind::Primary,
-                repos_on_disk: Vec::new(),
                 project_paths: Vec::new(),
             }
         }
