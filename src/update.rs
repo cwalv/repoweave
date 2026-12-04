@@ -329,23 +329,31 @@ pub(crate) fn align_after_sync(
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
+    moved: Option<&[RepoPath]>,
 ) -> anyhow::Result<UpdateRun> {
-    align_after(views, ctx, jobs, output, "sync")
+    align_after(views, ctx, jobs, output, "sync", moved)
 }
 
-/// Align every member of the project `ctx` is bound to after `verb` moved
-/// the project branch, as `rwv update` aligns them.
+/// Align the project `ctx` is bound to after `verb` moved the project
+/// branch, as `rwv update` aligns them: every member, or only `moved` where
+/// the operation knows which members it moved, the workspace's state kept for
+/// every member either way.
 pub(crate) fn align_after(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
     verb: &'static str,
+    moved: Option<&[RepoPath]>,
 ) -> anyhow::Result<UpdateRun> {
+    let selection = match moved {
+        Some(moved) => MemberSelection::only(moved),
+        None => MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
+    };
     update_members_for(
         views,
         ctx,
-        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
+        &selection,
         jobs,
         output,
         ActivateOptions::default(),
@@ -559,7 +567,7 @@ fn update_members_for(
         }
     }
     aligner.report_record_change(views, flavor.verb)?;
-    if aligned.failures.is_empty() && created.is_ok() && selection.names_every_member() {
+    if aligned.failures.is_empty() && created.is_ok() && selection.stores_state() {
         let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
         let standing = crate::entry_report::report(
             views,

@@ -1899,7 +1899,7 @@ fn act(
             }
         }
     }
-    let run = crate::update::align_after(views, here.ctx, 1, output, VERB);
+    let run = crate::update::align_after(views, here.ctx, 1, output, VERB, None);
     let repos = savepoint_repos(here, &record);
     let run = run?;
     run.tail?;

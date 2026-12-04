@@ -8,11 +8,21 @@ use crate::selector::RepoFilter;
 #[derive(Debug, Clone)]
 pub struct MemberSelection {
     filter: RepoFilter,
+    only: Option<std::collections::BTreeSet<RepoPath>>,
 }
 
 impl MemberSelection {
     pub fn new(filter: RepoFilter) -> Self {
-        Self { filter }
+        Self { filter, only: None }
+    }
+
+    /// Exactly `members`, by the operation that moved them: the verb acts on
+    /// these and still keeps the workspace's state for every member.
+    pub fn only(members: &[RepoPath]) -> Self {
+        Self {
+            filter: RepoFilter::every_member(),
+            only: Some(members.iter().cloned().collect()),
+        }
     }
 
     pub fn filter(&self) -> &RepoFilter {
@@ -27,6 +37,16 @@ impl MemberSelection {
     /// Whether the verb acts on this member.
     pub fn covers(&self, repo_path: &RepoPath, role: Role) -> bool {
         self.names(repo_path, role)
+            && self
+                .only
+                .as_ref()
+                .is_none_or(|only| only.contains(repo_path))
+    }
+
+    /// Whether no `--role` or `--repo` narrows the verb, so the workspace's
+    /// state follows the manifest whichever members it acted on.
+    pub fn stores_state(&self) -> bool {
+        self.filter.is_empty()
     }
 
     /// Whether no `--role` or `--repo` narrows the verb.
@@ -57,4 +77,21 @@ pub fn require_selector_names_a_repo(
         &crate::workspace::project_rel_path(project),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn path(text: &str) -> RepoPath {
+        RepoPath::new(text).unwrap()
+    }
+
+    #[test]
+    fn a_selection_of_the_moved_members_acts_on_them_and_keeps_the_state_of_all() {
+        let selection = MemberSelection::only(&[path("github/o/a")]);
+        assert!(selection.covers(&path("github/o/a"), Role::Owned));
+        assert!(!selection.covers(&path("github/o/b"), Role::Owned));
+        assert!(selection.stores_state());
+    }
 }

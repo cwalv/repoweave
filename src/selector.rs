@@ -143,6 +143,15 @@ impl std::error::Error for FilterError {
 }
 
 impl RepoFilter {
+    /// The filter that names every member.
+    pub fn every_member() -> Self {
+        Self {
+            roles: Vec::new(),
+            selectors: Vec::new(),
+            spelled: Vec::new(),
+        }
+    }
+
     /// Build a filter from raw CLI args. `roles` are the `--role` values as
     /// supplied (case-insensitive — they go through [`Role::from_str`]);
     /// `selectors` are the `--repo` values with their prefix (or no prefix

@@ -3119,7 +3119,7 @@ fn align(
     output: OutputMode,
 ) -> anyhow::Result<()> {
     crate::test_pause::point("aligning-source");
-    let run = crate::update::align_after_sync(views, sync.ctx, sync.jobs, output)?;
+    let run = crate::update::align_after_sync(views, sync.ctx, sync.jobs, output, None)?;
     reported.placements.extend(run.envelope.placements);
     run.tail
 }
