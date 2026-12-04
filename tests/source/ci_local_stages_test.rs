@@ -2175,9 +2175,16 @@ fn only_the_named_stage_and_the_release_tier_run_the_scale_matrix() {
         );
         assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
         let stdout = stdout_of(&out);
-        assert_eq!(stdout.contains(SCALE_MATRIX_HEADER), runs, "{args:?}:\n{stdout}");
+        assert_eq!(
+            stdout.contains(SCALE_MATRIX_HEADER),
+            runs,
+            "{args:?}:\n{stdout}"
+        );
         if runs {
-            assert!(stdout.contains("STUB_CARGO: build --release --bin rwv"), "{stdout}");
+            assert!(
+                stdout.contains("STUB_CARGO: build --release --bin rwv"),
+                "{stdout}"
+            );
             assert!(
                 stdout.contains("STUB_SCALE_MATRIX: --rwv ")
                     && stdout.contains("/target/release/rwv"),
