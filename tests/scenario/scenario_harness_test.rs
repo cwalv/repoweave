@@ -904,6 +904,12 @@ fn a_retire_keeps_the_only_store_of_a_landed_submodule_commit() {
 }
 
 #[test]
+fn sync_and_land_file_nothing_in_a_member_they_do_not_move() {
+    runner::run(scenarios::sync_and_land_file_nothing_in_a_member_they_do_not_move())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn sync_and_land_contact_no_remote() {
     runner::run(scenarios::sync_and_land_contact_no_remote()).assert_fully_decided_green();
 }
@@ -2278,6 +2284,7 @@ every_scenario!(
     checkout_removal_asks_the_submodule_stores_of_a_workweave(scenarios::CheckoutRemovedBy::Retire),
     retire_keeps_the_only_store_of_a_landed_submodule_commit,
     sync_and_land_contact_no_remote,
+    sync_and_land_file_nothing_in_a_member_they_do_not_move,
     a_member_change_taken_in_from_the_target_is_reported_as_already_there,
     workweave_removal_with_no_submodule_store_asks_no_remote(false),
     workweave_removal_with_no_submodule_store_asks_no_remote(true),

@@ -1528,6 +1528,12 @@ fn create_savepoint(
 }
 
 fn delete_savepoint(vcs: &dyn Vcs, views: &crate::views::Views, repo: &Path, key: &SavepointKey) {
+    if views
+        .store(vcs, repo)
+        .is_ok_and(|view| !view.kept.savepoints.contains_key(key))
+    {
+        return;
+    }
     let _ = views.store_write(vcs, repo, |store, _| {
         Ok((
             (),
@@ -5240,7 +5246,11 @@ fn guard_and_mark<'a>(
             &savepoint_key,
         )?;
         project_anchors.push((cwd_project_dir.clone(), savepoint_key.clone()));
-        for (repo_path, entry) in cwd_project.manifest.iter_entries() {
+        for (repo_path, entry) in cwd_project
+            .manifest
+            .iter_entries()
+            .filter(|(path, _)| plan.receiving.contains_key(*path))
+        {
             let abs = cwd_workspace_dir.join(repo_path.as_path());
             if abs.exists() {
                 let vcs = vcs_for(entry.vcs_type);
@@ -5257,7 +5267,12 @@ fn guard_and_mark<'a>(
                 dest_project_dir,
                 cwd_project_name.clone(),
             ) {
-                for (repo_path, entry) in tp.manifest.iter_entries() {
+                let moving: std::collections::BTreeSet<&RepoPath> = plan.moving().collect();
+                for (repo_path, entry) in tp
+                    .manifest
+                    .iter_entries()
+                    .filter(|(path, _)| moving.contains(path))
+                {
                     let abs = dest_workspace_dir.join(repo_path.as_path());
                     if abs.exists() {
                         let vcs = vcs_for(entry.vcs_type);
@@ -9195,6 +9210,13 @@ fn journal_alignment(
         let vcs = vcs_for(entry.vcs_type);
         let dir = dest_workspace_dir.join(path.as_path());
         let key = RepoKey::Member(path.clone());
+        let branch = Some(entry.branch.local_counterpart().as_str().to_owned());
+        if !ctx.take_in.receiving.contains_key(&key)
+            && !ctx.take_in.realigned.contains(&key)
+            && aligned_already(vcs.as_ref(), views, &dir, &pin, &branch)
+        {
+            continue;
+        }
         let target_savepoint = ctx.target_savepoint_key();
         if !views.handle(&*vcs, &dir).is_ok() {
             journal_made(ctx, path)?;
@@ -9207,7 +9229,6 @@ fn journal_alignment(
             create_savepoint(vcs.as_ref(), views, &dir, &target_savepoint)?;
         }
         journal_fast_forward(ctx, &key, &pin)?;
-        let branch = Some(entry.branch.local_counterpart().as_str().to_owned());
         journal(ctx, |take_in| {
             take_in.journal(op_state::Intent::Attach {
                 checkout: dir.clone(),
@@ -9217,6 +9238,21 @@ fn journal_alignment(
         aligning.push((key, standing(vcs.as_ref(), views, &dir)));
     }
     Ok(aligning)
+}
+
+/// Whether the checkout at `dir` stands where aligning leaves it: at `pin`,
+/// on `branch`, its files brought there.
+fn aligned_already(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    pin: &CommitId,
+    branch: &Option<String>,
+) -> bool {
+    standing(vcs, views, dir).is_some_and(|s| s.at == *pin && s.on == *branch)
+        && views
+            .checkout(vcs, dir)
+            .is_ok_and(|seen| matches!(seen.standing, crate::vcs::Standing::Current { .. }))
 }
 
 /// Where a checkout stands: its commit, and the branch it is on.
@@ -9901,6 +9937,10 @@ pub(crate) fn release_records_in(
     let dirs = record
         .backends
         .iter()
+        .filter(|(repo, _)| match repo {
+            RepoKey::Member(path) => record.may_move(path),
+            RepoKey::Project => true,
+        })
         .map(|(repo, vcs_type)| {
             let dir = match repo {
                 RepoKey::Project => project_dir(workspace, &record.project),
@@ -9914,10 +9954,7 @@ pub(crate) fn release_records_in(
             continue;
         }
         let vcs = crate::vcs::vcs_for(vcs_type);
-        let Ok(store) = views
-            .store_handle(&*vcs, &dir)
-            .and_then(|store| store.view())
-        else {
+        let Ok(store) = views.store(&*vcs, &dir) else {
             continue;
         };
         let ours: Vec<crate::vcs::RecordKey> = store
@@ -11785,6 +11822,17 @@ fn plan_abort_workspace(
             )
         })
         .filter(|(_, _, abs)| abs.exists())
+        .filter(|(repo, vcs, abs)| match repo {
+            RepoKey::Member(path) => {
+                may_file_a_starting_state(record, side, path)
+                    || views
+                        .store(&**vcs, abs)
+                        .ok()
+                        .and_then(|view| view.saved_tip(&restore_key))
+                        .is_some()
+            }
+            RepoKey::Project => true,
+        })
         .chain(std::iter::once((
             RepoKey::Project,
             project_vcs,
@@ -11858,6 +11906,31 @@ fn plan_abort_workspace(
         project_dir: project_dir.to_path_buf(),
         moved_from,
     });
+}
+
+/// Whether the op may file a starting state for the member at `path` on
+/// `side`: a sync and a landing file one only in a checkout they may move,
+/// so a member that holds none and is not one of those has nothing to put
+/// back.
+fn may_file_a_starting_state(
+    record: &op_state::OwnerRecord,
+    side: AbortSide,
+    path: &RepoPath,
+) -> bool {
+    let key = RepoKey::Member(path.clone());
+    match (&record.verb, &record.take_in, side) {
+        (OpVerb::Sync, _, _) => record.may_move(path),
+        (OpVerb::Land, Some(take_in), AbortSide::Replay) => take_in.receiving.contains_key(&key),
+        (OpVerb::Land, Some(take_in), AbortSide::LandTarget) => {
+            take_in.receiving.contains_key(&key)
+                || take_in.realigned.contains(&key)
+                || take_in
+                    .moved_in_target()
+                    .iter()
+                    .any(|(moved, _)| *moved == key)
+        }
+        _ => true,
+    }
 }
 
 /// The key of the op's integration in `repo` whose record says it stopped

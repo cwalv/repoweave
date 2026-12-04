@@ -599,6 +599,16 @@ pub struct Keyed<T> {
 }
 
 impl OwnerRecord {
+    /// Whether the op may move the member at `path` while its record stands:
+    /// a sync moves only the members it takes a merge source into; every
+    /// other verb is read as moving any member.
+    pub fn may_move(&self, path: &crate::manifest::RepoPath) -> bool {
+        match (&self.verb, &self.take_in) {
+            (OpVerb::Sync, Some(take_in)) => take_in.moves(path),
+            _ => true,
+        }
+    }
+
     /// Each replay the op journaled, with its step's key.
     pub fn keyed_rebases(&self) -> Vec<Keyed<Rebasing>> {
         self.keyed(|intent| match intent {
@@ -660,6 +670,13 @@ pub enum LinkedKind {
 }
 
 impl TakeInRecord {
+    /// Whether the take-in moves the member at `path` while the record
+    /// stands: it holds a merge source for it.
+    pub fn moves(&self, path: &crate::manifest::RepoPath) -> bool {
+        self.upstream_tips
+            .contains_key(&RepoKey::Member(path.clone()))
+    }
+
     pub fn steps(&self) -> &[Step] {
         &self.steps
     }

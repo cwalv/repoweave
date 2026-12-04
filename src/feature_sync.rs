@@ -304,7 +304,10 @@ fn take(
                 .ok()
                 .and_then(|view| view.saved_tip(&SavepointKey::Op(op.id.clone())))
                 .context("the op's starting state of the project repo is gone")?;
-            op.refile(views, &savepoint_repos_in(ctx.active_path(), &dir))?;
+            op.refile(
+                views,
+                &savepoint_repos_in(ctx.active_path(), &dir, &take_in),
+            )?;
             let owner = crate::op_state::read_owner(&op.workspace)?
                 .context("the op record vanished while it was resumed")?;
             let from = take_in
@@ -485,7 +488,7 @@ fn fresh(
         );
         return Ok(());
     }
-    let repos = savepoint_repos(&sync);
+    let repos = savepoint_repos(&sync, &take_in);
     let op = Op::begin(
         views,
         ctx.active_path(),
@@ -625,14 +628,25 @@ fn say(output: OutputMode, line: &str) {
     }
 }
 
-fn savepoint_repos(sync: &Sync<'_>) -> Vec<(PathBuf, Box<dyn Vcs>)> {
-    savepoint_repos_in(sync.ctx.active_path(), &sync.dir)
+fn savepoint_repos(sync: &Sync<'_>, take_in: &TakeInRecord) -> Vec<(PathBuf, Box<dyn Vcs>)> {
+    savepoint_repos_in(sync.ctx.active_path(), &sync.dir, take_in)
 }
 
-fn savepoint_repos_in(workspace: &Path, dir: &Path) -> Vec<(PathBuf, Box<dyn Vcs>)> {
+/// The repos the sync moves while its record stands: the project repo and
+/// each member it takes a merge source into. The relock writes only the
+/// project repo, and the members it re-pins are aligned once the record is
+/// gone, so no other repo has a starting state to file or to restore.
+fn savepoint_repos_in(
+    workspace: &Path,
+    dir: &Path,
+    take_in: &TakeInRecord,
+) -> Vec<(PathBuf, Box<dyn Vcs>)> {
     let mut repos: Vec<(PathBuf, Box<dyn Vcs>)> = vec![(dir.to_path_buf(), project_vcs())];
     if let Ok(manifest) = Manifest::from_path(&dir.join(Manifest::FILE_NAME)) {
-        for (path, entry) in manifest.iter_entries() {
+        for (path, entry) in manifest
+            .iter_entries()
+            .filter(|(path, _)| take_in.moves(path))
+        {
             let member = workspace.join(path.as_path());
             if member.exists() {
                 repos.push((member, vcs_for(entry.vcs_type)));
@@ -1793,7 +1807,10 @@ fn act(
             moved.insert(path.clone(), tip);
         }
     }
-    for (path, entry) in pre_manifest.iter_entries() {
+    for (path, entry) in pre_manifest
+        .iter_entries()
+        .filter(|(path, _)| take_in.moves(path))
+    {
         let dir = sync.ctx.active_path().join(path.as_path());
         let vcs = vcs_for(entry.vcs_type);
         if views.handle(&*vcs, &dir).is_ok() {
@@ -1941,7 +1958,7 @@ fn act(
         }
     }
     settle(sync, &pre_manifest, reported, output)?;
-    let hits = delivered_materialized_inputs(sync, &key);
+    let hits = delivered_materialized_inputs(sync, take_in, &key);
     if !hits.is_empty() {
         say(
             output,
@@ -1966,8 +1983,11 @@ fn act(
                 .collect(),
         });
     }
-    let mut repos = savepoint_repos(sync);
-    for (path, entry) in pre_manifest.iter_entries() {
+    let mut repos = savepoint_repos(sync, take_in);
+    for (path, entry) in pre_manifest
+        .iter_entries()
+        .filter(|(path, _)| take_in.moves(path))
+    {
         let store = sync.ctx.primary_path().join(path.as_path());
         if !sync.ctx.active_path().join(path.as_path()).exists() && store.exists() {
             repos.push((store, vcs_for(entry.vcs_type)));
@@ -3102,7 +3122,11 @@ fn align(
 /// detection manifest for an integration the project enables. Empty where the
 /// weave root does not present the project, since nothing is materialized
 /// there to go stale.
-fn delivered_materialized_inputs(sync: &Sync<'_>, key: &SavepointKey) -> Vec<(RepoKey, String)> {
+fn delivered_materialized_inputs(
+    sync: &Sync<'_>,
+    take_in: &TakeInRecord,
+    key: &SavepointKey,
+) -> Vec<(RepoKey, String)> {
     let views = sync.views;
     use crate::integration::Integration;
     let root = sync.ctx.active_path();
@@ -3145,7 +3169,11 @@ fn delivered_materialized_inputs(sync: &Sync<'_>, key: &SavepointKey) -> Vec<(Re
             hits.push((RepoKey::Project, file.to_owned()));
         }
     }
-    for (path, entry) in project.manifest.iter_entries() {
+    for (path, entry) in project
+        .manifest
+        .iter_entries()
+        .filter(|(path, _)| take_in.moves(path))
+    {
         let dir = root.join(path.as_path());
         if !dir.exists() {
             continue;

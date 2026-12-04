@@ -1679,6 +1679,59 @@ pub fn retire_keeps_the_only_store_of_a_landed_submodule_commit() -> Scenario {
     )
 }
 
+/// A sync and a landing file a starting state only in the repos they move:
+/// held once each has filed its own, `docs` and `lib`, which neither moves,
+/// hold none, and `app` does. Neither writes a line into the `HEAD` log of a
+/// checkout it leaves where it stands.
+pub fn sync_and_land_file_nothing_in_a_member_they_do_not_move() -> Scenario {
+    let none_filed = |at: Place, repo: Repo| {
+        Step::git(
+            &at,
+            repo,
+            &["for-each-ref", "--format=%(refname)", "refs/rwv/pre-op"],
+        )
+        .claim(Claim::OutputLacks("refs/rwv/pre-op"))
+    };
+    let filed = |at: Place, repo: Repo| {
+        Step::git(
+            &at,
+            repo,
+            &["for-each-ref", "--format=%(refname)", "refs/rwv/pre-op"],
+        )
+        .claim(Claim::OutputContains("refs/rwv/pre-op"))
+    };
+    let head_log_untouched = |at: Place, repo: Repo| {
+        Step::git(&at, repo, &["reflog", "-n1", "--format=[%gs]", "HEAD"])
+            .claim(Claim::OutputLacks("[]"))
+    };
+    scenario(
+        "sync and land file nothing in a member they do not move",
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w"),
+            Step::commit(&ww("w"), Repo::App, "w-app"),
+            Step::rwv(&ww("w"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::commit(&a(), Repo::App, "main-app"),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv_paused(&ww("w"), &["sync"], "integrate-ran", "syncing"),
+            filed(ww("w"), Repo::App),
+            none_filed(ww("w"), Repo::Docs),
+            none_filed(ww("w"), Repo::Lib),
+            Step::release("syncing")
+                .expect(Exit::Succeeds)
+                .may_rewrite(&[Repo::App])
+                .may_leave_unresolved(&[Repo::App]),
+            Step::rwv_paused(&ww("w"), &["land"], "landed", "landing"),
+            filed(a(), Repo::App),
+            none_filed(a(), Repo::Docs),
+            none_filed(a(), Repo::Lib),
+            Step::release("landing").expect(Exit::Succeeds),
+            head_log_untouched(a(), Repo::Docs),
+            head_log_untouched(a(), Repo::Lib),
+        ],
+    )
+}
+
 /// With every remote unreachable, a seat takes in a `main` that moved in this
 /// clone, rebasing its own `app` work, and lands into it: neither verb asks a
 /// remote anything, as `git rebase` and `git merge` of a local branch ask

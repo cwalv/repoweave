@@ -404,7 +404,12 @@ impl StoreView {
                     }
                 }
             }
-            Effect::Record { .. } => {}
+            Effect::Record { key, kept } => {
+                self.kept.records.retain(|held| held != key);
+                if *kept {
+                    self.kept.records.push(key.clone());
+                }
+            }
             Effect::Checkouts(checkouts) => self.checkouts = checkouts.clone(),
             Effect::Registration { reg, present } => {
                 self.checkouts.retain(|r| r.dir != reg.dir);
