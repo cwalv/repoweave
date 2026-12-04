@@ -432,9 +432,22 @@ fn fresh(
                 .refused())
         }
     };
-    let as_mode = match &record {
-        Record::Feature { as_mode, .. } => Some(*as_mode),
-        Record::Declared => None,
+    let as_mode = match (&record, &from) {
+        (Record::Feature { target, .. }, SyncFrom::Target(name)) if target.as_str() != name => {
+            let one_run = crate::branch::named(vcs.as_ref(), &project, &dir, name)?;
+            Some(
+                crate::branch::recorded_value_unwritten(
+                    vcs.as_ref(),
+                    views,
+                    &project,
+                    &dir,
+                    &one_run,
+                )?
+                .mode(),
+            )
+        }
+        (Record::Feature { as_mode, .. }, _) => Some(*as_mode),
+        (Record::Declared, _) => None,
     };
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
         crate::shared_members::refuse_moving(views, ctx.primary_path(), &project, &|_, _| true)?;

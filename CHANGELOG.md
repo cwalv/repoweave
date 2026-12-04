@@ -104,6 +104,11 @@ commits, and its later landing replayed them.
   below its tip, so a rebase of its target refuses for it until a `rwv sync`
   there records it.
 
+- `rwv sync --target <X>` for one run takes `X` into the members too, each
+  member taking in its receiving branch as `X`'s mode names it, as `rwv land
+  --target <X>` lands into them. It took in `X`'s project branch alone, its
+  members still taking in the recorded target, so the lock and the members
+  disagreed on what was taken in.
 - What a workspace records it took in is only what it took from the branch
   its record lands it into: `rwv sync --target <X>` and `rwv land --target
   <X>`, for one run, record nothing, as `rwv sync --from` records nothing.

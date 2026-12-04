@@ -373,3 +373,40 @@ fn declaring_a_parent_its_child_holds_unlanded_work_of_refuses() {
     ]);
     runner::run(scenario("declaring a parent with a child", steps)).assert_fully_decided_green();
 }
+
+/// `sync --target <X>` for one run takes `X` into every repo it moves, as
+/// `land --target` lands into `X`'s receiving branches: w1's `app` takes in
+/// w0's commit with the project repo, and its lock pins what `app` holds; a
+/// later plain sync from the recorded target keeps both, as git's `rebase
+/// main` would.
+#[test]
+fn a_one_run_sync_target_takes_its_members_in_too() {
+    let mut steps = vec![linear(), create("w0")];
+    steps.extend(work("w0", "w0-app"));
+    steps.push(create("w1"));
+    steps.extend(work("w1", "w1-app"));
+    steps.extend([
+        Step::rwv(&ww("w1"), &["sync", "--target", "proj--w0"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::git(&ww("w1"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("w1-app\nw0-app\n")),
+        Step::rwv(&ww("w1"), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("diverged"))
+            .claim(Claim::OutputLacks("behind")),
+    ]);
+    steps.extend(main_moves_app("main-app"));
+    steps.extend([
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::git(&ww("w1"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("w1-app\nw0-app\nmain-app\n")),
+    ]);
+    runner::run(scenario(
+        "a one-run sync --target takes its members in",
+        steps,
+    ))
+    .assert_fully_decided_green();
+}
