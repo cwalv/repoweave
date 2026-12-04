@@ -2788,7 +2788,7 @@ fn the_seat_tier_runs_the_suite_without_the_slow_binaries() {
     let stdout = stdout_of(&out);
     let suite = stdout
         .lines()
-        .find(|line| line.starts_with("STUB_CARGO: test "))
+        .find(|line| line.starts_with("STUB_CARGO: test ") && line.contains("--lib"))
         .unwrap_or_else(|| panic!("no suite ran:\n{stdout}"));
     assert!(suite.contains("--test docs"), "{suite}");
     assert!(suite.contains("--test sync"), "{suite}");
