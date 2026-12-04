@@ -1,0 +1,375 @@
+//! Took-in records and dependents, as a review of them probed: a one-run
+//! target records nothing, land and sync judge a dependent alike, a dependent
+//! takes nothing in from a branch an operation is rewriting, declaring a
+//! parent is judged, and a reopened seat keeps what it took in.
+
+use crate::common;
+use crate::common::scenario_runner as runner;
+use crate::common::scenario_sandbox as sandbox;
+use common::scenario_steps::{a, create, dependent_of, main_moves_app, ww, APP};
+use repoweave::diagnosis::State;
+use repoweave::refusal::RefusalKind;
+use runner::{Claim, Exit, Scenario, Step};
+use sandbox::{Repo, Seed};
+
+fn scenario(name: &'static str, steps: Vec<Step>) -> Scenario {
+    Scenario {
+        name,
+        seed: Seed::default(),
+        steps,
+    }
+}
+
+fn linear() -> Step {
+    Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds)
+}
+
+fn work(at: &str, mark: &'static str) -> [Step; 2] {
+    [
+        Step::commit(&ww(at), Repo::App, mark),
+        Step::rwv(&ww(at), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ]
+}
+
+/// w1 lands for one run into a sibling feature w0; main moves; w1 syncs from
+/// its recorded target main. git's `rebase main` keeps w1's own commit.
+#[test]
+fn a_one_run_land_target_records_nothing_and_the_next_sync_keeps_the_work() {
+    let mut steps = vec![linear(), create("w0")];
+    steps.extend(work("w0", "w0-app"));
+    steps.push(create("w1"));
+    steps.extend(work("w1", "w1-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["land", "--target", "proj--w0"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+    );
+    steps.extend(main_moves_app("main-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+    );
+    steps.push(
+        Step::git(&ww("w1"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("w1-app")),
+    );
+    runner::run(scenario("a one-run land --target, then sync", steps)).assert_fully_decided_green();
+}
+
+/// The same with a later commit of w1's own: the sync keeps both.
+#[test]
+fn a_one_run_land_target_then_more_work_keeps_all_of_it() {
+    let mut steps = vec![linear(), create("w0")];
+    steps.extend(work("w0", "w0-app"));
+    steps.push(create("w1"));
+    steps.extend(work("w1", "w1-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["land", "--target", "proj--w0"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+    );
+    steps.extend(work("w1", "w1-later"));
+    steps.extend(main_moves_app("main-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+    );
+    steps.push(
+        Step::git(&ww("w1"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("w1-later\nw1-app\n")),
+    );
+    runner::run(scenario(
+        "a one-run land --target, more work, then sync",
+        steps,
+    ))
+    .assert_fully_decided_green();
+}
+
+/// w1 takes in a sibling w0 for one run with `sync --target`, w0 having
+/// changed an entry of `rwv.toml`; main moves; a plain sync. The project
+/// commits w1 took from w0 stay, as git's `rebase main` keeps them: the
+/// one-run take-in recorded nothing that would make them read as taken in.
+#[test]
+fn a_one_run_sync_target_records_nothing_and_the_next_sync_keeps_what_it_took() {
+    let mut steps = vec![linear(), create("w0")];
+    steps.push(
+        Step::rwv(
+            &ww("w0"),
+            &["member", "set-recurse-submodules", APP, "false"],
+        )
+        .expect(Exit::Succeeds),
+    );
+    steps.push(create("w1"));
+    steps.extend(work("w1", "w1-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["sync", "--target", "proj--w0"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+    );
+    steps.extend(main_moves_app("main-app"));
+    steps.extend([
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputLacks("carrying its own commits beyond it")),
+        Step::git(&ww("w1"), Repo::Proj, &["show", "HEAD:rwv.toml"])
+            .claim(Claim::OutputContains("recurse-submodules = false")),
+        Step::git(&ww("w1"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("w1-app")),
+    ]);
+    runner::run(scenario("a one-run sync --target, then sync", steps)).assert_fully_decided_green();
+}
+
+fn left_child() -> Vec<Step> {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app-1"));
+    steps.push(
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w2", "--new-branch", "w2"],
+        )
+        .expect(Exit::Succeeds),
+    );
+    steps.extend(work("w1", "w1-app-2"));
+    steps.extend(work("w2", "w2-app"));
+    steps.extend(main_moves_app("main-app"));
+    steps
+}
+
+/// A left child seat deleted and its branch reopened in a new workweave: the
+/// took-in record the deleted seat held is kept in the primary and taken by
+/// the reopened seat, so its landing still refuses until its sync.
+#[test]
+fn a_reopened_left_dependent_keeps_what_it_took_in() {
+    let mut steps = left_child();
+    steps.extend([
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("'w2' is left where it stands")),
+        Step::rwv(&ww("w2"), &["land"]).expect(Exit::refuses(Repo::App, State::PinOffLineage)),
+        Step::rwv(&a(), &["workweave", "delete", "w2"])
+            .expect(Exit::Code(3))
+            .claim(Claim::WorkweaveGone(ww("w2")))
+            .claim(Claim::OutputContains(
+                "left: local/remotes/app w2: unlanded",
+            )),
+        Step::rwv(
+            &a(),
+            &[
+                "workweave",
+                "create",
+                "--project",
+                "proj",
+                "w2s",
+                "--branch",
+                "w2",
+            ],
+        )
+        .expect(Exit::Succeeds),
+        Step::rwv(&ww("w2s"), &["land"])
+            .expect(Exit::refuses(Repo::App, State::PinOffLineage))
+            .claim(Claim::LocalStateUnchanged(ww("w2s"))),
+        Step::rwv(&ww("w2s"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("carrying its 1 own commit(s)")),
+    ]);
+    runner::run(scenario("a reopened left dependent", steps)).assert_fully_decided_green();
+}
+
+/// The parent's landing held after its first rebase: the left child's landing
+/// into it refuses while the parent's operation stands, as before.
+#[test]
+fn a_child_lands_into_its_parent_only_once_the_parents_landing_ends() {
+    let mut steps = left_child();
+    steps.extend([
+        Step::rwv_paused(&ww("w1"), &["land"], "integrate-ran", "parent")
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App, Repo::Proj]),
+        Step::rwv(&ww("w2"), &["land", "--retire"])
+            .expect(Exit::refuses_kind(RefusalKind::OpInProgress))
+            .claim(Claim::LocalStateUnchanged(ww("w2"))),
+        Step::release("parent")
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App, Repo::Proj]),
+    ]);
+    runner::run(scenario("a child lands into its parent mid-landing", steps)).assert_green();
+}
+
+/// The parent's landing held after its first rebase, its project branch moved
+/// and its members not: the left child's sync refuses to take that in, naming
+/// the parent's operation; once it ends, the child's sync carries its own
+/// work onto the landed tip.
+#[test]
+fn a_child_takes_nothing_in_from_a_parent_mid_landing() {
+    let mut steps = left_child();
+    steps.extend([
+        Step::rwv_paused(&ww("w1"), &["land"], "integrate-ran", "parent")
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App, Repo::Proj]),
+        Step::rwv(&ww("w2"), &["sync"])
+            .expect(Exit::refuses_kind(RefusalKind::OpInProgress))
+            .claim(Claim::OutputContains("is in the middle of `rwv land`"))
+            .claim(Claim::LocalStateUnchanged(ww("w2"))),
+        Step::release("parent")
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App, Repo::Proj]),
+        Step::rwv(&ww("w2"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("carrying its 1 own commit(s)")),
+        Step::git(&ww("w2"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("w2-app"))
+            .claim(Claim::OutputContains("main-app")),
+    ]);
+    runner::run(scenario("a child syncs mid parent landing", steps)).assert_green();
+}
+
+fn left_child_landed() -> Vec<Step> {
+    let mut steps = left_child();
+    steps.push(
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("'w2' is left where it stands")),
+    );
+    steps
+}
+
+/// The left child's own sync, killed after its member carry ran, aborted:
+/// every tip as it was; the rerun carries its own work.
+#[test]
+fn a_left_childs_sync_killed_then_aborted_puts_every_tip_back() {
+    let mut steps = left_child_landed();
+    steps.extend([
+        Step::capture("before"),
+        Step::rwv_paused(&ww("w2"), &["sync"], "integrate-ran", "child"),
+        Step::kill("child"),
+        Step::rwv(&ww("w2"), &["abort"])
+            .expect(Exit::Succeeds)
+            .may_restore(&[Repo::App, Repo::Proj])
+            .claim(Claim::BranchesAsCaptured("before")),
+        Step::rwv(&ww("w2"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("carrying its own commits beyond it")),
+        Step::git(&ww("w2"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("w2-app"))
+            .claim(Claim::OutputContains("main-app")),
+    ]);
+    runner::run(scenario("a left child's sync killed then aborted", steps)).assert_green();
+}
+
+/// A left child holding nothing: its sync follows in app and in the project
+/// repo; killed after the member follow and aborted, then killed again and
+/// continued.
+#[test]
+fn a_left_childs_follow_killed_aborts_and_continues() {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app-1"));
+    steps.push(
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w2", "--new-branch", "w2"],
+        )
+        .expect(Exit::Succeeds),
+    );
+    steps.extend(work("w1", "w1-app-2"));
+    steps.extend(main_moves_app("main-app"));
+    steps.extend([
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::capture("before"),
+        Step::rwv_paused(&ww("w2"), &["sync"], "sync-member-followed", "child"),
+        Step::kill("child"),
+        Step::rwv(&ww("w2"), &["abort"])
+            .expect(Exit::Succeeds)
+            .may_restore(&[Repo::App, Repo::Proj])
+            .claim(Claim::BranchesAsCaptured("before")),
+        Step::rwv_paused(&ww("w2"), &["sync"], "sync-member-followed", "child2"),
+        Step::kill("child2"),
+        Step::rwv(&ww("w2"), &["sync", "--continue"]).expect(Exit::Succeeds),
+        Step::git(&ww("w2"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("main-app")),
+        Step::rwv(&ww("w2"), &["land", "--retire"]).expect(Exit::Succeeds),
+    ]);
+    runner::run(scenario("a left child's follow killed", steps)).assert_green();
+}
+
+fn nowhere_dependent_lacking_the_tip() -> Vec<Step> {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app-1"));
+    steps.extend([
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+    ]);
+    steps.extend(work("w1", "w1-app-2"));
+    steps.extend(main_moves_app("main-app"));
+    steps
+}
+
+/// A dependent checked out nowhere, holding nothing, lacking the tip: the
+/// parent's landing carries it, as the parent's sync does, judging it against
+/// the parent's branches as they stood before the landing rebased any.
+#[test]
+fn a_landing_carries_a_nowhere_dependent_holding_nothing_as_a_sync_does() {
+    let mut steps = nowhere_dependent_lacking_the_tip();
+    steps.extend([
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("carried 'w2' along"))
+            .claim(Claim::OutputLacks("dependent lacks the tip")),
+        Step::git(&ww("w1"), Repo::App, &["log", "--format=%s", "w2"])
+            .claim(Claim::OutputContains("main-app"))
+            .claim(Claim::OutputContains("w1-app-2")),
+    ]);
+    runner::run(scenario("a landing carries a nowhere dependent", steps))
+        .assert_fully_decided_green();
+}
+
+/// The same landing killed as it moves the carried dependent, then aborted:
+/// every tip as it was.
+#[test]
+fn a_landing_carrying_a_nowhere_dependent_killed_then_aborted() {
+    let mut steps = nowhere_dependent_lacking_the_tip();
+    steps.extend([
+        Step::capture("before"),
+        Step::rwv_paused(&ww("w1"), &["land"], "carry-move", "parent"),
+        Step::kill("parent"),
+        Step::rwv(&ww("w1"), &["abort"])
+            .expect(Exit::Succeeds)
+            .may_restore(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App, Repo::Proj])
+            .claim(Claim::BranchesAsCaptured("before")),
+    ]);
+    runner::run(scenario("a nowhere dependent's carry killed", steps)).assert_green();
+}
+
+/// Declaring the parent while the child holds its unlanded work refuses: a
+/// declared parent is no target a retarget of the child is judged against,
+/// so it would open the way past the retarget refusal.
+#[test]
+fn declaring_a_parent_its_child_holds_unlanded_work_of_refuses() {
+    let mut steps = left_child();
+    steps.extend([
+        Step::rwv(&ww("w1"), &["branch", "set-mode", "proj--w1", "declared"])
+            .expect(Exit::refuses(Repo::Proj, State::TargetDependents))
+            .claim(Claim::OutputContains(
+                "declaring 'proj--w1' would let its record move off them",
+            ))
+            .claim(Claim::LocalStateUnchanged(ww("w1"))),
+        Step::rwv(
+            &ww("w1"),
+            &["branch", "set-mode", "w2", "feature", "--target", "main"],
+        )
+        .expect(Exit::refuses(Repo::Proj, State::TargetHoldsUnlandedWork)),
+    ]);
+    runner::run(scenario("declaring a parent with a child", steps)).assert_fully_decided_green();
+}

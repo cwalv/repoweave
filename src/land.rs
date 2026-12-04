@@ -2340,7 +2340,8 @@ fn judge_moved(
 }
 
 /// The commit the source's workspace recorded `repo` taking in from its
-/// target, where the receiving tip `tip` no longer holds it and `head` holds
+/// recorded target, when this landing goes there, where the receiving tip
+/// `tip` no longer holds it and `head` holds
 /// something `tip` lacks: the target was rewritten since, and what the source
 /// holds below that commit is old copies of commits now landed anew.
 fn rewritten_since_taken_in(
@@ -2353,6 +2354,17 @@ fn rewritten_since_taken_in(
     tip: &CommitId,
 ) -> anyhow::Result<Option<CommitId>> {
     let project_dir = project_dir(&landing.source, &landing.project);
+    if crate::alignment::recorded_target(
+        project_vcs().as_ref(),
+        views,
+        &project_dir,
+        landing.feature.as_str(),
+    )?
+    .as_deref()
+        != Some(landing.target.as_str())
+    {
+        return Ok(None);
+    }
     let Some(took_in) = crate::alignment::took_in(
         project_vcs().as_ref(),
         views,

@@ -116,6 +116,13 @@ impl Sync<'_> {
     fn merging(&self) -> bool {
         matches!(self.from, SyncFrom::From(_))
     }
+
+    /// Whether this run takes in the branch its record lands it into, the
+    /// one its took-in record is read against and written for; not a
+    /// one-run `--target`, nor `--from`.
+    fn takes_in_its_target(&self) -> bool {
+        matches!(&self.from, SyncFrom::Target(name) if self.target.as_deref() == Some(name.as_str()))
+    }
 }
 
 /// The branch and its upstream each hold commits the other lacks.
@@ -447,6 +454,7 @@ fn fresh(
         history: args.history,
         jobs: args.jobs,
     };
+    refuse_taking_in_mid_operation(&sync)?;
     let planned = plan(&sync, as_mode, &args.reset_to_target)?;
 
     let source_entries = manifest_at(sync.vcs.as_ref(), &sync.dir, &planned.source);
@@ -912,7 +920,9 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 history: &history,
                 reset: resets.contains(&RepoOperand::Member(path.clone())),
                 dependents: !dependents.is_empty(),
-                took_in: took_in.get(path.as_str()),
+                took_in: took_in
+                    .get(path.as_str())
+                    .filter(|_| sync.takes_in_its_target()),
             },
             &mut report,
         )?;
@@ -2032,7 +2042,7 @@ fn act(
         &take_in
             .upstream_tips
             .iter()
-            .filter(|_| !sync.merging())
+            .filter(|_| sync.takes_in_its_target())
             .map(|(key, tip)| {
                 (
                     crate::alignment::took_in_key(key, &sync.project),
@@ -2582,7 +2592,8 @@ fn integration_now(
     let branch = crate::records::BranchName::parse(sync.vcs.as_ref(), &sync.branch)
         .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {e:?}", sync.branch))?;
     let key = repo.map_or(RepoKey::Project, |path| RepoKey::Member(path.clone()));
-    let stack = crate::stack::walk(views, &repos, &branch, &[(key, head.clone())], &[])?;
+    let moved = crate::stack::moved_with_journaled(&op.workspace, (key, head.clone()))?;
+    let stack = crate::stack::walk(views, &repos, &branch, &moved, &[])?;
     crate::stack::judge(
         views,
         &stack,
@@ -2819,6 +2830,40 @@ fn take_project(
     Ok(())
 }
 
+/// Refuse taking in a branch while another workspace that has it checked out
+/// stands in an operation: until that operation ends, the branch is part
+/// rewritten (the project branch of a landing moves before its members do),
+/// and taking it in would record as taken in a state that operation leaves.
+fn refuse_taking_in_mid_operation(sync: &Sync<'_>) -> anyhow::Result<()> {
+    let source = RawRefName::new(sync.source_name());
+    let own = crate::path_spelling::CanonicalPath::of(sync.ctx.active_path());
+    for checkout in sync
+        .views
+        .store(sync.vcs.as_ref(), &sync.dir)
+        .map(|view| view.holders(&source))?
+    {
+        let Some(workspace) = checkout.parent().and_then(Path::parent) else {
+            continue;
+        };
+        if crate::path_spelling::CanonicalPath::of(workspace) == own {
+            continue;
+        }
+        let Some(record) = crate::op_state::read_owner(workspace)? else {
+            continue;
+        };
+        let at = crate::workspace::quoted(workspace);
+        crate::refuse!(
+            RefusalKind::OpInProgress,
+            "rwv sync: '{source}' is in the middle of `rwv {verb}` at {at}, which has moved part \
+             of it and not the rest; taking it in now would take in a state that operation does \
+             not leave. Rerun once it ends, or end it there:\n  rwv -C {at} {verb} --continue\n  \
+             rwv -C {at} abort",
+            verb = record.verb,
+        );
+    }
+    Ok(())
+}
+
 /// Whether the member's branch, at `head`, holds nothing beyond the commit
 /// its workspace recorded taking in from the target, and the target's tip
 /// `source` no longer holds that commit: it was rewritten since, and the
@@ -2831,7 +2876,7 @@ fn took_nothing_beyond(
     head: &CommitId,
     source: &CommitId,
 ) -> anyhow::Result<bool> {
-    if sync.merging() {
+    if !sync.takes_in_its_target() {
         return Ok(false);
     }
     let Some(took_in) =
@@ -2859,7 +2904,7 @@ fn project_took_in(
     head: &CommitId,
     source: &CommitId,
 ) -> anyhow::Result<Option<ProjectTook>> {
-    if sync.merging() {
+    if !sync.takes_in_its_target() {
         return Ok(None);
     }
     let vcs = sync.vcs.as_ref();

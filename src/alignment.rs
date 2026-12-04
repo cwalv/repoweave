@@ -346,6 +346,24 @@ pub fn took_in_key(
     crate::manifest::RepoOperand::of(repo, project).to_string()
 }
 
+/// The branch `branch`'s record lands it into, the one its took-in record
+/// is taken from; none where it is no feature.
+pub fn recorded_target(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    branch: &str,
+) -> anyhow::Result<Option<String>> {
+    let Ok(name) = BranchName::parse(vcs, branch) else {
+        return Ok(None);
+    };
+    let view = Store::open(vcs, views, project_dir)?.view()?;
+    Ok(match view.lookup(&name) {
+        Lookup::Value(Record::Feature { target, .. }) => Some(target.to_string()),
+        _ => None,
+    })
+}
+
 /// What the workspace at `project_dir` records `branch` took in, per repo.
 pub fn took_in(
     vcs: &dyn Vcs,

@@ -396,6 +396,29 @@ fn leaves_with(_own: usize) -> bool {
     true
 }
 
+/// The repos a rewrite of the branch moves, as the op running in `workspace`
+/// judges one more of them, `this`: each repo it already rebased, at the tip
+/// it rebased from, and `this` at its tip now. A dependent is judged against
+/// the branch as it stood before the op, never against a repo the op already
+/// rewrote.
+pub(crate) fn moved_with_journaled(
+    workspace: &Path,
+    this: (RepoKey, CommitId),
+) -> anyhow::Result<Vec<(RepoKey, CommitId)>> {
+    let mut moved: Vec<(RepoKey, CommitId)> = crate::op_state::read_owner(workspace)?
+        .and_then(|owner| owner.take_in)
+        .map(|take_in| {
+            take_in
+                .rebases()
+                .filter(|r| r.repo != this.0)
+                .map(|r| (r.repo.clone(), r.from.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    moved.push(this);
+    Ok(moved)
+}
+
 /// Whether `parent`'s tips before the rewrite hold every copy of `dependent`
 /// on `remotes`, in each repo `parent_moved` names and in the project repo.
 fn holds_remote_copies(

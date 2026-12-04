@@ -104,6 +104,20 @@ commits, and its later landing replayed them.
   below its tip, so a rebase of its target refuses for it until a `rwv sync`
   there records it.
 
+- What a workspace records it took in is only what it took from the branch
+  its record lands it into: `rwv sync --target <X>` and `rwv land --target
+  <X>`, for one run, record nothing, as `rwv sync --from` records nothing.
+- `rwv sync` refuses to take in a branch while another workspace that has it
+  checked out stands in an operation (`op-in-progress`), naming that
+  operation's `--continue` and `rwv abort`: until it ends, the branch is part
+  rewritten.
+- `rwv branch set-mode <W> declared` refuses as `target` `dependents` where a
+  branch landing into `<W>` holds commits of `<W>` that `<W>`'s own target
+  lacks.
+- `rwv workweave delete` keeps, in the primary, what the deleted workweave
+  recorded its branch took in, and `rwv workweave create --branch <W>` takes
+  it, so a reopened dependent is judged as the deleted one was.
+
 A script that ran the printed `branch set-mode` to clear a dependents refusal
 gets the refusal again from `set-mode` where it would strand the dependent.
 

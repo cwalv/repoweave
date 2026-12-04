@@ -71,6 +71,7 @@ src/branch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	target conflict	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	target cycle	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/branch.rs	target dependents	tests/kill_matrix/kill_matrix_test.rs	1
 src/branch.rs	target differs	tests/weave/branch_rename_test.rs	1
 src/branch.rs	target gone	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	target holds unlanded work	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -146,6 +147,7 @@ src/feature_sync.rs	(untokened:owed)	-	1
 src/feature_sync.rs	checkout in another workspace	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
 src/feature_sync.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/feature_sync.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	1
 src/feature_sync.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	3
 src/feature_sync.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/feature_sync.rs	pin off lineage	tests/scenario/scenario_harness_test/scenarios.rs	2

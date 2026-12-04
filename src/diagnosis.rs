@@ -1743,6 +1743,8 @@ impl State {
                         branch's work built on commits this one no longer holds",
                 refused_by: "`rwv branch delete`, `rwv workweave delete`, and \
                              `--reset-to-target` or `--reset-to-upstream` on this branch; `rwv \
+                             branch set-mode` declaring this branch where such a branch holds \
+                             commits of it its own target lacks; `rwv \
                              land --retire` instead records each such branch as landing into \
                              the target it landed into, and a rebase carries each along or \
                              leaves it where it stands",

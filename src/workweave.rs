@@ -2833,6 +2833,21 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let seat = crate::workspace::WorkspaceContext::resolve_for_project(&workweave_dir, project)?;
     crate::member_branch::apply_entries(views, &seat, CREATE, &intent.steps, activation)?;
     align_new_workweave(views, &seat, project, primary_root, intent.branch.is_none())?;
+    if let (Some(branch), None) = (&intent.branch, &intent.creating) {
+        let kept = crate::alignment::took_in(
+            vcs,
+            views,
+            &crate::workspace::project_dir(primary_root, project),
+            &branch.to_string(),
+        )?;
+        crate::alignment::record_took_in(
+            vcs,
+            views,
+            &crate::workspace::project_dir(&workweave_dir, project),
+            &branch.to_string(),
+            &kept,
+        )?;
+    }
     if let (Some(branch), Some(_)) = (&intent.branch, &intent.creating) {
         record_forked_at(
             views,
@@ -5605,6 +5620,21 @@ fn delete_workweave_inner_at(
                     .is_some()
             })
     });
+    if let (Some((branch, _)), true) = (&feature, workweave_dir.exists()) {
+        let took_in = crate::alignment::took_in(
+            project_vcs.as_ref(),
+            views,
+            &project_dir(&workweave_dir, project),
+            branch.as_str(),
+        )?;
+        crate::alignment::record_took_in(
+            project_vcs.as_ref(),
+            views,
+            &project_dir(ws_root, project),
+            branch.as_str(),
+            &took_in,
+        )?;
+    }
     if let (Some((branch, target)), true) = (&feature, workweave_dir.exists()) {
         crate::state_file::StateFile::DeleteJournal
             .in_dir(&workweave_dir)

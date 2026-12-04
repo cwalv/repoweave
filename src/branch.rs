@@ -643,6 +643,10 @@ pub fn run_set_mode(
     )? {
         return Err(judged.refused());
     }
+    if request.mode == Mode::Declared {
+        judge_declaring_over_dependents(vcs.as_ref(), views, &project, &dir, &before, &branch)?
+            .into_result()?;
+    }
     let written = store
         .write(|view| {
             let record = match (&request.mode, &target) {
@@ -791,6 +795,65 @@ fn judge_leaving_target(
             .by_verb("branch set-mode")
             .judge(vcs),
     ))
+}
+
+/// Refuse declaring the feature `branch` while a branch landing into it holds
+/// commits of it its own target lacks: a declared branch is no landing target
+/// a retarget is judged against, so the declaration would let that branch's
+/// record move off them past the refusal that waits for them.
+fn judge_declaring_over_dependents(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project: &ProjectName,
+    dir: &Path,
+    before: &View,
+    branch: &BranchName,
+) -> anyhow::Result<Report> {
+    let mut report = Report::default();
+    let Lookup::Value(Record::Feature { target, .. }) = before.lookup(branch) else {
+        return Ok(report);
+    };
+    let tip = |name: &str| -> anyhow::Result<Option<crate::vcs::CommitId>> {
+        Ok(views
+            .store(vcs, dir)
+            .map(|view| view.resolved_tip(&RawRefName::new(name)))?
+            .map(|tip| tip.id().clone()))
+    };
+    let Some(ours) = tip(branch.as_str())? else {
+        return Ok(report);
+    };
+    let excluding: Vec<_> = tip(target.as_str())?.into_iter().collect();
+    for dependent in crate::merge_upstream::dependents_of(views, vcs, dir, branch.as_str())? {
+        let Some(theirs) = tip(&dependent)? else {
+            continue;
+        };
+        let store = views.store_handle(vcs, dir)?;
+        let history = store.history();
+        let unlanded = history.commits(&crate::vcs::Range {
+            to: history.merge_bases(&theirs, &ours)?,
+            excluding: excluding.clone(),
+            ..crate::vcs::Range::default()
+        })?;
+        if unlanded.is_empty() {
+            continue;
+        }
+        report.add(
+            State::TargetDependents
+                .of(label(project))
+                .project_repo()
+                .subject(format!("{dependent} lands into {branch}"))
+                .listing([format!(
+                    "'{dependent}' holds {} commit(s) of '{branch}' that '{target}' lacks; \
+                     declaring '{branch}' would let its record move off them",
+                    unlanded.len()
+                )])
+                .dependent(vcs, views, dir, &dependent, Some(target.as_str()))
+                .checkout(dir)
+                .by_verb("branch set-mode")
+                .judge(vcs),
+        );
+    }
+    Ok(report)
 }
 
 /// What `rwv branch rename` is asked to do.

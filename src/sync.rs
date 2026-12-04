@@ -3678,13 +3678,11 @@ impl OpContext<'_> {
                 project: &self.cwd_project_name,
                 manifest: &manifest,
             };
-            let stack = crate::stack::walk(
-                views,
-                &repos,
-                &landing_feature(self)?,
-                &[(repo.clone(), head.clone())],
-                &[],
+            let moved = crate::stack::moved_with_journaled(
+                &self.owner_workspace_dir,
+                (repo.clone(), head.clone()),
             )?;
+            let stack = crate::stack::walk(views, &repos, &landing_feature(self)?, &moved, &[])?;
             let mut report = Report::default();
             crate::stack::judge(views, &stack, &repos, &target, "land", None, &mut report)?;
             report.into_result()?;
@@ -3948,7 +3946,9 @@ fn drive(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 
 /// Record, for each repo, what the landed source shares with the target it
 /// landed into as what its branch took in: the commits the landing put on the
-/// target are no longer its own. A repo whose branch shares no single commit
+/// target are no longer its own. A landing into another branch than the
+/// record's, for one run, records nothing: the record is of what the branch
+/// took from its recorded target. A repo whose branch shares no single commit
 /// with the target's keeps what it recorded.
 fn record_landed_took_in(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let views = &ctx.views;
@@ -3958,6 +3958,12 @@ fn record_landed_took_in(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         return Ok(());
     };
     let target = landed_into(ctx, project)?;
+    if crate::alignment::recorded_target(vcs, views, &ctx.cwd_project_dir, branch.as_str())?
+        .as_deref()
+        != Some(target.as_str())
+    {
+        return Ok(());
+    }
     let Some(target_tip) = views
         .store(vcs, &ctx.cwd_project_dir)?
         .resolved_tip(&crate::vcs::RawRefName::new(target.as_str()))
