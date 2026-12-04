@@ -51,7 +51,7 @@ marked `serde(default)` in `TakeInRecord` read as empty when absent.
 
 ```json
 {
-  "schema": 9,
+  "schema": 10,
   "release": "0.27.0",
   "id": "1779769917405921588",
   "verb": "land",
@@ -130,6 +130,7 @@ is the operator's, and is not stored).
 | `adopt` | For `adopt`: the plan, an `AdoptPlan` (in `src/adopt.rs`): the source weave, the projects, each member clone it moves with its backend, the members whose clone in this weave stands in for the incoming one, the workweaves it re-points, and the project each weave selected before it. Omitted for every other verb |
 | `merged` | The repos the op integrates by a merge commit (first parent the feature's, or the receiving tip's for a landing) rather than a rebase, as the target's `history` setting or a range holding a merge decided at plan time. Every other repo that still needs more than a fast-forward when the op acts, a `--continue` included, is judged again from the repository as it then stands: the setting recorded at the tip taken in, else the run's `--history`; a range now holding a merge is merged; a rebase refuses a declared branch and a dependent it cannot carry along, before anything is rewritten |
 | `carried_from` | For `sync`: the members whose own commits it carries across a branch rewritten under them, each with the base they begin after (the workspace's recorded `took_in`, else the lineage base), so a `--continue` replays the same range. Omitted while empty; absent reads as nothing carried |
+| `dropping` | For `sync`: the members the source's entries lack, whose checkouts a prune may remove while the record stands, so each has a starting state filed and `--continue` and `rwv abort` read the same set. With the members that hold an `upstream_tips` entry, the only members a sync files one in. Omitted while empty; absent reads as nothing dropped |
 | `abort_begun` | Set by `rwv abort` before it moves anything. `--continue` refuses a record that holds it, so a refused or interrupted abort leaves an op only `rwv abort` takes up |
 | `retire_stopped` | The retire was judged and refused and the process that ran it ended, which lets `rwv abort` typed in the target's workspace take up a landing that released it there. A retire killed leaves it unset |
 | `manifest_stop` | The stop the op is at with `rwv.toml` unmerged or its text merge checked. A `ManifestStop`, below. Omitted while none |

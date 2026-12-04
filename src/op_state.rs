@@ -82,7 +82,7 @@ use std::str::FromStr;
 pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
 
 /// The schema every record this release writes carries.
-pub(crate) const OP_RECORD_SCHEMA: u32 = 9;
+pub(crate) const OP_RECORD_SCHEMA: u32 = 10;
 
 /// The schema every lease this release writes carries.
 pub(crate) const OP_LEASE_SCHEMA: u32 = 1;
@@ -3529,7 +3529,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (9, "b7274dc0af60ea12");
+    const PINNED_SHAPE: (u32, &str) = (10, "88d04fbd2c3e1fe5");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 
