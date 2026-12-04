@@ -535,7 +535,7 @@ fn update_for_project(
                 views,
                 item.checkout.path(),
                 item.entry.role,
-                item.old.as_ref(),
+                crate::settle::Moved::from_revision(item.old.as_ref()),
             )
             .map(|settled| (new_sha, settled.files))
             .map_err(|e| format!("{}: {e:#}", item.repo_path))
@@ -1072,9 +1072,15 @@ fn follow_detached(
                     None,
                 )
                 .map_err(describe)?;
-            crate::settle::settle_moved(vcs, views, dir, item.entry.role, item.old.as_ref())
-                .map_err(|e| format!("{}: {e:#}", item.repo_path))?
-                .files
+            crate::settle::settle_moved(
+                vcs,
+                views,
+                dir,
+                item.entry.role,
+                crate::settle::Moved::from_revision(item.old.as_ref()),
+            )
+            .map_err(|e| format!("{}: {e:#}", item.repo_path))?
+            .files
         }
         _ => None,
     };

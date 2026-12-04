@@ -7,10 +7,19 @@
 //! outside the repository. Directories keep their write bits, which is what
 //! lets the VCS replace a read-only file during an update, and what lets an
 //! untracked file still be created in a `reference` member.
+//!
+//! A member's checkout records what it last settled: the commit its files
+//! stood at and whether they were made read-only. A settle that follows a
+//! verb which did not move the member, and finds that record unchanged, reads
+//! no file list. `rwv member set-role` and `rwv doctor --fix` settle without
+//! consulting it.
+
+pub(crate) const SETTLED_FILE: &str = "rwv-settled";
 
 use crate::manifest::{Manifest, ProjectName, RepoPath, Role};
 use crate::share::FilePlacement;
-use crate::vcs::{vcs_for, ResolvedRevisionId, TrackedFileKind, Vcs};
+use crate::state_file::{StateFile, StatePath};
+use crate::vcs::{vcs_for, Checkout, ResolvedRevisionId, TrackedFileKind, Vcs};
 use anyhow::Context;
 use std::fs::Metadata;
 use std::path::Path;
@@ -106,12 +115,13 @@ pub fn role_held(member: &Path, declared: Role) -> Role {
 /// write bits belong to the inode, so restoring them in place would make
 /// every workspace sharing it writable.
 pub fn settle(vcs: &dyn Vcs, member: &Path, role: Role) -> anyhow::Result<usize> {
-    settle_held(vcs, member, role_held(member, role))
+    let checkout = vcs.open(member)?;
+    settle_held(&checkout, member, role_held(member, role))
 }
 
-fn settle_held(vcs: &dyn Vcs, member: &Path, role: Role) -> anyhow::Result<usize> {
+fn settle_held(checkout: &Checkout, member: &Path, role: Role) -> anyhow::Result<usize> {
     let mut changed = 0;
-    for file in tracked_regular_files(vcs, member)? {
+    for file in tracked_regular_files(checkout)? {
         let path = member.join(&file);
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
@@ -129,7 +139,26 @@ fn settle_held(vcs: &dyn Vcs, member: &Path, role: Role) -> anyhow::Result<usize
         .with_context(|| format!("failed to settle {}", path.display()))?;
         changed += 1;
     }
+    if let Some((record, text)) = settled_record(checkout, member, role) {
+        record.publish(text.as_bytes())?;
+    }
     Ok(changed)
+}
+
+fn settled_record(checkout: &Checkout, member: &Path, role: Role) -> Option<(StatePath, String)> {
+    let head = checkout.at_rest().ok()??.head(member).ok()?;
+    let held = if role == Role::Reference {
+        "read-only"
+    } else {
+        "writable"
+    };
+    let record = StateFile::Settled.in_dir(checkout.private_dir().ok()?);
+    Some((record, format!("{} {held}\n", head.id())))
+}
+
+fn already_settled(checkout: &Checkout, member: &Path, role: Role) -> bool {
+    settled_record(checkout, member, role)
+        .is_some_and(|(record, text)| record.read().is_ok_and(|held| held == text.as_bytes()))
 }
 
 /// What settling a member did.
@@ -141,20 +170,47 @@ pub struct Settled {
     pub files: Option<FilePlacement>,
 }
 
-/// [`settle`] the member at `member` after the backend moved it from `from`
-/// to its current revision: each file the move rewrote is first cloned again
-/// from the repository's other workspaces where it can be, since the backend
-/// writes every replaced file as a new, unshared one.
+/// What the operation that calls [`settle_moved`] did to the member's files.
+#[derive(Clone, Copy)]
+pub enum Moved<'a> {
+    /// It wrote nothing there, so a member whose last settle is on record
+    /// for the role it holds is left as it is.
+    Not,
+    /// It moved the member from this revision, or left it where it was after
+    /// writing its files.
+    From(&'a ResolvedRevisionId),
+    /// Nothing says: the files are settled and, where a move rewrote them,
+    /// not shared again.
+    Unknown,
+}
+
+impl<'a> Moved<'a> {
+    pub fn from_revision(from: Option<&'a ResolvedRevisionId>) -> Self {
+        from.map_or(Moved::Unknown, Moved::From)
+    }
+}
+
+/// [`settle`] the member at `member` after the backend moved it as `moved`
+/// says: each file the move rewrote is first cloned again from the
+/// repository's other workspaces where it can be, since the backend writes
+/// every replaced file as a new, unshared one.
 pub fn settle_moved(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     member: &Path,
     role: Role,
-    from: Option<&ResolvedRevisionId>,
+    moved: Moved<'_>,
 ) -> anyhow::Result<Settled> {
     let role = role_held(member, role);
-    let files = match from {
-        Some(from) => {
+    let checkout = views.handle(vcs, member)?;
+    let files = match moved {
+        Moved::Not if already_settled(&checkout, member, role) => {
+            return Ok(Settled {
+                permissions: 0,
+                files: None,
+            });
+        }
+        Moved::From(from) => {
             let to = views.head_at_rest(vcs, member)?;
             if *from == to {
                 None
@@ -174,10 +230,10 @@ pub fn settle_moved(
                 .with_context(|| format!("failed to share files in {}", member.display()))?
             }
         }
-        None => None,
+        Moved::Not | Moved::Unknown => None,
     };
     Ok(Settled {
-        permissions: settle_held(vcs, member, role)?,
+        permissions: settle_held(&checkout, member, role)?,
         files,
     })
 }
@@ -186,13 +242,21 @@ pub fn settle_moved(
 /// permissions `role` asks for. `role` is the one the files hold, not one a
 /// project declares: [`role_held`] answers that.
 pub fn unsettled(vcs: &dyn Vcs, member: &Path, role: Role) -> anyhow::Result<usize> {
-    Ok(tracked_regular_files(vcs, member)?
+    Ok(tracked_regular_files(&vcs.open(member)?)?
         .into_iter()
         .filter(|file| {
             std::fs::symlink_metadata(member.join(file))
                 .is_ok_and(|meta| meta.file_type().is_file() && !holds_role(&meta, role))
         })
         .count())
+}
+
+/// What an operation's savepoint says of a member's checkout.
+pub enum MovedFrom {
+    /// The operation took none: it wrote nothing in the checkout.
+    Untouched,
+    /// The checkout stood here when the operation began.
+    Revision(ResolvedRevisionId),
 }
 
 /// [`settle`] every member of `manifest` checked out under `workspace`, each
@@ -212,12 +276,12 @@ pub fn settle_workspace(
 }
 
 /// [`settle_moved`] every member of `manifest` checked out under
-/// `workspace`, each from the revision `moved_from` answers for its checkout.
+/// `workspace`, each as `moved_from` answers for its checkout.
 pub fn settle_workspace_moved(
     views: &crate::views::Views,
     workspace: &Path,
     manifest: &Manifest,
-    moved_from: &dyn Fn(&dyn Vcs, &Path) -> Option<ResolvedRevisionId>,
+    moved_from: &dyn Fn(&dyn Vcs, &Path) -> Option<MovedFrom>,
 ) -> Vec<(RepoPath, anyhow::Result<Settled>)> {
     manifest
         .iter_entries()
@@ -228,17 +292,21 @@ pub fn settle_workspace_moved(
             }
             let vcs = vcs_for(entry.vcs_type);
             let from = moved_from(vcs.as_ref(), &member);
+            let moved = match &from {
+                Some(MovedFrom::Untouched) => Moved::Not,
+                Some(MovedFrom::Revision(from)) => Moved::From(from),
+                None => Moved::Unknown,
+            };
             Some((
                 repo.clone(),
-                settle_moved(vcs.as_ref(), views, &member, entry.role, from.as_ref()),
+                settle_moved(vcs.as_ref(), views, &member, entry.role, moved),
             ))
         })
         .collect()
 }
 
-fn tracked_regular_files(vcs: &dyn Vcs, member: &Path) -> anyhow::Result<Vec<String>> {
-    Ok(vcs
-        .open(member)?
+fn tracked_regular_files(checkout: &Checkout) -> anyhow::Result<Vec<String>> {
+    Ok(checkout
         .tracked()?
         .into_iter()
         .filter(|f| matches!(f.kind, TrackedFileKind::File { .. }))

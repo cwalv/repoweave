@@ -55,7 +55,7 @@ fn a_moved_member_reshares_the_file_whose_name_begins_with_whitespace() {
         &repoweave::views::Views::new(),
         repo,
         Role::Reference,
-        Some(&from),
+        repoweave::settle::Moved::From(&from),
     )
     .unwrap();
 

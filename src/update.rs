@@ -957,12 +957,17 @@ pub(crate) fn bring_members(
             }
             let (step, files) = match step {
                 MemberStep::Ok { .. } => {
+                    let now = views.head_at_rest(&**vcs, &member).ok();
+                    let moved = match &before {
+                        Some(before) if now.as_ref() == Some(before) => crate::settle::Moved::Not,
+                        before => crate::settle::Moved::from_revision(before.as_ref()),
+                    };
                     match crate::settle::settle_moved(
                         vcs.as_ref(),
                         views,
                         &member,
                         entry.role,
-                        before.as_ref(),
+                        moved,
                     ) {
                         Ok(settled) => (step, settled.files),
                         Err(e) => (MemberStep::Failed(e.context(repo_path.to_string())), None),
@@ -1176,14 +1181,13 @@ fn align_checkouts(
         let moved = before != after;
         let files = match &applied {
             Ok(Applied::Aligned { .. }) => {
-                let settled = crate::settle::settle_moved(
-                    vcs.as_ref(),
-                    views,
-                    dir,
-                    entry.role,
-                    before.as_ref(),
-                )
-                .map(|settled| settled.files);
+                let moved = match &before {
+                    Some(before) if after.as_ref() == Some(before) => crate::settle::Moved::Not,
+                    before => crate::settle::Moved::from_revision(before.as_ref()),
+                };
+                let settled =
+                    crate::settle::settle_moved(vcs.as_ref(), views, dir, entry.role, moved)
+                        .map(|settled| settled.files);
                 settled
             }
             _ => Ok(None),
@@ -1527,6 +1531,12 @@ fn resolve_pin(
     store: &Path,
     pin: &CommitId,
 ) -> Result<Option<CommitId>, VcsError> {
+    if views
+        .head_at_rest(vcs, store)
+        .is_ok_and(|head| head.id() == pin)
+    {
+        return Ok(Some(pin.clone()));
+    }
     views
         .handle(vcs, store)?
         .resolve(&Spelled::in_lock(pin.as_str()))

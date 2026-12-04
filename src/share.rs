@@ -727,6 +727,9 @@ pub(crate) fn fetch_submodules(
     role: Role,
 ) -> SubmoduleFetch {
     let mut done = SubmoduleFetch::default();
+    if !records_submodules(canonical) {
+        return done;
+    }
     let Ok(handle) = views.store_handle(vcs, canonical) else {
         return done;
     };
@@ -741,9 +744,6 @@ pub(crate) fn fetch_submodules(
             .unwrap_or_default(),
     );
     recorders.retain(|r| records_submodules(r));
-    if recorders.is_empty() {
-        return done;
-    }
     fetch_level(
         vcs, views, nested, canonical, "", &recorders, role, &mut done,
     );

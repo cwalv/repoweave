@@ -66,6 +66,9 @@ pub enum StateFile {
     /// and removed when that integration ends. It lives in the checkout's own
     /// private directory, beside the VCS's state.
     Integration,
+    /// Replaced, in a checkout's private state, by the settle that brings the
+    /// checkout's files to their role's permissions, and read by the next.
+    Settled,
 }
 
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
@@ -74,7 +77,7 @@ pub enum StateFile {
 pub const OPERATOR_AUTHORED: [&str; 1] = [crate::manifest::Manifest::FILE_NAME];
 
 impl StateFile {
-    pub const ALL: [StateFile; 18] = [
+    pub const ALL: [StateFile; 19] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -93,6 +96,7 @@ impl StateFile {
         StateFile::CheckoutMarker,
         StateFile::CheckoutRecord,
         StateFile::Integration,
+        StateFile::Settled,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -115,6 +119,7 @@ impl StateFile {
             StateFile::CheckoutMarker => crate::git::MARKER_FILE,
             StateFile::CheckoutRecord => crate::git::RECORD_FILE,
             StateFile::Integration => crate::git::INTEGRATION_FILE,
+            StateFile::Settled => crate::settle::SETTLED_FILE,
         }
     }
 

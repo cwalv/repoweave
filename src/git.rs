@@ -4481,6 +4481,9 @@ impl GitVcs {
 
 impl crate::vcs::NestedCheckouts for handle::GitStore {
     fn recorded(&self, workspace: &Path) -> Result<Vec<RecordedSubmodule>, VcsError> {
+        if !workspace.join(".gitmodules").is_file() {
+            return Ok(Vec::new());
+        }
         let gitlinks: Vec<IndexEntry> = GitVcs::index_entries(workspace)?
             .into_iter()
             .filter(|e| e.mode == FileMode::Gitlink)

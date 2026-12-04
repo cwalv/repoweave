@@ -7246,10 +7246,11 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         &ctx.cwd_workspace_dir,
         &ctx.cwd_project_dir,
         &|vcs, member| {
-            views
-                .store(vcs, member)
-                .ok()
-                .and_then(|view| view.saved_tip(&ctx.savepoint_key()))
+            let view = views.store(vcs, member).ok()?;
+            Some(match view.saved_tip(&ctx.savepoint_key()) {
+                Some(tip) => crate::settle::MovedFrom::Revision(tip),
+                None => crate::settle::MovedFrom::Untouched,
+            })
         },
         Some(ctx.handler),
     );
@@ -7699,7 +7700,7 @@ fn settle_members(
     views: &crate::views::Views,
     workspace: &Path,
     project_dir: &Path,
-    moved_from: &dyn Fn(&dyn Vcs, &Path) -> Option<ResolvedRevisionId>,
+    moved_from: &dyn Fn(&dyn Vcs, &Path) -> Option<crate::settle::MovedFrom>,
     handler: Option<&dyn OutputHandler>,
 ) {
     let emit_text = settle_speaks(handler);
@@ -8750,10 +8751,11 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             dest_workspace_dir,
             dest_project_dir,
             &|vcs, member| {
-                views
-                    .store(vcs, member)
-                    .ok()
-                    .and_then(|view| view.saved_tip(&target_savepoint))
+                let view = views.store(vcs, member).ok()?;
+                Some(match view.saved_tip(&target_savepoint) {
+                    Some(tip) => crate::settle::MovedFrom::Revision(tip),
+                    None => crate::settle::MovedFrom::Untouched,
+                })
             },
             Some(ctx.handler),
         );
@@ -14190,7 +14192,12 @@ fn run_step(
             views,
             &workspace,
             &project_dir,
-            &|_, member| moved_from.get(member).cloned(),
+            &|_, member| {
+                moved_from
+                    .get(member)
+                    .cloned()
+                    .map(crate::settle::MovedFrom::Revision)
+            },
             None,
         ),
         AbortStep::UndoCreated {

@@ -596,6 +596,97 @@ fn doctor_fix_settles_a_reference_member_made_writable_by_hand() {
     assert_eq!(permission_findings(&seat), vec![]);
 }
 
+/// An update that moves no member reads none of them for permissions: a
+/// write bit put back by hand stays until `rwv doctor --fix` or
+/// `rwv member set-role` settles the member.
+#[test]
+fn an_update_that_moves_nothing_leaves_a_hand_made_write_bit_to_doctor() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let seat = weave.create("seat");
+    let file = seat.join(REF_PATH).join("REF");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    succeed(&["update"], &seat);
+    assert_eq!(mode(&file), 0o644, "the update did not look at the member");
+
+    succeed(&["doctor", "--fix"], &seat);
+    assert_eq!(mode(&file), 0o444);
+}
+
+/// A role the manifest now gives a member is settled by the next update even
+/// where the update moves nothing.
+#[test]
+fn an_update_that_moves_nothing_settles_a_member_whose_role_changed() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let seat = weave.create("seat");
+    assert_writable(&seat.join(OWNED_PATH), "before the role change");
+
+    weave.commit_manifest(
+        &seat.join("projects").join(PROJECT),
+        "reference",
+        "reference",
+    );
+    succeed(&["update"], &seat);
+    assert_read_only(
+        &seat.join(OWNED_PATH),
+        "after update under role = reference",
+    );
+
+    weave.commit_manifest(&seat.join("projects").join(PROJECT), "owned", "reference");
+    succeed(&["update"], &seat);
+    assert_writable(&seat.join(OWNED_PATH), "after update under role = owned");
+}
+
+/// A member whose commit moved since its files were last settled is settled
+/// again, however it moved.
+#[test]
+fn an_update_settles_a_member_git_moved_since_its_last_settle() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let seat = weave.create("seat");
+    let member = seat.join(REF_PATH);
+    std::fs::write(member.join("ADDED"), "a\n").unwrap();
+    commit_all(&member, "added outside rwv");
+    assert_ne!(
+        mode(&member.join("ADDED")) & 0o200,
+        0,
+        "fixture: the file git wrote is writable"
+    );
+
+    succeed(&["update"], &seat);
+
+    assert_read_only(&member, "after update");
+}
+
+/// What a settle recorded is the checkout's own: a record that does not read,
+/// or is absent, settles the member.
+#[test]
+fn an_update_settles_a_member_whose_settle_record_is_gone_or_unreadable() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let seat = weave.create("seat");
+    let member = seat.join(REF_PATH);
+    let git_dir = common::git_in(&member, &["rev-parse", "--absolute-git-dir"]);
+    let record = Path::new(&git_dir).join("rwv-settled");
+    assert!(record.exists(), "creating the seat settled the member");
+
+    for damage in [None, Some("not a record\n")] {
+        std::fs::set_permissions(member.join("REF"), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        match damage {
+            None => std::fs::remove_file(&record).unwrap(),
+            Some(text) => std::fs::write(&record, text).unwrap(),
+        }
+
+        succeed(&["update"], &seat);
+
+        assert_eq!(mode(&member.join("REF")), 0o444, "{damage:?}");
+        assert!(record.exists(), "the settle recorded itself again");
+    }
+}
+
 #[test]
 fn a_hand_edit_to_owned_unshares_before_restoring_write_bits() {
     let tmp = common::tempdir().unwrap();
