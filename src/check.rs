@@ -7176,7 +7176,8 @@ fn refuse_unreported_consents(
         };
         crate::refuse!(
             RefusalKind::InapplicableFlag,
-            "`{flag} {}` names no checkout of this run's scope",
+            "`{flag} {}` names no checkout of this run's scope; a workweave's checkouts are \
+             in the scope of a run in that workweave and of `--all`",
             dir.display()
         );
     }

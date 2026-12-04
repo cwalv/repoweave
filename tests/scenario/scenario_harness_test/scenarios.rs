@@ -11803,9 +11803,9 @@ pub fn moved_and_edited_second_reading() -> Scenario {
 }
 
 /// The two flags act only on checkouts of the workspace the command runs
-/// in: run in the primary, a seat's held checkout is refused with its `rwv
-/// -C <seat>` line and nothing of it is written; that line, run as printed,
-/// merges it.
+/// in: run in the primary with `--all`, a seat's held checkout is refused with
+/// its `rwv -C <seat>` line and nothing of it is written; that line, run as
+/// printed, merges it.
 pub fn moved_and_edited_flag_in_another_workspace() -> Scenario {
     let me = ww("me");
     let mut steps = vec![
@@ -11832,11 +11832,30 @@ pub fn moved_and_edited_flag_in_another_workspace() -> Scenario {
         Step::rwv(&me, &["lock", "--dirty", "--commit"]).expect(Exit::Succeeds),
         Step::hand_edit(&me, Repo::Lib, "edited.txt", "one", "work in progress"),
     ];
+    steps.push(
+        Step::rwv(
+            &a(),
+            &[
+                "doctor",
+                "--fix",
+                "--merge-edited-drift",
+                "workweave:a:me:local/remotes/lib",
+            ],
+        )
+        .expect(Exit::refuses_kind(RefusalKind::InapplicableFlag))
+        .claim(Claim::OutputContains("`--all`")),
+    );
     for flag in ["--merge-edited-drift", "--set-aside-edited-drift"] {
         steps.push(
             Step::rwv(
                 &a(),
-                &["doctor", "--fix", flag, "workweave:a:me:local/remotes/lib"],
+                &[
+                    "doctor",
+                    "--all",
+                    "--fix",
+                    flag,
+                    "workweave:a:me:local/remotes/lib",
+                ],
             )
             .expect(Exit::refuses(Repo::Lib, State::EditsMovedAndEdited))
             .claim(Claim::OutputContains("rwv -C "))
