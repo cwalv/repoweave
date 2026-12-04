@@ -111,10 +111,10 @@ Install the bridge release, run its line, then install this release again and ru
 rwv doctor --all
 ```
 
-Run it in the primary and in each workweave, and run the line each finding prints, until it reports no findings. These are standing findings: `rwv doctor` reports them for any weave, and an upgrade typically leaves a few:
+Run it from anywhere in the weave: it reads the primary and every workweave, and a finding in a workweave is led by that workweave. Run the line each finding prints until it reports no findings. These are standing findings: `rwv doctor` reports them for any weave, and an upgrade typically leaves a few:
 
 - **A workspace an earlier release never aligned.** `rwv status` lists the project as `project unaligned`. `rwv update` records what the workspace aligns its members for, in the primary and in each workweave, and puts a member where the checked-out branch expects it; a member that would leave commits behind stays and is reported with the commands that keep them.
-- **Generated files out of date with their generators.** A release that changes what an integration writes leaves `managed-file-drift`, and `derived-state-stale` where a lock or a manifest moved; `rwv doctor --fix` regenerates and `rwv materialize` re-derives, once in the primary and once in each workweave. An inactive project's files are regenerated when it is next activated or fixed.
+- **Generated files out of date with their generators.** A release that changes what an integration writes leaves `managed-file-drift`, and `derived-state-stale` where a lock or a manifest moved; `rwv doctor --fix --all` regenerates in the primary and in each workweave, and `rwv materialize` re-derives in the workspace it runs in. An inactive project's files are regenerated when it is next activated or fixed.
 - **Any other finding.** Each has an entry under `rwv explain <kind>` and in [Doctor findings](../reference/doctor-findings.md).
 
 ## A project a newer rwv wrote
