@@ -1605,7 +1605,8 @@ fn abort_keeps(shape: &Shape) -> &'static [&'static str] {
         "pull_reset_to_upstream"
         | "update_remote_reset_to_upstream"
         | "update_remote_reset_to_upstream_as_refs"
-        | "sync_linear_following" => &["<tip>"],
+        | "sync_linear_following"
+        | "sync_left_child_following" => &["<tip>"],
         "update_remote_merge_and_reset_to_upstream"
         | "sync_resetting_a_member"
         | "land_following_a_declared_branch" => &["<tip>", "aborted"],
@@ -1648,7 +1649,8 @@ fn moved_back(shape: &Shape) -> (&'static [Repo], &'static [Repo], &'static [Rep
         | "land_merge"
         | "land_merge_carrying"
         | "land_merge_own_stop"
-        | "land_following_a_declared_branch" => (APP, &[Repo::Proj, Repo::App], NONE),
+        | "land_following_a_declared_branch"
+        | "land_linear_leaving_a_child" => (APP, &[Repo::Proj, Repo::App], NONE),
         "land_linear_manifest_stop" => (NONE, &[Repo::Proj], NONE),
         "pull_reset_to_upstream" => (APP, &[Repo::Proj], &[Repo::Proj]),
         "pull_merge_upstream" | "pull_merge_upstream_adding" => (APP, &[Repo::Proj], NONE),
@@ -1659,6 +1661,9 @@ fn moved_back(shape: &Shape) -> (&'static [Repo], &'static [Repo], &'static [Rep
         | "sync_linear_carrying"
         | "sync_linear_carrying_its_own"
         | "sync_linear_following"
+        | "sync_left_child_following"
+        | "sync_left_child_carrying"
+        | "sync_linear_dropping"
         | "sync_linear_own_stop"
         | "sync_merge"
         | "sync_merge_adding"
@@ -2013,6 +2018,7 @@ fn converged(shape: &Shape, point: &str) -> Vec<Step> {
         );
         steps.push(Step::rwv(&at, &["doctor", "--fix"]).expect(Exit::Succeeds));
     }
+    steps.extend(cleared_after_a_drop(shape));
     steps.extend(ends_clean(shape, false));
     steps
 }
@@ -2030,6 +2036,26 @@ fn kept_by_a_reset(shape: &Shape) -> Vec<Step> {
     vec![Step::rwv(&(shape.at)(), &["restore-point", "list"])
         .expect(Exit::Succeeds)
         .claim(Claim::OutputContains(subject))]
+}
+
+/// A sync whose target dropped a member leaves the primary's clone of it,
+/// which `rwv member remove` kept, listed by no project once the seat no
+/// longer lists it: `rwv doctor --all` names it orphaned, and the removal
+/// with `--delete` its finding prints ends it. Run once the operation has
+/// ended forward.
+fn cleared_after_a_drop(shape: &Shape) -> Vec<Step> {
+    if shape.id != "sync_linear_dropping" {
+        return Vec::new();
+    }
+    vec![
+        Step::rwv(&a(), &["doctor", "--all"])
+            .expect(Exit::Findings)
+            .claim(Claim::OutputContains("orphaned-clone"))
+            .claim(Claim::OutputContains(
+                "member remove local/remotes/docs --delete",
+            )),
+        Step::rwv(&a(), &["member", "remove", DOCS, "--delete"]).expect(Exit::Succeeds),
+    ]
 }
 
 fn rerun(shape: &Shape) -> Vec<Step> {
@@ -2053,6 +2079,7 @@ fn continued(shape: &Shape, phase: Phase, point: &str) -> Vec<Step> {
     if !recorded(shape, point) {
         steps.extend(rerun(shape));
         steps.extend(kept_by_a_reset(shape));
+        steps.extend(cleared_after_a_drop(shape));
         steps.extend(ends_clean(shape, retires_its_seat(shape)));
         return steps;
     }
@@ -2068,6 +2095,7 @@ fn continued(shape: &Shape, phase: Phase, point: &str) -> Vec<Step> {
         _ => steps.push(finishing(shape)),
     }
     steps.extend(kept_by_a_reset(shape));
+    steps.extend(cleared_after_a_drop(shape));
     steps.extend(ends_clean(shape, retires_its_seat(shape)));
     steps
 }
@@ -2256,6 +2284,7 @@ fn unkilled_with(shape: &Shape, with_bystander: bool) -> Vec<Step> {
     }
     steps.extend(rerun(shape));
     steps.extend(kept_by_a_reset(shape));
+    steps.extend(cleared_after_a_drop(shape));
     steps
 }
 
@@ -2400,6 +2429,7 @@ fn steps_of(shape: &Shape, phase: Phase, point: &'static str, ending: Ending) ->
                 steps.extend((stop.fix)());
                 steps.push(finishing(shape));
                 steps.extend(kept_by_a_reset(shape));
+                steps.extend(cleared_after_a_drop(shape));
                 steps.extend(ends_clean(shape, retires_its_seat(shape)));
             }
             None => steps.extend(continued(shape, phase, point)),
