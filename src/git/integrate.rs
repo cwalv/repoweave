@@ -419,7 +419,10 @@ fn test_kill_lines(dir: &Path, operation: Operation) -> Result<Vec<String>, VcsE
         ],
         "window" => {
             let git_dir = super::replay::quoted(
-                &super::topology::of(dir)?.git_dir.to_string_lossy().into_owned(),
+                &super::topology::of(dir)?
+                    .git_dir
+                    .to_string_lossy()
+                    .into_owned(),
             );
             vec![
                 "--exec".to_owned(),

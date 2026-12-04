@@ -41,20 +41,26 @@ pub(super) fn of(dir: &Path) -> Result<Arc<Topology>, VcsError> {
         return Ok(held.topology.clone());
     }
     let topology = Arc::new(probe(dir, link.is_some())?);
-    known().lock().unwrap_or_else(PoisonError::into_inner).insert(
-        key,
-        Known {
-            link,
-            topology: topology.clone(),
-        },
-    );
+    known()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            key,
+            Known {
+                link,
+                topology: topology.clone(),
+            },
+        );
     Ok(topology)
 }
 
 /// Every answer held is dropped: an operation that repairs or removes
 /// checkouts' registrations has changed what git would say.
 pub(super) fn forget_all() {
-    known().lock().unwrap_or_else(PoisonError::into_inner).clear();
+    known()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
 }
 
 fn stands(topology: &Topology) -> bool {
@@ -84,4 +90,48 @@ fn probe(dir: &Path, has_entry: bool) -> Result<Topology, VcsError> {
         git_dir: printed_path(git_dir),
         common_dir: printed_path(common_dir),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[test]
+    fn an_answer_is_asked_again_once_the_git_entry_reads_differently() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        let first = of(&dir).unwrap();
+        assert_eq!(
+            first.git_dir,
+            CanonicalPath::of(&dir.join(".git")).as_path()
+        );
+
+        std::fs::remove_dir_all(dir.join(".git")).unwrap();
+        let separate = tmp.path().join("separate");
+        git(
+            &dir,
+            &[
+                "init",
+                "-q",
+                &format!("--separate-git-dir={}", separate.display()),
+            ],
+        );
+        let second = of(&dir).unwrap();
+        assert_eq!(second.git_dir, CanonicalPath::of(&separate).as_path());
+    }
 }

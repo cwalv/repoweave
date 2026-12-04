@@ -754,7 +754,11 @@ fn branch_in_use_elsewhere(checkout: &Path, branch: &str) -> Result<Option<PathB
     let topology = super::topology::of(checkout)?;
     let (own_dir, common) = (&topology.git_dir, &topology.common_dir);
     let Some(own_top) = &topology.top else {
-        return Err(failed(&["rev-parse"], checkout, "git names no checkout root".to_owned()));
+        return Err(failed(
+            &["rev-parse"],
+            checkout,
+            "git names no checkout root".to_owned(),
+        ));
     };
     let full = format!("refs/heads/{branch}");
     let listing = run(

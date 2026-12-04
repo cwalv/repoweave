@@ -1733,9 +1733,8 @@ impl GitVcs {
                 }
             }
         }
-        let git_dir_of = |dir: &Path| -> Result<PathBuf, VcsError> {
-            Ok(topology::of(dir)?.git_dir.clone())
-        };
+        let git_dir_of =
+            |dir: &Path| -> Result<PathBuf, VcsError> { Ok(topology::of(dir)?.git_dir.clone()) };
         let own = git_dir_of(checkout)?;
         let common = topology::of(checkout)?.common_dir.clone();
         let mut pending = vec![own.clone()];

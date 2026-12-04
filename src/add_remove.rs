@@ -713,13 +713,8 @@ fn settle_and_commit(
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
     let (_, lock) = pinned_lock(project_dir, manifest, repo_path, canonical, vcs, views)?;
-    let settled = settle_manifest_and_lock(
-        ctx,
-        project,
-        Some(manifest),
-        Some((views, &lock)),
-        opts,
-    );
+    let settled =
+        settle_manifest_and_lock(ctx, project, Some(manifest), Some((views, &lock)), opts);
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME));
     let Some(on_disk) = on_disk.ok().filter(|m| m.contains_repo(repo_path)) else {
         return settled;

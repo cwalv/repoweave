@@ -143,12 +143,10 @@ pub fn run_set_enabled(
     } else {
         manifest.set_integration_enabled(name, enabled);
         let landed =
-            settle_manifest(ctx, &project, Some(&manifest), opts).and_then(
-                |()| match enabled {
-                    true => Ok(()),
-                    false => crate::activate::strip_disabled(ctx.active_path(), &project).map(drop),
-                },
-            );
+            settle_manifest(ctx, &project, Some(&manifest), opts).and_then(|()| match enabled {
+                true => Ok(()),
+                false => crate::activate::strip_disabled(ctx.active_path(), &project).map(drop),
+            });
         let committed = if landed.is_ok() {
             commit_change(views, ctx, &project, &project_dir, &before, apply, message)
         } else {
