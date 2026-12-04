@@ -65,8 +65,8 @@
 # of the parent's suite result is the caller's judgment; the full gate's
 # whole-suite run is what catches a wrong one.
 #
-# --tier=seat runs fmt, clippy, model-build, doc, drift, test-inner and
-# no-test-pause: the lint, doc and drift stages and the suite without the
+# --tier=seat runs fmt, clippy, model-build, doc, drift, no-test-pause and
+# test-inner: the lint, doc and drift stages and the suite without the
 # scenario, kill_matrix and tool_matrix binaries, which is what a seat reports
 # before landing. Its terminal line names the tier and the stages it ran, so its
 # log is never read as a full gate; the full gate is the run with no argument.
@@ -326,7 +326,7 @@ export RUST_TEST_THREADS
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
 OPT_IN_STAGES=(test-inner kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
-SEAT_STAGES=(fmt clippy model-build doc drift test-inner no-test-pause)
+SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
 TIERS=(fixup seat release)
 FIXUP_STAGES=(fmt clippy model-build doc drift)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)

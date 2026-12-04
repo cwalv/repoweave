@@ -1692,7 +1692,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
     for (tier, line) in [
         (
             "seat",
-            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,test-inner,no-test-pause).",
+            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,no-test-pause,test-inner).",
         ),
         (
             "release",
@@ -2806,7 +2806,7 @@ fn the_seat_tier_runs_the_suite_without_the_slow_binaries() {
     }
     assert!(
         stdout.trim_end().ends_with(
-            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,test-inner,no-test-pause)."
+            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,no-test-pause,test-inner)."
         ),
         "{stdout}"
     );

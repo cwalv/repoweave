@@ -431,7 +431,7 @@ the script:
   the caller's judgment; the line names the parent, and the full gate's
   whole-suite run is the backstop.
 - `scripts/ci-local.sh --tier=seat` runs `fmt`, `clippy`, `model-build`,
-  `doc`, `drift`, `test-inner` and `no-test-pause`, for a seat that reports
+  `doc`, `drift`, `no-test-pause` and `test-inner`, for a seat that reports
   before landing. `test-inner` is the suite without the binaries
   `TEST_INNER_EXCLUDED_BINARIES` names (`scenario`, `kill_matrix`,
   `tool_matrix`); a test pins that each name is a real binary and that the
