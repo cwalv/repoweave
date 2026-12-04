@@ -24,9 +24,30 @@ use crate::common;
 
 const JOBS: usize = 2;
 
+/// Stops a test that hangs, and asserts nothing: how long a run takes to end
+/// depends on the host, and what the tests hold is that it ends and leaves
+/// nothing running. Far above any run's time, so a loaded host never reaches it.
+const HUNG_AFTER: Duration = Duration::from_secs(600);
+
+/// Whether the process `pid` runs: one that has ended and not yet been
+/// reaped by whatever adopted it is gone, though `kill -0` still finds it.
+fn running(pid: u32) -> bool {
+    let table = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let stat = String::from_utf8_lossy(&table.stdout);
+    !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+}
+
 const STUB_WINESERVER: &str = r#"#!/bin/sh
 state="$WINEPREFIX/.stub-server"
-alive() { [ -f "$state" ] && kill -0 "$(cat "$state")" 2>/dev/null; }
+alive() {
+    [ -f "$state" ] || return 1
+    pid="$(cat "$state")"
+    kill -0 "$pid" 2>/dev/null || return 1
+    case "$(ps -o stat= -p "$pid" 2>/dev/null)" in Z*|'') return 1 ;; esac
+}
 printf '%s %s\n' "$WINEPREFIX" "$*" >> "$WW_LOG"
 case "$1" in
     -p)
@@ -140,9 +161,7 @@ impl Fixture {
             .trim()
             .parse()
             .ok()?;
-        signal::kill(Pid::from_raw(i32::try_from(pid).unwrap()), None)
-            .is_ok()
-            .then_some(pid)
+        running(pid).then_some(pid)
     }
 
     fn live_servers(&self) -> Vec<usize> {
@@ -209,7 +228,7 @@ impl Fixture {
             stderr,
         };
         let started = hold.with_extension("started");
-        let deadline = Instant::now() + Duration::from_secs(120);
+        let deadline = Instant::now() + HUNG_AFTER;
         while !started.exists() {
             assert!(
                 Instant::now() < deadline,
@@ -242,7 +261,7 @@ impl HeldRun {
     /// Waits for the run and for every process of its group to end, failing
     /// in seconds rather than hanging when one does not.
     fn ended(mut self) -> Output {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + HUNG_AFTER;
         let status = loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 break status;
@@ -254,7 +273,7 @@ impl HeldRun {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        while signal::killpg(self.group(), None).is_ok() {
+        while self.live_in_group() {
             if Instant::now() >= deadline {
                 let _ = signal::killpg(self.group(), Signal::SIGKILL);
                 panic!(
@@ -269,6 +288,18 @@ impl HeldRun {
             stdout: std::fs::read(&self.stdout).unwrap_or_default(),
             stderr: std::fs::read(&self.stderr).unwrap_or_default(),
         }
+    }
+
+    fn live_in_group(&self) -> bool {
+        let table = Command::new("ps")
+            .args(["-axo", "pgid=,stat="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&table.stdout).lines().any(|line| {
+            let mut fields = line.split_whitespace();
+            fields.next() == Some(&self.child.id().to_string())
+                && fields.next().is_some_and(|stat| !stat.starts_with('Z'))
+        })
     }
 
     fn read(&self, path: &Path) -> String {
