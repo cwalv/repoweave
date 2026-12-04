@@ -529,13 +529,11 @@ pub(crate) fn judge(
                 }
             }
         }
-        {
-            judging = judging.listing([format!(
-                "rebasing '{}' replays its commits as new ones; '{dependent}' holds work of its \
-                 own built on the old ones, which '{}' would no longer hold",
-                uncarried.parent, uncarried.parent
-            )]);
-        }
+        judging = judging.listing([format!(
+            "rebasing '{}' replays its commits as new ones; '{dependent}' holds work of its own \
+             built on the old ones, which '{}' would no longer hold",
+            uncarried.parent, uncarried.parent
+        )]);
         judging = match &uncarried.why {
             Why::LacksTip(lacking) => judging.listing(lacking.iter().map(|repo| {
                 format!(
