@@ -32,11 +32,13 @@ impl Started {
     /// The arguments of each git that ran in `root` or below it, or that
     /// names it in its arguments.
     pub fn touching(&self, root: &Path) -> Vec<&str> {
-        let root = root.to_string_lossy();
+        let under = repoweave::path_spelling::CanonicalPath::of(root);
+        let named = root.to_string_lossy();
         self.0
             .iter()
             .filter(|(dir, args)| {
-                Path::new(dir).starts_with(root.as_ref()) || args.contains(root.as_ref())
+                under.contains(&repoweave::path_spelling::CanonicalPath::of(Path::new(dir)))
+                    || args.contains(named.as_ref())
             })
             .map(|(_, args)| args.as_str())
             .collect()
