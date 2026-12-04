@@ -340,12 +340,13 @@ The others follow.
 | `unreadable` | the branch's entry on the records branch does not read as a record, with why and the rwv release that wrote it when its commit names one; other branches' entries read as usual | every verb that reads the branch's record |
 | `cycle` | the branch's target chain returns to it, listed from the branch | `rwv branch set-mode`, for a `--target` that would close one, and every verb that reads the record of a branch a merge of records put on one |
 | `gone` | the branch the record lands into exists nowhere: not as a local branch, nor on a remote as last fetched; or the record was published on a remote where that branch is not, so the local branch of that name is another branch | `rwv land` and `rwv sync`; `rwv branch list` reports it |
-| `dependents` | another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record with no target | `rwv branch delete`, `rwv workweave delete`, `rwv land --retire`, and `--reset-to-target` or `--reset-to-upstream` on this branch; a rebase carries dependents along instead |
-| `dependent lacks the tip` | a branch whose record names this branch as the one it lands into was cut from an older commit of it: in the repos listed it lacks this branch's tip, so a rewrite of this branch cannot carry it along | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
-| `dependent checked out elsewhere` | a branch whose record names this branch as the one it lands into is checked out in another workspace, where a rewrite of this branch cannot move it | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
-| `dependent on another machine` | a branch whose record names this branch as the one it lands into is here only as a remote's copy, published from another machine with its record, holding commits this branch's tip lacks: no verb here moves it. A copy this branch's tip already holds has landed: it is reported, not refused | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
+| `dependents` | another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record naming a branch that is gone, and resetting it would leave that branch's work built on commits this one no longer holds | `rwv branch delete`, `rwv workweave delete`, and `--reset-to-target` or `--reset-to-upstream` on this branch; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands |
+| `dependent lacks the tip` | a branch whose record names this branch as the one it lands into holds work of its own built on an older commit of this branch: in the repos listed it lacks this branch's tip. A rebase of this branch replays its commits as new ones, and that branch's work would be left on the old ones, which this branch would no longer hold; where it is checked out nowhere, or where its workspace records no commit it took in, nothing says where its own work begins, so the rebase cannot carry it. Nothing moves. A dependent holding nothing of its own is carried along instead, and one whose workspace records what it took in is left where it stands for its own next `rwv sync` | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
+| `dependent checked out elsewhere` | a branch whose record names this branch as the one it lands into holds work of its own and is checked out in another workspace, where a rebase of this branch cannot move it: the rebase replays this branch's commits as new ones, and that branch's work would be left on the old ones, which this branch would no longer hold. Nothing moves. One that holds nothing beyond what its workspace recorded taking in is left where it stands instead, and its own next `rwv sync` moves it; one in a checkout outside a workspace, or in a workspace where an operation stands or that records no commit it took in, is refused whatever it holds | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
+| `dependent on another machine` | a branch whose record names this branch as the one it lands into is here only as a remote's copy, published from another machine with its record, holding commits this branch's tip lacks: a rebase of this branch replays its commits as new ones, that work would be left on the old ones, and no verb here moves it. A copy this branch's tip already holds has landed: it is reported, not refused | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
 | `dependent moved mid-operation` | a dependent's branch a carry composed moved after the carry read it, so what the carry composed no longer holds it: each branch and where it now stands, listed. The operation stopped before moving any dependent's branch it had not moved already | `rwv sync` and `rwv land` as a carry moves the dependents' branches |
-| `record changed` | the checked-out branch's record differs from the one this workspace last saw it hold, and this workspace did not write the change: the old and the new value, listed, and whether the change arrived by fetch or was written in another workspace of this clone | `rwv sync` and `rwv land`, before anything moves, until the change is accepted or the old value restored; `rwv status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` report it |
+| `holds unlanded work` | the branch lands into a feature and holds commits of it that neither that feature's own target nor the branch the change names holds, counted in the project repo, the newest listed: that feature has not landed them, its landing rebases them into new ones, and moving the record off it would leave this branch on the old ones, past the refusal that waits for them. A record moves no commit. Once that feature has landed them they are on its target, and the change runs; a branch whose record is wrong and holds them is built on the wrong work too, and its own commits are copied onto a branch cut from the right one | `rwv branch set-mode`, where it records the branch as landing into another branch, or as declared |
+| `record changed` | the checked-out branch's record differs from the one this workspace last saw it hold, and this workspace did not write the change: the old and the new value, listed, and whether the change arrived by fetch or was written in another workspace of this clone | `rwv sync` and `rwv land`, before anything is fetched or moved, until the change is accepted or the old value restored; `rwv status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` report it |
 | `mode changed` | the branch the feature lands into is used another way than when the feature's record was written: its mode then and now, listed. A landing never redirects into it | `rwv land`, before anything moves, until the feature is rebound or the target's mode restored |
 | `member changes` | the landing would change the target's entry for a member, each changed field listed with the target's value and the feature's, remove the member, move a `dependency` or `reference` member's pin backward, or change the target's top-level `history`; a landing changes the target's entries only where they are named. Each live weave branch whose entries match the feature's is listed as a `--target` candidate | `rwv land`, before anything moves, unless `--allow-member-change` names the repo: the member's path, or `projects/<p>` for the top-level `history`; and its `--continue`, judging `rwv.toml` as the stop's resolution leaves it, unless the landing's start or the `--continue` names the repo |
 | `moved mid-operation` | the target, or a branch the landing fast-forwards, moved after the landing read it, or the checkout there is on another branch, so the work composed in the source no longer fast-forwards onto it: the repo and where it now stands, listed. The landing stopped with its op record kept and the refs it already moved left as moved. Once the landing has written its target, abort cannot put the target back over what moved it, so the choice ends the landing leaving the target as it stands | `rwv land`, at the fast-forward, and its `--continue`, since the plan no longer describes the landing |
@@ -375,21 +376,21 @@ The others follow.
 | `cycle` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
 | `gone` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
 | `gone` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
-| `dependents` | C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| `dependents` | C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| `dependents` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
-| `dependent lacks the tip` | C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| `dependent lacks the tip` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
+| `dependents` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| `dependents` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | `dependent lacks the tip` | C36: take the target's new work in first | `rwv sync` | the dependent's workspace, on its machine | by the target's setting; `rwv abort` undoes it |
+| `dependent lacks the tip` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| `dependent lacks the tip` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
+| `dependent checked out elsewhere` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| `dependent checked out elsewhere` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| `dependent checked out elsewhere` | C36: take the target's new work in first | `rwv sync` | the dependent's workspace, on its machine | by the target's setting; `rwv abort` undoes it |
 | `dependent checked out elsewhere` | C16: free the other checkout | `rwv workweave delete <ww> --project <project>` | the primary | removal refuses over edits |
-| `dependent checked out elsewhere` | C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| `dependent checked out elsewhere` | C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| `dependent checked out elsewhere` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
 | `dependent checked out elsewhere` | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
-| `dependent on another machine` | C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| `dependent on another machine` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
+| `dependent on another machine` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | `dependent moved mid-operation` | carry each dependent again from where it now stands, its new commits with it | `rwv sync --continue` | here | the dependents are judged again before any moves; a replay that conflicts stops as the first did |
 | `dependent moved mid-operation` | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
+| `holds unlanded work` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| `holds unlanded work` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 | `record changed` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
 | `record changed` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
 | `record changed` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
@@ -457,6 +458,8 @@ The others follow.
 |---|---|---|---|---|
 | `declared` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv update --remote --merge-upstream --repo <m> --commit` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
 | `declared` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
+| `declared`, for `rwv sync` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| `declared`, for `rwv land` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | `declared mode` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv pull --merge-upstream` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
 | `declared mode`, for `rwv branch delete` | give the line up unlanded: record it as a feature onto `<T>`, then delete it and its published copy, a restore point keeping what it held, then publish the dropped record | `rwv branch set-mode <W> feature --target <T>`; `rwv branch delete <W> --discard-unlanded --delete-remote-unlanded <repo>`; `rwv push` | any workspace | restore point kept |
 
@@ -815,9 +818,9 @@ there.
 
 ### `pin/off lineage`
 
-**Means.** the member's work is built on a commit the branch it would move into lacks: its base, the newest commit of its first-parent chain that a lock in the target's history pins or built on, listed with the receiving branch
+**Means.** the repo's work is built on a commit the branch it would move into lacks: its base, the newest commit of its first-parent chain that a lock in the target's history pins or built on, or the commit its workspace recorded taking in from the target where the target was rewritten since, listed with the receiving branch
 
-**Refused by.** `rwv sync`, for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead); `rwv update --remote --merge-upstream` and `rwv pull --merge-upstream`, for a feature's member
+**Refused by.** `rwv sync`, for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead); `rwv land`, for a repo it would move, and for one whose recorded take-in the target no longer holds; `rwv update --remote --merge-upstream` and `rwv pull --merge-upstream`, for a feature's member
 
 **Choices.**
 
@@ -825,6 +828,7 @@ there.
 |---|---|---|---|
 | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
 | C11: declare a branch for it, or keep, restore or port the entry's value | `rwv member set-branch <m> <b>` | a workspace with the branch checked out | re-pins by name, restore point kept |
+| C36: take the target's new work in first (for `rwv land`) | `rwv sync` | the workspace with that feature | by the target's setting; `rwv abort` undoes it |
 | C3: take the incoming; yours is kept in a restore point (for `rwv update`) | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 | C27: publish this commit under a branch name you choose (for `rwv update`) | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | C3: take the incoming; yours is kept in a restore point (for `rwv pull`) | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | restore point first |
@@ -933,6 +937,8 @@ there.
 |---|---|---|---|
 | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv update --remote --merge-upstream --repo <m> --commit` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
 | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) (for `rwv sync`) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) (for `rwv land`) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 
 ### `protected/declared mode`
 
@@ -1272,21 +1278,20 @@ there.
 
 ### `target/dependents`
 
-**Means.** another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record with no target
+**Means.** another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record naming a branch that is gone, and resetting it would leave that branch's work built on commits this one no longer holds
 
-**Refused by.** `rwv branch delete`, `rwv workweave delete`, `rwv land --retire`, and `--reset-to-target` or `--reset-to-upstream` on this branch; a rebase carries dependents along instead
+**Refused by.** `rwv branch delete`, `rwv workweave delete`, and `--reset-to-target` or `--reset-to-upstream` on this branch; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands
 
 **Choices.**
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 
 ### `target/dependent lacks the tip`
 
-**Means.** a branch whose record names this branch as the one it lands into was cut from an older commit of it: in the repos listed it lacks this branch's tip, so a rewrite of this branch cannot carry it along
+**Means.** a branch whose record names this branch as the one it lands into holds work of its own built on an older commit of this branch: in the repos listed it lacks this branch's tip. A rebase of this branch replays its commits as new ones, and that branch's work would be left on the old ones, which this branch would no longer hold; where it is checked out nowhere, or where its workspace records no commit it took in, nothing says where its own work begins, so the rebase cannot carry it. Nothing moves. A dependent holding nothing of its own is carried along instead, and one whose workspace records what it took in is left where it stands for its own next `rwv sync`
 
 **Refused by.** `rwv sync` and `rwv land` where they would rebase this branch; nothing moves
 
@@ -1294,13 +1299,13 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
 | C36: take the target's new work in first | `rwv sync` | the dependent's workspace, on its machine | by the target's setting; `rwv abort` undoes it |
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 
 ### `target/dependent checked out elsewhere`
 
-**Means.** a branch whose record names this branch as the one it lands into is checked out in another workspace, where a rewrite of this branch cannot move it
+**Means.** a branch whose record names this branch as the one it lands into holds work of its own and is checked out in another workspace, where a rebase of this branch cannot move it: the rebase replays this branch's commits as new ones, and that branch's work would be left on the old ones, which this branch would no longer hold. Nothing moves. One that holds nothing beyond what its workspace recorded taking in is left where it stands instead, and its own next `rwv sync` moves it; one in a checkout outside a workspace, or in a workspace where an operation stands or that records no commit it took in, is refused whatever it holds
 
 **Refused by.** `rwv sync` and `rwv land` where they would rebase this branch; nothing moves
 
@@ -1308,15 +1313,15 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| C36: take the target's new work in first | `rwv sync` | the dependent's workspace, on its machine | by the target's setting; `rwv abort` undoes it |
 | C16: free the other checkout | `rwv workweave delete <ww> --project <project>` | the primary | removal refuses over edits |
-| C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
 | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
 
 ### `target/dependent on another machine`
 
-**Means.** a branch whose record names this branch as the one it lands into is here only as a remote's copy, published from another machine with its record, holding commits this branch's tip lacks: no verb here moves it. A copy this branch's tip already holds has landed: it is reported, not refused
+**Means.** a branch whose record names this branch as the one it lands into is here only as a remote's copy, published from another machine with its record, holding commits this branch's tip lacks: a rebase of this branch replays its commits as new ones, that work would be left on the old ones, and no verb here moves it. A copy this branch's tip already holds has landed: it is reported, not refused
 
 **Refused by.** `rwv sync` and `rwv land` where they would rebase this branch; nothing moves
 
@@ -1324,8 +1329,7 @@ there.
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
-| C35: land `<dep>` into its target first (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | a landing only fast-forwards |
-| C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 
 ### `target/dependent moved mid-operation`
 
@@ -1339,6 +1343,19 @@ there.
 |---|---|---|---|
 | carry each dependent again from where it now stands, its new commits with it | `rwv sync --continue` | here | the dependents are judged again before any moves; a replay that conflicts stops as the first did |
 | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
+
+### `target/holds unlanded work`
+
+**Means.** the branch lands into a feature and holds commits of it that neither that feature's own target nor the branch the change names holds, counted in the project repo, the newest listed: that feature has not landed them, its landing rebases them into new ones, and moving the record off it would leave this branch on the old ones, past the refusal that waits for them. A record moves no commit. Once that feature has landed them they are on its target, and the change runs; a branch whose record is wrong and holds them is built on the wrong work too, and its own commits are copied onto a branch cut from the right one
+
+**Refused by.** `rwv branch set-mode`, where it records the branch as landing into another branch, or as declared
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 
 ### `history/contradicted`
 
@@ -1382,7 +1399,7 @@ there.
 
 **Means.** the checked-out branch's record differs from the one this workspace last saw it hold, and this workspace did not write the change: the old and the new value, listed, and whether the change arrived by fetch or was written in another workspace of this clone
 
-**Refused by.** `rwv sync` and `rwv land`, before anything moves, until the change is accepted or the old value restored; `rwv status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` report it
+**Refused by.** `rwv sync` and `rwv land`, before anything is fetched or moved, until the change is accepted or the old value restored; `rwv status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` report it
 
 **Choices.**
 

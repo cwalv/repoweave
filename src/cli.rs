@@ -444,6 +444,9 @@ pub enum Commands {
         /// Resume a sync a conflict stopped, after resolving it; every parameter comes from the op record
         #[arg(long = "continue")]
         do_continue: bool,
+        /// Then sync each workspace whose branch lands into this one, depth first, a branch before those landing into it; one that refuses or stops is reported and the branches beneath it are skipped, the rest go on. Each is that workspace's own sync, continued or aborted there
+        #[arg(long, conflicts_with_all = ["from", "target", "reset_to_target", "history", "do_continue", "json", "keep", "take_as_finished"])]
+        recurse: bool,
         #[command(flatten)]
         consent: ContinueConsent,
     },

@@ -92,22 +92,41 @@ resolve it and `--continue`, or `rwv abort`. A resumed operation never carries a
 dependent it has already moved: commits the branch gains afterwards reach that
 dependent at its own next `rwv sync`.
 
-A dependent is carried when its branch here is local, contains the branch's old tip,
-and is not checked out elsewhere. When any dependent cannot be carried, nothing moves,
-and the refusal gives one `target` `dependents` line per dependent, each with its own
-choices:
+What the rebase does to each dependent depends on where its branch is:
 
-| Dependent | Why it cannot be carried | Choices |
-|---|---|---|
-| lacks the tip | cut from an older commit of the branch | land it into the branch; rebind it onto the target; or take the branch in, there |
-| checked out elsewhere | another workspace holds its branch, a landed one kept on disk included | free that checkout; land it (a landed one: `rwv land --retire` there); or rebind it |
-| on another machine | known here only from its published record | land it there; or rebind it here, whose new value a push of it publishes |
+| Dependent | What happens |
+|---|---|
+| checked out nowhere, holding the branch's old tip or nothing of its own | carried along, as above; one holding nothing of its own lands on the new tip |
+| checked out in a workspace that records what it took in, no operation standing there | left where it stands, clean or dirty, and reported with the number of commits it holds of its own; nothing in that workspace moves |
+| checked out nowhere, with work of its own, lacking the old tip | refused: `target` `dependent lacks the tip` |
+| checked out where it cannot be left: outside a workspace, in one where an operation stands, or in one that records no commit it took in for a repo the rebase moves | refused: `target` `dependent checked out elsewhere`, or `dependent lacks the tip` where it lacks it |
+| known here only from another machine's publish, holding commits the old tip lacks | refused: `target` `dependent on another machine` |
 
-A rerun after any choice shows the state that remains; nothing is printed as a
-sequence. A dependent known only from another machine's publish whose every published
-copy the branch's old tip already holds has landed: nothing is carried, and the
-operation reports it. A `merge` setting never rewrites the branch, so its dependents
-never block it.
+A dependent is never stranded on the old commits by being left. Its workspace
+records the commit of each repo it last took in from the branch (where it was
+made, at each sync, and at each landing of it), and what it holds beyond that is
+its own work. Its next `rwv sync` moves a repo holding nothing beyond it onto the
+branch's new tip, after a restore point, and replays only what lies beyond it
+in the others; its `rwv land` before then refuses as `pin` `off lineage`,
+offering `rwv sync`. `rwv sync --recurse` in the branch's workspace brings every
+left dependent up, depth first.
+
+Each refusal prints what the rebase would leave the dependent built on, and its
+own choices, run in the dependent's workspace: its own `rwv sync`, which records
+what it took in so the rebase then leaves it; landing it first, so its work is
+rewritten with the branch; freeing its checkout, so the rebase carries it; or,
+for one checked out nowhere, opening it in a workweave. A rerun after any choice
+shows the state that remains; nothing is printed as a sequence. A dependent known
+only from another machine's publish whose every published copy the branch's old
+tip already holds has landed: nothing is carried, and the operation reports it.
+A `merge` setting never rewrites the branch, so its dependents never block it.
+
+Moving a dependent's record to another target is not one of the choices: a
+record moves no commit. `rwv branch set-mode` refuses it (`target` `holds
+unlanded work`) where the dependent holds commits of the feature it lands into
+that the feature has not landed and the new target lacks, since that feature's
+landing rebases them and would leave the dependent on the old copies. Once the
+feature has landed them, the change runs.
 
 ## The lineage rule
 

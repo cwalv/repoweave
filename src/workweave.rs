@@ -2833,10 +2833,11 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let seat = crate::workspace::WorkspaceContext::resolve_for_project(&workweave_dir, project)?;
     crate::member_branch::apply_entries(views, &seat, CREATE, &intent.steps, activation)?;
     align_new_workweave(views, &seat, project, primary_root, intent.branch.is_none())?;
-    if let Some(branch) = &intent.branch {
+    if let (Some(branch), Some(_)) = (&intent.branch, &intent.creating) {
         record_forked_at(
             views,
             &workweave_dir,
+            project,
             &crate::workspace::project_dir(&workweave_dir, project),
             &branch.to_string(),
         )?;
@@ -2941,16 +2942,24 @@ fn align_new_workweave(
     Ok(())
 }
 
-/// Record each member's commit as the new workweave starts as what its
-/// branch took in: the base its own work begins after.
+/// Record each repo's commit as the workweave of a branch it creates starts as
+/// what that branch took in: the base its own work begins after. An existing
+/// branch opened here records nothing: its own work may already lie below
+/// its tip.
 fn record_forked_at(
     views: &crate::views::Views,
     root: &Path,
+    project: &ProjectName,
     project_dir: &Path,
     branch: &str,
 ) -> anyhow::Result<()> {
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
     let mut tips = std::collections::BTreeMap::new();
+    let project_head = views.head(project_vcs().as_ref(), project_dir)?;
+    tips.insert(
+        crate::alignment::took_in_key(&crate::manifest::RepoKey::Project, project),
+        project_head.id().clone(),
+    );
     for (path, entry) in manifest.iter_entries() {
         let dir = root.join(path.as_path());
         let member_vcs = vcs_for(entry.vcs_type);

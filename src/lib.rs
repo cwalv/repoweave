@@ -220,6 +220,7 @@ pub mod status;
 pub mod switch;
 pub mod symlink;
 pub mod sync;
+pub mod sync_recurse;
 pub(crate) mod take_in;
 pub(crate) mod test_pause;
 pub(crate) mod tool_program;

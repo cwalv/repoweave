@@ -90,9 +90,14 @@ from silently re-declaring where a line's members live.
 A feature can target another feature. Landing into such a target moves each member onto
 the target's member branch, and the target's own landing later carries everything
 along. A feature other branches' records land into has dependents; a landing that would
-rewrite its branches carries them, or refuses naming each one that cannot be carried
-([history and lineage](./history-and-lineage.md#stacks)). `rwv land --retire`
-refuses up front while the feature has dependents.
+rewrite its branches carries them, leaves those checked out in workspaces where they
+stand for their own next sync, or refuses naming each one it can do neither for
+([history and lineage](./history-and-lineage.md#stacks)). After the landing, a
+dependent that took in what the feature held before it was rewritten lands only once
+its own `rwv sync` has carried it onto the new tip. `rwv land --retire` records each
+branch landing into the retired feature as landing into the target the feature
+landed into, and reports it; that dependent's workspace reports `target` `record
+changed` once, which `rwv update` there accepts.
 
 ## When the target is somewhere else
 

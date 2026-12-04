@@ -25,6 +25,55 @@ reads, as every other finding is, and `rwv doctor --migrate` still migrates the
 weave. A bare run in a workweave no longer reports a sibling workweave's
 findings or the primary's: `rwv doctor` in the primary, or `--all`, reports them.
 
+### Breaking: a rebase of a branch leaves the dependents checked out in workspaces, and retargeting refuses where it would strand one
+
+A linear `rwv sync` or `rwv land` refused while a branch landing into the one
+it rewrote was checked out in another workspace, and the refusal offered `rwv
+branch set-mode <dep> feature --target <T>` beside landing it first. Moving the
+record moves no commit: the dependent kept the old copies of the rewritten
+commits, and its later landing replayed them.
+
+- A dependent checked out in a workspace that records what it took in is now
+  left where it stands, clean or dirty, and reported, with the count of
+  commits it holds of its own. Its next `rwv sync` moves it onto the new tip,
+  replaying only what it holds beyond what it took in; its `rwv land` before
+  that refuses as `pin` `off lineage`, offering `rwv sync`. A dependent
+  checked out nowhere and holding nothing of its own is carried along even
+  where it lacks the branch's tip.
+- `rwv branch set-mode <W> feature --target <T'>` and `rwv branch set-mode
+  <W> declared` refuse as `target` `holds unlanded work` where `<W>` holds
+  commits of the feature it lands into that the feature has not landed and
+  `<T'>` lacks, offering to land `<W>` first.
+- No `target` dependents state offers `rwv branch set-mode` any more, and
+  `protected` `declared`, met by a carry, offers landing or opening the
+  dependent instead of declaring it. Each dependents refusal prints what a
+  rewrite would leave the dependent built on, and its choices are addressed to
+  the dependent's workspace.
+- `rwv land --retire` no longer refuses dependents: once the feature has
+  landed, each branch landing into it is recorded as landing into the
+  feature's target, and reported; its workspace reports `target` `record
+  changed` once, which `rwv update` there accepts.
+- A workspace records what its project branch took in as well as its members,
+  and a landing records what the source then holds. `rwv workweave create
+  --branch <existing>` records nothing: an opened branch's own work may lie
+  below its tip, so a rebase of its target refuses for it until a `rwv sync`
+  there records it.
+
+A script that ran the printed `branch set-mode` to clear a dependents refusal
+gets the refusal again from `set-mode` where it would strand the dependent.
+
+### New: `rwv sync --recurse`
+
+Takes the target into this workspace as `rwv sync` does, then each workspace
+whose branch lands into this one, depth first, a branch before those landing
+into it, each as that workspace's own sync. Before anything moves it prints
+each workspace that would refuse whatever it takes in (an operation standing
+there, uncommitted edits), with the branches beneath it it skips; a workspace
+that refuses or stops has the branches beneath it skipped and the rest go on;
+it ends with exit status 3 listing what did not complete. A stop is continued
+or aborted in the workspace it stopped in. Refused with `--from`, `--target`,
+`--history`, `--reset-to-target`, `--continue` and `--json`.
+
 ### Breaking: the `provenance` sub-kind `origin-url-mismatch` is `remote-url-mismatch`
 
 The finding fires when none of a clone's remotes names the remote the

@@ -73,6 +73,7 @@ src/branch.rs	target conflict	tests/scenario/scenario_harness_test/scenarios.rs	
 src/branch.rs	target cycle	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	target differs	tests/weave/branch_rename_test.rs	1
 src/branch.rs	target gone	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/branch.rs	target holds unlanded work	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	target no target	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	target unreadable	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	target unrecorded	tests/scenario/scenario_harness_test/scenarios.rs	2
@@ -181,10 +182,9 @@ src/land.rs	alignment unaligned	-	1
 src/land.rs	history not fast-forward	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
 src/land.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	3
-src/land.rs	pin off lineage	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/land.rs	pin off lineage	tests/scenario/scenario_harness_test/scenarios.rs	3
 src/land.rs	pin unmerged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	3
-src/land.rs	target dependents	tests/kill_matrix/kill_matrix_test.rs	1
 src/land.rs	target member changes	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	target mode changed	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	target no target	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -377,6 +377,7 @@ src/sync.rs	target moved mid-operation	tests/scenario/scenario_harness_test/scen
 src/sync.rs	unmigrated	tests/docs/doc_claims_upgrade_ladder_test.rs	1
 src/sync.rs	unreadable-status	tests/sync/unreadable_status_repair_test.rs	2
 src/sync.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/sync_recurse.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/update.rs	(untokened:environment-passthrough)	-	1
 src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3

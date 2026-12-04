@@ -559,6 +559,7 @@ pub enum State {
     TargetDependentCheckedOut,
     TargetDependentOnAnotherMachine,
     TargetDependentMovedMidOperation,
+    TargetHoldsUnlandedWork,
     TargetRecordChanged,
     TargetModeChanged,
     TargetMemberChanges,
@@ -608,7 +609,7 @@ pub struct StateRow {
 }
 
 impl State {
-    pub const ALL: [State; 89] = [
+    pub const ALL: [State; 90] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -678,6 +679,7 @@ impl State {
         Self::TargetDependentCheckedOut,
         Self::TargetDependentOnAnotherMachine,
         Self::TargetDependentMovedMidOperation,
+        Self::TargetHoldsUnlandedWork,
         Self::HistoryContradicted,
         Self::HistoryNotFastForward,
         Self::HistoryDisagreement,
@@ -1616,17 +1618,21 @@ impl State {
             Self::PinOffLineage => &StateRow {
                 axis: Axis::Pin,
                 name: "off lineage",
-                means: "the member's work is built on a commit the branch it would move into \
+                means: "the repo's work is built on a commit the branch it would move into \
                         lacks: its base, the newest commit of its first-parent chain that a \
-                        lock in the target's history pins or built on, listed with the \
-                        receiving branch",
+                        lock in the target's history pins or built on, or the commit its \
+                        workspace recorded taking in from the target where the target was \
+                        rewritten since, listed with the receiving branch",
                 refused_by: "`rwv sync`, for a member it would merge, or that would follow \
                              while the branch has dependents (one it would replay has its own \
                              commits beyond the base carried onto the branch instead); `rwv \
-                             update --remote --merge-upstream` and `rwv pull \
-                             --merge-upstream`, for a feature's member",
+                             land`, for a repo it would move, and for one whose recorded \
+                             take-in the target no longer holds; `rwv update --remote \
+                             --merge-upstream` and `rwv pull --merge-upstream`, for a \
+                             feature's member",
                 offers: &[Form::C22, Form::C11SetBranch],
                 verb_offers: &[
+                    ("land", Form::C36),
                     ("update", Form::C3UpdateRemote),
                     ("update", Form::C27),
                     ("pull", Form::C3Pull),
@@ -1686,7 +1692,7 @@ impl State {
                              land` where carrying a dependent along would rewrite its member \
                              branch",
                 offers: &[Form::C2UpdateRemote, Form::C12Declared],
-                verb_offers: &[],
+                verb_offers: &[("sync", Form::C35), ("land", Form::C35)],
             },
             Self::ProtectedDeclaredMode => &StateRow {
                 axis: Axis::Protected,
@@ -1733,37 +1739,54 @@ impl State {
                 name: "dependents",
                 means: "another branch's record names this branch as the one it lands into, \
                         one line for each such branch; deleting this one would leave that \
-                        record with no target",
-                refused_by: "`rwv branch delete`, `rwv workweave delete`, `rwv land \
-                             --retire`, and `--reset-to-target` or `--reset-to-upstream` on \
-                             this branch; a rebase carries dependents along instead",
-                offers: &[Form::C35, Form::C35Retire, Form::C12Feature],
+                        record naming a branch that is gone, and resetting it would leave that \
+                        branch's work built on commits this one no longer holds",
+                refused_by: "`rwv branch delete`, `rwv workweave delete`, and \
+                             `--reset-to-target` or `--reset-to-upstream` on this branch; `rwv \
+                             land --retire` instead records each such branch as landing into \
+                             the target it landed into, and a rebase carries each along or \
+                             leaves it where it stands",
+                offers: &[Form::C35, Form::C35Retire],
                 verb_offers: &[],
             },
             Self::TargetDependentLacksTip => &StateRow {
                 axis: Axis::Target,
                 name: "dependent lacks the tip",
-                means: "a branch whose record names this branch as the one it lands into was \
-                        cut from an older commit of it: in the repos listed it lacks this \
-                        branch's tip, so a rewrite of this branch cannot carry it along",
+                means: "a branch whose record names this branch as the one it lands into holds \
+                        work of its own built on an older commit of this branch: in the repos \
+                        listed it lacks this branch's tip. A rebase of this branch replays its \
+                        commits as new ones, and that branch's work would be left on the old \
+                        ones, which this branch would no longer hold; where it is checked out \
+                        nowhere, or where its workspace records no commit it took in, nothing \
+                        says where its own work begins, so the rebase cannot carry it. Nothing \
+                        moves. A dependent holding nothing of its own is carried along instead, \
+                        and one whose workspace records what it took in is left where it stands \
+                        for its own next `rwv sync`",
                 refused_by: "`rwv sync` and `rwv land` where they would rebase this branch; \
                              nothing moves",
-                offers: &[Form::C35, Form::C12Feature, Form::C36Dependent],
+                offers: &[Form::C36Dependent, Form::C35, Form::OpenWorkweave],
                 verb_offers: &[],
             },
             Self::TargetDependentCheckedOut => &StateRow {
                 axis: Axis::Target,
                 name: "dependent checked out elsewhere",
-                means: "a branch whose record names this branch as the one it lands into is \
-                        checked out in another workspace, where a rewrite of this branch \
-                        cannot move it",
+                means: "a branch whose record names this branch as the one it lands into holds \
+                        work of its own and is checked out in another workspace, where a \
+                        rebase of this branch cannot move it: the rebase replays this branch's \
+                        commits as new ones, and that branch's work would be left on the old \
+                        ones, which this branch would no longer hold. Nothing moves. One that \
+                        holds nothing beyond what its workspace recorded taking in is left \
+                        where it stands instead, and its own next `rwv sync` moves it; one in a \
+                        checkout outside a workspace, or in a workspace where an operation \
+                        stands or that records no commit it took in, is refused whatever it \
+                        holds",
                 refused_by: "`rwv sync` and `rwv land` where they would rebase this branch; \
                              nothing moves",
                 offers: &[
-                    Form::C16WorkweaveDelete,
                     Form::C35,
                     Form::C35Retire,
-                    Form::C12Feature,
+                    Form::C36Dependent,
+                    Form::C16WorkweaveDelete,
                     Form::LostRace,
                 ],
                 verb_offers: &[],
@@ -1773,12 +1796,13 @@ impl State {
                 name: "dependent on another machine",
                 means: "a branch whose record names this branch as the one it lands into is \
                         here only as a remote's copy, published from another machine with \
-                        its record, holding commits this branch's tip lacks: no verb here \
-                        moves it. A copy this branch's tip already holds has landed: it is \
-                        reported, not refused",
+                        its record, holding commits this branch's tip lacks: a rebase of \
+                        this branch replays its commits as new ones, that work would be left \
+                        on the old ones, and no verb here moves it. A copy this branch's tip \
+                        already holds has landed: it is reported, not refused",
                 refused_by: "`rwv sync` and `rwv land` where they would rebase this branch; \
                              nothing moves",
-                offers: &[Form::C35, Form::C12Feature],
+                offers: &[Form::C35],
                 verb_offers: &[],
             },
             Self::TargetDependentMovedMidOperation => &StateRow {
@@ -1791,6 +1815,24 @@ impl State {
                 refused_by: "`rwv sync` and `rwv land` as a carry moves the dependents' \
                              branches",
                 offers: &[Form::CarryAgain, Form::LostRace],
+                verb_offers: &[],
+            },
+            Self::TargetHoldsUnlandedWork => &StateRow {
+                axis: Axis::Target,
+                name: "holds unlanded work",
+                means: "the branch lands into a feature and holds commits of it that neither \
+                        that feature's own target nor the branch the change names holds, \
+                        counted in the project repo, the newest listed: that feature has not \
+                        landed them, its landing rebases them into new ones, and moving the \
+                        record off it would leave this branch on the old ones, past the \
+                        refusal that waits for them. A record moves no commit. Once that \
+                        feature has landed them they are on its target, and the change runs; \
+                        a branch whose record is wrong and holds them is built on the wrong \
+                        work too, and its own commits are copied onto a branch cut from the \
+                        right one",
+                refused_by: "`rwv branch set-mode`, where it records the branch as landing into \
+                             another branch, or as declared",
+                offers: &[Form::C35, Form::OpenWorkweave],
                 verb_offers: &[],
             },
             Self::HistoryContradicted => &StateRow {
@@ -2298,8 +2340,10 @@ impl ChoiceId {
             },
             Self::C35 => &ChoiceRow {
                 id: Some("C35"),
-                phrase: "land `<dep>` into its target first (a landed one: retire it)",
-                keeps_work: "a landing only fast-forwards",
+                phrase: "land `<dep>` into its target first, so its work lands there and is \
+                         rewritten with it (a landed one: retire it)",
+                keeps_work: "nothing of `<dep>`'s is left on commits its target no longer \
+                             holds",
             },
             Self::C36 => &ChoiceRow {
                 id: Some("C36"),
@@ -4342,7 +4386,7 @@ impl Judging {
 
     /// A branch whose record lands into the judged one: its bindings, and the
     /// workspace holding it where its choices run. One checked out nowhere has
-    /// no workspace for them to run in, so they are left out.
+    /// no workspace for the choices that run there, so they are left out.
     pub fn dependent(
         mut self,
         vcs: &dyn Vcs,
@@ -4364,7 +4408,7 @@ impl Judging {
             .and_then(|checkout| Some(checkout.parent()?.parent()?.to_path_buf()));
         match workspace {
             Some(workspace) => self.dependents_workspace = Some(workspace),
-            None => self.without.push(ChoiceId::C35),
+            None => self.without.extend([ChoiceId::C35, ChoiceId::C36]),
         }
         self
     }

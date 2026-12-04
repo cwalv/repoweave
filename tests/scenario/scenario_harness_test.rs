@@ -1423,9 +1423,15 @@ every_scenario!(
     stack_two_dependents,
     stack_transitive,
     stack_merge_setting,
-    stack_checked_out(scenarios::CheckedOutChoice::Rebind),
     stack_checked_out(scenarios::CheckedOutChoice::LandThenRetire),
     stack_not_containing,
+    a_parent_seat_lands_past_a_child_seat(scenarios::ChildHolds::Nothing),
+    a_parent_seat_lands_past_a_child_seat(scenarios::ChildHolds::Work),
+    a_dependent_holding_nothing_is_carried_though_it_lacks_the_tip,
+    a_retarget_holding_none_of_the_targets_work_runs,
+    sync_recurse(scenarios::RecurseTree::Clean),
+    sync_recurse(scenarios::RecurseTree::MiddleDirty),
+    a_retire_records_its_dependents_onto_its_target,
     stack_carry_conflict(scenarios::AfterHandContinue::Continue),
     stack_carry_conflict(scenarios::AfterHandContinue::Abort),
     abort_after_a_carry_stop(scenarios::BeforeTheCarry::SyncRelocked),
@@ -1448,7 +1454,6 @@ every_scenario!(
     a_stopped_carry_continued_meets_a_dependent_checked_out(
         scenarios::ContinuedCarryMeets::WorkweaveDelete
     ),
-    a_stopped_carry_continued_meets_a_dependent_checked_out(scenarios::ContinuedCarryMeets::Rebind),
     a_stopped_carry_continued_meets_a_dependent_checked_out(scenarios::ContinuedCarryMeets::Abort),
     abort_leaving_the_target_of_a_landing_that_carried_a_dependent,
     a_carry_refuses_to_write_over_an_ignored_file,
@@ -7748,14 +7753,6 @@ fn stack_merge_setting_is_green() {
 }
 
 #[test]
-fn stack_checked_out_rebind_is_green() {
-    runner::run(scenarios::stack_checked_out(
-        scenarios::CheckedOutChoice::Rebind,
-    ))
-    .assert_fully_decided_green();
-}
-
-#[test]
 fn stack_checked_out_land_then_retire_is_green() {
     runner::run(scenarios::stack_checked_out(
         scenarios::CheckedOutChoice::LandThenRetire,
@@ -7766,6 +7763,52 @@ fn stack_checked_out_land_then_retire_is_green() {
 #[test]
 fn stack_not_containing_is_green() {
     runner::run(scenarios::stack_not_containing()).assert_fully_decided_green();
+}
+
+#[test]
+fn a_parent_seat_lands_past_a_child_seat_holding_nothing() {
+    runner::run(scenarios::a_parent_seat_lands_past_a_child_seat(
+        scenarios::ChildHolds::Nothing,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_parent_seat_lands_past_a_child_seat_holding_work() {
+    runner::run(scenarios::a_parent_seat_lands_past_a_child_seat(
+        scenarios::ChildHolds::Work,
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_dependent_holding_nothing_is_carried_though_it_lacks_the_tip() {
+    runner::run(scenarios::a_dependent_holding_nothing_is_carried_though_it_lacks_the_tip())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_retarget_holding_none_of_the_targets_work_runs() {
+    runner::run(scenarios::a_retarget_holding_none_of_the_targets_work_runs())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn sync_recurse_brings_a_clean_tree_up() {
+    runner::run(scenarios::sync_recurse(scenarios::RecurseTree::Clean))
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn sync_recurse_skips_beneath_a_dirty_seat() {
+    runner::run(scenarios::sync_recurse(scenarios::RecurseTree::MiddleDirty))
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_retire_records_its_dependents_onto_its_target() {
+    runner::run(scenarios::a_retire_records_its_dependents_onto_its_target())
+        .assert_fully_decided_green();
 }
 
 #[test]
@@ -7995,7 +8038,7 @@ fn a_carry_left_by_a_quit_refuses_its_continue_as_unrecorded() {
 #[test]
 fn a_stopped_carry_continued_meets_a_dependent_checked_out_and_each_choice_ends_it() {
     use scenarios::ContinuedCarryMeets::*;
-    for ends in [WorkweaveDelete, Rebind, Abort] {
+    for ends in [WorkweaveDelete, Abort] {
         runner::run(scenarios::a_stopped_carry_continued_meets_a_dependent_checked_out(ends))
             .assert_fully_decided_green();
     }

@@ -2184,11 +2184,18 @@ pub fn run() -> anyhow::Result<()> {
             jobs,
             project,
             do_continue,
+            recurse,
             consent: _,
             take_as_finished: _,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
+            if recurse {
+                return crate::sync_recurse::run(
+                    &ctx,
+                    jobs.map_or(1, |n| crate::parallel::resolve_jobs(Some(n))),
+                );
+            }
             let run = if do_continue {
                 crate::feature_sync::Run::Continue
             } else {

@@ -104,11 +104,42 @@ impl Landed {
     }
 }
 
+/// A dependent left where it stands, in the workspace that has it checked
+/// out: that workspace records what it took in, so its next `rwv sync`
+/// carries exactly its own commits, `own` of them, onto the new tip.
+#[derive(Debug, Clone)]
+pub(crate) struct Left {
+    pub(crate) dependent: BranchName,
+    pub(crate) parent: BranchName,
+    pub(crate) workspace: PathBuf,
+    pub(crate) own: usize,
+}
+
+impl Left {
+    pub(crate) fn line(&self) -> String {
+        let at = crate::workspace::quoted(&self.workspace);
+        match self.own {
+            0 => format!(
+                "'{}' is left where it stands, at {at}: it holds nothing of its own; `rwv sync \
+                 --recurse` here, or `rwv sync` there, moves it onto the new tip of '{}'",
+                self.dependent, self.parent
+            ),
+            own => format!(
+                "'{}' is left where it stands, at {at}: it holds {own} commit(s) of its own, which \
+                 its next sync carries onto the new tip of '{}' (`rwv sync --recurse` here, or `rwv \
+                 sync` there)",
+                self.dependent, self.parent
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Stack {
     pub(crate) carried: Vec<Carry>,
     pub(crate) uncarried: Vec<Uncarried>,
     pub(crate) landed: Vec<Landed>,
+    pub(crate) left: Vec<Left>,
 }
 
 /// The dependents a rewrite of `w`'s branches would carry, parents first, and
@@ -198,6 +229,7 @@ pub(crate) fn walk(
             let mut lacking = Vec::new();
             let mut checked_out = Vec::new();
             let mut tips = Vec::new();
+            let mut beyond_parent = false;
             for (repo, old) in &parent_moved {
                 let dir = repos.dir(repo);
                 let vcs = repos.vcs(repo)?;
@@ -220,6 +252,10 @@ pub(crate) fn walk(
                 {
                     lacking.push(repos.label(repo));
                 }
+                beyond_parent |= !views
+                    .store_handle(vcs.as_ref(), &dir)?
+                    .history()
+                    .is_ancestor(&tip, old)?;
                 tips.push((repo.clone(), tip));
             }
             let project_moved = parent_moved.iter().any(|(r, _)| r == &RepoKey::Project);
@@ -230,16 +266,40 @@ pub(crate) fn walk(
                             .store(project_vcs.as_ref(), &project_dir)
                             .map(|view| view.holders(&name))?,
                     );
-                    tips.push((
-                        RepoKey::Project,
-                        before_carry(&RepoKey::Project, &dependent, tip.id())?,
-                    ));
+                    let tip = before_carry(&RepoKey::Project, &dependent, tip.id())?;
+                    let parent_tip = views
+                        .store(project_vcs.as_ref(), &project_dir)
+                        .map(|view| view.resolved_tip(&RawRefName::new(parent.as_str())))?;
+                    beyond_parent |= match parent_tip {
+                        Some(parent_tip) => !views
+                            .store_handle(project_vcs.as_ref(), &project_dir)?
+                            .history()
+                            .is_ancestor(&tip, parent_tip.id())?,
+                        None => true,
+                    };
+                    tips.push((RepoKey::Project, tip));
                 }
             }
-            let why = if !lacking.is_empty() {
+            if !checked_out.is_empty() {
+                if let Some((workspace, own)) =
+                    left_in_workspace(views, repos, &dependent, &tips, &checked_out)?
+                {
+                    stack.left.push(Left {
+                        dependent,
+                        parent: parent.clone(),
+                        workspace,
+                        own,
+                    });
+                    continue;
+                }
+            }
+            let why = if !checked_out.is_empty() {
+                Some(match lacking.is_empty() {
+                    true => Why::CheckedOut(checked_out),
+                    false => Why::LacksTip(lacking),
+                })
+            } else if !lacking.is_empty() && beyond_parent {
                 Some(Why::LacksTip(lacking))
-            } else if !checked_out.is_empty() {
-                Some(Why::CheckedOut(checked_out))
             } else {
                 None
             };
@@ -261,6 +321,78 @@ pub(crate) fn walk(
         }
     }
     Ok(stack)
+}
+
+/// Where a dependent checked out in another workspace is left rather than
+/// refused, with the number of commits it holds beyond what that workspace
+/// recorded taking in: every checkout of it is in the one workspace whose
+/// project checkout has it, no operation stands there, and that workspace
+/// records what it took in for every repo `tips` names, each tip at, behind
+/// or beyond that commit. `None` where any of that does not hold, so the
+/// dependent is refused.
+fn left_in_workspace(
+    views: &crate::views::Views,
+    repos: &Repos<'_>,
+    dependent: &BranchName,
+    tips: &[(RepoKey, CommitId)],
+    checked_out: &[PathBuf],
+) -> anyhow::Result<Option<(PathBuf, usize)>> {
+    use crate::path_spelling::CanonicalPath;
+    let project_dir = repos.dir(&RepoKey::Project);
+    let project_vcs = repos.vcs(&RepoKey::Project)?;
+    let holders = views
+        .store(project_vcs.as_ref(), &project_dir)
+        .map(|view| view.holders(&RawRefName::new(dependent.as_str())))?;
+    let [held_at] = holders.as_slice() else {
+        return Ok(None);
+    };
+    let Some(workspace) = held_at.parent().and_then(Path::parent) else {
+        return Ok(None);
+    };
+    if CanonicalPath::of(&crate::records::project_repo(workspace, repos.project))
+        != CanonicalPath::of(held_at)
+    {
+        return Ok(None);
+    }
+    let inside = CanonicalPath::of(workspace);
+    if !checked_out
+        .iter()
+        .all(|c| inside.contains(&CanonicalPath::of(c)))
+    {
+        return Ok(None);
+    }
+    if crate::op_state::read_owner(workspace)?.is_some()
+        || crate::op_state::read_lease(workspace)?.is_some()
+    {
+        return Ok(None);
+    }
+    let took_in =
+        crate::alignment::took_in(project_vcs.as_ref(), views, held_at, dependent.as_str())?;
+    let mut own = 0;
+    for (repo, tip) in tips {
+        let Some(took) = took_in.get(&crate::alignment::took_in_key(repo, repos.project)) else {
+            return Ok(None);
+        };
+        let vcs = repos.vcs(repo)?;
+        let store = views.store_handle(vcs.as_ref(), &repos.dir(repo))?;
+        let history = store.history();
+        if history.is_ancestor(tip, took)? {
+            continue;
+        }
+        if !history.is_ancestor(took, tip)? {
+            return Ok(None);
+        }
+        own += history
+            .commits(&crate::vcs::Range::beyond(tip, took))?
+            .len();
+    }
+    Ok(leaves_with(own).then(|| (workspace.to_path_buf(), own)))
+}
+
+/// Whether a dependent checked out in another workspace that holds `own`
+/// commits beyond what it took in is left where it stands.
+fn leaves_with(own: usize) -> bool {
+    own == 0
 }
 
 /// Whether `parent`'s tips before the rewrite hold every copy of `dependent`
@@ -355,26 +487,54 @@ pub(crate) fn judge(
             Why::CheckedOut(_) => State::TargetDependentCheckedOut,
             Why::OnAnotherMachine(_) => State::TargetDependentOnAnotherMachine,
         };
-        let mut judging = state
+        let judging = state
             .of(&label)
             .project_repo()
-            .subject(format!("{dependent} lands into {}", uncarried.parent))
-            .bind("<dep>", dependent)
-            .bind("<W>", dependent)
-            .bind("<T>", t)
-            .bind("<project>", repos.project)
-            .checkout(&project_dir)
-            .by_verb(verb);
+            .subject(format!("{dependent} lands into {}", uncarried.parent));
+        let mut judging = match &uncarried.why {
+            Why::OnAnotherMachine(_) => judging.bind("<dep>", dependent).bind("<W>", dependent),
+            _ => judging.dependent(
+                vcs.as_ref(),
+                views,
+                &project_dir,
+                dependent,
+                Some(uncarried.parent.as_str()),
+            ),
+        }
+        .bind("<T>", t)
+        .bind("<project>", repos.project)
+        .bind(
+            "<ww>",
+            dependent
+                .strip_prefix(&format!("{}--", repos.project))
+                .unwrap_or(dependent),
+        )
+        .checkout(&project_dir)
+        .by_verb(verb);
         use ChoiceId as Choice;
+        if !views
+            .store(vcs.as_ref(), &project_dir)
+            .map(|view| view.holders(&RawRefName::new(dependent)))?
+            .is_empty()
+        {
+            judging = judging.without(&[Choice::OpenIt]);
+        }
         match held {
             None => judging = judging.without(&[Choice::LostRace]),
             Some(claimed) => {
                 if claimed.contains(&dependent) {
-                    judging = judging.without(&[Choice::C35, Choice::C16, Choice::C12]);
+                    judging = judging.without(&[Choice::C35, Choice::C16, Choice::C36]);
                 } else if claimed.contains(&uncarried.parent.as_str()) {
                     judging = judging.without(&[Choice::C35]);
                 }
             }
+        }
+        {
+            judging = judging.listing([format!(
+                "rebasing '{}' replays its commits as new ones; '{dependent}' holds work of its \
+                 own built on the old ones, which '{}' would no longer hold",
+                uncarried.parent, uncarried.parent
+            )]);
         }
         judging = match &uncarried.why {
             Why::LacksTip(lacking) => judging.listing(lacking.iter().map(|repo| {
@@ -439,9 +599,14 @@ fn judge_protection(
                 .subject(dependent.as_str())
                 .listing(declarers)
                 .bind("<m>", path)
-                .bind("<W>", dependent.as_str())
-                .bind("<T>", t)
-                .only(&[ChoiceId::C12])
+                .dependent(
+                    repos.vcs(&RepoKey::Project)?.as_ref(),
+                    views,
+                    &repos.dir(&RepoKey::Project),
+                    dependent.as_str(),
+                    Some(t),
+                )
+                .only(&[ChoiceId::C35])
                 .by_verb(verb)
                 .judge(repos.vcs(&RepoKey::Project)?.as_ref()),
         );
@@ -546,6 +711,7 @@ pub(crate) struct Carries {
     /// A line for each dependent left where it was because its replayed
     /// `rwv.toml` differs from the merge of the values.
     pub(crate) held: Vec<String>,
+    pub(crate) left: Vec<Left>,
 }
 
 /// The op a carry runs under.
@@ -1121,6 +1287,7 @@ impl Carrier<'_> {
             carried: self.move_carried(views, verb, &stack.carried)?,
             landed: stack.landed,
             held,
+            left: stack.left,
         })
     }
 

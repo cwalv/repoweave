@@ -3641,7 +3641,7 @@ impl OpContext<'_> {
         } else {
             crate::set_history::integration(history, in_range)
         };
-        if how == Integration::Rebase && !self.retire {
+        if how == Integration::Rebase {
             let manifest = pre_op_manifest(self)?;
             let repos = crate::stack::Repos {
                 root: &self.cwd_workspace_dir,
@@ -3901,6 +3901,9 @@ fn drive(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                     crate::test_pause::point("aligning-source");
                     align_after_landing(ctx, &ctx.cwd_ctx);
                 }
+                if ctx.verb == op_state::OpVerb::Land && !ctx.retire {
+                    record_landed_took_in(ctx)?;
+                }
                 ctx.handler.record_complete();
                 announce_completion(ctx);
                 let stranded: Vec<&str> = stranded.iter().map(RepoPath::as_str).collect();
@@ -3912,6 +3915,30 @@ fn drive(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             }
         }
     }
+}
+
+/// Record what the landed source now holds as what its branch took in: its
+/// work is on the target, so none of it is its own any more.
+fn record_landed_took_in(ctx: &OpContext<'_>) -> anyhow::Result<()> {
+    let views = &ctx.views;
+    let vcs = ctx.project_vcs.as_ref();
+    let Some(branch) = views.on(vcs, &ctx.cwd_project_dir)?.attached().cloned() else {
+        return Ok(());
+    };
+    let mut tips = std::collections::BTreeMap::new();
+    tips.insert(
+        crate::alignment::took_in_key(&RepoKey::Project, &ctx.cwd_project_name),
+        views.head(vcs, &ctx.cwd_project_dir)?.id().clone(),
+    );
+    let manifest = Manifest::from_path(&ctx.cwd_project_dir.join(Manifest::FILE_NAME))?;
+    for (path, entry) in manifest.iter_entries() {
+        let dir = ctx.cwd_workspace_dir.join(path.as_path());
+        let mvcs = vcs_for(entry.vcs_type);
+        if let Ok(head) = views.head(mvcs.as_ref(), &dir) {
+            tips.insert(path.as_str().to_owned(), head.id().clone());
+        }
+    }
+    crate::alignment::record_took_in(vcs, views, &ctx.cwd_project_dir, branch.as_str(), &tips)
 }
 
 /// Once the target's workspace took the last fast-forward and the record
@@ -4565,7 +4592,6 @@ fn run_preconditions_after_acquire(
         landing,
         history,
         cwd_workspace_dir,
-        retire,
         &source,
         &mut report,
     ) {
@@ -7826,6 +7852,9 @@ fn run_relock(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         for landed in &carries.landed {
             outln!("  {}", landed.line());
         }
+        for left in &carries.left {
+            outln!("  {}", left.line());
+        }
         for line in &carries.held {
             outln!("  {line}");
         }
@@ -9484,6 +9513,7 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     drop_rebased_backups(ctx);
     crate::test_pause::point("retire");
     let emit_text = ctx.handler.emit_text();
+    rebind_dependents(ctx)?;
 
     match &ctx.cwd_ctx.checkout {
         Checkout::Workweave {
@@ -9516,6 +9546,64 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         }
         Checkout::Primary { .. } => retire_feature_in_primary(ctx),
     }
+}
+
+/// Record each branch that lands into the feature being retired as landing
+/// into the target the feature landed into: the feature's work is there now,
+/// so that record is true, and the retired branch's name is about to go.
+fn rebind_dependents(ctx: &OpContext<'_>) -> anyhow::Result<()> {
+    let views = &ctx.views;
+    let vcs = ctx.project_vcs.as_ref();
+    let project = &ctx.cwd_project_name;
+    let dir = &ctx.cwd_project_dir;
+    let Some(feature) = views
+        .store(vcs, dir)
+        .ok()
+        .and_then(|view| view.saved_branch(&ctx.savepoint_key()))
+    else {
+        return Ok(());
+    };
+    let dependents = crate::merge_upstream::dependents_of(views, vcs, dir, feature.as_str())?;
+    if dependents.is_empty() {
+        return Ok(());
+    }
+    let feature = crate::branch::named(vcs, project, dir, feature.as_str())?;
+    let target = landed_into(ctx, project)?;
+    let dependents: Vec<crate::records::BranchName> = dependents
+        .iter()
+        .map(|d| crate::branch::named(vcs, project, dir, d))
+        .collect::<anyhow::Result<_>>()?;
+    let store = crate::records::Store::open(vcs, views, dir)?;
+    store
+        .write(|view| {
+            dependents
+                .iter()
+                .map(|dependent| {
+                    Ok(crate::records::Write {
+                        branch: dependent.clone(),
+                        record: crate::branch::feature_record(view, dependent, &target)?,
+                    })
+                })
+                .collect()
+        })
+        .map_err(|e| crate::branch::write_refusal(vcs, views, &store, project, dir, &feature, e))?;
+    if ctx.handler.emit_text() {
+        for dependent in &dependents {
+            let accept = crate::diagnosis::workspace_holding(vcs, views, dir, dependent.as_str())
+                .map(|at| {
+                    format!(
+                        "; `rwv -C {} update` accepts the new record there",
+                        crate::workspace::quoted(&at)
+                    )
+                })
+                .unwrap_or_default();
+            eprintln!(
+                "rwv land: '{dependent}' now lands into '{target}', where '{feature}' \
+                 landed{accept}"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// `--retire` from the primary: nothing is removed, and the deletion rule

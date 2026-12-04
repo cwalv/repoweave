@@ -930,6 +930,14 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     } else if resets_project {
         judge_reset_site(vcs, views, dir, &label, &sync.branch, &mut report)?;
         Act::Reset(source.clone())
+    } else if let Some(took) = project_took_in(sync, &head, &source)? {
+        match took {
+            ProjectTook::Follow => Act::Follow(source.clone()),
+            ProjectTook::Carry(base) => Act::Carry {
+                onto: source.clone(),
+                base,
+            },
+        }
     } else if views
         .store_handle(vcs, dir)?
         .history()
@@ -1506,6 +1514,11 @@ fn plan_member(
             }
         }
     };
+    let took_nothing_own =
+        !contained && took_nothing_beyond(sync, path, mvcs, &mdir, &head, &source)?;
+    if took_nothing_own {
+        member.act = Act::Follow(source.clone());
+    }
     if let (Act::Rebase(_), Some(took_in)) = (&member.act, inputs.took_in) {
         let history = views.store_handle(mvcs, &mdir)?;
         let history = history.history();
@@ -1519,7 +1532,10 @@ fn plan_member(
             };
         }
     }
-    if !matches!(member.act, Act::Carry { .. }) && (!follows || (inputs.dependents && !contained)) {
+    if !took_nothing_own
+        && !matches!(member.act, Act::Carry { .. })
+        && (!follows || (inputs.dependents && !contained))
+    {
         let judged = crate::lineage::judge_by_history(
             project_vcs().as_ref(),
             inputs.history,
@@ -1876,6 +1892,9 @@ fn act(
     for landed in &carries.landed {
         say(output, &landed.line());
     }
+    for left in &carries.left {
+        say(output, &left.line());
+    }
     for line in &carries.held {
         say(output, line);
     }
@@ -1974,9 +1993,11 @@ fn act(
         &take_in
             .upstream_tips
             .iter()
-            .filter_map(|(key, tip)| match key {
-                RepoKey::Member(path) => Some((path.as_str().to_owned(), tip.clone())),
-                RepoKey::Project => None,
+            .map(|(key, tip)| {
+                (
+                    crate::alignment::took_in_key(key, &sync.project),
+                    tip.clone(),
+                )
             })
             .collect(),
     )?;
@@ -2188,12 +2209,13 @@ fn take_member(
     {
         return Ok(head.id().clone());
     }
-    let mut merges = sync.merging() || how == Integration::Merge;
-    let mut follows = false;
+    let mut follows = took_nothing_beyond(sync, path, vcs, dir, head.id(), source)?;
+    let mut merges = !follows && (sync.merging() || how == Integration::Merge);
     if let Some(base) = carried_from {
         return carry(sync, op, path, dir, vcs, source, base, output, reported);
     }
-    if !merges
+    if !follows
+        && !merges
         && !views
             .store_handle(vcs, dir)?
             .history()
@@ -2651,6 +2673,33 @@ fn take_project(
         }
         return Ok(());
     }
+    let took = project_took_in(sync, head, source)?;
+    if let Some(ProjectTook::Follow) = took {
+        let kept = views.store_write(vcs, dir, |store, _| {
+            store.keep(&BackupSource::Branch(branch.clone()), here.id(), None)
+        })?;
+        views.bring_to(
+            vcs,
+            dir,
+            crate::vcs::BringTo::Advance {
+                to: src.id().clone(),
+                warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+            },
+            None,
+        )?;
+        say(
+            output,
+            &format!(
+                "{label}: holds nothing beyond what it took in from {}, which was rewritten \
+                 since: moved '{branch}' to {}, keeping {} in restore point {}",
+                sync.source_name(),
+                source.short(),
+                head.short(),
+                kept.backup().name
+            ),
+        );
+        return Ok(());
+    }
     if views
         .store_handle(vcs, dir)?
         .history()
@@ -2678,12 +2727,16 @@ fn take_project(
         );
         return Ok(());
     }
+    let base = match &took {
+        Some(ProjectTook::Carry(base)) => base.clone(),
+        _ => source.clone(),
+    };
     let step = crate::op_state::journal_rebasing(
         sync.ctx.active_path(),
         crate::op_state::Rebasing {
             repo: RepoKey::Project,
             branch: branch.as_str().to_owned(),
-            base: source.clone(),
+            base: base.clone(),
             from: head.clone(),
             onto: source.clone(),
         },
@@ -2700,18 +2753,93 @@ fn take_project(
         },
         None,
     )?;
+    if let Some(ProjectTook::Carry(base)) = &took {
+        say(
+            output,
+            &format!(
+                "{label}: what it took in, {}, is not on {} ({}), which was rewritten under it; \
+                 carrying its own commits beyond it",
+                base.short(),
+                sync.source_name(),
+                source.short()
+            ),
+        );
+    }
     replay(
         dir,
         vcs,
         views,
         source,
-        source,
+        &base,
         step,
         DerivedContentPolicy::rewritten_after(),
     )
     .map_err(|e| rebase_refusal(sync, &label, dir, vcs, e))?;
     say(output, &format!("{label}: rebased onto {}", source.short()));
     Ok(())
+}
+
+/// Whether the member's branch, at `head`, holds nothing beyond the commit
+/// its workspace recorded taking in from the target, and the target's tip
+/// `source` no longer holds that commit: it was rewritten since, and the
+/// branch follows it rather than replay old copies of what it now holds.
+fn took_nothing_beyond(
+    sync: &Sync<'_>,
+    path: &RepoPath,
+    vcs: &dyn Vcs,
+    dir: &Path,
+    head: &CommitId,
+    source: &CommitId,
+) -> anyhow::Result<bool> {
+    if sync.merging() {
+        return Ok(false);
+    }
+    let Some(took_in) =
+        crate::alignment::took_in(sync.vcs.as_ref(), sync.views, &sync.dir, &sync.branch)?
+            .remove(path.as_str())
+    else {
+        return Ok(false);
+    };
+    let store = sync.views.store_handle(vcs, dir)?;
+    let history = store.history();
+    Ok(history.is_ancestor(head, &took_in)? && !history.is_ancestor(&took_in, source)?)
+}
+
+/// How the project branch takes in where the commit its workspace recorded
+/// taking in from the target is no longer on the target's tip.
+enum ProjectTook {
+    /// The branch holds nothing beyond it: it moves to the target's tip.
+    Follow,
+    /// The branch's own commits, those beyond it, are replayed.
+    Carry(CommitId),
+}
+
+fn project_took_in(
+    sync: &Sync<'_>,
+    head: &CommitId,
+    source: &CommitId,
+) -> anyhow::Result<Option<ProjectTook>> {
+    if sync.merging() {
+        return Ok(None);
+    }
+    let vcs = sync.vcs.as_ref();
+    let key = crate::alignment::took_in_key(&RepoKey::Project, &sync.project);
+    let Some(took_in) =
+        crate::alignment::took_in(vcs, sync.views, &sync.dir, &sync.branch)?.remove(&key)
+    else {
+        return Ok(None);
+    };
+    let store = sync.views.store_handle(vcs, &sync.dir)?;
+    let history = store.history();
+    if history.is_ancestor(source, head)? || history.is_ancestor(&took_in, source)? {
+        return Ok(None);
+    }
+    if history.is_ancestor(head, &took_in)? {
+        return Ok(Some(ProjectTook::Follow));
+    }
+    Ok(history
+        .is_ancestor(&took_in, head)?
+        .then_some(ProjectTook::Carry(took_in)))
 }
 
 /// Pin each replayed project commit at what the member rebases made of the

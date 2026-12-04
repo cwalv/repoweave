@@ -230,9 +230,7 @@ pub fn resolve_resumed(
     let mut judged = Report::default();
     let Some(checked_out) = crate::branch::checked_out(vcs, views, &dir)? else {
         judged.add(crate::alignment::detached_project(vcs, views, &dir, &project).judge(vcs));
-        return Err(refused_before_target(
-            views, ctx, None, None, retire, judged,
-        ));
+        return Err(refused_before_target(views, ctx, retire, judged));
     };
     let feature = crate::branch::named(vcs, &project, &dir, &checked_out)?;
     let record = crate::branch::recorded_value(vcs, views, &project, &dir, &feature)?;
@@ -251,28 +249,14 @@ pub fn resolve_resumed(
                     .by_verb("land")
                     .judge(vcs),
             );
-            return Err(refused_before_target(
-                views,
-                ctx,
-                Some(&feature),
-                None,
-                retire,
-                judged,
-            ));
+            return Err(refused_before_target(views, ctx, retire, judged));
         }
         (Record::Feature { .. }, Some(flag)) => {
             match crate::branch::named(vcs, &project, &dir, flag) {
                 Ok(target) => (target, None),
                 Err(e) => {
                     judged.absorb(Err(e))?;
-                    return Err(refused_before_target(
-                        views,
-                        ctx,
-                        Some(&feature),
-                        None,
-                        retire,
-                        judged,
-                    ));
+                    return Err(refused_before_target(views, ctx, retire, judged));
                 }
             }
         }
@@ -282,14 +266,7 @@ pub fn resolve_resumed(
         Ok(record) => record,
         Err(e) => {
             judged.absorb(Err(e))?;
-            return Err(refused_before_target(
-                views,
-                ctx,
-                Some(&feature),
-                Some(&target),
-                retire,
-                judged,
-            ));
+            return Err(refused_before_target(views, ctx, retire, judged));
         }
     };
     if let Some(recorded_as) = as_mode {
@@ -320,14 +297,7 @@ pub fn resolve_resumed(
     if target_flag.is_none() {
         if let Some(gone) = judge_unrelated_target(vcs, views, &project, &dir, &feature, &target)? {
             judged.add(gone);
-            return Err(refused_before_target(
-                views,
-                ctx,
-                Some(&feature),
-                Some(&target),
-                retire,
-                judged,
-            ));
+            return Err(refused_before_target(views, ctx, retire, judged));
         }
     }
     Ok(Request {
@@ -388,14 +358,7 @@ pub fn read_target(
                     .by_verb("land")
                     .judge(vcs),
             );
-            return Err(refused_before_target(
-                views,
-                ctx,
-                Some(&feature),
-                Some(&target),
-                retire,
-                judged,
-            ));
+            return Err(refused_before_target(views, ctx, retire, judged));
         }
         Newer::Diverged {
             local,
@@ -427,14 +390,7 @@ pub fn read_target(
         Ok(workspace) => workspace,
         Err(refused) => {
             judged.add(refused);
-            return Err(refused_before_target(
-                views,
-                ctx,
-                Some(&feature),
-                Some(&target),
-                retire,
-                judged,
-            ));
+            return Err(refused_before_target(views, ctx, retire, judged));
         }
     };
     Ok(Landing {
@@ -459,38 +415,27 @@ pub fn read_target(
 fn refused_before_target(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
-    feature: Option<&BranchName>,
-    target: Option<&BranchName>,
     retire: bool,
     mut judged: Report,
 ) -> anyhow::Error {
-    if let Err(e) = judge_source(views, ctx, feature, target, retire, &mut judged) {
+    if let Err(e) = judge_source(views, ctx, retire, &mut judged) {
         judged.note(format!("{e:#}"));
     }
     refusal(judged)
 }
 
 /// The refusals the source owes whatever it lands into: its edits, where its
-/// checkouts stand to its lock and to the branch they are aligned for, the
-/// weave branches landing into `feature`, and what retiring it refuses.
+/// checkouts stand to its lock and to the branch they are aligned for, and
+/// what retiring it refuses.
 fn judge_source(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
-    feature: Option<&BranchName>,
-    target: Option<&BranchName>,
     retire: bool,
     report: &mut Report,
 ) -> anyhow::Result<()> {
     crate::sync::judge_landing_source(views, ctx, report)?;
     let project = ctx.require_bound_project()?;
-    let landing_into = feature.zip(target);
-    judge_source_members(
-        views,
-        ctx.active_path(),
-        project,
-        landing_into.filter(|_| retire),
-        report,
-    )?;
+    judge_source_members(views, ctx.active_path(), project, report)?;
     if retire {
         let manifest = Manifest::from_path(
             &project_dir(ctx.active_path(), project).join(Manifest::FILE_NAME),
@@ -508,34 +453,16 @@ fn judge_source(
 }
 
 /// The members of the source refused for their alignment, each judged into
-/// `report`, after the weave branches that land into the feature where it
-/// lands into a target: a branch with no target lands nothing, so carries
-/// nothing.
+/// `report`.
 fn judge_source_members(
     views: &crate::views::Views,
     source_root: &Path,
     project: &ProjectName,
-    landing_into: Option<(&BranchName, &BranchName)>,
     report: &mut Report,
 ) -> anyhow::Result<BTreeSet<RepoPath>> {
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     let dir = project_dir(source_root, project);
-    let label = project_rel_path(project);
-    if let Some((feature, target)) = landing_into {
-        for dependent in crate::merge_upstream::dependents_of(views, vcs, &dir, feature.as_str())? {
-            report.add(
-                State::TargetDependents
-                    .of(&label)
-                    .project_repo()
-                    .subject(format!("{dependent} lands into {feature}"))
-                    .dependent(vcs, views, &dir, &dependent, Some(target.as_str()))
-                    .checkout(&dir)
-                    .by_verb("land")
-                    .judge(vcs),
-            );
-        }
-    }
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
     let head = views.head(vcs, &dir)?.id().clone();
     let our_lock = lock_at(vcs, &dir, &head)?;
@@ -976,7 +903,6 @@ pub fn judge(
     landing: &Landing,
     one_run: Option<History>,
     source_root: &Path,
-    retire: bool,
     source: &Source<'_>,
     report: &mut Report,
 ) -> anyhow::Result<Plan> {
@@ -998,6 +924,31 @@ pub fn judge(
         &landing.target_tip,
         theirs,
     )?;
+    if let Some(took_in) = rewritten_since_taken_in(
+        views,
+        landing,
+        vcs,
+        &dir,
+        &RepoKey::Project,
+        &head,
+        &landing.target_tip,
+    )? {
+        report.add(
+            State::PinOffLineage
+                .of(&label)
+                .project_repo()
+                .checkout(&dir)
+                .bind("<T>", &landing.target)
+                .subject(took_in_off(
+                    &took_in,
+                    landing.target.as_str(),
+                    &landing.target_tip,
+                ))
+                .by_verb("land")
+                .only(&[crate::diagnosis::ChoiceId::C36])
+                .judge(vcs),
+        );
+    }
     let relocks = sides.relocks(views, source.ahead, source_root);
     for relock in &relocks {
         sides
@@ -1006,13 +957,7 @@ pub fn judge(
     }
     let (landed_changes, inapplicable) =
         judge_entry_changes(views, landing, &sides, source_root, source.typed, report)?;
-    let off_alignment = judge_source_members(
-        views,
-        source_root,
-        &landing.project,
-        retire.then_some((&landing.feature, &landing.target)),
-        report,
-    )?;
+    let off_alignment = judge_source_members(views, source_root, &landing.project, report)?;
     let target_aligner = landing
         .target_workspace
         .as_deref()
@@ -1089,7 +1034,7 @@ pub fn judge(
         judge_member(views, &judging, &member, &mut plan, report)?;
     }
     plan_realigned(views, &sides, source_root, &mut plan)?;
-    if !retire {
+    {
         let repos = crate::stack::Repos {
             root: source_root,
             primary: &landing.primary,
@@ -2322,6 +2267,30 @@ fn judge_moved(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let Member { path, dir, vcs, .. } = *member;
+    if let Some(took_in) = rewritten_since_taken_in(
+        views,
+        landing,
+        vcs,
+        dir,
+        &RepoKey::Member(path.clone()),
+        head,
+        tip,
+    )? {
+        report.add(
+            State::PinOffLineage
+                .of(path)
+                .member()
+                .checkout(dir)
+                .bind("<m>", path)
+                .bind("<b>", receiving)
+                .bind("<T>", &landing.target)
+                .subject(took_in_off(&took_in, receiving.as_str(), tip))
+                .by_verb("land")
+                .only(&[crate::diagnosis::ChoiceId::C36])
+                .judge(vcs),
+        );
+        return Ok(());
+    }
     let judged = crate::lineage::judge_by_history(
         crate::vcs::project_vcs().as_ref(),
         &sides.history,
@@ -2363,6 +2332,45 @@ fn judge_moved(
         }
     }
     Ok(())
+}
+
+/// The commit the source's workspace recorded `repo` taking in from its
+/// target, where the receiving tip `tip` no longer holds it and `head` holds
+/// something `tip` lacks: the target was rewritten since, and what the source
+/// holds below that commit is old copies of commits now landed anew.
+fn rewritten_since_taken_in(
+    views: &crate::views::Views,
+    landing: &Landing,
+    vcs: &dyn Vcs,
+    dir: &Path,
+    repo: &RepoKey,
+    head: &CommitId,
+    tip: &CommitId,
+) -> anyhow::Result<Option<CommitId>> {
+    let project_dir = project_dir(&landing.source, &landing.project);
+    let Some(took_in) = crate::alignment::took_in(
+        project_vcs().as_ref(),
+        views,
+        &project_dir,
+        landing.feature.as_str(),
+    )?
+    .remove(&crate::alignment::took_in_key(repo, &landing.project)) else {
+        return Ok(None);
+    };
+    let store = views.store_handle(vcs, dir)?;
+    let history = store.history();
+    if history.is_ancestor(head, tip)? || history.is_ancestor(&took_in, tip)? {
+        return Ok(None);
+    }
+    Ok(Some(took_in))
+}
+
+fn took_in_off(took_in: &CommitId, receiving: &str, tip: &CommitId) -> String {
+    format!(
+        "what it took in, {}, is not on '{receiving}' ({}), which was rewritten since",
+        took_in.short(),
+        tip.short()
+    )
 }
 
 /// One repo the landing composes: what the target records for it, the one-run

@@ -338,6 +338,28 @@ pub fn record_took_in(
     Ok(())
 }
 
+/// The key `took_in` holds `repo`'s commit under: the operand naming it.
+pub fn took_in_key(
+    repo: &crate::manifest::RepoKey,
+    project: &crate::manifest::ProjectName,
+) -> String {
+    crate::manifest::RepoOperand::of(repo, project).to_string()
+}
+
+/// What the workspace at `project_dir` records `branch` took in, per repo.
+pub fn took_in(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    branch: &str,
+) -> anyhow::Result<BTreeMap<String, crate::vcs::CommitId>> {
+    Ok(read_state(vcs, views, project_dir)?
+        .state
+        .took_in
+        .remove(branch)
+        .unwrap_or_default())
+}
+
 /// Carry what the workspace at `project_dir` holds for the branch `from` to
 /// the branch `to`: the branch it last aligned for, and the member entries it
 /// last aligned that branch by. A state file that reads as absent is left as

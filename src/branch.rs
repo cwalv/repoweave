@@ -626,6 +626,17 @@ pub fn run_set_mode(
     }
     let store = Store::open(vcs.as_ref(), views, &dir)?;
     let before = view_of(&store)?;
+    if let Some(judged) = judge_leaving_target(
+        vcs.as_ref(),
+        views,
+        &project,
+        &dir,
+        &before,
+        &branch,
+        target.as_ref(),
+    )? {
+        return Err(judged.refused());
+    }
     let written = store
         .write(|view| {
             let record = match (&request.mode, &target) {
@@ -678,6 +689,99 @@ pub fn run_set_mode(
         })?;
     }
     Ok(())
+}
+
+/// Refuse a record change that moves `branch` off the feature it lands into
+/// while it holds commits of that feature's that the feature has not landed
+/// and the new target, `to` (none when declared), lacks: the feature's
+/// landing rebases them, and the change would leave `branch` on the old
+/// copies, past the refusal that waits for them. Read in the project repo,
+/// where a lock commit witnesses every member commit a feature takes in.
+fn judge_leaving_target(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project: &ProjectName,
+    dir: &Path,
+    before: &View,
+    branch: &BranchName,
+    to: Option<&BranchName>,
+) -> anyhow::Result<Option<Judged>> {
+    let Lookup::Value(Record::Feature { target: from, .. }) = before.lookup(branch) else {
+        return Ok(None);
+    };
+    if to.is_some_and(|to| to.as_str() == from.as_str()) {
+        return Ok(None);
+    }
+    let Lookup::Value(Record::Feature {
+        target: from_target,
+        ..
+    }) = before.lookup(&from)
+    else {
+        return Ok(None);
+    };
+    let tip = |name: &str| -> anyhow::Result<Option<crate::vcs::CommitId>> {
+        Ok(views
+            .store(vcs, dir)
+            .map(|view| view.resolved_tip(&RawRefName::new(name)))?
+            .map(|tip| tip.id().clone()))
+    };
+    let (Some(ours), Some(theirs)) = (tip(branch.as_str())?, tip(from.as_str())?) else {
+        return Ok(None);
+    };
+    let mut excluding: Vec<_> = tip(from_target.as_str())?.into_iter().collect();
+    if let Some(to) = to {
+        excluding.extend(tip(to.as_str())?);
+    }
+    let store = views.store_handle(vcs, dir)?;
+    let history = store.history();
+    let unlanded = history.commits(&crate::vcs::Range {
+        to: history.merge_bases(&ours, &theirs)?,
+        excluding,
+        ..crate::vcs::Range::default()
+    })?;
+    let Some(newest) = unlanded.first() else {
+        return Ok(None);
+    };
+    let lacking = to.map_or_else(|| "a declared branch".to_owned(), |to| format!("'{to}'"));
+    let held_open: Vec<crate::diagnosis::ChoiceId> = match views
+        .store(vcs, dir)
+        .map(|view| view.holders(&RawRefName::new(branch.as_str())))?
+        .is_empty()
+    {
+        true => Vec::new(),
+        false => vec![crate::diagnosis::ChoiceId::OpenIt],
+    };
+    Ok(Some(
+        State::TargetHoldsUnlandedWork
+            .of(label(project))
+            .project_repo()
+            .subject(format!(
+                "{branch} holds work of {from} that {lacking} lacks"
+            ))
+            .listing([
+                format!(
+                    "{} commit(s) of '{from}' it has not landed, the newest {}",
+                    unlanded.len(),
+                    newest.id.short()
+                ),
+                format!(
+                    "the landing of '{from}' rebases them into new ones, and '{branch}' would be \
+                     left on the old copies; a record moves no commit"
+                ),
+            ])
+            .dependent(vcs, views, dir, branch.as_str(), Some(from.as_str()))
+            .bind(
+                "<ww>",
+                branch
+                    .as_str()
+                    .strip_prefix(&format!("{project}--"))
+                    .unwrap_or(branch.as_str()),
+            )
+            .without(&held_open)
+            .checkout(dir)
+            .by_verb("branch set-mode")
+            .judge(vcs),
+    ))
 }
 
 /// What `rwv branch rename` is asked to do.
