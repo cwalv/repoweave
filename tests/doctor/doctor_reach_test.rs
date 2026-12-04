@@ -82,6 +82,61 @@ fn git_ran_in(sb: &Sandbox, at: &Path, args: &[&str]) -> Vec<PathBuf> {
     dirs
 }
 
+/// How many `git status` each directory had run in it by `rwv <args>` at `at`.
+fn statuses_per_dir(
+    sb: &Sandbox,
+    at: &Path,
+    args: &[&str],
+) -> std::collections::BTreeMap<PathBuf, usize> {
+    let trace = sb.root.join("trace2-status");
+    let _ = std::fs::remove_file(&trace);
+    let out = sb
+        .rwv_command(at, args)
+        .env("GIT_TRACE2_EVENT", &trace)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.code().is_some_and(|code| code <= 1),
+        "{}",
+        common::cli::describe(&out)
+    );
+    let mut command: std::collections::HashMap<String, String> = Default::default();
+    let mut worktree: std::collections::HashMap<String, PathBuf> = Default::default();
+    for event in std::fs::read_to_string(&trace)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+    {
+        let Some(sid) = event["sid"].as_str() else {
+            continue;
+        };
+        match event["event"].as_str() {
+            Some("cmd_name") => {
+                command.insert(
+                    sid.to_owned(),
+                    event["name"].as_str().unwrap_or("").to_owned(),
+                );
+            }
+            Some("def_repo") => {
+                if let Some(dir) = event["worktree"].as_str() {
+                    worktree.insert(
+                        sid.to_owned(),
+                        CanonicalPath::of(Path::new(dir)).as_path().to_path_buf(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut counted = std::collections::BTreeMap::new();
+    for (sid, dir) in worktree {
+        if command.get(&sid).is_some_and(|name| name == "status") {
+            *counted.entry(dir).or_insert(0) += 1;
+        }
+    }
+    counted
+}
+
 fn started_under(dirs: &[PathBuf], root: &Path) -> usize {
     let root = CanonicalPath::of(root);
     dirs.iter()
@@ -179,6 +234,23 @@ fn doctor_all_finds_a_defect_in_a_sibling_seat_and_in_another_project() {
     );
     let ran = git_ran_in(&w.sb, &primary, &["doctor"]);
     assert_eq!(started_under(&ran, &w.other_project), 0, "{ran:?}");
+}
+
+/// `--all` reads each checkout's edits once, whichever of its scans asks.
+#[test]
+fn doctor_all_reads_each_checkouts_status_once() {
+    let w = weave();
+    edit_member(&w.sibling, Repo::App);
+    let primary = w.sb.place_root(&a());
+    let counted = statuses_per_dir(&w.sb, &primary, &["doctor", "--all"]);
+    assert!(
+        counted
+            .keys()
+            .any(|dir| CanonicalPath::of(&w.sibling).contains(&CanonicalPath::of(dir))),
+        "{counted:?}"
+    );
+    let twice: Vec<_> = counted.iter().filter(|(_, n)| **n > 1).collect();
+    assert!(twice.is_empty(), "{twice:?}");
 }
 
 /// A bare `rwv doctor` in the primary starts no git in any checkout of a
