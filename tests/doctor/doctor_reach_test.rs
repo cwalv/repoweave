@@ -268,7 +268,8 @@ fn doctor_all_in_a_seat_covers_every_project() {
 }
 
 /// The clone that keeps a project's workweave index is opened once per run,
-/// not once per workweave read.
+/// not once per workweave read: opening it for each read started 65 git in this
+/// fixture, once started 23.
 #[test]
 fn a_run_opens_the_clone_that_keeps_the_index_once() {
     let w = weave();
@@ -276,6 +277,8 @@ fn a_run_opens_the_clone_that_keeps_the_index_once() {
     let project = primary.join("projects").join("proj");
     let ran = git_ran_in(&w.sb, &w.seat, &["doctor"]);
     let in_project = started_under(&ran, &project);
-    eprintln!("MEASURED {in_project}");
-    assert!(in_project > 0);
+    assert!(
+        (1..40).contains(&in_project),
+        "{in_project} git started in the primary's project clone"
+    );
 }
