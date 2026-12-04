@@ -307,6 +307,71 @@ fn seat_on_a_rewritten_parent() -> Vec<Step> {
     ]
 }
 
+/// `w2` made in `w1`'s seat, cut before `w1`'s second `app` commit, holding
+/// `w2-app` of its own where `own`; `main` moves on.
+fn child_of_a_seat(own: bool) -> Vec<Step> {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::commit(&ww("w1"), Repo::App, "w1-app-1"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w2", "--new-branch", "w2"],
+        )
+        .expect(Exit::Succeeds),
+        Step::commit(&ww("w1"), Repo::App, "w1-app-2"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ];
+    if own {
+        steps.extend([
+            Step::commit(&ww("w2"), Repo::App, "w2-app"),
+            Step::rwv(&ww("w2"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        ]);
+    }
+    steps.extend([
+        Step::commit(&a(), Repo::App, "main-app"),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ]);
+    steps
+}
+
+/// `child_of_a_seat`, then `w1` lands, leaving `w2` where it stands on the
+/// commits the landing rewrote.
+fn left_child(own: bool) -> Vec<Step> {
+    let mut steps = child_of_a_seat(own);
+    steps.push(Step::rwv(&ww("w1"), LAND).expect(Exit::Succeeds));
+    steps
+}
+
+/// A left child holding nothing of its own: its sync follows the landed tip
+/// in `app` and in the project repo.
+fn left_child_holding_nothing() -> Vec<Step> {
+    left_child(false)
+}
+
+/// A left child holding `w2-app`: its sync carries that commit, in `app` and
+/// in the project repo, from what it took in.
+fn left_child_holding_work() -> Vec<Step> {
+    left_child(true)
+}
+
+/// `w1` with `w2-app`'s child seat `w2`, before `w1` lands.
+fn seat_with_a_child_holding_work() -> Vec<Step> {
+    child_of_a_seat(true)
+}
+
+/// A seat with `app` work whose target drops `docs`: the sync drops it too.
+fn seat_whose_target_drops_a_member() -> Vec<Step> {
+    vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::commit(&ww("w1"), Repo::App, "w1-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
+    ]
+}
+
 fn merge_seat() -> Vec<Step> {
     seat_ahead_of_a_moved_main("merge")
 }
@@ -657,6 +722,74 @@ pub(super) const SHAPES: &[Shape] = &[
         target: None,
         stop: None,
         abort_after: "sync-member-followed",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Operation,
+        interrupted_at: None,
+        bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "sync_left_child_following",
+        setup: left_child_holding_nothing,
+        seed: default_seed,
+        start: SYNC,
+        resume: SYNC_CONTINUE,
+        at: seat_w2,
+        target: None,
+        stop: None,
+        abort_after: "sync-member-followed",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Operation,
+        interrupted_at: None,
+        bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "sync_left_child_carrying",
+        setup: left_child_holding_work,
+        seed: default_seed,
+        start: SYNC,
+        resume: SYNC_CONTINUE,
+        at: seat_w2,
+        target: None,
+        stop: None,
+        abort_after: "remap-recorded",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Operation,
+        interrupted_at: None,
+        bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "land_linear_leaving_a_child",
+        setup: seat_with_a_child_holding_work,
+        seed: default_seed,
+        start: LAND,
+        resume: LAND_CONTINUE,
+        at: seat_w1,
+        target: Some(primary_a),
+        stop: None,
+        abort_after: "landed",
+        abort_meets: nothing,
+        contender: None,
+        refreshes_drift: false,
+        kind: Kind::Operation,
+        interrupted_at: None,
+        bystander_of: Repo::Proj,
+    },
+    Shape {
+        id: "sync_linear_dropping",
+        setup: seat_whose_target_drops_a_member,
+        seed: default_seed,
+        start: SYNC,
+        resume: SYNC_CONTINUE,
+        at: seat_w1,
+        target: None,
+        stop: None,
+        abort_after: "remove-deleted",
         abort_meets: nothing,
         contender: None,
         refreshes_drift: false,
@@ -2782,14 +2915,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "advance-marked",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start)],
+        cells: &[("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "a checkout's branch moved with its files, by a landing's target fast-forward, a pull that takes its upstream in, a sync that follows its target, or an update that resets a branch to its upstream keeping its tip; no other shape advances a checkout.",
     },
     Row {
         point: "advance-moved",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start)],
+        cells: &[("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_reset_to_upstream", Start), ("sync_linear_following", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_reset_to_upstream", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as advance-marked.",
@@ -2915,21 +3048,21 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "integrate-marked",
-        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Start), ("land_linear_own_stop", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Resumed), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_merge_own_stop", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Start), ("land_linear_own_stop", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Resumed), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_merge_own_stop", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "every verb that takes work in, replays a carry or copies a pick does it through the seam's integrate; each shape that reaches it has a cell.",
     },
     Row {
         point: "integrate-ran",
-        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Start), ("land_linear_own_stop", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Resumed), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_merge_own_stop", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Start), ("land_linear_own_stop", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Resumed), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_merge_own_stop", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as integrate-marked.",
     },
     Row {
         point: "integrate-recorded",
-        cells: &[("cherry_pick", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Start), ("land_linear_own_stop", Resumed), ("land_linear_own_stop", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("land_merge_own_stop", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Resumed), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_merge_own_stop", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Start), ("land_linear_own_stop", Resumed), ("land_linear_own_stop", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("land_merge_own_stop", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Resumed), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_merge_own_stop", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as integrate-marked.",
@@ -2978,56 +3111,56 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "rewritten-marked",
-        cells: &[("sync_linear_carrying_its_own", Start), ("land_linear_carrying", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("sync_linear_carrying", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("sync_linear_carrying_its_own", Start), ("land_linear_carrying", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("sync_linear_carrying", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "a re-map of a replayed project brings its branch to the rewrite its record names; each shape that re-maps has a cell.",
     },
     Row {
         point: "rewritten-moved",
-        cells: &[("sync_linear_carrying_its_own", Start), ("land_linear_carrying", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("sync_linear_carrying", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("sync_linear_carrying_its_own", Start), ("land_linear_carrying", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("sync_linear_carrying", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as rewritten-marked.",
     },
     Row {
         point: "abort-begun",
-        cells: &[("cherry_pick", DuringAbort), ("land_following_a_declared_branch", DuringAbort), ("land_linear", DuringAbort), ("land_linear_as_refs", DuringAbort), ("land_linear_carrying", DuringAbort), ("land_linear_clearing", DuringAbort), ("land_linear_in_place", DuringAbort), ("land_linear_in_place_drifted", DuringAbort), ("land_linear_manifest_stop", DuringAbort), ("land_linear_own_stop", DuringAbort), ("land_linear_retiring", DuringAbort), ("land_merge", DuringAbort), ("land_merge_carrying", DuringAbort), ("land_merge_own_stop", DuringAbort), ("pull_merge_upstream", DuringAbort), ("pull_merge_upstream_adding", DuringAbort), ("pull_reset_to_upstream", DuringAbort), ("sync_linear", DuringAbort), ("sync_linear_carrying", DuringAbort), ("sync_linear_carrying_its_own", DuringAbort), ("sync_linear_clearing", DuringAbort), ("sync_linear_following", DuringAbort), ("sync_linear_manifest_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort), ("sync_merge_adding", DuringAbort), ("sync_merge_carrying", DuringAbort), ("sync_merge_own_stop", DuringAbort), ("sync_resetting_a_member", DuringAbort), ("sync_resetting_the_project", DuringAbort), ("update_remote_merge_and_reset_to_upstream", DuringAbort), ("update_remote_merge_upstream", DuringAbort), ("update_remote_merge_upstream_as_refs", DuringAbort), ("update_remote_reset_to_upstream", DuringAbort), ("update_remote_reset_to_upstream_as_refs", DuringAbort), ("land_linear_waiting", DuringAbort)],
+        cells: &[("sync_linear_dropping", DuringAbort), ("land_linear_leaving_a_child", DuringAbort), ("sync_left_child_following", DuringAbort), ("sync_left_child_carrying", DuringAbort), ("cherry_pick", DuringAbort), ("land_following_a_declared_branch", DuringAbort), ("land_linear", DuringAbort), ("land_linear_as_refs", DuringAbort), ("land_linear_carrying", DuringAbort), ("land_linear_clearing", DuringAbort), ("land_linear_in_place", DuringAbort), ("land_linear_in_place_drifted", DuringAbort), ("land_linear_manifest_stop", DuringAbort), ("land_linear_own_stop", DuringAbort), ("land_linear_retiring", DuringAbort), ("land_merge", DuringAbort), ("land_merge_carrying", DuringAbort), ("land_merge_own_stop", DuringAbort), ("pull_merge_upstream", DuringAbort), ("pull_merge_upstream_adding", DuringAbort), ("pull_reset_to_upstream", DuringAbort), ("sync_linear", DuringAbort), ("sync_linear_carrying", DuringAbort), ("sync_linear_carrying_its_own", DuringAbort), ("sync_linear_clearing", DuringAbort), ("sync_linear_following", DuringAbort), ("sync_linear_manifest_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort), ("sync_merge_adding", DuringAbort), ("sync_merge_carrying", DuringAbort), ("sync_merge_own_stop", DuringAbort), ("sync_resetting_a_member", DuringAbort), ("sync_resetting_the_project", DuringAbort), ("update_remote_merge_and_reset_to_upstream", DuringAbort), ("update_remote_merge_upstream", DuringAbort), ("update_remote_merge_upstream_as_refs", DuringAbort), ("update_remote_reset_to_upstream", DuringAbort), ("update_remote_reset_to_upstream_as_refs", DuringAbort), ("land_linear_waiting", DuringAbort)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "every verb that records an operation reaches it through `rwv abort`, and every shape that records one has a cell.",
     },
     Row {
         point: "abort-executed",
-        cells: &[("cherry_pick", DuringAbort), ("land_following_a_declared_branch", DuringAbort), ("land_linear", DuringAbort), ("land_linear_as_refs", DuringAbort), ("land_linear_carrying", DuringAbort), ("land_linear_clearing", DuringAbort), ("land_linear_in_place", DuringAbort), ("land_linear_in_place_drifted", DuringAbort), ("land_linear_manifest_stop", DuringAbort), ("land_linear_own_stop", DuringAbort), ("land_linear_retiring", DuringAbort), ("land_merge", DuringAbort), ("land_merge_carrying", DuringAbort), ("land_merge_own_stop", DuringAbort), ("pull_merge_upstream", DuringAbort), ("pull_merge_upstream_adding", DuringAbort), ("pull_reset_to_upstream", DuringAbort), ("sync_linear", DuringAbort), ("sync_linear_carrying", DuringAbort), ("sync_linear_carrying_its_own", DuringAbort), ("sync_linear_clearing", DuringAbort), ("sync_linear_following", DuringAbort), ("sync_linear_manifest_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort), ("sync_merge_adding", DuringAbort), ("sync_merge_carrying", DuringAbort), ("sync_merge_own_stop", DuringAbort), ("sync_resetting_a_member", DuringAbort), ("sync_resetting_the_project", DuringAbort), ("update_remote_merge_and_reset_to_upstream", DuringAbort), ("update_remote_merge_upstream", DuringAbort), ("update_remote_merge_upstream_as_refs", DuringAbort), ("update_remote_reset_to_upstream", DuringAbort), ("update_remote_reset_to_upstream_as_refs", DuringAbort), ("land_linear_waiting", DuringAbort)],
+        cells: &[("sync_linear_dropping", DuringAbort), ("land_linear_leaving_a_child", DuringAbort), ("sync_left_child_following", DuringAbort), ("sync_left_child_carrying", DuringAbort), ("cherry_pick", DuringAbort), ("land_following_a_declared_branch", DuringAbort), ("land_linear", DuringAbort), ("land_linear_as_refs", DuringAbort), ("land_linear_carrying", DuringAbort), ("land_linear_clearing", DuringAbort), ("land_linear_in_place", DuringAbort), ("land_linear_in_place_drifted", DuringAbort), ("land_linear_manifest_stop", DuringAbort), ("land_linear_own_stop", DuringAbort), ("land_linear_retiring", DuringAbort), ("land_merge", DuringAbort), ("land_merge_carrying", DuringAbort), ("land_merge_own_stop", DuringAbort), ("pull_merge_upstream", DuringAbort), ("pull_merge_upstream_adding", DuringAbort), ("pull_reset_to_upstream", DuringAbort), ("sync_linear", DuringAbort), ("sync_linear_carrying", DuringAbort), ("sync_linear_carrying_its_own", DuringAbort), ("sync_linear_clearing", DuringAbort), ("sync_linear_following", DuringAbort), ("sync_linear_manifest_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort), ("sync_merge_adding", DuringAbort), ("sync_merge_carrying", DuringAbort), ("sync_merge_own_stop", DuringAbort), ("sync_resetting_a_member", DuringAbort), ("sync_resetting_the_project", DuringAbort), ("update_remote_merge_and_reset_to_upstream", DuringAbort), ("update_remote_merge_upstream", DuringAbort), ("update_remote_merge_upstream_as_refs", DuringAbort), ("update_remote_reset_to_upstream", DuringAbort), ("update_remote_reset_to_upstream_as_refs", DuringAbort), ("land_linear_waiting", DuringAbort)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "same as abort-begun.",
     },
     Row {
         point: "abort-retaken",
-        cells: &[("cherry_pick", DuringAbort), ("land_following_a_declared_branch", DuringAbort), ("land_linear", DuringAbort), ("land_linear_as_refs", DuringAbort), ("land_linear_carrying", DuringAbort), ("land_linear_clearing", DuringAbort), ("land_linear_in_place", DuringAbort), ("land_linear_in_place_drifted", DuringAbort), ("land_linear_manifest_stop", DuringAbort), ("land_linear_own_stop", DuringAbort), ("land_linear_retiring", DuringAbort), ("land_merge", DuringAbort), ("land_merge_carrying", DuringAbort), ("land_merge_own_stop", DuringAbort), ("pull_merge_upstream", DuringAbort), ("pull_merge_upstream_adding", DuringAbort), ("pull_reset_to_upstream", DuringAbort), ("sync_linear", DuringAbort), ("sync_linear_carrying", DuringAbort), ("sync_linear_carrying_its_own", DuringAbort), ("sync_linear_clearing", DuringAbort), ("sync_linear_following", DuringAbort), ("sync_linear_manifest_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort), ("sync_merge_adding", DuringAbort), ("sync_merge_carrying", DuringAbort), ("sync_merge_own_stop", DuringAbort), ("sync_resetting_a_member", DuringAbort), ("sync_resetting_the_project", DuringAbort), ("update_remote_merge_and_reset_to_upstream", DuringAbort), ("update_remote_merge_upstream", DuringAbort), ("update_remote_merge_upstream_as_refs", DuringAbort), ("update_remote_reset_to_upstream", DuringAbort), ("update_remote_reset_to_upstream_as_refs", DuringAbort), ("land_linear_waiting", DuringAbort)],
+        cells: &[("sync_linear_dropping", DuringAbort), ("land_linear_leaving_a_child", DuringAbort), ("sync_left_child_following", DuringAbort), ("sync_left_child_carrying", DuringAbort), ("cherry_pick", DuringAbort), ("land_following_a_declared_branch", DuringAbort), ("land_linear", DuringAbort), ("land_linear_as_refs", DuringAbort), ("land_linear_carrying", DuringAbort), ("land_linear_clearing", DuringAbort), ("land_linear_in_place", DuringAbort), ("land_linear_in_place_drifted", DuringAbort), ("land_linear_manifest_stop", DuringAbort), ("land_linear_own_stop", DuringAbort), ("land_linear_retiring", DuringAbort), ("land_merge", DuringAbort), ("land_merge_carrying", DuringAbort), ("land_merge_own_stop", DuringAbort), ("pull_merge_upstream", DuringAbort), ("pull_merge_upstream_adding", DuringAbort), ("pull_reset_to_upstream", DuringAbort), ("sync_linear", DuringAbort), ("sync_linear_carrying", DuringAbort), ("sync_linear_carrying_its_own", DuringAbort), ("sync_linear_clearing", DuringAbort), ("sync_linear_following", DuringAbort), ("sync_linear_manifest_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort), ("sync_merge_adding", DuringAbort), ("sync_merge_carrying", DuringAbort), ("sync_merge_own_stop", DuringAbort), ("sync_resetting_a_member", DuringAbort), ("sync_resetting_the_project", DuringAbort), ("update_remote_merge_and_reset_to_upstream", DuringAbort), ("update_remote_merge_upstream", DuringAbort), ("update_remote_merge_upstream_as_refs", DuringAbort), ("update_remote_reset_to_upstream", DuringAbort), ("update_remote_reset_to_upstream_as_refs", DuringAbort), ("land_linear_waiting", DuringAbort)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "same as abort-begun; a landing's target is retaken there and other verbs pass it as a no-op.",
     },
     Row {
         point: "advance-target",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing advances a target; sync, pull, update --remote and cherry-pick have none.",
     },
     Row {
         point: "advance-target-move",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing moves its target's checkout; a landing as refs moves refs instead and does not pass it.",
     },
     Row {
         point: "aligning-target",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing into a checked-out target aligns it; a landing as refs leaves checkouts alone.",
@@ -3048,7 +3181,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "aligning-source",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("sync_left_child_carrying", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "a landing that retires its seat does not align it, and a landing waiting on its claim is killed while the contender holds it; update and cherry-pick align nothing once their record is gone.",
@@ -3125,14 +3258,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "carry-move",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("sync_left_child_carrying", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "every sync and landing moves a branch through a carry journal entry; pull, update --remote and cherry-pick journal their moves another way.",
     },
     Row {
         point: "carry-moved",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("sync_left_child_carrying", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Resumed), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as carry-move.",
@@ -3181,14 +3314,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "claimed",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start)],
         same_as: &["land_linear_manifest_stop", "land_linear_own_stop", "land_linear_waiting", "land_merge_own_stop"],
         timing_dependent: false,
         elsewhere: "only a landing claims its target.",
     },
     Row {
         point: "composed",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing composes its source before advancing the target.",
@@ -3258,7 +3391,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "durable-file-created",
-        cells: &[("workweave_delete", Start), ("member_remove_deleting", Start), ("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("sync_left_child_carrying", Start), ("workweave_delete", Start), ("member_remove_deleting", Start), ("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start)],
         same_as: &["adopt_copying", "land_linear_as_refs", "land_linear_carrying", "land_linear_clearing", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_clearing", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
         timing_dependent: false,
         elsewhere: "every verb that records an operation writes it through the durable file; one shape of each verb and history stands for the rest, which differ only in what they go on to do.",
@@ -3272,14 +3405,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "durable-file-staged",
-        cells: &[("workweave_delete", Start), ("member_remove_deleting", Start), ("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("sync_left_child_carrying", Start), ("workweave_delete", Start), ("member_remove_deleting", Start), ("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start)],
         same_as: &["adopt_copying", "land_linear_as_refs", "land_linear_carrying", "land_linear_clearing", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_clearing", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],
         timing_dependent: false,
         elsewhere: "as durable-file-created.",
     },
     Row {
         point: "ending",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing has an ending that releases its target.",
@@ -3293,7 +3426,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "landed",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing records that its target moved.",
@@ -3321,7 +3454,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "leased-in-place",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start)],
         same_as: &["land_linear_manifest_stop", "land_linear_own_stop", "land_linear_waiting", "land_merge_own_stop"],
         timing_dependent: false,
         elsewhere: "only a landing takes the lease on a primary whose checkouts it fast-forwards in place.",
@@ -3398,7 +3531,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "op-savepoint-taken",
-        cells: &[("cherry_pick", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_merge_upstream_as_refs", Start), ("update_remote_reset_to_upstream", Start), ("update_remote_reset_to_upstream_as_refs", Start)],
+        cells: &[("sync_linear_dropping", Start), ("sync_left_child_following", Start), ("sync_left_child_carrying", Start), ("cherry_pick", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_linear_carrying", Start), ("sync_linear_carrying_its_own", Start), ("sync_linear_clearing", Start), ("sync_linear_following", Start), ("sync_linear_manifest_stop", Start), ("sync_linear_own_stop", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("sync_merge_carrying", Start), ("sync_merge_own_stop", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_merge_upstream_as_refs", Start), ("update_remote_reset_to_upstream", Start), ("update_remote_reset_to_upstream_as_refs", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "every verb that records an operation passes it once; a landing records its plan at recorded instead.",
@@ -3426,7 +3559,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "recorded",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Start), ("land_linear_own_stop", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Start)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Start), ("land_linear_own_stop", Start), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Start)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing records its plan before claiming.",
@@ -3482,42 +3615,42 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "relocking",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing relocks at that step; sync's relock is sync-relock-committed.",
     },
     Row {
         point: "remap-moved",
-        cells: &[("sync_linear_carrying_its_own", Start), ("land_linear_carrying", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("sync_linear_carrying", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("sync_linear_carrying_its_own", Start), ("land_linear_carrying", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("sync_linear_carrying", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "only a replay that stops and is continued remaps the branches it moved; a replay that finishes in one run remaps nothing.",
     },
     Row {
         point: "remap-recorded",
-        cells: &[("sync_linear_carrying_its_own", Start), ("land_linear_carrying", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("sync_linear_carrying", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("sync_linear_carrying_its_own", Start), ("land_linear_carrying", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("sync_linear_carrying", Start), ("sync_linear_manifest_stop", Resumed), ("sync_linear_own_stop", Resumed)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as remap-moved.",
     },
     Row {
         point: "remove-deleted",
-        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
+        cells: &[("sync_linear_dropping", Start), ("workweave_delete", Start), ("land_linear_retiring", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
     },
     Row {
         point: "remove-kept",
-        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
+        cells: &[("sync_linear_dropping", Start), ("workweave_delete", Start), ("land_linear_retiring", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
     },
     Row {
         point: "remove-marked",
-        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start)],
+        cells: &[("sync_linear_dropping", Start), ("workweave_delete", Start), ("land_linear_retiring", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "a member checkout is removed inside an operation only by a landing's --retire; outside one a killed removal is finished by `rwv doctor --fix`, held by tests/weave/linked_checkout_kill_test.rs and the model's checkouts explorer.",
@@ -3539,28 +3672,28 @@ pub(super) const POINTS: &[Row] = &[
     Row {
         point: "restore-backup",
         cells: &[("land_linear_retiring", DuringAbort), ("land_merge_own_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort)],
-        same_as: &["cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_a_member", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
+        same_as: &["sync_linear_dropping", "sync_left_child_carrying", "sync_left_child_following", "land_linear_leaving_a_child", "cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_a_member", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
         timing_dependent: false,
         elsewhere: "`rwv abort` passes it for each checkout it writes, before the checkout's marker; its cells cover each line a checkout's restore takes: sync_merge moves its checkouts back, sync_linear_own_stop and land_merge_own_stop cancel their stop (a rebase, a merge), keeping its files first, land_linear_retiring switches the target's `app` back onto `main` after it was switched off by hand, and sync_resetting_a_member (at restore-files) puts back a reset whose starting state holds a file the tip it leaves lacks. Every other shape whose abort writes a checkout moves it back as sync_merge does. Shapes whose abort writes no checkout (killed before anything moved) do not pass it.",
     },
     Row {
         point: "restore-marked",
         cells: &[("land_linear_retiring", DuringAbort), ("land_merge_own_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort)],
-        same_as: &["cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_a_member", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
+        same_as: &["sync_linear_dropping", "sync_left_child_carrying", "sync_left_child_following", "land_linear_leaving_a_child", "cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_a_member", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
         timing_dependent: false,
         elsewhere: "as restore-backup.",
     },
     Row {
         point: "restore-files",
         cells: &[("land_linear_retiring", DuringAbort), ("land_merge_own_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort), ("sync_resetting_a_member", DuringAbort)],
-        same_as: &["cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
+        same_as: &["sync_linear_dropping", "sync_left_child_carrying", "sync_left_child_following", "land_linear_leaving_a_child", "cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
         timing_dependent: false,
         elsewhere: "as restore-backup.",
     },
     Row {
         point: "restore-head",
         cells: &[("land_linear_retiring", DuringAbort), ("land_merge_own_stop", DuringAbort), ("sync_linear_own_stop", DuringAbort), ("sync_merge", DuringAbort)],
-        same_as: &["cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_a_member", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
+        same_as: &["sync_linear_dropping", "sync_left_child_carrying", "sync_left_child_following", "land_linear_leaving_a_child", "cherry_pick", "land_following_a_declared_branch", "land_linear", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_merge", "land_merge_carrying", "pull_reset_to_upstream", "sync_linear", "sync_linear_carrying", "sync_linear_following", "sync_merge_adding", "sync_merge_carrying", "sync_resetting_a_member", "sync_resetting_the_project", "update_remote_merge_and_reset_to_upstream", "update_remote_reset_to_upstream"],
         timing_dependent: false,
         elsewhere: "as restore-backup.",
     },
@@ -3654,14 +3787,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "scratch-taken",
-        cells: &[("workweave_delete", Start), ("member_remove_deleting", Start), ("land_linear", Start), ("sync_linear", Start), ("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start)],
+        cells: &[("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("workweave_delete", Start), ("member_remove_deleting", Start), ("land_linear", Start), ("sync_linear", Start), ("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start)],
         same_as: &["land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop"],
         timing_dependent: false,
         elsewhere: "every verb that rebases or merges takes a scratch checkout; one shape of each verb and history stands for the rest.",
     },
     Row {
         point: "sync-member-followed",
-        cells: &[("sync_linear_following", Start)],
+        cells: &[("sync_left_child_following", Start), ("sync_linear_following", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "a sync passes it only for a member whose commits all sit under pins of the target's lock history while the target's branch no longer contains them, which only a rewrite of the target outside rwv builds: rwv refuses one under a live feature.",
@@ -3675,7 +3808,7 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "target-fast-forwarded",
-        cells: &[("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
+        cells: &[("land_linear_leaving_a_child", Start), ("land_following_a_declared_branch", Start), ("land_linear", Start), ("land_linear_carrying", Start), ("land_linear_clearing", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_manifest_stop", Resumed), ("land_linear_own_stop", Resumed), ("land_linear_retiring", Start), ("land_merge", Start), ("land_merge_carrying", Start), ("land_merge_own_stop", Resumed)],
         same_as: &["land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "only a landing that fast-forwards a checked-out target; a landing as refs moves refs and does not pass it.",
