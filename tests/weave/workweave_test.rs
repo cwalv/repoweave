@@ -1762,6 +1762,7 @@ fn claude_hook_create_produces_path() {
 
     let output = rwv()
         .args(["workweave", "--claude-hook"])
+        .current_dir(&ws)
         .write_stdin(json)
         .output()
         .unwrap();
@@ -1801,6 +1802,7 @@ fn claude_hook_null_branch_fallback() {
 
     let output = rwv()
         .args(["workweave", "--claude-hook"])
+        .current_dir(&ws)
         .write_stdin(json)
         .output()
         .unwrap();
@@ -1848,6 +1850,7 @@ fn claude_hook_remove_cleans_up() {
 
     rwv()
         .args(["workweave", "--claude-hook"])
+        .current_dir(&ws)
         .write_stdin(json)
         .assert()
         .success();
@@ -1885,6 +1888,7 @@ fn claude_hook_remove_warning_carries_the_index_parse_cause() {
     let json = worktree_remove_json(&ww_dir);
     let assert = rwv()
         .args(["workweave", "--claude-hook"])
+        .current_dir(&ws)
         .write_stdin(json)
         .assert()
         .success(); // fire-and-forget: hook always exits 0
@@ -1914,6 +1918,7 @@ fn claude_hook_unknown_event_errors() {
 
     rwv()
         .args(["workweave", "--claude-hook"])
+        .current_dir(&ws)
         .write_stdin(json)
         .assert()
         .failure()
