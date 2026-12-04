@@ -575,10 +575,14 @@ fn same_plan(a: &BringPlan, b: &BringPlan) -> bool {
 }
 
 fn stands_where_asked(plan: &BringPlan) -> bool {
+    let files_stand_here =
+        plan.seen.edits.is_empty() && matches!(plan.seen.standing, Standing::Current { .. });
     match &plan.to {
         BringTo::BranchTip { .. } | BringTo::Advance { .. } => true,
-        BringTo::Detach { .. } => matches!(plan.seen.on, On::Detached { .. }),
-        BringTo::Switch { branch, .. } => plan.seen.on.branch() == Some(branch.name()),
+        BringTo::Detach { .. } => files_stand_here && matches!(plan.seen.on, On::Detached { .. }),
+        BringTo::Switch { branch, .. } => {
+            files_stand_here && plan.seen.on.branch() == Some(branch.name())
+        }
         BringTo::Rewritten { .. } | BringTo::TakeFilesAsEdits => false,
     }
 }
@@ -3374,6 +3378,27 @@ mod tests {
             }
         );
         assert_ne!(head_index_and_reflog(&f.linked)[0].0, before[0].0);
+    }
+
+    #[test]
+    fn a_detach_at_the_commit_it_stands_on_still_goes_through_git_while_the_index_holds_an_edit() {
+        let f = fixture();
+        git(&f.linked, &["switch", "-q", "--detach", f.first.as_str()]);
+        git(&f.linked, &["rm", "-q", "--cached", "a.txt"]);
+        let c = open(&f.linked);
+        let before = head_index_and_reflog(&f.linked);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let plan = c
+            .plan_bring(
+                &view(&f.linked),
+                BringTo::Detach {
+                    at: f.first.clone(),
+                    departure: crate::alignment::Departure::granted(),
+                },
+            )
+            .unwrap();
+        c.bring(plan, None).unwrap();
+        assert_ne!(head_index_and_reflog(&f.linked)[1].1, before[1].1);
     }
 
     #[test]
