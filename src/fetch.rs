@@ -188,7 +188,7 @@ pub(crate) fn pruning_fetch(
     add: Option<&AbsentRemote>,
 ) -> anyhow::Result<Fetched> {
     FetchClaim::hold(vcs, views, dir, |claim| {
-        views.waited();
+        views.waited_over(&[dir.to_path_buf()]);
         if let Some(absent) = add {
             views.store_write(vcs, dir, |store, _| store.add_remote(absent))?;
         }
@@ -228,7 +228,7 @@ pub(crate) fn refreshing_fetch(
     dir: &Path,
 ) -> anyhow::Result<Fetched> {
     FetchClaim::hold(vcs, views, dir, |claim| {
-        views.waited();
+        views.waited_over(&[dir.to_path_buf()]);
         fetch_under(
             claim,
             vcs,
@@ -248,7 +248,7 @@ pub(crate) fn pruning_fetch_of(
     remotes: &[crate::vcs::RemoteHandle],
 ) -> anyhow::Result<Fetched> {
     FetchClaim::hold(vcs, views, dir, |claim| {
-        views.waited();
+        views.waited_over(&[dir.to_path_buf()]);
         fetch_under(
             claim,
             vcs,

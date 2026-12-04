@@ -3980,6 +3980,9 @@ fn record_landed_took_in(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let shared =
         |vcs: &dyn Vcs, dir: &Path, theirs: &CommitId| -> anyhow::Result<Option<CommitId>> {
             let head = views.head(vcs, dir)?.id().clone();
+            if head == *theirs {
+                return Ok(Some(head));
+            }
             let bases = views
                 .store_handle(vcs, dir)?
                 .history()
@@ -4487,6 +4490,12 @@ fn refuse_busy_checkouts(
     let checkouts = std::iter::once((project_dir.to_path_buf(), project_vcs())).chain(members);
     for (dir, vcs) in checkouts {
         if !dir.exists() {
+            continue;
+        }
+        if views
+            .at_rest(vcs.as_ref(), &dir)
+            .is_ok_and(|rest| rest.is_some())
+        {
             continue;
         }
         let Ok(view) = views.checkout(vcs.as_ref(), &dir) else {
@@ -6836,6 +6845,7 @@ pub(crate) fn hold_on_member_drift(
     project: &ProjectName,
     key: &SavepointKey,
     verb: op_state::OpVerb,
+    written: &dyn Fn(&RepoPath) -> bool,
 ) -> anyhow::Result<()> {
     let vcs = project_vcs();
     let dir = crate::workspace::project_dir(workspace, project);
@@ -6852,6 +6862,9 @@ pub(crate) fn hold_on_member_drift(
         })?;
     for (path, entry) in manifest_at_revision(vcs.as_ref(), views, &dir, &savepoint)?.iter_entries()
     {
+        if !written(path) {
+            continue;
+        }
         hold_on_drift(
             vcs_for(entry.vcs_type).as_ref(),
             views,
@@ -6921,12 +6934,20 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     // converged repos no-op via `sync_one_repo`'s head-equals-target check.
     let snapshot = &ctx.snapshot;
 
+    let owner = op_state::read_owner(&ctx.owner_workspace_dir)
+        .ok()
+        .flatten();
     hold_on_member_drift(
         views,
         &ctx.cwd_workspace_dir,
         &ctx.cwd_project_name,
         &ctx.savepoint_key(),
         ctx.verb,
+        &|path| {
+            owner
+                .as_ref()
+                .is_none_or(|owner| may_file_a_starting_state(owner, AbortSide::Replay, path))
+        },
     )?;
 
     // CWD project tip — read before any side effects so Phase 1' has the
@@ -7241,11 +7262,20 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 
     remap_landing(ctx, fix.as_deref())?;
 
+    let owner = op_state::read_owner(&ctx.owner_workspace_dir)
+        .ok()
+        .flatten();
     settle_members(
         views,
         &ctx.cwd_workspace_dir,
         &ctx.cwd_project_dir,
         &|vcs, member| {
+            if owner.as_ref().is_some_and(|owner| {
+                RepoPath::below(&ctx.cwd_workspace_dir, member)
+                    .is_ok_and(|path| !may_file_a_starting_state(owner, AbortSide::Replay, &path))
+            }) {
+                return Some(crate::settle::MovedFrom::Untouched);
+            }
             let view = views.store(vcs, member).ok()?;
             Some(match view.saved_tip(&ctx.savepoint_key()) {
                 Some(tip) => crate::settle::MovedFrom::Revision(tip),
@@ -8746,11 +8776,21 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         (in_checkouts, &ctx.dest_project_dir)
     {
         let target_savepoint = ctx.target_savepoint_key();
+        let owner = op_state::read_owner(&ctx.owner_workspace_dir)
+            .ok()
+            .flatten();
         settle_members(
             views,
             dest_workspace_dir,
             dest_project_dir,
             &|vcs, member| {
+                if owner.as_ref().is_some_and(|owner| {
+                    RepoPath::below(dest_workspace_dir, member).is_ok_and(|path| {
+                        !may_file_a_starting_state(owner, AbortSide::LandTarget, &path)
+                    })
+                }) {
+                    return Some(crate::settle::MovedFrom::Untouched);
+                }
                 let view = views.store(vcs, member).ok()?;
                 Some(match view.saved_tip(&target_savepoint) {
                     Some(tip) => crate::settle::MovedFrom::Revision(tip),
@@ -9985,6 +10025,7 @@ fn release_records(views: &crate::views::Views, ctx: &OpContext<'_>) {
     let Ok(Some(owner)) = op_state::read_owner(&ctx.owner_workspace_dir) else {
         return;
     };
+    let mut released = std::collections::BTreeSet::new();
     for workspace in [
         Some(ctx.cwd_workspace_dir.as_path()),
         ctx.dest_workspace_dir.as_deref(),
@@ -9993,7 +10034,7 @@ fn release_records(views: &crate::views::Views, ctx: &OpContext<'_>) {
     .into_iter()
     .flatten()
     {
-        release_records_in(views, workspace, &owner);
+        release_records_in(views, workspace, &owner, &mut released);
     }
 }
 
@@ -10006,6 +10047,7 @@ pub(crate) fn release_records_in(
     views: &crate::views::Views,
     workspace: &Path,
     record: &op_state::OwnerRecord,
+    released: &mut std::collections::BTreeSet<CanonicalPath>,
 ) {
     let moved_to = record
         .take_in
@@ -10021,7 +10063,7 @@ pub(crate) fn release_records_in(
         .backends
         .iter()
         .filter(|(repo, _)| match repo {
-            RepoKey::Member(path) => record.may_move(path),
+            RepoKey::Member(path) => record_may_have_written(record, path),
             RepoKey::Project => true,
         })
         .map(|(repo, vcs_type)| {
@@ -10037,10 +10079,13 @@ pub(crate) fn release_records_in(
             continue;
         }
         let vcs = crate::vcs::vcs_for(vcs_type);
-        let Ok(store) = views
-            .store_handle(&*vcs, &dir)
-            .and_then(|store| store.view())
-        else {
+        let Ok(handle) = views.store_handle(&*vcs, &dir) else {
+            continue;
+        };
+        if !released.insert(CanonicalPath::of(handle.shared_dir())) {
+            continue;
+        }
+        let Ok(store) = handle.view() else {
             continue;
         };
         let ours: Vec<crate::vcs::RecordKey> = store
@@ -11318,11 +11363,12 @@ fn abort_op(
     // can re-run `rwv abort` after manually reconciling the divergence.
     if tally.clean() {
         put_back_cleared(views, record)?;
+        let mut released = std::collections::BTreeSet::new();
         for dir in std::iter::once(&workspace_dir).chain(&other_ws_dir) {
             drop_reached_rebased_backups(views, dir, &op_project_name);
-            release_records_in(views, dir, record);
+            release_records_in(views, dir, record, &mut released);
         }
-        release_records_in(views, ctx.primary_path(), record);
+        release_records_in(views, ctx.primary_path(), record, &mut released);
         let side = if owner_workspace == *workspace {
             ""
         } else {
@@ -11992,6 +12038,18 @@ fn plan_abort_workspace(
         project_dir: project_dir.to_path_buf(),
         moved_from,
     });
+}
+
+/// Whether the op of `record` may have written the member at `path` in any
+/// checkout it leases or composes.
+fn record_may_have_written(record: &op_state::OwnerRecord, path: &RepoPath) -> bool {
+    match record.verb {
+        OpVerb::Land => {
+            may_file_a_starting_state(record, AbortSide::Replay, path)
+                || may_file_a_starting_state(record, AbortSide::LandTarget, path)
+        }
+        _ => record.may_move(path),
+    }
 }
 
 /// Whether the op may file a starting state for the member at `path` on
@@ -13664,11 +13722,12 @@ fn abort_leaving_target(
     }
     if tally.clean() {
         drop_reached_rebased_backups(views, source_dir.as_path(), project);
+        let mut released = std::collections::BTreeSet::new();
         for dir in std::iter::once(source_dir.as_path())
             .chain(record.target.as_ref().map(CanonicalPath::as_path))
             .chain(std::iter::once(source.primary_path()))
         {
-            release_records_in(views, dir, record);
+            release_records_in(views, dir, record, &mut released);
         }
         op_state::clear_lease_owned_by(owner.as_path(), owner.as_path());
         op_state::clear_owner_of(owner.as_path(), &record.id);

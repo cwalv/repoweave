@@ -380,6 +380,7 @@ fn update_for_project(
             project_name,
             &crate::op_state::SavepointKey::Op(op.id.clone()),
             OpVerb::UpdateRemote,
+            &|_| true,
         )?;
     }
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
@@ -833,7 +834,7 @@ fn fetch_and_resolve(
     }
     let fetched = crate::fetch::pruning_fetch(vcs, views, repo_dir, planned.add.as_ref())
         .map_err(|e| format!("{}: fetch failed: {e:#}", repo_path.as_str()));
-    views.waited();
+    views.waited_over(&[repo_dir.to_path_buf()]);
     let fetched = fetched?;
     if let Some(remote) = fetched.fetch.unconfirmed.first() {
         return Err(format!(

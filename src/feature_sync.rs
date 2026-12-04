@@ -1514,12 +1514,18 @@ fn plan_member(
         judge_member_moves(views, &member, &attached, report)?;
         return Ok(Some(member));
     }
-    let new_work = crate::lineage::new_work(mvcs, views, &mdir, &head, Some(&source), &pins)?;
+    let standing_at_source = source == head;
+    let new_work = if standing_at_source {
+        Vec::new()
+    } else {
+        crate::lineage::new_work(mvcs, views, &mdir, &head, Some(&source), &pins)?
+    };
     let follows = new_work.is_empty();
-    let contained = views
-        .store_handle(mvcs, &mdir)?
-        .history()
-        .is_ancestor(&source, &head)?;
+    let contained = standing_at_source
+        || views
+            .store_handle(mvcs, &mdir)?
+            .history()
+            .is_ancestor(&source, &head)?;
     member.act = if contained {
         Act::Nothing
     } else if follows {
@@ -1841,6 +1847,9 @@ fn act(
         }
     }
     for (path, entry) in pre_manifest.iter_entries() {
+        if !moved.contains_key(path) {
+            continue;
+        }
         let dir = sync.ctx.active_path().join(path.as_path());
         let vcs = vcs_for(entry.vcs_type);
         if views.handle(&*vcs, &dir).is_ok() {

@@ -609,6 +609,11 @@ impl OwnerRecord {
     pub fn may_move(&self, path: &crate::manifest::RepoPath) -> bool {
         match (&self.verb, &self.take_in) {
             (OpVerb::Sync, Some(take_in)) => take_in.moves(path),
+            (OpVerb::CherryPick, Some(take_in)) => take_in.pick.as_ref().is_none_or(|pick| {
+                let key = RepoKey::Member(path.clone());
+                pick.members.iter().any(|member| member.repo == key)
+                    || pick.carried.contains_key(&key)
+            }),
             _ => true,
         }
     }

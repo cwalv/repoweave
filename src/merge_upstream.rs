@@ -200,7 +200,12 @@ impl Op {
     /// The op is done: clear its record and drop its starting states.
     pub(crate) fn finish(&self, views: &crate::views::Views, repos: &[(PathBuf, Box<dyn Vcs>)]) {
         if let Ok(Some(owner)) = op_state::read_owner(&self.workspace) {
-            crate::sync::release_records_in(views, &self.workspace, &owner);
+            crate::sync::release_records_in(
+                views,
+                &self.workspace,
+                &owner,
+                &mut std::collections::BTreeSet::new(),
+            );
         }
         for (dir, vcs) in repos {
             let key = SavepointKey::Op(self.id.clone());

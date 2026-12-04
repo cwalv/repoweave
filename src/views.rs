@@ -144,18 +144,13 @@ impl Views {
         }
     }
 
-    /// [`Views::head`], read without the checkout's edits where it is at
-    /// rest.
-    pub fn head_at_rest(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
+    /// The commit the checkout at `dir` stands on, read without the
+    /// checkout's edits where it is at rest.
+    pub fn head(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
         match self.at_rest(vcs, dir)? {
             Some(on) => on.head(dir),
-            None => self.head(vcs, dir),
+            None => self.checkout(vcs, dir)?.head(dir),
         }
-    }
-
-    /// The commit the checkout at `dir` stands on.
-    pub fn head(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
-        self.checkout(vcs, dir)?.head(dir)
     }
 
     /// [`Views::head`], carrying the name display text shows for it where
@@ -172,7 +167,10 @@ impl Views {
 
     /// What the checkout at `dir` stands on.
     pub fn on(&self, vcs: &dyn Vcs, dir: &Path) -> Result<On, VcsError> {
-        Ok(self.checkout(vcs, dir)?.on.clone())
+        match self.at_rest(vcs, dir)? {
+            Some(on) => Ok(on),
+            None => Ok(self.checkout(vcs, dir)?.on.clone()),
+        }
     }
 
     /// The operation the checkout at `dir` is stopped in; `None` too where
@@ -636,6 +634,15 @@ impl Views {
         held.checkouts.clear();
         held.stores.clear();
         held.store_of.clear();
+    }
+
+    /// The verb waited, as [`Views::waited`] says, and only the checkouts at
+    /// `dirs` are read again next: it decides nothing afterwards from any
+    /// other.
+    pub fn waited_over(&self, dirs: &[PathBuf]) {
+        for dir in dirs {
+            self.forget(dir);
+        }
     }
 
     /// A population write placed files and submodule checkouts in the

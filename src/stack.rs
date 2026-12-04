@@ -1225,7 +1225,17 @@ impl Carrier<'_> {
                 self.workspace,
             )?);
         }
-        views.waited();
+        let waited_over: Vec<PathBuf> = std::iter::once(RepoKey::Project)
+            .chain(
+                stack
+                    .carried
+                    .iter()
+                    .flat_map(|carry| carry.tips.iter().map(|(repo, _)| repo.clone())),
+            )
+            .chain(record.rebases().map(|rebase| rebase.repo.clone()))
+            .map(|repo| self.repos.dir(&repo))
+            .collect();
+        views.waited_over(&waited_over);
         let mut held = Vec::new();
         for carry in &stack.carried {
             let mut tips = carry.tips.clone();
@@ -1541,8 +1551,18 @@ impl Carrier<'_> {
         carries: &[Carry],
     ) -> anyhow::Result<Vec<Carried>> {
         crate::test_pause::point("carry-move");
-        views.waited();
         let record = take_in(self.workspace)?;
+        let waited_over: Vec<PathBuf> = std::iter::once(RepoKey::Project)
+            .chain(
+                carries
+                    .iter()
+                    .flat_map(|carry| carry.tips.iter().map(|(repo, _)| repo.clone())),
+            )
+            .chain(record.rebases().map(|rebase| rebase.repo.clone()))
+            .chain(record.carries().map(|carrying| carrying.repo.clone()))
+            .map(|repo| self.repos.dir(&repo))
+            .collect();
+        views.waited_over(&waited_over);
         let mut moving = Vec::new();
         let mut carried = Vec::new();
         let mut raced = Vec::new();

@@ -913,7 +913,7 @@ pub(crate) fn bring_members(
     // `src/selector.rs` for the grammar and union semantics.
     let work_items: Vec<(RepoPath, RepoEntry, Box<dyn Vcs>)> = manifest
         .iter_entries()
-        .filter(|(rp, entry)| selection.names(rp, entry.role))
+        .filter(|(rp, entry)| selection.covers(rp, entry.role))
         .map(|(rp, e)| (rp.clone(), e.clone(), vcs_for(e.vcs_type)))
         .collect();
 
@@ -931,7 +931,7 @@ pub(crate) fn bring_members(
                 Reporter::serial()
             };
             let member = workspace_root.join(repo_path.as_path());
-            let before = views.head_at_rest(&**vcs, &member).ok();
+            let before = views.head(&**vcs, &member).ok();
             let step = bring_one(
                 verb,
                 vcs.as_ref(),
@@ -957,7 +957,7 @@ pub(crate) fn bring_members(
             }
             let (step, files) = match step {
                 MemberStep::Ok { .. } => {
-                    let now = views.head_at_rest(&**vcs, &member).ok();
+                    let now = views.head(&**vcs, &member).ok();
                     let moved = match &before {
                         Some(before) if now.as_ref() == Some(before) => crate::settle::Moved::Not,
                         before => crate::settle::Moved::from_revision(before.as_ref()),
@@ -975,8 +975,8 @@ pub(crate) fn bring_members(
                 }
                 other => (other, None),
             };
-            let moved_or_created = matches!(step, MemberStep::Ok { .. })
-                && before != views.head_at_rest(&**vcs, &member).ok();
+            let moved_or_created =
+                matches!(step, MemberStep::Ok { .. }) && before != views.head(&**vcs, &member).ok();
 
             (step, files, moved_or_created)
         });
@@ -1173,11 +1173,11 @@ fn align_checkouts(
             dir,
             vcs: vcs.as_ref(),
         };
-        let before = views.head_at_rest(&**vcs, dir).ok();
+        let before = views.head(&**vcs, dir).ok();
         let applied = aligner
             .plan(views, &member, lock.as_ref())
             .and_then(|plan| aligner.apply(views, &member, &plan, rp));
-        let after = views.head_at_rest(&**vcs, dir).ok();
+        let after = views.head(&**vcs, dir).ok();
         let moved = before != after;
         let files = match &applied {
             Ok(Applied::Aligned { .. }) => {

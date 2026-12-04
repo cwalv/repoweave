@@ -216,7 +216,7 @@ pub fn settle_moved(
             });
         }
         Moved::From(from) => {
-            let to = views.head_at_rest(vcs, member)?;
+            let to = views.head(vcs, member)?;
             if *from == to {
                 None
             } else {

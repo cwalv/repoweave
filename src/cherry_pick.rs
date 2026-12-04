@@ -1899,7 +1899,22 @@ fn act(
             }
         }
     }
-    let run = crate::update::align_after(views, here.ctx, 1, output, VERB, None);
+    let changed = crate::update::changed_between(
+        here.vcs.as_ref(),
+        &here.dir,
+        &pre_head,
+        views.head(here.vcs.as_ref(), &here.dir)?.id(),
+        record
+            .members
+            .iter()
+            .map(|pick| &pick.repo)
+            .chain(record.carried.keys())
+            .filter_map(|key| match key {
+                RepoKey::Member(path) => Some(path.clone()),
+                RepoKey::Project => None,
+            }),
+    );
+    let run = crate::update::align_after(views, here.ctx, 1, output, VERB, changed.as_deref());
     let repos = savepoint_repos(here, &record);
     let run = run?;
     run.tail?;
