@@ -1429,6 +1429,7 @@ every_scenario!(
     a_parent_seat_lands_past_a_child_seat(scenarios::ChildHolds::Work),
     a_dependent_holding_nothing_is_carried_though_it_lacks_the_tip,
     an_opened_dependent_is_not_left_until_it_records_what_it_took_in,
+    a_left_dependents_sync_refuses_an_edit_in_its_project_repo,
     a_retarget_holding_none_of_the_targets_work_runs,
     sync_recurse(scenarios::RecurseTree::Clean),
     sync_recurse(scenarios::RecurseTree::MiddleDirty),
@@ -7785,6 +7786,12 @@ fn a_parent_seat_lands_past_a_child_seat_holding_work() {
 #[test]
 fn a_dependent_holding_nothing_is_carried_though_it_lacks_the_tip() {
     runner::run(scenarios::a_dependent_holding_nothing_is_carried_though_it_lacks_the_tip())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_left_dependents_sync_refuses_an_edit_in_its_project_repo() {
+    runner::run(scenarios::a_left_dependents_sync_refuses_an_edit_in_its_project_repo())
         .assert_fully_decided_green();
 }
 

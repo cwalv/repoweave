@@ -26527,6 +26527,51 @@ pub fn an_opened_dependent_is_not_left_until_it_records_what_it_took_in() -> Sce
     )
 }
 
+/// A child seat `w2` left by its parent's landing, holding nothing of its own
+/// but an uncommitted edit to a file its project repo tracks: its sync, which
+/// would move its project branch onto the landed tip, refuses the edit and
+/// moves nothing; committed, the edit is its own work and the sync carries it.
+pub fn a_left_dependents_sync_refuses_an_edit_in_its_project_repo() -> Scenario {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::commit(&ww("w1"), Repo::App, "w1-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w2", "--new-branch", "w2"],
+        )
+        .expect(Exit::Succeeds),
+    ];
+    steps.extend(main_moves_app("main-app"));
+    steps.extend([
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("'w2' is left where it stands")),
+        Step::hand_edit(
+            &ww("w2"),
+            Repo::Proj,
+            ".gitattributes",
+            "merge=rwv-lock",
+            "merge=rwv-lock\n# edited in w2",
+        ),
+        Step::rwv(&ww("w2"), &["sync"])
+            .expect(Exit::refuses(Repo::Proj, State::EditsDirty))
+            .claim(Claim::LocalStateUnchanged(ww("w2"))),
+        Step::git(&ww("w2"), Repo::Proj, &["commit", "-qam", "w2 edit"]),
+        Step::rwv(&ww("w2"), &["sync"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("carrying its own commits beyond it")),
+        Step::git(&ww("w2"), Repo::Proj, &["log", "-1", "--format=%s"])
+            .claim(Claim::OutputLine("w2 edit")),
+    ]);
+    scenario(
+        "a left dependent's sync refuses an edit in its project repo",
+        steps,
+    )
+}
+
 /// `w2`, a dependent of `w1` checked out nowhere and holding nothing of its
 /// own, cut before `w1`'s last commit: `w1`'s sync under a moved `linear`
 /// `main` carries it onto its new tip rather than refuse it.
