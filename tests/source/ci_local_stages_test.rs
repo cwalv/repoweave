@@ -1082,7 +1082,7 @@ fn with_no_tmpdir_the_suite_runs_under_the_users_cache_directory() {
     let (seen, out) = run_recording(
         fixture.path(),
         &[("HOME", home.path().to_str().unwrap())],
-        &["TMPDIR", "XDG_CACHE_HOME"],
+        &["TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"],
         &["--stages=test"],
         "0",
         &[],

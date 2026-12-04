@@ -9869,6 +9869,10 @@ fn start_state_lines(root: &std::path::Path, golden: usize) -> Vec<String> {
         format!("SANDBOX={}", root.display()),
         format!("HOME={}", root.join("home").display()),
         format!(
+            "XDG_CONFIG_HOME={}",
+            root.join("home").join(".config").display()
+        ),
+        format!(
             "MACHINE_A_WEAVE={}",
             root.join("machine-a").join("weave").display()
         ),

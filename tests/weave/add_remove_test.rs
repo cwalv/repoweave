@@ -1366,6 +1366,7 @@ fn add_local_path_records_the_configured_url_not_the_instead_of_rewrite() {
     let run = |args: &[&str]| {
         let status = common::git()
             .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
             .args(args)
             .current_dir(&local_dir)
             .stdout(process::Stdio::null())
@@ -1381,6 +1382,7 @@ fn add_local_path_records_the_configured_url_not_the_instead_of_rewrite() {
 
     rwv()
         .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
         .args(["member", "add", "--adopt", repo_path])
         .current_dir(&workspace)
         .assert()

@@ -3869,6 +3869,7 @@ fn sweep(swept: Swept) {
                 .args(&args)
                 .current_dir(&f.ww)
                 .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join(".config"))
                 .output()
                 .unwrap();
 

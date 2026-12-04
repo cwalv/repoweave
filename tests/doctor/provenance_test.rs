@@ -271,6 +271,7 @@ fn remote_url_mismatch_is_clean_under_an_instead_of_rewrite() {
 
     let out = rwv()
         .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
         .args(["doctor"])
         .current_dir(&ws)
         .output()

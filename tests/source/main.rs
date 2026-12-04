@@ -38,6 +38,7 @@ mod git_arg_seal_test;
 mod git_backend_reads_no_wording_test;
 mod git_seam_closure_test;
 mod history_shape_test;
+mod home_redirect_moves_git_global_config_test;
 mod hook_fixture_portability_test;
 mod hooks_permit_compile_fail_test;
 mod install_key_follows_the_install_hook_test;

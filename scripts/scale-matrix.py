@@ -107,7 +107,7 @@ class Fixture:
         env = dict(os.environ)
         for name in ("GIT_TRACE2_EVENT", "RWV_WEAVE_ROOT", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
             env.pop(name, None)
-        env["HOME"] = self.home
+        env.update(HOME=self.home, XDG_CONFIG_HOME=self.home + "/.config")
         env["GIT_CONFIG_NOSYSTEM"] = "1"
         if extra:
             env.update(extra)

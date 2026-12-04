@@ -2,13 +2,13 @@
 
 A first session with repoweave: join a project, take in a teammate's work, change two repos in a workweave, land the change, publish it, and recover when a landing stops. One path, no choice points. For task-shaped recipes, see the [how-to guides](./how-to/index.md).
 
-> **Note:** `chatly/web-app` is a fictional organization used across these docs. To run every command on your machine against disposable local repositories, run the setup block below first. It redirects `HOME`, so your own git configuration stays untouched, and it points `https://github.com/chatly/` at local bare repositories.
+> **Note:** `chatly/web-app` is a fictional organization used across these docs. To run every command on your machine against disposable local repositories, run the setup block below first. It redirects `HOME` and `XDG_CONFIG_HOME`, so your own git configuration stays untouched, and it points `https://github.com/chatly/` at local bare repositories.
 
 <details>
 <summary>Run this tutorial locally with disposable repositories</summary>
 
 ```bash
-export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home && mkdir -p $HOME
+export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home XDG_CONFIG_HOME=$SANDBOX/home/.config && mkdir -p $HOME
 git config --global user.name Tutorial && git config --global user.email tutorial@example.com
 git config --global init.defaultBranch main && git config --global protocol.file.allow always
 git config --global url."file://$SANDBOX/remotes/chatly/".insteadOf https://github.com/chatly/

@@ -99,7 +99,7 @@ run_stops() {
 
 recipe_tutorial() {
   local page=$TUTORIAL
-  run "$page" 'export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home && mkdir -p $HOME'
+  run "$page" 'export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home XDG_CONFIG_HOME=$SANDBOX/home/.config && mkdir -p $HOME'
   case "$HOME" in "$SANDBOX"/*) ;; *) fail "HOME not redirected"; return 1 ;; esac
   [ "$(rwv -C "$SANDBOX/seed" resolve)" = "$(cd "$SANDBOX/seed" && pwd -P)" ] || { fail "seed does not resolve to itself"; return 1; }
   run "$page" 'mkdir ~/work && cd ~/work'
@@ -133,7 +133,7 @@ land_on_main() { # land_on_main <name>: a change lands on main and is published
 
 recipe_release_line() {
   local page=$RELEASE
-  run "$TUTORIAL" 'export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home && mkdir -p $HOME'
+  run "$TUTORIAL" 'export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home XDG_CONFIG_HOME=$SANDBOX/home/.config && mkdir -p $HOME'
   run "$TUTORIAL" 'mkdir ~/work && cd ~/work'
   rwv branch set-history linear >/dev/null 2>&1 || fail "history"
   run "$page" 'rwv branch create stable --declared --set-new-branch github/chatly/server=v1 --set-new-branch github/chatly/protocol=protov1'
@@ -162,7 +162,7 @@ recipe_release_line() {
 
 recipe_readme() {
   local page=$README r
-  run "$TUTORIAL" 'export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home && mkdir -p $HOME'
+  run "$TUTORIAL" 'export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home XDG_CONFIG_HOME=$SANDBOX/home/.config && mkdir -p $HOME'
   for r in tooling shared-types; do git init -q --bare "$SANDBOX/remotes/chatly/$r.git"; done
   git clone -q https://github.com/chatly/shared-types.git "$SANDBOX/work-shared-types" 2>/dev/null
   git -C "$SANDBOX/work-shared-types" commit -q --allow-empty -m "initial shared-types" && git -C "$SANDBOX/work-shared-types" push -q origin main || fail "seed shared-types"
@@ -199,7 +199,7 @@ fresh_project_remote() {
   rm -rf "$SANDBOX/remotes/chatly/web-app.git" && git init -q --bare "$SANDBOX/remotes/chatly/web-app.git"
 }
 # sandbox: the tutorial's setup block
-sandbox() { run "$TUTORIAL" 'export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home && mkdir -p $HOME'; }
+sandbox() { run "$TUTORIAL" 'export SANDBOX=$(mktemp -d) && export HOME=$SANDBOX/home XDG_CONFIG_HOME=$SANDBOX/home/.config && mkdir -p $HOME'; }
 # commit_in <checkout> <file> <subject>
 commit_in() { echo "$3" > "$1/$2" && git -C "$1" add -A && git -C "$1" commit -qm "$3" || fail "commit in $1"; }
 # stops <description> <command...>: the command exits 1 and its output is kept in $OUT
@@ -234,7 +234,7 @@ recipe_create_a_project() {
   expect "the static file is surfaced" test -L justfile
   run "$page" 'rwv member set-url projects/web-app https://github.com/chatly/web-app.git'
   expect "the project is published" git -C "$SANDBOX/remotes/chatly/web-app.git" rev-parse --verify -q main
-  (export HOME=$SANDBOX/teammate-home && mkdir -p "$HOME" && cp "$SANDBOX/home/.gitconfig" "$HOME/" \
+  (export HOME=$SANDBOX/teammate-home XDG_CONFIG_HOME=$SANDBOX/teammate-home/.config && mkdir -p "$HOME" && cp "$SANDBOX/home/.gitconfig" "$HOME/" \
     && run "$page" 'mkdir -p ~/weave && cd ~/weave' 2 && test -d github/chatly/client) || fail "teammate clone"
   cd ~/weave || exit 2
   run "$page" 'rwv init billing-service --history linear'

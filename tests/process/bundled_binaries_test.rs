@@ -481,6 +481,7 @@ fn run_install_script(
         .arg(root().join("docs/install.sh"))
         .env("PATH", format!("{}:{path}", stubs.display()))
         .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
         .env_remove("VERSION")
         .env("INSTALL_DIR", &dest);
     if let Some(version) = release.version {
