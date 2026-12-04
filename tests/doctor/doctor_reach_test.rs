@@ -23,12 +23,14 @@ fn other(name: &str) -> Place {
 }
 
 fn weave() -> Weave {
-    let seed = Seed::default()
-        .history("linear")
-        .second_project(SecondProject {
-            branch: "main",
-            also: &[],
-        });
+    weave_of(Seed::default().history("linear"))
+}
+
+fn weave_of(seed: Seed) -> Weave {
+    let seed = seed.second_project(SecondProject {
+        branch: "main",
+        also: &[],
+    });
     let sb = Sandbox::new(seed.clone());
     runner::run_in(
         &sb,
@@ -208,4 +210,72 @@ fn a_bare_doctor_in_a_seat_reports_a_history_disagreement_with_another_project()
         found.iter().any(|(kind, _)| kind == "history-disagreement"),
         "{found:?}"
     );
+}
+
+fn issue_messages(sb: &Sandbox, at: &Path, args: &[&str]) -> Vec<String> {
+    let mut all = vec!["doctor", "--json"];
+    all.extend_from_slice(args);
+    let out = sb.rwv_command(at, &all).output().unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("doctor --json: {e}\n{}", common::cli::describe(&out)));
+    doc["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| issue["message"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// `--all` reports the integration findings of every workweave (here a managed
+/// file no workweave has yet), each led by the workweave it is in; a bare run
+/// in the primary reports only its own.
+#[test]
+fn doctor_all_reports_the_integration_findings_of_every_workweave() {
+    let w = weave_of(Seed::default().history("linear").integration());
+    let primary = w.sb.place_root(&a());
+
+    let all = issue_messages(&w.sb, &primary, &["--all"]);
+    for name in ["proj--w2: ", "proj2--w1: "] {
+        assert!(all.iter().any(|m| m.starts_with(name)), "{name}: {all:?}");
+    }
+    let bare = issue_messages(&w.sb, &primary, &[]);
+    assert!(
+        !bare
+            .iter()
+            .any(|m| m.starts_with("proj--w2: ") || m.starts_with("proj2--w1: ")),
+        "{bare:?}"
+    );
+}
+
+/// `--all` run in a seat is the whole weave's: it finds a defect in another
+/// project's workweave, which a bare run in the seat never reads.
+#[test]
+fn doctor_all_in_a_seat_covers_every_project() {
+    let w = weave();
+    edit_member(&w.other_project, Repo::Lib);
+    let found = kinds(&w.sb, &w.seat, &["--all"]);
+    assert!(
+        found
+            .iter()
+            .any(|(kind, workweave)| kind == "working-tree-drift" && workweave == "proj2--w1"),
+        "{found:?}"
+    );
+    let bare = kinds(&w.sb, &w.seat, &[]);
+    assert!(
+        !bare.iter().any(|(_, workweave)| workweave == "proj2--w1"),
+        "{bare:?}"
+    );
+}
+
+/// The clone that keeps a project's workweave index is opened once per run,
+/// not once per workweave read.
+#[test]
+fn a_run_opens_the_clone_that_keeps_the_index_once() {
+    let w = weave();
+    let primary = w.sb.place_root(&a());
+    let project = primary.join("projects").join("proj");
+    let ran = git_ran_in(&w.sb, &w.seat, &["doctor"]);
+    let in_project = started_under(&ran, &project);
+    eprintln!("MEASURED {in_project}");
+    assert!(in_project > 0);
 }

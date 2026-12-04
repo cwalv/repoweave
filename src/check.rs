@@ -13434,28 +13434,87 @@ fn disabled_integration_issues(
 /// kind the filter names.
 fn collect_doctor_issues(
     views: &crate::views::Views,
+    ctx: &crate::workspace::WorkspaceContext,
     world: &DoctorWorld,
+    repair: Repair,
+    kind_filter: Option<&KindFilter>,
+) -> Vec<Issue> {
+    let mut issues = workspace_issues(
+        views,
+        world,
+        &world.workspace_dir,
+        &world.session,
+        &world.input.projects,
+        repair,
+        kind_filter,
+    );
+    if world.reach == Reach::Weave {
+        let here = CanonicalPath::of(&world.workspace_dir);
+        for (id, dir) in world.reach.workweaves(views, ctx.primary_path()) {
+            if CanonicalPath::of(&dir) == here {
+                continue;
+            }
+            let Ok(project) = crate::manifest::Project::from_dir(
+                &project_dir(&dir, &id.project),
+                id.project.clone(),
+            ) else {
+                continue;
+            };
+            let session = crate::workspace::WorkspaceSession::new(&dir);
+            issues.extend(
+                workspace_issues(
+                    views,
+                    world,
+                    &dir,
+                    &session,
+                    std::slice::from_ref(&project),
+                    repair,
+                    kind_filter,
+                )
+                .into_iter()
+                .map(|mut issue| {
+                    issue.message = issue.message.at(&id);
+                    issue
+                }),
+            );
+        }
+    }
+    issues.extend(
+        stale_generation_findings(world)
+            .iter()
+            .map(stale_generation_issue),
+    );
+    issues
+}
+
+/// The integration findings of `projects` as `workspace_dir` holds them,
+/// repaired there under [`Repair::Apply`].
+fn workspace_issues(
+    views: &crate::views::Views,
+    world: &DoctorWorld,
+    workspace_dir: &Path,
+    session: &crate::workspace::WorkspaceSession,
+    projects: &[crate::manifest::Project],
     repair: Repair,
     kind_filter: Option<&KindFilter>,
 ) -> Vec<Issue> {
     use crate::integration::Severity;
     use crate::integration_runner::run_checks;
 
-    let workspace_dir = &world.workspace_dir;
     let builtin = crate::integrations::builtin_integrations();
     let integrations: Vec<&dyn crate::integration::Integration> =
         builtin.iter().map(|b| b.as_ref()).collect();
     let fix = repair == Repair::Apply;
 
     let mut issues: Vec<Issue> = Vec::new();
-    for project in &world.input.projects {
+    for project in projects {
         let detection_cache = crate::integration_runner::build_detection_cache(
             &integrations,
             workspace_dir,
             project.manifest.iter_entries(),
         );
         let ctx_base = IntegrationContextBase::new(
-            &world.session,
+            session,
             &project.name,
             &detection_cache,
             project.manifest.workweave.as_ref(),
@@ -13667,11 +13726,6 @@ fn collect_doctor_issues(
             issues.extend(surf_fixable);
         }
     }
-    issues.extend(
-        stale_generation_findings(world)
-            .iter()
-            .map(stale_generation_issue),
-    );
     issues
 }
 
@@ -14141,7 +14195,13 @@ pub fn run_check(
     }
 
     let findings = findings
-        .with_issues(collect_doctor_issues(views, &world, repair, kind_filter))
+        .with_issues(collect_doctor_issues(
+            views,
+            ctx,
+            &world,
+            repair,
+            kind_filter,
+        ))
         .admitting(kind_filter);
     let lines = text_report(findings, fix_errors, &world.workspace_dir);
 
@@ -15235,7 +15295,13 @@ pub fn run_check_json(
     let world = load_doctor_world(views, ctx, scope)?;
     let findings = collect_doctor_violations(views, ctx, &world, ScanProgress::Silent)
         .reporting_unrecorded(&std::collections::HashSet::new(), &Homes::default())
-        .with_issues(collect_doctor_issues(views, &world, Repair::Report, None))
+        .with_issues(collect_doctor_issues(
+            views,
+            ctx,
+            &world,
+            Repair::Report,
+            None,
+        ))
         .admitting(kind_filter);
     let verdict = doctor_verdict(
         kind_filter,

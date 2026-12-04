@@ -537,6 +537,15 @@ impl IssueMessage {
     pub fn refusal(&self) -> Option<crate::refusal::RefusalKind> {
         self.refusal
     }
+
+    /// The words led by `place`, for a finding of a workspace other than the
+    /// one the run reports on.
+    pub fn at(self, place: impl fmt::Display) -> Self {
+        Self {
+            text: format!("{place}: {}", self.text),
+            ..self
+        }
+    }
 }
 
 /// An error an issue can report, and the refusal it carries, if any.

@@ -158,7 +158,33 @@ pub(crate) fn refuse_without_exclusive_publish(
     }
 }
 
+/// Where a project's clone keeps the index, remembered for the life of the
+/// process once found: finding it opens the clone, and a verb asks for it once
+/// per workweave it reads. A project with no clone is never remembered, so one
+/// made later in the same run is found.
 fn store_dir(primary_root: &Path, project: &ProjectName) -> Option<PathBuf> {
+    static FOUND: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(PathBuf, ProjectName), PathBuf>>,
+    > = std::sync::OnceLock::new();
+    let found = FOUND.get_or_init(Default::default);
+    let key = (primary_root.to_path_buf(), project.clone());
+    if let Some(store) = found
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .cloned()
+    {
+        return Some(store);
+    }
+    let store = locate_store(primary_root, project)?;
+    found
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, store.clone());
+    Some(store)
+}
+
+fn locate_store(primary_root: &Path, project: &ProjectName) -> Option<PathBuf> {
     let dir = project_dir(primary_root, project);
     let vcs = project_vcs();
     let clone = CanonicalPath::existing(vcs.open(&dir).ok()?.store().view().ok()?.home()?).ok()?;
