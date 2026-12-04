@@ -3314,9 +3314,15 @@ mod tests {
         );
     }
 
-    fn head_index_and_reflog(dir: &Path) -> [Vec<u8>; 3] {
+    fn head_index_and_reflog(dir: &Path) -> [(Vec<u8>, std::time::SystemTime); 3] {
         let git_dir = PathBuf::from(git(dir, &["rev-parse", "--absolute-git-dir"]));
-        ["HEAD", "index", "logs/HEAD"].map(|f| std::fs::read(git_dir.join(f)).unwrap())
+        ["HEAD", "index", "logs/HEAD"].map(|f| {
+            let path = git_dir.join(f);
+            (
+                std::fs::read(&path).unwrap(),
+                std::fs::metadata(&path).unwrap().modified().unwrap(),
+            )
+        })
     }
 
     #[test]
@@ -3336,6 +3342,7 @@ mod tests {
             }
         );
         let before = head_index_and_reflog(&f.linked);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
         let plan = c.plan_bring(&moved.view, detach(&f.first)).unwrap();
         c.bring(plan, None).unwrap();
         assert_eq!(head_index_and_reflog(&f.linked), before);
@@ -3366,7 +3373,7 @@ mod tests {
                 at: f.first.clone()
             }
         );
-        assert_ne!(head_index_and_reflog(&f.linked)[0], before[0]);
+        assert_ne!(head_index_and_reflog(&f.linked)[0].0, before[0].0);
     }
 
     #[test]
