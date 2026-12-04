@@ -527,8 +527,13 @@ struct ByHand {
 
 impl Placer for ByHand {
     fn plan(&mut self, _dest: &Path, wanted: &[&TrackedFile], _: Placing, holding: &Holding<'_>) {
+        let asked: Vec<&TrackedFile> = wanted
+            .iter()
+            .copied()
+            .filter(|f| self.placed.contains(&f.path))
+            .collect();
+        let offered = identities(holding(&self.source, &asked).unwrap());
         let wanted = identities(wanted.iter().map(|f| (*f).clone()).collect());
-        let offered = identities(holding(&self.source, &self.placed).unwrap());
         for path in &self.placed {
             assert!(
                 wanted[path].is_some() && wanted[path] == offered[path],
