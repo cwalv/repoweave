@@ -8,8 +8,8 @@ health (cargo-workspace, vscode-workspace, etc.), in the workspace doctor
 runs in. Run in a workweave, it reads that workweave; run in the primary, it
 reads the primary and each workweave of the project. Use `--all` to run the
 full weave-wide scan that includes orphan detection across every project and
-the integration findings of every workweave, each led by its workweave, from
-wherever it runs.
+the integration findings of the primary and of every workweave, each led by
+where it is. `--fix` repairs only the workspace doctor runs in.
 
 The check is intentionally pure: filesystem scanning happens up front, then
 a closed enum (`CheckViolation`) is reduced to violations. Each variant has

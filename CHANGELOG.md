@@ -6,17 +6,16 @@ claim that nothing changed in them.
 
 ## Unreleased
 
-### `rwv doctor --all` is the whole weave from wherever it runs
+### `rwv doctor --all` reports every workspace's integration findings
 
-Run in a workweave, `--all` read that workweave and the primary's registry but
-loaded only the workweave's own project, and from the primary it reported a
-workweave's checkout drift but not its integration findings (`managed-file-drift`,
-`derived-state-stale`, surfacing), so the upgrade guide said to run it in every
-workweave. It now resolves from the primary wherever it runs, loads every
-project, and reports every workweave's integration findings, each led by
-`<project>--<name>:`; with `--fix` it regenerates them there. The upgrade guide's
-step 5 is one run. A bare run is unchanged. The clone that keeps a project's
-workweave index is also opened once per run instead of once per workweave read.
+From the primary, `--all` reported a workweave's checkout drift but not its
+integration findings (`managed-file-drift`, `derived-state-stale`, surfacing),
+so the upgrade guide said to run it in every workweave. It now reports the
+integration findings of the primary and of every workweave, each led by where it
+is (`primary:` or `<project>--<name>:`), from wherever it runs; `--fix` still
+repairs only the workspace it runs in. The upgrade guide's step 5 is one run.
+The clone that keeps a project's workweave index is also opened once per run
+instead of once per workweave read.
 
 ### `rwv doctor` reads the part of the weave its scope names
 

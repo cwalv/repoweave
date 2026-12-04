@@ -13439,179 +13439,141 @@ fn collect_doctor_issues(
     repair: Repair,
     kind_filter: Option<&KindFilter>,
 ) -> Vec<Issue> {
-    let mut issues = workspace_issues(
-        views,
-        world,
-        &world.workspace_dir,
-        &world.session,
-        &world.input.projects,
+    let elsewhere = other_workspaces(views, ctx, world);
+    let mut targets = vec![IssueTarget {
+        dir: world.workspace_dir.clone(),
+        session: &world.session,
+        projects: &world.input.projects,
+        label: None,
         repair,
-        kind_filter,
-    );
-    if world.reach == Reach::Weave {
-        let here = CanonicalPath::of(&world.workspace_dir);
-        for (id, dir) in world.reach.workweaves(views, ctx.primary_path()) {
-            if CanonicalPath::of(&dir) == here {
-                continue;
-            }
-            let Ok(project) = crate::manifest::Project::from_dir(
-                &project_dir(&dir, &id.project),
-                id.project.clone(),
-            ) else {
-                continue;
-            };
-            let session = crate::workspace::WorkspaceSession::new(&dir);
-            issues.extend(
-                workspace_issues(
-                    views,
-                    world,
-                    &dir,
-                    &session,
-                    std::slice::from_ref(&project),
-                    repair,
-                    kind_filter,
-                )
-                .into_iter()
-                .map(|mut issue| {
-                    issue.message = issue.message.at(&id);
-                    issue
-                }),
-            );
-        }
-    }
-    issues.extend(
-        stale_generation_findings(world)
-            .iter()
-            .map(stale_generation_issue),
-    );
-    issues
-}
-
-/// The integration findings of `projects` as `workspace_dir` holds them,
-/// repaired there under [`Repair::Apply`].
-fn workspace_issues(
-    views: &crate::views::Views,
-    world: &DoctorWorld,
-    workspace_dir: &Path,
-    session: &crate::workspace::WorkspaceSession,
-    projects: &[crate::manifest::Project],
-    repair: Repair,
-    kind_filter: Option<&KindFilter>,
-) -> Vec<Issue> {
+    }];
+    targets.extend(elsewhere.iter().map(|other| IssueTarget {
+        dir: other.dir.clone(),
+        session: &other.session,
+        projects: &other.projects,
+        label: Some(other.label.clone()),
+        repair: Repair::Report,
+    }));
     use crate::integration::Severity;
     use crate::integration_runner::run_checks;
 
     let builtin = crate::integrations::builtin_integrations();
     let integrations: Vec<&dyn crate::integration::Integration> =
         builtin.iter().map(|b| b.as_ref()).collect();
-    let fix = repair == Repair::Apply;
-
     let mut issues: Vec<Issue> = Vec::new();
-    for project in projects {
-        let detection_cache = crate::integration_runner::build_detection_cache(
-            &integrations,
-            workspace_dir,
-            project.manifest.iter_entries(),
-        );
-        let ctx_base = IntegrationContextBase::new(
-            session,
-            &project.name,
-            &detection_cache,
-            project.manifest.workweave.as_ref(),
-        );
-        let check_issues = run_checks(&integrations, &project.manifest, &ctx_base);
-        let malformed_per_check: std::collections::BTreeSet<IssueSource> = check_issues
-            .iter()
-            .filter(|issue| issue.kind == IssueKind::MalformedSettings)
-            .map(|issue| issue.source.clone())
-            .collect();
-        issues.extend(check_issues);
-        issues.extend(disabled_integration_issues(
-            workspace_dir,
-            &project.name,
-            &integrations,
-            &project.manifest,
-            &ctx_base,
-        ));
-
-        // The integrations' `verify()` pass reports drift between on-disk
-        // managed content and what `activate()` would produce. USER-HELD
-        // findings (`safe_to_fix = false`) surface even under `--fix`: the
-        // user holds the pen on that file region and auto-repair would
-        // silently destroy their content.
-        let verify_issues = crate::integration_runner::run_verifications(
-            &integrations,
-            &project.manifest,
-            &ctx_base,
-        );
-        let (fixable_issues, user_held_issues): (Vec<_>, Vec<_>) =
-            verify_issues.into_iter().partition(Issue::fix_permitted);
-        // Withholding is per project, because the repair is: activation runs
-        // every managed file's hooks, and a hook re-attests what it produces —
-        // so a user-held finding anywhere in the project is content this
-        // repair settles without being told which way to settle it. The
-        // per-finding `safe_to_fix` keeps `--fix` off the finding itself and
-        // says nothing about a repair entered for a different one; the drift
-        // refusal that would catch it lives in activation's materialize mode,
-        // and this is its intent mode.
-        let user_held_content = !user_held_issues.is_empty();
-        // The block `check()` already reported is one finding, not two.
-        issues.extend(user_held_issues.into_iter().filter(|issue| {
-            !(issue.kind == IssueKind::MalformedSettings
-                && malformed_per_check.contains(&issue.source))
-        }));
-        let fix_content = fix
-            && fixable_issues
+    for target in &targets {
+        let workspace_dir = &target.dir;
+        let session = target.session;
+        let fix = target.repair == Repair::Apply;
+        let first = issues.len();
+        for project in target.projects {
+            let detection_cache = crate::integration_runner::build_detection_cache(
+                &integrations,
+                workspace_dir,
+                project.manifest.iter_entries(),
+            );
+            let ctx_base = IntegrationContextBase::new(
+                session,
+                &project.name,
+                &detection_cache,
+                project.manifest.workweave.as_ref(),
+            );
+            let check_issues = run_checks(&integrations, &project.manifest, &ctx_base);
+            let malformed_per_check: std::collections::BTreeSet<IssueSource> = check_issues
                 .iter()
-                .any(|issue| kind_filter.is_none_or(|filter| filter.admits_issue(issue)));
-        if fix_content && !user_held_content {
-            // The repair primitive must be pointed at the same weave the
-            // detector scanned. `activate_intent` targets primary
-            // unconditionally, so from a workweave it would rewrite the
-            // PRIMARY project's managed files — `activate_intent_at` takes the
-            // weave dir, and `workspace_dir` is `ctx.active_path()`.
-            let project_dir = crate::workspace::project_dir(workspace_dir, &project.name);
-            let owned: Vec<String> =
-                crate::activate::owned_paths(workspace_dir, &project.name, &project.manifest)
-                    .into_iter()
-                    .collect();
-            let bytes_of = |path: &String| {
-                std::fs::read(project_dir.join(crate::path_spelling::native_relative(path))).ok()
-            };
-            let before: Vec<Option<Vec<u8>>> = owned.iter().map(bytes_of).collect();
-            let project_vcs = crate::vcs::project_vcs();
-            let dirty_before =
-                crate::activate::changed_tracked(project_vcs.as_ref(), views, &project_dir)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
-            match crate::activate::activate_intent_at(&project.name, workspace_dir).and_then(|_| {
-                let written: Vec<String> = owned
+                .filter(|issue| issue.kind == IssueKind::MalformedSettings)
+                .map(|issue| issue.source.clone())
+                .collect();
+            issues.extend(check_issues);
+            issues.extend(disabled_integration_issues(
+                workspace_dir,
+                &project.name,
+                &integrations,
+                &project.manifest,
+                &ctx_base,
+            ));
+
+            // The integrations' `verify()` pass reports drift between on-disk
+            // managed content and what `activate()` would produce. USER-HELD
+            // findings (`safe_to_fix = false`) surface even under `--fix`: the
+            // user holds the pen on that file region and auto-repair would
+            // silently destroy their content.
+            let verify_issues = crate::integration_runner::run_verifications(
+                &integrations,
+                &project.manifest,
+                &ctx_base,
+            );
+            let (fixable_issues, user_held_issues): (Vec<_>, Vec<_>) =
+                verify_issues.into_iter().partition(Issue::fix_permitted);
+            // Withholding is per project, because the repair is: activation runs
+            // every managed file's hooks, and a hook re-attests what it produces —
+            // so a user-held finding anywhere in the project is content this
+            // repair settles without being told which way to settle it. The
+            // per-finding `safe_to_fix` keeps `--fix` off the finding itself and
+            // says nothing about a repair entered for a different one; the drift
+            // refusal that would catch it lives in activation's materialize mode,
+            // and this is its intent mode.
+            let user_held_content = !user_held_issues.is_empty();
+            // The block `check()` already reported is one finding, not two.
+            issues.extend(user_held_issues.into_iter().filter(|issue| {
+                !(issue.kind == IssueKind::MalformedSettings
+                    && malformed_per_check.contains(&issue.source))
+            }));
+            let fix_content = fix
+                && fixable_issues
                     .iter()
-                    .zip(&before)
-                    .filter(|(path, was)| bytes_of(path) != **was)
-                    .map(|(path, _)| path.clone())
-                    .collect();
-                let repaired: Vec<String> = fixable_issues
-                    .iter()
-                    .map(|issue| format!("{}: {}", issue.kind.tag(), issue.source))
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
-                crate::activate::commit_rwv_writes(
-                    project_vcs.as_ref(),
-                    views,
-                    &project_dir,
-                    &written,
-                    &dirty_before,
-                    &format!(
-                        "doctor --fix: regenerate integration content\n\nRepaired {}",
-                        repaired.join(", ")
-                    ),
-                )
-            }) {
-                Ok(writes) => {
-                    outln!(
+                    .any(|issue| kind_filter.is_none_or(|filter| filter.admits_issue(issue)));
+            if fix_content && !user_held_content {
+                // The repair primitive must be pointed at the same weave the
+                // detector scanned. `activate_intent` targets primary
+                // unconditionally, so from a workweave it would rewrite the
+                // PRIMARY project's managed files — `activate_intent_at` takes the
+                // weave dir, and `workspace_dir` is `ctx.active_path()`.
+                let project_dir = crate::workspace::project_dir(workspace_dir, &project.name);
+                let owned: Vec<String> =
+                    crate::activate::owned_paths(workspace_dir, &project.name, &project.manifest)
+                        .into_iter()
+                        .collect();
+                let bytes_of = |path: &String| {
+                    std::fs::read(project_dir.join(crate::path_spelling::native_relative(path)))
+                        .ok()
+                };
+                let before: Vec<Option<Vec<u8>>> = owned.iter().map(bytes_of).collect();
+                let project_vcs = crate::vcs::project_vcs();
+                let dirty_before =
+                    crate::activate::changed_tracked(project_vcs.as_ref(), views, &project_dir)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                match crate::activate::activate_intent_at(&project.name, workspace_dir).and_then(
+                    |_| {
+                        let written: Vec<String> = owned
+                            .iter()
+                            .zip(&before)
+                            .filter(|(path, was)| bytes_of(path) != **was)
+                            .map(|(path, _)| path.clone())
+                            .collect();
+                        let repaired: Vec<String> = fixable_issues
+                            .iter()
+                            .map(|issue| format!("{}: {}", issue.kind.tag(), issue.source))
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .collect();
+                        crate::activate::commit_rwv_writes(
+                            project_vcs.as_ref(),
+                            views,
+                            &project_dir,
+                            &written,
+                            &dirty_before,
+                            &format!(
+                                "doctor --fix: regenerate integration content\n\nRepaired {}",
+                                repaired.join(", ")
+                            ),
+                        )
+                    },
+                ) {
+                    Ok(writes) => {
+                        outln!(
                         "[fixed] core: regenerated integration content for project `{}` (drift detected){}",
                         project.name,
                         match writes.committed.is_empty() {
@@ -13619,37 +13581,37 @@ fn workspace_issues(
                             false => format!(", and committed {}", writes.committed.join(", ")),
                         }
                     );
-                    if !writes.left.is_empty() {
-                        outln!(
-                            "[warning] core: project `{}`: {} also held edits of your own, so \
+                        if !writes.left.is_empty() {
+                            outln!(
+                                "[warning] core: project `{}`: {} also held edits of your own, so \
                              the regeneration there is left uncommitted; commit it with yours",
-                            project.name,
-                            writes.left.join(", ")
-                        );
+                                project.name,
+                                writes.left.join(", ")
+                            );
+                        }
                     }
-                }
-                Err(e) => issues.push(Issue {
-                    kind: IssueKind::CoreFinding,
-                    source: IssueSource::Core,
-                    severity: Severity::Error,
-                    message: crate::integration::IssueMessage::failed(
-                        format!(
-                            "doctor --fix: failed to regenerate integration content for `{}`",
-                            project.name
+                    Err(e) => issues.push(Issue {
+                        kind: IssueKind::CoreFinding,
+                        source: IssueSource::Core,
+                        severity: Severity::Error,
+                        message: crate::integration::IssueMessage::failed(
+                            format!(
+                                "doctor --fix: failed to regenerate integration content for `{}`",
+                                project.name
+                            ),
+                            &e,
                         ),
-                        &e,
-                    ),
-                    safe_to_fix: true,
-                }),
-            }
-        } else {
-            if fix_content {
-                issues.push(Issue {
-                    kind: IssueKind::CoreFinding,
-                    source: IssueSource::Core,
-                    severity: Severity::Warning,
-                    message: format!(
-                        "doctor --fix: withheld the regeneration of `{}`'s integration \
+                        safe_to_fix: true,
+                    }),
+                }
+            } else {
+                if fix_content {
+                    issues.push(Issue {
+                        kind: IssueKind::CoreFinding,
+                        source: IssueSource::Core,
+                        severity: Severity::Warning,
+                        message: format!(
+                            "doctor --fix: withheld the regeneration of `{}`'s integration \
                          content. Regenerating re-runs the hooks for every managed file \
                          the project has, and they re-attest what they produce — which \
                          settles the drift reported above without the consent that says \
@@ -13657,51 +13619,51 @@ fn workspace_issues(
                          the current content as accepted, `rwv materialize \
                          --regenerate-drifted` discards it and regenerates from the \
                          current inputs. Then re-run `rwv doctor --fix`",
-                        project.name
-                    )
-                    .into(),
-                    safe_to_fix: false,
-                });
+                            project.name
+                        )
+                        .into(),
+                        safe_to_fix: false,
+                    });
+                }
+                issues.extend(fixable_issues);
             }
-            issues.extend(fixable_issues);
-        }
 
-        // An `Ownership::DefaultOnly` value the operator holds may be
-        // incompatible with what the members require, which `verify()` does
-        // not see. No automated repair exists, so these bypass the `--fix`
-        // partition above.
-        issues.extend(crate::integration_runner::run_member_incompatibilities(
-            &integrations,
-            &project.manifest,
-            &ctx_base,
-        ));
+            // An `Ownership::DefaultOnly` value the operator holds may be
+            // incompatible with what the members require, which `verify()` does
+            // not see. No automated repair exists, so these bypass the `--fix`
+            // partition above.
+            issues.extend(crate::integration_runner::run_member_incompatibilities(
+                &integrations,
+                &project.manifest,
+                &ctx_base,
+            ));
 
-        // Axis-1: nothing in `verify()` asserts that the surfacing *symlinks*
-        // exist and resolve. Scoped to `workspace_dir` (= `ctx.active_path()`),
-        // so it checks primary's surfacing at primary and the workweave's
-        // inside a workweave.
-        let surfacing_issues = crate::activate::verify_surfacing(
-            world.project_vcs.as_ref(),
-            workspace_dir,
-            &project.name,
-            &project.manifest,
-        );
-        let (surf_fixable, surf_user_held): (Vec<_>, Vec<_>) =
-            surfacing_issues.into_iter().partition(Issue::fix_permitted);
-        // A real file or dir occupying a surfacing path is user-held and never
-        // auto-clobbered.
-        issues.extend(surf_user_held);
-        if fix
-            && surf_fixable
-                .iter()
-                .any(|issue| kind_filter.is_none_or(|filter| filter.admits_issue(issue)))
-        {
-            // Authors no content — it only (re)creates the owner-scoped
-            // symlinks, which is what workweave-create runs at creation.
-            // `--project` scopes doctor to a project without switching to it,
-            // so the weave root's shared names stay with the project it
-            // presents.
-            match crate::activate::surface_symlinks(
+            // Axis-1: nothing in `verify()` asserts that the surfacing *symlinks*
+            // exist and resolve. Scoped to `workspace_dir` (= `ctx.active_path()`),
+            // so it checks primary's surfacing at primary and the workweave's
+            // inside a workweave.
+            let surfacing_issues = crate::activate::verify_surfacing(
+                world.project_vcs.as_ref(),
+                workspace_dir,
+                &project.name,
+                &project.manifest,
+            );
+            let (surf_fixable, surf_user_held): (Vec<_>, Vec<_>) =
+                surfacing_issues.into_iter().partition(Issue::fix_permitted);
+            // A real file or dir occupying a surfacing path is user-held and never
+            // auto-clobbered.
+            issues.extend(surf_user_held);
+            if fix
+                && surf_fixable
+                    .iter()
+                    .any(|issue| kind_filter.is_none_or(|filter| filter.admits_issue(issue)))
+            {
+                // Authors no content — it only (re)creates the owner-scoped
+                // symlinks, which is what workweave-create runs at creation.
+                // `--project` scopes doctor to a project without switching to it,
+                // so the weave root's shared names stay with the project it
+                // presents.
+                match crate::activate::surface_symlinks(
                 world.project_vcs.as_ref(),
                 workspace_dir,
                 &project.name,
@@ -13722,11 +13684,86 @@ fn workspace_issues(
                     safe_to_fix: true,
                 }),
             }
-        } else {
-            issues.extend(surf_fixable);
+            } else {
+                issues.extend(surf_fixable);
+            }
+        }
+        if let Some(label) = &target.label {
+            for issue in &mut issues[first..] {
+                issue.message = issue.message.clone().at(label);
+            }
         }
     }
+    issues.extend(
+        stale_generation_findings(world)
+            .iter()
+            .map(stale_generation_issue),
+    );
     issues
+}
+
+/// A workspace other than the one doctor runs in whose integration findings
+/// a whole-weave run reports, with the project it holds.
+struct OtherWorkspace {
+    dir: PathBuf,
+    label: String,
+    session: crate::workspace::WorkspaceSession,
+    projects: Vec<crate::manifest::Project>,
+}
+
+/// One workspace [`collect_doctor_issues`] reads: repaired only where `repair`
+/// says, and its findings led by `label` when it is not the workspace the run
+/// reports on.
+struct IssueTarget<'a> {
+    dir: PathBuf,
+    session: &'a crate::workspace::WorkspaceSession,
+    projects: &'a [crate::manifest::Project],
+    label: Option<String>,
+    repair: Repair,
+}
+
+fn other_workspaces(
+    views: &crate::views::Views,
+    ctx: &crate::workspace::WorkspaceContext,
+    world: &DoctorWorld,
+) -> Vec<OtherWorkspace> {
+    if world.reach != Reach::Weave {
+        return Vec::new();
+    }
+    let here = CanonicalPath::of(&world.workspace_dir);
+    let primary = ctx.primary_path();
+    let mut found = Vec::new();
+    if CanonicalPath::of(primary) != here {
+        let projects = crate::workspace::discover_projects(primary)
+            .into_iter()
+            .filter_map(|name| {
+                crate::manifest::Project::from_dir(&project_dir(primary, &name), name).ok()
+            })
+            .collect();
+        found.push(OtherWorkspace {
+            dir: primary.to_path_buf(),
+            label: "primary".to_owned(),
+            session: crate::workspace::WorkspaceSession::new(primary),
+            projects,
+        });
+    }
+    for (id, dir) in world.reach.workweaves(views, primary) {
+        if CanonicalPath::of(&dir) == here {
+            continue;
+        }
+        let Ok(project) =
+            crate::manifest::Project::from_dir(&project_dir(&dir, &id.project), id.project.clone())
+        else {
+            continue;
+        };
+        found.push(OtherWorkspace {
+            session: crate::workspace::WorkspaceSession::new(&dir),
+            label: id.to_string(),
+            dir,
+            projects: vec![project],
+        });
+    }
+    found
 }
 
 /// Execute `rwv doctor` for the current workspace context.
