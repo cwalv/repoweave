@@ -652,6 +652,8 @@ mod tests {
         git(p.path(), &["add", "."]);
         git(p.path(), &["commit", "-m", "ignore"]);
         std::fs::write(p.path().join("ignored"), "noise").unwrap();
+        let objects = || git(p.path(), &["count-objects", "-v"]);
+        let before = objects();
 
         let checkout = GitVcs.open(p.path()).unwrap();
         assert!(checkout
@@ -659,6 +661,7 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(listed(p.path()).is_empty());
+        assert_eq!(objects(), before);
     }
 
     #[test]
