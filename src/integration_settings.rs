@@ -11,7 +11,8 @@ use anyhow::Context;
 use std::collections::BTreeSet;
 
 /// Commit `apply` to the manifest as HEAD has it, with what the verb's
-/// regeneration wrote and nothing else the project repo holds uncommitted.
+/// regeneration wrote and the files the change newly surfaces, and nothing
+/// else the project repo holds uncommitted.
 fn commit_change(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
@@ -22,8 +23,14 @@ fn commit_change(
     message: String,
 ) -> anyhow::Result<()> {
     let on_disk = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    let authored: BTreeSet<String> =
+    let mut authored: BTreeSet<String> =
         crate::manifest_commit::authored_across(views, ctx, project, &[before, &on_disk]);
+    let surfaced_before = crate::activate::owned_paths(ctx.active_path(), project, before);
+    authored.extend(
+        crate::activate::owned_paths(ctx.active_path(), project, &on_disk)
+            .into_iter()
+            .filter(|path| !surfaced_before.contains(path)),
+    );
     crate::manifest_commit::commit(
         views,
         &crate::manifest_commit::MemberCommit {

@@ -47,7 +47,9 @@ first and names it on a line of its own, so `rwv restore-point show` and
 Up to 0.27.2, an authoring verb (`rwv member set-role`, `member add` and the
 other verbs that regenerate and commit the project repo) also committed an
 uncommitted edit to a `static-files` source along with its own change. That
-edit is now left uncommitted, like every other edit the verb did not make.
+edit is now left uncommitted, like every other edit the verb did not make. A
+file `rwv integration set static-files files` newly lists is still committed
+with the setting, as the file the verb was asked to surface.
 
 ### `rwv doctor` reads the part of the weave its scope names
 

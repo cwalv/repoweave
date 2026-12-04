@@ -80,18 +80,19 @@ fn there_is_no_conversion_from_a_bare_name() {
 #[test]
 fn the_fields_cannot_be_set_directly() {
     // The other way past the constructors. Keeping the fields private is what
-    // makes the two named constructors the whole vocabulary, so a reader
+    // makes the named constructors the whole vocabulary, so a reader
     // grepping for either one finds every declaration in the tree.
     assert_fails_with(
         "E0451",
         "a declaration cannot be assembled field by field from outside",
         r#"
-        use repoweave::integration::{SurfacedCopy, SurfacedFile, SurfacedSource};
+        use repoweave::integration::{SurfacedAuthor, SurfacedCopy, SurfacedFile, SurfacedSource};
         pub fn declare() -> SurfacedFile {
             SurfacedFile {
                 name: "Cargo.lock".to_string(),
                 source: SurfacedSource::WrittenThroughLink,
                 copy: SurfacedCopy::Weave,
+                author: SurfacedAuthor::Integration,
             }
         }
         "#,

@@ -201,3 +201,32 @@ fn an_intent_verbs_commit_leaves_an_edited_surfaced_source_uncommitted() {
         ""
     );
 }
+
+#[test]
+fn a_setter_commits_the_file_it_newly_surfaces_and_no_other_edit() {
+    let s = weave();
+    std::fs::write(s.seat_notes(), EDIT).unwrap();
+    std::fs::write(s.seat_project().join("EXTRA.md"), "extra\n").unwrap();
+
+    ok(
+        &s.seat,
+        &[
+            "integration",
+            "set",
+            "static-files",
+            "files",
+            "[\"NOTES.md\", \"EXTRA.md\"]",
+        ],
+    );
+
+    let committed = common::git_in(
+        s.seat_project(),
+        &["show", "--name-only", "--format=", "HEAD"],
+    );
+    assert!(committed.lines().any(|l| l == "EXTRA.md"), "{committed}");
+    assert!(!committed.lines().any(|l| l == NOTES), "{committed}");
+    assert_eq!(
+        common::git_in(s.seat_project(), &["diff", "--name-only"]),
+        NOTES
+    );
+}

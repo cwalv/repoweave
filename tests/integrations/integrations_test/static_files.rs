@@ -37,9 +37,9 @@ fn generated_files_returns_configured_files() {
     assert_eq!(
         files,
         vec![
-            SurfacedFile::written_at_source("turbo.json"),
-            SurfacedFile::written_at_source(".eslintrc.json"),
-            SurfacedFile::written_at_source(".prettierrc")
+            SurfacedFile::operators("turbo.json"),
+            SurfacedFile::operators(".eslintrc.json"),
+            SurfacedFile::operators(".prettierrc")
         ],
         "an operator's committed file is surfaced, never written through \
              its link"

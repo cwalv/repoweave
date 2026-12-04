@@ -723,7 +723,8 @@ or the primary's, which `static-files` asks for with `from = "primary"`), and
 who writes its content (`SurfacedAuthor` — the integration's regeneration, or
 the operator alone, as for every `static-files` entry). Only the integration's
 files are `activate::authored_paths`: the set an authoring verb's commit
-carries, and the set a verb moving the project branch may set aside, keeping a
+carries (an integration setter's adds the operator files its change newly
+surfaces), and the set a verb moving the project branch may set aside, keeping a
 restore point first, rather than refuse over as edits.
 `SurfacingSites::link` (`src/activate.rs`) turns a declaration into the one
 expected target that `surface_symlinks` creates and `verify_surfacing`

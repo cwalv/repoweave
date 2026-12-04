@@ -385,7 +385,7 @@ pub enum SurfacedSource {
 /// One root-relative path an integration asks the framework to surface, and
 /// where the write that produces it lands.
 ///
-/// Constructed only through the two named constructors, so a declaration
+/// Constructed only through its named constructors, so a declaration
 /// cannot be written without answering the question. That is deliberate: the
 /// wrong answer is silent and costs an untracked file at the weave root, which
 /// is not a mistake a default should be able to make on an author's behalf.
