@@ -1993,6 +1993,7 @@ fn act(
         &take_in
             .upstream_tips
             .iter()
+            .filter(|_| !sync.merging())
             .map(|(key, tip)| {
                 (
                     crate::alignment::took_in_key(key, &sync.project),

@@ -3917,25 +3917,61 @@ fn drive(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     }
 }
 
-/// Record what the landed source now holds as what its branch took in: its
-/// work is on the target, so none of it is its own any more.
+/// Record, for each repo, what the landed source shares with the target it
+/// landed into as what its branch took in: the commits the landing put on the
+/// target are no longer its own. A repo whose branch shares no single commit
+/// with the target's keeps what it recorded.
 fn record_landed_took_in(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     let views = &ctx.views;
     let vcs = ctx.project_vcs.as_ref();
+    let project = &ctx.cwd_project_name;
     let Some(branch) = views.on(vcs, &ctx.cwd_project_dir)?.attached().cloned() else {
         return Ok(());
     };
+    let target = landed_into(ctx, project)?;
+    let Some(target_tip) = views
+        .store(vcs, &ctx.cwd_project_dir)?
+        .resolved_tip(&crate::vcs::RawRefName::new(target.as_str()))
+        .map(|tip| tip.id().clone())
+    else {
+        return Ok(());
+    };
+    let shared =
+        |vcs: &dyn Vcs, dir: &Path, theirs: &CommitId| -> anyhow::Result<Option<CommitId>> {
+            let head = views.head(vcs, dir)?.id().clone();
+            let bases = views
+                .store_handle(vcs, dir)?
+                .history()
+                .merge_bases(&head, theirs)?;
+            Ok(match bases.as_slice() {
+                [base] => Some(base.clone()),
+                _ => None,
+            })
+        };
     let mut tips = std::collections::BTreeMap::new();
-    tips.insert(
-        crate::alignment::took_in_key(&RepoKey::Project, &ctx.cwd_project_name),
-        views.head(vcs, &ctx.cwd_project_dir)?.id().clone(),
-    );
+    if let Some(base) = shared(vcs, &ctx.cwd_project_dir, &target_tip)? {
+        tips.insert(
+            crate::alignment::took_in_key(&RepoKey::Project, project),
+            base,
+        );
+    }
+    let target_lock = crate::land::lock_at(vcs, &ctx.cwd_project_dir, &target_tip)?;
     let manifest = Manifest::from_path(&ctx.cwd_project_dir.join(Manifest::FILE_NAME))?;
     for (path, entry) in manifest.iter_entries() {
+        let Some(pin) = target_lock
+            .as_ref()
+            .and_then(|lock| lock.get_entry(path))
+            .map(|e| e.version.clone())
+        else {
+            continue;
+        };
         let dir = ctx.cwd_workspace_dir.join(path.as_path());
         let mvcs = vcs_for(entry.vcs_type);
-        if let Ok(head) = views.head(mvcs.as_ref(), &dir) {
-            tips.insert(path.as_str().to_owned(), head.id().clone());
+        if views.handle(mvcs.as_ref(), &dir).is_err() {
+            continue;
+        }
+        if let Some(base) = shared(mvcs.as_ref(), &dir, &pin)? {
+            tips.insert(path.as_str().to_owned(), base);
         }
     }
     crate::alignment::record_took_in(vcs, views, &ctx.cwd_project_dir, branch.as_str(), &tips)

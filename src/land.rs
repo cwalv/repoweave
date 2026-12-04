@@ -866,7 +866,11 @@ pub(crate) fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Optio
     Manifest::at_commit(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
 }
 
-fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Option<LockFile>> {
+pub(crate) fn lock_at(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    commit: &CommitId,
+) -> anyhow::Result<Option<LockFile>> {
     crate::lock::lock_held(
         crate::vcs::text_at(vcs, dir, commit, LockFile::FILE_NAME).as_deref(),
         dir,
@@ -945,7 +949,7 @@ pub fn judge(
                     &landing.target_tip,
                 ))
                 .by_verb("land")
-                .only(&[crate::diagnosis::ChoiceId::C36])
+                .last(&[Form::C22, Form::C11SetBranch])
                 .judge(vcs),
         );
     }
@@ -2286,7 +2290,7 @@ fn judge_moved(
                 .bind("<T>", &landing.target)
                 .subject(took_in_off(&took_in, receiving.as_str(), tip))
                 .by_verb("land")
-                .only(&[crate::diagnosis::ChoiceId::C36])
+                .last(&[Form::C22, Form::C11SetBranch])
                 .judge(vcs),
         );
         return Ok(());
