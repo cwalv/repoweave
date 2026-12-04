@@ -26472,6 +26472,48 @@ pub fn a_parent_seat_lands_past_a_child_seat(child: ChildHolds) -> Scenario {
     scenario("a parent seat lands past a child seat checked out", steps)
 }
 
+/// `w2`, a dependent of `w1` holding a commit of its own, made checked out
+/// nowhere and then opened in a workweave of its own: opening an existing
+/// branch records nothing it took in, since its own work lies below its tip,
+/// so `w1`'s rebase refuses for it rather than leave it; its own sync there
+/// records what it took in.
+pub fn an_opened_dependent_is_not_left_until_it_records_what_it_took_in() -> Scenario {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("w1"),
+        Step::commit(&ww("w1"), Repo::App, "w1-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::commit(&ww("w1"), Repo::App, "w2-app"),
+        Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+        Step::rwv(
+            &a(),
+            &[
+                "workweave",
+                "create",
+                "--project",
+                "proj",
+                "w2s",
+                "--branch",
+                "w2",
+            ],
+        )
+        .expect(Exit::Succeeds),
+    ];
+    steps.extend(main_moves_app("main-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::refuses(Repo::Proj, State::TargetDependentCheckedOut))
+            .claim(Claim::OutputLacks("is left where it stands"))
+            .claim(Claim::LocalStateUnchanged(ww("w2s"))),
+    );
+    scenario(
+        "an opened dependent is not left until it records what it took in",
+        steps,
+    )
+}
+
 /// `w2`, a dependent of `w1` checked out nowhere and holding nothing of its
 /// own, cut before `w1`'s last commit: `w1`'s sync under a moved `linear`
 /// `main` carries it onto its new tip rather than refuse it.
