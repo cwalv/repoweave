@@ -2923,8 +2923,8 @@ pub fn cherry_pick_onto_stable() -> Scenario {
 }
 
 /// A PR closed unmerged: the feature was published, then its remote branches
-/// were deleted; the next `push` reports each branch gone and publishes none
-/// of them again.
+/// were deleted; after a fetch has seen that, the next `push` reports each
+/// branch gone and publishes none of them again.
 pub fn pr_closed_unmerged() -> Scenario {
     let mut steps = two_member_feature_in_primary();
     steps.extend([
@@ -2943,6 +2943,7 @@ pub fn pr_closed_unmerged() -> Scenario {
             repo: Repo::Proj,
             branch: "feat-x",
         }),
+        Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["push"])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains("push-branch gone"))

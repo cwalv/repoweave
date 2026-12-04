@@ -72,6 +72,8 @@ and fetch only the repos they would publish to or refuse, the project repo
 among them when its branch or record has something to publish. A member whose
 branch holds nothing its push branch lacks is not contacted, so the number of
 remotes a push touches follows what it publishes and not the size of the weave.
+What a remote did to such a branch since the last fetch (deleted it, moved it
+ahead) is reported by `push` once `rwv fetch` has seen it, not before.
 A repo that is contacted is judged again on what was fetched, so a branch
 another machine pushed to first is still refused (`push-branch` `diverged`) and
 never overwritten, and a push to a remote that moved since is rejected by the
