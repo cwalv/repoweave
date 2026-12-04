@@ -3926,7 +3926,8 @@ fn drive(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 cleanup(ctx)?;
                 if source_aligns(ctx) {
                     crate::test_pause::point("aligning-source");
-                    align_after_landing(ctx, &ctx.cwd_ctx);
+                    let moved = source_moved(ctx);
+                    align_after_landing(ctx, &ctx.cwd_ctx, moved.as_deref());
                 }
                 if ctx.verb == op_state::OpVerb::Land && !ctx.retire {
                     record_landed_took_in(ctx)?;
@@ -8755,7 +8756,8 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
 
         crate::test_pause::point("aligning-target");
         let aligning = journal_alignment(ctx, dest_workspace_dir, dest_project_dir)?;
-        align_after_landing(ctx, target_ctx);
+        let moved = target_alignment_moves(ctx, dest_workspace_dir, dest_project_dir);
+        align_after_landing(ctx, target_ctx, moved.as_deref());
         unjournal_unmoved(ctx, dest_workspace_dir, &aligning)?;
     }
     if ctx.switches_primary.is_some() {
@@ -9542,35 +9544,75 @@ fn source_aligns(ctx: &OpContext<'_>) -> bool {
 /// was is reported and fails nothing: a refusal with the choices it judged,
 /// anything else with the `rwv update` that finishes it, naming the project,
 /// since that workspace may present another.
-fn align_after_landing(op: &OpContext<'_>, ctx: &WorkspaceContext) {
+/// The members of the target alignment may move: every member of the
+/// landed project but one standing already at its pin, on its declared
+/// branch, its files there, that the landing neither received nor realigned.
+/// `None` where the landed project or its lock does not read.
+fn target_alignment_moves(
+    ctx: &OpContext<'_>,
+    dest_workspace_dir: &Path,
+    dest_project_dir: &Path,
+) -> Option<Vec<RepoPath>> {
+    let landed = Project::from_dir(dest_project_dir, ctx.cwd_project_name.clone()).ok()?;
+    let lock = landed.lock.as_ref()?;
+    Some(
+        landed
+            .manifest
+            .iter_entries()
+            .filter(|(path, entry)| {
+                let key = RepoKey::Member((*path).clone());
+                let Some(pin) = lock.get_entry(path).map(|entry| entry.version.clone()) else {
+                    return true;
+                };
+                let branch = Some(entry.branch.local_counterpart().as_str().to_owned());
+                ctx.take_in.receiving.contains_key(&key)
+                    || ctx.take_in.realigned.contains(&key)
+                    || !aligned_already(
+                        vcs_for(entry.vcs_type).as_ref(),
+                        &ctx.views,
+                        &dest_workspace_dir.join(path.as_path()),
+                        &pin,
+                        &branch,
+                    )
+            })
+            .map(|(path, _)| path.clone())
+            .collect(),
+    )
+}
+
+/// The members of the source the landing moved or re-pinned: each whose
+/// entry or pin differs between the tip the source composed from and the tip
+/// it now stands on, and each it received; `None` where the primary switches
+/// or that cannot be read, so every member is aligned.
+fn source_moved(op: &OpContext<'_>) -> Option<Vec<RepoPath>> {
+    if op.switches_primary.is_some() {
+        return None;
+    }
+    let before = op.take_in.source_tip.as_ref()?;
+    let now = op
+        .views
+        .head(op.project_vcs.as_ref(), &op.cwd_project_dir)
+        .ok()?;
+    crate::update::changed_between(
+        op.project_vcs.as_ref(),
+        &op.cwd_project_dir,
+        before,
+        now.id(),
+        op.take_in.receiving.keys().filter_map(|key| match key {
+            RepoKey::Member(path) => Some(path.clone()),
+            RepoKey::Project => None,
+        }),
+    )
+}
+
+fn align_after_landing(op: &OpContext<'_>, ctx: &WorkspaceContext, moved: Option<&[RepoPath]>) {
     let views = &op.views;
     let output = if op.handler.emit_text() {
         OutputMode::Text
     } else {
         OutputMode::Json
     };
-    let changed = match (&op.switches_primary, &op.take_in.source_tip) {
-        (None, Some(source_tip)) => {
-            let dir = project_dir(ctx.active_path(), &op.cwd_project_name);
-            views
-                .head(op.project_vcs.as_ref(), &dir)
-                .ok()
-                .and_then(|now| {
-                    crate::update::changed_between(
-                        op.project_vcs.as_ref(),
-                        &dir,
-                        source_tip,
-                        now.id(),
-                        op.take_in.receiving.keys().filter_map(|key| match key {
-                            RepoKey::Member(path) => Some(path.clone()),
-                            RepoKey::Project => None,
-                        }),
-                    )
-                })
-        }
-        _ => None,
-    };
-    let run = crate::update::align_after_landing(views, ctx, op.jobs, output, changed.as_deref());
+    let run = crate::update::align_after_landing(views, ctx, op.jobs, output, moved);
     let left = match run {
         Ok(run) => {
             for placement in run.envelope.placements {
@@ -9756,7 +9798,7 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     };
     let feature = crate::branch::named(vcs, project, &ctx.cwd_project_dir, feature.as_str())?;
     let target = landed_into(ctx, project)?;
-    align_after_landing(ctx, &ctx.cwd_ctx);
+    align_after_landing(ctx, &ctx.cwd_ctx, None);
     if views
         .on(vcs, &ctx.cwd_project_dir)?
         .attached()
