@@ -80,6 +80,15 @@ never overwritten, and a push to a remote that moved since is rejected by the
 remote. A pin the project branch's lock holds that no remote-tracking branch
 reaches fetches its member before the project branch is withheld.
 
+### Work follows what changed, not the weave's size
+
+`rwv workweave delete` and `rwv land --retire` no longer write two unreferenced
+commit objects into each member's store for a checkout that holds nothing to
+keep; a member with edits, conflicts, staged changes or unreached commits still
+gets its restore point. A `switch` that finds a member already detached at the
+commit it is asked to detach at, or already on the branch it is asked to switch
+to at that branch's tip, leaves its HEAD, index and reflog as they are.
+
 ### Upgrade: from 0.26.x to this release
 
 [Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds for a weave 0.26.0 or 0.26.1 made.
