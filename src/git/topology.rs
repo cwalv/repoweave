@@ -112,26 +112,35 @@ mod tests {
     #[test]
     fn an_answer_is_asked_again_once_the_git_entry_reads_differently() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("repo");
-        std::fs::create_dir(&dir).unwrap();
-        git(&dir, &["init", "-q"]);
-        let first = of(&dir).unwrap();
-        assert_eq!(
-            first.git_dir,
-            CanonicalPath::of(&dir.join(".git")).as_path()
-        );
-
-        std::fs::remove_dir_all(dir.join(".git")).unwrap();
-        let separate = tmp.path().join("separate");
+        let main = tmp.path().join("main");
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "-q", "--initial-branch=main"]);
         git(
-            &dir,
+            &main,
             &[
-                "init",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
                 "-q",
-                &format!("--separate-git-dir={}", separate.display()),
+                "--allow-empty",
+                "-m",
+                "i",
             ],
         );
-        let second = of(&dir).unwrap();
-        assert_eq!(second.git_dir, CanonicalPath::of(&separate).as_path());
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        for (dir, branch) in [(&a, "a"), (&b, "b")] {
+            git(
+                &main,
+                &["worktree", "add", "-q", "-b", branch, dir.to_str().unwrap()],
+            );
+        }
+        let first = of(&a).unwrap();
+        assert!(first.git_dir.ends_with("worktrees/a"));
+
+        std::fs::copy(b.join(".git"), a.join(".git")).unwrap();
+        let second = of(&a).unwrap();
+        assert!(second.git_dir.ends_with("worktrees/b"));
     }
 }
