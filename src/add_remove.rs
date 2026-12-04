@@ -1389,8 +1389,8 @@ fn run_add_from_local_path(
              give it an absolute URL (`git -C {dir_word} remote set-url {remote} <url>`) and \
              re-run `rwv member add --adopt {adopted_word}`",
             dir = clone_dir.display(),
-            dir_word = crate::workspace::quoted(&clone_dir),
-            adopted_word = crate::workspace::quoted(&adopted),
+            dir_word = crate::workspace::quoted(clone_dir),
+            adopted_word = crate::workspace::quoted(adopted),
             remote = url_remote,
         ),
     };
