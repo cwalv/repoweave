@@ -213,9 +213,10 @@ fn resolve_workweave_flag(
             "'-w {raw}' contains a path separator — it looks like a path, not a workweave name.\n\
              \n\
              To address a workweave by path, use -C with the full path to its directory:\n\
-             \n  rwv -C {raw} <verb>\n\
+             \n  rwv -C {word} <verb>\n\
              \n\
-             To address by name, pass <project>--<name> with no separators."
+             To address by name, pass <project>--<name> with no separators.",
+            word = crate::path_spelling::command_word(Path::new(raw))
         );
     }
     // If the argument exists on disk as a path, the operator probably meant -C.
@@ -225,9 +226,10 @@ fn resolve_workweave_flag(
             "'-w {raw}' exists on disk as a path.\n\
              \n\
              To address a workweave by path, use -C:\n\
-             \n  rwv -C {raw} <verb>\n\
+             \n  rwv -C {word} <verb>\n\
              \n\
-             To address by name, pass <project>--<name> (bare name, no path separators)."
+             To address by name, pass <project>--<name> (bare name, no path separators).",
+            word = crate::path_spelling::command_word(Path::new(raw))
         );
     }
 

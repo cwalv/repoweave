@@ -96,8 +96,8 @@ fn refuses_up_front(
     if crate::op_state::read_owner(workspace)?.is_some() {
         return Ok(Some(format!(
             "an operation stands there: `rwv -C {} sync --continue` or `rwv -C {} abort` first",
-            workspace.display(),
-            workspace.display()
+            crate::workspace::quoted(workspace),
+            crate::workspace::quoted(workspace)
         )));
     }
     let vcs = project_vcs();

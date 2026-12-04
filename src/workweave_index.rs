@@ -220,7 +220,7 @@ fn no_store(primary_root: &Path, project: &ProjectName, doing: &str) -> anyhow::
              (git: `git -C {dir} init`, `git -C {dir} add -A`, then \
              `git -C {dir} commit -m init`), then re-run.",
             dir.display(),
-            dir = dir.display()
+            dir = crate::workspace::quoted(&dir)
         ),
     )
 }

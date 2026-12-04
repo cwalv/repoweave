@@ -1050,3 +1050,39 @@ fn a_relative_remote_is_reported_by_name() {
     assert!(!json.contains("remote-url-mismatch"), "{json}");
     common::assert_no_new_findings(&ws, &findings_before);
 }
+
+#[cfg(unix)]
+#[test]
+fn the_relative_remote_repair_runs_as_printed_from_any_directory_in_a_spaced_path() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_primary(&tmp.path().join("a weave"));
+    let repo_abs = ws.join("github/myorg/myrepo");
+    init_repo(&repo_abs);
+    add_remote(&repo_abs, "origin", "../../up.git");
+    write_manifest(
+        &ws,
+        "my-project",
+        &[(
+            "github/myorg/myrepo",
+            "https://github.com/myorg/myrepo.git",
+            "owned",
+        )],
+    );
+
+    let (text, _) = doctor_text_and_json(&ws);
+    let advised = common::advised_command(&text, "git -C");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let ran = std::process::Command::new("sh")
+        .args(["-c", &advised])
+        .current_dir(&elsewhere)
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "`{advised}` did not run as printed from another directory: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let (_, json) = doctor_text_and_json(&ws);
+    assert!(!json.contains("relative-remote"), "{json}");
+}

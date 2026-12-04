@@ -1386,11 +1386,12 @@ fn run_add_from_local_path(
             RefusalKind::NoRemoteUrl,
             "'{dir}' records its {remote} remote as the relative path '{path}', which git \
              reads from each checkout's own directory, so it names no one URL to record; \
-             give it an absolute URL (`git -C {dir} remote set-url {remote} <url>`) and \
-             re-run `rwv member add --adopt {adopted}`",
+             give it an absolute URL (`git -C {dir_word} remote set-url {remote} <url>`) and \
+             re-run `rwv member add --adopt {adopted_word}`",
             dir = clone_dir.display(),
+            dir_word = crate::workspace::quoted(&clone_dir),
+            adopted_word = crate::workspace::quoted(&adopted),
             remote = url_remote,
-            adopted = adopted.display(),
         ),
     };
 
@@ -2163,7 +2164,7 @@ pub fn run_add_new(
                         "rwv member add: repo at {} stands on no branch right after creation; \
                      inspect with `git -C {} status` before retrying `rwv member add {} --new`",
                         dest.display(),
-                        dest.display(),
+                        crate::workspace::quoted(&dest),
                         address
                     ))
                 }

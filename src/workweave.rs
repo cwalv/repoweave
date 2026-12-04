@@ -914,8 +914,9 @@ impl<'v> CreateRollbackGuard<'v> {
                         );
                         failures.push(format!(
                             "branch {found} in {repo} — delete manually with: \
-                             git -C {repo} branch -D {found}",
+                             git -C {word} branch -D {found}",
                             repo = store.display(),
+                            word = crate::workspace::quoted(&store),
                         ));
                     }
                 }
@@ -928,9 +929,10 @@ impl<'v> CreateRollbackGuard<'v> {
                     _ => failures.push(format!(
                         "branch {found} in {repo} holds commits past the revision rwv created \
                          it at ({at}); left in place — inspect it with \
-                         `git -C {repo} log {found}` and delete it by hand if it holds \
+                         `git -C {word} log {found}` and delete it by hand if it holds \
                          nothing",
                         repo = store.display(),
+                        word = crate::workspace::quoted(&store),
                         at = found.start().display_str(),
                     )),
                 },
@@ -6441,8 +6443,12 @@ mod tests {
     /// A primary weave holding one project and one repo with a commit.
     /// Returns `(tempdir, primary_root, project, store)`.
     fn weave() -> (tempfile::TempDir, PathBuf, ProjectName, PathBuf) {
+        weave_named("ws")
+    }
+
+    fn weave_named(primary_dir: &str) -> (tempfile::TempDir, PathBuf, ProjectName, PathBuf) {
         let tmp = crate::tempdir().unwrap();
-        let primary = tmp.path().join("ws");
+        let primary = tmp.path().join(primary_dir);
         let project = ProjectName::new("web-app").unwrap();
         std::fs::create_dir_all(primary.join("projects/web-app")).unwrap();
         let store = primary.join("github/org/repo");
@@ -6661,6 +6667,59 @@ mod tests {
             git(&store, &["rev-parse", &name.to_string()]),
             moved_tip,
             "a ref that moved since its birth must survive rollback"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_rollback_line_for_a_moved_ref_runs_as_printed_for_a_store_path_with_a_space() {
+        let (_tmp, primary, project, store) = weave_named("ws with space");
+        let name = minted(&project);
+        let at = crate::views::Views::new()
+            .head(&*git_vcs(), &store)
+            .unwrap();
+        let found = FoundBranch::minted(store.clone(), &name, at);
+
+        let dest = primary.join("wt");
+        let origin = crate::vcs::create_on(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &found,
+            &dest,
+            crate::vcs::CheckoutFiles::Written,
+            None,
+        )
+        .unwrap();
+        std::fs::write(dest.join("later"), "committed after the birth").unwrap();
+        git(&dest, &["add", "."]);
+        git(&dest, &["commit", "-m", "later"]);
+        remove_linked(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &store,
+            &dest,
+            None,
+        )
+        .unwrap();
+
+        let views = &crate::views::Views::new();
+        let mut g = guard_for(&primary, views);
+        g.record_ref_attempt(found, RefBirth::from(origin));
+        let failures = g.undo_ref_births();
+
+        let line = failures[0]
+            .split('`')
+            .nth(1)
+            .unwrap_or_else(|| panic!("no command is printed in {failures:?}"));
+        assert!(line.starts_with("git -C "), "{line}");
+        let ran = std::process::Command::new("sh")
+            .args(["-c", line])
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success() && !ran.stdout.is_empty(),
+            "`{line}` did not run as printed: {}",
+            String::from_utf8_lossy(&ran.stderr)
         );
     }
 

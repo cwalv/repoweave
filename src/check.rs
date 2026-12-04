@@ -8702,6 +8702,7 @@ impl CollapsedClass {
 /// `CheckViolation` and carries every record.
 fn violations_to_issues(
     violations: Vec<CheckViolation>,
+    workspace_dir: &Path,
     token_of: impl Fn(&CheckViolation) -> String,
 ) -> Vec<ReportLine> {
     use crate::integration::Severity;
@@ -8722,7 +8723,7 @@ fn violations_to_issues(
             None => itemized.push(v),
         }
     }
-    let mut lines = itemized_violations_to_issues(itemized, token_of);
+    let mut lines = itemized_violations_to_issues(itemized, workspace_dir, token_of);
     lines.extend(
         counts
             .into_iter()
@@ -8739,13 +8740,14 @@ fn violations_to_issues(
 /// json-only carve-out below).
 fn itemized_violations_to_issues(
     violations: Vec<CheckViolation>,
+    workspace_dir: &Path,
     token_of: impl Fn(&CheckViolation) -> String,
 ) -> Vec<ReportLine> {
     violations
         .into_iter()
         .filter_map(|v| {
             let token = token_of(&v);
-            v.into_text_issue().map(|issue| ReportLine { token, issue })
+            v.into_text_issue(workspace_dir).map(|issue| ReportLine { token, issue })
         })
         .collect()
 }
@@ -8753,7 +8755,7 @@ fn itemized_violations_to_issues(
 impl CheckViolation {
     /// This finding as its own line of the text report, or `None` for the one
     /// kind only `--json` carries.
-    pub fn into_text_issue(self) -> Option<Issue> {
+    pub fn into_text_issue(self, workspace_dir: &Path) -> Option<Issue> {
         let v = self;
         // A foreign-primary marker that resolves to a different, valid
         // workspace is expected under a shared workweave container and
@@ -9432,8 +9434,9 @@ impl CheckViolation {
                     "{project}: {repo}: the clone records its `{remote}` remote as the \
                          relative path `{path}`, which git reads from each checkout's own \
                          directory, so the member's workweave checkouts reach other remotes \
-                         than this one (report-only; record an absolute URL: `git -C {repo} \
+                         than this one (report-only; record an absolute URL: `git -C {checkout} \
                          remote set-url {remote} {url}`)",
+                    checkout = crate::workspace::quoted(&workspace_dir.join(repo.as_path())),
                     url = manifest_remote.as_deref().unwrap_or("<url>"),
                 ),
                 ProvenanceKind::UnresolvableUrl { manifest_url } => format!(
@@ -14803,9 +14806,9 @@ fn text_report(
         ViolationOutput::from_violation(v.clone(), workspace_dir, workweave_dirs).token()
     };
     let mut lines = if findings.filtered {
-        itemized_violations_to_issues(findings.violations, token_of)
+        itemized_violations_to_issues(findings.violations, workspace_dir, token_of)
     } else {
-        violations_to_issues(findings.violations, token_of)
+        violations_to_issues(findings.violations, workspace_dir, token_of)
     };
     let issues = fix_errors
         .0
@@ -15481,7 +15484,7 @@ mod misnamed_dir_text_tests {
                 detail: "the marker names no project".to_owned(),
             },
         };
-        let text = finding.into_text_issue().unwrap().message.to_string();
+        let text = finding.into_text_issue(Path::new("/ws")).unwrap().message.to_string();
         assert!(
             text.contains("remove the directory, which deletes every checkout in it"),
             "{text}"

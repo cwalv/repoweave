@@ -76,7 +76,7 @@ use std::collections::HashMap;
 const JSON_ONLY_BY_DESIGN: &[&str] = &["workweave-tree-integrity/foreign-primary-other-workspace"];
 
 fn renders_as_text(v: CheckViolation) -> bool {
-    v.into_text_issue().is_some()
+    v.into_text_issue(std::path::Path::new("/ws")).is_some()
 }
 
 fn renders_as_json(v: CheckViolation) -> bool {

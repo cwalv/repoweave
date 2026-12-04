@@ -1631,7 +1631,10 @@ fn manifest_repo_failure_message(
                             .replace("<checkout>", &crate::workspace::quoted(&conflict.checkout)),
                         &conflict.files,
                     );
-                    format!("  cd {checkout}\n{hint}\n")
+                    format!(
+                        "  cd {}\n{hint}\n",
+                        crate::workspace::quoted(&conflict.checkout)
+                    )
                 }
             }
         })
@@ -1710,6 +1713,7 @@ fn phase1_or_phase3_failure_message(
     let abort = op_state::abort_command_at(owner);
     let phase_label = phase.label();
     let repo_display = cwd_project_dir.display();
+    let repo_word = crate::workspace::quoted(cwd_project_dir);
     match live_conflict {
         Some(op) => {
             let hint = fill_files(
@@ -1724,7 +1728,7 @@ fn phase1_or_phase3_failure_message(
                 "{verb} failed in {phase_label} (see error above).\n\
                  \n\
                  Resolve the conflict in {repo_display}:\n\
-                   cd {repo_display}\n\
+                   cd {repo_word}\n\
                  {hint}\n\
                  then resume (repos already composed are left as they are):\n\
                    {resume}\n\
@@ -1781,12 +1785,13 @@ fn per_conflict_bail_message(
     let resume = op_state::resume_command_at(verb, owner);
     let abort = op_state::abort_command_at(owner);
     let repo_display = repo.display();
+    let repo_word = crate::workspace::quoted(repo);
     let entries: String = entries.iter().map(|line| format!("{line}\n")).collect();
     format!(
         "{verb} hit a conflict in {repo_display} during {op_label} ({detail}).\n\
          \n\
          To resolve:\n\
-           cd {repo_display}\n\
+           cd {repo_word}\n\
          {hint}\
          {entries}\
          then resume (repos already composed are left as they are):\n\
@@ -14637,7 +14642,7 @@ fn report_line(
                     named.clone(),
                     format!(
                         "finish or put back that write first:\n\trwv doctor --fix -C {shown}",
-                        shown = dir.display()
+                        shown = crate::workspace::quoted(dir)
                     ),
                 ));
             }
