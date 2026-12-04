@@ -531,7 +531,7 @@ ref, reflog line, object or file there; a verb that reads members starts at most
 reads none starts none; a verb scoped to one seat or project starts none in a
 sibling seat or another project. Wall time is printed per verb and never
 asserted, so a loaded host cannot redden the stage. A count above its target
-must be listed in `EXCEPTIONS`, a table of bead, verb, metric and the most that
+must be listed in `EXCEPTIONS`, a table of issue, verb, metric and the most that
 count may be today; the stage prints the table, fails when a count passes its
 listed ceiling, and fails when a listed count is back within its target, so a
 fix that lands removes its entry. `--baseline` prints every count above its

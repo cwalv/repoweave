@@ -34,7 +34,7 @@ ALL_WRITES = ("refs_unch", "reflog_unch", "objects_unch", "files_unch", "index_u
 
 NET_COMMANDS = {"fetch", "ls-remote", "push", "clone", "pull", "fetch-pack", "send-pack"}
 
-# (bead, verb, metric, most the count may be today)
+# (issue, verb, metric, most the count may be today)
 EXCEPTIONS = [
     ("rwv-bvrh", "status", "procs_unch", 435),
     ("rwv-yyfm", "status", "procs_other_proj", 26),
@@ -555,8 +555,8 @@ def targets(fx, verb):
 
 def judge(fx, verb, counts, exit_code):
     failures = []
-    excepted = {(bead, m): allowed for bead, v, m, allowed in EXCEPTIONS if v == verb.name}
-    entries = {m: (bead, allowed) for (bead, m), allowed in excepted.items()}
+    excepted = {(issue, m): allowed for issue, v, m, allowed in EXCEPTIONS if v == verb.name}
+    entries = {m: (issue, allowed) for (issue, m), allowed in excepted.items()}
     for metric, target in targets(fx, verb).items():
         got = counts[metric]
         entry = entries.get(metric)
@@ -565,11 +565,11 @@ def judge(fx, verb, counts, exit_code):
                 failures.append("%s %s: exception %s lists a metric this verb's contract leaves unbounded" % (verb.name, metric, entry[0]))
             continue
         if entry:
-            bead, allowed = entry
+            issue, allowed = entry
             if got <= target:
-                failures.append("%s %s: %d is within the target %d, so the exception for %s is stale; remove it" % (verb.name, metric, got, target, bead))
+                failures.append("%s %s: %d is within the target %d, so the exception for %s is stale; remove it" % (verb.name, metric, got, target, issue))
             elif got > allowed:
-                failures.append("%s %s: %d exceeds the %d that %s allows" % (verb.name, metric, got, allowed, bead))
+                failures.append("%s %s: %d exceeds the %d that %s allows" % (verb.name, metric, got, allowed, issue))
         elif got > target:
             failures.append("%s %s: %d exceeds the target %d and no exception covers it" % (verb.name, metric, got, target))
     return failures
@@ -617,9 +617,9 @@ def main():
     shutil.rmtree(fx.root, ignore_errors=True)
     if args.baseline:
         print("\n".join(baseline))
-    print("\nknown exceptions (bead, verb, metric, allowed today):")
-    for bead, verb, metric, allowed in EXCEPTIONS:
-        print("  %s\t%s\t%s\t<= %d" % (bead, verb, metric, allowed))
+    print("\nknown exceptions (issue, verb, metric, allowed today):")
+    for issue, verb, metric, allowed in EXCEPTIONS:
+        print("  %s\t%s\t%s\t<= %d" % (issue, verb, metric, allowed))
     if failures:
         print("\nSCALE-MATRIX: %d failure(s); scratch kept at %s" % (len(failures), out), file=sys.stderr)
         for failure in failures:
