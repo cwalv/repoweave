@@ -2670,6 +2670,10 @@ impl Vcs for GitVcs {
                 crate::vcs::Including::Ignored => "stash push --all".to_owned(),
             },
             Action::TakeOutOfNextCommit(paths) => format!("restore --staged -- {}", words(paths)),
+            Action::PutBackCommitted(paths) => format!(
+                "restore --source=HEAD --staged --worktree -- {}",
+                words(paths)
+            ),
             Action::CopyCommits {
                 ids,
                 of_merges,

@@ -57,6 +57,33 @@ fn describe_state(dirs: &[&Path]) -> Vec<String> {
         .collect()
 }
 
+/// The command in backticks in `said` that holds `holding`, run as printed
+/// from `from`.
+fn run_printed(said: &str, holding: &str, from: &Path) {
+    let line = said
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|span| span.contains(holding))
+        .unwrap_or_else(|| panic!("no printed command holding `{holding}` in:\n{said}"));
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match words[0] {
+        "rwv" => {
+            cli::succeed(&words[1..], from);
+        }
+        "git" => {
+            common::git_in(from, &words[1..]);
+        }
+        other => panic!("`{line}` runs `{other}`, neither rwv nor git"),
+    }
+}
+
+fn pins(project: &Path) -> usize {
+    let lock: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(project.join("rwv.lock")).unwrap()).unwrap();
+    lock["repositories"].as_object().unwrap().len()
+}
+
 fn assert_refused(out: &std::process::Output, label: &str, kind: Damage) {
     let said = cli::describe(out);
     assert!(!out.status.success(), "{label}: {said}");
@@ -64,7 +91,11 @@ fn assert_refused(out: &std::process::Output, label: &str, kind: Damage) {
         Damage::Newer => {
             said.contains("written by a newer rwv than this one") && said.contains("upgrade")
         }
-        Damage::Truncated => said.contains("does not parse") && said.contains("rwv lock --commit"),
+        Damage::Truncated => {
+            said.contains("does not parse")
+                && (said.contains("lock --commit --project app")
+                    || said.contains("no project checkout stands on that commit"))
+        }
     };
     assert!(named, "{label}: {said}");
 }
@@ -134,6 +165,22 @@ fn a_cherry_pick_refuses_a_newer_rwvs_lock_on_either_side_as(kind: Damage) {
         assert_refused(&out, newer, kind);
         assert_eq!(describe_state(&refs), before, "{newer}");
         assert!(!seat.join(".rwv-op").exists(), "{newer}");
+
+        if let Damage::Truncated = kind {
+            let said = cli::describe(&out);
+            match newer {
+                "ours" => {
+                    run_printed(&said, "lock --commit", &seat);
+                    assert_eq!(pins(&seat.join("projects/app")), 0, "{said}");
+                    let again = cli::describe(&cli::run(&["cherry-pick", "main"], &seat));
+                    assert!(!again.contains("does not parse"), "{again}");
+                }
+                _ => assert!(
+                    said.contains("no project checkout stands on that commit"),
+                    "{said}"
+                ),
+            }
+        }
     }
 }
 
@@ -164,6 +211,14 @@ fn a_sync_refuses_a_newer_rwvs_lock_on_the_branch_it_takes_in_as(kind: Damage) {
         assert_refused(&out, history, kind);
         assert_eq!(describe_state(&refs), before, "{history}");
         assert!(!seat.join(".rwv-op").exists(), "{history}");
+
+        if let Damage::Truncated = kind {
+            let said = cli::describe(&out);
+            assert!(said.contains("pinning nothing"), "{history}: {said}");
+            run_printed(&said, "lock --commit", &seat);
+            assert_eq!(pins(&project), 0, "{history}: the mended lock pins nothing");
+            cli::succeed(&["sync"], &seat);
+        }
     }
 }
 
@@ -191,6 +246,17 @@ fn a_member_verb_refuses_a_newer_rwvs_lock_at_head_under_a_working_lock_that_rea
 
         assert_refused(&out, &args.join(" "), kind);
         assert_eq!(describe_state(&[&project]), before, "{args:?}");
+
+        if let Damage::Truncated = kind {
+            let said = cli::describe(&out);
+            run_printed(&said, "lock --commit", &root);
+            assert_eq!(
+                pins(&project),
+                1,
+                "{args:?}: the working lock's pin is committed"
+            );
+            cli::succeed(args, &root);
+        }
     }
 }
 
@@ -223,30 +289,39 @@ fn a_member_verb_refuses_a_newer_rwvs_lock_at_head_under_a_working_lock_that_rea
 }
 
 /// A verb that keeps the pins it does not touch reads the working lock as it
-/// stands: a truncated one refuses, naming `rwv lock --commit`, which writes
-/// it afresh and is not refused.
+/// stands: a truncated one refuses, naming first the restore of the lock HEAD
+/// holds, which keeps its pins, then `rwv lock --commit`, which writes it
+/// afresh pinning nothing. Each runs as printed.
 #[test]
-fn a_member_verb_refuses_a_truncated_working_lock_and_lock_still_mends_it() {
-    for args in [
-        &["member", "pin", MEMBER, "HEAD"][..],
-        &["member", "set-branch", MEMBER, "dev", "--new"],
-        &["member", "remove", MEMBER],
-    ] {
-        let w = common::build_workspace("app", &[(MEMBER, "owned")]);
-        let root = w.workspace.clone();
-        let project = root.join("projects/app");
-        damage(&project, Damage::Truncated);
-        let before = describe_state(&[&project]);
+fn a_member_verb_refuses_a_truncated_working_lock_and_each_printed_mend_runs() {
+    for (mend, kept) in [("restore", 1), ("lock --commit", 0)] {
+        for args in [
+            &["member", "pin", MEMBER, "HEAD"][..],
+            &["member", "set-branch", MEMBER, "dev", "--new"],
+            &["member", "remove", MEMBER],
+        ] {
+            let w = common::build_workspace("app", &[(MEMBER, "owned")]);
+            let root = w.workspace.clone();
+            let project = root.join("projects/app");
+            damage(&project, Damage::Truncated);
+            let before = describe_state(&[&project]);
 
-        let out = cli::run(args, &root);
+            let out = cli::run(args, &root);
 
-        assert_refused(&out, &args.join(" "), Damage::Truncated);
-        assert_eq!(describe_state(&[&project]), before, "{args:?}");
+            assert_refused(&out, &args.join(" "), Damage::Truncated);
+            assert_eq!(describe_state(&[&project]), before, "{args:?}");
+            let said = cli::describe(&out);
+            let restore = said.find("restore").expect("the restore is named");
+            let lock = said.find("lock --commit").expect("the lock is named");
+            assert!(restore < lock, "{args:?}: the lossless mend first: {said}");
+            assert!(said.contains("pinning nothing"), "{args:?}: {said}");
 
-        cli::succeed(&["lock", "--commit"], &root);
-        repoweave::manifest::LockFile::from_json_str(
-            &std::fs::read_to_string(project.join("rwv.lock")).unwrap(),
-        )
-        .unwrap_or_else(|e| panic!("{args:?}: the lock written afresh parses: {e:#}"));
+            run_printed(&said, mend, &root);
+            assert_eq!(pins(&project), kept, "{mend} {args:?}");
+            if kept == 0 {
+                cli::succeed(&["member", "pin", MEMBER, "HEAD"], &root);
+            }
+            cli::succeed(args, &root);
+        }
     }
 }

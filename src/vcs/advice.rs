@@ -79,6 +79,9 @@ pub enum Action {
     /// Make the paths' next-commit version their commit's again, keeping
     /// the files.
     TakeOutOfNextCommit(Args),
+    /// Make the paths, in the files and in the next commit, what the commit
+    /// the checkout stands on holds, dropping their edits.
+    PutBackCommitted(Args),
     /// Copy the commits at `ids` onto the branch the checkout stands on, each
     /// a merge taken against its first parent where `of_merges`; run in
     /// `into`, else in the checkout.
@@ -178,6 +181,9 @@ impl Action {
             }
             Action::TakeOutOfNextCommit(_) => {
                 "make the paths' next-commit version their commit's again"
+            }
+            Action::PutBackCommitted(_) => {
+                "make the paths what the checkout's commit holds, dropping their edits"
             }
             Action::CopyCommits { .. } => "copy the commits onto the branch",
             Action::UndoCommits(_) => "add commits undoing the commits",

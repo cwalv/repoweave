@@ -862,6 +862,7 @@ pub(crate) fn read_lock_to_recompute(
 #[derive(Clone, Copy)]
 pub(crate) enum LockSite<'a> {
     Checkout,
+    Head,
     Commit(&'a crate::vcs::CommitId),
 }
 
@@ -898,20 +899,88 @@ pub(crate) fn lock_held(
     let cause = e.root_cause();
     let said = match site {
         LockSite::Checkout => format!(
-            "rwv.lock does not parse: {cause}; `rwv lock --commit` rewrites it from the checkouts"
+            "rwv.lock does not parse: {cause}; {}",
+            mends(project_dir, &project)
         ),
-        LockSite::Commit(commit) => format!(
-            "rwv.lock at commit {commit} does not parse: {cause}; where that commit is the \
-             checkout's HEAD `rwv lock --commit` rewrites it from the checkouts, and no verb \
-             rewrites an earlier commit, so the operation needs a branch whose commits hold a \
-             lock that parses"
+        LockSite::Head => format!(
+            "rwv.lock at HEAD does not parse: {cause}; {}",
+            mends(project_dir, &project)
         ),
+        LockSite::Commit(commit) => match checkout_on(project_dir, commit) {
+            Some(checkout) => format!(
+                "rwv.lock at commit {commit} does not parse: {cause}; the project checkout {} \
+                 stands on that commit, and there {}",
+                crate::workspace::quoted(&checkout),
+                mends(&checkout, &project)
+            ),
+            None => format!(
+                "rwv.lock at commit {commit} does not parse: {cause}; no project checkout \
+                 stands on that commit, and no verb rewrites a commit none stands on, so the \
+                 operation needs a branch whose commits hold a lock that parses"
+            ),
+        },
     };
     Err(crate::diagnosis::State::UnparseableProjectMalformed
         .of(crate::workspace::project_rel_path(&project))
         .listing([said.as_str()])
         .judge(project_vcs().as_ref())
         .refused())
+}
+
+/// What mends the lock of the project checkout at `project_dir`, by which of
+/// its working lock and the lock its HEAD holds parse.
+fn mends(project_dir: &Path, project: &crate::manifest::ProjectName) -> String {
+    let parses = |text: Option<String>| text.is_some_and(|t| LockFile::from_json_str(&t).is_ok());
+    let working = parses(LockFile::path_in(project_dir).read_to_string().ok());
+    let committed = parses(head_lock_text(&crate::views::Views::new(), project_dir));
+    let workspace = crate::workspace::WorkspaceContext::resolve_unbound(project_dir).map_or_else(
+        |_| project_dir.to_path_buf(),
+        |ctx| ctx.active_path().to_path_buf(),
+    );
+    let lock =
+        crate::workspace::rwv_line(&workspace, &format!("lock --commit --project {project}"));
+    let afresh = format!(
+        "`{lock}` writes it afresh, pinning nothing, and each member is then pinned again with \
+         `rwv member pin`"
+    );
+    match (working, committed) {
+        (true, _) => format!("`{lock}` commits the working lock, which parses, keeping its pins"),
+        (false, true) => format!(
+            "`{}` puts back the lock HEAD holds, keeping its pins, or {afresh}",
+            crate::vcs::spelled_in(
+                project_vcs().as_ref(),
+                crate::vcs::Action::PutBackCommitted(&[LockFile::FILE_NAME]),
+                project_dir,
+            )
+        ),
+        (false, false) => afresh,
+    }
+}
+
+/// The checkout of the project repo at `project_dir`'s store that stands on
+/// `commit`, where one does.
+fn checkout_on(project_dir: &Path, commit: &crate::vcs::CommitId) -> Option<PathBuf> {
+    let view = crate::views::Views::new()
+        .store(project_vcs().as_ref(), project_dir)
+        .ok()?;
+    view.checkout_dirs().into_iter().find(|dir| {
+        dir.is_dir()
+            && view
+                .commit_recorded_at(dir)
+                .is_some_and(|at| at.id() == commit)
+    })
+}
+
+fn head_lock_text(views: &crate::views::Views, project_dir: &Path) -> Option<String> {
+    let vcs = project_vcs();
+    let head = views.head(vcs.as_ref(), project_dir).ok()?;
+    views
+        .store_handle(vcs.as_ref(), project_dir)
+        .ok()?
+        .history()
+        .text(head.id(), LockFile::FILE_NAME)
+        .ok()
+        .flatten()
 }
 
 /// Refuse, before a verb writes anything, a project lock, working or at HEAD,
@@ -928,16 +997,12 @@ pub(crate) fn refuse_unreadable_committed_lock(
     views: &crate::views::Views,
     project_dir: &Path,
 ) -> anyhow::Result<()> {
-    let vcs = project_vcs();
-    let Ok(head) = views.head(vcs.as_ref(), project_dir) else {
-        return Ok(());
-    };
-    let text = views
-        .store_handle(vcs.as_ref(), project_dir)
-        .ok()
-        .and_then(|store| store.history().text(head.id(), LockFile::FILE_NAME).ok())
-        .flatten();
-    lock_held(text.as_deref(), project_dir, LockSite::Checkout).map(|_| ())
+    lock_held(
+        head_lock_text(views, project_dir).as_deref(),
+        project_dir,
+        LockSite::Head,
+    )
+    .map(|_| ())
 }
 
 /// Refuse a detached workspace or project repo: there is no branch to record
