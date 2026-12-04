@@ -3960,7 +3960,7 @@ mod tests {
         let (source, target) = (place("src"), place("tgt"));
         let record = format!(
             r#"{{
-  "schema": 9,
+  "schema": 10,
   "release": "{release}",
   "id": "1779769917405921588",
   "verb": "land",
@@ -4151,7 +4151,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4179,7 +4179,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4201,7 +4201,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 9, "release": "0.0.0", "take_in": null
+  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
 }}
 "#
         )

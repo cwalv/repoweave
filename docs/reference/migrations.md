@@ -103,9 +103,9 @@ left anywhere in the weave.
 
 ### `op-record-schema`
 
-**Written by** rwv 0.6.0 to 0.26.1. **Waits on** `marker-name`, `index-path`.
+**Written by** rwv 0.6.0 to 0.27.2. **Waits on** `marker-name`, `index-path`.
 
-**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, a lease with no schema.
+**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in an earlier schema, a lease with no schema.
 
 **Why it changed.** An operation record is read only by the release that wrote its schema: this release can neither resume an earlier one nor roll it back, so what it holds is released by discarding it.
 

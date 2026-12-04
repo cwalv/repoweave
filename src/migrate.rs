@@ -98,7 +98,7 @@ impl Arm {
             Arm::DiscardUnrecognized => (Release(0, 27, 1), Release(0, 27, 1)),
             Arm::LockDriver => (Release(0, 13, 0), Release(0, 25, 0)),
             Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 26, 1)),
-            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 26, 1)),
+            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 27, 2)),
             Arm::StartingStateRefs => (Release(0, 5, 0), Release(0, 25, 0)),
             Arm::BranchRecords => (Release(0, 9, 0), Release(0, 25, 0)),
             Arm::HistoryUnset => (Release(0, 17, 0), Release(0, 26, 1)),
@@ -239,7 +239,7 @@ impl Arm {
             },
             Arm::OpRecordSchema => &ArmEntry {
                 state: "A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier \
-                        release wrote: a record with no schema or in schema 8, a lease with \
+                        release wrote: a record with no schema or in an earlier schema, a lease with \
                         no schema.",
                 why: "An operation record is read only by the release that wrote its schema: \
                       this release can neither resume an earlier one nor roll it back, so \

@@ -2,9 +2,6 @@ use super::{content, locate, Arm, Earlier, Standing, Unmigrated};
 use crate::op_state::{discard_unreadable_record_at, LeaseRecord, OwnerRecord};
 use std::path::{Path, PathBuf};
 
-/// The schema 0.26 wrote its operation records in.
-const PREVIOUS_RECORD_SCHEMA: u64 = 8;
-
 fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
     match serde_json::from_str(json).ok()? {
         serde_json::Value::Object(held) => Some(held),
@@ -22,9 +19,11 @@ fn names(held: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> bo
 pub(super) fn recognizes_record(json: &str) -> bool {
     object(json).is_some_and(|held| {
         names(&held, &["id", "verb"])
-            && held
-                .get("schema")
-                .is_none_or(|schema| schema.as_u64() == Some(PREVIOUS_RECORD_SCHEMA))
+            && held.get("schema").is_none_or(|schema| {
+                schema
+                    .as_u64()
+                    .is_some_and(|schema| schema < u64::from(crate::op_state::OP_RECORD_SCHEMA))
+            })
     })
 }
 
