@@ -424,25 +424,22 @@ raising priority takes privilege. `RWV_GATE_SLOTS`, `RWV_GATE_LANE` and
 `RWV_GATE_SLOT_DIR` set are refused, naming `RWV_GATE_NICE`. Named tiers split
 the script:
 
-- `scripts/ci-local.sh --tier=inner` runs `fmt`, `clippy`, `model-build`, `doc`,
-  `drift` and `test-inner`, the suite without the binaries
-  `INNER_EXCLUDED_BINARIES` names (`scenario`, `kill_matrix`, `tool_matrix`); a test pins that
-  each name is a real binary. Its last line names the tier.
 - `scripts/ci-local.sh --tier=fixup --reuses=<sha>` runs `fmt`, `clippy`,
   `model-build`, `doc` and `drift` and no suite, for a commit that changes
   only lint, formatting or comments (or is clippy's own `--fix` output) on a
   parent that passed a seat tier. The reuse of that parent's suite result is
-  the caller's judgment; the line names the parent, and the landing tier's
+  the caller's judgment; the line names the parent, and the full gate's
   whole-suite run is the backstop.
-- `scripts/ci-local.sh --tier=seat` runs the stages a change is most likely
-  to redden and the ones whose output it must commit — `fmt`, `clippy`,
-  `model-build`, `doc`, `drift`, `test` and `no-test-pause` — for iterating on
-  a change in its own checkout. `model-build` checks and lints
-  the model crate across all targets, its example binary included, which no
-  test stage builds.
-- `scripts/ci-local.sh --tier=landing` runs exactly the default stages seat
-  skips — `windows`, `apple` and `test-ambient-autocrlf`, two cross-target
-  checks and a second whole-suite run — once per landing.
+- `scripts/ci-local.sh --tier=seat` runs `fmt`, `clippy`, `model-build`,
+  `doc`, `drift`, `test-inner` and `no-test-pause`, for a seat that reports
+  before landing. `test-inner` is the suite without the binaries
+  `TEST_INNER_EXCLUDED_BINARIES` names (`scenario`, `kill_matrix`,
+  `tool_matrix`); a test pins that each name is a real binary and that the
+  seat tier runs none of them. `model-build` checks and lints the model crate
+  across all targets, its example binary included, which no test stage
+  builds. A seat runs by itself any test file its change adds or names in an
+  excluded binary. The full gate, the run with no argument, runs every default
+  stage once and is what the batch tip, the pre-push hook and CI run.
 
 Together they are the full gate, each stage once. The script writes down only
 the seat list and computes landing from it, and

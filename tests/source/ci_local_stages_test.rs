@@ -13,9 +13,9 @@
 //! stage runs the suite under a system config that converts line endings and
 //! leaves the tree as it found it; and every `cargo test` it runs sees
 //! `TMPDIR` behind a symlink made inside the one it was handed, except on a
-//! host that cannot make one, which says so. `--tier=seat` and
-//! `--tier=landing` split the default stages between them, each once, and
-//! say which tier ran on the terminal line.
+//! host that cannot make one, which says so. `--tier=seat` is the lint,
+//! doc and drift stages and the suite without its slowest binaries, and says
+//! which tier ran on the terminal line.
 //!
 //! Every test drives the real script as a subprocess with a stub `cargo` and
 //! `rustup` on `PATH` (and, for the wine stage's wiring, a stub
@@ -1528,7 +1528,6 @@ fn only_the_named_stage_and_the_release_tier_run_the_git_floor_stage() {
     for (args, runs) in [
         (&[][..], false),
         (&["--tier=seat"][..], false),
-        (&["--tier=landing"][..], false),
         (&["--tier=release"][..], true),
         (&["--stages=git-floor"][..], true),
     ] {
@@ -1630,7 +1629,6 @@ fn only_the_named_stage_and_the_release_tier_run_the_dist_stage() {
     for (args, runs) in [
         (&[][..], false),
         (&["--tier=seat"][..], false),
-        (&["--tier=landing"][..], false),
         (&["--tier=release"][..], true),
         (&["--stages=dist"][..], true),
     ] {
@@ -1688,172 +1686,13 @@ fn ci_runs_the_dist_stage() {
     );
 }
 
-/// The stage headers a run printed, in order. Two stages can run the same
-/// cargo argv, so a header, not an invocation, says which stage ran.
-fn header_lines(out: &Output) -> Vec<String> {
-    stdout_of(out)
-        .lines()
-        .filter(|l| l.starts_with("==> "))
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The stages a subset run's terminal line says it ran.
-fn stages_named_by_terminal_line(out: &Output) -> Vec<String> {
-    let stdout = stdout_of(out);
-    let last = stdout.trim_end().lines().last().unwrap_or("").to_owned();
-    let list = last
-        .split_once("stages: ")
-        .and_then(|(_, rest)| rest.strip_suffix(")."))
-        .unwrap_or_else(|| panic!("terminal line names no stages: {last:?}"));
-    list.split(',').map(str::to_owned).collect()
-}
-
-/// The default stages, in order, as the script's usage line spells them.
-fn default_stages_from_usage(cwd: &Path, stub_bin: &Path) -> Vec<String> {
-    let out = run_ci_local(cwd, stub_bin, &["--no-such-flag"], &[]);
-    let stderr = stderr_of(&out);
-    let list = stderr
-        .lines()
-        .find_map(|l| l.strip_prefix("Usage: "))
-        .and_then(|l| l.split_once("--stages="))
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(list, _)| list)
-        .unwrap_or_else(|| panic!("no usage line naming --stages:\n{stderr}"));
-    list.split(',').map(str::to_owned).collect()
-}
-
-fn is_subsequence(part: &[String], whole: &[String]) -> bool {
-    let mut rest = whole.iter();
-    part.iter().all(|p| rest.any(|w| w == p))
-}
-
-/// Seat and landing together are the full gate: every stage header of a
-/// no-argument run prints in exactly one of them, each in the default run's
-/// order, and their terminal lines name disjoint stages that make up the
-/// default list. The opt-in wine stage is in neither.
-#[test]
-fn seat_and_landing_tiers_partition_the_default_stages() {
-    let stub = stub_bin_dir();
-    let (_scripts, ci_local) = ci_local_beside_a_stub_wine_script();
-    let run = |args: &[&str]| {
-        let fixture = fixture_repo();
-        let out = run_script(
-            &ci_local,
-            fixture.path(),
-            stub.path(),
-            args,
-            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
-        );
-        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
-        assert!(
-            !stdout_of(&out).contains("STUB_WINDOWS_WINE"),
-            "{args:?} ran the opt-in wine stage"
-        );
-        out
-    };
-    let full = run(&[]);
-    let seat = run(&["--tier=seat"]);
-    let landing = run(&["--tier=landing"]);
-
-    let cargo_runs = |out: &Output| stdout_of(out).matches("STUB_CARGO:").count();
-    assert_eq!(
-        cargo_runs(&seat) + cargo_runs(&landing),
-        cargo_runs(&full),
-        "seat and landing together do not make one full gate's cargo invocations"
-    );
-    let (full_runs, seat_runs, landing_runs) = (
-        header_lines(&full),
-        header_lines(&seat),
-        header_lines(&landing),
-    );
-    assert!(!seat_runs.is_empty() && !landing_runs.is_empty());
-    assert_eq!(
-        seat_runs.len() + landing_runs.len(),
-        full_runs.len(),
-        "seat {seat_runs:?} and landing {landing_runs:?} together are not one full gate {full_runs:?}"
-    );
-    for part in [&seat_runs, &landing_runs] {
-        assert!(
-            is_subsequence(part, &full_runs),
-            "{part:?} is not in the full gate's order {full_runs:?}"
-        );
-    }
-    for invocation in &full_runs {
-        let in_seat = seat_runs.contains(invocation);
-        let in_landing = landing_runs.contains(invocation);
-        assert!(
-            in_seat != in_landing,
-            "{invocation:?} printed in seat: {in_seat}, in landing: {in_landing}; it belongs to exactly one"
-        );
-    }
-
-    let fixture = fixture_repo();
-    let defaults = default_stages_from_usage(fixture.path(), stub.path());
-    let (seat_stages, landing_stages) = (
-        stages_named_by_terminal_line(&seat),
-        stages_named_by_terminal_line(&landing),
-    );
-    let mut merged: Vec<String> = seat_stages.iter().chain(&landing_stages).cloned().collect();
-    merged.sort_by_key(|s| defaults.iter().position(|d| d == s));
-    assert_eq!(
-        merged, defaults,
-        "seat {seat_stages:?} and landing {landing_stages:?} do not partition the default stages"
-    );
-    for part in [&seat_stages, &landing_stages] {
-        assert!(is_subsequence(part, &defaults), "{part:?} out of order");
-    }
-}
-
-/// Landing is computed as the default stages the seat list omits, so a seat
-/// list naming a stage outside the defaults, or out of their order, would
-/// leave a stage to neither tier; the script refuses to start on one.
-#[test]
-fn a_seat_list_that_is_not_a_subsequence_of_the_defaults_is_refused() {
-    let stub = stub_bin_dir();
-    let fixture = fixture_repo();
-    for (seat_list, named) in [
-        ("fmt clippy kill-matrix", "kill-matrix"),
-        ("clippy fmt doc", "fmt is out of place"),
-    ] {
-        let (_scripts, ci_local) = ci_local_beside_a_stub_wine_script();
-        let text = std::fs::read_to_string(&ci_local).unwrap();
-        let line = text
-            .lines()
-            .find(|l| l.starts_with("SEAT_STAGES=("))
-            .expect("the seat list");
-        std::fs::remove_file(&ci_local).unwrap();
-        common::write_executable(
-            &ci_local,
-            text.replace(line, &format!("SEAT_STAGES=({seat_list})")),
-        );
-        let out = run_script(
-            &ci_local,
-            fixture.path(),
-            stub.path(),
-            &["--tier=landing"],
-            &[],
-        );
-        assert!(!out.status.success(), "{seat_list}: ran");
-        assert!(
-            stderr_of(&out).contains("SEAT_STAGES") && stderr_of(&out).contains(named),
-            "{seat_list}: {}",
-            stderr_of(&out)
-        );
-    }
-}
-
 #[test]
 fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
     let stub = stub_bin_dir();
     for (tier, line) in [
         (
             "seat",
-            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,test,no-test-pause).",
-        ),
-        (
-            "landing",
-            "All checks passed (tier: landing; stages: windows,apple,test-ambient-autocrlf).",
+            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,test-inner,no-test-pause).",
         ),
         (
             "release",
@@ -1879,14 +1718,12 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
 fn unknown_tier_is_refused_naming_the_valid_tiers() {
     let fixture = fixture_repo();
     let stub = stub_bin_dir();
-    for arg in ["--tier=bogus", "--tier="] {
+    for arg in ["--tier=bogus", "--tier=", "--tier=inner", "--tier=landing"] {
         let out = run_ci_local(fixture.path(), stub.path(), &[arg], &[]);
         assert!(!out.status.success(), "{arg} should be refused");
         let tier = arg.trim_start_matches("--tier=");
         assert!(
-            stderr_of(&out).contains(&format!(
-                "unknown tier: {tier} (valid: fixup,inner,seat,landing,release)"
-            )),
+            stderr_of(&out).contains(&format!("unknown tier: {tier} (valid: fixup,seat,release)")),
             "{}",
             stderr_of(&out)
         );
@@ -1907,8 +1744,8 @@ fn tier_and_stages_together_are_refused_naming_both() {
     let stub = stub_bin_dir();
     for args in [
         ["--tier=seat", "--stages=fmt"],
-        ["--stages=fmt", "--tier=landing"],
-        ["--tier=seat", "--tier=landing"],
+        ["--stages=fmt", "--tier=release"],
+        ["--tier=seat", "--tier=release"],
         ["--stages=fmt", "--stages=drift"],
     ] {
         let out = run_ci_local(fixture.path(), stub.path(), &args, &[]);
@@ -1922,8 +1759,7 @@ fn tier_and_stages_together_are_refused_naming_both() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("Usage: ")
-                && stderr.contains("--tier=fixup|inner|seat|landing|release | --stages="),
+            stderr.contains("Usage: ") && stderr.contains("--tier=fixup|seat|release | --stages="),
             "{stderr}"
         );
         assert!(
@@ -2007,7 +1843,6 @@ fn only_the_named_stage_and_the_release_tier_run_the_kill_matrix() {
     for (args, runs) in [
         (&[][..], false),
         (&["--tier=seat"][..], false),
-        (&["--tier=landing"][..], false),
         (&["--tier=release"][..], true),
         (&["--stages=kill-matrix"][..], true),
     ] {
@@ -2039,7 +1874,6 @@ fn only_the_named_stage_and_the_release_tier_build_the_book() {
     for (args, runs) in [
         (&[][..], false),
         (&["--tier=seat"][..], false),
-        (&["--tier=landing"][..], false),
         (&["--tier=release"][..], true),
         (&["--stages=book"][..], true),
     ] {
@@ -2103,8 +1937,6 @@ fn only_the_named_stage_and_the_release_tier_run_the_tool_matrix() {
     for (args, runs) in [
         (&[][..], false),
         (&["--tier=seat"][..], false),
-        (&["--tier=landing"][..], false),
-        (&["--tier=inner"][..], false),
         (&["--tier=release"][..], true),
         (&["--stages=tool-matrix"][..], true),
     ] {
@@ -2159,8 +1991,6 @@ fn only_the_named_stage_and_the_release_tier_run_the_scale_matrix() {
     for (args, runs) in [
         (&[][..], false),
         (&["--tier=seat"][..], false),
-        (&["--tier=landing"][..], false),
-        (&["--tier=inner"][..], false),
         (&["--tier=release"][..], true),
         (&["--stages=scale-matrix"][..], true),
     ] {
@@ -2226,7 +2056,6 @@ fn only_the_named_stage_and_the_release_tier_run_the_model_check() {
     for (args, runs) in [
         (&[][..], false),
         (&["--tier=seat"][..], false),
-        (&["--tier=landing"][..], false),
         (&["--tier=release"][..], true),
         (&["--stages=model-check"][..], true),
     ] {
@@ -2943,10 +2772,10 @@ fn a_red_lint_stage_ends_the_gate_before_the_suite_runs() {
     assert!(!stdout.contains("STUB_CARGO: test"), "{stdout}");
 }
 
-/// `--tier=inner` is the lint stages and the suite without the scenario,
+/// `--tier=seat` is the lint stages and the suite without the scenario,
 /// kill_matrix and tool_matrix binaries, and its terminal line says so.
 #[test]
-fn the_inner_tier_runs_the_suite_without_the_slow_binaries() {
+fn the_seat_tier_runs_the_suite_without_the_slow_binaries() {
     let fixture = fixture_repo();
     for area in ["docs", "sync", "scenario", "kill_matrix", "tool_matrix"] {
         let dir = fixture.path().join("tests").join(area);
@@ -2954,7 +2783,7 @@ fn the_inner_tier_runs_the_suite_without_the_slow_binaries() {
         std::fs::write(dir.join("main.rs"), "").unwrap();
     }
     let stub = stub_bin_dir();
-    let out = run_ci_local(fixture.path(), stub.path(), &["--tier=inner"], &[]);
+    let out = run_ci_local(fixture.path(), stub.path(), &["--tier=seat"], &[]);
     assert!(out.status.success(), "{}", stderr_of(&out));
     let stdout = stdout_of(&out);
     let suite = stdout
@@ -2966,25 +2795,34 @@ fn the_inner_tier_runs_the_suite_without_the_slow_binaries() {
     assert!(!suite.contains("--test scenario"), "{suite}");
     assert!(!suite.contains("--test kill_matrix"), "{suite}");
     assert!(!suite.contains("--test tool_matrix"), "{suite}");
+    for slow in ["scenario", "kill_matrix", "tool_matrix"] {
+        assert!(
+            !stdout
+                .lines()
+                .any(|line| line.starts_with("STUB_CARGO:")
+                    && line.contains(&format!("--test {slow}"))),
+            "the seat tier ran the {slow} binary:\n{stdout}"
+        );
+    }
     assert!(
         stdout.trim_end().ends_with(
-            "All checks passed (tier: inner; stages: fmt,clippy,model-build,doc,drift,test-inner)."
+            "All checks passed (tier: seat; stages: fmt,clippy,model-build,doc,drift,test-inner,no-test-pause)."
         ),
         "{stdout}"
     );
 }
 
-/// A binary the inner tier leaves out is one that exists: a stale name in the
+/// A binary the seat tier leaves out is one that exists: a stale name in the
 /// script's list would silently shrink nothing and mislead whoever reads it.
 #[test]
-fn every_binary_the_inner_tier_leaves_out_is_a_test_binary() {
+fn every_binary_the_seat_tier_leaves_out_is_a_test_binary() {
     let script = std::fs::read_to_string(ci_local_sh()).unwrap();
     let line = script
         .lines()
-        .find(|line| line.starts_with("INNER_EXCLUDED_BINARIES=("))
-        .expect("the script lists the binaries the inner tier excludes");
+        .find(|line| line.starts_with("TEST_INNER_EXCLUDED_BINARIES=("))
+        .expect("the script lists the binaries the seat tier excludes");
     let names: Vec<&str> = line
-        .trim_start_matches("INNER_EXCLUDED_BINARIES=(")
+        .trim_start_matches("TEST_INNER_EXCLUDED_BINARIES=(")
         .trim_end_matches(')')
         .split_whitespace()
         .collect();

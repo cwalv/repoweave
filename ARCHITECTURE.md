@@ -854,9 +854,9 @@ error code — the type-level rules of §6.3 fail the suite if they are relaxed.
 
 `scripts/ci-local.sh` is the single gate: `cargo check`, `cargo test --release`,
 `cargo clippy -D warnings`, `cargo fmt --check`, then the explain-artifact drift
-gate. With no argument it runs every default stage; `--tier=seat` and
-`--tier=landing` split those stages between iterating on a change and landing
-it (`docs/internals/testing.md`); `--stages=kill-matrix`, which `--tier=release` adds,
+gate. With no argument it runs every default stage; `--tier=seat` runs the
+lint, doc and drift stages and the suite without its slowest binaries, for a
+seat that reports before landing (`docs/internals/testing.md`); `--stages=kill-matrix`, which `--tier=release` adds,
 runs the kill matrix, to be run before a release and when a change touches an
 operation's steps, pause points or abort; `--stages=tool-matrix`, which `--tier=release` also
 adds, runs each ecosystem tool's mutating verbs against a weave and a workweave

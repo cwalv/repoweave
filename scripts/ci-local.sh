@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist] [--reuses=<sha>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist] [--reuses=<sha>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -58,24 +58,18 @@
 # regeneration, fails the tag push; this finds it at the commit. A red is fixed
 # by `dist generate` (the same pinned release) and committing release.yml.
 #
-# --tier=inner runs fmt, clippy, model-build, doc, drift and test-inner: the
-# suite without the scenario, kill_matrix and tool_matrix binaries, the first
-# two most of its wall time. Its terminal line names the tier, so its log is never read as a
-# seat gate; the seat tier is what a seat reports before landing.
-#
 # --tier=fixup runs fmt, clippy, model-build, doc and drift and no suite: it is
 # for a commit whose diff against its parent changes only lint, formatting or
 # comments, or is clippy's own --fix output, where the parent passed a seat
 # tier. --reuses=<sha> names that parent and the terminal line repeats it. Reuse
-# of the parent's suite result is the caller's judgment; the landing tier's
+# of the parent's suite result is the caller's judgment; the full gate's
 # whole-suite run is what catches a wrong one.
 #
-# --tier=seat runs the default stages a change is most likely to redden and
-# the ones whose output it must commit, for iterating on that change in its
-# own seat. --tier=landing runs exactly the default stages seat skips: the
-# whole-suite and cross-target reruns, which a landing pays once. The two
-# together are the full gate, each stage once. Only the seat list is written
-# down; landing is computed from it.
+# --tier=seat runs fmt, clippy, model-build, doc, drift, test-inner and
+# no-test-pause: the lint, doc and drift stages and the suite without the
+# scenario, kill_matrix and tool_matrix binaries, which is what a seat reports
+# before landing. Its terminal line names the tier and the stages it ran, so its
+# log is never read as a full gate; the full gate is the run with no argument.
 #
 # --stages selects any subset, in the same fixed order, regardless of the
 # order named on the command line; re-gating an integration tip between
@@ -332,11 +326,10 @@ export RUST_TEST_THREADS
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
 OPT_IN_STAGES=(test-inner kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
-SEAT_STAGES=(fmt clippy model-build doc drift test no-test-pause)
-TIERS=(fixup inner seat landing release)
+SEAT_STAGES=(fmt clippy model-build doc drift test-inner no-test-pause)
+TIERS=(fixup seat release)
 FIXUP_STAGES=(fmt clippy model-build doc drift)
-INNER_STAGES=(fmt clippy model-build doc drift test-inner)
-INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
+TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
 
 join_by_comma() {
     local IFS=,
@@ -352,32 +345,12 @@ is_one_of() {
     return 1
 }
 
-LANDING_STAGES=()
-seat_unplaced=("${SEAT_STAGES[@]}")
-for s in "${ALL_STAGES[@]}"; do
-    if is_one_of "$s" "${SEAT_STAGES[@]}"; then
-        [ "${seat_unplaced[0]:-}" = "$s" ] || {
-            printf 'ci-local.sh: SEAT_STAGES must name default stages in ALL_STAGES order; %s is out of place\n' "$s" >&2
-            exit 2
-        }
-        seat_unplaced=("${seat_unplaced[@]:1}")
-    else
-        LANDING_STAGES+=("$s")
-    fi
-done
-if [ "${#seat_unplaced[@]}" -ne 0 ]; then
-    printf 'ci-local.sh: SEAT_STAGES names %s, which is not a default stage; landing is every default stage the seat list omits, so a seat stage outside ALL_STAGES would be run by neither tier\n' "${seat_unplaced[*]}" >&2
-    exit 2
-fi
-
 RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix scale-matrix git-floor model-check book dist)
 
 usage() {
     printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
     printf '  fixup: %s (reuses the parent'"'"'s suite result: --reuses=<sha>)\n' "$(join_by_comma "${FIXUP_STAGES[@]}")" >&2
-    printf '  inner: %s\n' "$(join_by_comma "${INNER_STAGES[@]}")" >&2
     printf '  seat: %s\n' "$(join_by_comma "${SEAT_STAGES[@]}")" >&2
-    printf '  landing: %s\n' "$(join_by_comma "${LANDING_STAGES[@]}")" >&2
     printf '  release: %s\n' "$(join_by_comma "${RELEASE_STAGES[@]}")" >&2
     printf '  also valid in --stages, not run by default: %s\n' "$(join_by_comma "${OPT_IN_STAGES[@]}")" >&2
 }
@@ -413,9 +386,7 @@ for arg in "$@"; do
     selector="$arg"
     case "$arg" in
         --tier=fixup) tier=fixup stages_csv="$(join_by_comma "${FIXUP_STAGES[@]}")" ;;
-        --tier=inner) tier=inner stages_csv="$(join_by_comma "${INNER_STAGES[@]}")" ;;
         --tier=seat) tier=seat stages_csv="$(join_by_comma "${SEAT_STAGES[@]}")" ;;
-        --tier=landing) tier=landing stages_csv="$(join_by_comma "${LANDING_STAGES[@]}")" ;;
         --tier=release) tier=release stages_csv="$(join_by_comma "${RELEASE_STAGES[@]}")" ;;
         --tier=*)
             printf 'unknown tier: %s (valid: %s)\n' "${arg#--tier=}" "$(join_by_comma "${TIERS[@]}")" >&2
@@ -747,9 +718,9 @@ if run_stage test-inner; then
     for inner_dir in tests/*/; do
         inner_name="$(basename "$inner_dir")"
         [ -f "$inner_dir/main.rs" ] || continue
-        is_one_of "$inner_name" "${INNER_EXCLUDED_BINARIES[@]}" || inner_binaries+=(--test "$inner_name")
+        is_one_of "$inner_name" "${TEST_INNER_EXCLUDED_BINARIES[@]}" || inner_binaries+=(--test "$inner_name")
     done
-    header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[*]-} (inner: without the $(join_by_comma "${INNER_EXCLUDED_BINARIES[@]}") binaries)"
+    header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[*]-} (without the $(join_by_comma "${TEST_INNER_EXCLUDED_BINARIES[@]}") binaries)"
     with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[@]+"${inner_binaries[@]}"}
 fi
 
