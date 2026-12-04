@@ -75,7 +75,9 @@ push runs keeps its new commits for the next push.
 git's order: its `pushRemote`, `remote.pushDefault`, the remote it takes in
 from, and last the repo's url remote (a member's: the remote that has its
 `url`; the project repo's: the one it was created with, else its only remote).
-`push` fetches every remote first, pruning, and a remote the fetch could not
+`push` judges each repo on the refs as last fetched, then fetches every remote of
+each repo it would publish to or refuse, pruning, and judges those again; a repo
+with nothing to publish is not contacted. A remote the fetch could not
 complete that the push publishes to or judges a pin by refuses it (`push-branch`
 `unconfirmed`, the cause listed). Then it judges each branch on the
 `push-branch` kind and refuses the ones that cannot publish: `no push target`,
@@ -141,7 +143,7 @@ rwv push [--json] [-j <N>] [--dry-run] [--branch <W>] [--overwrite <repo>]... [-
   run those hooks side by side, and the default push set is already narrowed
   to the writable roles. The project-repo push always runs serially as the
   last step regardless of `-j`.
-- `--dry-run` runs the same pruning fetch as the push and prints the push plan without pushing; every refusal the push would make is made, and a remote the fetch cannot complete refuses as `push-branch` `unconfirmed`.
+- `--dry-run` runs the same pruning fetch of the same repos as the push and prints the push plan without pushing; every refusal the push would make is made, and a remote the fetch cannot complete refuses as `push-branch` `unconfirmed`.
 - `--branch <W>` pushes weave branch `W` instead of the checked-out one.
 - `--overwrite <repo>` replaces that repo's diverged push branch, leased and
   backed up, as above; repeat it per repo. The project repo is

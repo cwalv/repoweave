@@ -65,6 +65,19 @@ prints is the line to run. A checkout named by both `--merge-edited-drift` and
 `--set-aside-edited-drift` refuses. Where a script ran one flag for every
 instance, run `rwv doctor` and take the lines it prints.
 
+### `rwv push` contacts only the repos it publishes to
+
+`rwv push` and `rwv push --dry-run` judge each repo on the refs as last fetched
+and fetch only the repos they would publish to or refuse, the project repo
+among them when its branch or record has something to publish. A member whose
+branch holds nothing its push branch lacks is not contacted, so the number of
+remotes a push touches follows what it publishes and not the size of the weave.
+A repo that is contacted is judged again on what was fetched, so a branch
+another machine pushed to first is still refused (`push-branch` `diverged`) and
+never overwritten, and a push to a remote that moved since is rejected by the
+remote. A pin the project branch's lock holds that no remote-tracking branch
+reaches fetches its member before the project branch is withheld.
+
 ### Upgrade: from 0.26.x to this release
 
 [Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds for a weave 0.26.0 or 0.26.1 made.
