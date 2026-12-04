@@ -2,6 +2,9 @@ use super::{content, locate, Arm, Earlier, Standing, Unmigrated};
 use crate::op_state::{discard_unreadable_record_at, LeaseRecord, OwnerRecord};
 use std::path::{Path, PathBuf};
 
+/// The record schemas earlier releases wrote: 8 by 0.26, 9 by 0.27.
+const RELEASED_EARLIER: [u64; 2] = [8, 9];
+
 fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
     match serde_json::from_str(json).ok()? {
         serde_json::Value::Object(held) => Some(held),
@@ -14,15 +17,15 @@ fn names(held: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> bo
         .all(|key| held.get(*key).is_some_and(serde_json::Value::is_string))
 }
 
-/// An operation record with no schema, or in the schema before the current
-/// one.
+/// An operation record with no schema, or in a schema an earlier release
+/// wrote.
 pub(super) fn recognizes_record(json: &str) -> bool {
     object(json).is_some_and(|held| {
         names(&held, &["id", "verb"])
             && held.get("schema").is_none_or(|schema| {
                 schema
                     .as_u64()
-                    .is_some_and(|schema| schema < u64::from(crate::op_state::OP_RECORD_SCHEMA))
+                    .is_some_and(|schema| RELEASED_EARLIER.contains(&schema))
             })
     })
 }
