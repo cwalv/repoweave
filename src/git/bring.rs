@@ -574,6 +574,15 @@ fn same_plan(a: &BringPlan, b: &BringPlan) -> bool {
     a.from == b.from && a.target == b.target && a.writes == b.writes && a.held == b.held
 }
 
+fn stands_where_asked(plan: &BringPlan) -> bool {
+    match &plan.to {
+        BringTo::BranchTip { .. } | BringTo::Advance { .. } => true,
+        BringTo::Detach { .. } => matches!(plan.seen.on, On::Detached { .. }),
+        BringTo::Switch { branch, .. } => plan.seen.on.branch() == Some(branch.name()),
+        BringTo::Rewritten { .. } | BringTo::TakeFilesAsEdits => false,
+    }
+}
+
 pub(super) fn bring(
     at: At<'_>,
     plan: BringPlan,
@@ -618,9 +627,7 @@ pub(super) fn bring(
         }
         return set_aside(at, plan, key);
     }
-    if plan.from == plan.target
-        && matches!(plan.to, BringTo::BranchTip { .. } | BringTo::Advance { .. })
-    {
+    if plan.from == plan.target && stands_where_asked(&plan) {
         let view = at.view()?;
         return Ok(Brought {
             view,
@@ -3305,6 +3312,80 @@ mod tests {
             std::fs::read_to_string(f.linked.join("a.txt")).unwrap(),
             "a1\n"
         );
+    }
+
+    fn head_index_and_reflog(dir: &Path) -> [Vec<u8>; 3] {
+        let git_dir = PathBuf::from(git(dir, &["rev-parse", "--absolute-git-dir"]));
+        ["HEAD", "index", "logs/HEAD"].map(|f| std::fs::read(git_dir.join(f)).unwrap())
+    }
+
+    #[test]
+    fn a_detach_where_the_checkout_already_stands_detached_writes_nothing() {
+        let f = fixture();
+        let c = open(&f.linked);
+        let detach = |at: &CommitId| BringTo::Detach {
+            at: at.clone(),
+            departure: crate::alignment::Departure::granted(),
+        };
+        let plan = c.plan_bring(&view(&f.linked), detach(&f.first)).unwrap();
+        let moved = c.bring(plan, None).unwrap();
+        assert_eq!(
+            moved.view.on,
+            On::Detached {
+                at: f.first.clone()
+            }
+        );
+        let before = head_index_and_reflog(&f.linked);
+        let plan = c.plan_bring(&moved.view, detach(&f.first)).unwrap();
+        c.bring(plan, None).unwrap();
+        assert_eq!(head_index_and_reflog(&f.linked), before);
+        let plan = c.plan_bring(&moved.view, detach(&f.second)).unwrap();
+        c.bring(plan, None).unwrap();
+        assert_ne!(head_index_and_reflog(&f.linked), before);
+        assert_eq!(id(&f.linked, "HEAD"), f.second);
+    }
+
+    #[test]
+    fn a_detach_at_the_commit_a_branch_stands_on_still_detaches() {
+        let f = fixture();
+        let c = open(&f.linked);
+        let before = head_index_and_reflog(&f.linked);
+        let plan = c
+            .plan_bring(
+                &view(&f.linked),
+                BringTo::Detach {
+                    at: f.first.clone(),
+                    departure: crate::alignment::Departure::granted(),
+                },
+            )
+            .unwrap();
+        let brought = c.bring(plan, None).unwrap();
+        assert_eq!(
+            brought.view.on,
+            On::Detached {
+                at: f.first.clone()
+            }
+        );
+        assert_ne!(head_index_and_reflog(&f.linked)[0], before[0]);
+    }
+
+    #[test]
+    fn a_switch_to_the_branch_the_checkout_stands_on_at_its_tip_writes_nothing() {
+        let f = fixture();
+        let c = open(&f.linked);
+        let before = head_index_and_reflog(&f.linked);
+        let same = crate::vcs::FoundBranch::named(f.home.clone(), "feat", f.first.clone().into());
+        let plan = c
+            .plan_bring(
+                &view(&f.linked),
+                BringTo::Switch {
+                    branch: same,
+                    departure: crate::alignment::Departure::granted(),
+                },
+            )
+            .unwrap();
+        c.bring(plan, None).unwrap();
+        assert_eq!(head_index_and_reflog(&f.linked), before);
     }
 
     #[test]
