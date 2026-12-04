@@ -796,7 +796,7 @@ fn branch_in_use_elsewhere(checkout: &Path, branch: &str) -> Result<Option<PathB
         let bisecting =
             read("BISECT_START").is_some_and(|name| name.trim() == branch || name.trim() == full);
         if rebasing || bisecting {
-            return Ok(Some(checkout_of_git_dir(&dir, &common).unwrap_or(dir)));
+            return Ok(Some(checkout_of_git_dir(&dir, common).unwrap_or(dir)));
         }
     }
     Ok(None)

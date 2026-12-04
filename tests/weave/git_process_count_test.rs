@@ -77,11 +77,11 @@ fn traced(args: &[&str], dir: &Path, log: &Path) -> Vec<Started> {
 }
 
 fn in_checkout(started: &Started, checkout: &Path) -> bool {
-    let checkout = std::fs::canonicalize(checkout).unwrap();
+    let checkout = repoweave::path_spelling::resolve(checkout).unwrap();
     started
         .worktree
         .as_ref()
-        .and_then(|tree| std::fs::canonicalize(tree).ok())
+        .and_then(|tree| repoweave::path_spelling::resolve(tree).ok())
         .is_some_and(|tree| tree == checkout)
 }
 

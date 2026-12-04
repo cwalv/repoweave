@@ -418,12 +418,8 @@ fn test_kill_lines(dir: &Path, operation: Operation) -> Result<Vec<String>, VcsE
             format!("{picks_done}; if [ $((n / 2)) -eq {k} ]; then {killed}; fi; :"),
         ],
         "window" => {
-            let git_dir = super::replay::quoted(
-                &super::topology::of(dir)?
-                    .git_dir
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+            let git_dir =
+                super::replay::quoted(&super::topology::of(dir)?.git_dir.to_string_lossy());
             vec![
                 "--exec".to_owned(),
                 format!(
