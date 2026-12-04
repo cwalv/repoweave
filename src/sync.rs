@@ -2066,9 +2066,32 @@ fn checkout_judging(
 pub(crate) fn recorded_workweaves(
     primary_root: &Path,
 ) -> anyhow::Result<Vec<(crate::manifest::WorkweaveId, CanonicalPath)>> {
+    recorded_workweaves_of(
+        primary_root,
+        &crate::workspace::discover_projects(primary_root),
+    )
+}
+
+/// The workweaves a judgment for `project` acting in `workspace` can meet: those
+/// of `project` and of the projects listing a member it lists.
+pub(crate) fn recorded_workweaves_sharing(
+    primary_root: &Path,
+    workspace: &Path,
+    project: &crate::manifest::ProjectName,
+) -> anyhow::Result<Vec<(crate::manifest::WorkweaveId, CanonicalPath)>> {
+    recorded_workweaves_of(
+        primary_root,
+        &crate::shared_members::projects_sharing(primary_root, workspace, project),
+    )
+}
+
+pub(crate) fn recorded_workweaves_of(
+    primary_root: &Path,
+    projects: &[crate::manifest::ProjectName],
+) -> anyhow::Result<Vec<(crate::manifest::WorkweaveId, CanonicalPath)>> {
     let mut out = Vec::new();
-    for project in crate::workspace::discover_projects(primary_root) {
-        let Some(index) = crate::workweave_index::read(primary_root, &project)? else {
+    for project in projects {
+        let Some(index) = crate::workweave_index::read(primary_root, project)? else {
             continue;
         };
         for (name, entry) in index.workweaves {
@@ -4363,6 +4386,7 @@ fn judge_unreachable_target_pins(class: &LockClassification, root: &Path, report
 /// one beyond its pin by commits no live lock and no remote reaches refuses
 /// (`pin` unpinned in `T`). One behind or diverged refuses nothing: the
 /// landing aligns `T`'s workspace once it lands, and reports what it leaves.
+#[allow(clippy::too_many_arguments)]
 fn judge_target_pins(
     views: &crate::views::Views,
     class: &LockClassification,
@@ -4370,9 +4394,10 @@ fn judge_target_pins(
     root: &Path,
     manifest: &Manifest,
     primary: &Path,
+    project: &ProjectName,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let live = crate::pins::live_pins(views, primary)?;
+    let live = crate::pins::live_pins_sharing(views, primary, root, project)?;
     judge_unreachable_target_pins(class, root, report);
     for r in class
         .relations
@@ -4665,6 +4690,7 @@ fn run_preconditions_after_acquire(
                     dest_workspace_dir,
                     manifest,
                     primary,
+                    cwd_project_name,
                     &mut report,
                 ),
                 &mut report,
@@ -4706,6 +4732,7 @@ fn run_preconditions_after_acquire(
                     &plan,
                     cwd_workspace_dir,
                     primary,
+                    cwd_project_name,
                     &landing.target,
                     &mut report,
                 )?;
@@ -4787,10 +4814,11 @@ fn judge_unpinned_refs(
     plan: &crate::land::Plan,
     source_root: &Path,
     primary: &Path,
+    project: &ProjectName,
     target: &crate::records::BranchName,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    let live = crate::pins::live_pins(views, primary)?;
+    let live = crate::pins::live_pins_sharing(views, primary, source_root, project)?;
     for (repo_path, receiving) in &plan.receiving {
         if !matches!(receiving.moves, op_state::Moves::AsRef { create: false }) {
             continue;
@@ -10259,13 +10287,28 @@ fn interrupted_project(verb: OpVerb, owner: &Path, dir: &Path) -> anyhow::Error 
 /// therefore leases it no longer: its record names `workspace` as its target
 /// or as a workspace it moved a checkout in place in, in the primary or a
 /// workweave the primary records.
+/// The workweaves whose operations can hold the workspace `ctx` acts in: in
+/// a workweave, those of its project and of the projects sharing a member
+/// with it; in the primary, every project's, since a landing of any project
+/// can target it and only the source's record names it.
+fn workweaves_an_operation_here_may_hold(
+    ctx: &WorkspaceContext,
+) -> anyhow::Result<Vec<(crate::manifest::WorkweaveId, CanonicalPath)>> {
+    match &ctx.checkout {
+        crate::workspace::Checkout::Workweave { project, .. } => {
+            recorded_workweaves_sharing(ctx.primary_path(), ctx.active_path(), project)
+        }
+        crate::workspace::Checkout::Primary { .. } => recorded_workweaves(ctx.primary_path()),
+    }
+}
+
 fn landing_released_into(
     ctx: &WorkspaceContext,
     workspace: &CanonicalPath,
 ) -> anyhow::Result<Vec<(op_state::OwnerRecord, CanonicalPath)>> {
     let primary = CanonicalPath::of(ctx.primary_path());
     let owners = std::iter::once(primary).chain(
-        recorded_workweaves(ctx.primary_path())?
+        workweaves_an_operation_here_may_hold(ctx)?
             .into_iter()
             .map(|(_, root)| root),
     );
@@ -10560,7 +10603,7 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
     let header = op_state::read_owner_header_of_any_schema(owner.as_path());
     let mut workspaces = vec![owner.clone()];
     let others = std::iter::once(CanonicalPath::of(ctx.primary_path())).chain(
-        recorded_workweaves(ctx.primary_path())
+        workweaves_an_operation_here_may_hold(ctx)
             .unwrap_or_default()
             .into_iter()
             .map(|(_, root)| root),
@@ -13087,7 +13130,7 @@ fn pins_a_restore_strands(
     if !as_left.iter().any(restores) {
         return Vec::new();
     }
-    let live = match crate::pins::live_pins(views, primary) {
+    let live = match crate::pins::live_pins_sharing(views, primary, primary, &record.project) {
         Ok(live) => live,
         Err(e) => {
             return as_left

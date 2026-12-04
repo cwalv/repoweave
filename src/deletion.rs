@@ -630,7 +630,11 @@ impl<'a> Rule<'a> {
     }
 
     fn judge_checkouts(&self, views: &crate::views::Views) -> anyhow::Result<()> {
-        let recorded = crate::sync::recorded_workweaves(self.request.primary)?;
+        let recorded = crate::sync::recorded_workweaves_sharing(
+            self.request.primary,
+            self.request.primary,
+            self.request.project,
+        )?;
         let leaving = self
             .request
             .leaving
@@ -684,8 +688,15 @@ impl<'a> Rule<'a> {
     /// branch declares, leave every such member branch out of the rule, and
     /// read the branches each other member lands on.
     fn judge_declared(&mut self, views: &crate::views::Views) -> anyhow::Result<()> {
-        let declarations =
-            crate::declarations::LiveDeclarations::scan(views, self.request.primary)?;
+        let declarations = crate::declarations::LiveDeclarations::scan_projects(
+            views,
+            self.request.primary,
+            &crate::shared_members::projects_sharing(
+                self.request.primary,
+                self.request.primary,
+                self.request.project,
+            ),
+        )?;
         let home = self.repos[0].url_remote.clone();
         let project_path = self.repos[0].dir.clone();
         let t_raw = RawRefName::new(self.request.target.as_str());
@@ -794,7 +805,12 @@ impl<'a> Rule<'a> {
     /// and drop the records it leaves without a branch.
     pub fn apply(self, views: &crate::views::Views) -> anyhow::Result<Outcome> {
         let unconfirmed = self.unconfirmed.clone();
-        let pins = crate::pins::live_pins(views, self.request.primary)?;
+        let pins = crate::pins::live_pins_sharing(
+            views,
+            self.request.primary,
+            self.request.primary,
+            self.request.project,
+        )?;
         let mut outcome = Outcome::default();
         let mut member_survives = false;
 
@@ -950,7 +966,12 @@ impl<'a> Rule<'a> {
         };
         let deleted = self.destroy(views, repo, proof, Site::Local, outcome)?;
         if deleted {
-            let pins = crate::pins::live_pins(views, self.request.primary)?;
+            let pins = crate::pins::live_pins_sharing(
+                views,
+                self.request.primary,
+                self.request.primary,
+                self.request.project,
+            )?;
             let held = repo
                 .member
                 .as_ref()

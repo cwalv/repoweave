@@ -4,3 +4,4 @@ mod common;
 mod git_spawns_test;
 mod records_invariant_test;
 mod scenario_harness_test;
+mod verb_scope_test;

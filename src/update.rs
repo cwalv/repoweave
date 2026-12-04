@@ -406,7 +406,12 @@ fn update_members_for(
         views,
         ctx.active_path(),
         &name,
-        crate::alignment::Accounting::scan(views, ctx.primary_path())?,
+        crate::alignment::Accounting::scan_sharing(
+            views,
+            ctx.primary_path(),
+            ctx.active_path(),
+            &name,
+        )?,
     )?;
     refuse_detached_project(views, &aligner, flavor.verb)?;
     let aligner = if flavor.carry_edits {

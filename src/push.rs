@@ -512,7 +512,7 @@ fn resolve(
     crate::names::require_feature_names(
         views,
         ctx.active_path(),
-        &crate::names::NameScan::of(views, ctx.primary_path(), &project)?,
+        &crate::names::NameScan::of(views, ctx.primary_path(), ctx.active_path(), &project)?,
         &branch,
         &record,
         &manifest,
@@ -608,7 +608,12 @@ fn validate_overwrites(
                 };
                 let expected = pushed.expected(member.entry.role, &member.entry);
                 if accounting.is_none() {
-                    accounting = Some(Accounting::scan(views, ctx.primary_path())?);
+                    accounting = Some(Accounting::scan_sharing(
+                        views,
+                        ctx.primary_path(),
+                        ctx.active_path(),
+                        &pushed.project,
+                    )?);
                 }
                 let accounting = accounting.as_ref().expect("scanned just above");
                 let declarers = accounting.declarers(&member.path, expected.as_str());
@@ -1065,13 +1070,13 @@ fn judge_into(
     plan: &mut Plan,
 ) -> anyhow::Result<()> {
     let primary = ctx.primary_path();
-    let live = crate::pins::live_pins(views, primary)?;
+    let live = crate::pins::live_pins_sharing(views, primary, ctx.active_path(), &pushed.project)?;
     let aligner = if pushed.checked_out {
         Some(Aligner::open(
             views,
             ctx.active_path(),
             &pushed.project,
-            Accounting::scan(views, primary)?,
+            Accounting::scan_sharing(views, primary, ctx.active_path(), &pushed.project)?,
         )?)
     } else {
         None

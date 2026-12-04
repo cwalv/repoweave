@@ -832,7 +832,12 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
         &here.project,
         Accounting::default(),
     )?;
-    let live = crate::pins::live_pins(views, ctx.primary_path())?;
+    let live = crate::pins::live_pins_sharing(
+        views,
+        ctx.primary_path(),
+        ctx.active_path(),
+        &here.project,
+    )?;
     let mut record = PickRecord {
         rev: commit.clone(),
         mainline: args.mainline,

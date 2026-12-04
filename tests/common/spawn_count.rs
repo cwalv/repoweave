@@ -8,6 +8,7 @@
 //! [`project_with_two_workweaves`], and [`table`] renders the fixed set of
 //! commands the spawn reports were taken over.
 
+use repoweave::path_spelling::CanonicalPath;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -139,4 +140,73 @@ pub fn table(sb: &Sandbox, commands: &[(Place, &[&str])]) -> String {
         ));
     }
     format!("{detail}{summary}")
+}
+
+/// One git a run started, with the working tree it ran in as git reported it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spawned {
+    pub worktree: Option<std::path::PathBuf>,
+    pub args: String,
+}
+
+/// Run `rwv <args>` at `at` under git's own trace and return every git it
+/// started, with the exit status. Unlike [`started_by`] it names where each
+/// git ran, so a test can say which checkouts a verb read.
+pub fn spawned_by(
+    sb: &Sandbox,
+    at: &Place,
+    args: &[&str],
+    trace: &Path,
+) -> (std::process::ExitStatus, Vec<Spawned>) {
+    let _ = std::fs::remove_file(trace);
+    let out = sb
+        .rwv_command(&sb.place_root(at), args)
+        .env("GIT_TRACE2_EVENT", trace)
+        .output()
+        .unwrap_or_else(|e| panic!("rwv {args:?} failed to start: {e}"));
+    let mut by_session: BTreeMap<String, Spawned> = BTreeMap::new();
+    for line in std::fs::read_to_string(trace).unwrap_or_default().lines() {
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(sid) = event["sid"].as_str() else {
+            continue;
+        };
+        let entry = by_session.entry(sid.to_owned()).or_insert(Spawned {
+            worktree: None,
+            args: String::new(),
+        });
+        match event["event"].as_str() {
+            Some("start") => {
+                entry.args = event["argv"]
+                    .as_array()
+                    .map(|argv| {
+                        argv.iter()
+                            .skip(1)
+                            .filter_map(|a| a.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .unwrap_or_default();
+            }
+            Some("def_repo") => {
+                entry.worktree = event["worktree"].as_str().map(std::path::PathBuf::from);
+            }
+            _ => {}
+        }
+    }
+    (out.status, by_session.into_values().collect())
+}
+
+/// How many of `spawned` ran in a working tree below any of `dirs`.
+pub fn run_below(spawned: &[Spawned], dirs: &[std::path::PathBuf]) -> usize {
+    spawned
+        .iter()
+        .filter(|s| {
+            s.worktree.as_ref().is_some_and(|w| {
+                let at = CanonicalPath::of(w);
+                dirs.iter().any(|d| CanonicalPath::of(d).contains(&at))
+            })
+        })
+        .count()
 }

@@ -2281,6 +2281,13 @@ pub(super) fn view_of(dir: &Path) -> Result<CheckoutView, VcsError> {
 }
 
 pub(super) fn private_dir_of(dir: &Path) -> Result<std::path::PathBuf, VcsError> {
+    if let Some(super::GitDirLink::Owned(private) | super::GitDirLink::Linked(private)) =
+        super::git_dir_link(dir)
+    {
+        if private.is_dir() {
+            return Ok(private);
+        }
+    }
     Ok(super::topology::of(dir)?.git_dir.clone())
 }
 

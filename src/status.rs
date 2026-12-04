@@ -472,10 +472,6 @@ pub fn run_status(
     let mut operator_branches: Vec<OperatorBranch> = Vec::new();
     let mut unsurfaced = false;
     let mut unread: Vec<UnreadReading> = Vec::new();
-    let accounting = Accounting::scan(views, ctx.primary_path())?;
-    let mut live_pins: Option<
-        std::collections::BTreeMap<crate::manifest::RepoPath, Vec<crate::pins::LivePin>>,
-    > = None;
 
     for pname in project_names_for_ctx(ctx) {
         let project_dir = project_dir(&workspace_dir, &pname);
@@ -527,6 +523,11 @@ pub fn run_status(
                 unread.push(UnreadReading::new(&pname, Reading::BranchRecords, &e));
             }
         }
+        let accounting =
+            Accounting::scan_sharing(views, ctx.primary_path(), &workspace_dir, &pname)?;
+        let mut live_pins: Option<
+            std::collections::BTreeMap<crate::manifest::RepoPath, Vec<crate::pins::LivePin>>,
+        > = None;
         let aligner = match Aligner::open(views, &workspace_dir, &pname, accounting.clone()) {
             Ok(aligner) => Some(aligner),
             Err(e) => {
@@ -754,7 +755,13 @@ pub fn run_status(
                     ),
                     Some(pin) => {
                         let live = live_pins.get_or_insert_with(|| {
-                            crate::pins::live_pins(views, ctx.primary_path()).unwrap_or_default()
+                            crate::pins::live_pins_sharing(
+                                views,
+                                ctx.primary_path(),
+                                &workspace_dir,
+                                &pname,
+                            )
+                            .unwrap_or_default()
                         });
                         let held = live.get(repo_path).map(Vec::as_slice).unwrap_or_default();
                         match crate::pins::standing(vcs.as_ref(), views, &repo_abs, head, pin, held)

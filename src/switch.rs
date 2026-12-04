@@ -339,7 +339,7 @@ fn judge_members_at(
         views,
         ctx.active_path(),
         project,
-        Accounting::scan(views, ctx.primary_path())?,
+        Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), project)?,
         branch,
     )?;
     judge_members(views, ctx, &aligner, &manifest, lock.as_ref(), report)
@@ -887,7 +887,7 @@ fn report_names(
         ));
     }
     if matches!(record, Some(Record::Feature { .. })) {
-        let scan = NameScan::of(views, ctx.primary_path(), project)?;
+        let scan = NameScan::of(views, ctx.primary_path(), ctx.active_path(), project)?;
         for judged in
             judge_feature_names(views, ctx.active_path(), &scan, new, &manifest, Some(verb))?
         {
@@ -971,7 +971,7 @@ pub(crate) fn judge_opening(
 
     if let Some(Record::Feature { .. }) = &record {
         if let Ok(manifest) = committed_files(vcs, views, dir, &destination)?.0 {
-            let scan = NameScan::of(views, ctx.primary_path(), project)?;
+            let scan = NameScan::of(views, ctx.primary_path(), ctx.active_path(), project)?;
             for judged in judge_feature_names(
                 views,
                 ctx.active_path(),
@@ -986,7 +986,11 @@ pub(crate) fn judge_opening(
     }
 
     if !matches!(checkouts, Checkouts::Unchecked) {
-        let recorded = crate::sync::recorded_workweaves(ctx.primary_path())?;
+        let recorded = crate::sync::recorded_workweaves_sharing(
+            ctx.primary_path(),
+            ctx.active_path(),
+            project,
+        )?;
         let here = match checkouts {
             Checkouts::Except(here) => Some(crate::path_spelling::CanonicalPath::of(here)),
             _ => None,

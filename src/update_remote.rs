@@ -479,7 +479,12 @@ fn update_for_project(
             views,
             active_root,
             project_name,
-            crate::alignment::Accounting::scan(views, primary_root)?,
+            crate::alignment::Accounting::scan_sharing(
+                views,
+                primary_root,
+                active_root,
+                project_name,
+            )?,
         )?,
         workweave_dir.is_some(),
     )?;

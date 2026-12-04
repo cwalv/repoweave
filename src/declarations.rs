@@ -46,10 +46,23 @@ impl LiveDeclarations {
     /// `rwv.toml`, or a pre-schema one, declares nothing; a tip or a file
     /// that cannot be read is an error, never "declares nothing".
     pub fn scan(views: &crate::views::Views, primary: &Path) -> anyhow::Result<Self> {
+        Self::scan_projects(
+            views,
+            primary,
+            &crate::workspace::discover_projects(primary),
+        )
+    }
+
+    /// Read only `projects`, as [`Self::scan`] reads the weave.
+    pub fn scan_projects(
+        views: &crate::views::Views,
+        primary: &Path,
+        projects: &[ProjectName],
+    ) -> anyhow::Result<Self> {
         let mut live = Self::default();
         let vcs = project_vcs();
-        for project in crate::workspace::discover_projects(primary) {
-            let dir = crate::workspace::project_dir(primary, &project);
+        for project in projects {
+            let dir = crate::workspace::project_dir(primary, project);
             if !views.handle(&*vcs, &dir).is_ok() {
                 continue;
             }

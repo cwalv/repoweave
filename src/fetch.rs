@@ -514,7 +514,13 @@ impl<'a> OffRemote<'a> {
             views,
             ctx,
             project: project.clone(),
-            live: crate::pins::live_pins(views, ctx.primary_path()).unwrap_or_default(),
+            live: crate::pins::live_pins_sharing(
+                views,
+                ctx.primary_path(),
+                ctx.active_path(),
+                project,
+            )
+            .unwrap_or_default(),
             checked_out: lock_path
                 .exists()
                 .then(|| crate::manifest::LockFile::from_state(&lock_path).ok())

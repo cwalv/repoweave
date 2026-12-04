@@ -1431,7 +1431,12 @@ fn plan_member(
         return Ok(Some(member));
     }
     if inputs.reset {
-        let live = crate::pins::live_pins(views, sync.ctx.primary_path())?;
+        let live = crate::pins::live_pins_sharing(
+            views,
+            sync.ctx.primary_path(),
+            sync.ctx.active_path(),
+            &sync.project,
+        )?;
         let branch = crate::branch_ref::BranchRef::Local(attached.clone());
         let (was, now) = (rev(&head), rev(&source));
         let change = crate::pins::RefChange {

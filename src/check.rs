@@ -4492,7 +4492,7 @@ pub(crate) fn workweave_claimants(
                 .get(name)
                 .map(|entry| entry.path.as_path().to_path_buf())
         });
-    let in_containers = workweave_containers_for_scan(ws_root, &Reach::Weave)
+    let in_containers = workweave_containers_for_scan(ws_root, &Reach::Project(project.clone()))
         .into_iter()
         .filter_map(|container| std::fs::read_dir(container.as_path()).ok())
         .flat_map(|entries| entries.flatten().map(|entry| entry.path()));

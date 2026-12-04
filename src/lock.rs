@@ -982,7 +982,7 @@ pub(crate) fn relock(
         views,
         ctx.active_path(),
         &project_name,
-        Accounting::scan(views, ctx.primary_path())?,
+        Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), &project_name)?,
     )?;
     refuse_detached(views, &aligner, &project_name)?;
 
@@ -1208,7 +1208,13 @@ fn report_recorded(
                     continue;
                 }
                 let live = live.get_or_insert_with(|| {
-                    crate::pins::live_pins(views, ctx.primary_path()).unwrap_or_default()
+                    crate::pins::live_pins_sharing(
+                        views,
+                        ctx.primary_path(),
+                        ctx.active_path(),
+                        project,
+                    )
+                    .unwrap_or_default()
                 });
                 let others: BTreeSet<String> = live
                     .get(path)

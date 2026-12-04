@@ -189,7 +189,12 @@ fn survey(
     let project_vcs = crate::vcs::project_vcs();
     let committed = committed_lock(project_vcs.as_ref(), views, &loaded.project_dir);
     let pins_from = committed.as_ref().or(loaded.old.as_ref());
-    let live = crate::pins::live_pins(views, ctx.primary_path())?;
+    let live = crate::pins::live_pins_sharing(
+        views,
+        ctx.primary_path(),
+        ctx.active_path(),
+        &loaded.project,
+    )?;
     let mut found = Vec::new();
     for (member, entry) in &loaded.manifest.repositories {
         if !selects(member, entry.role) {

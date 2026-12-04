@@ -13,6 +13,7 @@ use crate::vcs::{project_vcs, vcs_for, ResolvedRevisionId};
 /// What the Names rule reads across the weave.
 pub(crate) struct NameScan<'a> {
     pub(crate) primary: &'a Path,
+    pub(crate) workspace: std::path::PathBuf,
     pub(crate) project: &'a ProjectName,
     pub(crate) accounting: Accounting,
 }
@@ -21,12 +22,14 @@ impl<'a> NameScan<'a> {
     pub(crate) fn of(
         views: &crate::views::Views,
         primary: &'a Path,
+        workspace: &Path,
         project: &'a ProjectName,
     ) -> anyhow::Result<Self> {
         Ok(Self {
             primary,
+            workspace: workspace.to_path_buf(),
             project,
-            accounting: Accounting::scan(views, primary)?,
+            accounting: Accounting::scan_sharing(views, primary, workspace, project)?,
         })
     }
 }
@@ -42,10 +45,7 @@ pub(crate) fn other_projects_with_feature(
 ) -> anyhow::Result<Vec<String>> {
     let vcs = project_vcs();
     let mut found = Vec::new();
-    for other in crate::workspace::discover_projects(primary) {
-        if &other == project {
-            continue;
-        }
+    for other in crate::shared_members::others_listing(primary, project, member) {
         let dir = crate::workspace::project_dir(primary, &other);
         if !views.handle(vcs.as_ref(), &dir).is_ok() {
             continue;

@@ -2912,7 +2912,7 @@ fn align_new_workweave(
         views,
         root,
         project,
-        crate::alignment::Accounting::scan(views, primary_root)?,
+        crate::alignment::Accounting::scan_sharing(views, primary_root, root, project)?,
     )?;
     for (path, entry) in manifest.iter_entries() {
         let dir = root.join(path.as_path());
@@ -4048,7 +4048,12 @@ fn adoptive_parent_for_children(retiree_dir: &Path, primary_root: &Path) -> Path
 /// stderr but does not abort the retire/delete (the alternative — leaving the
 /// retiree in place — is strictly worse, and `rwv doctor --fix` re-points any
 /// child left dangling by a partial failure).
-fn adopt_children_of(views: &crate::views::Views, retiree_dir: &Path, primary_root: &Path) {
+fn adopt_children_of(
+    views: &crate::views::Views,
+    retiree_dir: &Path,
+    primary_root: &Path,
+    project: &ProjectName,
+) {
     let new_parent = adoptive_parent_for_children(retiree_dir, primary_root);
 
     let retiree_canonical = CanonicalPath::of(retiree_dir);
@@ -4058,7 +4063,9 @@ fn adopt_children_of(views: &crate::views::Views, retiree_dir: &Path, primary_ro
     // against it defensively.
     let new_parent_canonical = CanonicalPath::of(&new_parent);
 
-    for (child, child_dir) in list_workweave_dirs(views, primary_root) {
+    for (child, child_dir) in
+        list_workweave_dirs_of(views, primary_root, std::slice::from_ref(project))
+    {
         let child_canonical = CanonicalPath::of(&child_dir);
         // Never re-point the retiree's own marker.
         if child_canonical == retiree_canonical {
@@ -5658,7 +5665,7 @@ fn delete_workweave_inner_at(
     // does not later die on a dangling parent. Runs while the retiree's marker
     // still exists (it names the grandparent). Shared by delete and retire.
     if workweave_dir.exists() {
-        adopt_children_of(views, &workweave_dir, ws_root);
+        adopt_children_of(views, &workweave_dir, ws_root, project);
     }
 
     // Remove worktrees for each repo, collecting errors.

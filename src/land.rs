@@ -598,7 +598,8 @@ fn target_checkout(
         .and_then(Path::parent)
         .filter(|root| crate::path_spelling::CanonicalPath::of(&project_dir(root, project)) == at)
         .map(Path::to_path_buf);
-    let recorded = crate::sync::recorded_workweaves(ctx.primary_path())?;
+    let recorded =
+        crate::sync::recorded_workweaves_sharing(ctx.primary_path(), ctx.active_path(), project)?;
     let raw = || {
         crate::sync::judge_checkout(
             vcs,
@@ -2514,7 +2515,11 @@ fn judge_in_place(
             return Ok(Some(Moves::InPlace { workspace }));
         }
     }
-    let recorded = crate::sync::recorded_workweaves(&landing.primary)?;
+    let recorded = crate::sync::recorded_workweaves_sharing(
+        &landing.primary,
+        &landing.source,
+        &landing.project,
+    )?;
     for checkout in holding {
         report.add(crate::sync::judge_checkout(
             vcs, views, path, checkout, dir, &recorded, None,
@@ -2538,10 +2543,14 @@ fn in_place_workspace(
     if is(&landing.primary) {
         return Ok(Some(landing.primary.clone()));
     }
-    Ok(crate::sync::recorded_workweaves(&landing.primary)?
-        .into_iter()
-        .map(|(_, root)| root.as_path().to_path_buf())
-        .find(|root| is(root)))
+    Ok(crate::sync::recorded_workweaves_sharing(
+        &landing.primary,
+        &landing.source,
+        &landing.project,
+    )?
+    .into_iter()
+    .map(|(_, root)| root.as_path().to_path_buf())
+    .find(|root| is(root)))
 }
 
 /// `U` fast-forwards where `T`'s workspace has it checked out: that member

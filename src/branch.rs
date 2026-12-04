@@ -363,7 +363,7 @@ pub fn require_recorded(views: &crate::views::Views, ctx: &WorkspaceContext) -> 
     require_feature_names(
         views,
         ctx.active_path(),
-        &NameScan::of(views, ctx.primary_path(), &project)?,
+        &NameScan::of(views, ctx.primary_path(), ctx.active_path(), &project)?,
         &branch,
         &record,
         &manifest,
@@ -622,7 +622,7 @@ pub fn run_set_mode(
             for judged in judge_feature_names(
                 views,
                 ctx.active_path(),
-                &NameScan::of(views, ctx.primary_path(), &project)?,
+                &NameScan::of(views, ctx.primary_path(), ctx.active_path(), &project)?,
                 &branch,
                 &manifest,
                 Some("branch set-mode"),
@@ -974,7 +974,8 @@ fn judge_rename_of(
         repo.declared_by = scan.accounting.declarers(path, old.as_str());
     }
     if repo.declared_by.is_empty() {
-        let recorded = crate::sync::recorded_workweaves(scan.primary)?;
+        let recorded =
+            crate::sync::recorded_workweaves_sharing(scan.primary, &scan.workspace, scan.project)?;
         for checkout in other_checkouts(views, repo, &old_raw)? {
             report.add(crate::sync::judge_checkout(
                 repo.vcs.as_ref(),
@@ -1313,7 +1314,7 @@ pub fn run_rename(
         &old_raw,
         &old,
     )?;
-    let scan = NameScan::of(views, ctx.primary_path(), &project)?;
+    let scan = NameScan::of(views, ctx.primary_path(), ctx.active_path(), &project)?;
     if record.mode() == Mode::Feature {
         let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
         for judged in judge_feature_names(
@@ -1692,10 +1693,10 @@ impl ExistingBranches {
             .map(|b| b.name)
             .collect();
         let mut workspaces: Vec<std::path::PathBuf> = vec![dir.clone()];
-        for (id, root) in crate::sync::recorded_workweaves(primary)? {
-            if &id.project == project {
-                workspaces.push(crate::workspace::project_dir(root.as_path(), project));
-            }
+        for (_, root) in
+            crate::sync::recorded_workweaves_of(primary, std::slice::from_ref(project))?
+        {
+            workspaces.push(crate::workspace::project_dir(root.as_path(), project));
         }
         for workspace in workspaces {
             if let crate::alignment::StateReading {

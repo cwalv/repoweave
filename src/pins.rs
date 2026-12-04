@@ -40,10 +40,33 @@ pub(crate) fn live_pins(
     views: &crate::views::Views,
     primary: &Path,
 ) -> anyhow::Result<BTreeMap<RepoPath, Vec<LivePin>>> {
+    live_pins_of(views, primary, &discover_projects(primary))
+}
+
+/// [`live_pins`] for a verb acting on `project`: only `project` and the
+/// projects listing a member it lists are read.
+pub(crate) fn live_pins_sharing(
+    views: &crate::views::Views,
+    primary: &Path,
+    workspace: &Path,
+    project: &ProjectName,
+) -> anyhow::Result<BTreeMap<RepoPath, Vec<LivePin>>> {
+    live_pins_of(
+        views,
+        primary,
+        &crate::shared_members::projects_sharing(primary, workspace, project),
+    )
+}
+
+fn live_pins_of(
+    views: &crate::views::Views,
+    primary: &Path,
+    projects: &[ProjectName],
+) -> anyhow::Result<BTreeMap<RepoPath, Vec<LivePin>>> {
     let mut pins: BTreeMap<RepoPath, Vec<LivePin>> = BTreeMap::new();
     let vcs = project_vcs();
-    for project in discover_projects(primary) {
-        let dir = project_dir(primary, &project);
+    for project in projects {
+        let dir = project_dir(primary, project);
         if !views.handle(&*vcs, &dir).is_ok() {
             continue;
         }

@@ -137,7 +137,7 @@ impl Loaded {
             views,
             ctx.active_path(),
             &project,
-            Accounting::scan(views, ctx.primary_path())?,
+            Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), &project)?,
         )?;
         crate::lock::refuse_detached(views, &aligner, &project)?;
         Ok(Self {
@@ -764,7 +764,7 @@ pub(crate) fn judge_entries(
         views,
         ctx.active_path(),
         &project,
-        Accounting::scan(views, ctx.primary_path())?,
+        Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), &project)?,
         Some(branch),
     )?;
     let loaded = Loaded {

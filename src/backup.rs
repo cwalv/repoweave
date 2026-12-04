@@ -1281,7 +1281,7 @@ pub(crate) fn drop_rebased<'a>(
     if kept.is_empty() {
         return;
     }
-    let live = match live_pins(views, primary) {
+    let live = match crate::pins::live_pins_sharing(views, primary, root, project) {
         Ok(live) => live,
         Err(e) => {
             for one in &kept {

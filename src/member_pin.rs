@@ -92,7 +92,7 @@ pub fn run_pin(
         views,
         ctx.active_path(),
         &project_name,
-        Accounting::scan(views, ctx.primary_path())?,
+        Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), &project_name)?,
     )?;
     lock::refuse_detached(views, &aligner, &project_name)?;
 
@@ -176,7 +176,7 @@ pub fn run_pin(
             }
             Applied::Left { judged } => report_lines(judged),
         }
-        report_standing(views, ctx, &path, dir, vcs.as_ref(), &to)?;
+        report_standing(views, ctx, &project_name, &path, dir, vcs.as_ref(), &to)?;
     } else {
         eprintln!(
             "rwv member pin: {path}: this workspace holds no checkout of it; `rwv update` \
@@ -233,13 +233,15 @@ fn report_lines(lines: Vec<Judged>) {
 fn report_standing(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
+    project: &crate::manifest::ProjectName,
     path: &RepoPath,
     dir: &std::path::Path,
     vcs: &dyn crate::vcs::Vcs,
     pin: &crate::vcs::ResolvedRevisionId,
 ) -> anyhow::Result<()> {
     let head = views.head(vcs, dir)?;
-    let live = crate::pins::live_pins(views, ctx.primary_path())?;
+    let live =
+        crate::pins::live_pins_sharing(views, ctx.primary_path(), ctx.active_path(), project)?;
     let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
     let standing = crate::pins::standing(vcs, views, dir, &head, pin, held)?;
     if let Some(line) = crate::pins::judge(path, dir, vcs, views, &standing, (&head, pin), None) {

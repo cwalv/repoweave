@@ -558,10 +558,37 @@ impl Accounting {
     /// branches declare, and which branches have a record. A project whose
     /// branches or records cannot be read is an error.
     pub fn scan(views: &crate::views::Views, primary: &Path) -> anyhow::Result<Self> {
+        Self::scan_projects(
+            views,
+            primary,
+            &crate::workspace::discover_projects(primary),
+        )
+    }
+
+    /// [`Self::scan`] for a verb acting on `project`: only `project` and the
+    /// projects listing a member it lists are read.
+    pub fn scan_sharing(
+        views: &crate::views::Views,
+        primary: &Path,
+        workspace: &Path,
+        project: &ProjectName,
+    ) -> anyhow::Result<Self> {
+        Self::scan_projects(
+            views,
+            primary,
+            &crate::shared_members::projects_sharing(primary, workspace, project),
+        )
+    }
+
+    fn scan_projects(
+        views: &crate::views::Views,
+        primary: &Path,
+        projects: &[ProjectName],
+    ) -> anyhow::Result<Self> {
         let mut recorded = BTreeSet::new();
         let vcs = project_vcs();
-        for project in crate::workspace::discover_projects(primary) {
-            let dir = crate::workspace::project_dir(primary, &project);
+        for project in projects {
+            let dir = crate::workspace::project_dir(primary, project);
             if !views.handle(&*vcs, &dir).is_ok() {
                 continue;
             }
@@ -569,7 +596,9 @@ impl Accounting {
             recorded.extend(view.names().map(ToOwned::to_owned));
         }
         Ok(Self {
-            declarations: crate::declarations::LiveDeclarations::scan(views, primary)?,
+            declarations: crate::declarations::LiveDeclarations::scan_projects(
+                views, primary, projects,
+            )?,
             recorded,
         })
     }

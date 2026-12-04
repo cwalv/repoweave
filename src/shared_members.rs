@@ -9,6 +9,7 @@
 //! --update`, the one spelling that aligns the project's members before it
 //! presents the project.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::alignment::{Accounting, Aligner, Member};
@@ -16,6 +17,60 @@ use crate::diagnosis::{judge_edits, Report};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::vcs::{vcs_for, Vcs};
 use crate::workspace::{observe_root, project_dir, RootObservation, WorkspaceContext};
+
+/// The projects a judgment for `project` acting in `workspace` reads:
+/// `project`, and every other project whose `rwv.toml` in the weave at
+/// `primary` lists a member `project` lists, in `workspace` or at `primary`.
+/// A project whose manifest cannot be read is read too: it is not known to
+/// share nothing.
+pub(crate) fn projects_sharing(
+    primary: &Path,
+    workspace: &Path,
+    project: &ProjectName,
+) -> Vec<ProjectName> {
+    let ours = members_listed(workspace, project)
+        .zip(members_listed(primary, project))
+        .map(|(here, there)| here.union(&there).cloned().collect::<BTreeSet<_>>());
+    let mut reading = vec![project.clone()];
+    for other in crate::workspace::discover_projects(primary) {
+        if other == *project {
+            continue;
+        }
+        let shares = match (&ours, members_listed(primary, &other)) {
+            (Some(ours), Some(theirs)) => !ours.is_disjoint(&theirs),
+            _ => true,
+        };
+        if shares {
+            reading.push(other);
+        }
+    }
+    reading
+}
+
+/// The other projects whose `rwv.toml` lists `member`, unreadable ones
+/// included.
+pub(crate) fn others_listing(
+    primary: &Path,
+    project: &ProjectName,
+    member: &RepoPath,
+) -> Vec<ProjectName> {
+    crate::workspace::discover_projects(primary)
+        .into_iter()
+        .filter(|other| other != project)
+        .filter(|other| members_listed(primary, other).is_none_or(|listed| listed.contains(member)))
+        .collect()
+}
+
+fn members_listed(root: &Path, project: &ProjectName) -> Option<BTreeSet<RepoPath>> {
+    let manifest =
+        Manifest::from_path(&project_dir(root, project).join(Manifest::FILE_NAME)).ok()?;
+    Some(
+        manifest
+            .iter_entries()
+            .map(|(path, _)| path.clone())
+            .collect(),
+    )
+}
 
 /// What a refusal over shared members judges them on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +176,7 @@ fn refuse(
             views,
             root,
             project,
-            Accounting::scan(views, root)?,
+            Accounting::scan_sharing(views, root, root, project)?,
         )?),
     };
     let lock = lock_of(root, project)?;

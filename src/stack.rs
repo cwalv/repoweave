@@ -585,7 +585,12 @@ fn judge_protection(
     if members.is_empty() {
         return Ok(());
     }
-    let accounting = crate::alignment::Accounting::scan(views, repos.primary)?;
+    let accounting = crate::alignment::Accounting::scan_sharing(
+        views,
+        repos.primary,
+        repos.root,
+        repos.project,
+    )?;
     for (path, dependent) in members {
         let declarers = accounting.declarers(path, dependent.as_str());
         if declarers.is_empty() {
