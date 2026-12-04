@@ -1457,6 +1457,7 @@ mod tests {
         assert_checked_out(&dest);
     }
 
+    #[cfg(unix)]
     fn a_source_recording_another_mode_for_the_same_content_is_not_cloned_from(
         endings: LineEndings,
     ) {
@@ -2046,6 +2047,7 @@ mod tests {
         a_workspace_at_the_target_revision_covers_the_list_before_the_primary_is_asked,
         #[cfg(unix)]
         an_executable_is_cloned_only_from_a_copy_with_its_executable_bit,
+        #[cfg(unix)]
         a_source_recording_another_mode_for_the_same_content_is_not_cloned_from,
         this_filesystem_clones_exactly_where_it_can,
         rewritten_files_are_shared_again_and_a_local_change_is_kept,
