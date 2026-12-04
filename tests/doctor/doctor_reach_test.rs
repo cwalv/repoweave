@@ -9,6 +9,7 @@ use crate::common;
 use common::scenario_runner::{self as runner, Exit, Scenario, Step};
 use common::scenario_sandbox::{Machine, Place, Repo, Sandbox, SecondProject, Seed};
 use common::scenario_steps::{a, create, ww};
+use repoweave::path_spelling::CanonicalPath;
 
 struct Weave {
     sb: Sandbox,
@@ -72,15 +73,17 @@ fn git_ran_in(sb: &Sandbox, at: &Path, args: &[&str]) -> Vec<PathBuf> {
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
         .filter(|event| event["event"] == "def_repo")
         .filter_map(|event| event["worktree"].as_str().map(PathBuf::from))
-        .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir))
+        .map(|dir| CanonicalPath::of(&dir).as_path().to_path_buf())
         .collect();
     dirs.sort();
     dirs
 }
 
 fn started_under(dirs: &[PathBuf], root: &Path) -> usize {
-    let root = std::fs::canonicalize(root).unwrap();
-    dirs.iter().filter(|dir| dir.starts_with(&root)).count()
+    let root = CanonicalPath::of(root);
+    dirs.iter()
+        .filter(|dir| root.contains(&CanonicalPath::of(dir)))
+        .count()
 }
 
 fn kinds(sb: &Sandbox, at: &Path, args: &[&str]) -> Vec<(String, String)> {
@@ -103,7 +106,7 @@ fn kinds(sb: &Sandbox, at: &Path, args: &[&str]) -> Vec<(String, String)> {
 }
 
 fn edit_member(root: &Path, repo: Repo) {
-    let file = common::under(root.to_path_buf(), &repo.rel_path()).join("README");
+    let file = common::under(root, &repo.rel_path()).join("README");
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("{text}edited\n")).unwrap();
 }

@@ -6011,8 +6011,8 @@ pub fn list_workweave_dirs_of(
     let primary = CanonicalPath::of(ws_root);
     let mut seen = std::collections::HashSet::new();
     let mut result: Vec<(WorkweaveId, PathBuf)> = Vec::new();
-    for project in projects.iter().cloned() {
-        let recorded = workweave_index::read(ws_root, &project)
+    for project in projects {
+        let recorded = workweave_index::read(ws_root, project)
             .ok()
             .flatten()
             .map(|index| {
@@ -6023,7 +6023,7 @@ pub fn list_workweave_dirs_of(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let registered = linked_workspace_roots(views, ws_root, &project)
+        let registered = linked_workspace_roots(views, ws_root, project)
             .into_iter()
             .map(|dir| (None, dir));
         for (name, dir) in recorded.into_iter().chain(registered) {
@@ -6031,7 +6031,7 @@ pub fn list_workweave_dirs_of(
                 continue;
             };
             let agrees = marker.names_primary(&primary)
-                && marker.project() == &project
+                && marker.project() == project
                 && name.as_ref().is_none_or(|name| marker.name() == name);
             if agrees && seen.insert(CanonicalPath::of(&dir)) {
                 result.push((
