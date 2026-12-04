@@ -854,7 +854,10 @@ it (`docs/internals/testing.md`); `--stages=kill-matrix`, which `--tier=release`
 runs the kill matrix, to be run before a release and when a change touches an
 operation's steps, pause points or abort; `--stages=tool-matrix`, which `--tier=release` also
 adds, runs each ecosystem tool's mutating verbs against a weave and a workweave
-and checks what they did to the surfaced files; `--stages=git-floor`, which
+and checks what they did to the surfaced files; `--stages=scale-matrix`, which
+`--tier=release` also adds, counts each verb's git processes, network contacts and
+writes in the members, seats and projects it did not need, in a weave of sixty
+members with one member changed; `--stages=git-floor`, which
 `--tier=release` also adds, runs the suite against the oldest git rwv runs on;
 `--stages=model-check`, which `--tier=release` also adds, runs the formal model
 of the bracketed checkout writes in `model/` inside a memory-capped scope

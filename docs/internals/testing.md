@@ -513,13 +513,40 @@ change touches an operation's step table, pause points or recovery.
 `tests/source/model_link_test.rs`, in the `test` stage, holds the model's
 step tables to the pause points the code passes.
 
+Nor is the scale matrix. `scripts/ci-local.sh --stages=scale-matrix` builds the
+release binary and runs `scripts/scale-matrix.py`, which builds a weave of two
+projects of thirty members each, three workweaves per project, over local bare
+remotes (HOME redirected, reflinked copies of one prepared state per verb),
+changes exactly one member in the seat, and runs the verbs an agent fleet runs.
+Every run is under `GIT_TRACE2_EVENT`; the stage counts git processes by the
+checkout they ran in (the changed member, the unchanged members of the seat and
+the primary, sibling seats, other projects), top-level network commands
+(`fetch`, `ls-remote`, `push`, `clone`, `pull`) in unchanged members, and the
+refs, reflog lines, objects and files (index rewrites separately) written in
+unchanged members, from before and after snapshots of every store and the files
+newer than a marker taken before the run. It asserts counts only: a local verb
+contacts no remote; a verb whose contract writes nothing in a member writes no
+ref, reflog line, object or file there; a verb that reads members starts at most
+`PROCS_PER_UNCHANGED_MEMBER` git processes per unchanged member and a verb that
+reads none starts none; a verb scoped to one seat or project starts none in a
+sibling seat or another project. Wall time is printed per verb and never
+asserted, so a loaded host cannot redden the stage. A count above its target
+must be listed in `EXCEPTIONS`, a table of bead, verb, metric and the most that
+count may be today; the stage prints the table, fails when a count passes its
+listed ceiling, and fails when a listed count is back within its target, so a
+fix that lands removes its entry. `--baseline` prints every count above its
+target as an `EXCEPTIONS` line, for writing a new entry or re-baselining after
+a fix; `--list` prints the verbs, `--verbs a,b` runs a subset. The stage needs
+python3, GNU `cp` (for `--reflink=auto`) and a real filesystem in `TMPDIR`,
+and takes a few minutes, most of it building the fixture.
+
 Nor is the book. `scripts/ci-local.sh --stages=book` runs the tests of
 `scripts/build-book.sh`, which the test stages leave ignored because they need
 the pinned mdbook pair (`scripts/build-book.sh --install`): the published book
 builds with nothing logged above INFO, and a book whose build logs an error
 fails. A missing tool fails the stage; CI's book job runs it.
 
-`--tier=release` is every default stage, `kill-matrix`, `tool-matrix`, `git-floor`,
+`--tier=release` is every default stage, `kill-matrix`, `tool-matrix`, `scale-matrix`, `git-floor`,
 `model-check`, `book` and `dist`, the gate to run before a release. The `dist`
 stage runs `dist generate --mode=ci --check` with the cargo-dist release
 `dist-workspace.toml` pins, which `scripts/dist-pinned.sh` fetches into a cache

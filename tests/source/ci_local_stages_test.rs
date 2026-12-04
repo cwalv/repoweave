@@ -1499,6 +1499,10 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
             ),
         ),
         (
+            scripts.join("scale-matrix.py"),
+            "#!/bin/sh\necho \"STUB_SCALE_MATRIX: $*\"\nexit \"${CI_LOCAL_TEST_SCALE_EXIT:-0}\"\n".to_owned(),
+        ),
+        (
             scripts.join("dist-pinned.sh"),
             format!("#!/bin/sh\necho '{}'\n", bin.display()),
         ),
@@ -1853,7 +1857,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,git-floor,model-check,book,dist).",
+            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,scale-matrix,git-floor,model-check,book,dist).",
         ),
     ] {
         let fixture = fixture_repo();
@@ -2141,6 +2145,65 @@ fn the_tool_matrix_stage_alone_turns_the_rows_on() {
     assert!(
         stage.contains("env RWV_TOOL_MATRIX=run cargo test"),
         "{stage}"
+    );
+}
+
+const SCALE_MATRIX_HEADER: &str = "==> scale-matrix: each verb's git processes, network contacts and writes where nothing changed";
+
+/// The stage builds a weave of sixty members and runs every verb in it, so no
+/// default run and no tier but release reaches it; it builds the release
+/// binary, hands its path to the script, and fails with the script's status.
+#[test]
+fn only_the_named_stage_and_the_release_tier_run_the_scale_matrix() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=landing"][..], false),
+        (&["--tier=inner"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=scale-matrix"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        let stdout = stdout_of(&out);
+        assert_eq!(stdout.contains(SCALE_MATRIX_HEADER), runs, "{args:?}:\n{stdout}");
+        if runs {
+            assert!(stdout.contains("STUB_CARGO: build --release --bin rwv"), "{stdout}");
+            assert!(
+                stdout.contains("STUB_SCALE_MATRIX: --rwv ")
+                    && stdout.contains("/target/release/rwv"),
+                "{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_failing_scale_matrix_fails_the_stage() {
+    let stub = stub_bin_dir();
+    let fixture = fixture_repo();
+    let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+    let out = run_script(
+        &ci_local,
+        fixture.path(),
+        stub.path(),
+        &["--stages=scale-matrix"],
+        &[("CI_LOCAL_TEST_SCALE_EXIT", "1")],
+    );
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    assert!(
+        !stdout_of(&out).contains("All checks passed"),
+        "{}",
+        stdout_of(&out)
     );
 }
 

@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,windows-wine,git-floor,model-check,book,dist] [--reuses=<sha>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|inner|seat|landing|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist] [--reuses=<sha>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -12,7 +12,7 @@
 # the example binary included, which no test stage builds: a model that stops
 # compiling cannot land unseen.
 # kill-matrix runs only when named, or by --tier=release, which is every default
-# stage, kill-matrix, tool-matrix, git-floor, model-check, book and dist: kill-matrix runs tests/kill_matrix's cells,
+# stage, kill-matrix, tool-matrix, scale-matrix, git-floor, model-check, book and dist: kill-matrix runs tests/kill_matrix's cells,
 # each verb killed at each pause point it passes and then continued and
 # aborted, which take about a quarter of an hour. Run it before a release and when a change touches an
 # operation's steps, pause points or abort. The test stages do not run those
@@ -24,6 +24,14 @@
 # It needs cargo, go, uv, npm, node and pnpm on PATH and fails, never skips, without
 # them. The test stages do not run those rows: the binary's tests return at once,
 # naming this stage, unless RWV_TOOL_MATRIX=run, which this stage sets.
+# scale-matrix runs only when named, or by --tier=release: it builds the release
+# binary and runs scripts/scale-matrix.py, which builds a weave of two projects of
+# thirty members each with three workweaves apiece over local remotes, changes
+# one member, and runs each verb an agent fleet runs against it. It counts the
+# git processes, network contacts and writes in the members, seats and projects
+# the verb did not need, and fails where a count is above its target and no
+# listed exception covers it, or where a listed exception's count is back
+# within its target. Counts only: wall time is printed and never asserted.
 # windows-wine runs only when named: it is scripts/windows-wine.sh, which
 # downloads several GB on first use and reports reds that belong to Wine
 # rather than to the code. git-floor runs only when named, or by --tier=release:
@@ -322,7 +330,7 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner kill-matrix tool-matrix windows-wine git-floor model-check book dist)
+OPT_IN_STAGES=(test-inner kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift test no-test-pause)
 TIERS=(fixup inner seat landing release)
@@ -362,7 +370,7 @@ if [ "${#seat_unplaced[@]}" -ne 0 ]; then
     exit 2
 fi
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix git-floor model-check book dist)
+RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix scale-matrix git-floor model-check book dist)
 
 usage() {
     printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
@@ -753,6 +761,13 @@ fi
 if run_stage tool-matrix; then
     header "cargo test --release --no-fail-fast --features test-pause --test tool_matrix (every row)"
     with_symlinked_tmpdir env RWV_TOOL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test tool_matrix
+fi
+
+if run_stage scale-matrix; then
+    header "scale-matrix: each verb's git processes, network contacts and writes where nothing changed (counts only)"
+    cargo build --release --bin rwv
+    scale_target="$(cargo metadata --format-version 1 --no-deps --offline | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+    with_symlinked_tmpdir "$(dirname "$0")/scale-matrix.py" --rwv "$scale_target/release/rwv" 200>&-
 fi
 
 if run_stage windows-wine; then
