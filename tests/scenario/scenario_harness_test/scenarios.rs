@@ -25565,8 +25565,9 @@ pub fn a_commit_at_a_stop_the_continue_runs_past_is_kept_by_abort(
 /// the operator commits again in `lib`, and aborts again. Each abort cancels
 /// `app`'s stop keeping its files: the slot holds what the second abort
 /// kept, and what the first kept is in the slot's history, read by the
-/// command the how-to names. No stop of the sync's stands in `lib`, so each
-/// abort leaves its commits where they stand.
+/// command the how-to names. The sync never moves `lib`, so it files no
+/// starting state there and each abort leaves `lib` unvisited, its commits
+/// where they stand.
 pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
     history: &'static str,
 ) -> Scenario {
@@ -25586,8 +25587,7 @@ pub fn a_second_abort_leaves_the_first_ones_keep_in_each_slots_history(
             .claim(Claim::OutputContains(
                 "local/remotes/app: what abort discarded is kept as restore point",
             ))
-            .claim(Claim::OutputContains("local/remotes/lib: left at "))
-            .claim(Claim::OutputContains("which this operation did not write"))
+            .claim(Claim::OutputLacks("local/remotes/lib"))
     };
     let history_of = |repo: Repo, slot: &'static str, shows: &'static str| {
         Step::git(

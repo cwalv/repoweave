@@ -449,8 +449,18 @@ fn fresh(
     };
     let planned = plan(&sync, as_mode, &args.reset_to_target)?;
 
+    let source_entries = manifest_at(sync.vcs.as_ref(), &sync.dir, &planned.source);
     let mut take_in = TakeInRecord {
         sync_from: Some(sync.from.clone()),
+        dropping: Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME))?
+            .iter_repo_paths()
+            .filter(|path| {
+                source_entries
+                    .as_ref()
+                    .is_none_or(|source| !source.contains_repo(path))
+            })
+            .cloned()
+            .collect(),
         reset_to_target: args
             .reset_to_target
             .iter()
@@ -1807,10 +1817,7 @@ fn act(
             moved.insert(path.clone(), tip);
         }
     }
-    for (path, entry) in pre_manifest
-        .iter_entries()
-        .filter(|(path, _)| take_in.moves(path))
-    {
+    for (path, entry) in pre_manifest.iter_entries() {
         let dir = sync.ctx.active_path().join(path.as_path());
         let vcs = vcs_for(entry.vcs_type);
         if views.handle(&*vcs, &dir).is_ok() {

@@ -494,6 +494,10 @@ pub struct TakeInRecord {
     /// lineage.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub carried_from: BTreeMap<RepoKey, CommitId>,
+    /// Members the source's entries lack, whose checkouts a prune may remove
+    /// while the record stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropping: Vec<crate::manifest::RepoPath>,
     /// `rwv abort` began restoring: written before it moves anything, so a
     /// refused or interrupted abort leaves a record only `rwv abort` takes up.
     #[serde(default)]
@@ -670,11 +674,13 @@ pub enum LinkedKind {
 }
 
 impl TakeInRecord {
-    /// Whether the take-in moves the member at `path` while the record
-    /// stands: it holds a merge source for it.
+    /// Whether the take-in moves or removes the member at `path` while the
+    /// record stands: it holds a merge source for it, or the source's entries
+    /// lack it.
     pub fn moves(&self, path: &crate::manifest::RepoPath) -> bool {
         self.upstream_tips
             .contains_key(&RepoKey::Member(path.clone()))
+            || self.dropping.contains(path)
     }
 
     pub fn steps(&self) -> &[Step] {

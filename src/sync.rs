@@ -5246,10 +5246,17 @@ fn guard_and_mark<'a>(
             &savepoint_key,
         )?;
         project_anchors.push((cwd_project_dir.clone(), savepoint_key.clone()));
+        let target_entries =
+            crate::land::manifest_at(project_vcs.as_ref(), &cwd_project_dir, &landing.target_tip);
+        let may_prune = |path: &RepoPath| {
+            target_entries
+                .as_ref()
+                .is_none_or(|target| !target.contains_repo(path))
+        };
         for (repo_path, entry) in cwd_project
             .manifest
             .iter_entries()
-            .filter(|(path, _)| plan.receiving.contains_key(*path))
+            .filter(|(path, _)| retire || plan.receiving.contains_key(*path) || may_prune(path))
         {
             let abs = cwd_workspace_dir.join(repo_path.as_path());
             if abs.exists() {
@@ -9954,7 +9961,10 @@ pub(crate) fn release_records_in(
             continue;
         }
         let vcs = crate::vcs::vcs_for(vcs_type);
-        let Ok(store) = views.store(&*vcs, &dir) else {
+        let Ok(store) = views
+            .store_handle(&*vcs, &dir)
+            .and_then(|store| store.view())
+        else {
             continue;
         };
         let ours: Vec<crate::vcs::RecordKey> = store
@@ -11920,6 +11930,7 @@ fn may_file_a_starting_state(
     let key = RepoKey::Member(path.clone());
     match (&record.verb, &record.take_in, side) {
         (OpVerb::Sync, _, _) => record.may_move(path),
+        (OpVerb::Land, Some(_), AbortSide::Replay) if record.retire => true,
         (OpVerb::Land, Some(take_in), AbortSide::Replay) => take_in.receiving.contains_key(&key),
         (OpVerb::Land, Some(take_in), AbortSide::LandTarget) => {
             take_in.receiving.contains_key(&key)

@@ -5427,7 +5427,7 @@ holding_rwv! {
                 .may_restore(&[Repo::App, Repo::Proj])
                 .claim(Claim::OutputLine(
                     "  summary: needed nothing, each already where the operation found it: \
-                     local/remotes/app, local/remotes/docs, local/remotes/lib",
+                     local/remotes/app",
                 )),
             Step::rwv(&ww("held"), &["doctor"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["doctor"])
