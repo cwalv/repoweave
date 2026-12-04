@@ -19,10 +19,9 @@ use assert_cmd::Command as AssertCommand;
 use predicates::prelude::*;
 use repoweave::explain::{documented_tokens, known_verbs};
 use std::path::PathBuf;
-use std::process::Command;
 
 fn rwv() -> AssertCommand {
-    AssertCommand::cargo_bin("rwv").expect("rwv binary built")
+    common::rwv()
 }
 
 #[test]
@@ -50,7 +49,7 @@ fn a_reader_that_closes_stdout_after_one_line_ends_explain_quietly() {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rwv"))
+    let mut child = common::rwv_std()
         .args(["explain", "doctor"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

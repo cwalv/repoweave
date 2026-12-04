@@ -356,13 +356,27 @@ pub fn resolve_tool_or_skip(tool: &str) -> Option<PathBuf> {
 /// a fixture path and the path rwv reports for it are one spelling on every
 /// platform, Windows included.
 pub fn tempdir() -> std::io::Result<tempfile::TempDir> {
+    tempfile::TempDir::new_in(temp_root())
+}
+
+fn temp_root() -> &'static std::path::Path {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
-    let root = ROOT.get_or_init(|| {
+    ROOT.get_or_init(|| {
         let raw = std::env::temp_dir();
         repoweave::path_spelling::resolve(&raw)
             .unwrap_or_else(|e| panic!("temp dir {} does not resolve: {e}", raw.display()))
-    });
-    tempfile::TempDir::new_in(root)
+    })
+}
+
+/// An empty directory under the canonical temp root: the working directory a
+/// spawned `rwv` has until a test gives it a fixture's.
+pub fn no_workspace_dir() -> &'static std::path::Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = temp_root().join("rwv-tests-no-workspace");
+        std::fs::create_dir_all(&dir).expect("create the no-workspace directory");
+        dir
+    })
 }
 
 /// `root` joined to a `/`-separated relative path, one component at a time.
@@ -1409,8 +1423,13 @@ pub fn assert_detached(repo: &std::path::Path) {
 /// `rwv` shells out to `git` internally; if it inherits a polluted
 /// `GIT_*` env from the test process, those subprocesses operate on the
 /// wrong repo. See [`git`] for context.
+///
+/// The command starts in a directory under the temp root that holds no
+/// workspace, so a test that names no `current_dir` or `-C` fails to find one
+/// instead of resolving whichever weave the suite happens to run inside.
 pub fn rwv() -> assert_cmd::Command {
     let mut cmd = assert_cmd::Command::cargo_bin("rwv").expect("rwv binary should be buildable");
+    cmd.current_dir(no_workspace_dir());
     for var in GIT_ENV_VARS {
         cmd.env_remove(var);
     }
@@ -1639,11 +1658,18 @@ pub fn wait_until_gone(pid: u32) {
 #[allow(dead_code)]
 pub fn wait_until_gone(_pid: u32) {}
 
+/// The path of the `rwv` binary, for a test that hands it to another program
+/// to run. Whoever spawns it names the directory it starts in.
+pub fn rwv_binary() -> PathBuf {
+    assert_cmd::cargo::cargo_bin("rwv")
+}
+
 /// [`rwv`] as a `std::process::Command`, for a test that spawns the binary
 /// and acts on it while it runs, which `assert_cmd` cannot.
 #[allow(dead_code)]
 pub fn rwv_std() -> Command {
     let mut cmd = Command::new(assert_cmd::cargo::cargo_bin("rwv"));
+    cmd.current_dir(no_workspace_dir());
     for var in GIT_ENV_VARS {
         cmd.env_remove(var);
     }

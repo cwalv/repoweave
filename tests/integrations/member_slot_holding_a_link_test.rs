@@ -76,9 +76,9 @@ fn unmigrated_weave(tmp: &Path) -> Weave {
     std::fs::create_dir_all(primary.join("github/org")).unwrap();
     let owned = primary.join(OWNED_PATH);
     let owned_pin = init_repo(&owned, "OWNED");
-    let linked_canonical = primary.join(LINKED_PATH);
+    let linked_canonical = primary.join(repoweave::path_spelling::native_relative(LINKED_PATH));
     let linked_pin = init_repo(&linked_canonical, "LINKED");
-    let dangling_canonical = primary.join(DANGLING_PATH);
+    let dangling_canonical = primary.join(repoweave::path_spelling::native_relative(DANGLING_PATH));
     let dangling_pin = init_repo(&dangling_canonical, "DANGLING");
 
     let project_dir = primary.join("projects").join(PROJECT);
@@ -117,7 +117,9 @@ fn unmigrated_weave(tmp: &Path) -> Weave {
     commit_project(&project_dir, &all, &pins);
     commit_project(&seat.join("projects").join(PROJECT), &all, &pins);
 
-    let moved_from = tmp.join("weaveroot").join(DANGLING_PATH);
+    let moved_from = tmp
+        .join("weaveroot")
+        .join(repoweave::path_spelling::native_relative(DANGLING_PATH));
     std::fs::create_dir_all(seat.join("github/org")).unwrap();
     repoweave::symlink::create(
         &linked_canonical,

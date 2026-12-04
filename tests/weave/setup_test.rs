@@ -1,6 +1,5 @@
 //! E2E tests for `rwv setup` subcommands (claude).
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
 
@@ -12,8 +11,7 @@ use crate::common;
 
 #[test]
 fn setup_agents_md_does_not_parse() {
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .args(["setup", "agents-md"])
         .assert()
         .failure()
@@ -29,8 +27,7 @@ fn setup_claude_errors_without_settings() {
     let tmp = common::tempdir().unwrap();
 
     // Point HOME to a dir without .claude/settings.json
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
         .env("USERPROFILE", tmp.path())
@@ -50,8 +47,7 @@ fn setup_claude_registers_hooks() {
     fs::create_dir_all(&claude_dir).unwrap();
     fs::write(claude_dir.join("settings.json"), "{}").unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
         .env("USERPROFILE", tmp.path())
@@ -118,8 +114,7 @@ fn setup_claude_idempotent() {
     fs::create_dir_all(&claude_dir).unwrap();
     fs::write(claude_dir.join("settings.json"), "{}").unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
         .env("USERPROFILE", tmp.path())
@@ -128,8 +123,7 @@ fn setup_claude_idempotent() {
 
     let first = fs::read_to_string(claude_dir.join("settings.json")).unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
         .env("USERPROFILE", tmp.path())
@@ -154,8 +148,7 @@ fn setup_claude_does_not_create_hooks_dir() {
     fs::create_dir_all(&claude_dir).unwrap();
     fs::write(claude_dir.join("settings.json"), "{}").unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
         .env("USERPROFILE", tmp.path())
@@ -179,8 +172,7 @@ fn install_then_uninstall(settings: &str) -> String {
         &["setup", "claude"][..],
         &["setup", "claude", "--uninstall"][..],
     ] {
-        Command::cargo_bin("rwv")
-            .unwrap()
+        common::rwv()
             .args(args)
             .env("HOME", tmp.path())
             .env("USERPROFILE", tmp.path())

@@ -17,7 +17,7 @@ use crate::common;
 
 /// Build a `Command` for the `rwv` binary.
 fn rwv() -> Command {
-    Command::cargo_bin("rwv").expect("rwv binary should be buildable")
+    common::rwv()
 }
 
 /// Create a minimal workspace with a `github/` marker and `projects/` dir.

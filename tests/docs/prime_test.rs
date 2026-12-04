@@ -1,6 +1,5 @@
 //! E2E tests for `rwv prime`.
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
 use std::path::Path;
@@ -30,8 +29,7 @@ fn write_manifest(root: &Path, project: &str, manifest_toml: &str) {
 fn prime_silent_outside_workspace() {
     let tmp = common::tempdir().unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("prime")
         .current_dir(tmp.path())
         .assert()
@@ -71,8 +69,7 @@ enabled = true
 
     fs::write(root.join(".rwv-active"), "web-app\n").unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("prime")
         .current_dir(&root)
         .assert()
@@ -99,8 +96,7 @@ fn prime_no_active_project() {
     let tmp = common::tempdir().unwrap();
     let _root = make_workspace(tmp.path(), "ws");
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("prime")
         .current_dir(tmp.path().join("ws"))
         .assert()
@@ -140,8 +136,7 @@ role = "owned"
     let marker = common::workweave_marker(&primary_canon, "ws", "hotfix", &primary_canon);
     fs::write(weave_dir.join(".rwv-workweave"), &marker).unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("prime")
         .current_dir(&weave_dir)
         .assert()
@@ -165,8 +160,7 @@ fn prime_directory_layout_active_marker() {
     write_manifest(&root, "web-app", "[repositories]\n");
     fs::write(root.join(".rwv-active"), "web-app\n").unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("prime")
         .current_dir(&root)
         .assert()
@@ -182,8 +176,7 @@ fn prime_directory_layout_active_marker() {
 fn prime_no_suppress_outside_workspace() {
     let tmp = common::tempdir().unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .args(["prime", "--no-suppress"])
         .current_dir(tmp.path())
         .assert()
@@ -210,8 +203,7 @@ fn prime_no_suppress_outside_workspace() {
 fn prime_no_suppress_has_no_gc_or_city_references() {
     let tmp = common::tempdir().unwrap();
 
-    let assert = Command::cargo_bin("rwv")
-        .unwrap()
+    let assert = common::rwv()
         .args(["prime", "--no-suppress"])
         .current_dir(tmp.path())
         .assert()
@@ -244,8 +236,7 @@ fn prime_no_suppress_inside_workspace() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .args(["prime", "--no-suppress"])
         .current_dir(&root)
         .assert()

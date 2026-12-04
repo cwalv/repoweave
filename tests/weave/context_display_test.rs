@@ -3,7 +3,6 @@
 //! These tests run the `rwv` binary via `std::process::Command` and verify
 //! exit codes and output patterns.
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
 use std::path::Path;
@@ -48,8 +47,7 @@ fn context_display_in_primary_shows_root_and_projects() {
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("rwv.toml"), "[repositories]\n").unwrap();
 
-    let out = Command::cargo_bin("rwv")
-        .unwrap()
+    let out = common::rwv()
         .current_dir(&root)
         .assert()
         .success()
@@ -70,8 +68,7 @@ fn context_display_in_primary_subdir() {
     let deep = root.join("github").join("acme").join("server");
     fs::create_dir_all(&deep).unwrap();
 
-    let out = Command::cargo_bin("rwv")
-        .unwrap()
+    let out = common::rwv()
         .current_dir(&deep)
         .assert()
         .success()
@@ -98,8 +95,7 @@ fn context_display_in_weave_shows_weave_info() {
     fs::create_dir_all(&weave_dir).unwrap();
     write_marker(&weave_dir, &root, "ws");
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .current_dir(&weave_dir)
         .assert()
         .success()
@@ -119,8 +115,7 @@ fn context_display_in_weave_subdir() {
     fs::create_dir_all(&repo_dir).unwrap();
     write_marker(&weave_dir, &root, "ws");
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .current_dir(&repo_dir)
         .assert()
         .success()
@@ -142,8 +137,7 @@ fn resolve_in_primary_prints_root_path() {
 
     let canonical_root = repoweave::path_spelling::resolve(&root).unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("resolve")
         .current_dir(&deep)
         .assert()
@@ -159,8 +153,7 @@ fn resolve_at_workspace_root_prints_root_path() {
 
     let canonical_root = repoweave::path_spelling::resolve(&root).unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("resolve")
         .current_dir(&root)
         .assert()
@@ -184,8 +177,7 @@ fn resolve_in_weave_prints_weave_dir_path() {
 
     let canonical_weave = repoweave::path_spelling::resolve(&weave_dir).unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("resolve")
         .current_dir(&weave_dir)
         .assert()
@@ -206,8 +198,7 @@ fn resolve_in_weave_subdir_prints_weave_dir_path() {
 
     let canonical_weave = repoweave::path_spelling::resolve(&weave_dir).unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("resolve")
         .current_dir(&repo_dir)
         .assert()
@@ -225,8 +216,7 @@ fn context_display_outside_workspace_errors() {
     let tmp = common::tempdir().unwrap();
     // No workspace markers — just an empty temp dir
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .current_dir(tmp.path())
         .assert()
         .failure()
@@ -241,8 +231,7 @@ fn context_display_outside_workspace_errors() {
 fn resolve_outside_workspace_errors() {
     let tmp = common::tempdir().unwrap();
 
-    Command::cargo_bin("rwv")
-        .unwrap()
+    common::rwv()
         .arg("resolve")
         .current_dir(tmp.path())
         .assert()

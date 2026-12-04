@@ -20,6 +20,7 @@
 //! VCS kinds — sync's as the outer tag, the VCS one as the `cause` beneath it
 //! — so a reader holding a failed repo outcome looks both up in one place.
 
+use crate::common;
 use repoweave::sync::SyncFailureKind;
 use repoweave::vcs::VcsErrorKind;
 use std::collections::BTreeSet;
@@ -113,8 +114,7 @@ fn explain_serves_every_entry_on_the_page() {
     );
 
     for token in &entries {
-        let out = assert_cmd::Command::cargo_bin("rwv")
-            .expect("rwv binary built")
+        let out = common::rwv()
             .args(["explain", token])
             .output()
             .expect("rwv runs");

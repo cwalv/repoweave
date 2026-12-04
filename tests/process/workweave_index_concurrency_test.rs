@@ -325,7 +325,7 @@ fn rwv_at(bin: &Path, root: &Path, args: &[&str]) -> Command {
 /// workweave into the one shared index.
 #[test]
 fn two_concurrent_creates_list_both_workweaves() {
-    let bin = assert_cmd::cargo::cargo_bin("rwv");
+    let bin = common::rwv_binary();
 
     // Control: the same two creates, one after the other.
     let serial_ws = common::build_workspace(PROJECT, &[(MEMBER, "owned")]);

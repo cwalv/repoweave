@@ -21,12 +21,13 @@
 //! The acceptance verb set is `repoweave::explain::known_verbs()` — the same
 //! registry `tests/docs/explain_test.rs` and the runtime dispatch read.
 
+use crate::common;
 use assert_cmd::Command as AssertCommand;
 use repoweave::explain::known_verbs;
 use std::path::PathBuf;
 
 fn rwv() -> AssertCommand {
-    AssertCommand::cargo_bin("rwv").expect("rwv binary should be buildable")
+    common::rwv()
 }
 
 fn explain_doc_path(verb: &str) -> PathBuf {

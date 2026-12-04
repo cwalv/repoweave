@@ -469,7 +469,7 @@ fn the_w_refusal_offers_the_address_that_works() {
 /// rwv wrote before the flat rendering, and the only way to obtain it now.
 fn make_legacy_nested_workweave(tmp: &Path) -> (PathBuf, PathBuf) {
     let (ws, flat) = make_nested_project_weave(tmp);
-    let nested = tmp.join(".workweaves/chatly/web-app--wtest");
+    let nested = common::under(tmp, ".workweaves/chatly/web-app--wtest");
     std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
     std::fs::rename(&flat, &nested).unwrap();
 
