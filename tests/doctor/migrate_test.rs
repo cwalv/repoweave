@@ -297,6 +297,61 @@ fn a_pre_flat_branch_refuses_below_the_floor_and_writes_nothing() {
     assert!(unmigrated_kinds(&ws).contains(&"below-floor".to_owned()));
 }
 
+/// The floor sees a pre-flat branch in a weave still in the shape the bridge
+/// release left: index at its old path and the member keys it wrote.
+#[test]
+fn a_pre_flat_branch_in_an_earlier_release_weave_refuses_before_any_arm_writes() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::earlier_release_weave(&ws, tmp.path(), "web-app", &["ww", "far", "nest"]);
+    let manifest = ws.join("projects/web-app/rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text.replace("branch = ", "version = ")).unwrap();
+    let project = ws.join("projects/web-app");
+    common::git_in(&project, &["config", "user.email", "test@test.com"]);
+    common::git_in(&project, &["config", "user.name", "Test"]);
+    common::git_in(&project, &["commit", "-qam", "0.25.0 keys"]);
+    let member = ws.join("github/org/web-app");
+    common::git_in(
+        &member,
+        &["branch", "-m", "web-app--ww", "web-app--ww/main"],
+    );
+    let repos = [
+        ws.join("projects/web-app"),
+        ws.join("projects/docs-site"),
+        member.clone(),
+    ];
+    let files = every_file(tmp.path());
+    let refs = every_ref(&repos);
+
+    let out = doctor(&ws, &["--migrate"]);
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(refusal.contains("install rwv 0.25.0"), "{refusal}");
+    assert!(
+        refusal.contains("(branch `web-app--ww/main` of project `web-app`)"),
+        "{refusal}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains("[migrated]"),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert_eq!(
+        every_file(tmp.path()),
+        files,
+        "a floor refusal writes nothing"
+    );
+    assert_eq!(every_ref(&repos), refs);
+
+    common::git_in(
+        &member,
+        &["branch", "-m", "web-app--ww/main", "web-app--ww"],
+    );
+    let out = doctor(&ws, &["--migrate"]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(unmigrated_kinds(&ws).is_empty());
+}
+
 /// A `--migrate` on a weave holding nothing says so and succeeds, from the
 /// primary and from inside a workweave.
 #[test]

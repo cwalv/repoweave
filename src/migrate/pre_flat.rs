@@ -1,5 +1,6 @@
 use super::{recognize_in, Earlier, Row, Subject};
-use crate::manifest::{Manifest, VcsType, WorkweaveId};
+use crate::manifest::{Manifest, VcsType, WorkweaveId, WorkweaveName};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub(super) fn sites(
@@ -10,11 +11,21 @@ pub(super) fn sites(
 ) -> Vec<(&'static Row, PathBuf)> {
     let mut found = Vec::new();
     for project in reach.projects(primary) {
-        let Ok(Some(index)) = crate::workweave_index::read_current(primary, &project) else {
+        let mut names: BTreeSet<WorkweaveName> =
+            match crate::workweave_index::read_current(primary, &project) {
+                Ok(Some(index)) => index.workweaves.into_keys().collect(),
+                _ => BTreeSet::new(),
+            };
+        if let Some(old) = crate::workweave_index::old_path_listing(primary, &project) {
+            names.extend(old.workweaves.into_iter().map(|(name, _)| name));
+        }
+        if names.is_empty() {
             continue;
-        };
+        }
         let project_dir = crate::workspace::project_dir(primary, &project);
-        let members = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))
+        let members = std::fs::read_to_string(project_dir.join(Manifest::FILE_NAME))
+            .map_err(anyhow::Error::from)
+            .and_then(|text| Manifest::from_toml_str(&super::historical(&text)))
             .map(|manifest| {
                 manifest
                     .iter_entries()
@@ -28,7 +39,7 @@ pub(super) fn sites(
             let Ok(view) = views.store(&*vcs, &dir) else {
                 continue;
             };
-            for name in index.workweaves.keys() {
+            for name in &names {
                 let flat = WorkweaveId {
                     project: project.clone(),
                     name: name.clone(),
