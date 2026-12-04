@@ -279,11 +279,16 @@ pub(crate) fn align_after_landing(
     ctx: &WorkspaceContext,
     jobs: usize,
     output: OutputMode,
+    moved: Option<&[RepoPath]>,
 ) -> anyhow::Result<UpdateRun> {
+    let selection = match moved {
+        Some(moved) => MemberSelection::only(moved),
+        None => MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
+    };
     update_members_for(
         views,
         ctx,
-        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
+        &selection,
         jobs,
         output,
         ActivateOptions::default(),
@@ -324,6 +329,44 @@ fn follow_member_submodules(
 
 /// The alignment `sync` runs once the project branch has taken in its
 /// source: `rwv update`'s, reported under `sync`'s name.
+/// The members an operation may have left off what the project repo at
+/// `dir` records at `now`: each whose entry or pin differs from what it
+/// recorded at `before`, one either side lacks, and each of `moved`. `None`
+/// where either side's entries or lock do not read, so every member is
+/// aligned.
+pub(crate) fn changed_between(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    before: &CommitId,
+    now: &CommitId,
+    moved: impl IntoIterator<Item = RepoPath>,
+) -> Option<Vec<RepoPath>> {
+    let entries = |at: &CommitId| crate::land::manifest_at(vcs, dir, at);
+    let lock = |at: &CommitId| {
+        crate::lock::lock_held(
+            crate::vcs::text_at(vcs, dir, at, LockFile::FILE_NAME).as_deref(),
+            dir,
+            crate::lock::LockSite::Commit(at),
+        )
+        .ok()
+        .flatten()
+    };
+    let (was, is) = (entries(before)?, entries(now)?);
+    let (was_lock, is_lock) = (lock(before)?, lock(now)?);
+    let entry = |m: &Manifest, path: &RepoPath| {
+        m.get_entry(path)
+            .and_then(|entry| serde_json::to_value(entry).ok())
+    };
+    let pin = |l: &LockFile, path: &RepoPath| l.get_entry(path).map(|e| e.version.clone());
+    let mut changed: std::collections::BTreeSet<RepoPath> = moved.into_iter().collect();
+    for path in was.iter_repo_paths().chain(is.iter_repo_paths()) {
+        if entry(&was, path) != entry(&is, path) || pin(&was_lock, path) != pin(&is_lock, path) {
+            changed.insert(path.clone());
+        }
+    }
+    Some(changed.into_iter().collect())
+}
+
 pub(crate) fn align_after_sync(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,

@@ -2051,7 +2051,17 @@ fn act(
             })
             .collect(),
     )?;
-    align(views, sync, reported, output)?;
+    let changed = crate::update::changed_between(
+        sync.vcs.as_ref(),
+        &sync.dir,
+        &pre_head,
+        views.head(sync.vcs.as_ref(), &sync.dir)?.id(),
+        pre_manifest
+            .iter_repo_paths()
+            .filter(|path| take_in.moves(path))
+            .cloned(),
+    );
+    align(views, sync, reported, output, changed.as_deref())?;
     say(output, &format!("took in {}", sync.source_name()));
     Ok(())
 }
@@ -3162,9 +3172,10 @@ fn align(
     sync: &Sync<'_>,
     reported: &mut Reported,
     output: OutputMode,
+    changed: Option<&[RepoPath]>,
 ) -> anyhow::Result<()> {
     crate::test_pause::point("aligning-source");
-    let run = crate::update::align_after_sync(views, sync.ctx, sync.jobs, output, None)?;
+    let run = crate::update::align_after_sync(views, sync.ctx, sync.jobs, output, changed)?;
     reported.placements.extend(run.envelope.placements);
     run.tail
 }

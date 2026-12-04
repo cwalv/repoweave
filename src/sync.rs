@@ -9549,7 +9549,28 @@ fn align_after_landing(op: &OpContext<'_>, ctx: &WorkspaceContext) {
     } else {
         OutputMode::Json
     };
-    let run = crate::update::align_after_landing(views, ctx, op.jobs, output);
+    let changed = match (&op.switches_primary, &op.take_in.source_tip) {
+        (None, Some(source_tip)) => {
+            let dir = project_dir(ctx.active_path(), &op.cwd_project_name);
+            views
+                .head(op.project_vcs.as_ref(), &dir)
+                .ok()
+                .and_then(|now| {
+                    crate::update::changed_between(
+                        op.project_vcs.as_ref(),
+                        &dir,
+                        source_tip,
+                        now.id(),
+                        op.take_in.receiving.keys().filter_map(|key| match key {
+                            RepoKey::Member(path) => Some(path.clone()),
+                            RepoKey::Project => None,
+                        }),
+                    )
+                })
+        }
+        _ => None,
+    };
+    let run = crate::update::align_after_landing(views, ctx, op.jobs, output, changed.as_deref());
     let left = match run {
         Ok(run) => {
             for placement in run.envelope.placements {
