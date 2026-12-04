@@ -26630,7 +26630,8 @@ pub fn sync_recurse(tree: RecurseTree) -> Scenario {
                 .claim(Claim::OutputContains(
                     "'w2': refused before anything moved; skipped beneath it: w3",
                 ))
-                .claim(Claim::OutputLacks("rwv sync --recurse: 'w2' at"))
+                .claim(Claim::OutputContains("syncing 'proj--w1'"))
+                .claim(Claim::OutputLacks("syncing 'w2'"))
                 .claim(main_in("w1"))
                 .claim(Claim::Lacks {
                     at: ww("w3"),

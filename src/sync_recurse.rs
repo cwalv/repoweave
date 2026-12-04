@@ -265,7 +265,7 @@ fn walk(
     match (&node.workspace, &node.parent) {
         (Some(workspace), _) => {
             eprintln!(
-                "rwv sync --recurse: '{}' at {}",
+                "rwv sync --recurse: syncing '{}' at {}",
                 node.branch,
                 workspace.display()
             );
