@@ -187,3 +187,23 @@ fn branch_set_mode_of_a_record_already_as_asked_starts_no_git_in_any_member() {
         .iter()
         .any(|member| started_in(&changed, &ws.join(member)) > 0));
 }
+
+fn reads_edits_in(all: &[Started], checkout: &Path) -> usize {
+    all.iter()
+        .filter(|s| in_checkout(s, checkout))
+        .filter(|s| {
+            s.argv.iter().any(|a| a == "status")
+                || (s.argv.iter().any(|a| a == "ls-files") && s.argv.iter().any(|a| a == "-v"))
+        })
+        .count()
+}
+
+#[test]
+fn update_decides_that_members_at_rest_need_not_move_without_reading_their_edits() {
+    let w = weave();
+    let ws = &w.workspace;
+    let all = traced(&["update"], ws, &w._tmp.path().join("trace.json"));
+    for member in MEMBERS {
+        assert_eq!(reads_edits_in(&all, &ws.join(member)), 0, "{member}");
+    }
+}

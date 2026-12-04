@@ -447,6 +447,60 @@ fn stopped(at: &Layout, reftable: bool) -> Result<Option<Stopped>, VcsError> {
 
 /// A stop rwv recorded in the checkout's record, while the checkout stands
 /// detached where the stop left it.
+/// Where HEAD stands, for a checkout nothing is stopped, interrupted, held
+/// or recorded in; `None` where any of that is so and only [`read`] says
+/// what it is.
+pub(super) fn at_rest(at: &Layout) -> Result<Option<On>, VcsError> {
+    let reftable = at.common_dir.join("reftable").is_dir();
+    if marker(at.private_dir).is_some()
+        || super::bracket::read_marker(at.private_dir)?.is_some()
+        || busy(at.private_dir).is_some()
+        || super::checkout_record::read(at.private_dir)?.is_some()
+    {
+        return Ok(None);
+    }
+    let symbolic = symbolic_head(at, reftable)?;
+    let known = match (&symbolic, reftable) {
+        (_, true) => None,
+        (Some(name), false) => ref_file_commit(at, name.as_str()),
+        (None, false) => std::fs::read_to_string(at.private_dir.join("HEAD"))
+            .ok()
+            .and_then(|text| CommitId::parse(text.trim()).ok()),
+    };
+    let commit = match known {
+        Some(commit) => Some(commit),
+        None => GitVcs::run_trimmed_or_absent(
+            ["rev-parse", "--verify", "-q", "HEAD"],
+            at.dir,
+            Absent::Revision,
+        )?
+        .map(|id| CommitId::parse(&id))
+        .transpose()
+        .map_err(|e| VcsError::unreadable(at.dir.to_path_buf(), format!("{e:#}")))?,
+    };
+    Ok(match (symbolic, commit) {
+        (Some(name), tip) => Some(On::Branch { name, tip }),
+        (None, Some(at)) => Some(On::Detached { at }),
+        (None, None) => None,
+    })
+}
+
+/// The commit a local branch names, read from its loose ref file or the
+/// packed refs; `None` where neither holds it and git must be asked.
+fn ref_file_commit(at: &Layout, branch: &str) -> Option<CommitId> {
+    let full = format!("{}{branch}", super::LOCAL_BRANCH_NAMESPACE);
+    if let Ok(text) = std::fs::read_to_string(at.common_dir.join(&full)) {
+        return CommitId::parse(text.trim()).ok();
+    }
+    std::fs::read_to_string(at.common_dir.join("packed-refs"))
+        .ok()?
+        .lines()
+        .find_map(|line| {
+            let (id, name) = line.split_once(' ')?;
+            (name == full).then(|| CommitId::parse(id).ok()).flatten()
+        })
+}
+
 fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
     use super::checkout_record::RecordBody;
     let Some(record) = super::checkout_record::read(at.private_dir)? else {
@@ -633,6 +687,43 @@ mod tests {
             .iter()
             .find(|edit| edit.path == path)
             .map(|edit| edit.kind.clone())
+    }
+
+    fn at_rest(dir: &Path) -> Option<On> {
+        GitVcs.open(dir).unwrap().at_rest().unwrap()
+    }
+
+    #[test]
+    fn a_checkout_at_rest_reads_where_head_stands_as_the_whole_view_does() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        assert_eq!(at_rest(&dir), Some(view(&dir).on));
+
+        git(&dir, &["pack-refs", "--all"]);
+        assert_eq!(at_rest(&dir), Some(view(&dir).on));
+
+        git(&dir, &["checkout", "-q", "--detach"]);
+        assert_eq!(at_rest(&dir), Some(view(&dir).on));
+
+        git(&dir, &["checkout", "-q", "--orphan", "fresh"]);
+        assert_eq!(at_rest(&dir), Some(view(&dir).on));
+        assert!(matches!(at_rest(&dir), Some(On::Branch { tip: None, .. })));
+    }
+
+    #[test]
+    fn a_checkout_stopped_in_an_operation_is_not_at_rest() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        git(&dir, &["checkout", "-q", "-b", "other"]);
+        std::fs::write(dir.join("a.txt"), "other\n").unwrap();
+        git(&dir, &["commit", "-qam", "other"]);
+        git(&dir, &["checkout", "-q", "main"]);
+        std::fs::write(dir.join("a.txt"), "main\n").unwrap();
+        git(&dir, &["commit", "-qam", "main"]);
+        git_may_fail(&dir, &["merge", "other"]);
+
+        assert!(view(&dir).stopped.is_some());
+        assert_eq!(at_rest(&dir), None);
     }
 
     #[test]

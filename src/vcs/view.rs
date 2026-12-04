@@ -283,6 +283,26 @@ impl Operation {
 }
 
 impl On {
+    /// The commit the checkout stands on, refused on a branch with no commit
+    /// yet since nothing can be pinned or moved from there.
+    pub fn head(&self, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
+        match self {
+            On::Branch { name, tip: None } => Err(VcsError::command_failed(
+                Vec::new(),
+                dir,
+                format!(
+                    "unborn HEAD (no commits yet, on branch '{name}'): \
+                     make an initial commit, then pin it with `rwv member pin`"
+                ),
+            )),
+            on => Ok(ResolvedRevisionId::from(
+                on.commit()
+                    .cloned()
+                    .expect("only an unborn branch names no commit"),
+            )),
+        }
+    }
+
     /// The commit the checkout stands on; `None` on a branch with no commit
     /// yet.
     pub fn commit(&self) -> Option<&CommitId> {
@@ -344,21 +364,7 @@ impl CheckoutView {
     /// The commit the checkout stands on, refused on a branch with no commit
     /// yet since nothing can be pinned or moved from there.
     pub fn head(&self, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
-        match &self.on {
-            On::Branch { name, tip: None } => Err(VcsError::command_failed(
-                Vec::new(),
-                dir,
-                format!(
-                    "unborn HEAD (no commits yet, on branch '{name}'): \
-                     make an initial commit, then pin it with `rwv member pin`"
-                ),
-            )),
-            on => Ok(ResolvedRevisionId::from(
-                on.commit()
-                    .cloned()
-                    .expect("only an unborn branch names no commit"),
-            )),
-        }
+        self.on.head(dir)
     }
 
     /// Every edit the VCS compares and reports: a path it is told not to

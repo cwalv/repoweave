@@ -3,7 +3,7 @@ use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, Publish,
+    BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, On, Publish,
     RawRefName, RestorePointMark, SavepointDrop, SavepointFiling, Spelled, StoreView, Upstream,
 };
 use crate::vcs::{Checkout, CheckoutOps, Store, StoreId, StoreOps, VcsError};
@@ -454,6 +454,14 @@ impl CheckoutOps for GitCheckout {
 
     fn view(&self) -> Result<CheckoutView, VcsError> {
         super::view::read(&super::view::Layout {
+            dir: &self.dir,
+            private_dir: self.private_dir()?,
+            common_dir: self.store.shared_dir(),
+        })
+    }
+
+    fn at_rest(&self) -> Result<Option<On>, VcsError> {
+        super::view::at_rest(&super::view::Layout {
             dir: &self.dir,
             private_dir: self.private_dir()?,
             common_dir: self.store.shared_dir(),

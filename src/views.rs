@@ -44,6 +44,8 @@ struct HeldCheckout {
 enum Seen {
     /// Opened, not yet read.
     Unread,
+    /// Opened and found at rest: HEAD is known and the rest is not read.
+    AtRest(crate::vcs::On),
     Read(Arc<CheckoutView>),
     /// Core wrote the file at this path in the checkout and has not
     /// committed or re-read it: no view of its edits stands.
@@ -107,12 +109,12 @@ impl Views {
     pub fn checkout(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Arc<CheckoutView>, VcsError> {
         let mut held = self.lock();
         let checkout = held.checkout(vcs, dir)?;
-        if let Seen::Unread = checkout.seen {
+        if let Seen::Unread | Seen::AtRest(_) = checkout.seen {
             checkout.seen = Seen::Read(Arc::new(checkout.handle.view()?));
         }
         match &checkout.seen {
             Seen::Read(view) => Ok(view.clone()),
-            Seen::Unread => unreachable!("read above"),
+            Seen::Unread | Seen::AtRest(_) => unreachable!("read above"),
             Seen::Written(path) => Err(VcsError::unreadable(
                 dir.to_path_buf(),
                 format!(
@@ -120,6 +122,34 @@ impl Views {
                      checkout's edits stands until it does"
                 ),
             )),
+        }
+    }
+
+    /// Where HEAD stands in the checkout at `dir` where it is at rest, read
+    /// without its edits; `None` where it is not, or where this verb already
+    /// holds the whole view.
+    pub fn at_rest(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Option<On>, VcsError> {
+        let mut held = self.lock();
+        let checkout = held.checkout(vcs, dir)?;
+        match &checkout.seen {
+            Seen::AtRest(on) => Ok(Some(on.clone())),
+            Seen::Unread => {
+                let on = checkout.handle.at_rest()?;
+                if let Some(on) = &on {
+                    checkout.seen = Seen::AtRest(on.clone());
+                }
+                Ok(on)
+            }
+            Seen::Read(_) | Seen::Written(_) => Ok(None),
+        }
+    }
+
+    /// [`Views::head`], read without the checkout's edits where it is at
+    /// rest.
+    pub fn head_at_rest(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
+        match self.at_rest(vcs, dir)? {
+            Some(on) => on.head(dir),
+            None => self.head(vcs, dir),
         }
     }
 
@@ -325,10 +355,12 @@ impl Views {
         let mut moved = Vec::new();
         branches_moved(effect, &mut moved);
         for checkout in held.checkouts.values_mut() {
-            let Seen::Read(view) = &checkout.seen else {
-                continue;
+            let on = match &checkout.seen {
+                Seen::Read(view) => &view.on,
+                Seen::AtRest(on) => on,
+                _ => continue,
             };
-            let stale = match &view.on {
+            let stale = match on {
                 crate::vcs::On::Branch { name, tip } => moved
                     .iter()
                     .any(|(branch, to)| *branch == name && tip.as_ref() != *to),
@@ -977,7 +1009,7 @@ impl Views {
         let checkout = held.checkout(vcs, dir)?;
         match std::mem::replace(&mut checkout.seen, Seen::Written(path.to_owned())) {
             Seen::Read(_) => {}
-            Seen::Unread | Seen::Written(_) => {
+            Seen::Unread | Seen::AtRest(_) | Seen::Written(_) => {
                 return Err(crate::untokened!(
                     InternalInvariant,
                     "{} holds a write of core's not yet committed",

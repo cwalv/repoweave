@@ -880,7 +880,7 @@ pub(crate) fn bring_members(
                 Reporter::serial()
             };
             let member = workspace_root.join(repo_path.as_path());
-            let before = views.head(&**vcs, &member).ok();
+            let before = views.head_at_rest(&**vcs, &member).ok();
             let step = bring_one(
                 verb,
                 vcs.as_ref(),
@@ -919,8 +919,8 @@ pub(crate) fn bring_members(
                 }
                 other => (other, None),
             };
-            let moved_or_created =
-                matches!(step, MemberStep::Ok { .. }) && before != views.head(&**vcs, &member).ok();
+            let moved_or_created = matches!(step, MemberStep::Ok { .. })
+                && before != views.head_at_rest(&**vcs, &member).ok();
 
             (step, files, moved_or_created)
         });
@@ -1117,10 +1117,12 @@ fn align_checkouts(
             dir,
             vcs: vcs.as_ref(),
         };
-        let before = views.head(&**vcs, dir).ok();
+        let before = views.head_at_rest(&**vcs, dir).ok();
         let applied = aligner
             .plan(views, &member, lock.as_ref())
             .and_then(|plan| aligner.apply(views, &member, &plan, rp));
+        let after = views.head_at_rest(&**vcs, dir).ok();
+        let moved = before != after;
         let files = match &applied {
             Ok(Applied::Aligned { .. }) => {
                 let settled = crate::settle::settle_moved(
@@ -1135,7 +1137,6 @@ fn align_checkouts(
             }
             _ => Ok(None),
         };
-        let moved = before != views.head(&**vcs, dir).ok();
         (applied, files, moved)
     });
     let mut run = AlignRun::default();

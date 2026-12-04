@@ -155,7 +155,7 @@ pub fn settle_moved(
     let role = role_held(member, role);
     let files = match from {
         Some(from) => {
-            let to = views.head(vcs, member)?;
+            let to = views.head_at_rest(vcs, member)?;
             if *from == to {
                 None
             } else {

@@ -267,6 +267,11 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// What the checkout holds now.
     fn view(&self) -> Result<CheckoutView, VcsError>;
 
+    /// Where HEAD stands, when the checkout is at rest: nothing stopped,
+    /// interrupted, held or recorded in it. `None` otherwise, and then only
+    /// [`CheckoutOps::view`] says what it holds. Reads no edits.
+    fn at_rest(&self) -> Result<Option<super::On>, VcsError>;
+
     /// What [`CheckoutOps::bring`] would write from `seen`, writing nothing.
     /// Refuses only a state no bring could start from.
     fn plan_bring(&self, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError>;

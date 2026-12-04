@@ -1274,7 +1274,10 @@ impl Aligner {
         m: &Member<'_>,
         plan: &Plan,
     ) -> anyhow::Result<bool> {
-        let head = views.on(m.vcs, m.dir)?;
+        let head = match views.at_rest(m.vcs, m.dir)? {
+            Some(on) => on,
+            None => views.on(m.vcs, m.dir)?,
+        };
         Ok(match (&plan.target, &head) {
             (Target::AsFound, _) => true,
             (Target::Detached { at, .. }, On::Detached { at: now }) => now == at.id(),
@@ -1436,7 +1439,9 @@ impl Aligner {
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Applied> {
-        views.finish_own_in(m.vcs, m.dir, crate::vcs::Operation::Switch)?;
+        if views.at_rest(m.vcs, m.dir)?.is_none() {
+            views.finish_own_in(m.vcs, m.dir, crate::vcs::Operation::Switch)?;
+        }
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
@@ -1727,15 +1732,14 @@ impl Aligner {
         m: &Member<'_>,
         plan: &Plan,
     ) -> anyhow::Result<()> {
-        if let (
-            Target::Branch {
-                fast_forward_to: Some(pin),
-                ..
-            },
-            Some(_),
-        ) = (&plan.target, views.on(m.vcs, m.dir)?.attached())
+        if let Target::Branch {
+            fast_forward_to: Some(pin),
+            ..
+        } = &plan.target
         {
-            advance(views, m, pin)?;
+            if views.on(m.vcs, m.dir)?.attached().is_some() {
+                advance(views, m, pin)?;
+            }
         }
         Ok(())
     }
