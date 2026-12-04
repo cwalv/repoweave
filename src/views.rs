@@ -220,6 +220,13 @@ impl Views {
         Ok(held.store(vcs, dir)?.seen.clone())
     }
 
+    /// The store at `dir` where this verb already holds it; reads nothing.
+    pub fn store_if_held(&self, dir: &Path) -> Option<Arc<StoreView>> {
+        let held = self.lock();
+        let id = held.store_of.get(&CanonicalPath::of(dir))?;
+        Some(held.stores.get(id)?.seen.clone())
+    }
+
     /// [`crate::vcs::stray_commits`] in the store `dir` belongs to.
     pub fn stray_commits(
         &self,
@@ -474,7 +481,12 @@ impl Views {
         how: crate::vcs::RecoverHow,
     ) -> Result<crate::vcs::LinkedRecovered, VcsError> {
         let recovered = self.linked(vcs, store, |linked| linked.recover(dir, how));
-        self.forget_checkout(dir);
+        if !matches!(
+            recovered,
+            Ok(crate::vcs::LinkedRecovered::NothingInterrupted)
+        ) {
+            self.forget_checkout(dir);
+        }
         recovered
     }
 

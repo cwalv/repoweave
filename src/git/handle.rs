@@ -300,7 +300,7 @@ impl crate::vcs::LinkedCheckouts for GitStore {
             files,
             key,
         );
-        super::topology::forget_all();
+        super::topology::forget(dir);
         born
     }
 
@@ -310,8 +310,9 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         seen: &CheckoutView,
         key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Removed, VcsError> {
+        let dir = c.dir().to_path_buf();
         let removed = super::linked::remove(&self.run_in(), &self.common_dir, c, seen, key);
-        super::topology::forget_all();
+        super::topology::forget(&dir);
         removed
     }
 
@@ -331,8 +332,16 @@ impl crate::vcs::LinkedCheckouts for GitStore {
         how: crate::vcs::RecoverHow,
     ) -> Result<(crate::vcs::LinkedRecovered, Effect), VcsError> {
         let recovered = super::linked::recover(&self.run_in(), &self.common_dir, dir, how);
-        super::topology::forget_all();
+        if !matches!(
+            recovered,
+            Ok(crate::vcs::LinkedRecovered::NothingInterrupted)
+        ) {
+            super::topology::forget_all();
+        }
         let recovered = recovered?;
+        if matches!(recovered, crate::vcs::LinkedRecovered::NothingInterrupted) {
+            return Ok((recovered, Effect::Many(Vec::new())));
+        }
         let mut effects = vec![self.checkouts_now()?];
         if let crate::vcs::LinkedRecovered::Finished { kept: Some(entry) } = &recovered {
             effects.push(Effect::Backup {

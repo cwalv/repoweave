@@ -63,6 +63,15 @@ pub(super) fn forget_all() {
         .clear();
 }
 
+/// The answer held for `dir` is dropped: a checkout made or removed there
+/// has changed what git would say of that directory and of no other.
+pub(super) fn forget(dir: &Path) {
+    known()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&CanonicalPath::of(dir));
+}
+
 fn stands(topology: &Topology) -> bool {
     topology.git_dir.is_dir() && topology.common_dir.is_dir()
 }

@@ -366,19 +366,24 @@ pub(super) fn remove(
         .is_empty(),
         _ => false,
     };
-    let snapshot = whole_state::snapshot(&dir, &[])?;
-    let kept = if snapshot.is_clean(&dir, head.as_ref())? && !unreached {
+    let nothing_to_keep = now.edits.is_empty() && now.stopped.is_none() && !unreached;
+    let kept = if nothing_to_keep {
         None
     } else {
-        let whole =
-            whole_state::commit(&dir, head.as_ref(), &snapshot, whole_state::Beside::Nothing)?;
-        let tip = ResolvedRevisionId::from(whole.commit.clone());
-        Some(GitVcs::write_backup_ref(
-            &dir,
-            &source_of(branch.as_ref()),
-            &tip,
-            None,
-        )?)
+        let snapshot = whole_state::snapshot(&dir, &[])?;
+        if snapshot.is_clean(&dir, head.as_ref())? && !unreached {
+            None
+        } else {
+            let whole =
+                whole_state::commit(&dir, head.as_ref(), &snapshot, whole_state::Beside::Nothing)?;
+            let tip = ResolvedRevisionId::from(whole.commit.clone());
+            Some(GitVcs::write_backup_ref(
+                &dir,
+                &source_of(branch.as_ref()),
+                &tip,
+                None,
+            )?)
+        }
     };
     crate::test_pause::point("remove-kept");
     bracket.mark(Marker::new(

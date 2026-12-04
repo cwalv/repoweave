@@ -1529,17 +1529,20 @@ fn create_savepoint(
 
 fn delete_savepoint(vcs: &dyn Vcs, views: &crate::views::Views, repo: &Path, key: &SavepointKey) {
     if views
-        .store(vcs, repo)
-        .is_ok_and(|view| !view.kept.savepoints.contains_key(key))
+        .store_if_held(repo)
+        .is_some_and(|view| !view.kept.savepoints.contains_key(key))
     {
         return;
     }
-    let _ = views.store_write(vcs, repo, |store, _| {
-        Ok((
-            (),
-            store.drop_savepoints(key, crate::vcs::SavepointDrop::All)?,
-        ))
-    });
+    let dropped = views
+        .store_handle(vcs, repo)
+        .and_then(|store| store.drop_savepoints(key, crate::vcs::SavepointDrop::All));
+    match dropped {
+        Ok(effect) => {
+            let _ = views.applied(vcs, repo, &effect);
+        }
+        Err(_) => views.may_have_moved(repo),
+    }
 }
 
 /// Number of commits to show inline per refused repo before summarizing the
@@ -7257,7 +7260,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         &|vcs, member| {
             if owner.as_ref().is_some_and(|owner| {
                 RepoPath::below(&ctx.cwd_workspace_dir, member)
-                    .is_ok_and(|path| !may_file_a_starting_state(owner, AbortSide::Replay, &path))
+                    .is_ok_and(|path| !may_have_rewritten_files(owner, AbortSide::Replay, &path))
             }) {
                 return Some(crate::settle::MovedFrom::Untouched);
             }
@@ -8784,7 +8787,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             &|vcs, member| {
                 if owner.as_ref().is_some_and(|owner| {
                     RepoPath::below(dest_workspace_dir, member).is_ok_and(|path| {
-                        !may_file_a_starting_state(owner, AbortSide::LandTarget, &path)
+                        !may_have_rewritten_files(owner, AbortSide::LandTarget, &path)
                     })
                 }) {
                     return Some(crate::settle::MovedFrom::Untouched);
@@ -12037,6 +12040,29 @@ fn plan_abort_workspace(
         project_dir: project_dir.to_path_buf(),
         moved_from,
     });
+}
+
+/// Whether the op may have rewritten the files of the member at `path` on
+/// `side`: a landing rewrites those of the members it composes or moves,
+/// though a retiring one files a starting state of every member.
+fn may_have_rewritten_files(
+    record: &op_state::OwnerRecord,
+    side: AbortSide,
+    path: &RepoPath,
+) -> bool {
+    let key = RepoKey::Member(path.clone());
+    match (&record.verb, &record.take_in, side) {
+        (OpVerb::Land, Some(take_in), AbortSide::Replay) => take_in.receiving.contains_key(&key),
+        (OpVerb::Land, Some(take_in), AbortSide::LandTarget) => {
+            take_in.receiving.contains_key(&key)
+                || take_in.realigned.contains(&key)
+                || take_in
+                    .moved_in_target()
+                    .iter()
+                    .any(|(moved, _)| *moved == key)
+        }
+        _ => may_file_a_starting_state(record, side, path),
+    }
 }
 
 /// Whether the op of `record` may have written the member at `path` in any

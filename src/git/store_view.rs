@@ -672,6 +672,12 @@ impl GitVcs {
         which: Dropped,
     ) -> Result<Effect, VcsError> {
         let filed = Self::savepoints_under(run_in, key)?;
+        if filed.is_empty() {
+            return Ok(Effect::Savepoints {
+                key: key.clone(),
+                filed: None,
+            });
+        }
         let dropping: Vec<&FiledSavepoint> = filed
             .iter()
             .filter(|f| match (&which, &f.saved) {
