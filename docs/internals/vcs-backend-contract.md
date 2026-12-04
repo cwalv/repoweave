@@ -90,6 +90,7 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
 Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `bring`, `commit`, `integrate`, `resume`, `conflicts`, `keep_edits`, `recover`, `read_backup`, `restore_backup`.
 
 - `ignored`: the files the VCS's ignore rules hide, which a view does not list, since listing them would cost every view's read a walk of ignored directories.
+- `at_rest`: where HEAD stands for a checkout nothing is stopped or held in, read without the edits a view lists, since deciding that a member need not move would otherwise cost every member a status.
 - `picks`: a version of a conflicted path read region by region as the VCS marks them.
 - `uncompared`: the paths the VCS does not compare, asked of any path, which a view does not list.
 - `tracked`: what a checkout writes for each tracked file, which settling and placing read.
