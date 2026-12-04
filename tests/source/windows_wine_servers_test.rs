@@ -215,8 +215,21 @@ impl Fixture {
         use std::os::unix::process::CommandExt;
         let stdout = hold.with_extension("stdout");
         let stderr = hold.with_extension("stderr");
-        let child = self
-            .command(&[("WW_HOLD", hold.to_str().unwrap())])
+        let mut command = self.command(&[("WW_HOLD", hold.to_str().unwrap())]);
+        // A job started in the background, or under nohup, hands its children
+        // SIGINT ignored, and a shell cannot trap a signal it inherited
+        // ignored, so the run would never see the SIGINT these tests send it.
+        // SAFETY: signal is async-signal-safe, and nothing else runs between
+        // fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                for signal in [Signal::SIGINT, Signal::SIGTERM] {
+                    signal::signal(signal, signal::SigHandler::SigDfl)?;
+                }
+                Ok(())
+            });
+        }
+        let child = command
             .stdout(std::fs::File::create(&stdout).unwrap())
             .stderr(std::fs::File::create(&stderr).unwrap())
             .process_group(0)
