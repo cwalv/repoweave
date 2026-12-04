@@ -782,7 +782,7 @@ mod tests {
 
     #[test]
     fn a_store_removed_between_two_asks_is_not_returned_and_is_found_again() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = crate::tempdir().unwrap();
         let primary = tmp.path();
         let project = make_project(primary, "web-app");
         let first = store_dir(primary, &project).expect("the clone keeps the index");
