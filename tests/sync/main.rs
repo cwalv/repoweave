@@ -43,6 +43,7 @@ mod pin_test;
 mod plain_path_member_url_test;
 mod protection_test;
 mod pull_test;
+mod push_contact_test;
 mod push_json_test;
 mod push_repair_test;
 mod push_test;

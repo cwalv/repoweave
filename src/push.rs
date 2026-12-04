@@ -330,17 +330,9 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         .map(|view| view.project_url_remote())
         .with_context(|| format!("failed to read the remotes of {}", pushed.project))?;
 
-    let fetched = fetch_all(
-        &request,
-        &pushed,
-        &members,
-        pvcs.as_ref(),
-        views,
-        project_url_remote.as_ref(),
-    )
-    .map_err(|e| json_refusal(&nothing_reported, e))?;
-
-    let plan = judge(
+    let mut fetched =
+        locate_url_remotes(&members, views).map_err(|e| json_refusal(&nothing_reported, e))?;
+    let first = judge(
         ctx,
         &request,
         &pushed,
@@ -350,8 +342,37 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         project_url_remote.as_ref(),
         &fetched,
         push_project,
-    )
-    .map_err(|(reported, e)| json_refusal(&reported, e))?;
+    );
+    let wanted = first.plan.contact(&members, push_project);
+    let judgement = if wanted.is_empty() {
+        first
+    } else {
+        contact(
+            &request,
+            &pushed,
+            &members,
+            pvcs.as_ref(),
+            views,
+            project_url_remote.as_ref(),
+            &mut fetched,
+            &wanted,
+        )
+        .map_err(|e| json_refusal(&nothing_reported, e))?;
+        judge(
+            ctx,
+            &request,
+            &pushed,
+            &members,
+            pvcs.as_ref(),
+            views,
+            project_url_remote.as_ref(),
+            &fetched,
+            push_project,
+        )
+    };
+    let plan = judgement
+        .settle(&request)
+        .map_err(|(reported, e)| json_refusal(&reported, e))?;
 
     if request.mode == PushMode::DryRun {
         if plan.project.as_ref().is_some_and(|p| p.push_branch) && push_project {
@@ -360,18 +381,19 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
                 .iter()
                 .map(|item| (item.repo_path.clone(), item.publish_ref.commit().clone()))
                 .collect();
-            let mut gate = Report::default();
-            gate_reachability(
-                views,
+            gated(
+                &request,
                 &pushed,
                 &members,
+                pvcs.as_ref(),
+                views,
+                project_url_remote.as_ref(),
                 &fetched,
                 &plan.in_target,
                 &pending,
-                &mut gate,
-            );
-            gate.into_result()
-                .map_err(|e| json_refusal(&nothing_reported, e))?;
+            )
+            .and_then(Report::into_result)
+            .map_err(|e| json_refusal(&nothing_reported, e))?;
         }
         plan.print_dry_run(&pushed, push_project);
         return Ok(());
@@ -384,6 +406,7 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
         &members,
         pvcs.as_ref(),
         views,
+        project_url_remote.as_ref(),
         &fetched,
         plan,
         push_project,
@@ -607,11 +630,13 @@ fn validate_overwrites(
     Ok(())
 }
 
-/// Each repo's url remote after the fetch, and the remotes whose fetch
-/// could not complete.
-#[derive(Default)]
+/// Each repo's url remote, the url remotes still to add, the repos whose
+/// remotes were fetched, and the remotes whose fetch could not complete.
+#[derive(Default, Clone)]
 struct Fetched {
     url_remotes: BTreeMap<RepoPath, Option<RemoteHandle>>,
+    to_add: BTreeMap<RepoPath, crate::vcs::AbsentRemote>,
+    contacted: BTreeSet<String>,
     unconfirmed: BTreeMap<String, Vec<crate::vcs::UnconfirmedRemote>>,
 }
 
@@ -621,19 +646,25 @@ impl Fetched {
     }
 }
 
-/// The pruning fetch of the project repo and every member, the url remotes
-/// added first. A remote the fetch could not complete, when it is one this
-/// push publishes to or judges pins by, refuses the push.
-fn fetch_all(
-    request: &PushRequest<'_>,
-    pushed: &Pushed,
-    members: &[Member],
-    pvcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project_url_remote: Option<&RemoteHandle>,
-) -> anyhow::Result<Fetched> {
+/// The repos whose remotes a push contacts: those it publishes to, or judges
+/// a publish for, and no other.
+#[derive(Default)]
+struct Contact {
+    project: bool,
+    members: BTreeSet<RepoPath>,
+}
+
+impl Contact {
+    fn is_empty(&self) -> bool {
+        !self.project && self.members.is_empty()
+    }
+}
+
+/// Each member's url remote as the clone holds it, or as the fetch will add
+/// it; nothing is added or fetched. A name held by another url refuses.
+fn locate_url_remotes(members: &[Member], views: &crate::views::Views) -> anyhow::Result<Fetched> {
     let mut report = Report::default();
-    let mut adds = Vec::with_capacity(members.len());
+    let mut fetched = Fetched::default();
     for member in members {
         let planned = match (&member.url, member.dir.exists()) {
             (Some(url), true) => {
@@ -656,56 +687,87 @@ fn fetch_all(
             }
             _ => None,
         };
-        adds.push(planned);
+        let remote = match planned {
+            Some(planned) => {
+                if let Some(absent) = planned.add {
+                    fetched.to_add.insert(member.path.clone(), absent);
+                }
+                Some(planned.remote)
+            }
+            None => crate::url_remote::present(
+                member.vcs.as_ref(),
+                views,
+                &member.dir,
+                &member.entry.url,
+            )
+            .ok()
+            .flatten(),
+        };
+        fetched.url_remotes.insert(member.path.clone(), remote);
     }
     report.into_result()?;
+    Ok(fetched)
+}
 
+/// The pruning fetch of the repos `wanted` names, their url remotes added
+/// first. A remote the fetch could not complete, when it is one this push
+/// publishes to or judges pins by, refuses the push.
+#[allow(clippy::too_many_arguments)]
+fn contact(
+    request: &PushRequest<'_>,
+    pushed: &Pushed,
+    members: &[Member],
+    pvcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_url_remote: Option<&RemoteHandle>,
+    fetched: &mut Fetched,
+    wanted: &Contact,
+) -> anyhow::Result<()> {
     struct Job<'a> {
         label: String,
         dir: &'a Path,
         vcs: &'a dyn Vcs,
         add: Option<&'a crate::vcs::AbsentRemote>,
     }
-    let mut jobs: Vec<Job<'_>> = vec![Job {
-        label: project_label(&pushed.project),
-        dir: &pushed.project_dir,
-        vcs: pvcs,
-        add: None,
-    }];
-    for (member, planned) in members.iter().zip(&adds) {
-        if member.dir.exists() {
-            jobs.push(Job {
-                label: member.path.to_string(),
-                dir: &member.dir,
-                vcs: member.vcs.as_ref(),
-                add: planned.as_ref().and_then(|p| p.add.as_ref()),
-            });
-        }
+    let mut jobs: Vec<Job<'_>> = Vec::new();
+    if wanted.project {
+        jobs.push(Job {
+            label: project_label(&pushed.project),
+            dir: &pushed.project_dir,
+            vcs: pvcs,
+            add: None,
+        });
+    }
+    let fetching: Vec<&Member> = members
+        .iter()
+        .filter(|member| wanted.members.contains(&member.path) && member.dir.exists())
+        .collect();
+    for member in &fetching {
+        jobs.push(Job {
+            label: member.path.to_string(),
+            dir: &member.dir,
+            vcs: member.vcs.as_ref(),
+            add: fetched.to_add.get(&member.path),
+        });
     }
     let results = run_in_parallel(&jobs, request.jobs, |_, job| {
         crate::fetch::pruning_fetch(job.vcs, views, job.dir, job.add)
             .map_err(|e| format!("{}: fetch failed: {e:#}", job.label))
     });
-    let mut fetched = Fetched::default();
+    let mut unconfirmed = BTreeMap::new();
+    let mut contacted = Vec::new();
     for (job, result) in jobs.iter().zip(results) {
         match result {
             Ok(done) if done.fetch.unconfirmed.is_empty() => {}
             Ok(done) => {
-                fetched
-                    .unconfirmed
-                    .insert(job.label.clone(), done.fetch.unconfirmed);
+                unconfirmed.insert(job.label.clone(), done.fetch.unconfirmed);
             }
             Err(message) => return Err(crate::untokened!(EnvironmentPassthrough, "{message}")),
         }
+        contacted.push(job.label.clone());
     }
-    for (member, planned) in members.iter().zip(&adds) {
-        let remote = planned.as_ref().map(|p| p.remote.clone()).or_else(|| {
-            crate::url_remote::present(member.vcs.as_ref(), views, &member.dir, &member.entry.url)
-                .ok()
-                .flatten()
-        });
-        fetched.url_remotes.insert(member.path.clone(), remote);
-    }
+    fetched.unconfirmed.extend(unconfirmed);
+    fetched.contacted.extend(contacted);
 
     let mut blocked = Report::default();
     let project_target = views
@@ -748,14 +810,16 @@ fn fetch_all(
         };
         blocked.add(judging.judge(vcs));
     };
-    judged_unconfirmed(
-        &project_label(&pushed.project),
-        &pushed.project_dir,
-        pvcs,
-        &[project_url_remote, project_target.as_ref()],
-        false,
-    );
-    for member in members.iter().filter(|m| m.dir.exists()) {
+    if wanted.project {
+        judged_unconfirmed(
+            &project_label(&pushed.project),
+            &pushed.project_dir,
+            pvcs,
+            &[project_url_remote, project_target.as_ref()],
+            false,
+        );
+    }
+    for member in fetching {
         let expected = pushed.expected(member.entry.role, &member.entry);
         let target = views
             .store(member.vcs.as_ref(), &member.dir)
@@ -768,8 +832,7 @@ fn fetch_all(
             true,
         );
     }
-    blocked.into_result()?;
-    Ok(fetched)
+    blocked.into_result()
 }
 
 /// What the judging found to do.
@@ -786,6 +849,12 @@ struct Plan {
     in_target: BTreeSet<RepoPath>,
     project: Option<ProjectPlan>,
     reported: Report,
+    /// Acting members judged from local refs to have nothing to publish.
+    quiet: BTreeSet<RepoPath>,
+    /// The project branch and its record have nothing to publish.
+    project_quiet: bool,
+    /// The judging reached its end, so `quiet` names every member it could.
+    complete: bool,
 }
 
 struct ProjectPlan {
@@ -798,8 +867,47 @@ struct ProjectPlan {
 }
 
 impl Plan {
+    fn new() -> Plan {
+        Plan {
+            items: Vec::new(),
+            default_skipped: Vec::new(),
+            state_skipped: Vec::new(),
+            in_target: BTreeSet::new(),
+            project: None,
+            reported: Report::default(),
+            quiet: BTreeSet::new(),
+            project_quiet: false,
+            complete: false,
+        }
+    }
+
+    fn skip_quietly(&mut self, path: &RepoPath) {
+        self.state_skipped.push(path.clone());
+        self.quiet.insert(path.clone());
+    }
+
+    /// The repos this judging, made on local refs, found something to publish
+    /// or refuse in; all of them where it did not finish.
+    fn contact(&self, members: &[Member], push_project: bool) -> Contact {
+        Contact {
+            project: push_project && (!self.complete || !self.project_quiet),
+            members: members
+                .iter()
+                .filter(|member| member.acting && member.dir.exists())
+                .filter(|member| {
+                    !self.complete
+                        || !self.quiet.contains(&member.path)
+                        || self.items.iter().any(|item| item.repo_path == member.path)
+                })
+                .map(|member| member.path.clone())
+                .collect(),
+        }
+    }
+
     fn print_dry_run(&self, pushed: &Pushed, push_project: bool) {
-        outln!("rwv push (dry-run): judged on refs as just fetched");
+        outln!(
+            "rwv push (dry-run): the repos it would publish judged on refs as just fetched, the rest on local refs"
+        );
         for item in &self.items {
             outln!(
                 "  {}: would push {} -> {}",
@@ -835,6 +943,31 @@ impl Plan {
     }
 }
 
+/// What judging found: the plan, what it reported, and the refusal if any.
+struct Judgement {
+    plan: Plan,
+    reported: Report,
+    refusal: Option<anyhow::Error>,
+    /// The reports are shown: a refusal on a repo's state or a finished plan.
+    shows_reports: bool,
+}
+
+impl Judgement {
+    fn settle(self, request: &PushRequest<'_>) -> Result<Plan, (Report, anyhow::Error)> {
+        if self.shows_reports && request.output == OutputMode::Text && !self.reported.is_empty() {
+            eprint!("{}", self.reported.render("push"));
+        }
+        match self.refusal {
+            Some(refusal) => Err((self.reported, refusal)),
+            None => {
+                let mut plan = self.plan;
+                plan.reported = self.reported;
+                Ok(plan)
+            }
+        }
+    }
+}
+
 /// Judge everything the push acts on before anything is published: the
 /// project repo's name, record and standing, each acting member's alignment,
 /// pin and standing, and the merges in the pushed range.
@@ -849,10 +982,11 @@ fn judge(
     project_url_remote: Option<&RemoteHandle>,
     fetched: &Fetched,
     push_project: bool,
-) -> Result<Plan, (Report, anyhow::Error)> {
+) -> Judgement {
     let mut refusals = Report::default();
     let mut reported = Report::default();
     let mut failures: Vec<String> = Vec::new();
+    let mut plan = Plan::new();
     let result = judge_into(
         ctx,
         request,
@@ -866,13 +1000,22 @@ fn judge(
         &mut refusals,
         &mut reported,
         &mut failures,
+        &mut plan,
     );
+    let finish = |plan, reported, refusal, shows_reports| Judgement {
+        plan,
+        reported,
+        refusal: Some(refusal),
+        shows_reports,
+    };
     if !failures.is_empty() {
         if refusals.is_empty() {
-            return Err((
+            return finish(
+                plan,
                 reported,
                 crate::untokened!(Tally, "{}", failures.join("\n")),
-            ));
+                false,
+            );
         }
         for failure in &failures {
             refusals.note(failure);
@@ -887,25 +1030,21 @@ fn judge(
         }
     }
     match (result, refusals.is_empty()) {
-        (Err(e), true) => Err((reported, e)),
-        (_, false) => {
-            if request.output == OutputMode::Text && !reported.is_empty() {
-                eprint!("{}", reported.render("push"));
-            }
-            Err((
-                reported,
-                refusals
-                    .into_result()
-                    .expect_err("a report holding a line refuses"),
-            ))
-        }
-        (Ok(mut plan), true) => {
-            if request.output == OutputMode::Text && !reported.is_empty() {
-                eprint!("{}", reported.render("push"));
-            }
-            plan.reported = reported;
-            Ok(plan)
-        }
+        (Err(e), true) => finish(plan, reported, e, false),
+        (_, false) => finish(
+            plan,
+            reported,
+            refusals
+                .into_result()
+                .expect_err("a report holding a line refuses"),
+            true,
+        ),
+        (Ok(()), true) => Judgement {
+            plan,
+            reported,
+            refusal: None,
+            shows_reports: true,
+        },
     }
 }
 
@@ -923,7 +1062,8 @@ fn judge_into(
     refusals: &mut Report,
     reported: &mut Report,
     failures: &mut Vec<String>,
-) -> anyhow::Result<Plan> {
+    plan: &mut Plan,
+) -> anyhow::Result<()> {
     let primary = ctx.primary_path();
     let live = crate::pins::live_pins(views, primary)?;
     let aligner = if pushed.checked_out {
@@ -936,15 +1076,6 @@ fn judge_into(
     } else {
         None
     };
-    let mut plan = Plan {
-        items: Vec::new(),
-        default_skipped: Vec::new(),
-        state_skipped: Vec::new(),
-        in_target: BTreeSet::new(),
-        project: None,
-        reported: Report::default(),
-    };
-
     let target_lock = target_lock_of(pushed, pvcs, views, project_url_remote, refusals)?;
     let declared = declared_by_pushed_range(pushed, pvcs, views, project_url_remote)?;
     for member in members {
@@ -974,7 +1105,7 @@ fn judge_into(
             refusals,
             reported,
             failures,
-            &mut plan,
+            plan,
         )?;
         if let Some(names) = declared.get(&member.path) {
             plan_declared_branches(
@@ -984,7 +1115,7 @@ fn judge_into(
                 fetched.url_remote(&member.path),
                 names,
                 refusals,
-                &mut plan,
+                plan,
             )?;
         }
     }
@@ -999,17 +1130,9 @@ fn judge_into(
         push_project,
         refusals,
         reported,
-        &mut plan,
+        plan,
     )?;
-    judge_overwrites(
-        views,
-        pushed,
-        members,
-        &live,
-        push_project,
-        refusals,
-        &mut plan,
-    )?;
+    judge_overwrites(views, pushed, members, &live, push_project, refusals, plan)?;
     if push_project {
         report_pins_held_by_no_branch(
             pushed,
@@ -1021,7 +1144,8 @@ fn judge_into(
             reported,
         )?;
     }
-    Ok(plan)
+    plan.complete = true;
+    Ok(())
 }
 
 /// Each commit an `owned` or `fork` member is pinned at by a project commit
@@ -1290,6 +1414,7 @@ fn judge_member(
         Pin::At(pin) => pin,
     };
     let Some(branch) = branch else {
+        plan.quiet.insert(path.clone());
         return Ok(());
     };
     let head = match views
@@ -1302,7 +1427,7 @@ fn judge_member(
             return Ok(());
         }
         None => {
-            plan.state_skipped.push(path.clone());
+            plan.skip_quietly(path);
             return Ok(());
         }
     };
@@ -1355,7 +1480,7 @@ fn judge_member(
         && matches!(member.entry.role, Role::Owned | Role::Fork)
         && !holds_commits_beyond_target_pin(vcs, views, member, &head, target_lock)?
     {
-        plan.state_skipped.push(path.clone());
+        plan.skip_quietly(path);
         plan.in_target.insert(path.clone());
         return Ok(());
     }
@@ -1389,16 +1514,16 @@ fn judge_member(
         }
         Standing::Behind { .. } | Standing::Diverged { .. } => {
             reported.extend(judged);
-            plan.state_skipped.push(path.clone());
+            plan.skip_quietly(path);
             return Ok(());
         }
         Standing::Gone { .. } if !named => {
             reported.extend(judged);
-            plan.state_skipped.push(path.clone());
+            plan.skip_quietly(path);
             return Ok(());
         }
         Standing::Even => {
-            plan.state_skipped.push(path.clone());
+            plan.skip_quietly(path);
             return Ok(());
         }
         Standing::Ahead | Standing::Unpublished | Standing::Gone { .. } => Replace::FastForwardOnly,
@@ -1670,11 +1795,13 @@ fn plan_declared_branches(
                     why: Some("is declared by a commit being pushed"),
                 };
                 refusals.extend(crate::push_branch::judge(vcs, views, &subject, &standing));
+                plan.quiet.remove(&member.path);
                 false
             }
             _ => false,
         };
         if publishes {
+            plan.quiet.remove(&member.path);
             plan.items.push(PushPlanItem {
                 repo_path: member.path.clone(),
                 branch: name.clone(),
@@ -1901,6 +2028,7 @@ fn judge_project(
     }
     let publish_record =
         Store::open(pvcs, views, &pushed.project_dir)?.would_publish(&pushed.branch, &target)?;
+    plan.project_quiet = !push_branch && !publish_record;
     plan.project = Some(ProjectPlan {
         target,
         push_branch,
@@ -2051,6 +2179,7 @@ fn publish(
     members: &[Member],
     pvcs: &dyn Vcs,
     views: &crate::views::Views,
+    project_url_remote: Option<&RemoteHandle>,
     fetched: &Fetched,
     plan: Plan,
     push_project: bool,
@@ -2208,16 +2337,17 @@ fn publish(
     };
 
     if project_plan.push_branch {
-        let mut gate = Report::default();
-        gate_reachability(
-            views,
+        let gate = gated(
+            request,
             pushed,
             members,
+            pvcs,
+            views,
+            project_url_remote,
             fetched,
             &plan.in_target,
             &BTreeMap::new(),
-            &mut gate,
-        );
+        )?;
         if let Err(refusal) = gate.into_result() {
             if output.is_json() {
                 print_envelope(json_outcomes, &refusal, reported, ctx);
@@ -2398,7 +2528,8 @@ fn gate_reachability(
     in_target: &BTreeSet<RepoPath>,
     pending: &BTreeMap<RepoPath, ResolvedRevisionId>,
     gate: &mut Report,
-) {
+) -> BTreeSet<RepoPath> {
+    let mut withheld = BTreeSet::new();
     for member in members {
         let vcs = member.vcs.as_ref();
         let path = &member.path;
@@ -2418,6 +2549,9 @@ fn gate_reachability(
             false => None,
         };
         let Some(pin) = pin else {
+            if member.dir.exists() {
+                withheld.insert(path.clone());
+            }
             gate.add(
                 judging(State::PinUnreachable)
                     .subject(entry.version.short())
@@ -2473,6 +2607,7 @@ fn gate_reachability(
         if reached {
             continue;
         }
+        withheld.insert(path.clone());
         let reaching: Vec<String> = views
             .store(vcs, &member.dir)
             .map(|view| view.branch_tips())
@@ -2531,6 +2666,54 @@ fn gate_reachability(
             .judge(vcs),
         );
     }
+    withheld
+}
+
+/// `gate_reachability`, where a pin it finds unreached in a member this push
+/// has not contacted is judged again after that member is fetched: a remote
+/// holding the pin is not refused for a stale remote-tracking branch.
+#[allow(clippy::too_many_arguments)]
+fn gated(
+    request: &PushRequest<'_>,
+    pushed: &Pushed,
+    members: &[Member],
+    pvcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_url_remote: Option<&RemoteHandle>,
+    fetched: &Fetched,
+    in_target: &BTreeSet<RepoPath>,
+    pending: &BTreeMap<RepoPath, ResolvedRevisionId>,
+) -> anyhow::Result<Report> {
+    let mut gate = Report::default();
+    let withheld = gate_reachability(
+        views, pushed, members, fetched, in_target, pending, &mut gate,
+    );
+    let stale = Contact {
+        project: false,
+        members: withheld
+            .into_iter()
+            .filter(|path| !fetched.contacted.contains(path.as_str()))
+            .collect(),
+    };
+    if stale.is_empty() {
+        return Ok(gate);
+    }
+    let mut fetched = fetched.clone();
+    contact(
+        request,
+        pushed,
+        members,
+        pvcs,
+        views,
+        project_url_remote,
+        &mut fetched,
+        &stale,
+    )?;
+    let mut gate = Report::default();
+    gate_reachability(
+        views, pushed, members, &fetched, in_target, pending, &mut gate,
+    );
+    Ok(gate)
 }
 
 /// Per-repo worker: push one member branch to its push target. All

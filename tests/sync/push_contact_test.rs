@@ -1,0 +1,232 @@
+//! Which remotes `rwv push` contacts. A remote is made untouchable by moving
+//! its bare repository away: a push or a dry-run that contacts it fails.
+
+use crate::common;
+use repoweave::diagnosis::State;
+use std::path::{Path, PathBuf};
+
+const A: &str = "local/org/a";
+const B: &str = "local/org/b";
+const DEP: &str = "local/org/dep";
+
+fn workspace() -> common::PushWorkspace {
+    common::build_workspace("alpha", &[(A, "owned"), (B, "owned"), (DEP, "dependency")])
+}
+
+fn bare_of<'a>(ws: &'a common::PushWorkspace, member: &str) -> &'a Path {
+    &ws.manifest_bares
+        .iter()
+        .find(|(path, _)| path == member)
+        .unwrap()
+        .1
+}
+
+fn main_of(bare: &Path) -> String {
+    common::git_in(bare, &["rev-parse", "main"])
+}
+
+fn advance(dir: &Path, file: &str) -> String {
+    std::fs::write(dir.join(file), file).unwrap();
+    common::git_in(dir, &["add", "."]);
+    common::git_in(dir, &["commit", "-qm", file]);
+    common::git_in(dir, &["rev-parse", "HEAD"])
+}
+
+fn lock_commit(ws: &common::PushWorkspace) {
+    common::rwv()
+        .args(["lock", "--commit"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .success();
+}
+
+fn away(bare: &Path) -> PathBuf {
+    let gone = bare.with_extension("away");
+    std::fs::rename(bare, &gone).unwrap();
+    gone
+}
+
+/// Another clone of `bare`, with one commit pushed to its `main`.
+fn pushed_first(ws: &common::PushWorkspace, bare: &Path, name: &str) -> String {
+    let other = ws._tmp.path().join(name);
+    common::git_in(
+        ws._tmp.path(),
+        &[
+            "clone",
+            "-q",
+            bare.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    common::git_in(&other, &["config", "user.email", "c@c"]);
+    common::git_in(&other, &["config", "user.name", "C"]);
+    let tip = advance(&other, &format!("{name}.txt"));
+    common::git_in(&other, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    tip
+}
+
+fn one_member_to_publish(ws: &common::PushWorkspace) -> String {
+    let published = advance(&ws.workspace.join(A), "work.txt");
+    lock_commit(ws);
+    published
+}
+
+#[test]
+fn a_push_contacts_only_the_remotes_of_the_repos_it_publishes() {
+    let ws = workspace();
+    let published = one_member_to_publish(&ws);
+    away(bare_of(&ws, B));
+    away(bare_of(&ws, DEP));
+
+    let out = common::rwv()
+        .args(["push"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(main_of(bare_of(&ws, A)), published);
+    assert_eq!(
+        main_of(&ws.project_bare),
+        common::git_in(
+            ws.workspace.join("projects").join(&ws.project_name),
+            &["rev-parse", "HEAD"]
+        )
+    );
+}
+
+#[test]
+fn a_dry_run_contacts_only_the_remotes_of_the_repos_it_would_publish() {
+    let ws = workspace();
+    let published = one_member_to_publish(&ws);
+    let before = main_of(bare_of(&ws, A));
+    away(bare_of(&ws, B));
+    away(bare_of(&ws, DEP));
+
+    let out = common::rwv()
+        .args(["push", "--dry-run"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(&format!("{A}: would push main")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(B), "{stdout}");
+    assert_ne!(before, published);
+    assert_eq!(
+        main_of(bare_of(&ws, A)),
+        before,
+        "a dry-run publishes nothing"
+    );
+}
+
+#[test]
+fn a_push_with_nothing_to_publish_contacts_no_remote() {
+    let ws = workspace();
+    common::rwv()
+        .args(["push"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .success();
+    for (_, bare) in &ws.manifest_bares {
+        away(bare);
+    }
+    away(&ws.project_bare);
+
+    for args in [&["push"][..], &["push", "--dry-run"][..]] {
+        let out = common::rwv()
+            .args(args)
+            .current_dir(&ws.workspace)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            common::cli::describe(&out)
+        );
+    }
+}
+
+#[test]
+fn a_member_another_clone_pushed_to_first_is_refused_not_overwritten() {
+    let ws = workspace();
+    one_member_to_publish(&ws);
+    let theirs = pushed_first(&ws, bare_of(&ws, A), "theirs");
+    away(bare_of(&ws, B));
+    away(bare_of(&ws, DEP));
+
+    for args in [&["push"][..], &["push", "--dry-run"][..]] {
+        let out = common::rwv()
+            .args(args)
+            .current_dir(&ws.workspace)
+            .output()
+            .unwrap();
+        let stderr = common::cli::refused(&out, State::PushBranchDiverged);
+        assert!(stderr.contains(A), "{args:?}: {stderr}");
+        assert_eq!(main_of(bare_of(&ws, A)), theirs, "{args:?}");
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_remote_that_moves_after_the_fetch_rejects_the_push_and_keeps_the_other_commit() {
+    let ws = workspace();
+    one_member_to_publish(&ws);
+    let mut push = common::rwv_std();
+    push.args(["push"]).current_dir(&ws.workspace);
+    let held = common::pause::Paused::spawn(push, "push-members", &ws._tmp.path().join("pause"))
+        .expect("the push is held after judging, before the member pushes");
+    let theirs = pushed_first(&ws, bare_of(&ws, A), "theirs");
+    let out = held.release();
+
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(main_of(bare_of(&ws, A)), theirs);
+}
+
+#[test]
+fn a_pin_the_stale_remote_tracking_branch_does_not_reach_is_judged_after_a_fetch() {
+    let ws = workspace();
+    let theirs = pushed_first(&ws, bare_of(&ws, DEP), "theirs");
+    let dep = ws.workspace.join(DEP);
+    common::git_in(
+        &dep,
+        &["fetch", "-q", &common::file_url(bare_of(&ws, DEP)), "main"],
+    );
+    let project_dir = ws.workspace.join("projects").join(&ws.project_name);
+    let entries: Vec<(String, String, String)> = ws
+        .manifest_bares
+        .iter()
+        .map(|(path, bare)| {
+            let pin = if path == DEP {
+                theirs.clone()
+            } else {
+                common::git_in(ws.workspace.join(path), &["rev-parse", "HEAD"])
+            };
+            (path.clone(), common::file_url(bare), pin)
+        })
+        .collect();
+    let entries: Vec<(&str, &str, &str)> = entries
+        .iter()
+        .map(|(path, url, pin)| (path.as_str(), url.as_str(), pin.as_str()))
+        .collect();
+    common::fixture_lock(&project_dir, &entries);
+    common::git_in(&project_dir, &["commit", "-qam", "pin the dependency"]);
+    away(bare_of(&ws, A));
+    away(bare_of(&ws, B));
+
+    let out = common::rwv()
+        .args(["push"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(
+        main_of(&ws.project_bare),
+        common::git_in(&project_dir, &["rev-parse", "HEAD"])
+    );
+}
