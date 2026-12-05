@@ -64,6 +64,7 @@ pub(crate) struct Carry {
     pub(crate) dependent: BranchName,
     pub(crate) parent: BranchName,
     pub(crate) tips: Vec<(RepoKey, CommitId)>,
+    pub(crate) holds_own: bool,
 }
 
 /// Why a dependent cannot be carried.
@@ -82,6 +83,8 @@ pub(crate) struct Uncarried {
     pub(crate) dependent: BranchName,
     pub(crate) parent: BranchName,
     pub(crate) why: Why,
+    /// It holds commits beyond its parent's tip before the rewrite.
+    pub(crate) holds_own: bool,
 }
 
 /// A dependent known here only on remotes whose copies its target's tip
@@ -240,6 +243,7 @@ pub(crate) fn walk(
                         dependent,
                         parent: parent.clone(),
                         why: Why::OnAnotherMachine(shared),
+                        holds_own: true,
                     });
                 }
                 continue;
@@ -326,12 +330,14 @@ pub(crate) fn walk(
                     dependent,
                     parent: parent.clone(),
                     why,
+                    holds_own: beyond_parent,
                 }),
                 None => {
                     stack.carried.push(Carry {
                         dependent: dependent.clone(),
                         parent: parent.clone(),
                         tips: tips.clone(),
+                        holds_own: beyond_parent,
                     });
                     queue.push_back((dependent, tips));
                 }
@@ -571,11 +577,17 @@ pub(crate) fn judge(
                 }
             }
         }
-        judging = judging.listing([format!(
-            "rebasing '{}' replays its commits as new ones; '{dependent}' holds work of its own \
-             built on the old ones, which '{}' would no longer hold",
-            uncarried.parent, uncarried.parent
-        )]);
+        let parent = &uncarried.parent;
+        judging = judging.listing([match uncarried.holds_own {
+            true => format!(
+                "rebasing '{parent}' replays its commits as new ones; '{dependent}' holds work of \
+                 its own built on the old ones, which '{parent}' would no longer hold"
+            ),
+            false => format!(
+                "rebasing '{parent}' replays its commits as new ones; '{dependent}' holds nothing \
+                 of its own, and stands on the old ones, which '{parent}' would no longer hold"
+            ),
+        }]);
         judging = match &uncarried.why {
             Why::LacksTip(lacking) => judging.listing(lacking.iter().map(|repo| {
                 format!(
@@ -1627,6 +1639,7 @@ impl Carrier<'_> {
                                     dependent: carry.dependent.clone(),
                                     parent: carry.parent.clone(),
                                     why: Why::CheckedOut(checkouts),
+                                    holds_own: carry.holds_own,
                                 });
                             }
                         }

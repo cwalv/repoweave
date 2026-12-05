@@ -26584,6 +26584,7 @@ pub fn an_opened_dependent_is_not_left_until_it_records_what_it_took_in() -> Sce
     steps.extend([
         Step::rwv(&ww("w1"), &["sync"])
             .expect(Exit::refuses(Repo::Proj, State::TargetDependentCheckedOut))
+            .claim(Claim::OutputContains("'w2' holds work of its own"))
             .claim(Claim::OutputLacks("is left where it stands"))
             .claim(Claim::LocalStateUnchanged(ww("w2s"))),
         Step::rwv_printed_holding(&ww("w1"), "rwv -C", " sync")

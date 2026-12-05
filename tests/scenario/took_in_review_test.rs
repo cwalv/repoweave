@@ -648,3 +648,41 @@ fn sync_recurse_brings_up_a_left_dependent_holding_work() {
     runner::run(scenario("sync --recurse brings a left dependent up", steps))
         .assert_fully_decided_green();
 }
+
+/// `w2`, cut in `w1` at its tip and holding no commit of its own, opened in
+/// a workweave of its own: `w1`'s rebase refuses for it, and the stake line
+/// says it holds nothing of its own.
+#[test]
+fn a_dependent_holding_nothing_is_not_said_to_hold_work() {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app"));
+    steps.extend([
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+        Step::rwv(
+            &a(),
+            &[
+                "workweave",
+                "create",
+                "--project",
+                "proj",
+                "w2s",
+                "--branch",
+                "w2",
+            ],
+        )
+        .expect(Exit::Succeeds),
+    ]);
+    steps.extend(main_moves_app("main-app"));
+    steps.push(
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::refuses(Repo::Proj, State::TargetDependentCheckedOut))
+            .claim(Claim::OutputContains(
+                "'w2' holds nothing of its own, and stands on the old ones",
+            ))
+            .claim(Claim::OutputLacks("holds work of its own"))
+            .claim(Claim::LocalStateUnchanged(ww("w2s"))),
+    );
+    runner::run(scenario("a dependent holding nothing, refused", steps))
+        .assert_fully_decided_green();
+}
