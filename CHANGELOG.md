@@ -338,7 +338,7 @@ A member's `version` in `rwv.lock` is typed as a commit id. A lock with an entry
 
 ### Breaking: `rwv branch set-mode` says what it replaced, and `--json` carries `was`
 
-`rwv branch set-mode` prints `<branch>: <was> -> <now>` when it replaces a differing record, and `<branch> is already <record>; nothing to change` for an identical one, which writes and commits nothing. Its `--json` envelope gains `was`, the record the branch held before (`null` for none), and `record` is the record it holds now. A script that read `record` as the record written reads the same value; one that assumed no earlier record reads `was`. `rwv branch set-history <h>` for the value the branch already records prints `history is already <h>; nothing to change` and runs no activation and no commit.
+`rwv branch set-mode` prints `<branch>: <was> -> <now>` when it replaces a differing record, and `<branch> is already <record>; nothing to change` for an identical one, which writes and commits nothing and prints no `target-recorded` line. Its `--json` envelope gains `was`, the record the branch held before (`null` for none), and `record` is the record it holds now. A script that read `record` as the record written reads the same value; one that assumed no earlier record reads `was`. `rwv branch set-history <h>` for the value the branch already records prints `history is already <h>; nothing to change` and runs no activation and no commit.
 
 ### Documentation
 
