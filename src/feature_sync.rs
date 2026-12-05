@@ -756,7 +756,7 @@ pub(crate) fn receiving_branch(
 /// Record, as taken in, each repo whose branch already holds its target's
 /// tip: a sync that moves nothing there has taken it in all the same.
 fn record_already_held(sync: &Sync<'_>, planned: &Planned) -> anyhow::Result<()> {
-    let project = (planned.project == Act::Nothing).then(|| (RepoKey::Project, &planned.source));
+    let project = (planned.project == Act::Nothing).then_some((RepoKey::Project, &planned.source));
     let members = planned.members.iter().filter_map(|member| {
         let tip = member.already_holds.as_ref()?;
         Some((RepoKey::Member(member.path.clone()), tip))
