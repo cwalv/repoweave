@@ -1361,7 +1361,13 @@ pub fn finding_entry() -> String {
          in, `--all` the weave. Each sub-kind is an arm of \
          [the migration reference](./migrations.md); `below-floor` is state older than any \
          arm migrates.\n\n**What to do:** run `rwv doctor --migrate`. It runs from the \
-         primary or from inside any workweave, and `rwv doctor --fix` never runs it.\n{sub_kinds}\n\
+         primary or from inside any workweave, and `rwv doctor --fix` never runs it. A place \
+         it cannot migrate by itself it prints as `[withheld]` or `[choice]` with the line \
+         that settles it: run that line as printed, then `--migrate` again. That is the \
+         adoption of a `marker-name` marker no index records, the discard of an \
+         `op-record-schema` record or lease, and the `branch set-history` value of \
+         `history-unset`. `{BELOW_FLOOR}` is refused by `--migrate`, which writes nothing \
+         while it stands: run the bridge line the finding names with that release first.\n{sub_kinds}\n\
          #### `{BELOW_FLOOR}`\n\n**Error. Report-only.** A retired name an earlier release \
          wrote, older than rwv {MIGRATES_FROM}. The finding names the release that migrates it \
          and the line to run there; then install this release again and run `rwv doctor \

@@ -6,7 +6,7 @@ claim that nothing changed in them.
 
 ## Unreleased
 
-### `rwv doctor --all` reports every workspace's integration findings
+### Breaking: `rwv doctor --all` reports every workspace's integration findings
 
 From the primary, `--all` reported a workweave's checkout drift but not its
 integration findings (`managed-file-drift`, `derived-state-stale`, surfacing),
@@ -69,7 +69,7 @@ edit is now left uncommitted, like every other edit the verb did not make. A
 file `rwv integration set static-files files` newly lists is still committed
 with the setting, as the file the verb was asked to surface.
 
-### `rwv doctor` reads the part of the weave its scope names
+### Breaking: `rwv doctor` reads the part of the weave its scope names
 
 A bare `rwv doctor` in a workweave read the primary, every sibling workweave and
 every other project's checkouts, then dropped from the report what was out of
@@ -169,7 +169,8 @@ abort`. A branch checked out nowhere is judged against its parent's tip as the
 run leaves it, so one the parent's sync left behind is listed and the run
 exits 3. A stop is continued or aborted in the workspace it stopped in. `rwv
 explain sync` documents it. Refused with `--from`, `--target`,
-`--history`, `--reset-to-target`, `--continue` and `--json`.
+`--history`, `--reset-to-target`, `--continue`, `--keep`, `--take-as-finished`
+and `--json`.
 
 ### Breaking: the `provenance` sub-kind `origin-url-mismatch` is `remote-url-mismatch`
 
@@ -211,7 +212,7 @@ prints is the line to run. A checkout named by both `--merge-edited-drift` and
 `--set-aside-edited-drift` refuses. Where a script ran one flag for every
 instance, run `rwv doctor` and take the lines it prints.
 
-### `rwv push` contacts only the repos it publishes to
+### Breaking: `rwv push` contacts only the repos it publishes to
 
 `rwv push` and `rwv push --dry-run` judge each repo on the refs as last fetched
 and fetch only the repos they would publish to or refuse, the project repo
@@ -231,14 +232,18 @@ lock pinning a commit no remote holds is withheld even where a stale
 remote-tracking branch still reaches it; a first publish of a project's lock
 fetches every pinned member.
 
-### Work follows what changed, not the weave's size
+### Breaking: work follows what changed, not the weave's size
 
 `rwv workweave delete` and `rwv land --retire` no longer write two unreferenced
 commit objects into each member's store for a checkout that holds nothing to
 keep; a member with edits, conflicts, staged changes or unreached commits still
 gets its restore point. A `switch` that finds a member already detached at the
 commit it is asked to detach at, or already on the branch it is asked to switch
-to at that branch's tip, leaves its HEAD, index and reflog as they are.
+to at that branch's tip, leaves its HEAD, index and reflog as they are. An
+`rwv update` that moves nothing in a member no longer settles its permission
+bits again: a `reference` member's file made writable by hand stays writable,
+reported by `rwv doctor` as `member-permissions` until `rwv
+doctor --fix` settles it.
 
 ### Breaking: `rwv sync` contacts no remote
 
@@ -264,15 +269,15 @@ ran `rwv sync` to take in pushed work runs `rwv fetch` first.
 
 ### Upgrade: from 0.26.x to this release
 
-[Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds for a weave 0.26.0 or 0.26.1 made, beside steps 1 and 3 of the 0.27.x steps above.
+[Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the ones this release adds for a weave 0.26.0 or 0.26.1 made, beside steps 1 (a lock pinned by name) and 3 (a dependent's first sync) of the 0.27.x steps above.
 
 1. On the 0.26 binary, finish or end every operation in progress (`--continue` or `rwv abort`), and finish each checkout `rwv doctor --all` reports `set back` with the line its finding prints. This release reads such a checkout as one on no branch with its edits as plain edits, so nothing in it says which branch it left or that a merge is unfinished.
 2. Install this release, and run `rwv doctor --migrate` from anywhere in the weave. A 0.26 weave holds two things to migrate: the record of the generated files each project accepted (`.rwv-owned-digests`, `digests-format`), which is rewritten in place with every digest kept, so no generated file is read as edited that was not; and the trunk's missing `history` (`history-unset`), a choice only you can give. The run prints one `[choice]` line per branch that other branches land into, with the `branch set-history <linear|merge|ff-only>` line to run for it. Run each, giving the value, then `rwv doctor --migrate` again, until it reports nothing to migrate. An operation 0.26.1 left stopped is `op-record-schema`: its record is in schema 8 and this release writes schema 10, so the run prints `rwv -C <workspace> abort --discard-unreadable-record`, which moves nothing back and lists what it leaves.
-3. Run `rwv doctor --all` in the primary and in each workweave, and the lines it prints. A weave 0.26.1 made typically leaves `rwv update` for each workspace that never recorded what it aligns its members for (`rwv status` lists it as `project unaligned`), `rwv materialize` for a generated file whose inputs moved (`derived-state-stale`), and `rwv doctor --fix` for a project that was not active when the migration rewrote its files (`managed-file-drift`).
+3. Run `rwv doctor --all` once, from anywhere in the weave, and the lines it prints: each is addressed to the workspace it repairs. A weave 0.26.1 made typically leaves `rwv update` for each workspace that never recorded what it aligns its members for (`rwv status` lists it as `project unaligned`), `rwv materialize` for a generated file whose inputs moved (`derived-state-stale`), and `rwv doctor --fix` for a project that was not active when the migration rewrote its files (`managed-file-drift`).
 
 ### Upgrade: from 0.25.x to this release
 
-Steps 1 and 3 are the 0.26 steps above, with steps 1 and 3 of the 0.27.x steps. In step 2, `rwv doctor --migrate` migrates everything 0.25 wrote that this release reads, in one run and in the order its arms depend on each other:
+Steps 1 and 3 are the 0.26 steps above, with the 0.27.x steps 1 and 3 they point to. In step 2, `rwv doctor --migrate` migrates everything 0.25 wrote that this release reads, in one run and in the order its arms depend on each other:
 
 - `marker-name`: every `.rwv-workweave` marker written with no `name` takes the name the project's workweave index records for its directory, wherever the directory is and nested workweaves included. A marker no index names is `[withheld]` with the `rwv -C <parent> workweave create <name> --project <project> --dir <workweave>` line that adopts it, addressed to the parent the marker records, and `rwv doctor --migrate` fails until that line has run; plain `rwv doctor` reports the marker as `unreadable-marker` with the same line.
 - `index-path`: the workweave index at `projects/<project>/.rwv-workweave-index` is written into the project clone, with the container it recorded as the basedir, and the old file is removed. A committed old file leaves its deletion for you to commit.

@@ -2435,7 +2435,7 @@ pub enum WorkweaveTreeIntegrityKind<P> {
     /// the directory itself.
     MisnamedDir {
         /// The basename the records expect (`{project}--{name}`), when the
-        /// records pin one. `None` when no registry entry names this path
+        /// records pin one. `null` when no registry entry names this path
         /// and the basename is not one the marker's project renders.
         expected_dir_name: Option<String>,
         /// What disagrees: which half, and with which record.
@@ -2750,7 +2750,7 @@ pub enum ViolationOutput {
     OrphanedClone {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
     },
     UnknownSegmentClone {
@@ -2769,7 +2769,7 @@ pub enum ViolationOutput {
     MemberPermissions {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
         #[serde(rename = "sub_kind")]
         sub_kind: PermissionsKind,
@@ -2807,7 +2807,7 @@ pub enum ViolationOutput {
     WorkweaveDrift {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the canonical clone in the
+        /// The workweave's identity, `<project>--<name>`; `null` for the canonical clone in the
         /// primary weave.
         workweave: Option<WorkweaveId>,
         #[serde(rename = "sub_kind")]
@@ -2816,7 +2816,7 @@ pub enum ViolationOutput {
     RecordDrift {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
         #[serde(rename = "sub_kind")]
         sub_kind: RecordDriftKind,
@@ -2824,7 +2824,7 @@ pub enum ViolationOutput {
     WorkingTreeDrift {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
         #[serde(rename = "sub_kind")]
         sub_kind: WorkingTreeDriftKind,
@@ -2974,7 +2974,7 @@ pub enum ViolationOutput {
     StaleCheckoutRegistration {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
         /// Absolute path of the registered worktree.
         worktree_path: WirePath,
@@ -3106,7 +3106,7 @@ pub enum ViolationOutput {
     OrphanedStartingState {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
         /// Opaque op-id from the starting state ref's trailing path component.
         op_id: String,
@@ -3118,7 +3118,7 @@ pub enum ViolationOutput {
     OrphanedRecord {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
         op_id: String,
         steps: Vec<u32>,
@@ -3127,7 +3127,7 @@ pub enum ViolationOutput {
     EndedOutsideRecord {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
     },
     /// A ref under the starting state namespace that no op id names. `--fix`
@@ -3135,7 +3135,7 @@ pub enum ViolationOutput {
     UnrecognizedStartingStateRef {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
         /// The reference, spelled as the VCS spells it.
         ref_name: String,
@@ -3145,7 +3145,7 @@ pub enum ViolationOutput {
     UnanchoredRestorePoint {
         path: String,
         absolute_path: WirePath,
-        /// The workweave's identity, `<project>--<name>`; `None` for the primary weave.
+        /// The workweave's identity, `<project>--<name>`; `null` for the primary weave.
         workweave: Option<WorkweaveId>,
         restore_points: Vec<String>,
     },

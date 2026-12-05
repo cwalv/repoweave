@@ -275,7 +275,7 @@ impl std::fmt::Display for LockRelation {
 /// `path` is the recorded parent workspace path (identical for every repo in
 /// the workweave). `tip` is this specific repo's parent tip — the SHA that
 /// `git rev-parse HEAD` yields in the parent's checkout of the SAME repo — or
-/// `None` when the parent has no checkout of this repo (or HEAD is
+/// `null` when the parent has no checkout of this repo (or HEAD is
 /// unreadable). The tip is what `git log <parent-tip>..HEAD` needs to compute
 /// the workweave's unique commits without re-deriving branch layout.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -303,7 +303,7 @@ pub struct RepoStatus {
     pub project: ProjectName,
     pub absolute_path: WirePath,
     /// Recorded parent (path + per-repo parent tip) when CWD is a workweave;
-    /// `None` in the primary weave (no marker, hence no recorded parent).
+    /// absent in the primary weave (no marker, hence no recorded parent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ParentInfo>,
 }
