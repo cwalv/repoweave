@@ -493,7 +493,7 @@ fn a_below_floor_target_commit_names_the_checkout_standing_on_it_or_that_none_do
         &primary_project,
         &["commit", "-q", "-am", "an earlier release's table"],
     );
-    let tip = common::git_in(&primary_project, &["rev-parse", "--short", "HEAD"]);
+    let tip = common::git_in(&primary_project, &["rev-parse", "--short=12", "HEAD"]);
 
     let out = common::cli::run(&["sync"], &seat);
     let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
