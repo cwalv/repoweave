@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
@@ -297,7 +297,9 @@ fn conflicted(yours: &str, incoming: &str) -> String {
 /// A lock's pins, or why it does not read: it does not parse, pins a member by
 /// anything but a commit id, or a newer rwv wrote it.
 fn pins_of(dir: &Path, text: &str) -> anyhow::Result<(Held, BTreeMap<RepoPath, LockEntry>)> {
-    if let Some(refusal) = crate::migrate::earlier_lock(text, &dir.join(LockFile::FILE_NAME)) {
+    if let Some(refusal) =
+        crate::migrate::earlier_lock(text, &PathBuf::from(LockFile::path_in(dir).to_string()))
+    {
         return Err(refusal);
     }
     let lock = LockFile::from_json_str(text)?;
