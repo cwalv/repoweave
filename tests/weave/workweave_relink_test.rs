@@ -553,7 +553,7 @@ fn a_pin_lost_with_the_deleted_clone_is_given_up_under_consent_keeping_the_files
         .unwrap();
     assert!(!other.status.success(), "{}", text(&other));
     assert!(
-        text(&other).contains("names no member checkout of this run's scope"),
+        text(&other).contains("names no workweave checkout of this run's scope"),
         "{}",
         text(&other)
     );

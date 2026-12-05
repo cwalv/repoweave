@@ -676,7 +676,8 @@ pub fn run_set_mode(
         Some(was) => outln!("rwv branch set-mode: {branch}: {was} -> {record}"),
         None => outln!("rwv branch set-mode: {branch} is {record}"),
     }
-    if let Record::Feature { target, as_mode } = &record {
+    let changed = was.as_ref() != Some(&record);
+    if let (true, Record::Feature { target, as_mode }) = (changed, &record) {
         for line in target_recorded_lines(vcs.as_ref(), views, &dir, &branch, target, *as_mode)? {
             outln!("{line}");
         }
@@ -687,8 +688,7 @@ pub fn run_set_mode(
         &branch,
         &ExistingBranches::of_checkout(vcs.as_ref(), views, &dir)?,
     );
-    if was.as_ref() != Some(&record)
-        && checked_out(vcs.as_ref(), views, &dir)?.as_deref() == Some(branch.as_str())
+    if changed && checked_out(vcs.as_ref(), views, &dir)?.as_deref() == Some(branch.as_str())
     {
         crate::update::align_after_switch(views, ctx, "branch set-mode")?;
     }

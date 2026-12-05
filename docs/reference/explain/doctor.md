@@ -84,7 +84,8 @@ rwv doctor --migrate
   up. Whether the pinned commits are really gone is a judgment about each
   checkout, so the flag has no form that names none: each
   `dangling-link-unfetched` finding prints the line with its checkout, and a
-  path that is none of them refuses. Named for what it destroys.
+  path that is no workweave checkout of the run refuses. Named for what it
+  destroys.
 - `--release-unreadable-claims <path>`, `--release-unreadable-claims-on <TARGET>`,
   `--release-unreachable-claims <path>` and `--forget-gone-workspace <dir>`
   (each refused without `--fix`) release a claim or hold that `--fix`
@@ -96,7 +97,7 @@ rwv doctor --migrate
   that holder, so `--release-unreachable-claims` (repeatable) takes the path
   its finding prints, the claim file of a `claim-holder-unreachable` or the
   checkout of a `checkout-busy` `other-host`, and has no form that names none;
-  a path that is none of them refuses.
+  a claim file that is none of them refuses.
 - `--abandon-interrupted` (refused without `--fix`) ends each write of rwv's
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch
@@ -134,7 +135,7 @@ rwv doctor --migrate
   other choice, and keeps them all. Without the flag `--fix` writes nothing to
   such a checkout and names it; each finding prints the line with its
   checkout, because whether a difference is the branch's move reversed is a
-  judgment about each one, and a path that is none of them refuses. It acts
+  judgment about each one, and a path that is no checkout of the run refuses. It acts
   only on checkouts of the workspace it runs in.
 - `--merge-edited-drift <checkout>` (repeatable; refused without `--fix`) widens `--fix` for the
   named checkout, whose branch moved
@@ -164,9 +165,9 @@ rwv doctor --migrate
   or the move-aside. Where the VCS refuses the merge or the set-aside, its
   own words are printed and the checkout is left `edits` `set back`, whose
   choices are the step it asks for and the flag again, which carries the
-  edits onto wherever the branch is then. Where no checkout holds such a
-  file, the flag refuses (`inapplicable-flag`), as it does for a path that is
-  no checkout of the run.
+  edits onto wherever the branch is then. A checkout of the run that holds no
+  such file is already resolved, and the flag says so and succeeds; a path
+  that is no checkout of the run refuses (`inapplicable-flag`).
 
 A value naming a checkout already in the state its flag produces (a checkout already
 relinked, recorded, resolved, or whose hold is released) succeeds with `<path>: already

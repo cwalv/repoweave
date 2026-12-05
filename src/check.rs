@@ -7188,7 +7188,7 @@ fn refuse_unreported_lost_pins(
     ) {
         Some(named) => crate::refuse!(
             RefusalKind::InapplicableFlag,
-            "`--abandon-lost-pins {}` names no member checkout of this run's scope, and none \
+            "`--abandon-lost-pins {}` names no workweave checkout of this run's scope, and none \
              it reports as `dangling-link-unfetched`, whose pinned revision and branch are in \
              no clone",
             named.display()

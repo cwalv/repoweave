@@ -447,6 +447,7 @@ fn set_mode_says_what_it_replaced_and_what_already_holds() {
         text.contains("raw: declared -> feature onto main"),
         "{text}"
     );
+    assert!(text.contains("target-recorded: raw lands into main"), "{text}");
 
     let after = record_of(ws, "raw");
     let out = succeed(
@@ -458,7 +459,34 @@ fn set_mode_says_what_it_replaced_and_what_already_holds() {
         text.contains("raw is already feature onto main, a declared branch; nothing to change"),
         "{text}"
     );
+    assert!(!text.contains("target-recorded"), "{text}");
     assert_eq!(record_of(ws, "raw"), after);
+}
+
+#[test]
+fn set_mode_json_carries_the_record_it_replaced_beside_the_one_it_holds() {
+    let w = weave(&[LIB]);
+    let ws = &w.workspace;
+    git_ok(&project_dir(ws), &["branch", "raw"]);
+    succeed(&["fetch"], ws);
+    let envelope = |args: &[&str]| -> serde_json::Value {
+        let out = run(args, ws);
+        assert!(out.status.success(), "{}", describe(&out));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    let first = envelope(&["branch", "set-mode", "raw", "declared", "--json"]);
+    assert_eq!(first["was"], serde_json::Value::Null, "{first}");
+    assert_eq!(first["record"]["mode"], "declared", "{first}");
+
+    let args = ["branch", "set-mode", "raw", "feature", "--target", "main", "--json"];
+    let changed = envelope(&args);
+    assert_eq!(changed["was"]["mode"], "declared", "{changed}");
+    assert_eq!(changed["record"]["mode"], "feature", "{changed}");
+    assert_eq!(changed["record"]["target_branch"], "main", "{changed}");
+
+    let again = envelope(&args);
+    assert_eq!(again["was"], again["record"], "{again}");
 }
 
 #[test]

@@ -1404,7 +1404,7 @@
               "type": "string"
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -1499,7 +1499,7 @@
               "$ref": "#/definitions/PermissionsKind"
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -1644,7 +1644,7 @@
               "$ref": "#/definitions/DriftKind"
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the canonical clone in the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the canonical clone in the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -1677,7 +1677,7 @@
               "$ref": "#/definitions/RecordDriftKind"
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -1710,7 +1710,7 @@
               "$ref": "#/definitions/WorkingTreeDriftKind"
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -2394,7 +2394,7 @@
               ]
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -2890,7 +2890,7 @@
               ]
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -2933,7 +2933,7 @@
               }
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -2963,7 +2963,7 @@
               "type": "string"
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -2998,7 +2998,7 @@
               "type": "string"
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -3035,7 +3035,7 @@
               }
             },
             "workweave": {
-              "description": "The workweave's identity, `<project>--<name>`; `None` for the primary weave.",
+              "description": "The workweave's identity, `<project>--<name>`; `null` for the primary weave.",
               "type": [
                 "string",
                 "null"
@@ -3635,7 +3635,7 @@
                   "type": "string"
                 },
                 "expected_dir_name": {
-                  "description": "The basename the records expect (`{project}--{name}`), when the records pin one. `None` when no registry entry names this path and the basename is not one the marker's project renders.",
+                  "description": "The basename the records expect (`{project}--{name}`), when the records pin one. `null` when no registry entry names this path and the basename is not one the marker's project renders.",
                   "type": [
                     "string",
                     "null"

@@ -754,7 +754,7 @@ exist nowhere else.
 
 State an earlier release wrote, which this release does not read until `rwv doctor --migrate` has migrated it. Every site in the part of the weave the run reads is reported: a bare run reads the active project in the workspace it runs in, `--all` the weave. Each sub-kind is an arm of [the migration reference](./migrations.md); `below-floor` is state older than any arm migrates.
 
-**What to do:** run `rwv doctor --migrate`. It runs from the primary or from inside any workweave, and `rwv doctor --fix` never runs it.
+**What to do:** run `rwv doctor --migrate`. It runs from the primary or from inside any workweave, and `rwv doctor --fix` never runs it. A place it cannot migrate by itself it prints as `[withheld]` or `[choice]` with the line that settles it: run that line as printed, then `--migrate` again. That is the adoption of a `marker-name` marker no index records, the discard of an `op-record-schema` record or lease, and the `branch set-history` value of `history-unset`. `below-floor` is refused by `--migrate`, which writes nothing while it stands: run the bridge line the finding names with that release first.
 
 #### `marker-name`
 

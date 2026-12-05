@@ -763,8 +763,8 @@ pub enum Commands {
         /// workweave's branch created at the canonical clone's HEAD, keeping
         /// every file: the pinned commits are given up, and their changes
         /// stand as edits. Each checkout the run reports as
-        /// `dangling-link-unfetched` prints the line naming it; a path that is
-        /// none of them refuses. Without this flag, `--fix` reports the checkout.
+        /// `dangling-link-unfetched` prints the line naming it; a path that is no
+        /// workweave checkout of the run refuses. Without this flag, `--fix` reports the checkout.
         #[arg(long, requires = "fix", value_name = "CHECKOUT")]
         abandon_lost_pins: Vec<Operand>,
         /// With `--fix`, release the landing claim or takeover guard at this path
@@ -788,8 +788,8 @@ pub enum Commands {
         /// run reports as `claim-holder-unreachable` or `checkout-busy other-host`: a
         /// holder on a host this one cannot reach, which loses its claim if it still
         /// runs. A released checkout write then reads as `checkout-interrupted`. Each
-        /// finding prints the line naming its path; a path that is none of them
-        /// refuses. Without this flag, `--fix` reports them.
+        /// finding prints the line naming its path; a claim file that is none of
+        /// them refuses. Without this flag, `--fix` reports them.
         #[arg(long, requires = "fix", value_name = "PATH")]
         release_unreachable_claims: Vec<Operand>,
         /// With `--fix`, first release what the workspace at this path, which
@@ -808,7 +808,7 @@ pub enum Commands {
         /// HEAD at the tip the files hold, and have the VCS merge the edits
         /// onto the branch; a file the merge does not resolve is left
         /// conflicted. Each such checkout prints the line naming it; a path that
-        /// is none of them refuses. Without this flag, `--fix` writes nothing to
+        /// is no checkout of the run refuses. Without this flag, `--fix` writes nothing to
         /// such a checkout and names it.
         #[arg(long, requires = "fix", value_name = "CHECKOUT")]
         merge_edited_drift: Vec<Operand>,
@@ -825,8 +825,8 @@ pub enum Commands {
         /// reads as an edit from then on. Nothing is written to the files.
         /// Use it where none of the differences is the move of the branch
         /// under the checkout; otherwise the move's reverse reads as an edit.
-        /// Each such checkout prints the line naming it; a path that is none of
-        /// them refuses. Without this flag, `--fix` writes nothing to such a
+        /// Each such checkout prints the line naming it; a path that is no
+        /// checkout of the run refuses. Without this flag, `--fix` writes nothing to such a
         /// checkout and names it.
         #[arg(long, requires = "fix", value_name = "CHECKOUT")]
         take_files_as_edits: Vec<Operand>,
@@ -1081,7 +1081,7 @@ pub enum BranchAction {
         #[arg(long)]
         project: Option<String>,
     },
-    /// Record how a weave branch is used: `feature` work onto a target branch, or `declared`. Writes the record and moves no branch; a workspace that has the branch checked out re-aligns its members to the new record, and a record that is already as asked changes nothing.
+    /// Record how a weave branch is used: `feature` work onto a target branch, or `declared`. Writes the record and moves no branch; where this workspace has the branch checked out its members re-align to the new record, another workspace on it is not touched, and a record that is already as asked changes nothing.
     ///
     /// Without a branch name the project repo's checked-out branch is recorded.
     /// `feature` takes `--target`, the branch the feature lands into, which

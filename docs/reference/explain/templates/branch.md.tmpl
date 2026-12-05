@@ -279,8 +279,11 @@ Run `rwv branch --help` for the full clap surface.
 
 `create` prints `created <W> at <rev>: <record>`, the `target-recorded` lines, and
 the alignment `update` reports under the `rwv branch create` prefix.
-`set-mode` prints one line saying what is recorded, then any `target-recorded`
-and dependent lines. `set-history` prints `<repo>: history <old> -> <new>`,
+`set-mode` prints `<W>: <was> -> <now>` when it replaces a differing record,
+`<W> is <record>` when there was none, and `<W> is already <record>; nothing to
+change` for an identical one, which writes and commits nothing; a record it
+wrote is followed by any `target-recorded` lines, and every run by the
+dependent lines. `set-history` prints `<repo>: history <old> -> <new>`,
 `projects/<p>` naming the top-level setting, or that nothing changed. `list` prints one line per branch, or `no weave branches`.
 `rename` prints `renamed <repo>: <old> -> <new>` for each branch it renamed,
 `moved the record of <old> to <new>: <record>`, `retargeted <dependent>` for
@@ -310,7 +313,8 @@ The create's carries `branch`, the `record` written (`mode`, and for a feature
 
 {{MSG:branch_create_schema}}
 
-The set-mode's carries `branch` and the `record` written:
+The set-mode's carries `branch`, `was`, the record it held before (`null` for
+none), and `record`, the record it holds now:
 
 {{MSG:branch_set_mode_schema}}
 

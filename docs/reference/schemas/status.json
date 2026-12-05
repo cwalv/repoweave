@@ -850,7 +850,7 @@
       }
     },
     "ParentInfo": {
-      "description": "Recorded-parent exposure for a per-repo status entry.\n\nParent identity comes from the workweave's `.rwv-workweave` marker (`parent:`), never from the branch name: a workweave's branch is the flat `<project>--<name>`, which names no parent, and adoption can re-point the parent to primary. Consumers that need the parent must read this field.\n\n`path` is the recorded parent workspace path (identical for every repo in the workweave). `tip` is this specific repo's parent tip — the SHA that `git rev-parse HEAD` yields in the parent's checkout of the SAME repo — or `None` when the parent has no checkout of this repo (or HEAD is unreadable). The tip is what `git log <parent-tip>..HEAD` needs to compute the workweave's unique commits without re-deriving branch layout.",
+      "description": "Recorded-parent exposure for a per-repo status entry.\n\nParent identity comes from the workweave's `.rwv-workweave` marker (`parent:`), never from the branch name: a workweave's branch is the flat `<project>--<name>`, which names no parent, and adoption can re-point the parent to primary. Consumers that need the parent must read this field.\n\n`path` is the recorded parent workspace path (identical for every repo in the workweave). `tip` is this specific repo's parent tip — the SHA that `git rev-parse HEAD` yields in the parent's checkout of the SAME repo — or `null` when the parent has no checkout of this repo (or HEAD is unreadable). The tip is what `git log <parent-tip>..HEAD` needs to compute the workweave's unique commits without re-deriving branch layout.",
       "type": "object",
       "required": [
         "path"
@@ -1110,7 +1110,7 @@
           ]
         },
         "parent": {
-          "description": "Recorded parent (path + per-repo parent tip) when CWD is a workweave; `None` in the primary weave (no marker, hence no recorded parent).",
+          "description": "Recorded parent (path + per-repo parent tip) when CWD is a workweave; absent in the primary weave (no marker, hence no recorded parent).",
           "anyOf": [
             {
               "$ref": "#/definitions/ParentInfo"
