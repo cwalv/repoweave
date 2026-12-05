@@ -93,7 +93,7 @@ A `[withheld]` place waits on something to be settled first, such as the discard
 
 ## 4. Below the floor
 
-`rwv doctor --migrate` migrates what the floor release and later wrote. State only an older release wrote is refused before anything is written, with every such place listed and the release that migrates it, oldest first:
+`rwv doctor --migrate` migrates what the floor release and later wrote. State only an older release wrote is refused before anything is written: every such place is listed, then each release that migrates one, the oldest first:
 
 ```text
 choices:

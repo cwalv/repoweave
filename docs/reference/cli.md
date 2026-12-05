@@ -242,7 +242,7 @@ Show per-repo state for the CWD workspace: each repo's branch, tip and lock rela
 
 Status exits `3` when part of what it reports could not be read: a project whose `rwv.toml` or `rwv.lock` did not load, a read it names with `rwv status: ... could not ...` (each one in the `--json` `unread` array, with its `subject`, `reading` and `error`), a workspace state or an operation record that does not read. It still prints everything it could read. It exits `0` when every read succeeded, whatever state the repos are in.
 
-`--json` emits the envelope `{"$schema": "...", "repos": [...]}`. Each record includes `lock_pinned_by_name` (`true` when an older or hand-edited `rwv.lock` entry holds a tag or branch name rather than a 40-character hex commit SHA; `rwv lock` rewrites it to a commit SHA). See [JSON envelope convention](#--json-envelope-convention).
+`--json` emits the envelope `{"$schema": "...", "repos": [...]}`. See [JSON envelope convention](#--json-envelope-convention).
 
 Below the table, `status` prints:
 
@@ -634,7 +634,7 @@ Record where the member checkouts are as `rwv.lock`'s pins. No network access.
 
 Reads HEAD from each member the run acts on and records its resolved 40-character hex commit SHA in `rwv.lock` (never a tag or branch name, even when a tag points at HEAD), moving a pin **forward only**. Every other pin stays as it was.
 
-- A member with no pin **keeps none**, reported as `pin` `none` with the verbs that give a first pin: `rwv member pin`, `rwv update --remote` (and `rwv member add`, which pins what it clones). An unborn member and a lock that does not parse (it pins nothing, and is written afresh) are the same.
+- A member with no pin **keeps none**, reported as `pin` `none` with the verbs that give a first pin: `rwv member pin`, `rwv update --remote` (and `rwv member add`, which pins what it clones). An unborn member and a lock that does not parse (it pins nothing, and is written afresh) are the same. A lock with an entry pinned by a tag or branch name is not written afresh: it is refused as `unmigrated` `below-floor`, naming rwv 0.27.2's `rwv lock --commit` as the bridge that records each name's commit id.
 - A member whose HEAD is behind its pin, has diverged from it, or whose pin no ref here reaches is refused as `pin` `backwards`, with or without `--repo`, before anything is written. A pin moves backward only by name: `rwv member pin <m> <rev> [--commit]`, which the refusal prints with `HEAD` as the revision where that would succeed, a setter, or a hand edit of the member's entry that `--commit` commits (reported `re-pinned`).
 - A member not where the checked-out branch's record puts it is refused on the `alignment` axis, `rwv update` being the choice that aligns it. A member the record leaves where it was found, with no pin to place it, keeps its pin.
 - A detached workspace, or a detached project repo, refuses (`alignment` `project detached`): there is no branch to record the pins on.

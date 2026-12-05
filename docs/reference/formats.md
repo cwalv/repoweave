@@ -201,14 +201,15 @@ Written by the verbs [listed below](#the-verbs-that-write-the-lock). Same reposi
 }
 ```
 
-An entry pinned by a tag or branch name rather than a commit id does not parse: the lock is refused as damaged, and `rwv lock` writes it afresh.
+An entry pinned by a tag or branch name rather than a commit id is state only rwv 0.23.0 and earlier wrote: every verb that writes the lock, `rwv lock` among them, refuses it as `unmigrated` `below-floor`, writing nothing, and `rwv doctor --migrate` lists it. Each names the bridge, rwv 0.27.2's `rwv lock --commit`, which records the commit id each name points at and keeps every pin.
 
 Both levels are strict: a field other than `repositories` at the top, or other than `type`, `url` and `version` in an entry, refuses the lock, naming each field and the version of the rwv reading it, as a lock a newer rwv wrote; so does a value this rwv has no spelling for. Every verb that writes the lock refuses such a lock the same way, writing and committing nothing, since an rwv that does not read a field cannot recompute it. This holds for the lock it reads from the working tree, from HEAD, and from another commit it merges, replays or picks. A lock that does not parse for any other reason is refused too, naming the fix; only `rwv lock` and `rwv lock --commit`, which compute every pin from the checkouts, write it afresh, pinning nothing.
 
 ### The verbs that write the lock
 
 - `rwv lock`, `rwv lock --commit`, `rwv update --remote` and `rwv member pin`: the pins are recomputed from the checkouts, or set by name.
-- `rwv member add`, `remove`, `move`, `set-branch`, `set-url` and `place`, `rwv branch create`, `rwv workweave create` and `rwv switch` where it adds entries: HEAD's lock is committed with the manifest edit.
+- `rwv member add`, `remove`, `move`, `set-branch`, `set-url` and `place`, `rwv branch create` and `rwv workweave create`: HEAD's lock is committed with the manifest edit.
+- `rwv switch` writes no lock, but aligns the members to the lock of the branch it opens, so it refuses a lock it cannot read the same way.
 - `rwv sync`, `rwv land` and `rwv pull`, `--merge-upstream` included, and their `--continue`: the lock is recomputed for the landing, or built from both sides' pins.
 - `rwv cherry-pick`: the picked commit's pins are carried onto the branch.
 - `rwv init` writes a first lock where the project has none, and read no earlier one.

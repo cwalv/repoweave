@@ -16,10 +16,11 @@ the names around it change. The same holds for every writer of the lock,
 including the `rwv sync` path that writes it internally and `rwv update
 --remote`.
 
-An older or hand-edited lock may still carry an entry pinned by name.
-Verbs that read the lock resolve such an entry to wherever the name points
-now and warn, naming the entry; the next `rwv lock` records the commit id.
-An entry whose name no longer resolves is a pin no ref reaches.
+An entry pinned by a tag or branch name, which rwv 0.23.0 and earlier
+wrote, is `unmigrated` `below-floor`: every verb that writes the lock, `lock`
+among them, refuses it and writes nothing, naming the bridge, rwv 0.27.2's
+`rwv lock --commit`, which records the commit id each name points at and
+keeps every pin.
 
 ### What `lock` moves, and what it refuses
 
