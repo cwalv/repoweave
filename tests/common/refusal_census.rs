@@ -8,8 +8,8 @@
 //! items dropped), outside `src/bin/` — other binaries, whose errors never
 //! reach rwv's funnel. A site is: a judged state named as
 //! `State::<variant>`, recorded as `<axis> <state>`; a `RefusalKind` within
-//! three lines of a `refuse!` / `refusal(` / `refusing(`, or a `RefusalKind`
-//! a match arm yields, recorded as its token; an `untokened!(<Class>, …)`, recorded as `(untokened:<class>)`; or a
+//! three lines of a `refuse!` / `refusal(` / `refusing(` / `under_verb(`, or
+//! a `RefusalKind` a match arm yields, recorded as its token; an `untokened!(<Class>, …)`, recorded as `(untokened:<class>)`; or a
 //! bare anyhow constructor (`bail!`, `anyhow!`, `ensure!`, `Error::msg(`),
 //! which names no class and is recorded as `(bare)`.
 //!
@@ -275,6 +275,7 @@ fn site_on(lines: &[(usize, &str)], idx: usize) -> Option<String> {
         if before.contains("refuse!")
             || before.contains("refusal(")
             || before.contains("refusing(")
+            || before.contains("under_verb(")
             || text.contains("=> RefusalKind::")
             || text.contains("=> Some(RefusalKind::")
         {
