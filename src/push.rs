@@ -2674,9 +2674,72 @@ fn gate_reachability(
     withheld
 }
 
-/// `gate_reachability`, where a pin it finds unreached in a member this push
-/// has not contacted is judged again after that member is fetched: a remote
-/// holding the pin is not refused for a stale remote-tracking branch.
+/// The lock the push target holds for the branch `raw`, as last fetched.
+fn published_lock_of(
+    pvcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    raw: &RawRefName,
+    project_url_remote: Option<&RemoteHandle>,
+) -> anyhow::Result<Option<LockFile>> {
+    let view = views.store(pvcs, project_dir)?;
+    let Some(target) = view.push_target(raw, project_url_remote) else {
+        return Ok(None);
+    };
+    Ok(view
+        .copies_of(raw)
+        .into_iter()
+        .find(|copy| copy.remote == target)
+        .and_then(|copy| crate::vcs::text_at(pvcs, project_dir, copy.tip.id(), LockFile::FILE_NAME))
+        .and_then(|text| LockFile::from_json_str(&text).ok()))
+}
+
+/// The members whose pin the pushed lock writes anew: one the lock published
+/// for this branch does not hold, or, for a feature not yet published, one
+/// the lock published for its target does not hold.
+fn pins_written_anew(
+    pushed: &Pushed,
+    members: &[Member],
+    pvcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_url_remote: Option<&RemoteHandle>,
+) -> anyhow::Result<BTreeSet<RepoPath>> {
+    let mut published = published_lock_of(
+        pvcs,
+        views,
+        &pushed.project_dir,
+        &pushed.raw,
+        project_url_remote,
+    )?;
+    if let (None, Record::Feature { target, .. }) = (&published, &pushed.record) {
+        published = published_lock_of(
+            pvcs,
+            views,
+            &pushed.project_dir,
+            &RawRefName::new(target.as_str()),
+            project_url_remote,
+        )?;
+    }
+    let pin_in = |lock: Option<&LockFile>, path: &RepoPath| {
+        lock.and_then(|lock| lock.get_entry(path))
+            .map(|entry| entry.version.as_str().to_owned())
+    };
+    Ok(members
+        .iter()
+        .filter(|member| member.dir.exists())
+        .filter(|member| {
+            let pin = pin_in(pushed.lock.as_ref(), &member.path);
+            pin.is_some() && pin != pin_in(published.as_ref(), &member.path)
+        })
+        .map(|member| member.path.clone())
+        .collect())
+}
+
+/// `gate_reachability` on refs as just fetched for every member whose pin the
+/// pushed lock writes anew, so a stale remote-tracking branch neither lets a
+/// new pin through nor refuses one a remote holds; a pin it still finds
+/// unreached in a member this push has not contacted is judged again after
+/// that member is fetched.
 #[allow(clippy::too_many_arguments)]
 fn gated(
     request: &PushRequest<'_>,
@@ -2689,9 +2752,29 @@ fn gated(
     in_target: &BTreeSet<RepoPath>,
     pending: &BTreeMap<RepoPath, ResolvedRevisionId>,
 ) -> anyhow::Result<Report> {
+    let mut fetched = fetched.clone();
+    let anew = Contact {
+        project: false,
+        members: pins_written_anew(pushed, members, pvcs, views, project_url_remote)?
+            .into_iter()
+            .filter(|path| !fetched.contacted.contains(path.as_str()))
+            .collect(),
+    };
+    if !anew.is_empty() {
+        contact(
+            request,
+            pushed,
+            members,
+            pvcs,
+            views,
+            project_url_remote,
+            &mut fetched,
+            &anew,
+        )?;
+    }
     let mut gate = Report::default();
     let withheld = gate_reachability(
-        views, pushed, members, fetched, in_target, pending, &mut gate,
+        views, pushed, members, &fetched, in_target, pending, &mut gate,
     );
     let stale = Contact {
         project: false,
@@ -2703,7 +2786,6 @@ fn gated(
     if stale.is_empty() {
         return Ok(gate);
     }
-    let mut fetched = fetched.clone();
     contact(
         request,
         pushed,

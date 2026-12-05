@@ -77,7 +77,10 @@ from, and last the repo's url remote (a member's: the remote that has its
 `url`; the project repo's: the one it was created with, else its only remote).
 `push` judges each repo on the refs as last fetched, then fetches every remote of
 each repo it would publish to or refuse, pruning, and judges those again; a repo
-with nothing to publish is not contacted. A remote the fetch could not
+with nothing to publish is not contacted unless the lock the project branch
+publishes pins it at a commit the published lock does not (for a feature not
+yet published, the lock its target published), in which case it is fetched
+before that pin is judged. A remote the fetch could not
 complete that the push publishes to or judges a pin by refuses it (`push-branch`
 `unconfirmed`, the cause listed). Then it judges each branch on the
 `push-branch` kind and refuses the ones that cannot publish: `no push target`,

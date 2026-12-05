@@ -9,8 +9,15 @@ const A: &str = "local/org/a";
 const B: &str = "local/org/b";
 const DEP: &str = "local/org/dep";
 
+/// A workspace whose project branch and its lock are published.
 fn workspace() -> common::PushWorkspace {
-    common::build_workspace("alpha", &[(A, "owned"), (B, "owned"), (DEP, "dependency")])
+    let ws = common::build_workspace("alpha", &[(A, "owned"), (B, "owned"), (DEP, "dependency")]);
+    common::rwv()
+        .args(["push"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .success();
+    ws
 }
 
 fn bare_of<'a>(ws: &'a common::PushWorkspace, member: &str) -> &'a Path {
@@ -127,11 +134,6 @@ fn a_dry_run_contacts_only_the_remotes_of_the_repos_it_would_publish() {
 #[test]
 fn a_push_with_nothing_to_publish_contacts_no_remote() {
     let ws = workspace();
-    common::rwv()
-        .args(["push"])
-        .current_dir(&ws.workspace)
-        .assert()
-        .success();
     for (_, bare) in &ws.manifest_bares {
         away(bare);
     }
@@ -229,4 +231,54 @@ fn a_pin_the_stale_remote_tracking_branch_does_not_reach_is_judged_after_a_fetch
         main_of(&ws.project_bare),
         common::git_in(&project_dir, &["rev-parse", "HEAD"])
     );
+}
+
+/// Another clone of `bare` replaces its `main` with an unrelated commit, so
+/// no branch of `bare` holds what `main` held.
+fn rewritten_by_another_clone(ws: &common::PushWorkspace, bare: &Path, name: &str) {
+    let other = ws._tmp.path().join(name);
+    common::git_in(
+        ws._tmp.path(),
+        &[
+            "clone",
+            "-q",
+            bare.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    common::git_in(&other, &["config", "user.email", "c@c"]);
+    common::git_in(&other, &["config", "user.name", "C"]);
+    common::git_in(&other, &["checkout", "-q", "--orphan", "rewritten"]);
+    advance(&other, &format!("{name}.txt"));
+    common::git_in(&other, &["push", "-q", "origin", "+rewritten:main"]);
+}
+
+#[test]
+fn a_new_pin_a_stale_remote_tracking_branch_still_reaches_is_judged_after_a_fetch() {
+    let ws = workspace();
+    let b = ws.workspace.join(B);
+    let pinned = advance(&b, "pinned.txt");
+    common::git_in(&b, &["push", "-q", "origin", "main"]);
+    rewritten_by_another_clone(&ws, bare_of(&ws, B), "rewriter");
+    lock_commit(&ws);
+    let project_dir = ws.workspace.join("projects").join(&ws.project_name);
+    let published = main_of(&ws.project_bare);
+    assert_ne!(
+        published,
+        common::git_in(&project_dir, &["rev-parse", "HEAD"])
+    );
+    away(bare_of(&ws, A));
+    away(bare_of(&ws, DEP));
+
+    for args in [&["push", "--dry-run"][..], &["push"][..]] {
+        let out = common::rwv()
+            .args(args)
+            .current_dir(&ws.workspace)
+            .output()
+            .unwrap();
+        let stderr = common::cli::refused(&out, State::PublishWithheld);
+        assert!(stderr.contains(B), "{args:?}: {stderr}");
+        assert!(stderr.contains(&pinned[..12]), "{args:?}: {stderr}");
+        assert_eq!(main_of(&ws.project_bare), published, "{args:?}");
+    }
 }
