@@ -356,6 +356,62 @@ pub fn refusing(kind: RefusalKind, err: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(Refusal { kind, inner: err })
 }
 
+/// A refusal raised beneath the verb that meets it: each line of `heads`
+/// prints under `rwv <verb>: ` for the verb the operator ran, then `body`.
+/// Read as text anywhere else, it carries no verb.
+#[derive(Debug)]
+struct UnderVerb {
+    heads: Vec<String>,
+    body: String,
+}
+
+impl UnderVerb {
+    fn headed(&self, verb: &str) -> String {
+        self.under(&verb_prefix(verb))
+    }
+
+    fn under(&self, prefix: &str) -> String {
+        let mut lines: Vec<String> = self
+            .heads
+            .iter()
+            .map(|head| format!("{prefix}{head}"))
+            .collect();
+        if !self.body.is_empty() {
+            lines.push(self.body.clone());
+        }
+        lines.join("\n")
+    }
+}
+
+impl fmt::Display for UnderVerb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.under(""))
+    }
+}
+
+impl std::error::Error for UnderVerb {}
+
+/// A refusal of `kind` whose `heads` print under the verb that meets it,
+/// followed by `body`.
+pub fn under_verb(kind: RefusalKind, heads: Vec<String>, body: String) -> anyhow::Error {
+    refusing(kind, anyhow::Error::new(UnderVerb { heads, body }))
+}
+
+fn under_verb_link<'a>(link: &'a (dyn std::error::Error + 'static)) -> Option<&'a UnderVerb> {
+    link.downcast_ref::<UnderVerb>().or_else(|| {
+        link.downcast_ref::<Refusal>()
+            .and_then(|refusal| refusal.inner.downcast_ref::<UnderVerb>())
+    })
+}
+
+fn verb_prefix(verb: &str) -> String {
+    if verb.is_empty() {
+        "rwv: ".to_owned()
+    } else {
+        format!("rwv {verb}: ")
+    }
+}
+
 /// Whether a link of `err`'s chain is a `T`, the error a refusal tag wraps
 /// included: the tag hides its wrapped error from the chain it renders.
 pub fn wraps<T: std::error::Error + Send + Sync + 'static>(err: &anyhow::Error) -> bool {
@@ -561,11 +617,7 @@ pub fn render_for(
     project: Option<&crate::manifest::ProjectName>,
 ) -> String {
     if let Some(report) = spelled_report(err, project) {
-        let prefix = if verb.is_empty() {
-            "rwv: ".to_owned()
-        } else {
-            format!("rwv {verb}: ")
-        };
+        let prefix = verb_prefix(verb);
         let mut out: String = crate::diagnosis::contexts_above_report(err)
             .into_iter()
             .map(|context| format!("{prefix}{context}\n"))
@@ -575,7 +627,7 @@ pub fn render_for(
     }
     let kind = kind_of(err);
     let body = match kind {
-        Some(_) => headline_and_causes(err),
+        Some(_) => headline_and_causes(err, verb),
         None => format!("{err:?}"),
     };
     let mut out = format!("Error: {body}\n");
@@ -587,9 +639,13 @@ pub fn render_for(
 
 /// `err`'s `Debug` rendering up to where anyhow appends a captured backtrace:
 /// the headline, then each cause under `Caused by:`, numbered when there are
-/// several, every line of a cause indented under its first.
-fn headline_and_causes(err: &anyhow::Error) -> String {
-    let mut links = err.chain().map(ToString::to_string);
+/// several, every line of a cause indented under its first. A link raised
+/// beneath the verb is headed by `verb`.
+fn headline_and_causes(err: &anyhow::Error, verb: &str) -> String {
+    let mut links = err.chain().map(|link| match under_verb_link(link) {
+        Some(raised) => raised.headed(verb),
+        None => link.to_string(),
+    });
     let mut out = links.next().unwrap_or_default();
     let causes: Vec<String> = links.collect();
     if causes.is_empty() {
@@ -660,6 +716,33 @@ pub fn report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_raised_beneath_the_verb_is_headed_by_the_verb_that_meets_it() {
+        let raised = || {
+            under_verb(
+                RefusalKind::Unmigrated,
+                vec!["/w/a: first".to_owned(), "/w/b: second".to_owned()],
+                "choices:\n  one".to_owned(),
+            )
+        };
+        assert_eq!(
+            render(&raised(), "sync"),
+            "Error: rwv sync: /w/a: first\nrwv sync: /w/b: second\nchoices:\n  one\n\n\
+             rwv explain unmigrated\n"
+        );
+        assert_eq!(
+            format!("{:#}", raised()),
+            "/w/a: first\n/w/b: second\nchoices:\n  one"
+        );
+        let wrapped = raised().context("reading the target");
+        assert!(
+            render(&wrapped, "lock").contains("\n    rwv lock: /w/a: first\n    rwv lock: /w/b"),
+            "{}",
+            render(&wrapped, "lock")
+        );
+        assert_eq!(kind_of(&wrapped), Some(RefusalKind::Unmigrated));
+    }
 
     #[test]
     fn a_spelling_or_a_file_that_names_nothing_is_refused_as_revision_not_found() {
@@ -901,7 +984,7 @@ mod tests {
             .unwrap_err();
         for err in [none, one, many] {
             let debug = format!("{err:?}");
-            let ours = headline_and_causes(&err);
+            let ours = headline_and_causes(&err, "");
             let rest = debug
                 .strip_prefix(&ours)
                 .unwrap_or_else(|| panic!("{ours:?} is not a prefix of {debug:?}"));

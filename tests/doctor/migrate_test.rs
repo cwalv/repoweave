@@ -409,6 +409,25 @@ fn bridge_dirs_of(text: &str, verb: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Asserts `out` refused naming each unmigrated place under the verb that
+/// ran, `rwv <verb>: `, and under no other.
+fn assert_headed_by(out: &std::process::Output, verb: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let places: Vec<&str> = stderr
+        .lines()
+        .map(|line| line.trim_start().trim_start_matches("Error: "))
+        .filter(|line| line.contains(": unmigrated "))
+        .collect();
+    assert!(
+        !places.is_empty()
+            && places
+                .iter()
+                .all(|line| line.starts_with(&format!("rwv {verb}: "))),
+        "not headed by `rwv {verb}`:\n{}",
+        common::cli::describe(out)
+    );
+}
+
 fn same_dir(printed: &Path, expected: &Path) -> bool {
     repoweave::path_spelling::resolve(printed).ok()
         == repoweave::path_spelling::resolve(expected).ok()
@@ -437,6 +456,7 @@ fn a_below_floor_bridge_line_names_the_checkout_holding_the_state() {
         .current_dir(&ws)
         .output()
         .unwrap();
+    assert_headed_by(&read, "lock");
     let refusal = common::cli::refused(&read, RefusalKind::Unmigrated);
     let printed = bridge_dirs(&refusal);
     assert!(
@@ -445,6 +465,7 @@ fn a_below_floor_bridge_line_names_the_checkout_holding_the_state() {
     );
 
     let migrate = doctor(&ws, &["--migrate"]);
+    assert_headed_by(&migrate, "doctor");
     let refusal = common::cli::refused(&migrate, RefusalKind::Unmigrated);
     let printed = bridge_dirs(&refusal);
     for expected in [&primary_project, &seat_project] {
@@ -521,6 +542,7 @@ fn a_name_pinned_lock_prints_its_bridge_in_the_checkout_holding_it() {
     let before = std::fs::read_to_string(&lock).unwrap();
 
     let out = common::cli::run(&["lock"], &seat);
+    assert_headed_by(&out, "lock");
     let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
     assert!(
         refusal.contains("pinned by a tag or branch name"),
@@ -632,6 +654,7 @@ fn below_floor_target_commit(floor: CommittedFloor) {
     let tip = common::git_in(&primary_project, &["rev-parse", "--short=12", "HEAD"]);
 
     let out = common::cli::run(&["sync"], &seat);
+    assert_headed_by(&out, "sync");
     let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
     assert!(
         refusal.contains(&format!("{file} at commit {tip}")),
@@ -645,6 +668,7 @@ fn below_floor_target_commit(floor: CommittedFloor) {
 
     common::git_in(&primary_project, &["checkout", "-q", "--detach", "HEAD~1"]);
     let out = common::cli::run(&["sync"], &seat);
+    assert_headed_by(&out, "sync");
     let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
     assert!(
         refusal.contains(&format!("{file} at commit {tip}")),

@@ -405,16 +405,17 @@ impl Earlier {
         match self {
             Earlier::Arm(arm) => {
                 let (first, last) = arm.wrote();
-                crate::refusal::refusal(
+                crate::refusal::under_verb(
                     RefusalKind::Unmigrated,
-                    format!(
+                    vec![format!(
                         "{}: unmigrated {} ({}, which rwv {first}–{last} wrote). \
                          `rwv doctor --migrate` migrates it, from here or from anywhere in \
-                         the weave:\n  rwv doctor --migrate",
+                         the weave:",
                         at.display(),
                         arm.token(),
                         arm.entry().state.trim_end_matches('.'),
-                    ),
+                    )],
+                    "  rwv doctor --migrate".to_owned(),
                 )
             }
             Earlier::BelowFloor(row) => floor_refusal(&[(row, at.to_path_buf())]),
@@ -853,13 +854,14 @@ pub fn refuse_manifest_in_no_checkout(text: &str) -> Option<anyhow::Error> {
     let Some(Earlier::BelowFloor(row)) = recognize(Subject::Manifest(text)) else {
         return None;
     };
-    Some(crate::refusal::refusal(
+    Some(crate::refusal::under_verb(
         RefusalKind::Unmigrated,
-        format!(
+        vec![format!(
             "rwv.toml: unmigrated {BELOW_FLOOR} ({}); it is no checkout's file, so no release \
              migrates it",
             floor_state(row)
-        ),
+        )],
+        String::new(),
     ))
 }
 
@@ -872,14 +874,17 @@ fn floor_refusal(sites: &[(&'static Row, PathBuf)]) -> anyhow::Error {
 }
 
 fn floor_refusal_of(sites: &[FloorSite]) -> anyhow::Error {
+    let heads: Vec<String> = sites
+        .iter()
+        .map(|site| {
+            format!(
+                "{}: unmigrated {BELOW_FLOOR} ({})",
+                site.place.display(),
+                floor_state(site.row)
+            )
+        })
+        .collect();
     let mut text = String::new();
-    for site in sites {
-        text.push_str(&format!(
-            "rwv doctor --migrate: {}: unmigrated {BELOW_FLOOR} ({})\n",
-            site.place.display(),
-            floor_state(site.row)
-        ));
-    }
     text.push_str(&format!(
         "rwv {} migrates what rwv {MIGRATES_FROM} and later wrote, and nothing older; it \
          wrote nothing.\nchoices:\n",
@@ -908,7 +913,7 @@ fn floor_refusal_of(sites: &[FloorSite]) -> anyhow::Error {
     if !bridges.is_empty() {
         text.push_str("  then install this release again and run\n    rwv doctor --migrate");
     }
-    crate::refusal::refusal(RefusalKind::Unmigrated, text.trim_end().to_owned())
+    crate::refusal::under_verb(RefusalKind::Unmigrated, heads, text.trim_end().to_owned())
 }
 
 /// Every place under the weave whose primary is `primary` that holds state an

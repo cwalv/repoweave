@@ -120,6 +120,13 @@ fn the_old_member_keys_are_refused_at_the_checked_out_tip_and_never_read() {
         stderr.contains("unmigrated member-keys") && stderr.contains("rwv doctor --migrate"),
         "a verb reading the file at the tip refuses with the registry's line: {stderr}"
     );
+    assert!(
+        stderr
+            .lines()
+            .map(|line| line.trim_start().trim_start_matches("Error: "))
+            .any(|line| line.starts_with("rwv lock: ") && line.contains("unmigrated member-keys")),
+        "the refusal is headed by the verb that met it: {stderr}"
+    );
     assert_routes_to(&stderr, "unmigrated");
 }
 
