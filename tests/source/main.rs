@@ -11,6 +11,7 @@ mod build_script_worktree_rerun_test;
 mod canonical_path_seal_test;
 mod canonical_temp_root_test;
 mod ci_local_stages_test;
+mod cleared_env_test;
 mod cli_introspection_test;
 mod clone_url_compile_fail_test;
 mod commit_id_short_width_test;

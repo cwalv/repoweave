@@ -28,7 +28,7 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::common;
 
@@ -216,7 +216,7 @@ fn stub_path() -> (tempfile::TempDir, String) {
 
 fn run_hook(cwd: &Path, stdin: &str) -> std::process::Output {
     let (_stubs, path) = stub_path();
-    let mut hook = Command::new(pre_push_hook());
+    let mut hook = crate::common::cleared_env::command(pre_push_hook());
     let mut child = hook
         .current_dir(cwd)
         .env("PATH", &path)
@@ -242,7 +242,8 @@ fn cargo_runs_of_one_gate() -> &'static [String] {
     RUNS.get_or_init(|| {
         let fixture = fixture_repo();
         let (_stubs, path) = stub_path();
-        let mut gate = Command::new(fixture.path().join("scripts/ci-local.sh"));
+        let mut gate =
+            crate::common::cleared_env::command(fixture.path().join("scripts/ci-local.sh"));
         let out = gate
             .current_dir(fixture.path())
             .env("PATH", &path)
@@ -576,7 +577,7 @@ fn a_line_made_by_the_record_verb_passes_the_check() {
     let fixture = fixture_repo();
     let script = repo_root().join("scripts/release-review.py");
     let file = fixture.path().join("release-reviews.jsonl");
-    let out = Command::new("python3")
+    let out = crate::common::cleared_env::command("python3")
         .args(["-I"])
         .arg(&script)
         .args(["record", "--version", FLOOR, "--from-tag", "v0.26.0"])
@@ -664,7 +665,7 @@ fn items_repo() -> tempfile::TempDir {
 }
 
 fn run_items(repo: &Path, from_tag: &str) -> std::process::Output {
-    Command::new("python3")
+    crate::common::cleared_env::command("python3")
         .arg("-I")
         .arg(repo_root().join("scripts/release-review.py"))
         .args(["items", from_tag])

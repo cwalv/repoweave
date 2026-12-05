@@ -148,7 +148,6 @@ fn setup_claude_still_registers_its_hooks() {
     let mut cmd = common::rwv_std();
     cmd.args(["setup", "claude"])
         .env("HOME", tmp.path())
-        .env("XDG_CONFIG_HOME", tmp.path().join(".config"))
         .env("USERPROFILE", tmp.path());
     assert_quiet("setup claude", &closed_stdout(cmd));
 

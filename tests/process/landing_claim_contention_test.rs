@@ -29,7 +29,7 @@ use repoweave::landing_claim::LandingClaim;
 use repoweave::manifest::ProjectName;
 use repoweave::op_state::{self, OpId, OwnerRecord};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 const TAKERS: usize = 8;
@@ -198,7 +198,9 @@ fn takers_contending_for_a_claim_never_remove_a_live_one_and_all_get_it() {
         .iter()
         .enumerate()
         .map(|(i, op)| {
-            let mut cmd = Command::new(std::env::current_exe().expect("test binary path"));
+            let mut cmd = crate::common::cleared_env::command(
+                std::env::current_exe().expect("test binary path"),
+            );
             cmd.args(common::test_name(claim_taker_child).selector());
             cmd.env(CHILD_PROJECT, &project_dir);
             cmd.env(CHILD_OWNER, workspace(tmp.path(), &format!("taker-{i}")));
@@ -315,7 +317,8 @@ fn a_taker_whose_dead_claim_went_with_its_directory_takes_the_claim() {
     let [claim] = claim_files(&project_dir).try_into().expect("one claim");
 
     let taker: OpId = "100".parse().expect("op id");
-    let mut cmd = Command::new(std::env::current_exe().expect("test binary path"));
+    let mut cmd =
+        crate::common::cleared_env::command(std::env::current_exe().expect("test binary path"));
     cmd.args(common::test_name(claim_taker_child).selector());
     cmd.env(CHILD_PROJECT, &project_dir);
     cmd.env(CHILD_OWNER, workspace(tmp.path(), "taker"));
@@ -368,7 +371,8 @@ fn a_taker_whose_claims_directory_cannot_be_made_for_a_moment_takes_the_claim() 
     op_state::clear_owner(&gone);
 
     let taker: OpId = "100".parse().expect("op id");
-    let mut cmd = Command::new(std::env::current_exe().expect("test binary path"));
+    let mut cmd =
+        crate::common::cleared_env::command(std::env::current_exe().expect("test binary path"));
     cmd.args(common::test_name(claim_taker_child).selector());
     cmd.env(CHILD_PROJECT, &project_dir);
     cmd.env(CHILD_OWNER, workspace(tmp.path(), "taker"));
@@ -424,7 +428,8 @@ fn a_taker_waits_out_a_running_holder_that_stalls_past_the_budget() {
 
     let taker_op: OpId = "2".parse().expect("op id");
     let said = tmp.path().join("taker.stderr");
-    let mut cmd = Command::new(std::env::current_exe().expect("test binary path"));
+    let mut cmd =
+        crate::common::cleared_env::command(std::env::current_exe().expect("test binary path"));
     cmd.args(common::test_name(claim_taker_child).selector());
     cmd.arg("--nocapture");
     cmd.env(CHILD_PROJECT, &project_dir);

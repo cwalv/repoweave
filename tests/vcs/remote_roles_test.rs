@@ -737,7 +737,7 @@ fn printed_git_line(stderr: &str, phrase: &str, remote: &str) -> Vec<String> {
 fn run_git_line(line: &str) {
     let words: Vec<&str> = line.split_whitespace().collect();
     assert_eq!(words[0], "git", "{line}");
-    let out = std::process::Command::new("git")
+    let out = crate::common::cleared_env::command("git")
         .args(&words[1..])
         .output()
         .unwrap();
@@ -1015,7 +1015,7 @@ fn member_set_url_on_the_project_repo_prints_a_choice_that_clears_a_taken_remote
     assert!(printed[0].contains("<r>"), "{stderr}");
 
     let line = printed[0].replace("<r>", "second");
-    let ran = std::process::Command::new("sh")
+    let ran = crate::common::cleared_env::command("sh")
         .args(["-c", &line])
         .current_dir(weave.root())
         .output()
@@ -1060,7 +1060,7 @@ fn restore_point_prune_prints_a_choice_that_clears_a_taken_remote_name() {
     assert!(printed[0].contains("<r>"), "{stderr}");
 
     let line = printed[0].replace("<r>", "first");
-    let ran = std::process::Command::new("sh")
+    let ran = crate::common::cleared_env::command("sh")
         .args(["-c", &line])
         .current_dir(weave.root())
         .output()

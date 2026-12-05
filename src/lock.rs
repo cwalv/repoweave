@@ -1387,7 +1387,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::test_env::command("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
                 .current_dir(dir)

@@ -95,7 +95,7 @@ fn assert_listed_once(name: &TestName) {
         return;
     }
     let exe = std::env::current_exe().expect("this test binary's own path");
-    let out = Command::new(&exe)
+    let out = crate::common::cleared_env::command(&exe)
         .args(["--list", "--format", "terse", "--exact", name.as_str()])
         .output()
         .unwrap_or_else(|e| panic!("listing {} failed: {e}", exe.display()));
@@ -135,7 +135,7 @@ pub fn write_program(path: &std::path::Path, contents: &[u8], mode: u32) {
     #[cfg(unix)]
     {
         use std::io::Write;
-        let mut writer = Command::new("sh")
+        let mut writer = crate::common::cleared_env::command("sh")
             .args([
                 "-c",
                 "{ [ ! -e \"$1\" ] || chmod u+w \"$1\"; } && cat > \"$1\" && chmod \"$2\" \"$1\"",
@@ -174,7 +174,7 @@ pub fn write_program(path: &std::path::Path, contents: &[u8], mode: u32) {
 pub fn copy_executable(from: &std::path::Path, to: &std::path::Path) {
     #[cfg(unix)]
     {
-        let status = Command::new("sh")
+        let status = crate::common::cleared_env::command("sh")
             .args([
                 "-c",
                 "{ [ ! -e \"$2\" ] || chmod u+w \"$2\"; } && cp -- \"$1\" \"$2\" && chmod 555 \"$2\"",
@@ -202,7 +202,7 @@ pub fn copy_executable(from: &std::path::Path, to: &std::path::Path) {
 /// How many tests of this binary libtest's `filter` selects.
 pub fn tests_listed(filter: &str) -> usize {
     let exe = std::env::current_exe().expect("this test binary's own path");
-    let out = Command::new(&exe)
+    let out = crate::common::cleared_env::command(&exe)
         .args(["--list", "--format", "terse", filter])
         .output()
         .unwrap_or_else(|e| panic!("listing {} failed: {e}", exe.display()));
@@ -221,7 +221,7 @@ pub fn tests_listed(filter: &str) -> usize {
 /// run without `--nocapture` is the one whose silence is the defect.
 pub fn rerun_one_test(test: &TestName) -> std::process::Output {
     let exe = std::env::current_exe().expect("this test binary's own path");
-    let out = Command::new(&exe)
+    let out = crate::common::cleared_env::command(&exe)
         .args(test.selector())
         .output()
         .unwrap_or_else(|e| panic!("re-invoking {} failed: {e}", exe.display()));
@@ -309,7 +309,7 @@ pub fn resolve_tool_or_skip(tool: &str) -> Option<PathBuf> {
         return None;
     };
 
-    let started = Command::new(&resolved)
+    let started = crate::common::cleared_env::command(&resolved)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -1399,9 +1399,9 @@ pub fn assert_detached(repo: &std::path::Path) {
 /// workspace, so a test that names no `current_dir` or `-C` fails to find one
 /// instead of resolving whichever weave the suite happens to run inside.
 pub fn rwv() -> assert_cmd::Command {
-    let mut cmd = assert_cmd::Command::cargo_bin("rwv").expect("rwv binary should be buildable");
-    cmd.env_clear()
-        .envs(cleared_env::allowed_env(&cleared_env::fresh_home()));
+    let mut cmd = cleared_env::cleared_assert(
+        assert_cmd::Command::cargo_bin("rwv").expect("rwv binary should be buildable"),
+    );
     cmd.current_dir(no_workspace_dir());
     cmd
 }

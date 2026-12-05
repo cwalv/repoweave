@@ -98,7 +98,8 @@ fn recorder_child() {
 }
 
 fn recorder(root: &Path, store: &Path, results: &Path, name: &str) -> Command {
-    let mut cmd = Command::new(std::env::current_exe().expect("test binary path"));
+    let mut cmd =
+        crate::common::cleared_env::command(std::env::current_exe().expect("test binary path"));
     cmd.args(common::test_name(recorder_child).selector());
     cmd.env(CHILD_ROOT, root);
     cmd.env(CHILD_STORE, store);
@@ -295,7 +296,7 @@ fn concurrent_recorders_keep_every_entry() {
 }
 
 fn rwv_at(bin: &Path, root: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::common::cleared_env::command(bin);
     cmd.args(args);
     cmd.current_dir(root);
     // rwv shells out to git; a polluted GIT_* env would point those

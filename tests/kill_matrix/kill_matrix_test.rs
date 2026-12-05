@@ -2657,7 +2657,7 @@ fn namespaces_bind() -> bool {
     std::fs::create_dir(&from).unwrap();
     std::fs::create_dir(&onto).unwrap();
     std::fs::write(from.join("bound"), "").unwrap();
-    std::process::Command::new(namespace_tool())
+    crate::common::cleared_env::command(namespace_tool())
         .args(["--map-current-user", "--mount", "--keep-caps", "sh", "-c"])
         .arg(r#"mount --bind "$1" "$2" && test -e "$2/bound""#)
         .arg("sh")
@@ -2692,7 +2692,7 @@ fn in_its_namespace(
     let scratch = tempfile::TempDir::new_in(root.parent().expect("a fixture has a parent"))
         .expect("a cell's scratch");
     let copy = scratch.path().join("copy");
-    let copied = std::process::Command::new("cp")
+    let copied = crate::common::cleared_env::command("cp")
         .args(["-a", "--reflink=auto"])
         .arg(root)
         .arg(&copy)
@@ -2708,7 +2708,7 @@ fn in_its_namespace(
         .unwrap();
     }
     let verdict = scratch.path().join("verdict");
-    let out = std::process::Command::new(namespace_tool())
+    let out = crate::common::cleared_env::command(namespace_tool())
         .args(["--map-current-user", "--mount", "--keep-caps", "sh", "-c"])
         .arg(
             r#"mount --bind "$1" "$2" && shift 2 && exec setpriv --inh-caps=-all --ambient-caps=-all "$@""#,
@@ -4314,7 +4314,7 @@ fn a_host_that_makes_no_namespace_builds_each_cells_fixture() {
         println!("kill matrix cells skipped: they run in `{STAGE}`");
         return;
     }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let out = crate::common::cleared_env::command(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "kill_matrix_test::every_cell_of_every_shape",
@@ -4350,7 +4350,7 @@ fn a_host_that_makes_no_namespace_builds_each_cells_fixture() {
 fn without_the_stage_the_cells_return_at_once_naming_it() {
     let temp = common::tempdir().unwrap();
     let absent = temp.path().join("absent");
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let out = crate::common::cleared_env::command(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "kill_matrix_test::every_cell_of_every_shape",

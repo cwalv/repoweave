@@ -2491,7 +2491,7 @@ impl Run<'_> {
             }
             Tamper::AppendToRebasePlan(at, repo, line) => {
                 let dir = sb.place_root(at).join(repo.rel_path());
-                let out = std::process::Command::new("git")
+                let out = crate::common::cleared_env::command("git")
                     .args(["rev-parse", "--git-path", "rebase-merge/git-rebase-todo"])
                     .current_dir(&dir)
                     .output()
@@ -2504,7 +2504,7 @@ impl Run<'_> {
             }
             Tamper::DropPicksFromRebasePlan(at, repo) => {
                 let dir = sb.place_root(at).join(repo.rel_path());
-                let out = std::process::Command::new("git")
+                let out = crate::common::cleared_env::command("git")
                     .args(["rev-parse", "--git-path", "rebase-merge/git-rebase-todo"])
                     .current_dir(&dir)
                     .output()
@@ -2523,7 +2523,7 @@ impl Run<'_> {
             }
             Tamper::DeleteReplayRecords(at, repo) => {
                 let dir = sb.place_root(at).join(repo.rel_path());
-                let out = std::process::Command::new("git")
+                let out = crate::common::cleared_env::command("git")
                     .args(["rev-parse", "--absolute-git-dir"])
                     .current_dir(&dir)
                     .output()

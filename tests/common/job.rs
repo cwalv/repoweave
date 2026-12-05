@@ -122,7 +122,7 @@ fn forever() -> ! {
 }
 
 fn tree_root() {
-    let mut leaf = Command::new(helper_exe())
+    let mut leaf = crate::common::cleared_env::command(helper_exe())
         .args(recorded().selector())
         .env(ROLE, TREE_LEAF)
         .spawn()
@@ -138,7 +138,7 @@ fn tree_leaf() {
 
 fn orphaning_root() {
     wait_for_the_terminal();
-    let mut leaf = Command::new(helper_exe())
+    let mut leaf = crate::common::cleared_env::command(helper_exe())
         .args(recorded().selector())
         .env(ROLE, QUIET_LEAF)
         .stdin(std::process::Stdio::null())
@@ -230,7 +230,7 @@ pub fn interrupt_foreground_job(job: &Child) {
 #[cfg(windows)]
 fn run_console_helper(role: &str, owner: u32) -> Result<(), String> {
     use std::io::Read;
-    let mut helper = Command::new(helper_exe())
+    let mut helper = crate::common::cleared_env::command(helper_exe())
         .args(recorded().selector())
         .env(ROLE, role)
         .env(CONSOLE_OF, owner.to_string())

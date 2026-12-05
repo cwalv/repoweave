@@ -384,7 +384,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(args)
             .current_dir(dir)
             .output()
@@ -475,7 +475,7 @@ mod tests {
         let olds = [head(d, "HEAD~1"), start.clone()];
 
         let (record, todo) = GitVcs::start_replay_record(d, &start, &onto).unwrap();
-        let mut rebase = std::process::Command::new(git_binary());
+        let mut rebase = crate::test_env::command(git_binary());
         rebase
             .args([
                 "rebase",

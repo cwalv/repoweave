@@ -16,7 +16,7 @@
 //! exist, which is what keeps the reporter from decaying into a mechanism
 //! nobody has seen fire.
 
-use std::process::{Command, Output};
+use std::process::Output;
 
 use crate::common;
 
@@ -101,7 +101,7 @@ fn the_guards_resolver_accepts_files_the_os_will_not_run() {
     // shell that reports it cannot open the file, and a gate log carrying that
     // line beside a passing test is a reader's false alarm.
     let run = |exe: &std::path::Path| {
-        std::process::Command::new(exe)
+        crate::common::cleared_env::command(exe)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
@@ -358,7 +358,7 @@ struct Scanned {
 
 fn scanned_corpus() -> Vec<Scanned> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let listed = Command::new("git")
+    let listed = crate::common::cleared_env::command("git")
         .args(["ls-files", "src", "tests"])
         .current_dir(root)
         .output()

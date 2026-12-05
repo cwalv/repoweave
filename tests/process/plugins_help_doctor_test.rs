@@ -492,16 +492,17 @@ fn suite_stays_green_with_decoy_on_inherited_path() {
     .expect("PATH entries rejoin");
 
     let me = common::test_name(suite_stays_green_with_decoy_on_inherited_path);
-    let out = std::process::Command::new(std::env::current_exe().expect("test binary path"))
-        .args([
-            me.module_filter(),
-            "--test-threads=1",
-            "--skip",
-            me.as_str(),
-        ])
-        .env("PATH", &poisoned)
-        .output()
-        .expect("re-invoke test binary with a decoy on the inherited PATH");
+    let out =
+        crate::common::cleared_env::command(std::env::current_exe().expect("test binary path"))
+            .args([
+                me.module_filter(),
+                "--test-threads=1",
+                "--skip",
+                me.as_str(),
+            ])
+            .env("PATH", &poisoned)
+            .output()
+            .expect("re-invoke test binary with a decoy on the inherited PATH");
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(

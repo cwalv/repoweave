@@ -30,7 +30,6 @@ fn setup_claude_errors_without_settings() {
     common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
-        .env("XDG_CONFIG_HOME", tmp.path().join(".config"))
         .env("USERPROFILE", tmp.path())
         .assert()
         .failure()
@@ -51,7 +50,6 @@ fn setup_claude_registers_hooks() {
     common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
-        .env("XDG_CONFIG_HOME", tmp.path().join(".config"))
         .env("USERPROFILE", tmp.path())
         .assert()
         .success()
@@ -119,7 +117,6 @@ fn setup_claude_idempotent() {
     common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
-        .env("XDG_CONFIG_HOME", tmp.path().join(".config"))
         .env("USERPROFILE", tmp.path())
         .assert()
         .success();
@@ -129,7 +126,6 @@ fn setup_claude_idempotent() {
     common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
-        .env("XDG_CONFIG_HOME", tmp.path().join(".config"))
         .env("USERPROFILE", tmp.path())
         .assert()
         .success()
@@ -155,7 +151,6 @@ fn setup_claude_does_not_create_hooks_dir() {
     common::rwv()
         .args(["setup", "claude"])
         .env("HOME", tmp.path())
-        .env("XDG_CONFIG_HOME", tmp.path().join(".config"))
         .env("USERPROFILE", tmp.path())
         .assert()
         .success();
@@ -180,7 +175,6 @@ fn install_then_uninstall(settings: &str) -> String {
         common::rwv()
             .args(args)
             .env("HOME", tmp.path())
-            .env("XDG_CONFIG_HOME", tmp.path().join(".config"))
             .env("USERPROFILE", tmp.path())
             .assert()
             .success();

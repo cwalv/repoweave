@@ -700,10 +700,9 @@ pub(in crate::git) fn open_store(at: &Path) -> Result<Store, VcsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
+        let out = crate::test_env::command("git")
             .args(args)
             .current_dir(dir)
             .output()

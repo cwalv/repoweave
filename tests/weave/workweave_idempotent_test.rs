@@ -827,7 +827,7 @@ fn printed_lines(stderr: &str) -> Vec<&str> {
 /// Runs each line verbatim through a shell in `dir`, as an operator pastes it.
 fn run_each_line_verbatim(lines: &[&str], dir: &Path) {
     for line in lines {
-        let mut command = std::process::Command::new("sh");
+        let mut command = crate::common::cleared_env::command("sh");
         command.args(["-c", line]).current_dir(dir);
         for var in common::GIT_ENV_VARS {
             command.env_remove(var);

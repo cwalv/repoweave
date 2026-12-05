@@ -217,11 +217,6 @@ jobs:
       - name: Install uv (required by uv-workspace e2e tests)
         uses: astral-sh/setup-uv@v5
 
-      - name: Configure git identity (required by sync merge/rebase tests)
-        run: |
-          git config --global user.email "ci@example.com"
-          git config --global user.name "CI"
-
       - name: Run the test suite but the scenario binary
         # Tests only. rustfmt, rustdoc and the explain-artifact drift check ask
         # questions whose answers do not vary by platform, and ci-checks.yml
@@ -318,11 +313,6 @@ jobs:
 
       - name: Install uv (required by uv-workspace e2e tests)
         uses: astral-sh/setup-uv@v5
-
-      - name: Configure git identity (required by sync merge/rebase tests)
-        run: |
-          git config --global user.email "ci@example.com"
-          git config --global user.name "CI"
 
       - name: Run this shard of the scenario binary
         shell: bash

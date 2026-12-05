@@ -6,8 +6,6 @@
 //! stand-in `rwv` that reports one repo for each.
 #![cfg(unix)]
 
-use std::process::Command;
-
 use repoweave::manifest::Role;
 use repoweave::status::LockRelation;
 use serde_json::{json, Value};
@@ -41,7 +39,7 @@ fn run_each_against(status: &Value) -> (bool, String, String) {
         format!("#!/bin/sh\ncat <<'STATUS'\n{status}\nSTATUS\n"),
     );
 
-    let out = Command::new(bin.join("rwv-each"))
+    let out = crate::common::cleared_env::command(bin.join("rwv-each"))
         .args(["--dry-run", "--role", "reference", "--", "true"])
         .env("RWV_WORKSPACE", tmp.path())
         .env("RWV_PROJECT", "demo")

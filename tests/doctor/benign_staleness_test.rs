@@ -750,7 +750,7 @@ fn lands(f: &Fixture, commits: &[&str]) {
         .assert()
         .success();
     for sha in commits {
-        let contained = std::process::Command::new("git")
+        let contained = crate::common::cleared_env::command("git")
             .args(["merge-base", "--is-ancestor", sha, "HEAD"])
             .current_dir(&f.main.manifest_repo)
             .status()
@@ -1007,7 +1007,7 @@ fn run_printed(line: &str, dir: &Path) {
     let words: Vec<&str> = line.split_whitespace().collect();
     let out = match words[0] {
         "rwv" => common::cli::run(&words[1..], dir),
-        program => std::process::Command::new(program)
+        program => crate::common::cleared_env::command(program)
             .args(&words[1..])
             .current_dir(dir)
             .output()

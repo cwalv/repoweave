@@ -6712,7 +6712,7 @@ mod tests {
             .nth(1)
             .unwrap_or_else(|| panic!("no command is printed in {failures:?}"));
         assert!(line.starts_with("git -C "), "{line}");
-        let ran = std::process::Command::new("sh")
+        let ran = crate::test_env::command("sh")
             .args(["-c", line])
             .output()
             .unwrap();

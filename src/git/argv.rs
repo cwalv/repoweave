@@ -179,6 +179,12 @@ pub(super) struct GitCommand {
 impl GitCommand {
     pub(super) fn new() -> GitCommand {
         let mut command = Command::new("git");
+        #[cfg(test)]
+        crate::test_env::clear(&mut command);
+        GitCommand::over(command)
+    }
+
+    fn over(mut command: Command) -> GitCommand {
         for var in GIT_ENV_VARS {
             command.env_remove(var);
         }
@@ -283,6 +289,8 @@ impl GitCommand {
     pub(super) fn into_wrapped(self, script: &str) -> Command {
         (self.on_start)(&self.command);
         let mut sh = Command::new("/bin/sh");
+        #[cfg(test)]
+        sh.env_clear();
         sh.arg("-c")
             .arg(script)
             .arg("git")
@@ -364,7 +372,7 @@ pub(crate) mod speech {
     }
 
     fn speaks_german() -> bool {
-        let mut probe = Command::new("git");
+        let mut probe = crate::test_env::command("git");
         translate(&mut probe);
         probe
             .args(["rev-parse", "--verify", "no-such-revision-here"])
@@ -402,17 +410,18 @@ mod tests {
 
     #[test]
     fn every_variable_that_redirects_git_is_removed_from_its_environment() {
-        let command = GitCommand::new().into_command();
-        let removed: Vec<&std::ffi::OsStr> = command
-            .get_envs()
-            .filter(|(_, value)| value.is_none())
-            .map(|(name, _)| name)
-            .collect();
+        let mut redirected = crate::test_env::command("git");
+        for var in GIT_ENV_VARS {
+            redirected.env(var, "elsewhere");
+        }
+        let command = GitCommand::over(redirected).into_command();
         assert!(!GIT_ENV_VARS.is_empty());
         for var in GIT_ENV_VARS {
             assert!(
-                removed.contains(&std::ffi::OsStr::new(var)),
-                "{var} is inherited by the git this command spawns"
+                !command
+                    .get_envs()
+                    .any(|(name, value)| name == *var && value.is_some()),
+                "{var} reaches the git this command spawns"
             );
         }
     }

@@ -108,7 +108,7 @@ fn head(repo: &Path) -> String {
 }
 
 fn branch(repo: &Path) -> Option<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::common::cleared_env::command("git")
         .args(["symbolic-ref", "-q", "--short", "HEAD"])
         .current_dir(repo)
         .output()

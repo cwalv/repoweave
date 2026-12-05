@@ -39,7 +39,7 @@ fn write_probe_crate(dir: &Path) {
 /// `cargo build -v` in `dir`, isolated to `target_dir` so it cannot collide
 /// with the target directory the test binary itself was built into.
 fn cargo_build_verbose(dir: &Path, target_dir: &Path) -> Output {
-    std::process::Command::new("cargo")
+    crate::common::cleared_env::command("cargo")
         .args(["build", "-v"])
         .current_dir(dir)
         .env("CARGO_TARGET_DIR", target_dir)
@@ -130,7 +130,7 @@ fn build_script_rerun_survives_a_worktree_checkout() {
 /// The `RWV_GIT_DESCRIBE` value the build script of the crate at `dir` sets,
 /// read from the environment cargo's `-vv` log shows the crate compiled with.
 fn described(dir: &Path, target_dir: &Path) -> Option<String> {
-    let out = std::process::Command::new("cargo")
+    let out = crate::common::cleared_env::command("cargo")
         .args(["build", "-vv"])
         .current_dir(dir)
         .env("CARGO_TARGET_DIR", target_dir)

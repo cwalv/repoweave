@@ -100,7 +100,7 @@ pub(crate) fn write_executable(path: &std::path::Path, contents: impl AsRef<[u8]
     #[cfg(unix)]
     {
         use std::io::Write;
-        let mut writer = std::process::Command::new("sh")
+        let mut writer = crate::test_env::command("sh")
             .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
             .arg(path)
             .stdin(std::process::Stdio::piped())
@@ -163,6 +163,8 @@ pub mod land;
 pub mod landing_claim;
 pub(crate) mod lineage;
 pub(crate) mod liveness;
+#[cfg(test)]
+pub(crate) mod test_env;
 #[cfg(feature = "test-pause")]
 pub use liveness::pid_reads_gone;
 pub mod lock;

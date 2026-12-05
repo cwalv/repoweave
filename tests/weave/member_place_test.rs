@@ -413,7 +413,7 @@ fn a_taken_remote_name_refuses_before_the_clone_moves() {
         .collect();
     assert_eq!(printed.len(), 1, "{refusal}");
     let line = printed[0].replace("<r>", "renamed");
-    let ran = std::process::Command::new("sh")
+    let ran = crate::common::cleared_env::command("sh")
         .args(["-c", &line])
         .current_dir(&ws)
         .output()

@@ -12,7 +12,6 @@
 //! failure assertion in the file pass for the wrong reason.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// `target/<profile>/deps`, where the compiled library and its
 /// dependencies' metadata live.
@@ -479,7 +478,7 @@ fn compile_given<T>(
     let src = tmp.path().join("probe.rs");
     std::fs::write(&src, snippet).expect("write probe");
 
-    let mut rustc = Command::new("rustc");
+    let mut rustc = crate::common::cleared_env::command("rustc");
     rustc
         .arg("--edition=2021")
         .arg("--crate-type=lib")

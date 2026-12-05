@@ -37,7 +37,9 @@ fn shipped() -> Vec<String> {
 }
 
 fn cargo() -> Command {
-    let mut cmd = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    let mut cmd = crate::common::cleared_env::command(
+        std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+    );
     for var in common::GIT_ENV_VARS {
         cmd.env_remove(var);
     }
@@ -259,7 +261,7 @@ else:
             info.mode = 0o755
             t.addfile(info, io.BytesIO(data))
 "#;
-    let out = Command::new("python3")
+    let out = crate::common::cleared_env::command("python3")
         .arg("-c")
         .arg(script)
         .arg(&path)
@@ -279,7 +281,7 @@ fn wheel_builder_available() -> bool {
     if common::skip_without_tool("python3") {
         return false;
     }
-    let tomllib = Command::new("python3")
+    let tomllib = crate::common::cleared_env::command("python3")
         .args(["-c", "import tomllib"])
         .status()
         .unwrap();
@@ -291,7 +293,7 @@ fn wheel_builder_available() -> bool {
 }
 
 fn build_wheel(archive: &Path, platform: &str, out: &Path) -> std::process::Output {
-    Command::new("python3")
+    crate::common::cleared_env::command("python3")
         .arg(root().join("python/build_wheels.py"))
         .args(["--version", "9.9.9", "--platform", platform, "--out"])
         .arg(out)
@@ -302,7 +304,7 @@ fn build_wheel(archive: &Path, platform: &str, out: &Path) -> std::process::Outp
 }
 
 fn wheel_scripts(wheel: &Path) -> BTreeSet<String> {
-    let out = Command::new("python3")
+    let out = crate::common::cleared_env::command("python3")
         .args([
             "-c",
             "import sys, zipfile; print('\\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))",
@@ -402,7 +404,10 @@ fn toolbox(dir: &Path, tools: &[&str]) -> String {
 /// GNU tar unpacks `.tar.xz` through an `xz` on PATH; other tars need none.
 #[cfg(unix)]
 fn host_tar_lacks_its_xz() -> bool {
-    let version = Command::new("tar").arg("--version").output().unwrap();
+    let version = crate::common::cleared_env::command("tar")
+        .arg("--version")
+        .output()
+        .unwrap();
     String::from_utf8_lossy(&version.stdout).contains("GNU tar") && common::skip_without_tool("xz")
 }
 
@@ -476,12 +481,11 @@ fn run_install_script(
     let dest = install_dir(tmp);
     let home = tmp.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let mut command = Command::new("/bin/sh");
+    let mut command = crate::common::cleared_env::command("/bin/sh");
     command
         .arg(root().join("docs/install.sh"))
         .env("PATH", format!("{}:{path}", stubs.display()))
         .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
         .env_remove("VERSION")
         .env("INSTALL_DIR", &dest);
     if let Some(version) = release.version {

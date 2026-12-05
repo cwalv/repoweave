@@ -32,7 +32,7 @@ const HUNG_AFTER: Duration = Duration::from_secs(600);
 /// Whether the process `pid` runs: one that has ended and not yet been
 /// reaped by whatever adopted it is gone, though `kill -0` still finds it.
 fn running(pid: u32) -> bool {
-    let table = Command::new("ps")
+    let table = crate::common::cleared_env::command("ps")
         .args(["-o", "stat=", "-p", &pid.to_string()])
         .output()
         .unwrap();
@@ -177,12 +177,14 @@ impl Fixture {
     }
 
     fn wineserver(&self, slot: usize, flag: &str) -> Output {
-        Command::new(self.target.parent().unwrap().join("store/bin/wineserver"))
-            .arg(flag)
-            .env("WINEPREFIX", self.prefix(slot))
-            .env("WW_LOG", &self.log)
-            .output()
-            .unwrap()
+        crate::common::cleared_env::command(
+            self.target.parent().unwrap().join("store/bin/wineserver"),
+        )
+        .arg(flag)
+        .env("WINEPREFIX", self.prefix(slot))
+        .env("WW_LOG", &self.log)
+        .output()
+        .unwrap()
     }
 
     fn command(&self, env: &[(&str, &str)]) -> Command {
@@ -191,7 +193,8 @@ impl Fixture {
             self.bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
-        let mut cmd = Command::new(repo_root().join("scripts/windows-wine.sh"));
+        let mut cmd =
+            crate::common::cleared_env::command(repo_root().join("scripts/windows-wine.sh"));
         cmd.arg("--lib")
             .current_dir(&self.package)
             .env("PATH", path)
@@ -304,7 +307,7 @@ impl HeldRun {
     }
 
     fn live_in_group(&self) -> bool {
-        let table = Command::new("ps")
+        let table = crate::common::cleared_env::command("ps")
             .args(["-axo", "pgid=,stat="])
             .output()
             .unwrap();

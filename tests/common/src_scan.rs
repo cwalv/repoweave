@@ -53,6 +53,42 @@ pub fn production_lines() -> Vec<SourceLine> {
     out
 }
 
+/// Every line under `src/` inside a `#[cfg(test)]`-gated item: the lines
+/// [`production_lines`] leaves out, comments included.
+pub fn test_region_lines() -> Vec<SourceLine> {
+    let src = src_dir();
+    let mut files = Vec::new();
+    collect_rust_files(&src, &mut files);
+    files.sort();
+
+    let mut out = Vec::new();
+    for file in &files {
+        let rel = file
+            .strip_prefix(&src)
+            .expect("walked path is under src/")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(file).expect("read source file");
+        let lines: Vec<&str> = text.lines().collect();
+        let mut i = 0;
+        while i < lines.len() {
+            let trimmed = lines[i].trim_start();
+            if trimmed.starts_with("#[cfg(test)]") || trimmed.starts_with("#[cfg(all(test,") {
+                let end = end_of_gated_item(&lines, i + 1);
+                out.extend((i..end).map(|n| SourceLine {
+                    file: rel.clone(),
+                    line: n + 1,
+                    text: lines[n].to_string(),
+                }));
+                i = end;
+                continue;
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).expect("read src dir").flatten() {
         let path = entry.path();

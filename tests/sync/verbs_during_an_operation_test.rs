@@ -167,7 +167,7 @@ fn snapshot(workspace: &Path) -> BTreeMap<String, String> {
     ] {
         let name = repo.display().to_string();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::common::cleared_env::command("git")
                 .args(args)
                 .current_dir(&repo)
                 .output()

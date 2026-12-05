@@ -170,7 +170,7 @@ fn script_command(
 ) -> Command {
     let real_path = std::env::var("PATH").unwrap_or_default();
     let path = format!("{}:{real_path}", stub_bin.display());
-    let mut cmd = Command::new(script);
+    let mut cmd = crate::common::cleared_env::command(script);
     cmd.args(args).current_dir(cwd).env("PATH", path);
     cmd.env_remove("CI_LOCAL_TEST_DRIFT_FILE");
     cmd.env_remove("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED");
@@ -1032,7 +1032,7 @@ fn run_recording(
     let log_dir = common::tempdir().expect("tempdir");
     let log = log_dir.path().join("seen");
     let real_path = std::env::var("PATH").unwrap_or_default();
-    let mut cmd = Command::new(ci_local_sh());
+    let mut cmd = crate::common::cleared_env::command(ci_local_sh());
     cmd.args(args)
         .current_dir(cwd)
         .env("PATH", format!("{}:{real_path}", stub.path().display()))
@@ -1082,7 +1082,7 @@ fn with_no_tmpdir_the_suite_runs_under_the_users_cache_directory() {
     let (seen, out) = run_recording(
         fixture.path(),
         &[("HOME", home.path().to_str().unwrap())],
-        &["TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"],
+        &["TMPDIR", "XDG_CACHE_HOME"],
         &["--stages=test"],
         "0",
         &[],
@@ -2159,7 +2159,7 @@ fn the_model_check_stage_refuses_where_systemd_run_is_absent() {
     let lock_tool = ["flock", "perl"]
         .into_iter()
         .find(|tool| {
-            Command::new("sh")
+            crate::common::cleared_env::command("sh")
                 .args(["-c", "command -v \"$1\"", "sh", tool])
                 .output()
                 .is_ok_and(|found| found.status.success())
@@ -2168,7 +2168,7 @@ fn the_model_check_stage_refuses_where_systemd_run_is_absent() {
     for tool in [
         "bash", "mktemp", "sleep", "cat", "rm", "getconf", "dirname", "mkdir", "date", lock_tool,
     ] {
-        let found = Command::new("sh")
+        let found = crate::common::cleared_env::command("sh")
             .args(["-c", "command -v \"$1\"", "sh", tool])
             .output()
             .expect("sh runs");
@@ -2182,7 +2182,7 @@ fn the_model_check_stage_refuses_where_systemd_run_is_absent() {
     for stubbed in ["cargo", "rustup"] {
         std::os::unix::fs::symlink(stub.path().join(stubbed), bin.path().join(stubbed)).unwrap();
     }
-    let out = Command::new(ci_local_sh())
+    let out = crate::common::cleared_env::command(ci_local_sh())
         .arg("--stages=model-check")
         .current_dir(fixture.path())
         .env_clear()
@@ -2209,7 +2209,7 @@ fn the_model_check_stage_refuses_where_systemd_run_is_absent() {
 }
 
 fn process_is_alive(pid: &str) -> bool {
-    Command::new("kill")
+    crate::common::cleared_env::command("kill")
         .args(["-0", pid])
         .output()
         .expect("kill should run")
@@ -2296,7 +2296,7 @@ fn a_bound_that_is_not_a_positive_whole_number_is_refused() {
 }
 
 fn niceness_of(pid: u32) -> i32 {
-    let out = Command::new("ps")
+    let out = crate::common::cleared_env::command("ps")
         .args(["-o", "nice=", "-p", &pid.to_string()])
         .output()
         .expect("ps runs");
@@ -2714,7 +2714,7 @@ fn only_test_shards_one_target_and_leaves_the_rest_and_the_doctests() {
     let mut seen = Vec::new();
     for index in 1..=3 {
         let _ = std::fs::remove_file(suite.dir.path().join("calls"));
-        let out = Command::new(&helper)
+        let out = crate::common::cleared_env::command(&helper)
             .args([
                 "--only-test",
                 "scenario",
@@ -2742,7 +2742,7 @@ fn only_test_shards_one_target_and_leaves_the_rest_and_the_doctests() {
         53,
         "every scenario test, once across the shards"
     );
-    let out = Command::new(&helper)
+    let out = crate::common::cleared_env::command(&helper)
         .args(["--only-test", "no_such_target", "1/3"])
         .env("PATH", &path)
         .output()

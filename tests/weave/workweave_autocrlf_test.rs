@@ -22,7 +22,6 @@ use crate::common;
 fn git(home: &Path, dir: &Path, args: &[&str]) {
     let status = common::git()
         .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
         .args(args)
         .current_dir(dir)
         .status()
@@ -33,7 +32,6 @@ fn git(home: &Path, dir: &Path, args: &[&str]) {
 fn git_out(home: &Path, dir: &Path, args: &[&str]) -> String {
     let out = common::git()
         .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
         .args(args)
         .current_dir(dir)
         .output()
@@ -97,7 +95,6 @@ fn a_clean_source_births_a_clean_workweave_under_the_eol_filter() {
 
     common::rwv()
         .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
         .args(["workweave", "create", "--project", "app", "ww1"])
         .current_dir(&ws)
         .assert()
@@ -113,7 +110,6 @@ fn a_clean_source_births_a_clean_workweave_under_the_eol_filter() {
 
     common::rwv()
         .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
         .args(["lock", "--commit"])
         .current_dir(&ww)
         .assert()
@@ -136,7 +132,6 @@ fn a_genuinely_dirty_lock_stays_in_the_source_and_the_workweave_holds_the_commit
 
     common::rwv()
         .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
         .args(["workweave", "create", "--project", "app", "ww1"])
         .current_dir(&ws)
         .assert()
@@ -189,7 +184,6 @@ fn an_authoring_verb_leaves_a_smudged_unchanged_workspace_file_clean() {
     let rwv = |args: &[&str], cwd: &Path| {
         common::rwv()
             .env("HOME", &home)
-            .env("XDG_CONFIG_HOME", home.join(".config"))
             .args(args)
             .current_dir(cwd)
             .assert()

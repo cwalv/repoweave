@@ -17,7 +17,6 @@
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::common;
 use crate::common::surfacing_invariants::{self, Baseline, Class, Strictness};
@@ -523,7 +522,7 @@ fn run_row(row: Row) {
         At::Member(name) => member_dir(&root, name),
     };
     let (program, args) = row.argv.split_first().unwrap();
-    let ran = Command::new(program)
+    let ran = crate::common::cleared_env::command(program)
         .args(args)
         .envs(host.envs.iter().map(|(k, v)| (k, v)))
         .env_remove("GOFLAGS")
@@ -1321,7 +1320,7 @@ fn without_the_stage_a_row_returns_at_once_naming_it() {
     let temp = common::tempdir().unwrap();
     let absent = temp.path().join("absent");
     let test = common::test_name(go_work_sync_primary);
-    let out = Command::new(std::env::current_exe().unwrap())
+    let out = crate::common::cleared_env::command(std::env::current_exe().unwrap())
         .args(test.selector())
         .arg("--nocapture")
         .env_remove("RWV_TOOL_MATRIX")

@@ -1487,7 +1487,7 @@ fn edits_dirty_for_an_untracked_file_prints_choices_that_clear_it() {
             .unwrap_or_else(|| panic!("`{printed}` is printed: {lines:?}"))
             .replace("<message>", "mine");
         let words: Vec<&str> = line.split_whitespace().skip(1).collect();
-        let out = std::process::Command::new("git")
+        let out = crate::common::cleared_env::command("git")
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(&words[2..])
             .current_dir(dir)

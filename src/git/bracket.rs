@@ -1136,7 +1136,7 @@ mod tests {
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         const ALONE: &str = "RWV_TEST_HANDSHAKE_ALONE";
         if std::env::var_os(ALONE).is_none() {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
+            let out = crate::test_env::command(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
                     "git::bracket::tests::a_handshake_pipe_already_on_the_handshake_descriptor_still_reaches_git",

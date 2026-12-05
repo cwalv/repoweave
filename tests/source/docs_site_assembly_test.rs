@@ -46,7 +46,7 @@ fn python_with_tomllib() -> bool {
     if common::skip_without_tool("python3") {
         return false;
     }
-    let tomllib = Command::new("python3")
+    let tomllib = crate::common::cleared_env::command("python3")
         .args(["-c", "import tomllib"])
         .status()
         .unwrap();
@@ -189,7 +189,7 @@ impl Site {
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
         ))
         .unwrap();
-        let mut command = Command::new("python3");
+        let mut command = crate::common::cleared_env::command("python3");
         command
             .arg(member_root().join(ASSEMBLER))
             .arg("--repo")
@@ -584,7 +584,7 @@ impl Site {
                 }
             }
             let input = serde_json::json!({ "script": script, "url": format!("{ORIGIN}{at}") });
-            let mut node = Command::new("node")
+            let mut node = crate::common::cleared_env::command("node")
                 .args(["-e", NOT_FOUND_DRIVER])
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::piped())
@@ -682,7 +682,7 @@ fn a_site_path_that_is_not_slash_delimited_is_refused() {
     }
     let site = site(None);
     for bad in ["/repoweave", "repoweave/", ""] {
-        let out = Command::new("python3")
+        let out = crate::common::cleared_env::command("python3")
             .arg(member_root().join(ASSEMBLER))
             .arg("--repo")
             .arg(&site.repo)

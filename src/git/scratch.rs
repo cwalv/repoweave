@@ -217,7 +217,7 @@ mod tests {
 
     fn repo() -> tempfile::TempDir {
         let tmp = crate::tempdir().unwrap();
-        let status = std::process::Command::new("git")
+        let status = crate::test_env::command("git")
             .args(["init", "-q"])
             .arg(tmp.path())
             .status()
@@ -303,7 +303,7 @@ mod tests {
         let tmp = repo();
         let index = tmp.path().join(".git/index");
         std::fs::write(tmp.path().join("f"), "1").unwrap();
-        let status = std::process::Command::new("git")
+        let status = crate::test_env::command("git")
             .args(["add", "f"])
             .current_dir(tmp.path())
             .status()

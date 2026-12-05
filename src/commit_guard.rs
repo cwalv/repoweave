@@ -115,7 +115,7 @@ mod tests {
     use std::path::Path;
 
     fn git(dir: &Path, args: &[&str]) -> bool {
-        std::process::Command::new("git")
+        crate::test_env::command("git")
             .args(args)
             .current_dir(dir)
             .output()

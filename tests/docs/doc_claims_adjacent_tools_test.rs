@@ -171,7 +171,7 @@ fn devcontainer_recipe_chained_shell_command_succeeds() {
     let (workspace, dep_sha) = setup_ci_shaped_workspace(tmp.path(), DepPin::AtHead);
 
     let rwv_bin = env!("CARGO_BIN_EXE_rwv");
-    let status = process::Command::new("sh")
+    let status = crate::common::cleared_env::command("sh")
         .arg("-c")
         .arg(format!(
             "cd '{}' && '{rwv_bin}' update",

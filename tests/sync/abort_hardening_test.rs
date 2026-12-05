@@ -651,7 +651,7 @@ fn abort_refuses_a_journaled_replay_whose_stop_carries_no_key() {
     );
     common::git_in(&ws.server_dir, &["checkout", "main"]);
     let onto = common::git_in(&ws.server_dir, &["rev-parse", "diverge"]);
-    let _ = std::process::Command::new("git")
+    let _ = crate::common::cleared_env::command("git")
         .args(["rebase", "diverge"])
         .current_dir(&ws.server_dir)
         .env("GIT_AUTHOR_NAME", "Test")

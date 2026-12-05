@@ -896,7 +896,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(["-c", "user.name=T", "-c", "user.email=t@t"])
             .args(args)
             .current_dir(dir)

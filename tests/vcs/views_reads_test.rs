@@ -104,7 +104,7 @@ fn a_checkout_stopped_in_an_operation_does_not_stand_at_head() {
     common::git_in(&dir, &["checkout", "-q", "main"]);
     std::fs::write(dir.join("a.txt"), "main\n").unwrap();
     common::git_in(&dir, &["commit", "-qam", "main"]);
-    let merged = std::process::Command::new("git")
+    let merged = crate::common::cleared_env::command("git")
         .args(["merge", "other"])
         .current_dir(&dir)
         .output()

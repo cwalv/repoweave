@@ -81,11 +81,6 @@ jobs:
         with:
           node-version: 'lts/*'
 
-      - name: Configure git identity (required by sync merge/rebase tests)
-        run: |
-          git config --global user.email "ci@example.com"
-          git config --global user.name "CI"
-
       - name: Run CI checks
         # Single source of truth: scripts/ci-local.sh runs the same checks
         # locally and here.
@@ -167,11 +162,6 @@ jobs:
           path: ~/.cache/rwv/git-floor
           key: git-floor-${{ runner.os }}-${{ hashFiles('scripts/git-floor.sh', 'src/git.rs') }}
           restore-keys: git-floor-${{ runner.os }}-
-
-      - name: Configure git identity (required by sync merge/rebase tests)
-        run: |
-          git config --global user.email "ci@example.com"
-          git config --global user.name "CI"
 
       - name: Run the suite against the oldest supported git
         shell: bash

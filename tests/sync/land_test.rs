@@ -1135,7 +1135,7 @@ fn sync_succeeds_when_primary_rwv_active_differs_from_workweave_project() {
     // ancestry rather than exact equality.
     let ww_after = common::git_in(&ww_project, &["rev-parse", "HEAD"]);
     // `git merge-base --is-ancestor A B` exits 0 iff A is an ancestor of B.
-    let primary_is_ancestor = std::process::Command::new("git")
+    let primary_is_ancestor = crate::common::cleared_env::command("git")
         .args(["merge-base", "--is-ancestor", &primary_tip, &ww_after])
         .current_dir(&ww_project)
         .env("GIT_AUTHOR_NAME", "Test")

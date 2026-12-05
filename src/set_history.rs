@@ -435,7 +435,7 @@ mod tests {
     use crate::git::git_vcs;
 
     fn git(dir: &std::path::Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(args)
             .current_dir(dir)
             .output()

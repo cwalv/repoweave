@@ -1312,7 +1312,7 @@ fn doctor_fix_removes_a_copied_workweave_only_while_it_holds_no_work() {
         .success();
     let original = tmp.path().join(".workweaves").join("web-app--a");
     let copy = tmp.path().join(".workweaves").join("web-app--a-copy");
-    let copied = std::process::Command::new("cp")
+    let copied = crate::common::cleared_env::command("cp")
         .arg("-a")
         .arg(&original)
         .arg(&copy)

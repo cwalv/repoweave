@@ -1527,7 +1527,7 @@ mod unix {
 
     #[test]
     fn a_command_that_ends_before_its_output_is_read_is_judged_on_all_it_wrote() {
-        let mut cmd = Command::new("sh");
+        let mut cmd = crate::common::cleared_env::command("sh");
         cmd.args(["-c", "printf 'said\\n'"]);
         let (mut child, master) = on_a_terminal(cmd);
         // XNU may hold a controlling process's exit until its terminal output

@@ -1516,7 +1516,7 @@ mod tests {
         for (name, text) in [("base", base), ("ours", ours), ("theirs", theirs)] {
             std::fs::write(dir.path().join(name), text).unwrap();
         }
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(["merge-file", "-p", "ours", "base", "theirs"])
             .current_dir(dir.path())
             .output()

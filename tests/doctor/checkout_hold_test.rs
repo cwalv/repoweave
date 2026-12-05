@@ -244,7 +244,7 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
     let said = w.scratch.join("hook-said");
     let go = w.scratch.join("hook-go");
     for fifo in [&say, &go] {
-        let made = std::process::Command::new("mkfifo")
+        let made = crate::common::cleared_env::command("mkfifo")
             .arg(fifo)
             .status()
             .unwrap();
@@ -302,7 +302,7 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
     let fixed = said(&w.run(&["doctor", "--fix", "--abandon-interrupted"]));
 
     let marker = std::fs::read_to_string(w.marker()).unwrap_or_default();
-    let ps = std::process::Command::new("ps")
+    let ps = crate::common::cleared_env::command("ps")
         .args(["-eo", "pid,pgid,stat,args"])
         .output()
         .map(|o| {
@@ -588,7 +588,7 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
         common::job::alive(job),
         "a write waited for the hook's job to end"
     );
-    let _ = std::process::Command::new("kill")
+    let _ = crate::common::cleared_env::command("kill")
         .arg(job.to_string())
         .status();
 }

@@ -5,6 +5,7 @@
 # Every `step` line must appear verbatim in its page; a page edit that drifts
 # from this script fails here before anything runs.
 set -uo pipefail
+[ -n "${RECIPES_ENV_CLEARED:-}" ] || exec env -i RECIPES_ENV_CLEARED=1 PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" bash "$0" "$@"
 
 BIN=${1:?directory holding rwv}
 shift || true

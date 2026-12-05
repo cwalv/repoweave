@@ -224,7 +224,7 @@ fn the_lines_printed_over_untracked_work_in_an_unnamed_checkout_run_as_printed()
     assert!(!printed.is_empty(), "{stderr}");
     for line in printed {
         assert!(!line.contains(OUTSIDE), "{line}");
-        let mut command = std::process::Command::new("sh");
+        let mut command = crate::common::cleared_env::command("sh");
         command.args(["-c", line]).current_dir(&weave.root);
         for var in common::GIT_ENV_VARS {
             command.env_remove(var);

@@ -1359,7 +1359,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path().join("p");
         std::fs::create_dir(&dir).unwrap();
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(&dir)
             .output()
@@ -1446,7 +1446,7 @@ mod tests {
         assert_eq!(declared(&store, "b").began, None);
 
         let clone = tmp.path().join("clone");
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(["clone", "-q"])
             .arg(&dir)
             .arg(&clone)

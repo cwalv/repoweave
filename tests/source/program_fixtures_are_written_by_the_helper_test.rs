@@ -291,7 +291,7 @@ fn no_test_writes_a_program_with_fs_write_and_a_mode_change() {
 #[cfg(unix)]
 #[test]
 fn a_program_the_helper_wrote_refuses_a_direct_rewrite_and_takes_one_through_the_helper() {
-    let euid = std::process::Command::new("id")
+    let euid = crate::common::cleared_env::command("id")
         .arg("-u")
         .output()
         .expect("id runs");
@@ -311,6 +311,8 @@ fn a_program_the_helper_wrote_refuses_a_direct_rewrite_and_takes_one_through_the
     );
 
     crate::common::write_executable(&stub, "#!/bin/sh\nexit 4\n");
-    let ran = std::process::Command::new(&stub).status().expect("runs");
+    let ran = crate::common::cleared_env::command(&stub)
+        .status()
+        .expect("runs");
     assert_eq!(ran.code(), Some(4), "the helper's rewrite is what runs");
 }

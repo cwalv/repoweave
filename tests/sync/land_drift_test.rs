@@ -1016,7 +1016,7 @@ fn landing_and_fix_keep(
     }
     for line in &compare {
         let words: Vec<&str> = line.split_whitespace().collect();
-        let ran = std::process::Command::new(words[0])
+        let ran = crate::common::cleared_env::command(words[0])
             .args(&words[1..])
             .output()
             .unwrap();
@@ -2157,7 +2157,7 @@ fn run_printed(said: &str, holding: &str, dir: &Path) -> std::process::Output {
     let words: Vec<&str> = line.split_whitespace().collect();
     match words[0] {
         "rwv" => common::cli::run(&words[1..], dir),
-        _ => std::process::Command::new(words[0])
+        _ => crate::common::cleared_env::command(words[0])
             .args(&words[1..])
             .output()
             .unwrap(),
@@ -3259,7 +3259,7 @@ fn a_commit_made_where_the_set_back_record_is_gone_records_the_edit_alone() {
         .unwrap_or_else(|| panic!("{stderr}"))
         .replace("<message>", "mine");
     let words: Vec<&str> = line.split_whitespace().collect();
-    let ran = std::process::Command::new(words[0])
+    let ran = crate::common::cleared_env::command(words[0])
         .args(&words[1..])
         .output()
         .unwrap();
@@ -3869,7 +3869,6 @@ fn sweep(swept: Swept) {
                 .args(&args)
                 .current_dir(&f.ww)
                 .env("HOME", &home)
-                .env("XDG_CONFIG_HOME", home.join(".config"))
                 .output()
                 .unwrap();
 
@@ -4654,7 +4653,7 @@ fn run_with_ignored_listing_failing(f: &Fixture, args: &[&str], dir: &Path) -> S
     let bin = f.scratch.join("failing-git");
     std::fs::create_dir_all(&bin).unwrap();
     let real = String::from_utf8(
-        std::process::Command::new("sh")
+        crate::common::cleared_env::command("sh")
             .args(["-c", "command -v git"])
             .output()
             .unwrap()
@@ -4850,7 +4849,7 @@ fn fixture_without_entry(how: NoEntry) -> Fixture {
                 .unwrap()
                 .as_secs()
                 + 200 * 86400;
-            let out = std::process::Command::new("git")
+            let out = crate::common::cleared_env::command("git")
                 .args([
                     "reflog",
                     "expire",
@@ -5388,7 +5387,7 @@ fn the_printed_stash_and_its_pop_end_the_hold_unless_the_setting_forbids_an_entr
                 .and_then(|rest| rest.split('`').next())
                 .unwrap_or_else(|| panic!("no VCS action printed:\n{stderr}"));
             let words: Vec<&str> = printed.split_whitespace().collect();
-            let ran = std::process::Command::new(words[0])
+            let ran = crate::common::cleared_env::command(words[0])
                 .args(&words[1..])
                 .output()
                 .unwrap();

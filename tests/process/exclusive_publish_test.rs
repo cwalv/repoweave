@@ -335,7 +335,8 @@ fn a_ledger_claim_in_a_refusing_workspace_refuses() {
 }
 
 fn child(workspace: &Path, op: &str, withhold: Option<&str>) -> Command {
-    let mut cmd = Command::new(std::env::current_exe().expect("test binary path"));
+    let mut cmd =
+        crate::common::cleared_env::command(std::env::current_exe().expect("test binary path"));
     cmd.args(common::test_name(publishing_child).selector());
     cmd.env(CHILD_WORKSPACE, workspace);
     cmd.env(CHILD_OP, op);

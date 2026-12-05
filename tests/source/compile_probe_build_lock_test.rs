@@ -9,7 +9,7 @@ use crate::common;
 use common::compile_probe::{build_dir_lock, compile_with_writer, repoweave_rlib};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 const LEGAL: &str = r#"
     pub fn legal() -> String {
@@ -89,7 +89,7 @@ fn cargo_waits_on_the_lock_a_probe_holds() {
         None => panic!("no profile directory in {}", profile_dir.display()),
     };
     let above = profile_dir.parent().expect("target/<profile> has a parent");
-    let triples = Command::new("rustc")
+    let triples = crate::common::cleared_env::command("rustc")
         .args(["--print", "target-list"])
         .output()
         .expect("list rustc's targets");
@@ -112,7 +112,7 @@ fn cargo_waits_on_the_lock_a_probe_holds() {
     std::fs::write(krate.path().join("src/lib.rs"), "").unwrap();
 
     let held = common::compile_probe::hold_build_dir();
-    let mut command = Command::new("cargo");
+    let mut command = crate::common::cleared_env::command("cargo");
     command
         .args(["build", "--offline", "--lib", "--profile", &profile])
         .current_dir(krate.path())

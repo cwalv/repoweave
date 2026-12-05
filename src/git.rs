@@ -5921,7 +5921,7 @@ mod branch_model_tests {
             ),
             "the reported command must reproduce the absence the refusal rests on"
         );
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(&borrowed)
             .current_dir(&repo)
             .output()
@@ -8013,7 +8013,7 @@ mod remote_role_tests {
         let into = dest.path().join("c");
         let config = dest.path().join("gitconfig");
         std::fs::write(&config, "[clone]\n\tdefaultRemoteName = upstream\n").unwrap();
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .env("GIT_CONFIG_GLOBAL", &config)
             .args(["clone", bare.to_str().unwrap(), into.to_str().unwrap()])
             .output()
@@ -8654,7 +8654,7 @@ mod floor_tests {
     #[cfg(unix)]
     #[test]
     fn the_floor_stage_builds_this_floor() {
-        let out = std::process::Command::new("bash")
+        let out = crate::test_env::command("bash")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/git-floor.sh"))
             .arg("--print-release")
             .output()

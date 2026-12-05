@@ -91,6 +91,11 @@ def run(argv, cwd=None, env=None, check=True):
     return r
 
 
+# Every command the matrix runs starts from these and the fixture's own HOME;
+# nothing else the caller exported reaches git or rwv.
+PASSED_THROUGH = ("PATH", "TMPDIR", "SystemRoot", "PATHEXT", "ComSpec", "TEMP", "TMP")
+
+
 class Fixture:
     def __init__(self, root, rwv, projects, members, workweaves):
         self.root = root
@@ -104,11 +109,10 @@ class Fixture:
         self.ws_roots = []
 
     def env(self, extra=None):
-        env = dict(os.environ)
-        for name in ("GIT_TRACE2_EVENT", "RWV_WEAVE_ROOT", "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-            env.pop(name, None)
+        env = {name: os.environ[name] for name in PASSED_THROUGH if name in os.environ}
         env.update(HOME=self.home, XDG_CONFIG_HOME=self.home + "/.config")
         env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env["GIT_TERMINAL_PROMPT"] = "0"
         if extra:
             env.update(extra)
         return env

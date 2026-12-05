@@ -292,7 +292,7 @@ fn a_copied_seat_refused_for_a_missing_primary_is_replaced_by_the_printed_clone(
     );
     let seat = sandbox.join(".workweaves").join("app--feat");
     let copy = sandbox.join("copy");
-    let copied = std::process::Command::new("cp")
+    let copied = crate::common::cleared_env::command("cp")
         .args(["-a"])
         .arg(&seat)
         .arg(&copy)

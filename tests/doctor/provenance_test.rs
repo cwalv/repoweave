@@ -271,7 +271,6 @@ fn remote_url_mismatch_is_clean_under_an_instead_of_rewrite() {
 
     let out = rwv()
         .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
         .args(["doctor"])
         .current_dir(&ws)
         .output()
@@ -1076,7 +1075,7 @@ fn the_relative_remote_repair_runs_as_printed_from_any_directory_in_a_spaced_pat
     let advised = common::advised_command(&text, "git -C");
     let elsewhere = tmp.path().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    let ran = std::process::Command::new("sh")
+    let ran = crate::common::cleared_env::command("sh")
         .args(["-c", &advised])
         .current_dir(&elsewhere)
         .output()

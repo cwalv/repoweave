@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const PASSED_THROUGH: &[&str] = &[
+pub const PASSED_THROUGH: &[&str] = &[
     "TMPDIR",
     "TEMP",
     "TMP",
@@ -33,7 +33,7 @@ const PASSED_THROUGH: &[&str] = &[
     "RWV_TEST_PAUSE_TRACE",
 ];
 
-const PASSED_THROUGH_PREFIXES: &[&str] = &["SCCACHE_", "RWV_CACHE_"];
+pub const PASSED_THROUGH_PREFIXES: &[&str] = &["SCCACHE_", "RWV_CACHE_"];
 
 pub const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@example.invalid");
 
@@ -109,4 +109,10 @@ pub fn cleared(mut cmd: Command) -> Command {
 /// [`cleared`] over a new command for `program`.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     cleared(Command::new(program))
+}
+
+/// [`cleared`] for an `assert_cmd` command.
+pub fn cleared_assert(mut cmd: assert_cmd::Command) -> assert_cmd::Command {
+    cmd.env_clear().envs(allowed_env(&fresh_home()));
+    cmd
 }

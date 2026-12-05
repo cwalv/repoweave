@@ -3214,7 +3214,7 @@ fn the_commit_a_repo_without_commits_names_runs_from_anywhere_and_clears_it() {
                     .map(|(_, rest)| rest.split('`').next().unwrap())
             })
             .unwrap_or_else(|| panic!("no commit line:\n{stderr}"));
-        let ran = std::process::Command::new("sh")
+        let ran = crate::common::cleared_env::command("sh")
             .args(["-c", &format!("git {line}")])
             .current_dir(tmp.path())
             .env("GIT_AUTHOR_NAME", "Test")

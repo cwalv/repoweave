@@ -7,7 +7,7 @@
 fn rwv_starts_with_a_main_thread_stack_far_below_the_windows_default() {
     let bin = crate::common::rwv_binary();
     for args in ["--help", "--version"] {
-        let out = std::process::Command::new("sh")
+        let out = crate::common::cleared_env::command("sh")
             .arg("-c")
             .arg(format!("ulimit -s 256 && exec \"$0\" {args}"))
             .arg(&bin)

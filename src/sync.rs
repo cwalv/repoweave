@@ -15425,7 +15425,7 @@ mod tests {
 
     /// Run git in `dir`, panicking on failure.
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(args)
             .current_dir(dir)
             .output()
@@ -16078,7 +16078,7 @@ mod tests {
         git(&target, &["switch", "-q", "main"]);
         std::fs::write(target.join("f"), "main").unwrap();
         git(&target, &["commit", "-qam", "main-f"]);
-        let stopped = std::process::Command::new("git")
+        let stopped = crate::test_env::command("git")
             .args(["rebase", "main", "topic"])
             .current_dir(&target)
             .output()
@@ -17458,7 +17458,7 @@ mod tests {
     /// path whatever policy the call site states, and the assertions below
     /// would pass for a call site that stated nothing at all.
     fn assert_no_durable_driver_definition(dir: &Path) {
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(["config", "--get", crate::git::RWV_MERGE_DRIVER_CONFIG_KEY])
             .current_dir(dir)
             .output()

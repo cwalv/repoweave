@@ -6,7 +6,6 @@
 #![cfg(unix)]
 
 use std::path::PathBuf;
-use std::process::Command;
 
 use crate::common;
 
@@ -18,7 +17,7 @@ fn front_door_command_blocks_run_verbatim() {
         .unwrap()
         .to_path_buf();
     let scratch = common::tempdir().unwrap();
-    let out = Command::new("bash")
+    let out = crate::common::cleared_env::command("bash")
         .arg(&script)
         .arg(&bins)
         .env("TMPDIR", scratch.path())

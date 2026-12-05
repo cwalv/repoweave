@@ -2,16 +2,17 @@
 //! git's global config. When `$HOME/.gitconfig` is absent and an inherited
 //! `XDG_CONFIG_HOME` names a directory holding `git/config`, `git config
 //! --global` writes that file: the host's real global config, under the
-//! sandbox's identity and `url.<x>.insteadOf` rewrites. So every `HOME`
-//! redirect under `tests/` and `scripts/`, and in the command blocks of
-//! `README.md` and `docs/`, redirects `XDG_CONFIG_HOME` or `GIT_CONFIG_GLOBAL`
-//! in the same statement.
+//! sandbox's identity and `url.<x>.insteadOf` rewrites. A command a test
+//! spawns starts from a cleared environment (`tests/source/cleared_env_test.rs`
+//! holds that), so it inherits no `XDG_CONFIG_HOME`; what remains is text a
+//! person runs in their own shell. So every `HOME` redirect a test prints, and
+//! every one under `tests/` and `scripts/` outside Rust and in the command
+//! blocks of `README.md` and `docs/`, redirects `XDG_CONFIG_HOME` or
+//! `GIT_CONFIG_GLOBAL` in the same statement.
 //!
-//! SCOPE. In a `.rs` file, a redirect is a string literal that is exactly
-//! `HOME` followed by a comma (`.env(..)`, an `(key, value)` pair,
-//! `set_var`), or one that opens with `HOME=` (a printed `export` line); its
-//! statement runs between the nearest `;`, `{` or `}` outside a literal or
-//! comment on either side. In any other file under `tests/` or `scripts/`, and
+//! SCOPE. In a `.rs` file, a redirect is a string literal that opens with
+//! `HOME=` (a printed `export` line); its statement runs between the nearest
+//! `;`, `{` or `}` outside a literal or comment on either side. In any other file under `tests/` or `scripts/`, and
 //! on a line inside a fenced block of a markdown page, a redirect is `HOME=`
 //! not continuing an identifier, or a `["HOME"] =` subscript assignment, and
 //! its statement is the line. A statement satisfies the rule when it names
@@ -28,7 +29,6 @@ const COMPANIONS: [&str; 2] = ["XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
-    RustEnvKey,
     RustPrintedAssignment,
     ScriptLine,
     DocBlockLine,
@@ -143,15 +143,9 @@ fn rust_redirects(src: &str) -> Vec<Redirect> {
     let printed = format!("{VAR}=");
     let mut found = Vec::new();
     for &(start, end) in &lexed.literals {
-        let content = &src[start..end];
-        let after = src[(end + 1).min(src.len())..].trim_start();
-        let form = if content == VAR && after.starts_with(',') {
-            Form::RustEnvKey
-        } else if content.starts_with(&printed) {
-            Form::RustPrintedAssignment
-        } else {
+        if !src[start..end].starts_with(&printed) {
             continue;
-        };
+        }
         let from = lexed
             .boundaries
             .iter()
@@ -166,7 +160,7 @@ fn rust_redirects(src: &str) -> Vec<Redirect> {
             .unwrap_or(src.len());
         found.push(Redirect {
             line: src[..start].matches('\n').count() + 1,
-            form,
+            form: Form::RustPrintedAssignment,
             covered: names_a_companion(&src[from..to]),
         });
     }
@@ -259,7 +253,6 @@ fn every_home_redirect_also_redirects_git_global_config() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let found = redirects_in_tree(&root);
     for form in [
-        Form::RustEnvKey,
         Form::RustPrintedAssignment,
         Form::ScriptLine,
         Form::DocBlockLine,
@@ -293,26 +286,6 @@ fn verdicts(found: &[Redirect]) -> Vec<(Form, bool)> {
 }
 
 #[test]
-fn a_rust_env_key_is_read_per_statement() {
-    let src = "fn f() {\n\
-        let a = git().env(\"HOME\", &h).env(\"XDG_CONFIG_HOME\", h.join(\".config\")).output();\n\
-        let b = git().env(\"HOME\", &h).arg(\"{\").output();\n\
-        run(&[(\"HOME\", h)], &[\"GIT_CONFIG_GLOBAL\"]);\n\
-        let c = std::env::var(\"HOME\");\n\
-        }\n";
-    let found = rust_redirects(src);
-    assert_eq!(
-        verdicts(&found),
-        [
-            (Form::RustEnvKey, true),
-            (Form::RustEnvKey, false),
-            (Form::RustEnvKey, true),
-        ]
-    );
-    assert_eq!(found[1].line, 3);
-}
-
-#[test]
 fn a_printed_assignment_is_read_across_its_whole_expression() {
     let covered = "fn f() -> Vec<String> {\n    vec![\n        format!(\"HOME={}\", h),\n        format!(\"XDG_CONFIG_HOME={}\", c),\n    ]\n}\n";
     let bare = "fn f() -> Vec<String> {\n    vec![format!(\"SANDBOX={}\", s), format!(\"HOME={}\", h)]\n}\n";
@@ -328,7 +301,7 @@ fn a_printed_assignment_is_read_across_its_whole_expression() {
 
 #[test]
 fn a_literal_inside_a_comment_or_another_literal_is_not_a_redirect() {
-    let src = "// cmd.env(\"HOME\", h);\nconst FIXTURE: &str = r#\"cmd.env(\"HOME\", h);\"#;\nconst KEY: &str = \"HOME\";\n";
+    let src = "// format!(\"HOME={}\", h);\nconst FIXTURE: &str = r#\"format!(\"HOME={}\", h);\"#;\nconst KEY: &str = \"HOME\";\n";
     assert!(rust_redirects(src).is_empty(), "{:?}", rust_redirects(src));
 }
 

@@ -576,7 +576,7 @@ fn land_rebase_with_clean_cwd_but_corrupt_source_names_the_source_directory() {
 /// definitions. `GIT_EDITOR=true` only suppresses interactive message
 /// editing on `rebase --continue`; it does not affect merge-driver lookup.
 fn bare_git(args: &[&str], dir: &Path) -> std::process::Output {
-    std::process::Command::new("git")
+    crate::common::cleared_env::command("git")
         .args(args)
         .current_dir(dir)
         .env("GIT_EDITOR", "true")

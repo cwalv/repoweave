@@ -1441,10 +1441,9 @@ pub(super) fn compose_rewrites(
 mod tests {
     use super::*;
     use crate::vcs::{Checkout, CommitWhat, RecoverHow, RestorePointMark};
-    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
+        let out = crate::test_env::command("git")
             .args(args)
             .current_dir(dir)
             .output()
@@ -1508,7 +1507,7 @@ mod tests {
     fn rebase_ending(clash: bool, exec: &str) -> (tempfile::TempDir, std::process::Output) {
         let (t, base) = fixture(clash);
         let d = t.path();
-        let out = std::process::Command::new("git")
+        let out = crate::test_env::command("git")
             .args(["rebase", "--interactive", "--exec", exec])
             .args(["--onto", "main", base.as_str()])
             .env("GIT_SEQUENCE_EDITOR", "true")
@@ -1538,7 +1537,7 @@ mod tests {
             git(d, &["config", "rerere.autoupdate", "true"]);
             git(d, &["config", "core.commentChar", comment]);
             let merge = || {
-                std::process::Command::new("git")
+                crate::test_env::command("git")
                     .args(["merge", "--no-ff", "--no-edit", "main"])
                     .current_dir(d)
                     .output()
@@ -1578,7 +1577,7 @@ mod tests {
                     .unwrap();
                 }
             }
-            let out = std::process::Command::new("git")
+            let out = crate::test_env::command("git")
                 .args(["merge", "--no-ff", "--no-edit", "main"])
                 .current_dir(d)
                 .output()
@@ -1710,7 +1709,7 @@ mod tests {
         .unwrap();
         std::fs::write(d.join("f"), "resolved\n").unwrap();
         git(d, &["add", "f"]);
-        let out = Command::new("git")
+        let out = crate::test_env::command("git")
             .args(["-c", "core.editor=true", "rebase", "--continue"])
             .current_dir(d)
             .output()
@@ -2213,7 +2212,7 @@ mod tests {
             &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
         );
         let holds_typed = kept.lines().any(|b| {
-            Command::new("git")
+            crate::test_env::command("git")
                 .args(["merge-base", "--is-ancestor", typed.as_str(), b])
                 .current_dir(d)
                 .status()
@@ -2272,7 +2271,7 @@ mod tests {
             &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
         );
         let typed = kept.lines().any(|b| {
-            Command::new("git")
+            crate::test_env::command("git")
                 .args(["log", "--format=%H", b])
                 .current_dir(d)
                 .output()
@@ -2281,7 +2280,7 @@ mod tests {
                 .split(|c| *c == b'\n')
                 .filter(|l| !l.is_empty())
                 .any(|commit| {
-                    Command::new("git")
+                    crate::test_env::command("git")
                         .args(["show", &format!("{}:f", String::from_utf8_lossy(commit))])
                         .current_dir(d)
                         .output()
@@ -2430,7 +2429,7 @@ mod tests {
             .iter()
             .filter(|(path, bytes)| {
                 backups.iter().any(|b| {
-                    Command::new("git")
+                    crate::test_env::command("git")
                         .args(["show", &format!("{}:{path}", b.tip.id().as_str())])
                         .current_dir(d)
                         .output()
@@ -2494,7 +2493,7 @@ mod tests {
         git(d, &["switch", "-q", "other"]);
         commit_file(d, "t2", "other\n", "other t2");
         git(d, &["switch", "-q", "topic"]);
-        let merge = Command::new("git")
+        let merge = crate::test_env::command("git")
             .args(["merge", "-q", "other"])
             .current_dir(d)
             .output()
@@ -3116,7 +3115,7 @@ mod tests {
         );
         assert!(
             kept.lines().any(|b| {
-                Command::new("git")
+                crate::test_env::command("git")
                     .args(["show", &format!("{b}:g")])
                     .current_dir(d)
                     .output()
@@ -3414,7 +3413,7 @@ mod tests {
             &["for-each-ref", "--format=%(objectname)", "refs/rwv/backup/"],
         );
         let typed = held.lines().any(|b| {
-            Command::new("git")
+            crate::test_env::command("git")
                 .args(["show", &format!("{b}:t2")])
                 .current_dir(d)
                 .output()
@@ -3422,7 +3421,7 @@ mod tests {
         });
         assert!(typed, "{held}");
         let tip_kept = held.lines().any(|b| {
-            Command::new("git")
+            crate::test_env::command("git")
                 .args(["merge-base", "--is-ancestor", start.as_str(), b])
                 .current_dir(d)
                 .status()

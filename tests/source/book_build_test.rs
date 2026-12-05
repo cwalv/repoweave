@@ -9,7 +9,6 @@
 //! tool fails them.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::common;
 
@@ -18,7 +17,7 @@ fn root() -> PathBuf {
 }
 
 fn build_book(book: &Path) -> std::process::Output {
-    Command::new("sh")
+    crate::common::cleared_env::command("sh")
         .arg(root().join("scripts/build-book.sh"))
         .arg(book)
         .output()

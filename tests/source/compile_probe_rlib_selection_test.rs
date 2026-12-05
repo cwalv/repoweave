@@ -281,7 +281,7 @@ fn a_stale_dependency_rlib_beside_the_current_one_is_not_chosen() {
     let tmp = common::tempdir().unwrap();
     let src = tmp.path().join("stale.rs");
     std::fs::write(&src, "pub fn stale() {}\n").unwrap();
-    let built = std::process::Command::new("rustc")
+    let built = crate::common::cleared_env::command("rustc")
         .args([
             "--edition=2021",
             "--crate-type=lib",

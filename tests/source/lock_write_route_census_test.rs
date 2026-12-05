@@ -63,7 +63,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::process::Command;
 
 /// Every scanned file's path (relative to the crate root) mapped to its full
 /// text — the shared representation every scan below reads, so a fixture can
@@ -103,7 +102,7 @@ fn repo_root() -> PathBuf {
 /// walk so the corpus matches what is actually tracked.
 fn real_tests_corpus() -> Corpus {
     let root = repo_root();
-    let listed = Command::new("git")
+    let listed = crate::common::cleared_env::command("git")
         .args(["ls-files", "--", "tests"])
         .current_dir(&root)
         .output()

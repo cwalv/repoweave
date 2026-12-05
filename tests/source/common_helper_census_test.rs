@@ -48,7 +48,6 @@
 use regex::{Regex, RegexBuilder};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::Command;
 
 /// Every tracked `.rs` file's path (relative to the crate root) mapped to its
 /// full text — the shared representation [`parse_items`] and
@@ -74,7 +73,7 @@ fn repo_root() -> PathBuf {
 /// walk so the corpus matches what is actually tracked.
 fn real_tests_corpus() -> Corpus {
     let root = repo_root();
-    let listed = Command::new("git")
+    let listed = crate::common::cleared_env::command("git")
         .args(["ls-files", "--", "tests"])
         .current_dir(&root)
         .output()

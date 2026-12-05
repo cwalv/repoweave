@@ -489,7 +489,7 @@ pub(crate) fn beside_a_child_between_fork_and_exec<T>(let_go: impl FnOnce() -> T
     let (mut forked_read, forked_write) = std::io::pipe().unwrap();
     let (go_read, mut go_write) = std::io::pipe().unwrap();
     let (forked_fd, go_fd) = (forked_write.as_raw_fd(), go_read.as_raw_fd());
-    let mut command = std::process::Command::new("true");
+    let mut command = crate::test_env::command("true");
     // SAFETY: the hook calls only write and read, both async-signal-safe.
     unsafe {
         command.pre_exec(move || {
@@ -533,7 +533,7 @@ mod tests {
 
     #[cfg(unix)]
     fn dead_pid() -> u32 {
-        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let mut child = crate::test_env::command("true").spawn().unwrap();
         let pid = child.id();
         child.wait().unwrap();
         pid
