@@ -1399,9 +1399,7 @@ pub fn assert_detached(repo: &std::path::Path) {
 /// workspace, so a test that names no `current_dir` or `-C` fails to find one
 /// instead of resolving whichever weave the suite happens to run inside.
 pub fn rwv() -> assert_cmd::Command {
-    let mut cmd = cleared_env::cleared_assert(
-        assert_cmd::Command::cargo_bin("rwv").expect("rwv binary should be buildable"),
-    );
+    let mut cmd = cleared_env::cleared_assert(assert_cmd::Command::new(env!("CARGO_BIN_EXE_rwv")));
     cmd.current_dir(no_workspace_dir());
     cmd
 }
@@ -1624,14 +1622,14 @@ pub fn wait_until_gone(_pid: u32) {}
 /// The path of the `rwv` binary, for a test that hands it to another program
 /// to run. Whoever spawns it names the directory it starts in.
 pub fn rwv_binary() -> PathBuf {
-    assert_cmd::cargo::cargo_bin("rwv")
+    PathBuf::from(env!("CARGO_BIN_EXE_rwv"))
 }
 
 /// [`rwv`] as a `std::process::Command`, for a test that spawns the binary
 /// and acts on it while it runs, which `assert_cmd` cannot.
 #[allow(dead_code)]
 pub fn rwv_std() -> Command {
-    let mut cmd = cleared_env::command(assert_cmd::cargo::cargo_bin("rwv"));
+    let mut cmd = cleared_env::command(env!("CARGO_BIN_EXE_rwv"));
     cmd.current_dir(no_workspace_dir());
     cmd
 }

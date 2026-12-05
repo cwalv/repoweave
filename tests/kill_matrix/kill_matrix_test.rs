@@ -2674,6 +2674,24 @@ fn namespace_tool() -> std::ffi::OsString {
     std::env::var_os("RWV_KILL_MATRIX_UNSHARE").unwrap_or_else(|| "unshare".into())
 }
 
+/// The switches a run of this binary reads from its own environment, which a
+/// process it starts again for a cell takes from this one's.
+const SWITCHES: [&str; 3] = [
+    "RWV_KILL_MATRIX",
+    "RWV_KILL_MATRIX_FIXTURES",
+    "RWV_KILL_MATRIX_UNSHARE",
+];
+
+/// `cmd` from the cleared environment, carrying this process's [`SWITCHES`].
+fn carrying_switches(mut cmd: std::process::Command) -> std::process::Command {
+    for name in SWITCHES {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    cmd
+}
+
 const CELL: &str = "RWV_KILL_MATRIX_CELL";
 const CELL_ROOT: &str = "RWV_KILL_MATRIX_CELL_ROOT";
 const CELL_REFERENCE: &str = "RWV_KILL_MATRIX_CELL_REFERENCE";
@@ -2708,7 +2726,7 @@ fn in_its_namespace(
         .unwrap();
     }
     let verdict = scratch.path().join("verdict");
-    let out = crate::common::cleared_env::command(namespace_tool())
+    let out = carrying_switches(crate::common::cleared_env::command(namespace_tool()))
         .args(["--map-current-user", "--mount", "--keep-caps", "sh", "-c"])
         .arg(
             r#"mount --bind "$1" "$2" && shift 2 && exec setpriv --inh-caps=-all --ambient-caps=-all "$@""#,
@@ -4314,20 +4332,22 @@ fn a_host_that_makes_no_namespace_builds_each_cells_fixture() {
         println!("kill matrix cells skipped: they run in `{STAGE}`");
         return;
     }
-    let out = crate::common::cleared_env::command(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "kill_matrix_test::every_cell_of_every_shape",
-            "--nocapture",
-        ])
-        .env(
-            "KILL_MATRIX_ONLY",
-            "pull_merge_upstream killed at advance-moved",
-        )
-        .env("RWV_KILL_MATRIX_UNSHARE", "/nonexistent/unshare")
-        .env_remove("RWV_KILL_MATRIX_FIXTURES")
-        .output()
-        .unwrap();
+    let out = carrying_switches(crate::common::cleared_env::command(
+        std::env::current_exe().unwrap(),
+    ))
+    .args([
+        "--exact",
+        "kill_matrix_test::every_cell_of_every_shape",
+        "--nocapture",
+    ])
+    .env(
+        "KILL_MATRIX_ONLY",
+        "pull_merge_upstream killed at advance-moved",
+    )
+    .env("RWV_KILL_MATRIX_UNSHARE", "/nonexistent/unshare")
+    .env_remove("RWV_KILL_MATRIX_FIXTURES")
+    .output()
+    .unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
