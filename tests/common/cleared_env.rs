@@ -77,6 +77,27 @@ fn toolchain_dir(var: &str, under_home: &str) -> Option<(OsString, OsString)> {
     Some((var.into(), dir))
 }
 
+pub const TOOL_CACHES: &[(&str, &str)] = &[
+    ("GOCACHE", "go-build"),
+    ("GOMODCACHE", "go-mod"),
+    ("GOPATH", "go-path"),
+    ("UV_CACHE_DIR", "uv"),
+    ("npm_config_cache", "npm"),
+    ("npm_config_store_dir", "pnpm-store"),
+    ("YARN_CACHE_FOLDER", "yarn"),
+    ("PIP_CACHE_DIR", "pip"),
+];
+
+/// Each tool's cache under one root the suite shares, so a cache stays warm
+/// across commands without reaching the operator's.
+fn tool_caches() -> Vec<(OsString, OsString)> {
+    let root = super::temp_root().join("rwv-tests-tool-cache");
+    TOOL_CACHES
+        .iter()
+        .map(|(var, dir)| ((*var).into(), root.join(dir).into_os_string()))
+        .collect()
+}
+
 /// The allowlist, with `home` as the command's `HOME`.
 pub fn allowed_env(home: &Path) -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
@@ -99,6 +120,7 @@ pub fn allowed_env(home: &Path) -> Vec<(OsString, OsString)> {
     env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
     env.push(("GIT_EDITOR".into(), "true".into()));
     env.push(("GIT_SEQUENCE_EDITOR".into(), "true".into()));
+    env.extend(tool_caches());
     env.extend(
         super::git_config_env(&[])
             .into_iter()

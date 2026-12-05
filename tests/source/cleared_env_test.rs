@@ -265,6 +265,7 @@ fn a_spawned_command_inherits_nothing_outside_the_allowlist() {
         .filter(|name| {
             !cleared_env::passes_through(std::ffi::OsStr::new(name.as_str()))
                 && !expected_extra.contains(&name.as_str())
+                && !cleared_env::TOOL_CACHES.iter().any(|(var, _)| var == name)
                 && !name.starts_with("GIT_CONFIG_KEY_")
                 && !name.starts_with("GIT_CONFIG_VALUE_")
                 && name.as_str() != "GIT_CONFIG_COUNT"
