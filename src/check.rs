@@ -8829,10 +8829,11 @@ impl Places<'_> {
     /// The deepest of these workspaces holding `path`, else the one doctor
     /// ran in.
     fn holding(&self, path: &Path) -> PathBuf {
+        let path = CanonicalPath::of(path);
         [self.here, self.primary]
             .into_iter()
             .chain(self.workweaves.values().map(PathBuf::as_path))
-            .filter(|workspace| path.starts_with(workspace))
+            .filter(|workspace| CanonicalPath::of(workspace).contains(&path))
             .max_by_key(|workspace| workspace.components().count())
             .unwrap_or(self.here)
             .to_path_buf()

@@ -203,7 +203,7 @@ fn bare_lines(literal: &str, verbs: &[String]) -> Vec<String> {
                 .collect();
             let bare = rest.is_empty()
                 || rest.starts_with('{')
-                || (!word.is_empty() && verbs.iter().any(|verb| *verb == word));
+                || (!word.is_empty() && verbs.contains(&word));
             bare.then(|| literal[at..].chars().take(40).collect())
         })
         .collect()
