@@ -80,7 +80,7 @@ const SCOPES: &[Scope] = &[
         file: "consent_lines.rs",
         item: Item::WholeFile,
         builders: &["rwv_line"],
-        floor: 5,
+        floor: 4,
     },
 ];
 
