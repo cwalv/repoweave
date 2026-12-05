@@ -318,7 +318,7 @@ fn two_bridges_are_listed_oldest_first() {
         ],
         &ws,
     );
-    common::git_in(&ws.join("github/org/web-app"), &["branch", "web-app--ww/x"]);
+    common::git_in(ws.join("github/org/web-app"), &["branch", "web-app--ww/x"]);
 
     let out = doctor(&ws, &["--migrate"]);
     let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
