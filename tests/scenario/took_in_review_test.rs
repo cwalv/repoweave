@@ -543,3 +543,108 @@ fn sync_recurse_names_the_continue_of_the_operation_standing_in_a_dependent() {
     ]);
     runner::run(scenario("sync --recurse past a stopped cherry-pick", steps)).assert_green();
 }
+
+/// `w1` at `main`'s tip; `w2`, cut in `w1` and checked out nowhere, with a
+/// commit `w3` lacks; `w3` made from `w2` in a workweave of its own. `sync
+/// --recurse` in `w1` changes nothing there and goes on beneath it, walks
+/// through `w2`, which holds `w1`'s tip, and takes `w2`'s commit into `w3`.
+#[test]
+fn sync_recurse_walks_past_a_branch_at_its_tip_and_through_one_checked_out_nowhere() {
+    let mut steps = vec![
+        linear(),
+        create("w1"),
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w3", "--new-branch", "w3"],
+        )
+        .expect(Exit::Succeeds),
+    ];
+    steps.extend(work("w1", "w2-app"));
+    steps.extend([
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["sync", "--recurse"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("already contains main"))
+            .claim(Claim::OutputContains("syncing 'w3'"))
+            .claim(Claim::OutputLacks("checked out nowhere"))
+            .claim(Claim::Contains {
+                at: ww("w3"),
+                repo: Repo::App,
+                rev: "HEAD",
+                mark: "w2-app",
+            }),
+    ]);
+    runner::run(scenario("sync --recurse through a nowhere branch", steps))
+        .assert_fully_decided_green();
+}
+
+/// `w1`, `w2` inside it and `w3` inside `w2`, `w2` holding a commit that
+/// conflicts with `main`'s new one: `sync --recurse` in `w1` takes `main`
+/// in, `w2`'s sync stops on the conflict, `w3` beneath it is skipped, and
+/// the run lists `w2` and exits 3.
+#[test]
+fn sync_recurse_skips_beneath_a_sync_that_stops() {
+    let steps = vec![
+        linear(),
+        create("w1"),
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w2", "--new-branch", "w2"],
+        )
+        .expect(Exit::Succeeds),
+        Step::rwv(
+            &ww("w2"),
+            &["workweave", "create", "w3", "--new-branch", "w3"],
+        )
+        .expect(Exit::Succeeds),
+        Step::hand_edit(&ww("w2"), Repo::App, "README", "app", "beta"),
+        Step::git(&ww("w2"), Repo::App, &["commit", "-qam", "w2-app"]),
+        Step::rwv(&ww("w2"), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::hand_edit(&a(), Repo::App, "README", "app", "alpha"),
+        Step::git(&a(), Repo::App, &["commit", "-qam", "main-app"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["sync", "--recurse"])
+            .expect(Exit::Code(3))
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("syncing 'w2'"))
+            .claim(Claim::OutputContains(
+                "did not complete; skipped beneath it: w3",
+            ))
+            .claim(Claim::OutputLacks("syncing 'w3'"))
+            .claim(Claim::Contains {
+                at: ww("w1"),
+                repo: Repo::App,
+                rev: "HEAD",
+                mark: "main-app",
+            })
+            .claim(Claim::Lacks {
+                at: ww("w3"),
+                repo: Repo::App,
+                rev: "HEAD",
+                mark: "main-app",
+            }),
+    ];
+    runner::run(scenario("sync --recurse past a stopped sync", steps)).assert_green();
+}
+
+/// The left child holding work of its own: `sync --recurse` in `w1`
+/// rebases `w1`, leaves `w2`, then syncs `w2`, carrying exactly its own
+/// commit onto `w1`'s new tip.
+#[test]
+fn sync_recurse_brings_up_a_left_dependent_holding_work() {
+    let mut steps = left_child();
+    steps.extend([
+        Step::rwv(&ww("w1"), &["sync", "--recurse"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("'w2' is left where it stands"))
+            .claim(Claim::OutputContains("syncing 'w2'"))
+            .claim(Claim::OutputContains("carrying its 1 own commit(s)")),
+        Step::git(&ww("w2"), Repo::App, &["log", "--format=%s"]).claim(Claim::OutputContains(
+            "w2-app\nw1-app-2\nw1-app-1\nmain-app\n",
+        )),
+    ]);
+    runner::run(scenario("sync --recurse brings a left dependent up", steps))
+        .assert_fully_decided_green();
+}
