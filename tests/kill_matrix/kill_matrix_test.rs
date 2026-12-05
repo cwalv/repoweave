@@ -1774,7 +1774,7 @@ fn savepoints_outlive(shape: &Shape) -> Vec<Step> {
     let mut steps = vec![
         Step::rwv(&a(), &["doctor", "--all"])
             .claim(Claim::FindingsOnly("orphaned-starting-state"))
-            .claim(Claim::OutputContains("`rwv doctor --fix`")),
+            .claim(Claim::OutputContains("`rwv doctor --all --fix`")),
         Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["status"])
             .expect(Exit::Succeeds)
@@ -1976,6 +1976,21 @@ fn aligns_by_update(shape: &Shape) -> bool {
     shape.start.first() == Some(&"pull")
 }
 
+/// The remedy `rwv doctor --all` prints for a finding in the workweave `at`,
+/// which it addresses to that workweave.
+fn remedy_addressed_to(at: &Place) -> &'static str {
+    let Place::Workweave(machine, _, name) = at else {
+        panic!("a create is interrupted in a workweave, not {at:?}");
+    };
+    Box::leak(
+        format!(
+            "`rwv -C ⟨sandbox⟩/{}/.workweaves/proj--{name} doctor --fix`",
+            machine.dir_name()
+        )
+        .into_boxed_str(),
+    )
+}
+
 fn converged(shape: &Shape, point: &str) -> Vec<Step> {
     let at = (shape.at)();
     let pending = |step: Step| match aligns_by_update(shape) {
@@ -2004,7 +2019,7 @@ fn converged(shape: &Shape, point: &str) -> Vec<Step> {
             Step::rwv(&a(), &["doctor", "--all"])
                 .claim(Claim::OutputContains("interrupted-checkout-write create"))
                 .claim(Claim::OutputContains("local/remotes/docs"))
-                .claim(Claim::OutputContains("`rwv doctor --fix`")),
+                .claim(Claim::OutputContains(remedy_addressed_to(&at))),
         );
         steps.push(Step::rwv(&at, &["doctor", "--fix"]).expect(Exit::Succeeds));
     } else if ALIGNS_A_MEMBER_IT_ADDS.contains(&shape.id) {
@@ -2014,7 +2029,7 @@ fn converged(shape: &Shape, point: &str) -> Vec<Step> {
                     "[error: workweave-drift/missing] core: workweave drift in proj--",
                 ))
                 .claim(Claim::OutputContains("missing checkout local/remotes/docs"))
-                .claim(Claim::OutputContains("`rwv doctor --fix`")),
+                .claim(Claim::OutputContains("`rwv doctor --all --fix`")),
         );
         steps.push(Step::rwv(&at, &["doctor", "--fix"]).expect(Exit::Succeeds));
     }
