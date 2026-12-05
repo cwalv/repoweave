@@ -438,7 +438,8 @@ pub(crate) fn store_record(
 
 /// The `record changed` line for `branch`, read as recorded by `record`,
 /// against the record `state` stored for it: `None` when they agree or
-/// nothing is stored. The choices accept the new record or restore the old.
+/// nothing is stored. The choices accept the new record or restore the old,
+/// where the old target still has a record to land into.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_change_line(
     vcs: &dyn Vcs,
@@ -465,9 +466,14 @@ pub(crate) fn record_change_line(
         "written in another workspace of this clone"
     };
     let restore = match &was.target {
-        Some(_) => crate::diagnosis::Form::C12Feature,
-        None => crate::diagnosis::Form::C12Declared,
+        Some(target) => BranchName::parse(vcs, target)
+            .is_ok_and(|target| matches!(view.lookup(&target), Lookup::Value(_)))
+            .then_some(crate::diagnosis::Form::C12Feature),
+        None => Some(crate::diagnosis::Form::C12Declared),
     };
+    let forms: Vec<_> = std::iter::once(crate::diagnosis::Form::C6)
+        .chain(restore)
+        .collect();
     let mut judging = State::TargetRecordChanged
         .of(crate::workspace::project_rel_path(project))
         .project_repo()
@@ -480,7 +486,7 @@ pub(crate) fn record_change_line(
         .bind("<W>", branch)
         .checkout(project_dir)
         .by_verb(verb)
-        .only_forms(&[crate::diagnosis::Form::C6, restore]);
+        .only_forms(&forms);
     if let Some(target) = &was.target {
         judging = judging.bind("<T>", target);
     }

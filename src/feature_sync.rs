@@ -84,6 +84,7 @@ struct Member {
     /// Pins of the target's history the lineage rule considered that this
     /// clone lacks.
     absent: Vec<crate::lineage::HistoryPin>,
+    already_holds: Option<CommitId>,
 }
 
 struct Sync<'a> {
@@ -510,6 +511,9 @@ fn fresh(
                 .insert(RepoKey::Member(member.path.clone()), base.clone());
         }
     }
+    if sync.takes_in_its_target() {
+        record_already_held(&sync, &planned)?;
+    }
     let nothing =
         planned.project == Act::Nothing && planned.members.iter().all(|m| m.act == Act::Nothing);
     if nothing {
@@ -747,6 +751,33 @@ pub(crate) fn receiving_branch(
         (None, None) => return None,
     };
     Some(RawRefName::new(chosen))
+}
+
+/// Record, as taken in, each repo whose branch already holds its target's
+/// tip: a sync that moves nothing there has taken it in all the same.
+fn record_already_held(sync: &Sync<'_>, planned: &Planned) -> anyhow::Result<()> {
+    let project = (planned.project == Act::Nothing).then(|| (RepoKey::Project, &planned.source));
+    let members = planned.members.iter().filter_map(|member| {
+        let tip = member.already_holds.as_ref()?;
+        Some((RepoKey::Member(member.path.clone()), tip))
+    });
+    let held = project
+        .into_iter()
+        .chain(members)
+        .map(|(key, tip)| {
+            (
+                crate::alignment::took_in_key(&key, &sync.project),
+                tip.clone(),
+            )
+        })
+        .collect();
+    crate::alignment::record_took_in(
+        sync.vcs.as_ref(),
+        sync.views,
+        &sync.dir,
+        &sync.branch,
+        &held,
+    )
 }
 
 fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyhow::Result<Planned> {
@@ -1340,6 +1371,7 @@ fn plan_member(
         dropped: Vec::new(),
         was: Some(head.clone()),
         merged: None,
+        already_holds: None,
     };
     let mvcs = member.vcs.as_ref();
     let mdir = member.dir.clone();
@@ -1526,6 +1558,9 @@ fn plan_member(
             .store_handle(mvcs, &mdir)?
             .history()
             .is_ancestor(&source, &head)?;
+    if contained {
+        member.already_holds = Some(source.clone());
+    }
     member.act = if contained {
         Act::Nothing
     } else if follows {

@@ -410,3 +410,72 @@ fn a_one_run_sync_target_takes_its_members_in_too() {
     ))
     .assert_fully_decided_green();
 }
+
+/// `w1` with `w2` made inside it, holding nothing of its own; `main` moves;
+/// `w1` lands with `--retire`. `w2`'s sync refuses the record the retire
+/// wrote, and offers no restore of the old one, whose target is gone; its
+/// one choice runs, and the sync after it follows `main`.
+#[test]
+fn a_retired_parents_dependent_is_offered_no_record_naming_it() {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app"));
+    steps.push(
+        Step::rwv(
+            &ww("w1"),
+            &["workweave", "create", "w2", "--new-branch", "w2"],
+        )
+        .expect(Exit::Succeeds),
+    );
+    steps.extend(main_moves_app("main-app"));
+    steps.extend([
+        Step::rwv(&ww("w1"), &["land", "--retire"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::WorkweaveGone(ww("w1"))),
+        Step::rwv(&ww("w2"), &["sync"])
+            .expect(Exit::refuses(Repo::Proj, State::TargetRecordChanged))
+            .claim(Claim::OutputLacks("set-mode"))
+            .claim(Claim::LocalStateUnchanged(ww("w2"))),
+        Step::rwv_printed_exactly(&ww("w2"), "rwv update").expect(Exit::Succeeds),
+        Step::rwv(&ww("w2"), &["sync"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::Contains {
+                at: ww("w2"),
+                repo: Repo::App,
+                rev: "HEAD",
+                mark: "main-app",
+            }),
+    ]);
+    runner::run(scenario("a retired parent's dependent", steps)).assert_fully_decided_green();
+}
+
+/// Retargeting a child seat off its parent while it holds the parent's
+/// unlanded work refuses, offering to land the child; that line runs and
+/// lands it, and the retarget, which still refuses, then offers the retire
+/// of the landed child, which runs.
+#[test]
+fn a_retarget_holding_unlanded_work_offers_land_then_retire() {
+    let mut steps = left_child();
+    let retarget = || {
+        Step::rwv(
+            &ww("w1"),
+            &["branch", "set-mode", "w2", "feature", "--target", "main"],
+        )
+    };
+    steps.extend([
+        retarget()
+            .expect(Exit::refuses(Repo::Proj, State::TargetHoldsUnlandedWork))
+            .claim(Claim::OutputLacks("land --retire"))
+            .claim(Claim::LocalStateUnchanged(ww("w1"))),
+        Step::rwv_printed_holding(&ww("w1"), "rwv -C", " land")
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        retarget()
+            .expect(Exit::refuses(Repo::Proj, State::TargetHoldsUnlandedWork))
+            .claim(Claim::OutputContains("land --retire")),
+        Step::rwv_printed_holding(&ww("w1"), "rwv -C", " land --retire")
+            .expect(Exit::Succeeds)
+            .claim(Claim::WorkweaveGone(ww("w2"))),
+    ]);
+    runner::run(scenario("a retarget holding unlanded work", steps)).assert_fully_decided_green();
+}

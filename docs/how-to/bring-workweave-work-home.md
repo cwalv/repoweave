@@ -106,13 +106,37 @@ rwv land --retire
 
 ## When the parent was rewritten under the workweave
 
-A workweave made inside another workweave lands into its parent. When the parent's own commits are rewritten after the child forked (amended, or rebased by a landing), the child's work no longer sits on the parent's history. Under `linear`, `rwv sync` in the child carries the child's own commits, those after the commit it took in from the parent when it was made or last synced, locked or not, onto the parent's new tip:
+A workweave made inside another workweave lands into its parent. When the parent's own commits are rewritten after the child forked (amended, or rebased by its `rwv sync` or `rwv land`), the child's work no longer sits on the parent's history. The parent's rebase leaves the child where it stands and says so, with the count of commits the child holds of its own:
+
+```text
+  'web-app--payments-ui' is left where it stands, at /work/.workweaves/web-app--payments-ui: it holds 2 commit(s) of its own, which its next sync carries onto the new tip of 'web-app--payments' (`rwv sync --recurse` here, or `rwv sync` there)
+```
+
+A branch landing into the parent that is checked out nowhere and holds nothing of its own is carried along to the new tip instead.
+
+Until the child takes the new tip in, its `rwv land` refuses as `pin` `off lineage`, offering `rwv sync`. Under `linear`, `rwv sync` in the child carries the child's own commits, those after the commit it took in from the parent when it was made or last synced, locked or not, onto the parent's new tip:
 
 ```
 rwv sync --history linear
 ```
 
 It prints the base it found and how many commits it carries. It is one operation: a conflict stops it for `rwv sync --continue`, and `rwv abort` puts the child back as it was. Under `merge` the sync refuses as `pin` `off lineage` instead, offering `rwv sync --reset-to-target <m>`.
+
+To bring the whole tree up at once, run `rwv sync --recurse` in the parent: it takes in the parent's target, then syncs each workweave whose branch lands into one that did, a parent before its dependents. A workspace where an operation stands, or a checkout holds uncommitted edits, is reported before anything moves and skipped with everything beneath it; a dependent checked out nowhere that lacks its parent's tip is reported with the `rwv workweave create <name> --branch <branch>` that opens it. Each branch that did not take in its target is listed at the end, and the run exits `3`.
+
+### After the parent's `rwv land --retire`
+
+The retire removes the parent's branch, so each branch that landed into it is recorded as landing into the branch the parent landed into, and the landing says so for each. The child then reports `target` `record changed` once: accept the new record there, then sync:
+
+```bash
+cd ../.workweaves/web-app--payments-ui
+rwv update
+rwv sync --history linear
+```
+
+### A child opened on an existing branch
+
+A workweave opened with `rwv workweave create <name> --branch <existing>` records nothing it took in, since its own work may lie below its tip. A rebase of its parent refuses for it as `target` `dependent checked out elsewhere`, and the refusal's first choice is the child's own `rwv sync`, addressed to it with `-C`. That sync records what the child took in, even where it has nothing to take, and the parent's rebase then leaves the child where it stands.
 
 ## Saying how the target accepts landings
 

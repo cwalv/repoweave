@@ -26553,8 +26553,9 @@ pub fn a_parent_seat_lands_past_a_child_seat(child: ChildHolds) -> Scenario {
 /// `w2`, a dependent of `w1` holding a commit of its own, made checked out
 /// nowhere and then opened in a workweave of its own: opening an existing
 /// branch records nothing it took in, since its own work lies below its tip,
-/// so `w1`'s rebase refuses for it rather than leave it; its own sync there
-/// records what it took in.
+/// so `w1`'s rebase refuses for it rather than leave it. The refusal's first
+/// choice, `w2`'s own sync there, moves nothing, as `w2` already holds
+/// `w1`'s tip, and records what it took in, so `w1`'s rerun leaves it.
 pub fn an_opened_dependent_is_not_left_until_it_records_what_it_took_in() -> Scenario {
     let mut steps = vec![
         Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
@@ -26580,12 +26581,31 @@ pub fn an_opened_dependent_is_not_left_until_it_records_what_it_took_in() -> Sce
         .expect(Exit::Succeeds),
     ];
     steps.extend(main_moves_app("main-app"));
-    steps.push(
+    steps.extend([
         Step::rwv(&ww("w1"), &["sync"])
             .expect(Exit::refuses(Repo::Proj, State::TargetDependentCheckedOut))
             .claim(Claim::OutputLacks("is left where it stands"))
             .claim(Claim::LocalStateUnchanged(ww("w2s"))),
-    );
+        Step::rwv_printed_holding(&ww("w1"), "rwv -C", " sync")
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("already contains proj--w1")),
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("'w2' is left where it stands"))
+            .claim(Claim::OutputContains("it holds 2 commit(s) of its own")),
+        Step::rwv(&ww("w2s"), &["sync"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::Contains {
+                at: ww("w2s"),
+                repo: Repo::App,
+                rev: "HEAD",
+                mark: "main-app",
+            }),
+        Step::git(&ww("w2s"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("w2-app\nw1-app\nmain-app\n")),
+    ]);
     scenario(
         "an opened dependent is not left until it records what it took in",
         steps,

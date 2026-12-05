@@ -390,6 +390,7 @@ The others follow.
 | `dependent moved mid-operation` | carry each dependent again from where it now stands, its new commits with it | `rwv sync --continue` | here | the dependents are judged again before any moves; a replay that conflicts stops as the first did |
 | `dependent moved mid-operation` | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
 | `holds unlanded work` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| `holds unlanded work` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | `holds unlanded work` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 | `record changed` | C6: align members for the checked-out branch | `rwv update` | here | moves only what alignment moves |
 | `record changed` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> feature --target <T>` | any workspace | records only |
@@ -1355,6 +1356,7 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
+| C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 
 ### `history/contradicted`

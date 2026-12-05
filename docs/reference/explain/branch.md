@@ -88,6 +88,15 @@ re-align to the new record as `rwv update` aligns them; another workspace on
   project's feature of that name uses for a member both list as `name`
   `feature`.
 - `declared` takes no `--target`.
+- Where `<W>` lands into a feature, recording it as landing into another
+  branch, or as declared, is refused as `target` `holds unlanded work` while
+  `<W>` holds commits of that feature that neither the feature's own target
+  nor the new target holds: the feature's landing rebases them, and a record
+  moves no commit, so `<W>` would be left on the old copies. The refusal
+  offers `rwv land` in `<W>`'s workspace, and, once `<W>` has landed there,
+  `rwv land --retire`. Once the feature has landed them, the change runs.
+- Declaring `<W>` is refused as `target` `dependents` where a branch landing
+  into `<W>` holds commits of `<W>` that `<W>`'s own target lacks.
 - Recording a feature prints where it lands (`target-recorded`), `<W> lands into <T>`,
   and, where `<T>` is declared, the members whose entry in `<W>` differs from
   `<T>`'s.
@@ -401,9 +410,13 @@ rwv branch delete feat-x --discard-unlanded --delete-remote
   the branch. Open it with `rwv switch <W>`, or use another name.
 - *push-branch diverged* with `rwv branch create` — the branch it would start
   at has diverged from its upstream; `--at <T>` starts from this clone's.
-- *target dependents* — other branches' records land into the branch. Each is
-  listed; rebind it with `rwv branch set-mode <dependent> feature --target
-  <T>`.
+- *target dependents* — other branches' records land into the branch, one line
+  for each. Land each into the branch first, `rwv land` in its workspace; one
+  that has landed is retired with `rwv land --retire`.
+- *target holds unlanded work* with `set-mode` — the branch holds commits of the
+  feature it lands into that the feature has not landed. Land the branch into
+  the feature first, `rwv land` in its workspace, then retire it with `rwv land
+  --retire`; or let the feature land them, after which the change runs.
 - *target no target* — the branch is declared, so its record names no branch it
   landed on. Name one with `--target <T>`.
 - *protected declared* — a member branch the rename would move is declared by the

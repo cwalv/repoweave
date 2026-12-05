@@ -1833,7 +1833,7 @@ impl State {
                         right one",
                 refused_by: "`rwv branch set-mode`, where it records the branch as landing into \
                              another branch, or as declared",
-                offers: &[Form::C35, Form::OpenWorkweave],
+                offers: &[Form::C35, Form::C35Retire, Form::OpenWorkweave],
                 verb_offers: &[],
             },
             Self::HistoryContradicted => &StateRow {
