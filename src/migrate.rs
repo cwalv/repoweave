@@ -487,7 +487,7 @@ impl Unmigrated {
         let then = match (&self.standing, self.sub_kind) {
             (_, Earlier::BelowFloor(row)) => format!(
                 "this release migrates nothing that old; {}",
-                bridge_sentence(row)
+                bridge_sentence(row, Path::new(self.place.as_str()))
             ),
             (Standing::Choice { line }, _) => {
                 format!("only the operator can name it:\n  {line}")
@@ -682,10 +682,47 @@ fn floor_state(row: &Row) -> String {
     )
 }
 
-fn bridge_sentence(row: &Row) -> String {
+/// The project checkout `place` is, or holds a file of: a directory standing
+/// directly in a weave's `projects` directory.
+struct ProjectCheckout {
+    dir: PathBuf,
+    project: crate::naming::ProjectName,
+}
+
+impl ProjectCheckout {
+    fn holding(place: &Path) -> Option<Self> {
+        [Some(place), place.parent()]
+            .into_iter()
+            .flatten()
+            .find_map(|dir| {
+                let in_projects = dir.parent()?.file_name()? == crate::workspace::PROJECTS_DIR;
+                let project = crate::naming::ProjectName::new(dir.file_name()?.to_str()?).ok()?;
+                in_projects.then(|| ProjectCheckout {
+                    dir: dir.to_path_buf(),
+                    project,
+                })
+            })
+    }
+}
+
+/// A bridge `line` as the operator runs it for the state at `place`: the
+/// ledger's `<checkout>` and `<project>` are that state's.
+fn bridge_line(line: &str, place: &Path) -> String {
+    match ProjectCheckout::holding(place) {
+        Some(at) => line
+            .replace("<checkout>", &crate::workspace::quoted(&at.dir))
+            .replace("<project>", at.project.as_str()),
+        None => line.to_owned(),
+    }
+}
+
+fn bridge_sentence(row: &Row, place: &Path) -> String {
     match row.route {
         Route::Bridge { release, line } => {
-            format!("migrate it with rwv {release}: `{line}`")
+            format!(
+                "migrate it with rwv {release}: `{}`",
+                bridge_line(line, place)
+            )
         }
         Route::Arm(arm) => format!("`rwv doctor --migrate` migrates it ({})", arm.token()),
         Route::NoBridge => "no release migrates it".to_owned(),
@@ -706,10 +743,10 @@ fn floor_refusal(sites: &[(&'static Row, PathBuf)]) -> anyhow::Error {
          wrote nothing.\nchoices:\n",
         env!("CARGO_PKG_VERSION")
     ));
-    let mut bridges: Vec<(Release, &str)> = sites
+    let mut bridges: Vec<(Release, String)> = sites
         .iter()
-        .filter_map(|(row, _)| match row.route {
-            Route::Bridge { release, line } => Some((release, line)),
+        .filter_map(|(row, place)| match row.route {
+            Route::Bridge { release, line } => Some((release, bridge_line(line, place))),
             Route::Arm(_) | Route::NoBridge => None,
         })
         .collect();
@@ -1181,6 +1218,44 @@ mod tests {
         assert!(recognize(Subject::Lock(&lock(&id))).is_none());
         let damaged = lock("v1.0").replace(r#""url":"u","#, "");
         assert!(recognize(Subject::Lock(&damaged)).is_none());
+    }
+
+    #[test]
+    fn every_bridge_line_is_printed_with_the_checkout_and_project_of_its_state() {
+        let checkout = Path::new("/weave/projects/app");
+        for row in LEDGER {
+            let Route::Bridge { line, .. } = row.route else {
+                continue;
+            };
+            let expected = line
+                .replace("<checkout>", &crate::workspace::quoted(checkout))
+                .replace("<project>", "app");
+            assert!(!expected.contains('<'), "{} leaves {expected}", row.name);
+            for place in [
+                checkout.to_path_buf(),
+                checkout.join("rwv.toml"),
+                checkout.join("rwv.lock"),
+            ] {
+                let refusal = format!("{:#}", floor_refusal(&[(row, place.clone())]));
+                assert!(
+                    refusal.contains(&format!("\n    {expected}\n")),
+                    "{refusal}"
+                );
+                let finding = Unmigrated::at(Earlier::BelowFloor(row), &place, Standing::ToDo);
+                assert!(
+                    finding.description().contains(&format!("`{expected}`")),
+                    "{}",
+                    finding.description()
+                );
+            }
+        }
+        assert!(
+            LEDGER.iter().any(|row| matches!(
+                row.route,
+                Route::Bridge { line, .. } if line.contains("<checkout>")
+            )),
+            "no ledger row's bridge names a checkout"
+        );
     }
 
     #[test]

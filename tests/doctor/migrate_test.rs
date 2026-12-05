@@ -385,6 +385,95 @@ fn a_pre_flat_branch_in_an_earlier_release_weave_refuses_before_any_arm_writes()
     assert!(unmigrated_kinds(&ws).is_empty());
 }
 
+/// The bridge lines `text` prints for the ledger's `[lock]` table: each
+/// `rwv -C <dir> doctor --fix`, with `<dir>` returned.
+fn bridge_dirs(text: &str) -> Vec<PathBuf> {
+    let lines: Vec<&str> = text
+        .split(['\n', '`'])
+        .map(str::trim)
+        .filter(|line| line.starts_with("rwv -C ") && line.ends_with(" doctor --fix"))
+        .collect();
+    assert!(!lines.is_empty(), "no bridge line in:\n{text}");
+    for line in &lines {
+        assert!(!line.contains('<'), "a placeholder is printed: {line}");
+    }
+    lines
+        .iter()
+        .map(|line| PathBuf::from(line.split_whitespace().nth(2).unwrap()))
+        .collect()
+}
+
+fn same_dir(printed: &Path, expected: &Path) -> bool {
+    printed.canonicalize().ok() == expected.canonicalize().ok()
+}
+
+/// Every surface that prints the bridge for state below the floor names the
+/// checkout holding it, the primary's or a workweave's: a reader's refusal,
+/// `--migrate`'s refusal, and the finding. The bridge is an earlier release's
+/// verb; run as printed by this one, from outside the weave, the line reaches
+/// the weave holding that state and reports it.
+#[test]
+fn a_below_floor_bridge_line_names_the_checkout_holding_the_state() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
+    let seat_project = tmp.path().join(".workweaves/web-app--ww/projects/web-app");
+    let primary_project = ws.join("projects/docs-site");
+    for project in [&primary_project, &seat_project] {
+        let manifest = project.join("rwv.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, format!("{text}\n[lock]\nmode = \"tag\"\n")).unwrap();
+    }
+
+    let read = rwv()
+        .args(["lock", "--project", "docs-site"])
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let refusal = common::cli::refused(&read, RefusalKind::Unmigrated);
+    let printed = bridge_dirs(&refusal);
+    assert!(
+        printed.len() == 1 && same_dir(&printed[0], &primary_project),
+        "{refusal}"
+    );
+
+    let migrate = doctor(&ws, &["--migrate"]);
+    let refusal = common::cli::refused(&migrate, RefusalKind::Unmigrated);
+    let printed = bridge_dirs(&refusal);
+    for expected in [&primary_project, &seat_project] {
+        assert!(
+            printed.iter().any(|dir| same_dir(dir, expected)),
+            "{} not named:\n{refusal}",
+            expected.display()
+        );
+    }
+
+    let finding = doctor(&ws, &["--all"]);
+    let said = String::from_utf8_lossy(&finding.stdout).into_owned();
+    let printed = bridge_dirs(&said);
+    for expected in [&primary_project, &seat_project] {
+        assert!(
+            printed.iter().any(|dir| same_dir(dir, expected)),
+            "{} not named:\n{said}",
+            expected.display()
+        );
+    }
+
+    for dir in printed {
+        let line = format!("rwv -C {} doctor --fix", dir.display());
+        let ran = common::run_advised(&line, tmp.path());
+        let manifest = dir.join("rwv.toml").display().to_string();
+        let reached = String::from_utf8_lossy(&ran.stdout)
+            .lines()
+            .any(|l| l.contains("unmigrated/below-floor") && l.contains(&manifest));
+        assert!(
+            reached,
+            "`{line}` does not reach the state at {manifest}:\n{}",
+            common::cli::describe(&ran)
+        );
+    }
+}
+
 /// A `--migrate` on a weave holding nothing says so and succeeds, from the
 /// primary and from inside a workweave.
 #[test]
