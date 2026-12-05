@@ -39,7 +39,13 @@ struct Site {
     name: WorkweaveName,
 }
 
-fn sites_of(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reach) -> Vec<Site> {
+/// Each nameless marker of a workweave of `primary` that `reach` covers, at
+/// its directory.
+fn nameless_of(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &crate::reach::Reach,
+) -> Vec<(PathBuf, Nameless)> {
     let primary_dir = CanonicalPath::of(primary);
     let mut dirs: BTreeSet<CanonicalPath> = BTreeSet::new();
     let mut containers: BTreeSet<CanonicalPath> = BTreeSet::new();
@@ -88,15 +94,51 @@ fn sites_of(views: &crate::views::Views, primary: &Path, reach: &crate::reach::R
             let held: Nameless = serde_json::from_str(&text).ok()?;
             let ours = CanonicalPath::of(&held.primary).same_directory(primary_dir.as_path());
             let listed = reach.projects(primary).contains(&held.project);
-            let name = name_of(&held.primary, &held.project, dir.as_path())?;
-            (ours && listed).then(|| Site {
-                dir: dir.as_path().to_path_buf(),
+            (ours && listed).then(|| (dir.as_path().to_path_buf(), held))
+        })
+        .collect()
+}
+
+fn sites_of(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reach) -> Vec<Site> {
+    nameless_of(views, primary, reach)
+        .into_iter()
+        .filter_map(|(dir, held)| {
+            let name = name_of(&held.primary, &held.project, &dir)?;
+            Some(Site {
+                dir,
                 project: held.project,
                 parent: held.parent,
                 name,
             })
         })
         .collect()
+}
+
+/// Print, as withheld, each nameless marker of the weave whose workweave no
+/// index records, with the line that adopts it, run in the primary; how
+/// many there are is returned.
+pub(super) fn withhold_unnamed(views: &crate::views::Views, primary: &Path) -> usize {
+    let unnamed: Vec<_> = nameless_of(views, primary, &crate::reach::Reach::Weave)
+        .into_iter()
+        .filter(|(dir, held)| name_of(&held.primary, &held.project, dir).is_none())
+        .collect();
+    for (dir, held) in &unnamed {
+        super::withheld(
+            Arm::MarkerName,
+            &PathBuf::from(WorkweaveMarker::path_in(dir).to_string()),
+            "it names no workweave, and no workweave index records one for its directory; \
+             adopting it under a name you choose keeps what it holds",
+            &crate::workspace::rwv_line(
+                primary,
+                &format!(
+                    "workweave create <name> --project {} --dir {}",
+                    held.project,
+                    crate::workspace::quoted(dir)
+                ),
+            ),
+        );
+    }
+    unnamed.len()
 }
 
 pub(super) fn sites(

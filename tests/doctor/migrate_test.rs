@@ -711,3 +711,46 @@ fn native(relative: &str) -> String {
         .display()
         .to_string()
 }
+
+/// A workweave whose marker names no workweave, and that no index records:
+/// `--migrate` lists it as withheld with the line that adopts it, to run in
+/// the primary, and fails; once that line has run, `--migrate` succeeds.
+#[test]
+fn an_unindexed_nameless_marker_is_withheld_until_it_is_adopted() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
+    let marker = tmp.path().join(".workweaves/web-app--ww/.rwv-workweave");
+    let mut held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    held.as_object_mut().unwrap().remove("name");
+    std::fs::write(&marker, serde_json::to_string_pretty(&held).unwrap()).unwrap();
+    let index = ws.join("projects/web-app/.git/rwv-workweave-index");
+    let mut listed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
+    listed["workweaves"] = serde_json::json!({});
+    std::fs::write(&index, serde_json::to_string_pretty(&listed).unwrap()).unwrap();
+
+    let out = doctor(&ws, &["--migrate"]);
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut lines = stdout.lines();
+    lines
+        .find(|line| line.starts_with("[withheld] marker-name: "))
+        .unwrap_or_else(|| panic!("no withheld marker-name line:\n{stdout}"));
+    let adopt = lines.next().unwrap().trim();
+    let args: Vec<&str> = adopt
+        .strip_prefix("rwv ")
+        .unwrap_or_else(|| panic!("not an rwv line: {adopt}"))
+        .split_whitespace()
+        .map(|arg| if arg == "<name>" { "ww" } else { arg })
+        .collect();
+    assert_eq!(args[..2], ["workweave", "create"], "{adopt}");
+    common::cli::succeed(&args, &ws);
+    let held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    assert_eq!(held["name"], "ww", "the printed line adopts the workweave");
+
+    let out = doctor(&ws, &["--migrate"]);
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+}

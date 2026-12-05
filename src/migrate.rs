@@ -159,10 +159,12 @@ impl Arm {
                 effect: "Writes the whole current marker. The name is the one the project's \
                          index records for that directory, read at the old path while the file \
                          there stands, else at the path this release keeps the index. A marker \
-                         neither records a name for is not migrated: `rwv doctor` reports it \
-                         as an unreadable marker, with the \
-                         `rwv workweave create <name> --project <project> --dir <dir>` line \
-                         that names the workweave and keeps what it holds.",
+                         neither records a name for is not migrated: `rwv doctor --migrate` \
+                         lists it as withheld, with the \
+                         `rwv workweave create <name> --project <project> --dir <dir>` line, \
+                         run in the primary, that names the workweave and keeps what it holds, \
+                         and fails until that has run; `rwv doctor` reports it as an unreadable \
+                         marker.",
                 refused_by: "every verb that resolves the workweave root, `rwv doctor` \
                              included",
             },
@@ -1214,8 +1216,9 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
             },
         }
     }
+    let unnamed = marker_name::withhold_unnamed(&crate::views::Views::new(), primary);
     let remaining = scan_in(ledger, &crate::views::Views::new(), primary, &Reach::Weave);
-    if remaining.is_empty() {
+    if remaining.is_empty() && unnamed == 0 {
         if !had {
             outln!("rwv doctor --migrate: nothing from an earlier release to migrate");
         }
@@ -1223,7 +1226,7 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
     }
     outln!(
         "rwv doctor --migrate: {} place(s) remain, listed above",
-        remaining.len()
+        remaining.len() + unnamed
     );
     Ok(crate::check::Verdict::Fail)
 }

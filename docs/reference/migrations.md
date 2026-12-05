@@ -37,7 +37,7 @@ left anywhere in the weave.
 
 **Why it changed.** The marker carries the workweave's own name, so a lost index is rebuilt whole wherever the directory is. A release that wrote no name kept it only in the project's workweave index.
 
-**What `--migrate` does.** Writes the whole current marker. The name is the one the project's index records for that directory, read at the old path while the file there stands, else at the path this release keeps the index. A marker neither records a name for is not migrated: `rwv doctor` reports it as an unreadable marker, with the `rwv workweave create <name> --project <project> --dir <dir>` line that names the workweave and keeps what it holds.
+**What `--migrate` does.** Writes the whole current marker. The name is the one the project's index records for that directory, read at the old path while the file there stands, else at the path this release keeps the index. A marker neither records a name for is not migrated: `rwv doctor --migrate` lists it as withheld, with the `rwv workweave create <name> --project <project> --dir <dir>` line, run in the primary, that names the workweave and keeps what it holds, and fails until that has run; `rwv doctor` reports it as an unreadable marker.
 
 **Refused by** every verb that resolves the workweave root, `rwv doctor` included.
 
