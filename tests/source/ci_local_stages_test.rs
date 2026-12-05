@@ -79,7 +79,7 @@ exit \"${CI_LOCAL_TEST_MODEL_EXIT:-0}\"\n";
 /// The answer every stub `cargo` gives the `cargo metadata` query the script
 /// makes for the target directory it holds for the run.
 const ANSWERS_METADATA: &str = "if [ \"$1\" = metadata ]; then \
-printf '{\"target_directory\":\"%s/target\"}\\n' \"$PWD\"; exit 0; fi\n";
+printf '{\"workspace_root\":\"%s\",\"target_directory\":\"%s/target\"}\\n' \"$PWD\" \"$PWD\"; exit 0; fi\n";
 
 /// Writes `body`, a `#!` script, as the stub `cargo` in `dir`, answering
 /// `cargo metadata` before anything in `body` runs.
@@ -94,14 +94,25 @@ fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
     );
 }
 
+/// Refuses as `unshare` does on a kernel that denies unprivileged user
+/// namespaces.
+const STUB_UNSHARE_REFUSED: &str = "#!/bin/sh\n\
+echo 'unshare: unshare failed: Operation not permitted' >&2\n\
+exit 1\n";
+
 /// A directory holding stub `cargo`, `rustup` and `systemd-run` binaries
-/// that log their argv. Prepend it to `PATH` so `scripts/ci-local.sh` never
-/// reaches a real build or model run, or depends on this host's installed
-/// targets.
+/// that log their argv, and an `unshare` that refuses, so the suite stages run
+/// without the namespace whatever this host allows. Prepend it to `PATH` so
+/// `scripts/ci-local.sh` never reaches a real build or model run, or depends
+/// on this host's installed targets.
 fn stub_bin_dir() -> tempfile::TempDir {
     let dir = common::tempdir().expect("tempdir");
     write_cargo_stub(dir.path(), STUB_CARGO);
-    for (name, body) in [("rustup", STUB_RUSTUP), ("systemd-run", STUB_SYSTEMD_RUN)] {
+    for (name, body) in [
+        ("rustup", STUB_RUSTUP),
+        ("systemd-run", STUB_SYSTEMD_RUN),
+        ("unshare", STUB_UNSHARE_REFUSED),
+    ] {
         let path = dir.path().join(name);
         common::write_executable(&path, body);
     }
@@ -2996,4 +3007,216 @@ fn a_run_whose_watcher_is_killed_holds_its_target_directory_until_it_ends() {
     }
     let next = run_ci_local(fixture.path(), stubs.path(), &["--stages=fmt"], &[]);
     assert!(next.status.success(), "{}", stderr_of(&next));
+}
+
+/// Tries a write under `$HOME` beside the checkout and one in the checkout,
+/// and prints what each did.
+const STUB_CARGO_WRITING_HOME: &str = "#!/bin/sh\n\
+printf 'STUB_CARGO: %s\\n' \"$*\"\n\
+echo \"suite uid: $(id -u)\"\n\
+touch \"$HOME/escaped\" 2>&1 && echo 'home write: landed'\n\
+touch \"$PWD/inside\" 2>&1 && echo 'checkout write: landed'\n\
+exit 0\n";
+
+/// Whether this host can make the namespaces the gate isolates the suite in:
+/// a user namespace that maps the user to root, with a mount namespace, and a
+/// nested one that maps the user back to its own uid.
+fn host_makes_the_gate_namespace() -> bool {
+    Command::new("sh")
+        .args([
+            "-c",
+            "unshare -Ur -m -- unshare -U --map-user=\"$(id -u)\" --map-group=\"$(id -g)\" -- true",
+        ])
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+struct HomeWriteRun {
+    out: Output,
+    home: tempfile::TempDir,
+    checkout: PathBuf,
+}
+
+fn run_writing_home(stubs: &Path) -> HomeWriteRun {
+    let home = common::tempdir().expect("tempdir");
+    let checkout = home.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    write_cargo_stub(stubs, STUB_CARGO_WRITING_HOME);
+    let handed = common::tempdir().expect("tempdir");
+    let out = run_ci_local(
+        &checkout,
+        stubs,
+        &["--stages=no-test-pause,test-inner"],
+        &[
+            ("HOME", home.path().to_str().unwrap()),
+            ("TMPDIR", handed.path().to_str().unwrap()),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ],
+    );
+    HomeWriteRun {
+        out,
+        home,
+        checkout,
+    }
+}
+
+/// Where the host makes the namespace, a suite stage's write under `$HOME`
+/// fails as a read-only file system and never lands, while its write in the
+/// checkout lands as the user's own file. Where it does not, the run says so
+/// and the write lands as it would without the gate.
+#[test]
+fn a_suite_stage_cannot_write_the_home_directory_outside_the_checkout() {
+    let stubs = common::tempdir().expect("tempdir");
+    let run = run_writing_home(stubs.path());
+    let (stdout, stderr) = (stdout_of(&run.out), stderr_of(&run.out));
+    assert!(run.out.status.success(), "{stdout}\n{stderr}");
+    assert_eq!(stdout.matches("STUB_CARGO: test").count(), 2, "{stdout}");
+    if !host_makes_the_gate_namespace() {
+        assert!(stderr.contains("NOTICE: gate isolation is off"), "{stderr}");
+        assert!(run.home.path().join("escaped").exists(), "{stdout}");
+        return;
+    }
+    assert!(
+        stdout.contains("gate isolation: the suite runs with "),
+        "{stdout}\n{stderr}"
+    );
+    assert_eq!(
+        stdout.matches("Read-only file system").count(),
+        2,
+        "every suite stage's home write must fail read-only: {stdout}"
+    );
+    assert!(!stdout.contains("home write: landed"), "{stdout}");
+    assert!(
+        !run.home.path().join("escaped").exists(),
+        "a suite stage wrote the home directory: {stdout}"
+    );
+    assert_eq!(
+        stdout.matches("checkout write: landed").count(),
+        2,
+        "{stdout}"
+    );
+    assert_eq!(
+        stdout
+            .matches(&format!("suite uid: {}\n", nix::unistd::getuid()))
+            .count(),
+        2,
+        "the suite must run as the user's own uid, not as root in the namespace: {stdout}"
+    );
+    let owner = std::os::unix::fs::MetadataExt::uid(
+        &std::fs::metadata(run.checkout.join("inside")).unwrap(),
+    );
+    assert_eq!(owner, nix::unistd::getuid().as_raw());
+}
+
+/// A host that refuses the namespace runs the suite stages as before, with
+/// one line saying isolation is off and the refusal that turned it off.
+#[test]
+fn a_host_that_refuses_the_namespace_runs_the_suite_and_says_why_once() {
+    let stubs = stub_bin_dir();
+    let run = run_writing_home(stubs.path());
+    let (stdout, stderr) = (stdout_of(&run.out), stderr_of(&run.out));
+    assert!(run.out.status.success(), "{stdout}\n{stderr}");
+    let notices: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("NOTICE: gate isolation is off"))
+        .collect();
+    assert_eq!(notices.len(), 1, "{stderr}");
+    assert!(
+        notices[0].contains("unshare failed: Operation not permitted"),
+        "{stderr}"
+    );
+    assert!(
+        !stdout.contains("gate isolation: the suite runs"),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("home write: landed").count(), 2, "{stdout}");
+    assert!(run.home.path().join("escaped").exists());
+}
+
+/// Inside the namespace a compile goes through the host's cache server while
+/// one answers, and runs the compiler itself when none does: it never starts
+/// a server there, where the server would keep the read-only home directory
+/// while serving every seat.
+#[test]
+fn a_compile_inside_the_namespace_never_starts_a_cache_server() {
+    let home = common::tempdir().expect("tempdir");
+    let checkout = home.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    let log = checkout.join("server-log");
+    let stubs = common::tempdir().expect("tempdir");
+    write_cargo_stub(
+        stubs.path(),
+        "#!/bin/sh\n\"$RUSTC_WRAPPER\" fake-rustc -V\n",
+    );
+    common::write_executable(
+        &stubs.path().join("fake-rustc"),
+        "#!/bin/sh\necho DIRECT_COMPILE\n",
+    );
+    common::write_executable(
+        &stubs.path().join("sccache"),
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let live_port = listener.local_addr().unwrap().port().to_string();
+    let closed_port = {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap().port().to_string()
+    };
+    let run = |port: &str| {
+        let _ = std::fs::remove_file(&log);
+        let handed = common::tempdir().expect("tempdir");
+        let mut cmd = script_command(
+            &ci_local_sh(),
+            &checkout,
+            stubs.path(),
+            &["--stages=no-test-pause"],
+            &[
+                ("HOME", home.path().to_str().unwrap()),
+                ("TMPDIR", handed.path().to_str().unwrap()),
+                ("RUSTC_WRAPPER", "sccache"),
+                ("SCCACHE_SERVER_PORT", port),
+                ("CI_LOCAL_TEST_SERVER_LOG", log.to_str().unwrap()),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ],
+        );
+        cmd.env_remove("SCCACHE_SERVER_UDS");
+        let out = cmd.output().expect("ci-local.sh should run");
+        assert!(out.status.success(), "{}", stderr_of(&out));
+        let logged = std::fs::read_to_string(&log).unwrap_or_default();
+        (out, logged)
+    };
+    if !host_makes_the_gate_namespace() {
+        let (out, _) = run(&closed_port);
+        assert!(
+            stderr_of(&out).contains("NOTICE: gate isolation is off"),
+            "{}",
+            stderr_of(&out)
+        );
+        return;
+    }
+
+    let (out, logged) = run(&closed_port);
+    assert!(
+        stdout_of(&out).contains("gate isolation: the suite runs with "),
+        "{}",
+        stdout_of(&out)
+    );
+    assert_eq!(
+        logged, "--start-server\n",
+        "only the gate, outside the namespace, may start the server"
+    );
+    assert!(
+        stdout_of(&out).contains("DIRECT_COMPILE"),
+        "{}",
+        stdout_of(&out)
+    );
+
+    let (out, logged) = run(&live_port);
+    assert_eq!(
+        logged,
+        "--start-server\nfake-rustc -V\n",
+        "a compile must reach the answering server: {}",
+        stdout_of(&out)
+    );
+    drop(listener);
 }

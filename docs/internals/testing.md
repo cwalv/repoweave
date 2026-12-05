@@ -457,6 +457,25 @@ expiry the script stops its own process group, prints the stage that was
 running and exits 124, a status no stage produces. It needs no `timeout`
 binary. A test that moves itself into a group of its own is outside the cut.
 
+Every stage that runs test code (`test`, `test-ambient-autocrlf`,
+`no-test-pause`, `test-inner`, `kill-matrix`, `tool-matrix`, `scale-matrix`
+and `git-floor`'s suite) runs it in a mount namespace where `$HOME` is
+read-only except the workspace root `cargo metadata` names, its target
+directory, `CARGO_HOME` and the stage's own temp dir. A test that writes the
+operator's files, a global git config among them, fails with a read-only file
+system instead of landing. The namespace is unprivileged: an outer user
+namespace maps the user to root only to make the mounts, and the suite runs in
+a nested one as the user's own uid with no capabilities, so a file's
+permission bits bind it as they do outside, and what it creates is the user's.
+The lint, doc and drift stages, the watcher, the compiler cache server and the
+scripts that fill a cache under `$HOME` (`git-floor.sh`, `dist-pinned.sh`) run
+outside it; a compile inside that finds no cache server runs the compiler
+itself, since a server started there would keep the read-only view while
+serving every seat. Where the namespace cannot be made (not Linux, no
+`unshare` with `--map-user`, unprivileged user namespaces refused) the run
+prints one `NOTICE: gate isolation is off` line naming why and runs the suite
+without it.
+
 `scripts/ci-local.sh --test-shard=K/N` runs the K-th of N shares of the suite in
 every stage that runs it (`test`, `test-ambient-autocrlf`, `git-floor`), for a
 host too slow to run the whole suite inside the bound; CI's macOS job runs it

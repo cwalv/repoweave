@@ -868,7 +868,11 @@ members with one member changed; `--stages=git-floor`, which
 `--stages=model-check`, which `--tier=release` also adds, runs the formal model
 of the bracketed checkout writes in `model/` inside a memory-capped scope
 (`docs/internals/formal-model.md`). `.github/workflows/ci.yml` runs that same
-script, with no argument; a separate Windows job
+script, with no argument. On Linux, where unprivileged user and mount
+namespaces are allowed, every stage that runs test code runs it with `$HOME`
+read-only except the checkout, its target directory, `CARGO_HOME` and a
+per-stage temp dir, as the user's own uid; elsewhere the run prints one line
+saying isolation is off and why. A separate Windows job
 runs `cargo check` and `cargo clippy` only, because the suite assumes symlinks,
 permission bits and signals.
 

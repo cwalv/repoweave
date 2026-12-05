@@ -150,6 +150,12 @@
 # 200, clear of the low descriptors rwv and git hand their own children, which
 # every test the run starts inherits.
 #
+# Every stage that runs test code runs it, on Linux, in a mount namespace
+# where $HOME is read-only except the workspace root and target directory
+# `cargo metadata` names, CARGO_HOME and the stage's temp dir, as the user's
+# own uid. Where the namespace cannot be made, the run says so in one
+# `NOTICE: gate isolation is off` line naming why and runs without it.
+#
 # Exits non-zero on the first failure. The windows and apple stages are the
 # exceptions: ci-checks.yml's windows-check job and its macOS run already own
 # that compile and lint truth authoritatively, so a contributor without the
@@ -481,10 +487,21 @@ cross_check() {
 # gate by its process group leaves it running. It idles out after four hours,
 # not ten minutes, so an idle exit during a run is practically out of reach and
 # it still goes away overnight. Where no setsid exists it starts as it would
-# otherwise.
+# otherwise. Inside the gate's namespace the wrapper never starts one: a
+# server started there would keep that namespace's read-only home directory
+# while it serves every seat's compiles, so a compile there that finds no
+# server runs the compiler itself.
 write_cache_wrapper() {
     cat >"$1" <<'WRAPPER'
 #!/usr/bin/env bash
+if [ -n "${RWV_GATE_ISOLATED:-}" ]; then
+    if [ -n "${SCCACHE_SERVER_UDS:-}" ]; then
+        [ -S "$SCCACHE_SERVER_UDS" ] || exec "$@"
+    elif ! (exec 3<>"/dev/tcp/127.0.0.1/${SCCACHE_SERVER_PORT:-4226}") 2>/dev/null; then
+        exec "$@"
+    fi
+    exec "$RWV_CACHE_BIN" "$@"
+fi
 (
     exec 200>&-
     cd / || exit 0
@@ -570,6 +587,87 @@ outermost_tmpdir() {
     printf '%s' "$dir"
 }
 
+# The outer namespace maps the user to root only to mount. The suite runs in a
+# nested one as the user's own uid: as root there it would hold
+# CAP_DAC_OVERRIDE over the user's files, and every test that makes a file
+# unreadable would read it. A directory outside the home directory gets no
+# bind, since a user namespace cannot remount an inherited read-only mount rw.
+unset RWV_GATE_ISOLATED
+gate_isolation=""
+isolation_home=""
+isolation_dirs=()
+ISOLATION_SETUP='
+set -e
+home=$1 uid=$2 gid=$3
+shift 3
+mount --rbind -o ro=recursive "$home" "$home"
+while [ "$1" != -- ]; do
+    mount --bind "$1" "$1"
+    mount -o remount,bind,rw "$1"
+    shift
+done
+shift
+exec unshare -U --map-user="$uid" --map-group="$gid" -- "$@"
+'
+
+isolation_off() {
+    gate_isolation=off
+    printf 'NOTICE: gate isolation is off, so the suite can write anywhere this user can: %s\n' "$1" >&2
+}
+
+isolation_under_home() {
+    local dir
+    for dir in "$@"; do
+        mkdir -p "$dir"
+        dir="$(cd -P "$dir" && pwd)"
+        case "$dir/" in
+            "$isolation_home"/*) printf '%s\n' "$dir" ;;
+        esac
+    done
+}
+
+isolated() {
+    local scratch="$1" metadata root target failed dir binds=()
+    shift
+    if [ -z "$gate_isolation" ]; then
+        if [ "$(uname -s)" != Linux ]; then
+            isolation_off "mount namespaces are Linux's, and this host is $(uname -s)"
+        elif ! command -v unshare >/dev/null 2>&1; then
+            isolation_off "unshare is not on PATH"
+        elif [ -z "${HOME:-}" ] || [ ! -d "$HOME" ] || [ "$(cd -P "$HOME" && pwd)" = / ]; then
+            isolation_off "HOME (${HOME:-unset}) is not a directory below /"
+        else
+            isolation_home="$(cd -P "$HOME" && pwd)"
+            metadata="$(cargo metadata --format-version 1 --no-deps --offline)" || metadata=""
+            root="" target=""
+            [[ "$metadata" =~ \"workspace_root\":\"([^\"]*)\" ]] && root="${BASH_REMATCH[1]}"
+            [[ "$metadata" =~ \"target_directory\":\"([^\"]*)\" ]] && target="${BASH_REMATCH[1]}"
+            if [ -z "$root" ] || [ -z "$target" ]; then
+                isolation_off "\`cargo metadata\` named no workspace root or target directory to leave writable"
+            else
+                while IFS= read -r dir; do
+                    isolation_dirs+=("$dir")
+                done < <(isolation_under_home "$root" "$target" "${CARGO_HOME:-$HOME/.cargo}")
+                if failed="$(unshare -Ur -m -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${isolation_dirs[@]+"${isolation_dirs[@]}"} -- true 2>&1)"; then
+                    gate_isolation=on
+                    printf 'gate isolation: the suite runs with %s read-only but for %s and its stage'"'"'s temp dir\n' "$isolation_home" "$(join_by_comma ${isolation_dirs[@]+"${isolation_dirs[@]}"})"
+                else
+                    isolation_off "a user and mount namespace could not be set up here: ${failed%%$'\n'*}"
+                fi
+            fi
+        fi
+    fi
+    if [ "$gate_isolation" = on ]; then
+        binds=(${isolation_dirs[@]+"${isolation_dirs[@]}"})
+        while IFS= read -r dir; do
+            binds+=("$dir")
+        done < <(isolation_under_home "$scratch")
+        RWV_GATE_ISOLATED=1 unshare -Ur -m -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "$@"
+    else
+        "$@"
+    fi
+}
+
 with_symlinked_tmpdir() {
     local base gate_tmp status=0 wrapped=0 original_wrapper had_wrapper="${RUSTC_WRAPPER+set}"
     local previous_wrapper="${RUSTC_WRAPPER:-}"
@@ -588,11 +686,11 @@ with_symlinked_tmpdir() {
     mkdir "$gate_tmp/real"
     if ln -s "$gate_tmp/real" "$gate_tmp/link" 2>/dev/null && [ -L "$gate_tmp/link" ]; then
         printf 'TMPDIR=%s (a symlink to %s), RUST_TEST_THREADS=%s\n' "$gate_tmp/link" "$gate_tmp/real" "$RUST_TEST_THREADS"
-        TMPDIR="$gate_tmp/link" "$@" || status=$?
+        TMPDIR="$gate_tmp/link" isolated "$gate_tmp" "$@" || status=$?
     else
         printf 'RUST_TEST_THREADS=%s\n' "$RUST_TEST_THREADS"
         printf 'NOTICE: this host made no symlink, so TMPDIR is not behind one: a test comparing a path rwv resolved with one spelled from the raw temp root is unchecked here\n' >&2
-        "$@" || status=$?
+        isolated "$gate_tmp" "$@" || status=$?
     fi
     if [ "$wrapped" = 1 ]; then
         if [ -n "$had_wrapper" ]; then
