@@ -626,9 +626,21 @@ isolation_under_home() {
     done
 }
 
+STAGE_ENV_ALLOWED=(
+    PATH HOME TMPDIR RUST_TEST_THREADS
+    CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_TARGET_DIR CARGO_INCREMENTAL
+    RUSTC_WRAPPER RWV_CACHE_BIN RWV_CACHE_TMPDIR SCCACHE_SERVER_PORT SCCACHE_SERVER_UDS
+)
+
 isolated() {
-    local scratch="$1" metadata root target failed dir binds=()
+    local scratch="$1" metadata root target failed dir binds=() cleared=(env -i) var
     shift
+    for var in "${STAGE_ENV_ALLOWED[@]}"; do
+        [ -n "${!var+set}" ] && cleared+=("$var=${!var}")
+    done
+    while IFS= read -r var; do
+        cleared+=("$var=${!var}")
+    done < <(compgen -e CI_LOCAL_TEST_)
     if [ -z "$gate_isolation" ]; then
         if [ "$(uname -s)" != Linux ]; then
             isolation_off "mount namespaces are Linux's, and this host is $(uname -s)"
@@ -662,9 +674,9 @@ isolated() {
         while IFS= read -r dir; do
             binds+=("$dir")
         done < <(isolation_under_home "$scratch")
-        RWV_GATE_ISOLATED=1 unshare -Ur -m -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "$@"
+        unshare -Ur -m -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "${cleared[@]}" RWV_GATE_ISOLATED=1 "$@"
     else
-        "$@"
+        "${cleared[@]}" "$@"
     fi
 }
 

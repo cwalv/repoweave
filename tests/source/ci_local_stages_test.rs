@@ -3220,3 +3220,58 @@ fn a_compile_inside_the_namespace_never_starts_a_cache_server() {
     );
     drop(listener);
 }
+
+/// What a test stage's command sees of the environment is the gate's
+/// allowlist, not the caller's: a git or XDG variable set where the gate was
+/// started does not reach it, whether or not the namespace is on.
+#[test]
+fn a_variable_the_gate_was_started_with_does_not_reach_a_test_stage() {
+    const PRINTS_ITS_ENV: &str = "#!/bin/sh\n\
+printf 'STUB_CARGO: %s\\n' \"$*\"\n\
+env | sed 's/^/SEEN: /'\n";
+    for refused in [true, false] {
+        let stubs = if refused {
+            stub_bin_dir()
+        } else {
+            common::tempdir().expect("tempdir")
+        };
+        write_cargo_stub(stubs.path(), PRINTS_ITS_ENV);
+        let home = common::tempdir().expect("tempdir");
+        let checkout = home.path().join("checkout");
+        std::fs::create_dir(&checkout).unwrap();
+        let handed = common::tempdir().expect("tempdir");
+        let out = run_ci_local(
+            &checkout,
+            stubs.path(),
+            &["--stages=no-test-pause"],
+            &[
+                ("HOME", home.path().to_str().unwrap()),
+                ("TMPDIR", handed.path().to_str().unwrap()),
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("XDG_CONFIG_HOME", "/caller/xdg"),
+                ("GIT_AUTHOR_NAME", "Caller Identity"),
+            ],
+        );
+        let stdout = stdout_of(&out);
+        assert!(out.status.success(), "{stdout}\n{}", stderr_of(&out));
+        let seen: Vec<&str> = stdout
+            .lines()
+            .filter_map(|l| l.strip_prefix("SEEN: "))
+            .collect();
+        assert!(
+            seen.iter().any(|v| v.starts_with("TMPDIR=")),
+            "the stage must still see the allowlist (refused: {refused})"
+        );
+        for leaked in [
+            "GIT_CONFIG_NOSYSTEM=",
+            "XDG_CONFIG_HOME=",
+            "GIT_AUTHOR_NAME=",
+        ] {
+            let reached: Vec<&&str> = seen.iter().filter(|v| v.starts_with(leaked)).collect();
+            assert!(
+                reached.is_empty(),
+                "the caller's {reached:?} reached the stage (refused: {refused})"
+            );
+        }
+    }
+}
