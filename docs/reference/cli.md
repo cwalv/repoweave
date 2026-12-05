@@ -670,7 +670,7 @@ A merge the driver does not settle — a pin diverged under one branch, or a mem
 
 rwv's own merges and replays (`rwv pull`, `rwv sync`) do not run the driver: they settle `rwv.lock` themselves and commit their own relock.
 
-A project repo whose attribute line is absent or names a driver other than the lock merge driver (`merge=rwv-ours`, `merge=ours`), or whose config does not name the command or still defines `merge.rwv-ours.driver`, is refused with `missing-lock-merge-driver` by every verb that writes the project repo or its lock, before it writes anything; `rwv doctor --fix` migrates it, committing only the attribute line.
+A project repo whose attribute line is absent or names another driver (`merge=ours` among them), or whose config does not name the command, is refused with `missing-lock-merge-driver` by every verb that writes the project repo or its lock, before it writes anything; `rwv doctor --fix` sets the driver up, committing only the attribute line. The driver an earlier release wrote, `merge=rwv-ours` or a `merge.rwv-ours.driver` definition, is `unmigrated` / `lock-driver`, refused the same way and migrated by `rwv doctor --migrate`.
 
 ### `rwv push [...]`
 

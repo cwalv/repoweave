@@ -211,8 +211,8 @@ impl Arm {
                 refused_by: "every verb that reads the project's `rwv.toml`",
             },
             Arm::LockDriver => &ArmEntry {
-                state: "`.gitattributes` assigns `rwv.lock` `merge=rwv-ours` or `merge=ours`, or \
-                        the clone's config defines `merge.rwv-ours` for it.",
+                state: "`.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's \
+                        config defines `merge.rwv-ours` for it.",
                 why: "That driver kept one side of every lock merge, so the lock lost the \
                       other side's pins. The `rwv-lock` driver merges pins three-way.",
                 effect: "Replaces the lock's line in HEAD's `.gitattributes` with `rwv.lock \

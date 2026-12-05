@@ -86,11 +86,14 @@ from. The shape:
 
 `parent` is `primary` when the workweave was created from the primary
 weave, and the parent-workweave path when the workweave was created from
-inside another workweave. A legacy marker — YAML, or missing `parent` or
-`name` — is refused at read rather than backfilled silently, unless the
-project's index lists the workweave, from which the first verb run inside it
-writes the marker again; `rwv doctor --fix` migrates it to the current JSON
-shape.
+inside another workweave. A marker that is not a current JSON marker is
+refused at read rather than backfilled silently. One that lacks only `name`,
+as rwv 0.25.0 and earlier wrote it, is `unmigrated` `marker-name`: every verb
+run inside the workweave refuses, naming `rwv doctor --migrate`, which writes
+the name the project's workweave index records for the directory. Any other,
+YAML or missing `parent`, is damaged, and the directory is adopted in place by
+`rwv workweave create <name> --project <project> --dir <workweave>`, run in
+the primary.
 
 Tool-tracked parentage is what makes two operations safe to run without
 an explicit target:

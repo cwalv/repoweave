@@ -249,11 +249,12 @@ as `weave-root-identity-conflict`.
   the pointer is provably the redundant copy. `--fix` deletes `.rwv-active`
   and leaves the marker.
 - **`marker-unverifiable`** — the marker itself cannot witness what it
-  claims: unreadable, missing the required `parent` or `name` field (a legacy marker),
+  claims: unreadable, missing the required `parent` or `name` field,
   or naming a `primary:` that verifies as no workspace at all. Report-only —
   a marker that cannot prove its own claim cannot prove which file is the
-  stray either. Never auto-fixed: repairing the marker (`rwv doctor --fix`
-  migrates a legacy one; a dangling or unreadable one needs a hand edit) is a
+  stray either. Never auto-fixed: repairing the marker (`rwv doctor --migrate`
+  names one an earlier release wrote without its `name`; a dangling or
+  unreadable one needs a hand edit) is a
   separate step from clearing the pointer.
 - **`unwitnessed`** — the marker parses and verifies, but names a different
   primary, or names this primary with no registry entry pointing back at this
@@ -365,12 +366,13 @@ rwv doctor --fix
 ## Common errors
 
 - *missing-lock-merge-driver* on a project repo — the checked-out commit's
-  `.gitattributes` lacks `rwv.lock merge=rwv-lock` or names a driver an
-  earlier release wrote (`merge=rwv-ours`, `merge=ours`), or the clone's
-  config does not name `rwv lock --merge-driver %O %A %B` or still defines
-  `merge.rwv-ours.driver`. Run `rwv doctor --fix`: it rewrites the line,
-  committing only that (declining while an
-  operation is in progress), and replaces the config.
+  `.gitattributes` lacks `rwv.lock merge=rwv-lock` (a `merge=ours` line
+  counts as lacking it), or the clone's config does not name
+  `rwv lock --merge-driver %O %A %B`. Run `rwv doctor --fix`: it writes the
+  line, committing only that (declining while an operation is in progress),
+  and sets up the config. The driver an earlier release wrote,
+  `merge=rwv-ours` or `merge.rwv-ours.driver`, is *unmigrated* `lock-driver`
+  instead, migrated by `rwv doctor --migrate`.
 - *phantom-merge-driver* — a `.gitattributes` line in a managed repo assigns
   an `rwv-`-prefixed merge driver rwv does not define. Git resolves
   `merge=<name>` through `merge.<name>.driver` config and falls back to a

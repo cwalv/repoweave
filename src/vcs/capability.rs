@@ -95,7 +95,7 @@ pub trait MergeDriver: Send + Sync {
     ///
     /// For git: `merge` as `check-attr` reads it, `rwv-lock` for `rwv.lock`,
     /// and `merge.rwv-lock.driver` naming `rwv lock --merge-driver %O %A %B`.
-    /// `rwv-ours` or `ours`, a local `merge.rwv-ours.*` entry, or
+    /// `rwv-ours`, a local `merge.rwv-ours.*` entry, or
     /// `merge.rwv-lock.driver` naming another command, is superseded.
     fn state(&self, c: &Checkout) -> Result<LockDriverSetup, VcsError>;
 

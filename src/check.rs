@@ -2205,13 +2205,13 @@ pub enum WeaveRootIdentityConflictKind<P> {
         workweave_name: WorkweaveName,
     },
     /// The marker itself cannot witness the identity it claims — unreadable,
-    /// legacy (YAML, or missing `parent:`), or naming a `primary:` that
+    /// missing a required field, or naming a `primary:` that
     /// verifies as no workspace at all. `observe_root` classifies a root like this
     /// `MarkerUnverifiable` rather than `Disputed` even with `.rwv-active`
     /// present alongside: a marker that cannot prove its own claim cannot
     /// prove which of the two files is the stray either, so this is
     /// report-only for the same reason `Unwitnessed` is. Never auto-fixed —
-    /// repairing the marker (`rwv doctor --fix` migrates a legacy one; a
+    /// repairing the marker (`rwv doctor --migrate` names a nameless one; a
     /// dangling or unreadable one needs a hand edit) is a separate step from
     /// clearing a pointer whose redundancy the marker cannot yet vouch for.
     MarkerUnverifiable {

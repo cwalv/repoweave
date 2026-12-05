@@ -774,7 +774,7 @@ State an earlier release wrote, which this release does not read until `rwv doct
 
 #### `lock-driver`
 
-**Error. Migrated by `rwv doctor --migrate`.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours` or `merge=ours`, or the clone's config defines `merge.rwv-ours` for it. See [`lock-driver`](./migrations.md#lock-driver).
+**Error. Migrated by `rwv doctor --migrate`.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's config defines `merge.rwv-ours` for it. See [`lock-driver`](./migrations.md#lock-driver).
 
 #### `digests-format`
 

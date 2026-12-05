@@ -81,7 +81,7 @@ left anywhere in the weave.
 
 **Written by** rwv 0.13.0 to 0.25.0. **Waits on** nothing.
 
-**State.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours` or `merge=ours`, or the clone's config defines `merge.rwv-ours` for it.
+**State.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's config defines `merge.rwv-ours` for it.
 
 **Why it changed.** That driver kept one side of every lock merge, so the lock lost the other side's pins. The `rwv-lock` driver merges pins three-way.
 
