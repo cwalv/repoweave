@@ -1994,6 +1994,7 @@ every_scenario!(
     ),
     continue_refuses_a_target_moved_while_stopped(scenarios::MovedWhileStopped::RefGone),
     continue_refuses_a_target_moved_while_stopped(scenarios::MovedWhileStopped::RefMovedOn),
+    continue_refuses_a_staged_table_below_the_floor,
     a_receiving_branch_moved_as_a_ref_loses_its_race(scenarios::RefRace::Advanced),
     a_receiving_branch_moved_as_a_ref_loses_its_race(scenarios::RefRace::Rewound),
     a_receiving_branch_moved_as_a_ref_loses_its_race(scenarios::RefRace::CheckedOut),
