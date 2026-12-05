@@ -156,19 +156,39 @@ fn activate_materialize_and_workweave_create_report_a_missing_managed_file_alike
     let create = run(&["workweave", "create", "--project", "myapp", "feat"], &ws);
 
     let seat = common::under(tmp.path(), ".workweaves/myapp--feat");
+    let in_seat = format!(
+        "rwv -C {} doctor --fix",
+        repoweave::path_spelling::command_word(&seat)
+    );
     let reports = [
-        ("rwv activate", &activate, common::under(&ws, file)),
-        ("rwv materialize", &materialize, common::under(&ws, file)),
-        ("rwv workweave create", &create, common::under(&seat, file)),
+        (
+            "rwv activate",
+            &activate,
+            common::under(&ws, file),
+            "rwv doctor --fix",
+        ),
+        (
+            "rwv materialize",
+            &materialize,
+            common::under(&ws, file),
+            "rwv doctor --fix",
+        ),
+        (
+            "rwv workweave create",
+            &create,
+            common::under(&seat, file),
+            in_seat.as_str(),
+        ),
     ];
-    let expected_shape =
-        "[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file \
-                          missing: <path>; run rwv doctor --fix to regenerate";
-    for (verb, run, path) in reports {
+    for (verb, run, path, repair) in reports {
         let (shape, named) = the_missing_file_line(verb, run);
         assert_eq!(
-            shape, expected_shape,
-            "`{verb}` words the report differently"
+            shape,
+            format!(
+                "[warning: managed-file-missing] vscode-workspace: vscode-workspace managed \
+                 file missing: <path>; run {repair} to regenerate"
+            ),
+            "`{verb}` words the report differently, or names the repair for another workspace"
         );
         assert_eq!(
             named,

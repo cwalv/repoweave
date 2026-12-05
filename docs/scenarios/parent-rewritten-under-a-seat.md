@@ -12,7 +12,7 @@ parent as it now stands, in one step, as an operation I can abort.
 $ rwv workweave create --project app parent
 workweave parent: <sandbox>/.workweaves/app--parent
 rwv workweave create: files of 1 member(s): <placed>
-[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--parent/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
+[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--parent/projects/app/app.code-workspace; run rwv -C <sandbox>/.workweaves/app--parent doctor --fix to regenerate
 rwv workweave create: target-recorded: app--parent lands into main
 $ git add parent.txt
 $ git commit -q -m 'parent: first'
@@ -22,7 +22,7 @@ Committed rwv.lock
 $ rwv workweave create --project app seat
 workweave seat: <sandbox>/.workweaves/app--seat
 rwv workweave create: files of 1 member(s): <placed>
-[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--seat/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
+[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--seat/projects/app/app.code-workspace; run rwv -C <sandbox>/.workweaves/app--seat doctor --fix to regenerate
 rwv workweave create: target-recorded: app--seat lands into app--parent
 $ git add seat.txt
 $ git commit -q -m 'seat: mine'
