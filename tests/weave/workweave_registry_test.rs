@@ -1124,11 +1124,12 @@ fn one_doctor_migrate_names_every_workweave_from_the_index_an_earlier_release_ke
     }
 }
 
-/// A workweave an earlier release left that no index records is no site of
-/// `--migrate`: one run migrates the rest, the index included, and exits 0,
-/// and plain `rwv doctor` reports the root with the verb that names it.
+/// A workweave an earlier release left that no index records is withheld by
+/// `--migrate`: one run migrates the rest, the index included, lists it with
+/// the verb that names it, and fails; plain `rwv doctor` reports the root
+/// with the same verb, and not as unmigrated state.
 #[test]
-fn a_workweave_no_record_names_is_left_standing_while_the_rest_migrates() {
+fn a_workweave_no_record_names_is_withheld_while_the_rest_migrates() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path(), "web-app");
     let dirs = weave_an_earlier_release_left(&ws, tmp.path(), &["ww", "nest"]);
@@ -1139,7 +1140,17 @@ fn a_workweave_no_record_names_is_left_standing_while_the_rest_migrates() {
         .current_dir(&ws)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    let printed = String::from_utf8_lossy(&out.stdout);
+    let withheld = printed
+        .lines()
+        .skip_while(|line| !line.starts_with("[withheld] marker-name: "))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no withheld marker-name line:\n{printed}"));
+    assert!(
+        withheld.contains("workweave create <name> --project web-app --dir"),
+        "{withheld}"
+    );
     assert_eq!(marker_name(far), None);
     assert_eq!(marker_name(&dirs[0]).as_deref(), Some("ww"));
     assert_eq!(marker_name(&dirs[2]).as_deref(), Some("nest"));
