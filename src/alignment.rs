@@ -2036,6 +2036,24 @@ impl Aligner {
         Ok(())
     }
 
+    /// [`Self::report_record_change`] for a run that stores the new record:
+    /// the change as a fact, then that it is accepted.
+    pub fn report_accepted_record_change(
+        &self,
+        views: &crate::views::Views,
+        verb: &'static str,
+    ) -> anyhow::Result<()> {
+        let (Some(line), Some((branch, _))) = (self.record_change_line(views, verb)?, &self.record)
+        else {
+            return Ok(());
+        };
+        let mut report = crate::diagnosis::Report::default();
+        report.add(line);
+        eprint!("{}", report.without_choices().render_completed(verb));
+        eprintln!("rwv {verb}: accepted the new record of '{branch}'");
+        Ok(())
+    }
+
     /// The pointer state after members were aligned for the checked-out
     /// branch.
     pub fn next_state(&self, manifest: &Manifest) -> WorkspaceState {

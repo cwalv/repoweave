@@ -414,7 +414,8 @@ fn a_one_run_sync_target_takes_its_members_in_too() {
 /// `w1` with `w2` made inside it, holding nothing of its own; `main` moves;
 /// `w1` lands with `--retire`. `w2`'s sync refuses the record the retire
 /// wrote, and offers no restore of the old one, whose target is gone; its
-/// one choice runs, and the sync after it follows `main`.
+/// one choice runs, saying the change once and that it is accepted, and
+/// the sync after it follows `main`.
 #[test]
 fn a_retired_parents_dependent_is_offered_no_record_naming_it() {
     let mut steps = vec![linear(), create("w1")];
@@ -436,7 +437,14 @@ fn a_retired_parents_dependent_is_offered_no_record_naming_it() {
             .expect(Exit::refuses(Repo::Proj, State::TargetRecordChanged))
             .claim(Claim::OutputLacks("set-mode"))
             .claim(Claim::LocalStateUnchanged(ww("w2"))),
-        Step::rwv_printed_exactly(&ww("w2"), "rwv update").expect(Exit::Succeeds),
+        Step::rwv_printed_exactly(&ww("w2"), "rwv update")
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("record changed (w2)"))
+            .claim(Claim::OutputContains("accepted the new record of 'w2'"))
+            .claim(Claim::OutputLacks("next:")),
+        Step::rwv(&ww("w2"), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("record changed")),
         Step::rwv(&ww("w2"), &["sync"])
             .expect(Exit::Succeeds)
             .claim(Claim::Contains {

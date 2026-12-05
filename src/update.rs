@@ -612,8 +612,12 @@ fn update_members_for(
                 .push(PlacementOutput::new(rp, dir, *files));
         }
     }
-    aligner.report_record_change(views, flavor.verb)?;
-    if aligned.failures.is_empty() && created.is_ok() && selection.stores_state() {
+    let accepting = aligned.failures.is_empty() && created.is_ok() && selection.stores_state();
+    match accepting {
+        true => aligner.report_accepted_record_change(views, flavor.verb)?,
+        false => aligner.report_record_change(views, flavor.verb)?,
+    }
+    if accepting {
         let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
         let standing = crate::entry_report::report(
             views,
