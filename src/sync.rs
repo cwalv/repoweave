@@ -2207,7 +2207,9 @@ impl RemovalCause<'_> {
                 "remove the checkout with `{}`",
                 remove_delete_line(workspace, repo)
             ),
-            Self::RemoveDelete { .. } => format!("re-run `rwv member remove {repo} --delete`"),
+            Self::RemoveDelete { .. } => {
+                format!("re-run `{}`", remove_delete_line(workspace, repo))
+            }
             Self::WorkweaveDelete(name) => format!(
                 "re-run `{}`",
                 crate::workspace::rwv_line(workspace, &format!("workweave delete {name}"))
@@ -2462,7 +2464,15 @@ pub(crate) fn plan_checkout_removal(
         .map(|view| view.reported_paths())
         .with_context(|| format!("{repo_path}: {dropped}, but its status could not be read"))
         .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
-    let removes_store = matches!(ctx.checkout, Checkout::Primary { .. });
+    let removes_store = match &ctx.checkout {
+        Checkout::Primary { .. } => true,
+        Checkout::Workweave { .. } => {
+            matches!(cause, RemovalCause::RemoveDelete { .. })
+                && !ctx.primary_path().join(repo_path.as_path()).exists()
+                && crate::workweave::resolved_worktree_parent(vcs, views, &dest, &dest)
+                    == CanonicalPath::of(&dest)
+        }
+    };
     if let Some(judging) = (!dirty.is_empty())
         .then(|| crate::diagnosis::dirty_beside_drift(vcs, views, repo_path, &dest, dirty))
         .flatten()
@@ -2566,6 +2576,15 @@ pub(crate) fn plan_checkout_removal(
                 // compare the checkout against the store its refs live in.
                 // The fallback is `dest` itself, which makes an unresolvable
                 // store refuse rather than be assumed linked.
+                if removes_store {
+                    return Ok(CheckoutRemoval(
+                        Removal::Store {
+                            judged: JudgedTree::read(vcs, &dest),
+                            dest: dest.clone(),
+                        },
+                        dest,
+                    ));
+                }
                 let store = crate::workweave::resolved_worktree_parent(vcs, views, &dest, &dest);
                 if store == CanonicalPath::of(&dest) {
                     crate::refuse!(

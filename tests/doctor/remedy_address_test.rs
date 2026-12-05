@@ -166,3 +166,97 @@ fn the_fix_printed_for_a_seats_writable_reference_settles_the_seats_files_only()
     );
     assert_eq!(lock(primary), primary_lock, "the primary's lock changed");
 }
+
+const ORPHAN: &str = "github/o/orphan";
+
+/// A clone of the owned member's remote at [`ORPHAN`] in the seat, which no
+/// project lists.
+fn orphan_in(w: &common::PushWorkspace, seat: &Path) -> PathBuf {
+    let (_, bare) = w
+        .manifest_bares
+        .iter()
+        .find(|(path, _)| path == OWNED)
+        .unwrap();
+    let orphan = seat.join(ORPHAN);
+    common::git_in(
+        seat,
+        &[
+            "clone",
+            "--quiet",
+            bare.to_str().unwrap(),
+            orphan.to_str().unwrap(),
+        ],
+    );
+    orphan
+}
+
+fn manifest(workspace: &Path) -> String {
+    std::fs::read_to_string(workspace.join("projects").join(PROJECT).join("rwv.toml")).unwrap()
+}
+
+#[test]
+fn the_remove_printed_for_an_orphaned_clone_in_a_seat_removes_it_as_printed() {
+    let (w, seat) = weave();
+    let primary = &w.workspace;
+    let orphan = orphan_in(&w, &seat);
+    let (primary_manifest, primary_lock) = (manifest(primary), lock(primary));
+
+    let report = doctor_all(primary);
+    let remove = printed_command(&report, "orphaned-clone]", ORPHAN, " --delete");
+    let out = run_from(primary, &remove);
+
+    assert!(
+        out.status.success(),
+        "{remove:?}: {}",
+        common::cli::describe(&out)
+    );
+    assert!(
+        !orphan.exists(),
+        "the printed line left {}",
+        orphan.display()
+    );
+    assert_eq!(
+        (manifest(primary), lock(primary)),
+        (primary_manifest, primary_lock),
+        "the line printed for the seat's orphan changed the primary's project"
+    );
+}
+
+#[test]
+fn an_orphaned_clone_holding_what_no_remote_has_is_kept_until_the_printed_discard() {
+    let (w, seat) = weave();
+    let primary = &w.workspace;
+    let orphan = orphan_in(&w, &seat);
+    common::git_in(&orphan, &["commit", "--allow-empty", "-m", "only here"]);
+
+    let report = doctor_all(primary);
+    let remove = printed_command(&report, "orphaned-clone]", ORPHAN, " --delete");
+    let refused = run_from(primary, &remove);
+    assert!(
+        !refused.status.success(),
+        "{}",
+        common::cli::describe(&refused)
+    );
+    assert!(
+        orphan.exists(),
+        "a commit no remote holds went with the clone"
+    );
+
+    let discard = printed_command(
+        &report,
+        "orphaned-clone]",
+        ORPHAN,
+        " --delete --discard-unpublished",
+    );
+    let out = run_from(primary, &discard);
+    assert!(
+        out.status.success(),
+        "{discard:?}: {}",
+        common::cli::describe(&out)
+    );
+    assert!(
+        !orphan.exists(),
+        "the printed discard left {}",
+        orphan.display()
+    );
+}
