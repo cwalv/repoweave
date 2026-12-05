@@ -491,7 +491,7 @@ fn pin_by_name(project: &Path, ws: &Path) {
         "repositories": {
             member.as_str(): {
                 "type": "git",
-                "url": format!("file://{}", common::url_path(&ws.join(&member))),
+                "url": format!("file://{}", common::url_path(ws.join(&member))),
                 "version": "main",
             }
         }
