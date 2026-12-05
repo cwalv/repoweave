@@ -309,3 +309,46 @@ fn unsetting_install_restores_the_hook() {
     let run = weave.ok(&["materialize"]);
     assert!(weave.uv_ran(), "the default runs the hook:\n{}", run.text);
 }
+
+fn files_outside_git(dir: &Path, except: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            let kind = entry.file_type().unwrap();
+            if path.file_name().is_some_and(|name| name == ".git") || path == except {
+                continue;
+            }
+            if kind.is_dir() {
+                stack.push(path);
+            } else {
+                files.push((path.clone(), std::fs::read(&path).unwrap_or_default()));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Rewriting an earlier release's flat digests ledger runs no install hook and
+/// writes nothing but the ledger.
+#[test]
+fn a_digests_ledger_migration_runs_no_install_hook() {
+    let weave = Weave::new();
+    weave.ok(&["materialize"]);
+    assert!(weave.uv_ran(), "fixture: materialize runs the hook");
+
+    let ledger = weave.ws.join("projects/app/.rwv-owned-digests");
+    std::fs::write(&ledger, "{\n  \"uv.lock\": \"sha256:0123\"\n}").unwrap();
+    let before = files_outside_git(&weave.ws, &ledger);
+
+    let migrated = weave.ok(&["doctor", "--migrate"]);
+    assert!(
+        migrated.text.contains("[migrated] digests-format"),
+        "{}",
+        migrated.text
+    );
+    assert!(!weave.uv_ran(), "no hook ran:\n{}", migrated.text);
+    assert_eq!(files_outside_git(&weave.ws, &ledger), before);
+}

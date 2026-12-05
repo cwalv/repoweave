@@ -184,6 +184,43 @@ fn an_operation_record_with_no_schema_prints_the_discard_line_and_the_verbs_refu
     assert!(migrate(&w.root).status.success());
 }
 
+/// Each schema an earlier release wrote a record in, 9 the one 0.27 wrote, is
+/// the same choice as a record with none.
+#[test]
+fn an_operation_record_in_an_earlier_releases_schema_is_the_same_choice() {
+    for schema in [8, 9] {
+        let w = weave();
+        let record = w.seat.join(".rwv-op");
+        let held = old_record("1779769917405921588").replacen(
+            '{',
+            &format!("{{\"schema\": {schema}, "),
+            1,
+        );
+        std::fs::write(&record, held).unwrap();
+
+        let refused = rwv_at(&w.seat, &["abort"]);
+        let text = said(&refused);
+        assert!(
+            !refused.status.success() && text.contains("unmigrated op-record-schema"),
+            "schema {schema}: {text}"
+        );
+
+        let out = migrate(&w.root);
+        let text = said(&out);
+        let discard = format!(
+            "rwv -C {} abort --discard-unreadable-record",
+            repoweave::path_spelling::command_word(&w.seat)
+        );
+        assert!(
+            !out.status.success()
+                && text.contains("[choice] op-record-schema")
+                && text.contains(&discard),
+            "schema {schema}: {text}"
+        );
+        assert!(record.exists());
+    }
+}
+
 #[test]
 fn a_lease_with_no_schema_is_the_same_choice() {
     let w = weave();
@@ -428,6 +465,28 @@ fn branches_with_no_record_are_recorded_from_the_primary_and_the_indexes_parents
         record(&nested).contains(&seat),
         "the nested seat lands into its parent's branch"
     );
+}
+
+#[test]
+fn a_branch_no_workspace_stands_on_is_left_unrecorded() {
+    let w = weave();
+    common::git_in(&w.project, &["branch", "stray"]);
+    unrecord_branches(&w);
+
+    let out = succeeded(migrate(&w.root));
+    let text = said(&out);
+    assert_eq!(
+        text.matches("[migrated] branch-records").count(),
+        3,
+        "{text}"
+    );
+    assert!(!text.contains("stray"), "{text}");
+    let recorded = common::git_in(&w.project, &["ls-tree", "--name-only", "rwv-records"]);
+    assert!(
+        recorded.lines().any(|name| name == branch_of(&w.seat)),
+        "{recorded}"
+    );
+    assert!(!recorded.lines().any(|name| name == "stray"), "{recorded}");
 }
 
 #[test]

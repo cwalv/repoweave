@@ -290,7 +290,7 @@ impl Arm {
                 effect: "Prints the line that sets it, `rwv -C <workspace> branch set-history --project <project> \
                          <linear|merge|ff-only>`, once every other arm has migrated what that \
                          verb reads, and runs nothing.",
-                refused_by: "`rwv sync`, `rwv land` and `rwv pull` onto the target",
+                refused_by: "`rwv sync` and `rwv land` onto the target",
             },
         }
     }

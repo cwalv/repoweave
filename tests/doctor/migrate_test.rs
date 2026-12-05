@@ -297,6 +297,39 @@ fn a_pre_flat_branch_refuses_below_the_floor_and_writes_nothing() {
     assert!(unmigrated_kinds(&ws).contains(&"below-floor".to_owned()));
 }
 
+/// Places that need different bridges list each bridge once, the oldest
+/// release first.
+#[test]
+fn two_bridges_are_listed_oldest_first() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    let manifest = ws.join("projects/docs-site/rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{text}\n[lock]\nmode = \"tag\"\n")).unwrap();
+    common::cli::succeed(
+        &[
+            "workweave",
+            "create",
+            "ww",
+            "--project",
+            "web-app",
+            "--detach",
+            "HEAD",
+        ],
+        &ws,
+    );
+    common::git_in(&ws.join("github/org/web-app"), &["branch", "web-app--ww/x"]);
+
+    let out = doctor(&ws, &["--migrate"]);
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    let at = |release: &str| {
+        let line = format!("install rwv {release} and run");
+        assert_eq!(refusal.matches(&line).count(), 1, "{refusal}");
+        refusal.find(&line).unwrap()
+    };
+    assert!(at("0.25.0") < at("0.27.2"), "{refusal}");
+}
+
 /// The floor sees a pre-flat branch in a weave still in the shape the bridge
 /// release left: index at its old path and the member keys it wrote.
 #[test]
