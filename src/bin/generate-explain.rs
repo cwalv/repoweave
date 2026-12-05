@@ -2764,7 +2764,8 @@ fn production_of<'a>(path: &Path, content: &'a str) -> &'a str {
 }
 
 /// Whether the module file `path` is declared as `#[cfg(test)] mod <name>;` by
-/// its parent module: `src/a/b.rs` by `src/a.rs` or `src/a/mod.rs`.
+/// its parent module: `src/a/b.rs` by `src/a.rs` or `src/a/mod.rs`, and
+/// `src/b.rs` by the crate root `src/lib.rs`.
 fn declared_by_cfg_test_mod(path: &Path) -> bool {
     let (Some(dir), Some(name)) = (path.parent(), path.file_stem().and_then(OsStr::to_str)) else {
         return false;
@@ -2775,6 +2776,7 @@ fn declared_by_cfg_test_mod(path: &Path) -> bool {
     let parents = [
         dir.with_file_name(format!("{parent_name}.rs")),
         dir.join("mod.rs"),
+        dir.join("lib.rs"),
     ];
     parents.iter().any(|parent| {
         let Ok(text) = fs::read_to_string(parent) else {
@@ -6656,6 +6658,31 @@ mod tests {
             "{undeclared:?}"
         );
         fs::write(src.join("a.rs"), "#[cfg(test)]\nmod a_tests;\n").unwrap();
+        let declared = check_env_input_reads(&src, &HashSet::new());
+        assert!(declared.is_empty(), "{declared:?}");
+    }
+
+    #[test]
+    fn a_file_the_crate_root_declares_cfg_test_is_not_production_to_the_env_scan() {
+        let tmp = crate::tempdir().expect("tempdir");
+        let src = tmp.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(
+            src.join("helpers.rs"),
+            "fn f() { let _ = std::env::var(\"TEST_ONLY\"); }\n",
+        )
+        .unwrap();
+        fs::write(src.join("lib.rs"), "mod helpers;\n").unwrap();
+        let undeclared = check_env_input_reads(&src, &HashSet::new());
+        assert!(
+            undeclared.iter().any(|e| e.contains("TEST_ONLY")),
+            "{undeclared:?}"
+        );
+        fs::write(
+            src.join("lib.rs"),
+            "#[cfg(test)]\npub(crate) mod helpers;\n",
+        )
+        .unwrap();
         let declared = check_env_input_reads(&src, &HashSet::new());
         assert!(declared.is_empty(), "{declared:?}");
     }

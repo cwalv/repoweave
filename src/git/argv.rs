@@ -178,9 +178,10 @@ pub(super) struct GitCommand {
 
 impl GitCommand {
     pub(super) fn new() -> GitCommand {
-        let mut command = Command::new("git");
+        #[cfg(not(test))]
+        let command = Command::new("git");
         #[cfg(test)]
-        crate::test_env::clear(&mut command);
+        let command = crate::test_env::command("git");
         GitCommand::over(command)
     }
 
