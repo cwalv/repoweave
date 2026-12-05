@@ -404,7 +404,8 @@ fn bridge_dirs(text: &str) -> Vec<PathBuf> {
 }
 
 fn same_dir(printed: &Path, expected: &Path) -> bool {
-    printed.canonicalize().ok() == expected.canonicalize().ok()
+    repoweave::path_spelling::resolve(printed).ok()
+        == repoweave::path_spelling::resolve(expected).ok()
 }
 
 /// Every surface that prints the bridge for state below the floor names the
