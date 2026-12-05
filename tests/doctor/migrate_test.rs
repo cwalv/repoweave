@@ -725,6 +725,12 @@ fn unname(tmp: &Path, ws: &Path, name: &str) -> PathBuf {
         serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
     held.as_object_mut().unwrap().remove("name");
     std::fs::write(&marker, serde_json::to_string_pretty(&held).unwrap()).unwrap();
+    unindex(ws, name);
+    marker
+}
+
+/// `ws`'s index for `web-app` made to record no workweave named `name`.
+fn unindex(ws: &Path, name: &str) {
     let index = ws.join("projects/web-app/.git/rwv-workweave-index");
     let mut listed: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&index).unwrap()).unwrap();
@@ -734,7 +740,6 @@ fn unname(tmp: &Path, ws: &Path, name: &str) -> PathBuf {
         .remove(name)
         .unwrap_or_else(|| panic!("the index records no {name}"));
     std::fs::write(&index, serde_json::to_string_pretty(&listed).unwrap()).unwrap();
-    marker
 }
 
 /// `--migrate` in `ws`, which fails listing one withheld `marker-name`
@@ -818,4 +823,58 @@ fn an_unindexed_nameless_nested_marker_is_adopted_under_its_own_parent() {
 
     let out = doctor(&ws, &["--migrate"]);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
+}
+
+/// A damaged marker that still records the parent its workweave was made
+/// from: the line `rwv doctor` prints to adopt the directory is addressed to
+/// that parent, and the workweave it adopts records it.
+#[test]
+fn a_damaged_nested_marker_is_adopted_under_the_parent_it_records() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
+    let parent = tmp.path().join(".workweaves/web-app--ww");
+    common::cli::succeed(
+        &["workweave", "create", "nest", "--project", "web-app"],
+        &parent,
+    );
+    let marker = tmp.path().join(".workweaves/web-app--nest/.rwv-workweave");
+    let mut held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    held.as_object_mut().unwrap().remove("primary");
+    std::fs::write(&marker, serde_json::to_string_pretty(&held).unwrap()).unwrap();
+    unindex(&ws, "nest");
+
+    let out = doctor(&ws, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let adopt = stdout
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("rwv ") && line.contains(" workweave create <name> "))
+        .unwrap_or_else(|| panic!("no adoption line:\n{}", common::cli::describe(&out)));
+    let args: Vec<&str> = adopt
+        .strip_prefix("rwv ")
+        .unwrap()
+        .split_whitespace()
+        .map(|arg| match arg {
+            "<name>" => "nest",
+            "<project>" => "web-app",
+            arg => arg,
+        })
+        .collect();
+    common::cli::succeed(&args, &ws);
+
+    let held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&marker).unwrap()).unwrap();
+    assert_eq!(
+        held["name"], "nest",
+        "the printed line adopts the workweave"
+    );
+    let recorded = PathBuf::from(held["parent"].as_str().unwrap());
+    assert!(
+        same_dir(&recorded, &parent),
+        "adopted under {}, not its parent {}",
+        recorded.display(),
+        parent.display()
+    );
 }

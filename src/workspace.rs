@@ -2407,12 +2407,20 @@ fn observe_marker(marker_path: &StatePath) -> MarkerPresence {
             project_hint,
         );
     }
+    let made_from = field("parent")
+        .or_else(|| field("primary"))
+        .map(PathBuf::from)
+        .or_else(|| match TreeStores::of(marker_path.dir()) {
+            TreeStores::Linked { weave } => weave,
+            TreeStores::Own => None,
+        })
+        .map_or_else(|| "<parent>".to_owned(), |dir| quoted(&dir));
     unreadable(
         format!(
             "{marker_path} is not a workweave marker this release reads. `rwv doctor --fix` \
              restores it where the project's workweave index lists {dir}; otherwise this \
              records the directory as workweave `<name>` and keeps what it holds:\n  \
-             rwv -C <parent> workweave create <name> --project <project> --dir {}",
+             rwv -C {made_from} workweave create <name> --project <project> --dir {}",
             quoted(marker_path.dir()),
             dir = marker_path.dir().display(),
         ),
