@@ -30,6 +30,7 @@ fn the_harness_can_compile_a_call_that_names_the_pen() {
             let key = vec!["packages".to_string()];
             let pen = doc.pen(&[key.clone()], &key, Some(&[]));
             let user = drift_issues(
+                Path::new("/p"),
                 "pnpm-workspaces",
                 Path::new("/p/pnpm-workspace.yaml"),
                 Pen::User,
@@ -37,6 +38,7 @@ fn the_harness_can_compile_a_call_that_names_the_pen() {
                 Remedy { user_held: "cut over", drift: "detail" },
             );
             let rwv = drift_issues(
+                Path::new("/p"),
                 "pnpm-workspaces",
                 Path::new("/p/pnpm-workspace.yaml"),
                 pen,
@@ -61,6 +63,7 @@ fn the_two_bool_call_no_longer_compiles() {
 
         pub fn old_shape() -> usize {
             drift_issues(
+                Path::new("/p"),
                 "pnpm-workspaces",
                 Path::new("/p/pnpm-workspace.yaml"),
                 false,
@@ -89,6 +92,7 @@ fn a_bool_is_not_a_pen() {
 
         pub fn flag() -> usize {
             drift_issues(
+                Path::new("/p"),
                 "pnpm-workspaces",
                 Path::new("/p/pnpm-workspace.yaml"),
                 true,
@@ -112,6 +116,7 @@ fn the_remedy_is_one_value_not_two_adjacent_strings() {
 
         pub fn strings() -> usize {
             drift_issues(
+                Path::new("/p"),
                 "pnpm-workspaces",
                 Path::new("/p/pnpm-workspace.yaml"),
                 Pen::User,
