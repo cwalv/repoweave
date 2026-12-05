@@ -202,7 +202,7 @@ fn a_deleted_canonical_clone_is_restored_by_update_then_the_workweave_checkout_i
         &printed,
         &[
             "`rwv update --project demo` at the primary weave",
-            "`rwv doctor --fix` there",
+            "`rwv doctor --all --fix` there",
         ],
     );
 
@@ -511,7 +511,7 @@ fn a_pin_lost_with_the_deleted_clone_is_given_up_under_consent_keeping_the_files
         &printed,
         &[
             "`rwv update --project demo`",
-            "`rwv doctor --fix` there",
+            "`rwv doctor --all --fix` there",
             "`--fix --abandon-lost-pins`",
         ],
     );

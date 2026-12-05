@@ -297,7 +297,7 @@ fn doctor_fix_removes_an_empty_projectless_directory() {
     let text = String::from_utf8_lossy(&before.stdout).into_owned();
     assert!(
         text.lines().any(|l| l.contains("scaffold")
-            && l.contains("it is empty, and `rwv doctor --fix` removes it")),
+            && l.contains("it is empty, and `rwv doctor --all --fix` removes it")),
         "{text}"
     );
 

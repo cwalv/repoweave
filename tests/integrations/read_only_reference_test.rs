@@ -941,11 +941,11 @@ fn a_settle_that_failed_is_retried_by_the_doctor_fix_the_verb_names() {
     let advised = common::assert_advised_repair_clears(
         &weave.primary,
         "member-permissions",
-        "rwv doctor --fix",
+        "rwv doctor --all --fix",
         &[],
         &weave.primary,
     );
 
-    assert_eq!(advised, "rwv doctor --fix");
+    assert_eq!(advised, "rwv doctor --all --fix");
     assert_writable(&weave.reference, "after the advised doctor --fix");
 }
