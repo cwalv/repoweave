@@ -41,7 +41,7 @@ $ rwv doctor --all
 [warning: provenance/placement-disagreement] core: hoarding: github/acme/hoard: recorded at `github/acme/hoard`, but its URL places at `local/.tmp<id>/github_acme_hoard` under the canonical layout (report-only; to converge, first land and retire each workweave holding a linked checkout of it, which the move would strand (`hoarding--w`): commit or set aside its edits and run `rwv land --retire` from it; then run `rwv member place github/acme/hoard`, which moves the checkout unless it is already there, re-keys the entry and carries its pin — a `reference` or `fork` role exempts this comparison)
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/ws/projects/app/app.code-workspace; run rwv doctor --fix to regenerate
 [warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/ws/projects/hoarding/hoarding.code-workspace; run rwv doctor --fix to regenerate
-[warning: managed-file-missing] vscode-workspace: hoarding--w: vscode-workspace managed file missing: <other>/.workweaves/hoarding--w/projects/hoarding/hoarding.code-workspace; run rwv doctor --fix to regenerate
+[warning: managed-file-missing] vscode-workspace: hoarding--w: vscode-workspace managed file missing: <other>/.workweaves/hoarding--w/projects/hoarding/hoarding.code-workspace; run rwv -C <other>/.workweaves/hoarding--w doctor --fix to regenerate
 target: project app (.rwv-active)
 doctor: scanning 6 checkout(s) for drift...
 $ rwv doctor --all
