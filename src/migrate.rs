@@ -775,19 +775,6 @@ fn no_checkout_on(commit: &crate::vcs::CommitId) -> String {
     )
 }
 
-/// The checkout of the project repo at `dir`'s store that stands on
-/// `commit`, where one does.
-fn checkout_on(dir: &Path, commit: &crate::vcs::CommitId) -> Option<PathBuf> {
-    let vcs = crate::vcs::project_vcs();
-    let view = crate::views::Views::new().store(vcs.as_ref(), dir).ok()?;
-    view.checkout_dirs().into_iter().find(|checkout| {
-        checkout.is_dir()
-            && view
-                .commit_recorded_at(checkout)
-                .is_some_and(|at| at.id() == commit)
-    })
-}
-
 /// The refusal of a reader of `text`, `rwv.toml` as `commit` in the project
 /// repo at `dir` holds it, where that is state below the floor: its bridge
 /// names the checkout standing on `commit`, or says that none does.
@@ -799,20 +786,51 @@ pub fn refuse_manifest_at_commit(
     let Some(Earlier::BelowFloor(row)) = recognize(Subject::Manifest(text)) else {
         return None;
     };
+    Some(refusal_at_commit(
+        row,
+        dir,
+        crate::manifest::Manifest::FILE_NAME,
+        commit,
+    ))
+}
+
+/// The refusal of a reader of the lock `text` as `commit` in the project
+/// repo at `dir` holds it, where it holds state only an earlier release
+/// wrote and an earlier release migrates.
+pub fn earlier_lock_at_commit(
+    text: &str,
+    dir: &Path,
+    commit: &crate::vcs::CommitId,
+) -> Option<anyhow::Error> {
+    match recognize(Subject::Lock(text))? {
+        Earlier::BelowFloor(row) if matches!(row.route, Route::Bridge { .. }) => Some(
+            refusal_at_commit(row, dir, crate::manifest::LockFile::FILE_NAME, commit),
+        ),
+        _ => None,
+    }
+}
+
+fn refusal_at_commit(
+    row: &'static Row,
+    dir: &Path,
+    file: &str,
+    commit: &crate::vcs::CommitId,
+) -> anyhow::Error {
     let place = PathBuf::from(format!(
         "{} at commit {}",
-        dir.join(crate::manifest::Manifest::FILE_NAME).display(),
+        dir.join(file).display(),
         commit.short()
     ));
-    let bridgehead = match checkout_on(dir, commit).and_then(|at| ProjectCheckout::holding(&at)) {
-        Some(at) => Bridgehead::Checkout(at),
-        None => Bridgehead::NoCheckoutOn(commit.clone()),
-    };
-    Some(floor_refusal_of(&[FloorSite {
+    let bridgehead =
+        match crate::lock::checkout_on(dir, commit).and_then(|at| ProjectCheckout::holding(&at)) {
+            Some(at) => Bridgehead::Checkout(at),
+            None => Bridgehead::NoCheckoutOn(commit.clone()),
+        };
+    floor_refusal_of(&[FloorSite {
         row,
         place,
         bridgehead,
-    }]))
+    }])
 }
 
 /// The refusal of a reader of `text`, `rwv.toml` as the project checkout at

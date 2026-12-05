@@ -296,8 +296,8 @@ fn conflicted(yours: &str, incoming: &str) -> String {
 
 /// A lock's pins, or why it does not read: it does not parse, pins a member by
 /// anything but a commit id, or a newer rwv wrote it.
-fn pins_of(text: &str) -> anyhow::Result<(Held, BTreeMap<RepoPath, LockEntry>)> {
-    if let Some(refusal) = crate::migrate::earlier_lock(text, Path::new(LockFile::FILE_NAME)) {
+fn pins_of(dir: &Path, text: &str) -> anyhow::Result<(Held, BTreeMap<RepoPath, LockEntry>)> {
+    if let Some(refusal) = crate::migrate::earlier_lock(text, &dir.join(LockFile::FILE_NAME)) {
         return Err(refusal);
     }
     let lock = LockFile::from_json_str(text)?;
@@ -314,7 +314,7 @@ fn decide(
     dir: &Path,
     texts: [&str; 3],
 ) -> Result<LockFile, Vec<String>> {
-    let [base, yours, incoming] = texts.map(pins_of);
+    let [base, yours, incoming] = texts.map(|text| pins_of(dir, text));
     let (base, yours, incoming) = match (base, yours, incoming) {
         (Ok(base), Ok(yours), Ok(incoming)) => (base, yours, incoming),
         (base, yours, incoming) => {

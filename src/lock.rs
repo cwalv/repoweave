@@ -888,7 +888,13 @@ pub(crate) fn lock_held(
         LockSite::Head => format!("{path} (at HEAD)"),
         LockSite::Commit(commit) => format!("{path} (at commit {commit})"),
     });
-    if let Some(refusal) = crate::migrate::earlier_lock(text, &place) {
+    let earlier = match site {
+        LockSite::Commit(commit) => {
+            crate::migrate::earlier_lock_at_commit(text, project_dir, commit)
+        }
+        LockSite::Checkout | LockSite::Head => crate::migrate::earlier_lock(text, &place),
+    };
+    if let Some(refusal) = earlier {
         return Err(refusal);
     }
     let e = match LockFile::from_json_str(text) {
@@ -971,7 +977,7 @@ fn mends(project_dir: &Path, project: &crate::manifest::ProjectName) -> String {
 
 /// The checkout of the project repo at `project_dir`'s store that stands on
 /// `commit`, where one does.
-fn checkout_on(project_dir: &Path, commit: &crate::vcs::CommitId) -> Option<PathBuf> {
+pub(crate) fn checkout_on(project_dir: &Path, commit: &crate::vcs::CommitId) -> Option<PathBuf> {
     let view = crate::views::Views::new()
         .store(project_vcs().as_ref(), project_dir)
         .ok()?;

@@ -388,10 +388,16 @@ fn a_pre_flat_branch_in_an_earlier_release_weave_refuses_before_any_arm_writes()
 /// The bridge lines `text` prints for the ledger's `[lock]` table: each
 /// `rwv -C <dir> doctor --fix`, with `<dir>` returned.
 fn bridge_dirs(text: &str) -> Vec<PathBuf> {
+    bridge_dirs_of(text, " doctor --fix")
+}
+
+/// The bridge lines `text` prints that end in `verb`: each
+/// `rwv -C <dir>{verb}`, with `<dir>` returned.
+fn bridge_dirs_of(text: &str, verb: &str) -> Vec<PathBuf> {
     let lines: Vec<&str> = text
         .split(['\n', '`'])
         .map(str::trim)
-        .filter(|line| line.starts_with("rwv -C ") && line.ends_with(" doctor --fix"))
+        .filter(|line| line.starts_with("rwv -C ") && line.ends_with(verb))
         .collect();
     assert!(!lines.is_empty(), "no bridge line in:\n{text}");
     for line in &lines {
@@ -475,47 +481,184 @@ fn a_below_floor_bridge_line_names_the_checkout_holding_the_state() {
     }
 }
 
-/// A workweave's sync reads its target's `rwv.toml` at the target's tip. A
-/// tip holding state below the floor refuses with the bridge in the checkout
-/// standing on that commit; with none standing on it, the refusal says so and
-/// prints no line to run.
+/// Writes the lock of the project at `project` pinning its member
+/// `github/org/<name>`, cloned at `ws`, by the branch name `main`, as an
+/// earlier release wrote it.
+fn pin_by_name(project: &Path, ws: &Path) {
+    let name = project.file_name().unwrap().to_str().unwrap();
+    let member = format!("github/org/{name}");
+    let lock = serde_json::json!({
+        "repositories": {
+            member.as_str(): {
+                "type": "git",
+                "url": format!("file://{}", common::url_path(&ws.join(&member))),
+                "version": "main",
+            }
+        }
+    });
+    // raw lock bytes: a name pin is what this rwv's builder cannot write.
+    std::fs::write(
+        project.join("rwv.lock"),
+        serde_json::to_string_pretty(&lock).unwrap(),
+    )
+    .unwrap();
+}
+
+/// A lock entry pinned by a name, in a workweave's checkout: `rwv lock`
+/// refuses with the bridge addressed to that checkout and its project. The
+/// bridge is an earlier release's `rwv lock --commit`; run as printed by this
+/// one, from outside the weave, it reaches that lock and refuses it, writing
+/// nothing.
+#[test]
+fn a_name_pinned_lock_prints_its_bridge_in_the_checkout_holding_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
+    let seat = tmp.path().join(".workweaves/web-app--ww");
+    let seat_project = seat.join("projects/web-app");
+    pin_by_name(&seat_project, &ws);
+    let lock = seat_project.join("rwv.lock");
+    let before = std::fs::read_to_string(&lock).unwrap();
+
+    let out = common::cli::run(&["lock"], &seat);
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(
+        refusal.contains("pinned by a tag or branch name"),
+        "{refusal}"
+    );
+    let verb = " lock --commit --project web-app";
+    let printed = bridge_dirs_of(&refusal, verb);
+    assert!(
+        printed.len() == 1 && same_dir(&printed[0], &seat_project),
+        "{refusal}"
+    );
+
+    let line = format!("rwv -C {}{verb}", printed[0].display());
+    let ran = common::run_advised(&line, tmp.path());
+    let said = common::cli::refused(&ran, RefusalKind::Unmigrated);
+    assert!(
+        said.contains(&format!("{}: unmigrated below-floor", lock.display())),
+        "`{line}` does not reach {}:\n{said}",
+        lock.display()
+    );
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), before);
+}
+
+/// The lock merge driver reads each side's lock as the checkout it runs in
+/// holds it: a side pinned by a name leaves the lock conflicted, naming the
+/// bridge in that checkout.
+#[test]
+fn the_lock_merge_driver_names_the_bridge_in_its_checkout() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    let project = ws.join("projects/web-app");
+    pin_by_name(&project, &ws);
+    let base = tmp.path().join("base.lock");
+    let theirs = tmp.path().join("theirs.lock");
+    std::fs::copy(project.join("rwv.lock"), &base).unwrap();
+    std::fs::copy(project.join("rwv.lock"), &theirs).unwrap();
+
+    let out = rwv()
+        .arg("lock")
+        .arg("--merge-driver")
+        .arg(&base)
+        .arg(project.join("rwv.lock"))
+        .arg(&theirs)
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        common::cli::describe(&out)
+    );
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!said.contains("<checkout>"), "{said}");
+    let printed: Vec<PathBuf> = said
+        .split("rwv -C ")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(" lock --commit --project web-app"))
+        .map(|(dir, _)| PathBuf::from(dir))
+        .collect();
+    assert!(
+        !printed.is_empty() && printed.iter().all(|dir| same_dir(dir, &project)),
+        "{said}"
+    );
+}
+
+/// The state below the floor a commit can hold: `[lock]` in its `rwv.toml`,
+/// or a lock entry pinned by a name.
+#[derive(Clone, Copy, Debug)]
+enum CommittedFloor {
+    ManifestTable,
+    NamePin,
+}
+
+/// A workweave's sync reads its target's `rwv.toml` and `rwv.lock` at the
+/// target's tip. A tip holding state below the floor refuses with the bridge
+/// in the checkout standing on that commit; with none standing on it, the
+/// refusal says so and prints no line to run.
 #[test]
 fn a_below_floor_target_commit_names_the_checkout_standing_on_it_or_that_none_does() {
+    for floor in [CommittedFloor::ManifestTable, CommittedFloor::NamePin] {
+        below_floor_target_commit(floor);
+    }
+}
+
+fn below_floor_target_commit(floor: CommittedFloor) {
     let tmp = common::tempdir().unwrap();
     let ws = two_project_weave(tmp.path());
     common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
     let seat = tmp.path().join(".workweaves/web-app--ww");
     let primary_project = ws.join("projects/web-app");
-    let manifest = primary_project.join("rwv.toml");
-    let text = std::fs::read_to_string(&manifest).unwrap();
-    std::fs::write(&manifest, format!("{text}\n[lock]\nmode = \"tag\"\n")).unwrap();
+    let (file, verb) = match floor {
+        CommittedFloor::ManifestTable => {
+            let manifest = primary_project.join("rwv.toml");
+            let text = std::fs::read_to_string(&manifest).unwrap();
+            std::fs::write(&manifest, format!("{text}\n[lock]\nmode = \"tag\"\n")).unwrap();
+            ("rwv.toml", " doctor --fix")
+        }
+        CommittedFloor::NamePin => {
+            pin_by_name(&primary_project, &ws);
+            ("rwv.lock", " lock --commit --project web-app")
+        }
+    };
+    common::git_in(&primary_project, &["add", file]);
     common::git_in(
         &primary_project,
-        &["commit", "-q", "-am", "an earlier release's table"],
+        &["commit", "-q", "-m", "an earlier release's state"],
     );
     let tip = common::git_in(&primary_project, &["rev-parse", "--short=12", "HEAD"]);
 
     let out = common::cli::run(&["sync"], &seat);
     let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
-    assert!(refusal.contains(&format!("at commit {tip}")), "{refusal}");
-    let printed = bridge_dirs(&refusal);
+    assert!(
+        refusal.contains(&format!("{file} at commit {tip}")),
+        "{floor:?}: {refusal}"
+    );
+    let printed = bridge_dirs_of(&refusal, verb);
     assert!(
         printed.len() == 1 && same_dir(&printed[0], &primary_project),
-        "the bridge runs in the checkout standing on the commit:\n{refusal}"
+        "{floor:?}: the bridge runs in the checkout standing on the commit:\n{refusal}"
     );
 
     common::git_in(&primary_project, &["checkout", "-q", "--detach", "HEAD~1"]);
     let out = common::cli::run(&["sync"], &seat);
     let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
     assert!(
+        refusal.contains(&format!("{file} at commit {tip}")),
+        "{floor:?}: {refusal}"
+    );
+    assert!(
         refusal.contains(&format!(
             "no project checkout stands on commit {tip}, and no release rewrites a commit none \
              stands on"
         )),
-        "{refusal}"
+        "{floor:?}: {refusal}"
     );
-    assert!(!refusal.contains("rwv -C"), "{refusal}");
-    assert!(!refusal.contains('<'), "{refusal}");
+    assert!(!refusal.contains("rwv -C"), "{floor:?}: {refusal}");
+    assert!(!refusal.contains('<'), "{floor:?}: {refusal}");
 }
 
 /// A `--migrate` on a weave holding nothing says so and succeeds, from the
