@@ -25,12 +25,19 @@ not generate. The upgrade guide's step 5 is one run.
 `rwv doctor --all` is the whole weave wherever it runs: in a workweave it now
 resolves from the primary and loads every project, and `orphaned-clone` is
 judged per workweave, a workweave's stray clone against that workweave's own
-project, and carries a `workweave` field in `--json`. `rwv member remove
---delete` removes such a clone, as `rwv doctor` advises: it refuses while the
-clone holds what no remote has, and `--discard-unpublished` removes it past
-that. The clone that keeps a
+project, and carries a `workweave` field in `--json`. The clone that keeps a
 project's workweave index is also opened once per run instead of once per
 workweave read.
+
+### Fixed: `rwv member remove --delete` refused a workweave's stray clone
+
+`rwv doctor` run in a workweave reports a standalone clone it holds at a path no
+project lists as `orphaned-clone`, printing `rwv member remove <path>
+--delete`. That line refused the clone as `inverted clone topology`. It now
+removes it, refusing while the clone holds what no remote has;
+`--discard-unpublished` removes it past that. A sync or landing that removes a
+repo the manifest drops, `rwv workweave delete` and `rwv land --retire` still
+refuse such a clone.
 
 ### Fixed: `rwv sync` and `rwv cherry-pick` discarded an uncommitted edit to a `static-files` source
 
