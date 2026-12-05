@@ -3317,7 +3317,7 @@ printf 'GIT_IDENTITY: %s <%s>\\n' \"$(git config user.name)\" \"$(git config use
         let gate_home = PathBuf::from(value("HOME"));
         assert_eq!(gate_home.file_name().unwrap(), "home");
         assert!(
-            gate_home.parent().unwrap().starts_with(handed.path()),
+            gate_home.parent().and_then(Path::parent) == Some(handed.path()),
             "HOME must be a fresh directory in the stage's temp dir, not {} (refused: {refused})",
             gate_home.display()
         );
