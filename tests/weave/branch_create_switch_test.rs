@@ -447,7 +447,10 @@ fn set_mode_says_what_it_replaced_and_what_already_holds() {
         text.contains("raw: declared -> feature onto main"),
         "{text}"
     );
-    assert!(text.contains("target-recorded: raw lands into main"), "{text}");
+    assert!(
+        text.contains("target-recorded: raw lands into main"),
+        "{text}"
+    );
 
     let after = record_of(ws, "raw");
     let out = succeed(
@@ -479,7 +482,9 @@ fn set_mode_json_carries_the_record_it_replaced_beside_the_one_it_holds() {
     assert_eq!(first["was"], serde_json::Value::Null, "{first}");
     assert_eq!(first["record"]["mode"], "declared", "{first}");
 
-    let args = ["branch", "set-mode", "raw", "feature", "--target", "main", "--json"];
+    let args = [
+        "branch", "set-mode", "raw", "feature", "--target", "main", "--json",
+    ];
     let changed = envelope(&args);
     assert_eq!(changed["was"]["mode"], "declared", "{changed}");
     assert_eq!(changed["record"]["mode"], "feature", "{changed}");

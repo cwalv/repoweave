@@ -688,8 +688,7 @@ pub fn run_set_mode(
         &branch,
         &ExistingBranches::of_checkout(vcs.as_ref(), views, &dir)?,
     );
-    if changed && checked_out(vcs.as_ref(), views, &dir)?.as_deref() == Some(branch.as_str())
-    {
+    if changed && checked_out(vcs.as_ref(), views, &dir)?.as_deref() == Some(branch.as_str()) {
         crate::update::align_after_switch(views, ctx, "branch set-mode")?;
     }
     if diverted.is_some() {
