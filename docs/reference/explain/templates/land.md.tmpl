@@ -143,10 +143,9 @@ for it. Where a lock commit of the target's history that the source's project
 branch does not reach holds it (a lock written since the two branches parted),
 the landing reports it once, as `history pin absent` (under `--json`,
 `history-pin-absent` in `reports`), naming the pin and its lock commit: this
-clone does not hold it, and `rwv sync`, which fetches every repo first, judges
-it, as do `rwv fetch` and a rerun. A lacked pin from before the branches parted
-is not reported. So a landing made without a sync, on a clone that lacks a
-pin, can pass work that a clone holding the pin refuses as `pin` `off
+clone does not hold it, and `rwv fetch` and a rerun judge it. A lacked pin
+from before the branches parted is not reported. So a landing made on a clone
+that lacks a pin can pass work that a clone holding the pin refuses as `pin` `off
 lineage`: with the note where the pin is from since the branches parted, and
 silently where it is older, as for work carried onto a published branch the
 target moved off before then. That work was built on commits the target

@@ -49,10 +49,10 @@ another weave branch lands into this one, moves only when the branch it lands
 on contains its base: the newest commit of its first-parent chain that a lock in
 the target's history pins. Otherwise the sync refuses as `pin` `off lineage`,
 listing the base and the branch, with the fact `patch-equivalent` where commits
-on that branch carry the same changes. The rule judges
-after the sync's fetch of every repo, so a pin published on a branch or tag of
-a member's remotes is judged like any other. A pin this clone still lacks then
-does not decide the base. Where a lock commit of the target's history that this
+on that branch carry the same changes. `rwv sync` contacts no remote: the
+rule judges on the pins this clone holds, and after `rwv fetch` a pin published
+on a branch or tag of a member's remotes is judged like any other. A pin this
+clone lacks does not decide the base. Where a lock commit of the target's history that this
 branch does not reach holds it (a lock written since the two branches parted),
 the sync reports it once, as `history pin absent` (under `--json`,
 `history-pin-absent` in `reports`), naming the pin and its lock commit; an
@@ -73,7 +73,7 @@ the target's tip with the target's lock. The tip it leaves is kept as a restore 
 and the new work it drops is listed with the commands that copy it back or merge
 it in.
 
-Before anything is fetched, `rwv sync` reads the checked-out branch's record,
+Before anything moves, `rwv sync` reads the checked-out branch's record,
 with the records remotes' as last fetched merged in. A record that differs from
 the one this workspace last saw, and that this workspace did not write, refuses
 as `target` `record changed`, with the old and the new value, until `rwv update`
@@ -123,8 +123,9 @@ upstream is all that reaches those commits (the fact `rewritten`: the upstream
 was rewritten), and when it holds commits never pushed.
 
 `inapplicable-flag` refuses `--target` with `--from`, `--history` with `--from`, and a `--reset-to-target`
-naming a repo the sync takes nothing into; `partial-run-aborted` refuses when
-the fetch could not complete. A conflict stops the sync with its op record kept
+naming a repo the sync takes nothing into. `rwv sync` contacts no remote: the
+target, each branch it moves and their upstreams are read as last fetched, and
+work a remote holds comes in by `rwv fetch` or `rwv pull` first. A conflict stops the sync with its op record kept
 (`op-parked`): resolve it in the checkout named, then `rwv sync --continue`, or
 `rwv abort` to put every repo back at its starting state.
 
@@ -146,7 +147,7 @@ rwv sync --continue
   target records no `history` for it: `linear`, `merge` or `ff-only`. A value
   differing from a recorded one is refused.
 - `--json` — emit machine-readable output (see Output below).
-- `-j <N>` — run up to `N` per-repo fetches in parallel. Default `1`.
+- `-j <N>` — align up to `N` members in parallel once the take-in is done. Default `1`.
 - `--project <name>` — operate on this project instead of the active project.
 - `--recurse` — then sync each workspace whose checked-out branch lands into
   this one, depth first, a branch before those landing into it, each as that
