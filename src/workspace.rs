@@ -626,6 +626,15 @@ pub(crate) fn rwv_line(workspace: &Path, args: &str) -> String {
     addressed(workspace, &format!("rwv {args}"))
 }
 
+/// `rwv <args>` as a line for the operator to run against the workspace
+/// holding `path`, or unaddressed where no workspace holds it.
+pub(crate) fn rwv_line_for(path: &Path, args: &str) -> String {
+    match path.ancestors().skip(1).find(|dir| is_workspace_root(dir)) {
+        Some(workspace) => rwv_line(workspace, args),
+        None => format!("rwv {args}"),
+    }
+}
+
 /// `command`, an `rwv` command line, carrying `-C <workspace>` where the
 /// invocation was typed outside `workspace`.
 pub(crate) fn addressed(workspace: &Path, command: &str) -> String {
@@ -637,6 +646,29 @@ pub(crate) fn addressed(workspace: &Path, command: &str) -> String {
             format!("rwv -C {} {args}", quoted(workspace))
         }
         _ => command.to_owned(),
+    }
+}
+
+/// A command line for the operator to run against one workspace, addressed to
+/// it where it is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunLine {
+    workspace: PathBuf,
+    command: String,
+}
+
+impl RunLine {
+    pub fn at(workspace: &Path, command: impl Into<String>) -> Self {
+        Self {
+            workspace: workspace.to_path_buf(),
+            command: command.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for RunLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&addressed(&self.workspace, &self.command))
     }
 }
 

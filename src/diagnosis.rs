@@ -4737,17 +4737,16 @@ impl Judged {
         &self.listed
     }
 
-    /// The first choice this line offers, as a completed verb's `next:` line
-    /// spells it: its phrase, then each command in backticks, in order.
-    pub fn next(&self) -> Option<String> {
+    /// The first choice this line offers: its phrase, and each command it
+    /// runs, in order.
+    pub fn first_choice(&self) -> Option<(&str, Vec<&str>)> {
         let offered = self.choices.first()?;
-        let commands = offered
+        let run = offered
             .run
             .iter()
-            .map(|line| format!("`{}`", line.trim_start_matches("then ")))
-            .collect::<Vec<_>>()
-            .join(", then ");
-        Some(format!("{}: {commands}", offered.phrase))
+            .map(|line| line.trim_start_matches("then "))
+            .collect();
+        Some((offered.phrase.as_str(), run))
     }
 
     pub fn state(&self) -> State {

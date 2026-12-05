@@ -29,6 +29,7 @@ mod docs_site_assembly_test;
 mod docs_site_workflow_test;
 mod doctor_findings_seal_test;
 mod doctor_modes_compile_fail_test;
+mod doctor_remedies_are_addressed_test;
 mod doctor_wire_workweave_compile_fail_test;
 mod drift_issues_pen_compile_fail_test;
 mod error_alternate_flag_test;

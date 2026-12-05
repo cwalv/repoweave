@@ -35,6 +35,7 @@ mod orphaned_clone_advice_test;
 mod phantom_merge_driver_test;
 mod provenance_test;
 mod registry_segment_discovery_test;
+mod remedy_address_test;
 mod repair_target_changed_test;
 mod standalone_member_repair_test;
 mod state_hygiene_test;

@@ -25,10 +25,10 @@
 use repoweave::check::{
     AlignmentKind, CheckViolation, CheckoutBusyKind, CheckoutInterruptedKind, CloneTopologyKind,
     DeadOpLeaseKind, DriftKind, InterruptedCheckoutWriteKind, MissingLockMergeDriverKind,
-    OpOfWrite, OrphanedStartingStateKind, PermissionsKind, PinKind, PlacementConvergence,
-    ProvenanceKind, RecordDriftKind, RegistrationDirectoryKind, SubmoduleCommitKind,
-    UnparseableProjectKind, UnreadableIndexKind, WeaveRootIdentityConflictKind,
-    WorkingTreeDriftKind, WorkweaveTreeIntegrityKind,
+    NextChoice, OpOfWrite, OrphanedStartingStateKind, PermissionsKind, PinKind,
+    PlacementConvergence, ProvenanceKind, RecordDriftKind, RegistrationDirectoryKind,
+    SubmoduleCommitKind, UnparseableProjectKind, UnreadableIndexKind,
+    WeaveRootIdentityConflictKind, WorkingTreeDriftKind, WorkweaveTreeIntegrityKind,
 };
 use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
 use repoweave::integration::{MemberIncompatibility, Observed};
@@ -329,7 +329,10 @@ pub fn case_token(v: &CheckViolation) -> String {
 /// not `Clone`, and both renderers consume what they are handed.
 pub fn corpus() -> Vec<CheckViolation> {
     let mut v = vec![
-        CheckViolation::OrphanedClone { path: repo(), workweave: None },
+        CheckViolation::OrphanedClone {
+            path: repo(),
+            workweave: None,
+        },
         CheckViolation::UnknownSegmentClone { path: repo() },
         CheckViolation::DanglingReference {
             project: project(),
@@ -525,7 +528,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             )
             .unwrap()
             .ignored()[0]
-            .clone(),
+                .clone(),
         },
         CheckViolation::ListedKnownKey {
             project: project(),
@@ -613,7 +616,9 @@ pub fn corpus() -> Vec<CheckViolation> {
             site: Unmigrated {
                 sub_kind: Earlier::Arm(Arm::OpRecordSchema),
                 place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
-                standing: Standing::Choice { line: "rwv doctor --migrate".into() },
+                standing: Standing::Choice {
+                    line: "rwv doctor --migrate".into(),
+                },
             },
         },
         CheckViolation::Unmigrated {
@@ -634,7 +639,9 @@ pub fn corpus() -> Vec<CheckViolation> {
             site: Unmigrated {
                 sub_kind: Earlier::Arm(Arm::HistoryUnset),
                 place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
-                standing: Standing::Choice { line: "rwv doctor --migrate".into() },
+                standing: Standing::Choice {
+                    line: "rwv doctor --migrate".into(),
+                },
             },
         },
         CheckViolation::Unmigrated {
@@ -857,7 +864,14 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: AlignmentKind::OnBranchWithStrayCommits,
             branch: Some("wip".into()),
             listed: vec!["abc1234 wip commit".into()],
-            next: Some("keep this work on a branch, then return to the expected branch: `git -C /ws/github/acme/repo branch <name> <sha>`, then `rwv update`".into()),
+            next: Some(NextChoice::at(
+                Path::new("/ws"),
+                "keep this work on a branch, then return to the expected branch",
+                [
+                    "git -C /ws/github/acme/repo branch <name> <sha>",
+                    "rwv update",
+                ],
+            )),
         },
         CheckViolation::Alignment {
             repo_path: path("/ws/github/acme/repo"),
@@ -873,7 +887,14 @@ pub fn corpus() -> Vec<CheckViolation> {
             sub_kind: AlignmentKind::DetachedWithUnpushedCommits,
             branch: None,
             listed: vec!["abc1234 wip commit".into()],
-            next: Some("keep this work on a branch, then return to the expected branch: `git -C /ws/github/acme/repo branch <name> <sha>`, then `rwv update`".into()),
+            next: Some(NextChoice::at(
+                Path::new("/ws"),
+                "keep this work on a branch, then return to the expected branch",
+                [
+                    "git -C /ws/github/acme/repo branch <name> <sha>",
+                    "rwv update",
+                ],
+            )),
         },
         CheckViolation::Alignment {
             repo_path: path("/ws/github/acme/repo"),

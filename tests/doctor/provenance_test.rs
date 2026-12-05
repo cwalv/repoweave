@@ -894,8 +894,9 @@ fn a_workweave_holding_the_clone_is_landed_and_retired_before_the_move() {
 
     let in_workweave = placement_advice(&ww);
     assert!(
-        in_workweave.contains("converge it in the primary weave with `rwv member place"),
-        "a workweave must point at the primary: {in_workweave}"
+        in_workweave.contains("converge it in the primary weave with `rwv -C ")
+            && in_workweave.contains(&format!(" member place {MISPLACED}`")),
+        "a workweave must point at the primary, addressed to it: {in_workweave}"
     );
     let attempt = rwv()
         .args(["member", "place", MISPLACED])
@@ -906,8 +907,9 @@ fn a_workweave_holding_the_clone_is_landed_and_retired_before_the_move() {
     let in_primary = placement_advice(&ws);
     for step in [
         "land and retire each workweave holding a linked checkout of it",
-        "`demo--feat`",
-        "commit or set aside its edits and run `rwv land --retire` from it",
+        "committing or setting aside its edits first",
+        "`demo--feat`: `rwv -C ",
+        " land --retire`",
         &format!("run `rwv member place {MISPLACED}`"),
     ] {
         assert!(

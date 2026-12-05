@@ -200,10 +200,15 @@ fn finding_text(cwd: &Path) -> String {
 }
 
 /// The `rwv update` doctor's text names for an `unfetched` finding on
-/// `member`, run in `cwd`, as the arguments to run it with in the workweave.
+/// `member`, run in `cwd`, as the arguments to run it with where doctor ran.
 fn advised_update(cwd: &Path, member: &str) -> Vec<String> {
     let advice = finding_text(cwd);
-    let update = format!("rwv update --repo {member}");
+    let update = advice
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|command| command.ends_with(&format!(" update --repo {member}")))
+        .unwrap_or_else(|| panic!("no `rwv update --repo {member}`: {advice}"));
     assert!(
         advice.contains(&format!("`{update}` run in that workweave")),
         "{advice}"
@@ -300,7 +305,10 @@ fn the_advised_update_gives_a_canonical_clone_without_module_data_its_submodules
     }
     let update = advised_update(&weave.primary, &member);
 
-    rwv(&one, &update.iter().map(String::as_str).collect::<Vec<_>>());
+    rwv(
+        &weave.primary,
+        &update.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
 
     assert_populated(&weave.canonical(&member));
     assert_populated(&one.join(&member));
