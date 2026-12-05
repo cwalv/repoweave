@@ -115,8 +115,9 @@ fn sites_of(views: &crate::views::Views, primary: &Path, reach: &crate::reach::R
 }
 
 /// Print, as withheld, each nameless marker of the weave whose workweave no
-/// index records, with the line that adopts it, run in the primary; how
-/// many there are is returned.
+/// index records, with the line that adopts it, run in the parent the marker
+/// records, so the adopted workweave keeps that parent; how many there are
+/// is returned.
 pub(super) fn withhold_unnamed(views: &crate::views::Views, primary: &Path) -> usize {
     let unnamed: Vec<_> = nameless_of(views, primary, &crate::reach::Reach::Weave)
         .into_iter()
@@ -129,7 +130,7 @@ pub(super) fn withhold_unnamed(views: &crate::views::Views, primary: &Path) -> u
             "it names no workweave, and no workweave index records one for its directory; \
              adopting it under a name you choose keeps what it holds",
             &crate::workspace::rwv_line(
-                primary,
+                &held.parent,
                 &format!(
                     "workweave create <name> --project {} --dir {}",
                     held.project,

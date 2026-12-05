@@ -162,7 +162,7 @@ impl Arm {
                          neither records a name for is not migrated: `rwv doctor --migrate` \
                          lists it as withheld, with the \
                          `rwv workweave create <name> --project <project> --dir <dir>` line, \
-                         run in the primary, that names the workweave and keeps what it holds, \
+                         run in the parent the marker records, that names the workweave and keeps what it holds, \
                          and fails until that has run; `rwv doctor` reports it as an unreadable \
                          marker.",
                 refused_by: "every verb that resolves the workweave root, `rwv doctor` \

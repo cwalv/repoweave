@@ -89,7 +89,7 @@ It prints one line per place it migrated, and one line, with the line that clear
 
 A `[choice]` is a value only you can give, such as how a branch accepts landings; the line to run follows it, with the choices spelled `<linear|merge|ff-only>`.
 
-A `[withheld]` place waits on something to be settled first, such as the discard of an operation an earlier release left stopped, `rwv -C <workspace> abort --discard-unreadable-record`, which moves nothing back and lists what it leaves, or the adoption of a workweave whose marker no record names (`rwv workweave create <name> --project <project> --dir <workweave>`, run in the workspace the workweave was made from (the primary, for a workweave made there)). Run each printed line as printed, substituting its `<...>` value, then run `rwv doctor --migrate` again, until it reports nothing to migrate and exits 0. A kill anywhere in a run is finished by running it again.
+A `[withheld]` place waits on something to be settled first, such as the discard of an operation an earlier release left stopped, `rwv -C <workspace> abort --discard-unreadable-record`, which moves nothing back and lists what it leaves, or the adoption of a workweave whose marker no record names (`rwv -C <parent> workweave create <name> --project <project> --dir <workweave>`, where `<parent>` is the workspace the workweave was made from: the primary, for a workweave made there). Run each printed line as printed, substituting its `<...>` value, then run `rwv doctor --migrate` again, until it reports nothing to migrate and exits 0. A kill anywhere in a run is finished by running it again.
 
 ## 4. Below the floor
 
