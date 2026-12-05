@@ -1069,6 +1069,8 @@ fn merge_in_a_checkout(
             checkout.to_str().unwrap(),
         ],
     );
+    common::git_in(&checkout, &["config", "user.email", "test@test.com"]);
+    common::git_in(&checkout, &["config", "user.name", "Test"]);
     common::git_in(&checkout, &["fetch", "-q", "origin", with.as_str()]);
     let opened = git_vcs().open(&checkout).unwrap();
     let seen = opened.view().unwrap();

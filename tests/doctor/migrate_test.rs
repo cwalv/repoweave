@@ -443,8 +443,10 @@ fn a_below_floor_bridge_line_names_the_checkout_holding_the_state() {
     let tmp = common::tempdir().unwrap();
     let ws = two_project_weave(tmp.path());
     common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
-    let seat_project = tmp.path().join(".workweaves/web-app--ww/projects/web-app");
-    let primary_project = ws.join("projects/docs-site");
+    let seat_project = tmp
+        .path()
+        .join(native(".workweaves/web-app--ww/projects/web-app"));
+    let primary_project = ws.join(native("projects/docs-site"));
     for project in [&primary_project, &seat_project] {
         let manifest = project.join("rwv.toml");
         let text = std::fs::read_to_string(&manifest).unwrap();
@@ -490,7 +492,11 @@ fn a_below_floor_bridge_line_names_the_checkout_holding_the_state() {
     for dir in printed {
         let line = format!("rwv -C {} doctor --fix", dir.display());
         let ran = common::run_advised(&line, tmp.path());
-        let manifest = dir.join("rwv.toml").display().to_string();
+        let held = [&primary_project, &seat_project]
+            .into_iter()
+            .find(|project| same_dir(&dir, project))
+            .unwrap_or_else(|| panic!("{} names no project of the weave", dir.display()));
+        let manifest = held.join("rwv.toml").display().to_string();
         let reached = String::from_utf8_lossy(&ran.stdout)
             .lines()
             .any(|l| l.contains("unmigrated/below-floor") && l.contains(&manifest));
@@ -535,8 +541,8 @@ fn a_name_pinned_lock_prints_its_bridge_in_the_checkout_holding_it() {
     let tmp = common::tempdir().unwrap();
     let ws = two_project_weave(tmp.path());
     common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
-    let seat = tmp.path().join(".workweaves/web-app--ww");
-    let seat_project = seat.join("projects/web-app");
+    let seat = tmp.path().join(native(".workweaves/web-app--ww"));
+    let seat_project = seat.join(native("projects/web-app"));
     pin_by_name(&seat_project, &ws);
     let lock = seat_project.join("rwv.lock");
     let before = std::fs::read_to_string(&lock).unwrap();

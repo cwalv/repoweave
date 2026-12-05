@@ -337,7 +337,7 @@ fn a_name_pinned_lock_refuses_every_writer_naming_the_bridge_and_its_result_read
     const OTHER: &str = "github/acme/util";
     let w = common::build_workspace("app", &[(MEMBER, "owned"), (OTHER, "owned")]);
     let root = w.workspace.clone();
-    let project = root.join("projects/app");
+    let project = root.join(repoweave::path_spelling::native_relative("projects/app"));
     let path = project.join("rwv.lock");
     let mut lock: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -397,7 +397,7 @@ fn a_sync_in_a_workweave_refuses_a_newer_rwvs_working_lock_in_the_primary_before
     for continued in [false, true] {
         let w = common::build_workspace("app", &[(MEMBER, "owned")]);
         let root = w.workspace.clone();
-        let project = root.join("projects/app");
+        let project = root.join(repoweave::path_spelling::native_relative("projects/app"));
         cli::succeed(&["workweave", "create", "--project", "app", "p"], &root);
         let seat = root.parent().unwrap().join(".workweaves/app--p");
         let seat_project = seat.join("projects/app");
