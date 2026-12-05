@@ -3165,10 +3165,12 @@ fn a_host_that_refuses_the_namespace_runs_the_suite_and_says_why_once() {
         .filter(|line| line.starts_with("NOTICE: gate isolation is off"))
         .collect();
     assert_eq!(notices.len(), 1, "{stderr}");
-    assert!(
-        notices[0].contains("unshare failed: Operation not permitted"),
-        "{stderr}"
-    );
+    let refusal = if cfg!(target_os = "linux") {
+        "unshare failed: Operation not permitted"
+    } else {
+        "mount namespaces are Linux's"
+    };
+    assert!(notices[0].contains(refusal), "{stderr}");
     assert!(
         !stdout.contains("gate isolation: the suite runs"),
         "{stdout}"
