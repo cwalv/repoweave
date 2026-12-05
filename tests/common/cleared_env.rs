@@ -1,0 +1,112 @@
+//! The environment every command a test spawns starts from: nothing the
+//! machine running the suite exported, plus an allowlist.
+//!
+//! An inherited variable is an input the test did not choose. `HOME` and
+//! `XDG_CONFIG_HOME` make git read, and `git config --global` write, the
+//! operator's own config; `GIT_DIR` under a hook points every git at the
+//! outer repository; an identity the host supplies hides a fixture that never
+//! set one. So a spawned command gets `PATH`, the temp directory, a `HOME` of
+//! its own holding a fixed identity, the variables the platform needs to
+//! start a program, and the toolchain locations a nested cargo needs, and
+//! nothing else unless the test names it.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const PASSED_THROUGH: &[&str] = &[
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "SystemRoot",
+    "SYSTEMROOT",
+    "windir",
+    "SystemDrive",
+    "PATHEXT",
+    "ComSpec",
+    "RUSTUP_TOOLCHAIN",
+    "RUSTC_WRAPPER",
+    "LLVM_PROFILE_FILE",
+    "RUST_BACKTRACE",
+    "RWV_TEST_GIT_TRACE",
+    "RWV_TEST_PAUSE_TRACE",
+];
+
+const PASSED_THROUGH_PREFIXES: &[&str] = &["SCCACHE_", "RWV_CACHE_"];
+
+pub const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@example.invalid");
+
+/// A new, empty home directory under the suite's temp root, whose global git
+/// config holds [`TEST_IDENTITY`] and nothing else.
+pub fn fresh_home() -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let home = super::temp_root().join("rwv-tests-home").join(format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&home).expect("create a test home");
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[user]\n\tname = {}\n\temail = {}\n",
+            TEST_IDENTITY.0, TEST_IDENTITY.1
+        ),
+    )
+    .expect("write the test home's git config");
+    home
+}
+
+fn toolchain_dir(var: &str, under_home: &str) -> Option<(OsString, OsString)> {
+    let dir = std::env::var_os(var).or_else(|| {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|home| Path::new(&home).join(under_home).into_os_string())
+    })?;
+    Some((var.into(), dir))
+}
+
+/// The allowlist, with `home` as the command's `HOME`.
+pub fn allowed_env(home: &Path) -> Vec<(OsString, OsString)> {
+    let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
+        .filter(|(name, _)| {
+            let name = name.to_string_lossy();
+            PASSED_THROUGH.contains(&name.as_ref())
+                || PASSED_THROUGH_PREFIXES
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+        })
+        .collect();
+    env.extend(toolchain_dir("CARGO_HOME", ".cargo"));
+    env.extend(toolchain_dir("RUSTUP_HOME", ".rustup"));
+    env.push(("PATH".into(), super::path_finding_this_rwv()));
+    env.push(("HOME".into(), home.into()));
+    env.push(("USERPROFILE".into(), home.into()));
+    match std::env::var_os("GIT_CONFIG_SYSTEM") {
+        Some(system) => env.push(("GIT_CONFIG_SYSTEM".into(), system)),
+        None => env.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into())),
+    }
+    env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+    env.push(("GIT_EDITOR".into(), "true".into()));
+    env.push(("GIT_SEQUENCE_EDITOR".into(), "true".into()));
+    env.extend(
+        super::git_config_env(&[])
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.into())),
+    );
+    env
+}
+
+/// `cmd` with its environment cleared and the allowlist applied, under a
+/// [`fresh_home`]. A variable the test sets afterwards overrides the
+/// allowlist's.
+pub fn cleared(mut cmd: Command) -> Command {
+    cmd.env_clear().envs(allowed_env(&fresh_home()));
+    cmd
+}
+
+/// [`cleared`] over a new command for `program`.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    cleared(Command::new(program))
+}

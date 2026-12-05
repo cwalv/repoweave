@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod cleared_env;
 pub mod cli;
 pub mod compile_probe;
 pub mod contract;
@@ -606,41 +607,11 @@ pub const GIT_ENV_VARS: &[&str] = &[
     "GIT_DISCOVERY_ACROSS_FILESYSTEM",
 ];
 
-/// Build a `git` command with all inherited `GIT_*` environment variables
-/// stripped. The returned `Command` has no cwd set; callers add
-/// `current_dir(...)` (and any args) themselves.
-///
-/// Tests create temp git repos and run subprocess `git` against them. If
-/// the outer process has any of `GIT_DIR`, `GIT_WORK_TREE`,
-/// `GIT_INDEX_FILE`, etc. set (as is the case under a `pre-push` hook,
-/// where `git` exports these for the hook), every subprocess `git` call
-/// inherits them and silently operates on the *outer* repo regardless of
-/// `current_dir`. That has historically corrupted the source repo's
-/// `.git/config` (writing `core.bare = true`, the test `[user]` block,
-/// etc.) when the test suite ran from a hook context.
+/// A `git` command from the cleared environment of [`cleared_env`]. The
+/// returned `Command` has no cwd set; callers add `current_dir(...)` (and any
+/// args) themselves.
 pub fn git() -> Command {
-    let mut cmd = Command::new("git");
-    for var in GIT_ENV_VARS {
-        cmd.env_remove(var);
-    }
-    // Make `git` non-interactive. `git rebase --continue` and any other
-    // commit-completing path invoke `$EDITOR` for the commit message. In CI
-    // there is no editor and no TTY, so git aborts with "Terminal is dumb,
-    // but EDITOR unset". `GIT_EDITOR=true` substitutes the `true` command,
-    // which exits 0 without modifying the prepared message — git uses
-    // whatever it already has.
-    cmd.env("GIT_EDITOR", "true");
-    cmd.env("GIT_SEQUENCE_EDITOR", "true");
-    // Pin `init.defaultBranch=main` for every subprocess git call. CI runners
-    // don't ship a user-level `init.defaultBranch` config, so `git init`
-    // falls back to `master` and tests that later do `git rev-parse main`
-    // explode. Locally this is invisible because most dev machines have
-    // `init.defaultBranch = main` set globally. Injecting via
-    // `GIT_CONFIG_*` env vars (see git-config(1)) stacks on top of any
-    // existing config without touching files.
-    cmd.envs(git_config_env(&[]));
-    cmd.env("PATH", path_finding_this_rwv());
-    cmd
+    cleared_env::command("git")
 }
 
 /// `PATH` with the directory of the `rwv` under test first, so a merge a test
@@ -1429,17 +1400,9 @@ pub fn assert_detached(repo: &std::path::Path) {
 /// instead of resolving whichever weave the suite happens to run inside.
 pub fn rwv() -> assert_cmd::Command {
     let mut cmd = assert_cmd::Command::cargo_bin("rwv").expect("rwv binary should be buildable");
+    cmd.env_clear()
+        .envs(cleared_env::allowed_env(&cleared_env::fresh_home()));
     cmd.current_dir(no_workspace_dir());
-    for var in GIT_ENV_VARS {
-        cmd.env_remove(var);
-    }
-    cmd.env_remove(pause::ARMING_VARIABLE);
-    // Mirror the `init.defaultBranch=main` pin from [`git`] — rwv shells out
-    // to git internally and those subprocesses inherit this env, so any
-    // `git init` rwv runs on behalf of a test gets `main` as the default
-    // branch regardless of CI runner config.
-    cmd.envs(git_config_env(&[]));
-    cmd.env("PATH", path_finding_this_rwv());
     cmd
 }
 
@@ -1668,14 +1631,8 @@ pub fn rwv_binary() -> PathBuf {
 /// and acts on it while it runs, which `assert_cmd` cannot.
 #[allow(dead_code)]
 pub fn rwv_std() -> Command {
-    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin("rwv"));
+    let mut cmd = cleared_env::command(assert_cmd::cargo::cargo_bin("rwv"));
     cmd.current_dir(no_workspace_dir());
-    for var in GIT_ENV_VARS {
-        cmd.env_remove(var);
-    }
-    cmd.env_remove(pause::ARMING_VARIABLE);
-    cmd.envs(git_config_env(&[]));
-    cmd.env("PATH", path_finding_this_rwv());
     cmd
 }
 
