@@ -81,6 +81,37 @@ exit \"${CI_LOCAL_TEST_MODEL_EXIT:-0}\"\n";
 const ANSWERS_METADATA: &str = "if [ \"$1\" = metadata ]; then \
 printf '{\"workspace_root\":\"%s\",\"target_directory\":\"%s/target\"}\\n' \"$PWD\" \"$PWD\"; exit 0; fi\n";
 
+/// The file beside a stub that holds the `CI_LOCAL_TEST_*` settings a test
+/// hands it. A test stage runs its commands in a cleared environment, so a
+/// stub there reads its settings from here, found through its own path.
+const STUB_SETTINGS: &str = "ci-local-test-settings";
+
+const SOURCES_STUB_SETTINGS: &str = "settings=\"${0%/*}/ci-local-test-settings\"\n\
+[ -r \"$settings\" ] && . \"$settings\"\n";
+
+/// Writes the `CI_LOCAL_TEST_*` pairs of `env` to [`STUB_SETTINGS`] in `dir`.
+fn write_stub_settings(dir: &Path, env: &[(&str, &str)]) {
+    let exports: String = env
+        .iter()
+        .filter(|(k, _)| k.starts_with("CI_LOCAL_TEST_"))
+        .map(|(k, v)| format!("export {k}='{}'\n", v.replace('\'', "'\\''")))
+        .collect();
+    std::fs::write(dir.join(STUB_SETTINGS), exports).unwrap();
+}
+
+/// Writes `body`, a `#!` script, as the stub `name` in `dir`, reading the
+/// settings beside it before anything in `body` runs.
+fn write_stub(dir: &Path, name: &str, body: impl AsRef<str>) {
+    let (shebang, rest) = body
+        .as_ref()
+        .split_once('\n')
+        .expect("a stub starts with its #! line");
+    common::write_executable(
+        &dir.join(name),
+        format!("{shebang}\n{SOURCES_STUB_SETTINGS}{rest}"),
+    );
+}
+
 /// Writes `body`, a `#!` script, as the stub `cargo` in `dir`, answering
 /// `cargo metadata` before anything in `body` runs.
 fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
@@ -88,10 +119,7 @@ fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
         .as_ref()
         .split_once('\n')
         .expect("a stub starts with its #! line");
-    common::write_executable(
-        &dir.join("cargo"),
-        format!("{shebang}\n{ANSWERS_METADATA}{rest}"),
-    );
+    write_stub(dir, "cargo", format!("{shebang}\n{ANSWERS_METADATA}{rest}"));
 }
 
 /// Refuses as `unshare` does on a kernel that denies unprivileged user
@@ -199,6 +227,10 @@ fn script_command(
     cmd.env_remove("RWV_GATE_NICE");
     for (k, v) in extra_env {
         cmd.env(k, v);
+    }
+    write_stub_settings(stub_bin, extra_env);
+    if script != ci_local_sh() {
+        write_stub_settings(script.parent().unwrap(), extra_env);
     }
     cmd
 }
@@ -1065,6 +1097,13 @@ fn run_recording(
     for (k, v) in env {
         cmd.env(k, v);
     }
+    write_stub_settings(
+        stub.path(),
+        &[
+            ("CI_LOCAL_TEST_TMPDIR_LOG", log.to_str().unwrap()),
+            ("CI_LOCAL_TEST_CARGO_EXIT", cargo_exit),
+        ],
+    );
     let out = cmd.output().expect("ci-local.sh should run");
     let seen = std::fs::read_to_string(&log)
         .unwrap_or_default()
@@ -1262,8 +1301,9 @@ fn a_compiler_cache_server_is_started_under_the_handed_tmpdir_not_the_per_run_on
     let log_dir = common::tempdir().expect("tempdir");
     let log = log_dir.path().join("server");
     let stub = stub_bin_dir();
-    common::write_executable(
-        &stub.path().join("sccache"),
+    write_stub(
+        stub.path(),
+        "sccache",
         "#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$TMPDIR\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
     );
     let out = run_ci_local(
@@ -1294,8 +1334,9 @@ fn a_compiler_cache_server_starts_in_its_own_session_away_from_the_gate() {
     let log_dir = common::tempdir().expect("tempdir");
     let log = log_dir.path().join("server");
     let stub = stub_bin_dir();
-    common::write_executable(
-        &stub.path().join("sccache"),
+    write_stub(
+        stub.path(),
+        "sccache",
         "#!/bin/sh\nprintf '%s %s %s\\n' \"$$\" \"$(pwd)\" \"${SCCACHE_IDLE_TIMEOUT:-unset}\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n\
          while [ ! -e \"$CI_LOCAL_TEST_SERVER_LOG.go\" ]; do sleep 0.02; done\n",
     );
@@ -1359,8 +1400,9 @@ fn every_compile_of_a_run_first_ensures_the_cache_server_under_the_outer_tmpdir(
     let log = log_dir.path().join("server");
     let stub = stub_bin_dir();
     write_cargo_stub(stub.path(), "#!/bin/sh\n\"$RUSTC_WRAPPER\" rustc -V\n");
-    common::write_executable(
-        &stub.path().join("sccache"),
+    write_stub(
+        stub.path(),
+        "sccache",
         "#!/bin/sh\nprintf '%s | %s\\n' \"$*\" \"$TMPDIR\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
     );
     let out = run_ci_local(
@@ -1410,8 +1452,9 @@ fn cache_server_seen(
     let log = log_dir.path().join("server");
     let stub = stub_bin_dir();
     write_cargo_stub(stub.path(), CARGO_RESOLVING_ITS_WRAPPER);
-    common::write_executable(
-        &stub.path().join("sccache"),
+    write_stub(
+        stub.path(),
+        "sccache",
         "#!/bin/sh\nprintf '%s | %s\\n' \"$*\" \"$TMPDIR\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
     );
     let mut env = vec![
@@ -1511,7 +1554,7 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
         ),
         (
             scripts.join("scale-matrix.py"),
-            "#!/bin/sh\necho \"STUB_SCALE_MATRIX: $*\"\nexit \"${CI_LOCAL_TEST_SCALE_EXIT:-0}\"\n".to_owned(),
+            format!("#!/bin/sh\n{SOURCES_STUB_SETTINGS}echo \"STUB_SCALE_MATRIX: $*\"\nexit \"${{CI_LOCAL_TEST_SCALE_EXIT:-0}}\"\n"),
         ),
         (
             scripts.join("dist-pinned.sh"),
@@ -3152,8 +3195,9 @@ fn a_compile_inside_the_namespace_never_starts_a_cache_server() {
         &stubs.path().join("fake-rustc"),
         "#!/bin/sh\necho DIRECT_COMPILE\n",
     );
-    common::write_executable(
-        &stubs.path().join("sccache"),
+    write_stub(
+        stubs.path(),
+        "sccache",
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CI_LOCAL_TEST_SERVER_LOG\"\n",
     );
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

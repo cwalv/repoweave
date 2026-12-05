@@ -638,9 +638,6 @@ isolated() {
     for var in "${STAGE_ENV_ALLOWED[@]}"; do
         [ -n "${!var+set}" ] && cleared+=("$var=${!var}")
     done
-    while IFS= read -r var; do
-        cleared+=("$var=${!var}")
-    done < <(compgen -e CI_LOCAL_TEST_)
     if [ -z "$gate_isolation" ]; then
         if [ "$(uname -s)" != Linux ]; then
             isolation_off "mount namespaces are Linux's, and this host is $(uname -s)"
@@ -803,9 +800,9 @@ if run_stage test-ambient-autocrlf; then
     printf '[core]\n\tautocrlf = true\n' > "$ambient_config"
     ambient_status=0
     if [ -z "$test_shard" ]; then
-        with_symlinked_tmpdir env -u GIT_CONFIG_NOSYSTEM GIT_CONFIG_SYSTEM="$ambient_config" cargo test --release --no-fail-fast --features test-pause || ambient_status=$?
+        with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" cargo test --release --no-fail-fast --features test-pause || ambient_status=$?
     else
-        with_symlinked_tmpdir env -u GIT_CONFIG_NOSYSTEM GIT_CONFIG_SYSTEM="$ambient_config" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause || ambient_status=$?
+        with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause || ambient_status=$?
     fi
     rm -f "$ambient_config"
     [ "$ambient_status" -eq 0 ] || exit "$ambient_status"
