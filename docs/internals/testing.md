@@ -471,7 +471,14 @@ The lint, doc and drift stages, the watcher, the compiler cache server and the
 scripts that fill a cache under `$HOME` (`git-floor.sh`, `dist-pinned.sh`) run
 outside it; a compile inside that finds no cache server runs the compiler
 itself, since a server started there would keep the read-only view while
-serving every seat. Where the namespace cannot be made (not Linux, no
+serving every seat. On every host, namespace or not, each of those commands
+starts from an empty environment: the variables `STAGE_ENV_ALLOWED` in the
+script names, `CARGO_HOME` and `RUSTUP_HOME`, and a `HOME` made fresh inside
+the stage's temp dir holding a fixed git identity (`rwv test
+<test@rwv.invalid>`), with `XDG_CONFIG_HOME` beneath it. A git, XDG or
+identity variable set where the gate was started does not reach the suite,
+and an opt-in switch such as `RWV_E2E_INSTALL` does not either: opt-in tests
+run outside the gate. Where the namespace cannot be made (not Linux, no
 `unshare` with `--map-user`, unprivileged user namespaces refused) the run
 prints one `NOTICE: gate isolation is off` line naming why and runs the suite
 without it.

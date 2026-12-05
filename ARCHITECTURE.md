@@ -872,7 +872,9 @@ script, with no argument. On Linux, where unprivileged user and mount
 namespaces are allowed, every stage that runs test code runs it with `$HOME`
 read-only except the checkout, its target directory, `CARGO_HOME` and a
 per-stage temp dir, as the user's own uid; elsewhere the run prints one line
-saying isolation is off and why. A separate Windows job
+saying isolation is off and why. On every host those stages start from an
+empty environment plus an allowlist, with a fresh `HOME` holding a fixed git
+identity. A separate Windows job
 runs `cargo check` and `cargo clippy` only, because the suite assumes symlinks,
 permission bits and signals.
 

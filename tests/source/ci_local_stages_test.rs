@@ -229,7 +229,7 @@ fn script_command(
         cmd.env(k, v);
     }
     write_stub_settings(stub_bin, extra_env);
-    if script != ci_local_sh() {
+    if script != ci_local_sh() && script.file_name() == ci_local_sh().file_name() {
         write_stub_settings(script.parent().unwrap(), extra_env);
     }
     cmd
@@ -3052,12 +3052,12 @@ fn a_run_whose_watcher_is_killed_holds_its_target_directory_until_it_ends() {
     assert!(next.status.success(), "{}", stderr_of(&next));
 }
 
-/// Tries a write under `$HOME` beside the checkout and one in the checkout,
+/// Tries a write under the caller's home directory beside the checkout and one in the checkout,
 /// and prints what each did.
 const STUB_CARGO_WRITING_HOME: &str = "#!/bin/sh\n\
 printf 'STUB_CARGO: %s\\n' \"$*\"\n\
 echo \"suite uid: $(id -u)\"\n\
-touch \"$HOME/escaped\" 2>&1 && echo 'home write: landed'\n\
+touch \"$CI_LOCAL_TEST_REAL_HOME/escaped\" 2>&1 && echo 'home write: landed'\n\
 touch \"$PWD/inside\" 2>&1 && echo 'checkout write: landed'\n\
 exit 0\n";
 
@@ -3092,6 +3092,7 @@ fn run_writing_home(stubs: &Path) -> HomeWriteRun {
         &["--stages=no-test-pause,test-inner"],
         &[
             ("HOME", home.path().to_str().unwrap()),
+            ("CI_LOCAL_TEST_REAL_HOME", home.path().to_str().unwrap()),
             ("TMPDIR", handed.path().to_str().unwrap()),
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ],
@@ -3272,7 +3273,8 @@ fn a_compile_inside_the_namespace_never_starts_a_cache_server() {
 fn a_variable_the_gate_was_started_with_does_not_reach_a_test_stage() {
     const PRINTS_ITS_ENV: &str = "#!/bin/sh\n\
 printf 'STUB_CARGO: %s\\n' \"$*\"\n\
-env | sed 's/^/SEEN: /'\n";
+env | sed 's/^/SEEN: /'\n\
+printf 'GIT_IDENTITY: %s <%s>\\n' \"$(git config user.name)\" \"$(git config user.email)\"\n";
     for refused in [true, false] {
         let stubs = if refused {
             stub_bin_dir()
@@ -3306,9 +3308,39 @@ env | sed 's/^/SEEN: /'\n";
             seen.iter().any(|v| v.starts_with("TMPDIR=")),
             "the stage must still see the allowlist (refused: {refused})"
         );
+        let value = |name: &str| {
+            seen.iter()
+                .find_map(|v| v.strip_prefix(&format!("{name}=")[..]))
+                .unwrap_or_else(|| panic!("{name} is unset in the stage (refused: {refused})"))
+                .to_owned()
+        };
+        let gate_home = PathBuf::from(value("HOME"));
+        assert_eq!(gate_home.file_name().unwrap(), "home");
+        assert!(
+            gate_home.parent().unwrap().starts_with(handed.path()),
+            "HOME must be a fresh directory in the stage's temp dir, not {} (refused: {refused})",
+            gate_home.display()
+        );
+        assert_eq!(
+            PathBuf::from(value("XDG_CONFIG_HOME")),
+            gate_home.join(".config")
+        );
+        assert!(
+            stdout.contains("GIT_IDENTITY: rwv test <test@rwv.invalid>\n"),
+            "git in the stage must see the gate's identity (refused: {refused}): {}",
+            stdout
+                .lines()
+                .filter(|l| l.starts_with("GIT_IDENTITY"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert!(
+            !gate_home.exists(),
+            "the stage's HOME must go with its temp dir"
+        );
         for leaked in [
             "GIT_CONFIG_NOSYSTEM=",
-            "XDG_CONFIG_HOME=",
+            "XDG_CONFIG_HOME=/caller",
             "GIT_AUTHOR_NAME=",
         ] {
             let reached: Vec<&&str> = seen.iter().filter(|v| v.starts_with(leaked)).collect();

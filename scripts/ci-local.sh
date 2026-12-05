@@ -154,7 +154,10 @@
 # where $HOME is read-only except the workspace root and target directory
 # `cargo metadata` names, CARGO_HOME and the stage's temp dir, as the user's
 # own uid. Where the namespace cannot be made, the run says so in one
-# `NOTICE: gate isolation is off` line naming why and runs without it.
+# `NOTICE: gate isolation is off` line naming why and runs without it. On
+# every host those stages start from an empty environment: STAGE_ENV_ALLOWED,
+# CARGO_HOME and RUSTUP_HOME, and a fresh HOME in the stage's temp dir holding
+# a fixed git identity.
 #
 # Exits non-zero on the first failure. The windows and apple stages are the
 # exceptions: ci-checks.yml's windows-check job and its macOS run already own
@@ -627,17 +630,43 @@ isolation_under_home() {
 }
 
 STAGE_ENV_ALLOWED=(
-    PATH HOME TMPDIR RUST_TEST_THREADS
-    CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN CARGO_TARGET_DIR CARGO_INCREMENTAL
+    PATH TMPDIR RUST_TEST_THREADS LANG LC_ALL
+    RUSTUP_TOOLCHAIN CARGO_TARGET_DIR CARGO_INCREMENTAL
     RUSTC_WRAPPER RWV_CACHE_BIN RWV_CACHE_TMPDIR SCCACHE_SERVER_PORT SCCACHE_SERVER_UDS
+    SystemRoot SYSTEMDRIVE windir ComSpec PATHEXT TEMP TMP ProgramData ProgramFiles
 )
 
-isolated() {
-    local scratch="$1" metadata root target failed dir binds=() cleared=(env -i) var
-    shift
+stage_env() {
+    local gate_home="$1/home" var
+    mkdir -p "$gate_home/.config"
+    printf '[user]\n\tname = rwv test\n\temail = test@rwv.invalid\n' >"$gate_home/.gitconfig"
+    stage_cleared=(env -i)
     for var in "${STAGE_ENV_ALLOWED[@]}"; do
-        [ -n "${!var+set}" ] && cleared+=("$var=${!var}")
+        [ -n "${!var+set}" ] && stage_cleared+=("$var=${!var}")
     done
+    stage_cleared+=(
+        "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
+        "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
+        "HOME=$gate_home" "XDG_CONFIG_HOME=$gate_home/.config"
+    )
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*)
+            if command -v cygpath >/dev/null 2>&1; then
+                gate_home="$(cygpath -w "$gate_home")"
+            fi
+            stage_cleared+=(
+                "USERPROFILE=$gate_home"
+                "APPDATA=$gate_home\\AppData\\Roaming"
+                "LOCALAPPDATA=$gate_home\\AppData\\Local"
+            )
+            ;;
+    esac
+}
+
+isolated() {
+    local scratch="$1" metadata root target failed dir binds=() stage_cleared
+    shift
+    stage_env "$scratch"
     if [ -z "$gate_isolation" ]; then
         if [ "$(uname -s)" != Linux ]; then
             isolation_off "mount namespaces are Linux's, and this host is $(uname -s)"
@@ -671,9 +700,9 @@ isolated() {
         while IFS= read -r dir; do
             binds+=("$dir")
         done < <(isolation_under_home "$scratch")
-        unshare -Ur -m -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "${cleared[@]}" RWV_GATE_ISOLATED=1 "$@"
+        unshare -Ur -m -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "${stage_cleared[@]}" RWV_GATE_ISOLATED=1 "$@"
     else
-        "${cleared[@]}" "$@"
+        "${stage_cleared[@]}" "$@"
     fi
 }
 
