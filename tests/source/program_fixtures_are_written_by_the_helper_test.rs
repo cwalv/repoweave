@@ -79,6 +79,16 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "makes a directory read-only, as Go's module cache is",
     ),
     (
+        "tests/docs/doc_claims_bazel_overlay_test.rs",
+        "set_permissions(outputs.join(\"bin\"), std::fs::Permissions::from_mode(0o555))",
+        "makes a directory of a build's output tree read-only, as Bazel leaves its outputs",
+    ),
+    (
+        "tests/docs/doc_claims_bazel_overlay_test.rs",
+        "set_permissions(outputs.join(\"bin\"), std::fs::Permissions::from_mode(0o755))",
+        "restores that directory's mode so the temp directory can be removed",
+    ),
+    (
         "tests/sync/land_drift_test.rs",
         "set_permissions(&sub, std::fs::Permissions::from_mode(0o755))",
         "restores a directory's mode so the temp directory can be removed",
