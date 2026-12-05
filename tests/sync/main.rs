@@ -35,6 +35,7 @@ mod lock_by_name_test;
 mod lock_commit_whole_file_test;
 mod lock_merge_driver_test;
 mod lock_test;
+mod lock_writers_test;
 mod log_test;
 mod newer_lock_history_test;
 mod newer_lock_test;

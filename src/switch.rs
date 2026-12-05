@@ -82,11 +82,12 @@ pub(crate) fn project_files(
     at: &ResolvedRevisionId,
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
     if &views.head(vcs, dir)? == at {
-        let lock_path = LockFile::path_in(dir);
-        let lock = match lock_path.exists() {
-            true => Some(LockFile::from_state(&lock_path)?),
-            false => None,
+        let text = match LockFile::path_in(dir).read_to_string() {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
         };
+        let lock = crate::lock::lock_held(text.as_deref(), dir, crate::lock::LockSite::Checkout)?;
         return Ok((Manifest::from_path(&dir.join(Manifest::FILE_NAME)), lock));
     }
     committed_files(vcs, views, dir, at)
@@ -109,10 +110,11 @@ pub(crate) fn committed_files(
             text.ok_or_else(|| crate::refusal::file_not_at(dir, at.id(), Manifest::FILE_NAME))
         })
         .and_then(|text| Manifest::at_commit(&text));
-    let lock = match history.text(at.id(), LockFile::FILE_NAME)? {
-        Some(text) => Some(LockFile::from_json_str(&text)?),
-        None => None,
-    };
+    let lock = crate::lock::lock_held(
+        history.text(at.id(), LockFile::FILE_NAME)?.as_deref(),
+        dir,
+        crate::lock::LockSite::Commit(at.id()),
+    )?;
     Ok((manifest, lock))
 }
 

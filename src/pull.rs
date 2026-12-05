@@ -476,6 +476,11 @@ fn take_in_project_branch(
     }
     .judge(vcs.as_ref(), views, &mut report)?;
     report.into_result()?;
+    crate::lock::lock_held(
+        crate::vcs::text_at(vcs.as_ref(), &dir, upstream.id(), LockFile::FILE_NAME).as_deref(),
+        &dir,
+        crate::lock::LockSite::Commit(upstream.id()),
+    )?;
 
     let before = Recorded::read(&dir)?;
     way.clear(views)?;

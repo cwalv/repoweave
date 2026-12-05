@@ -294,15 +294,18 @@ fn conflicted(yours: &str, incoming: &str) -> String {
     text
 }
 
-/// The three locks' pins, or `None` where one does not parse or pins a member
-/// by anything but a commit id.
-fn pins_of(text: &str) -> Option<(Held, BTreeMap<RepoPath, LockEntry>)> {
-    let lock = LockFile::from_json_str(text).ok()?;
+/// A lock's pins, or why it does not read: it does not parse, pins a member by
+/// anything but a commit id, or a newer rwv wrote it.
+fn pins_of(text: &str) -> anyhow::Result<(Held, BTreeMap<RepoPath, LockEntry>)> {
+    if let Some(refusal) = crate::migrate::earlier_lock(text, Path::new(LockFile::FILE_NAME)) {
+        return Err(refusal);
+    }
+    let lock = LockFile::from_json_str(text)?;
     let mut held = Held::default();
     for (path, entry) in lock.iter_entries() {
         held.pins.insert(path.clone(), entry.version.clone());
     }
-    Some((held, lock.repo_map().clone()))
+    Ok((held, lock.repo_map().clone()))
 }
 
 fn decide(
@@ -312,11 +315,23 @@ fn decide(
     texts: [&str; 3],
 ) -> Result<LockFile, Vec<String>> {
     let [base, yours, incoming] = texts.map(pins_of);
-    let (Some(base), Some(yours), Some(incoming)) = (base, yours, incoming) else {
-        return Err(vec![
-            "a side's rwv.lock does not parse, or pins a member by name; left conflicted"
-                .to_owned(),
-        ]);
+    let (base, yours, incoming) = match (base, yours, incoming) {
+        (Ok(base), Ok(yours), Ok(incoming)) => (base, yours, incoming),
+        (base, yours, incoming) => {
+            return Err([("base", base), ("yours", yours), ("incoming", incoming)]
+                .into_iter()
+                .filter_map(|(side, read)| read.err().map(|e| (side, e)))
+                .map(|(side, e)| {
+                    format!(
+                        "the {side} rwv.lock does not read: {}; left conflicted",
+                        e.chain()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(": ")
+                    )
+                })
+                .collect());
+        }
     };
     let (mut base_held, base_entries) = base;
     let (mut yours_held, yours_entries) = yours;

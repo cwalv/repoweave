@@ -315,6 +315,7 @@ fn adopt(
             project_dir.display()
         );
     }
+    refuse_newer_lock(name, project_dir)?;
     judge_commit_identity(vcs, crate::vcs::CommitIn::Repo(project_dir))?;
     make_repo_a_project(
         vcs,
@@ -412,6 +413,23 @@ pub(crate) fn make_repo_a_project(
     );
     views.wrote_files(project_dir);
     commit_written(vcs, views, project_dir, &written, message)
+}
+
+/// Refuse an adopted repository's lock that a newer rwv wrote: the first lock
+/// would replace fields this rwv does not read.
+fn refuse_newer_lock(
+    name: &crate::manifest::ProjectName,
+    project_dir: &Path,
+) -> anyhow::Result<()> {
+    let Ok(text) = crate::manifest::LockFile::path_in(project_dir).read_to_string() else {
+        return Ok(());
+    };
+    match crate::manifest::LockFile::from_json_str(&text) {
+        Err(e) if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() => Err(
+            crate::check::UnparseableProjectKind::refusal(e, name, project_vcs().as_ref()),
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// Write the lock `manifest` implies into `project_dir`, so a new project is
