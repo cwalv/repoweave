@@ -1307,7 +1307,7 @@ fn lock_commit_leaves_staged_non_lock_changes_staged() {
 // ============================================================================
 
 #[test]
-fn a_lock_pinned_by_name_is_malformed_not_a_newer_releases() {
+fn a_lock_pinned_by_name_is_an_earlier_releases_not_a_newer_ones() {
     let tmp = common::tempdir().unwrap();
     let root = make_workspace(tmp.path(), "ws");
     let repo_path = "github/acme/server";
@@ -1326,13 +1326,17 @@ fn a_lock_pinned_by_name_is_malformed_not_a_newer_releases() {
 
     let err = repoweave::manifest::LockFile::from_path(&lock_path).unwrap_err();
     let said = format!("{err:#}");
-    assert!(said.contains("v1.0.0"), "{said}");
-    assert!(
-        !said.contains("newer rwv"),
-        "a name where a commit id belongs is damage, not a newer release: {said}"
+    assert_eq!(
+        repoweave::refusal::kind_of(&err),
+        Some(repoweave::refusal::RefusalKind::Unmigrated),
+        "{said}"
     );
     assert!(
-        said.contains(&repoweave::manifest::LockFile::unparseable_hint()),
+        !said.contains("newer rwv"),
+        "a name where a commit id belongs is an earlier release's, not a newer one's: {said}"
+    );
+    assert!(
+        said.contains(&lock_path.display().to_string()) && said.contains("rwv 0.27.2"),
         "{said}"
     );
 }

@@ -882,14 +882,12 @@ pub(crate) fn lock_held(
     let Some(text) = text else {
         return Ok(None);
     };
-    let path = project_dir.join(LockFile::FILE_NAME);
-    let place = match site {
-        LockSite::Checkout => path,
-        LockSite::Head => PathBuf::from(format!("{} (at HEAD)", path.display())),
-        LockSite::Commit(commit) => {
-            PathBuf::from(format!("{} (at commit {commit})", path.display()))
-        }
-    };
+    let path = LockFile::path_in(project_dir);
+    let place = PathBuf::from(match site {
+        LockSite::Checkout => path.to_string(),
+        LockSite::Head => format!("{path} (at HEAD)"),
+        LockSite::Commit(commit) => format!("{path} (at commit {commit})"),
+    });
     if let Some(refusal) = crate::migrate::earlier_lock(text, &place) {
         return Err(refusal);
     }

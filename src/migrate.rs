@@ -787,8 +787,8 @@ fn floor_sites(
                     found.push((row, manifest));
                 }
             }
-            let lock = dir.join(crate::manifest::LockFile::FILE_NAME);
-            if let Ok(text) = std::fs::read_to_string(&lock) {
+            let lock = crate::manifest::LockFile::path_in(&dir);
+            if let Ok(text) = lock.read_to_string() {
                 if let Some(Earlier::BelowFloor(
                     row @ &Row {
                         route: Route::Bridge { .. },
@@ -796,7 +796,7 @@ fn floor_sites(
                     },
                 )) = recognize_in(ledger, Subject::Lock(&text))
                 {
-                    found.push((row, lock));
+                    found.push((row, PathBuf::from(lock.to_string())));
                 }
             }
         }

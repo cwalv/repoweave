@@ -605,7 +605,8 @@ fn pull_merge_upstream_refuses_an_upstream_lock_it_cannot_read_before_it_moves()
         let said = common::cli::describe(&out);
         assert!(!out.status.success(), "truncated={truncated}: {said}");
         let named = if truncated {
-            said.contains("does not parse") && said.contains("rwv lock --commit")
+            said.contains("does not parse")
+                && said.contains("no project checkout stands on that commit")
         } else {
             said.contains("written by a newer rwv than this one")
         };
