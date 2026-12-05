@@ -72,13 +72,13 @@ bazel build @zlib//...
 bazel run @zlib//:example   # once the overlay defines a cc_binary named example
 ```
 
-Edits, new files, renames and deletions in a member are in the next build on a running server, with or without `--watchfs`. `rwv land --retire` removes a workweave without following the link into the member, and the Bazel server for the workweave can be stopped first with `bazel shutdown` from its root.
+Edits, new files, renames and deletions in a member are in the next build on a running server, with or without `--watchfs`.
 
 `rwv status` and `rwv doctor` say nothing about the overlay links or the surfaced `MODULE.bazel`; they are ordinary tracked files and links.
 
 ## MODULE.bazel.lock
 
-Bazel writes `MODULE.bazel.lock` as a real file at each weave root and rewrites it in place whenever the registry content it records changes. It is not in the project repo, each workweave builds its own, and `rwv land --retire` removes a workweave's with the rest of its untracked entries. Two checkouts' locks differ only in how much each has built, never in a value, so per-checkout locks are fine for building.
+Bazel writes `MODULE.bazel.lock` as a real file at each weave root and rewrites it in place whenever the registry content it records changes. It is not in the project repo, and each workweave builds its own, which a retire has to be told to remove (see [Retire a workweave that has built](#retire-a-workweave-that-has-built)). Two checkouts' locks differ only in how much each has built, never in a value, so per-checkout locks are fine for building.
 
 A committed lock is what lets `bazel build --lockfile_mode=error` work as a CI check in a clean clone or a workweave. Without one, that build fails with exit status 48 (`Missing checksum for registry file ... not permitted with --lockfile_mode=error`) until a default-mode build has written a lock. To commit it, move the lock the first build wrote into the project directory, then surface it:
 
@@ -95,6 +95,25 @@ The root entry is then a link, and Bazel writes through it: after a dependency c
 Declaring the lock in `files` before it exists in the project directory is reported, not silent: `rwv integration set` warns that the file is missing, `rwv doctor` reports `config-rejected`, and once Bazel has written a real file at the weave root it also reports `surfacing` and leaves that file alone. Move the file into the project directory and run `rwv doctor --fix`.
 
 To keep no lock, add `common --lockfile_mode=off` to the `.bazelrc`.
+
+## Retire a workweave that has built
+
+A build leaves `MODULE.bazel.lock` and the `.bazel-*` links at the workweave's root. rwv did not make them, so `rwv land --retire` lands the work and then stops with `unrecognized-root-entries`, naming each entry; nothing in the workweave is removed. Stop the workweave's Bazel server and finish the retire from its root:
+
+```bash
+bazel shutdown
+rwv land --continue --discard-unrecognized
+```
+
+The retire removes the `.bazel-*` links, not what they reach: Bazel's output tree is left as it was. The overlay's `_` in a workweave reaches that workweave's own member, which the retire removes as it removes every checkout of a workweave whose work has landed; the member in the weave root and in every other workweave is untouched.
+
+To retire without the flag, declare the names every workweave shares, once, from the weave root:
+
+```bash
+rwv workweave set-disposable MODULE.bazel.lock .bazel-bin .bazel-out .bazel-testlogs
+```
+
+The list holds exact paths, not patterns. The link to Bazel's execution root is named after the checkout's directory (`.bazel-edge--feature` in workweave `feature`), so the retire still stops on that one: delete it and run `rwv land --continue`, or finish with `--discard-unrecognized` as above.
 
 ## Members that already use Bazel
 

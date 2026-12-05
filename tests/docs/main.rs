@@ -9,6 +9,7 @@ mod doc_anchor_existence_test;
 mod doc_claims_activate_test;
 mod doc_claims_adjacent_tools_test;
 mod doc_claims_adopt_pin_test;
+mod doc_claims_bazel_overlay_test;
 mod doc_claims_cli_md_test;
 mod doc_claims_clone_test;
 mod doc_claims_exit_cost_test;
