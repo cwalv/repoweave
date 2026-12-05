@@ -127,6 +127,12 @@ impl<'a> IntegrationContext<'a> {
         self.base.workspace_root()
     }
 
+    /// `rwv <args>` as the line to run against this workspace, wherever the
+    /// report it appears in was asked for.
+    pub fn rwv_line(&self, args: &str) -> String {
+        crate::workspace::rwv_line(self.workspace_root(), args)
+    }
+
     /// Which kind of container [`Self::workspace_root`] is, as observed with
     /// it.
     pub fn container_kind(&self) -> ContainerKind {
@@ -179,9 +185,9 @@ impl<'a> IntegrationContext<'a> {
             severity: Severity::Error,
             message: format!(
                 "`[integrations.{integration}]` in rwv.toml does not parse into this \
-                 integration's settings: {}. Set the field it names with `rwv integration set \
-                 {integration} <key> <value>`",
-                format!("{e:#}").trim_end()
+                 integration's settings: {}. Set the field it names with `{}`",
+                format!("{e:#}").trim_end(),
+                self.rwv_line(&format!("integration set {integration} <key> <value>"))
             )
             .into(),
             kind: IssueKind::MalformedSettings,
@@ -562,52 +568,14 @@ impl IssueMessage {
         self.refusal
     }
 
-    /// The words led by `place`, for a finding of `workspace` reported from
-    /// another: each `rwv <verb>` line in them is the line run against
-    /// `workspace`, wherever it is typed.
-    pub fn at(self, place: impl fmt::Display, workspace: &Path) -> Self {
+    /// The words led by `place`, for a finding of a workspace other than the
+    /// one the run reports on.
+    pub fn at(self, place: impl fmt::Display) -> Self {
         Self {
-            text: format!("{place}: {}", addressed_lines(&self.text, workspace)),
+            text: format!("{place}: {}", self.text),
             ..self
         }
     }
-}
-
-fn addressed_lines(text: &str, workspace: &Path) -> String {
-    static VERBS: std::sync::OnceLock<std::collections::BTreeSet<String>> =
-        std::sync::OnceLock::new();
-    let verbs = VERBS.get_or_init(|| {
-        use clap::CommandFactory;
-        crate::cli::Cli::command()
-            .get_subcommands()
-            .flat_map(|verb| {
-                std::iter::once(verb.get_name().to_owned())
-                    .chain(verb.get_all_aliases().map(str::to_owned))
-            })
-            .collect()
-    });
-    let address = format!("rwv -C {} ", crate::path_spelling::command_word(workspace));
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("rwv ") {
-        let starts_word = rest[..at]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !(c.is_alphanumeric() || "-_./".contains(c)));
-        let after = &rest[at + "rwv ".len()..];
-        let verb_len = after
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .unwrap_or(after.len());
-        out.push_str(&rest[..at]);
-        if starts_word && verbs.contains(&after[..verb_len]) {
-            out.push_str(&address);
-        } else {
-            out.push_str("rwv ");
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
 }
 
 /// An error an issue can report, and the refusal it carries, if any.
@@ -1266,24 +1234,6 @@ pub fn is_enabled(integration: &dyn Integration, config: &IntegrationConfig) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_labelled_message_addresses_its_rwv_lines_and_leaves_its_prose() {
-        let message: IssueMessage = "rwv will NOT take over rwv.toml; run `rwv doctor --fix`, \
-             or rwv integration set x y z. Run rwv doctor --fix to regenerate"
-            .to_owned()
-            .into();
-        let workspace = Path::new("/ws/w2");
-        let text = message.at("proj--w2", workspace).to_string();
-        let w = crate::path_spelling::command_word(workspace);
-        assert_eq!(
-            text,
-            format!(
-                "proj--w2: rwv will NOT take over rwv.toml; run `rwv -C {w} doctor --fix`, \
-                 or rwv -C {w} integration set x y z. Run rwv -C {w} doctor --fix to regenerate"
-            )
-        );
-    }
 
     #[test]
     fn core_and_an_integration_named_core_are_different_sources() {

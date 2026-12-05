@@ -237,6 +237,7 @@ impl Integration for PnpmWorkspaces {
 
         let mut issues = Vec::new();
         issues.extend(super::tool_missing_issue(
+            ctx,
             self,
             "; pnpm-lock.yaml, which it writes, does not exist until it runs",
         ));
@@ -262,6 +263,7 @@ impl Integration for PnpmWorkspaces {
         let repo_paths = ctx.detect_repos_with_manifest("package.json");
         if repo_paths.is_empty() {
             return Ok(orphaned_region_issues::<YamlDoc>(
+                ctx.workspace_root(),
                 self.name(),
                 &ctx.output_dir().join("pnpm-workspace.yaml"),
                 &owned_keys(),
@@ -274,7 +276,11 @@ impl Integration for PnpmWorkspaces {
 
         // ── MISSING ────────────────────────────────────────────────────────
         if !path.exists() {
-            return Ok(vec![missing_issue(self.name(), &path)]);
+            return Ok(vec![missing_issue(
+                ctx.workspace_root(),
+                self.name(),
+                &path,
+            )]);
         }
 
         let text = std::fs::read_to_string(&path)
@@ -290,11 +296,14 @@ impl Integration for PnpmWorkspaces {
         // comparing; preserve that by passing `Some` of the (possibly empty) vec.
         let on_disk = read_pnpm_packages_globs(&path).unwrap_or_default();
 
+        let user_held_remedy = format!(
+            "An authoring verb writes neither `packages:` nor `lockfileDir:` into a file holding \
+             either one unmarked. Add `# managed by repoweave` on its own line directly above \
+             `packages:`, or delete both keys, then run `{}`",
+            ctx.rwv_line("doctor --fix")
+        );
         let remedy = |drift| Remedy {
-            user_held: "An authoring verb writes neither `packages:` nor `lockfileDir:` into a \
-                        file holding either one unmarked. Add `# managed by repoweave` on its own \
-                        line directly above `packages:`, or delete both keys, then run \
-                        `rwv doctor --fix`",
+            user_held: &user_held_remedy,
             drift,
         };
         let user_held =
@@ -304,6 +313,7 @@ impl Integration for PnpmWorkspaces {
             false => Pen::Rwv { on_disk },
         };
         let mut issues = drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &path,
             pen(Some(&on_disk)),
@@ -313,6 +323,7 @@ impl Integration for PnpmWorkspaces {
         if issues.is_empty() {
             let on_disk: Vec<String> = read_pnpm_lockfile_dir(&path).into_iter().collect();
             issues = drift_issues(
+                ctx.workspace_root(),
                 self.name(),
                 &path,
                 pen(Some(&on_disk)),

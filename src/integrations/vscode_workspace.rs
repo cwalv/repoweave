@@ -400,7 +400,11 @@ impl Integration for VscodeWorkspace {
 
         // ── MISSING ────────────────────────────────────────────────────────
         if !filepath.exists() {
-            return Ok(vec![missing_issue(self.name(), &filepath)]);
+            return Ok(vec![missing_issue(
+                ctx.workspace_root(),
+                self.name(),
+                &filepath,
+            )]);
         }
 
         let text = std::fs::read_to_string(&filepath)
@@ -458,6 +462,7 @@ impl Integration for VscodeWorkspace {
         expected.extend(expected_excludes.keys().map(|k| format!("exclude={k}")));
 
         Ok(drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &filepath,
             doc.pen(&[], &keypath(["folders"]), Some(&on_disk)),

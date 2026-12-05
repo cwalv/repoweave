@@ -1928,6 +1928,7 @@ pub struct Remedy<'a> {
 /// reading/parsing the file); this helper covers USER-HELD → DRIFT → CLEAN.
 /// Use [`missing_issue`] for the MISSING template so it stays consistent too.
 pub fn drift_issues(
+    workspace: &Path,
     name: &str,
     path: &Path,
     pen: Pen<'_>,
@@ -1965,9 +1966,10 @@ pub fn drift_issues(
         severity: Severity::Warning,
         message: format!(
             "{name} managed file has drift: {}; {} \
-             Run rwv doctor --fix to regenerate",
+             Run {} to regenerate",
             path.display(),
-            remedy.drift
+            remedy.drift,
+            crate::workspace::rwv_line(workspace, "doctor --fix")
         )
         .into(),
         kind: IssueKind::ManagedFileDrift,
@@ -1980,13 +1982,14 @@ pub fn drift_issues(
 /// Kept separate from [`drift_issues`] because MISSING is detected by the
 /// caller (a path-existence check that must precede reading/parsing the file).
 /// Centralized here so the template stays byte-identical across integrations.
-pub fn missing_issue(name: &str, path: &Path) -> Issue {
+pub fn missing_issue(workspace: &Path, name: &str, path: &Path) -> Issue {
     Issue {
         source: IssueSource::integration(name),
         severity: Severity::Warning,
         message: format!(
-            "{name} managed file missing: {}; run rwv doctor --fix to regenerate",
-            path.display()
+            "{name} managed file missing: {}; run {} to regenerate",
+            path.display(),
+            crate::workspace::rwv_line(workspace, "doctor --fix")
         )
         .into(),
         kind: IssueKind::ManagedFileMissing,
@@ -2009,6 +2012,7 @@ pub fn missing_issue(name: &str, path: &Path) -> Issue {
 /// silence rather than the loud bail the authoring path takes over a file it
 /// does own.
 pub fn orphaned_region_issues<D: ManagedDoc>(
+    workspace: &Path,
     name: &str,
     path: &Path,
     owned_keys: &[KeyPath],
@@ -2028,8 +2032,9 @@ pub fn orphaned_region_issues<D: ManagedDoc>(
         severity: Severity::Warning,
         message: format!(
             "{name} managed file has drift: {}; {detail} \
-             Run rwv doctor --fix to regenerate",
-            path.display()
+             Run {} to regenerate",
+            path.display(),
+            crate::workspace::rwv_line(workspace, "doctor --fix")
         )
         .into(),
         kind: IssueKind::ManagedFileDrift,
@@ -2052,14 +2057,15 @@ pub fn orphaned_region_issues<D: ManagedDoc>(
 /// ..."` or `"read failed: permission denied"`) — the message template names
 /// the file, the state, and the repair verb, matching the house pattern used
 /// by [`missing_issue`].
-pub fn fully_owned_drift_issue(name: &str, path: &Path, detail: &str) -> Issue {
+pub fn fully_owned_drift_issue(workspace: &Path, name: &str, path: &Path, detail: &str) -> Issue {
     Issue {
         source: IssueSource::integration(name),
         severity: Severity::Warning,
         message: format!(
             "{name} generated file has drift: {} ({detail}); \
-             run rwv doctor --fix to regenerate",
-            path.display()
+             run {} to regenerate",
+            path.display(),
+            crate::workspace::rwv_line(workspace, "doctor --fix")
         )
         .into(),
         kind: IssueKind::ManagedFileDrift,
@@ -3218,7 +3224,14 @@ replace example.com/legacy => ./vendor/legacy
 
         #[test]
         fn user_held_issue_shape() {
-            let issues = drift_issues("cargo-workspace", &p(), Pen::User, &[], remedy());
+            let issues = drift_issues(
+                Path::new("/ws"),
+                "cargo-workspace",
+                &p(),
+                Pen::User,
+                &[],
+                remedy(),
+            );
             assert_eq!(issues.len(), 1);
             let i = &issues[0];
             assert_eq!(i.source, IssueSource::integration("cargo-workspace"));
@@ -3232,6 +3245,7 @@ replace example.com/legacy => ./vendor/legacy
         #[test]
         fn drift_issue_shape() {
             let issues = drift_issues(
+                Path::new("/ws"),
                 "npm-workspaces",
                 &p(),
                 Pen::Rwv {
@@ -3258,6 +3272,7 @@ replace example.com/legacy => ./vendor/legacy
         #[test]
         fn clean_returns_no_issue() {
             let issues = drift_issues(
+                Path::new("/ws"),
                 "uv-workspace",
                 &p(),
                 Pen::Rwv {
@@ -3274,6 +3289,7 @@ replace example.com/legacy => ./vendor/legacy
             // `None` on_disk (owned key absent) vs empty expected → DRIFT, NOT
             // CLEAN. This is the cargo corner case the Option preserves.
             let issues = drift_issues(
+                Path::new("/ws"),
                 "cargo-workspace",
                 &p(),
                 Pen::Rwv { on_disk: None },
@@ -3289,6 +3305,7 @@ replace example.com/legacy => ./vendor/legacy
             // Differently-ordered + duplicated on-disk vs expected must be CLEAN
             // — no false DRIFT (the pnpm dedup fix, now structural).
             let issues = drift_issues(
+                Path::new("/ws"),
                 "pnpm-workspaces",
                 &p(),
                 Pen::Rwv {
@@ -3305,7 +3322,7 @@ replace example.com/legacy => ./vendor/legacy
 
         #[test]
         fn missing_issue_shape() {
-            let i = missing_issue("go-work", &p());
+            let i = missing_issue(Path::new("/ws"), "go-work", &p());
             assert_eq!(i.source, IssueSource::integration("go-work"));
             assert_eq!(i.severity, Severity::Warning);
             assert!(i.safe_to_fix, "MISSING must be safe_to_fix=true");
@@ -3321,6 +3338,7 @@ replace example.com/legacy => ./vendor/legacy
 
         fn orphaned(path: &Path) -> Vec<Issue> {
             orphaned_region_issues::<TomlDoc>(
+                Path::new("/ws"),
                 "cargo-workspace",
                 path,
                 &[keypath(["workspace", "members"])],

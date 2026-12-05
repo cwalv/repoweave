@@ -160,9 +160,9 @@ impl Integration for Gita {
         Ok(())
     }
 
-    fn check(&self, _ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
+    fn check(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
         let mut issues = Vec::new();
-        issues.extend(super::tool_missing_issue(self, ""));
+        issues.extend(super::tool_missing_issue(ctx, self, ""));
         Ok(issues)
     }
 
@@ -177,15 +177,17 @@ impl Integration for Gita {
                 .join(crate::path_spelling::native_relative(name));
             match std::fs::read(&path) {
                 Err(e) if e.kind() == ErrorKind::NotFound => {
-                    issues.push(missing_issue(self.name(), &path));
+                    issues.push(missing_issue(ctx.workspace_root(), self.name(), &path));
                 }
                 Err(e) => issues.push(fully_owned_drift_issue(
+                    ctx.workspace_root(),
                     self.name(),
                     &path,
                     &format!("read failed: {e:#}"),
                 )),
                 Ok(on_disk) if !super::merge::holds_text(&on_disk, &body) => {
                     issues.push(fully_owned_drift_issue(
+                        ctx.workspace_root(),
                         self.name(),
                         &path,
                         "content differs from what rwv.toml implies",

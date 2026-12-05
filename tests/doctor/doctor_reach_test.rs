@@ -344,17 +344,20 @@ fn doctor_all_reports_the_integration_findings_of_every_workweave() {
 
 /// The repair line `--all` prints for a workweave's integration finding is
 /// addressed to that workweave: run as printed from the primary, it clears
-/// the finding, a missing managed file and then a drifted one.
+/// the finding — a missing managed file, a drifted one, and a generation whose
+/// inputs are unknown.
 #[test]
 fn the_line_printed_for_a_workweaves_integration_finding_repairs_it_from_the_primary() {
     let w = weave_of(Seed::default().history("linear").integration());
     let primary = w.sb.place_root(&a());
     let sibling = CanonicalPath::of(&w.sibling);
-    let address = format!(
-        "rwv -C {} doctor --fix",
-        repoweave::path_spelling::command_word(sibling.as_path())
-    );
-    let repair_as_printed = || {
+    let addressed = |args: &str| {
+        format!(
+            "rwv -C {} {args}",
+            repoweave::path_spelling::command_word(sibling.as_path())
+        )
+    };
+    let repair_as_printed = |line: &str| {
         let before = issue_messages(&w.sb, &primary, &["--all"]);
         let labeled: Vec<&String> = before
             .iter()
@@ -362,9 +365,9 @@ fn the_line_printed_for_a_workweaves_integration_finding_repairs_it_from_the_pri
             .collect();
         assert!(!labeled.is_empty(), "{before:?}");
         for message in &labeled {
-            assert!(message.contains(&address), "{address}: {message}");
+            assert!(message.contains(line), "{line}: {message}");
         }
-        let printed: Vec<&str> = address.split_whitespace().skip(1).collect();
+        let printed: Vec<&str> = line.split_whitespace().skip(1).collect();
         let out = w.sb.rwv_command(&primary, &printed).output().unwrap();
         assert!(out.status.success(), "{}", common::cli::describe(&out));
         let after = issue_messages(&w.sb, &primary, &["--all"]);
@@ -374,14 +377,23 @@ fn the_line_printed_for_a_workweaves_integration_finding_repairs_it_from_the_pri
         );
     };
 
-    repair_as_printed();
+    repair_as_printed(&addressed("doctor --fix"));
 
-    let file = w.sibling.join("projects/proj/proj.code-workspace");
+    let project = w.sibling.join("projects/proj");
+    let file = project.join("proj.code-workspace");
     let text = std::fs::read_to_string(&file).unwrap();
     let edited = text.replacen("\"name\": \"", "\"name\": \"tampered ", 1);
     assert_ne!(edited, text, "{text}");
     std::fs::write(&file, edited).unwrap();
-    repair_as_printed();
+    repair_as_printed(&addressed("doctor --fix"));
+
+    repoweave::owned_state::stamp_owned_digest(
+        &project,
+        "proj.code-workspace",
+        &std::fs::read(&file).unwrap(),
+    )
+    .unwrap();
+    repair_as_printed(&addressed("materialize"));
 }
 
 /// `--all` run in a seat is the whole weave's, as from the primary: it finds a

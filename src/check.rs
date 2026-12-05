@@ -13354,24 +13354,26 @@ impl Repair {
 /// the operator may not be reading and is then gone; this is derivable from
 /// present state whenever they ask, and from this checkout alone — no source
 /// workspace, no history.
-fn stale_generation_findings(world: &DoctorWorld) -> Vec<crate::owned_state::StaleGeneration> {
+fn stale_generation_findings(
+    workspace_dir: &Path,
+    projects: &[crate::manifest::Project],
+) -> Vec<crate::owned_state::StaleGeneration> {
     let mut findings = Vec::new();
-    for project in &world.input.projects {
-        let project_dir = crate::workspace::project_dir(&world.workspace_dir, &project.name);
+    for project in projects {
+        let project_dir = crate::workspace::project_dir(workspace_dir, &project.name);
         findings.extend(
-            crate::owned_state::stale_generations(
-                &project_dir,
-                &project.name,
-                &world.workspace_dir,
-            )
-            .unwrap_or_default(),
+            crate::owned_state::stale_generations(&project_dir, &project.name, workspace_dir)
+                .unwrap_or_default(),
         );
     }
     findings
 }
 
 /// The operator's rendering of a stale generation.
-fn stale_generation_issue(finding: &crate::owned_state::StaleGeneration) -> Issue {
+fn stale_generation_issue(
+    workspace_dir: &Path,
+    finding: &crate::owned_state::StaleGeneration,
+) -> Issue {
     use crate::integration::Severity;
 
     let cause = if finding.provenance_unknown() {
@@ -13388,9 +13390,9 @@ fn stale_generation_issue(finding: &crate::owned_state::StaleGeneration) -> Issu
         source: IssueSource::Core,
         severity: Severity::Warning,
         message: format!(
-            "{} may no longer match this checkout — {cause}. Run `rwv materialize` \
-             to re-derive it",
-            finding.generated
+            "{} may no longer match this checkout — {cause}. Run `{}` to re-derive it",
+            finding.generated,
+            crate::workspace::rwv_line(workspace_dir, "materialize")
         )
         .into(),
         kind: IssueKind::DerivedStateStale,
@@ -13461,10 +13463,11 @@ fn disabled_integration_issues(
                 message: format!(
                     "{} is disabled for project `{project}`, so nothing here is its \
                      to keep, but content it authored is still on disk: {described}{also}. \
-                     Run `rwv materialize` to remove it. `rwv doctor --fix` will not — \
+                     Run `{}` to remove it. `rwv doctor --fix` will not — \
                      removal is not a repair, and a deletion must be asked for by \
                      name",
-                    found.integration
+                    found.integration,
+                    crate::workspace::rwv_line(workspace_dir, "materialize")
                 )
                 .into(),
                 kind: IssueKind::DisabledIntegrationArtifact,
@@ -13741,17 +13744,17 @@ fn collect_doctor_issues(
                 issues.extend(surf_fixable);
             }
         }
+        issues.extend(
+            stale_generation_findings(workspace_dir, target.projects)
+                .iter()
+                .map(|finding| stale_generation_issue(workspace_dir, finding)),
+        );
         if let Some(label) = &target.label {
             for issue in &mut issues[first..] {
-                issue.message = issue.message.clone().at(label, workspace_dir);
+                issue.message = issue.message.clone().at(label);
             }
         }
     }
-    issues.extend(
-        stale_generation_findings(world)
-            .iter()
-            .map(stale_generation_issue),
-    );
     issues
 }
 
@@ -15415,7 +15418,7 @@ pub fn run_check_json(
     // reporting only — the presence or absence of plugins never affects the
     // verdict or the doctor exit code.
     let plugins = crate::plugins::discover_plugins(None::<&std::ffi::OsStr>);
-    let advisories = stale_generation_findings(&world)
+    let advisories = stale_generation_findings(&world.workspace_dir, &world.input.projects)
         .iter()
         .map(stale_generation_advisory)
         .collect();

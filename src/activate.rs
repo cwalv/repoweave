@@ -1370,7 +1370,7 @@ fn permit_hooks(
         return Ok(None);
     }
     refuse_hooks_over_malformed_settings(integrations, manifest, ctx_base)?;
-    refuse_hooks_over_rivals(integrations, manifest)?;
+    refuse_hooks_over_rivals(ctx_base.workspace_root(), integrations, manifest)?;
     Ok(Some(HooksPermit(())))
 }
 
@@ -1465,10 +1465,11 @@ fn refuse_hooks_over_malformed_settings(
 /// Refuse the install hooks while `rwv.toml` enables two rival integrations:
 /// each hook would install the members with its own tool over the other's.
 fn refuse_hooks_over_rivals(
+    workspace: &Path,
     integrations: &[&dyn Integration],
     manifest: &Manifest,
 ) -> anyhow::Result<()> {
-    let rivals = crate::integration_runner::enabled_rival_issues(integrations, manifest);
+    let rivals = crate::integration_runner::enabled_rival_issues(workspace, integrations, manifest);
     let Some(first) = rivals.first() else {
         return Ok(());
     };
@@ -2530,7 +2531,7 @@ fn surface_with_notices(
         let owned_by_outgoing = &write.owner != project;
         if mode != SurfacingMode::Repair && !owned_by_outgoing {
             left_unlinked.insert(write.name.clone());
-            notices.push(write.unadopted_message());
+            notices.push(write.unadopted_message(root));
             continue;
         }
         match write.verdict(project_vcs, root)? {
@@ -2540,7 +2541,7 @@ fn surface_with_notices(
             }
             crate::root_write::Verdict::Conflict => {
                 left_unlinked.insert(write.name.clone());
-                notices.push(write.conflict_message());
+                notices.push(write.conflict_message(root));
             }
         }
     }
@@ -2667,7 +2668,7 @@ fn root_write_notices(root: &Path, project: &ProjectName, manifest: &Manifest) -
         .filter(|(_, entry)| entry.source == SurfacedSource::WrittenThroughLink)
         .filter_map(
             |(name, _)| match crate::root_write::read(root, project, &name) {
-                Ok(write) => write.map(|write| write.unadopted_message()),
+                Ok(write) => write.map(|write| write.unadopted_message(root)),
                 Err(e) => Some(format!(
                     "`{name}` at the weave root could not be read to tell whether a tool \
                      wrote it past its link: {e:#}"
@@ -3385,13 +3386,14 @@ pub fn verify_surfacing(
                     severity: Severity::Warning,
                     message: format!(
                         "surfacing: `{}` is a weave-root link rwv surfaced into project `{}` \
-                         at a name `{}` no longer declares (it resolves to {}). `rwv doctor \
-                         --fix`, or the next verb that surfaces this project, removes it; the \
-                         file it points at is untouched.",
+                         at a name `{}` no longer declares (it resolves to {}). `{}`, or the \
+                         next verb that surfaces this project, removes it; the file it points \
+                         at is untouched.",
                         link.name(),
                         link.owner(),
                         project,
-                        link.quoted_target()
+                        link.quoted_target(),
+                        crate::workspace::rwv_line(root, "doctor --fix")
                     )
                     .into(),
                     kind: IssueKind::Surfacing,
@@ -3407,13 +3409,13 @@ pub fn verify_surfacing(
                      `{}` no longer declares (it resolves to {}). Not auto-fixed: on \
                      disk this is indistinguishable from a link you made by hand at the \
                      same shape, so `rwv doctor --fix` leaves it. Remove it with \
-                     `rwv materialize --remove-undeclared-links`, which removes exactly \
-                     the links reported here and nothing else; the file it points at is \
-                     untouched either way.",
+                     `{}`, which removes exactly the links reported here and nothing else; \
+                     the file it points at is untouched either way.",
                     link.name(),
                     link.owner(),
                     project,
-                    link.quoted_target()
+                    link.quoted_target(),
+                    crate::workspace::rwv_line(root, "materialize --remove-undeclared-links")
                 )
                 .into(),
                 kind: IssueKind::Surfacing,
@@ -3487,10 +3489,10 @@ pub fn verify_surfacing(
             if let Some(judged) = judged {
                 let (severity, message, safe_to_fix) = match judged {
                     Ok((crate::root_write::Verdict::Adopt, write)) => {
-                        (Severity::Warning, write.unadopted_message(), true)
+                        (Severity::Warning, write.unadopted_message(root), true)
                     }
                     Ok((crate::root_write::Verdict::Conflict, write)) => {
-                        (Severity::Warning, write.conflict_message(), false)
+                        (Severity::Warning, write.conflict_message(root), false)
                     }
                     Err(e) => (
                         Severity::Error,
@@ -3560,10 +3562,13 @@ pub fn verify_surfacing(
                         actual.display(),
                         expected_target.display(),
                         if replaceable {
-                            "safe to --fix"
+                            "safe to --fix".to_owned()
                         } else {
-                            "not rwv's surfacing link, so not auto-fixed; remove it and \
-                             `rwv doctor --fix` makes the expected one"
+                            format!(
+                                "not rwv's surfacing link, so not auto-fixed; remove it and `{}` \
+                                 makes the expected one",
+                                crate::workspace::rwv_line(root, "doctor --fix")
+                            )
                         }
                     )
                     .into(),

@@ -214,7 +214,7 @@ pub fn run_checks(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
 ) -> Vec<Issue> {
-    let mut issues = enabled_rival_issues(integrations, manifest);
+    let mut issues = enabled_rival_issues(ctx_base.workspace_root(), integrations, manifest);
     issues.extend(for_each_enabled(
         integrations,
         manifest,
@@ -248,7 +248,11 @@ pub fn enabled_rivals_of(
 
 /// One error finding per pair of rival integrations `manifest` enables
 /// together, naming the two settings that end it.
-pub fn enabled_rival_issues(integrations: &[&dyn Integration], manifest: &Manifest) -> Vec<Issue> {
+pub fn enabled_rival_issues(
+    workspace: &Path,
+    integrations: &[&dyn Integration],
+    manifest: &Manifest,
+) -> Vec<Issue> {
     let default_config = IntegrationConfig::default();
     let enabled: Vec<&dyn Integration> =
         enabled_integrations(integrations, manifest, &default_config)
@@ -263,7 +267,7 @@ pub fn enabled_rival_issues(integrations: &[&dyn Integration], manifest: &Manife
             issues.push(Issue {
                 source: IssueSource::integration(a.name()),
                 severity: Severity::Error,
-                message: rival_message(a.name(), b.name()).into(),
+                message: rival_message(workspace, a.name(), b.name()).into(),
                 kind: IssueKind::ConfigRejected,
                 safe_to_fix: false,
             });
@@ -273,12 +277,16 @@ pub fn enabled_rival_issues(integrations: &[&dyn Integration], manifest: &Manife
 }
 
 /// Why `a` and `b` cannot both be enabled, and the two ways out.
-pub fn rival_message(a: &str, b: &str) -> String {
+pub fn rival_message(workspace: &Path, a: &str, b: &str) -> String {
+    let off = |name: &str| {
+        crate::workspace::rwv_line(workspace, &format!("integration set-enabled {name} false"))
+    };
     format!(
         "{a} and {b} are both enabled, and they drive the same members with \
          different tools, each with its own lock and install; their hooks are not run. \
-         Turn one off: `rwv integration set-enabled {b} false` or \
-         `rwv integration set-enabled {a} false`"
+         Turn one off: `{}` or `{}`",
+        off(b),
+        off(a)
     )
 }
 

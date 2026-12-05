@@ -117,7 +117,14 @@ fn verify_states_reach_issue_kind_intact() {
     };
 
     // USER-HELD: owned key on disk, no rwv marker.
-    let user_held = drift_issues("pnpm", path, Pen::User, &[], remedy);
+    let user_held = drift_issues(
+        std::path::Path::new("/ws"),
+        "pnpm",
+        path,
+        Pen::User,
+        &[],
+        remedy,
+    );
     assert_eq!(user_held.len(), 1);
     assert_eq!(user_held[0].kind, IssueKind::ManagedFileUserHeld);
     assert!(!user_held[0].safe_to_fix);
@@ -126,6 +133,7 @@ fn verify_states_reach_issue_kind_intact() {
     let on_disk = ["a".to_string()];
     let expected = ["b".to_string()];
     let drift = drift_issues(
+        std::path::Path::new("/ws"),
         "pnpm",
         path,
         Pen::Rwv {
@@ -139,6 +147,7 @@ fn verify_states_reach_issue_kind_intact() {
 
     // CLEAN produces nothing at all.
     let clean = drift_issues(
+        std::path::Path::new("/ws"),
         "pnpm",
         path,
         Pen::Rwv {
@@ -150,7 +159,7 @@ fn verify_states_reach_issue_kind_intact() {
     assert!(clean.is_empty());
 
     assert_eq!(
-        missing_issue("pnpm", path).kind,
+        missing_issue(std::path::Path::new("/ws"), "pnpm", path).kind,
         IssueKind::ManagedFileMissing
     );
 }

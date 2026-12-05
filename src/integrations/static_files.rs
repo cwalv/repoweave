@@ -180,8 +180,13 @@ fn files_without(cfg: &StaticFilesConfig, name: &str) -> String {
     format!("[{}]", rest.join(", "))
 }
 
-fn collision_message(name: &str, cfg: &StaticFilesConfig, links: &[String]) -> String {
-    let set_link = std::iter::once("rwv workweave set-link")
+fn collision_message(
+    workspace: &Path,
+    name: &str,
+    cfg: &StaticFilesConfig,
+    links: &[String],
+) -> String {
+    let set_link = std::iter::once("workweave set-link")
         .chain(
             links
                 .iter()
@@ -193,17 +198,26 @@ fn collision_message(name: &str, cfg: &StaticFilesConfig, links: &[String]) -> S
     format!(
         "name '{name}' is declared in both static-files.files and workweave.link; \
          pick one (workweave.link absolutizes to the primary, static-files surfaces project content): \
-         `rwv integration set static-files files '{}'` drops it from static-files, \
-         `{set_link}` from workweave.link",
-        files_without(cfg, name)
+         `{}` drops it from static-files, `{}` from workweave.link",
+        crate::workspace::rwv_line(
+            workspace,
+            &format!("integration set static-files files '{}'", files_without(cfg, name))
+        ),
+        crate::workspace::rwv_line(workspace, &set_link)
     )
 }
 
-fn missing_message(file: &str, cfg: &StaticFilesConfig) -> String {
+fn missing_message(workspace: &Path, file: &str, cfg: &StaticFilesConfig) -> String {
     format!(
         "declared file '{file}' not found in project directory; add it there, or drop it \
-         from the list with `rwv integration set static-files files '{}'`",
-        files_without(cfg, file)
+         from the list with `{}`",
+        crate::workspace::rwv_line(
+            workspace,
+            &format!(
+                "integration set static-files files '{}'",
+                files_without(cfg, file)
+            )
+        )
     )
 }
 
@@ -264,7 +278,7 @@ impl Integration for StaticFiles {
             return Err(crate::untokened!(
                 IntegrationChannel,
                 "{}",
-                collision_message(&collisions[0], &cfg, &links(ctx))
+                collision_message(ctx.workspace_root(), &collisions[0], &cfg, &links(ctx))
             ));
         }
 
@@ -274,7 +288,10 @@ impl Integration for StaticFiles {
                 .join(crate::path_spelling::native_relative(file))
                 .exists()
             {
-                eprintln!("[warning] static-files: {}", missing_message(file, &cfg));
+                eprintln!(
+                    "[warning] static-files: {}",
+                    missing_message(ctx.workspace_root(), file, &cfg)
+                );
             }
         }
         Ok(Vec::new())
@@ -304,7 +321,7 @@ impl Integration for StaticFiles {
             issues.push(Issue {
                 source: IssueSource::integration(self.name()),
                 severity: Severity::Error,
-                message: collision_message(&name, &cfg, &links(ctx)).into(),
+                message: collision_message(ctx.workspace_root(), &name, &cfg, &links(ctx)).into(),
                 kind: IssueKind::ConfigRejected,
                 safe_to_fix: false,
             });
@@ -319,7 +336,7 @@ impl Integration for StaticFiles {
                 issues.push(Issue {
                     source: IssueSource::integration(self.name()),
                     severity: Severity::Warning,
-                    message: missing_message(file, &cfg).into(),
+                    message: missing_message(ctx.workspace_root(), file, &cfg).into(),
                     kind: IssueKind::ConfigRejected,
                     safe_to_fix: false,
                 });

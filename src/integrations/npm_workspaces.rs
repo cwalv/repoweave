@@ -217,6 +217,7 @@ impl Integration for NpmWorkspaces {
 
         let mut issues = Vec::new();
         issues.extend(super::tool_missing_issue(
+            ctx,
             self,
             &super::unwritten_file("package-lock.json"),
         ));
@@ -243,6 +244,7 @@ impl Integration for NpmWorkspaces {
         let repo_paths = ctx.detect_repos_with_manifest("package.json");
         if repo_paths.is_empty() {
             return Ok(orphaned_region_issues::<JsonDoc<XRepoweaveMarker>>(
+                ctx.workspace_root(),
                 self.name(),
                 &ctx.output_dir().join("package.json"),
                 &deactivate_owned_keys(),
@@ -255,7 +257,11 @@ impl Integration for NpmWorkspaces {
 
         // ── MISSING ────────────────────────────────────────────────────────
         if !path.exists() {
-            return Ok(vec![missing_issue(self.name(), &path)]);
+            return Ok(vec![missing_issue(
+                ctx.workspace_root(),
+                self.name(),
+                &path,
+            )]);
         }
 
         // Parse the on-disk file.
@@ -274,6 +280,7 @@ impl Integration for NpmWorkspaces {
         let on_disk = member_globs(pkg.get("workspaces"));
 
         Ok(drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &path,
             doc.pen(&[], &keypath(["workspaces"]), on_disk.as_deref()),

@@ -218,6 +218,7 @@ impl Integration for GoWork {
 
         let mut issues = Vec::new();
         issues.extend(super::tool_missing_issue(
+            ctx,
             self,
             &format!(
                 "; using hand-edit fallback for go.work{}",
@@ -250,6 +251,7 @@ impl Integration for GoWork {
         let repo_paths = ctx.detect_repos_with_manifest("go.mod");
         if repo_paths.is_empty() {
             return Ok(orphaned_region_issues::<GoWorkDoc>(
+                ctx.workspace_root(),
                 self.name(),
                 &ctx.output_dir().join("go.work"),
                 &Self::owned_keys(),
@@ -262,7 +264,11 @@ impl Integration for GoWork {
 
         // ── MISSING ────────────────────────────────────────────────────────
         if !path.exists() {
-            return Ok(vec![missing_issue(self.name(), &path)]);
+            return Ok(vec![missing_issue(
+                ctx.workspace_root(),
+                self.name(),
+                &path,
+            )]);
         }
 
         let text = std::fs::read_to_string(&path)
@@ -284,6 +290,7 @@ impl Integration for GoWork {
         let on_disk = read_current_uses_from_file(&path)?;
 
         Ok(drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &path,
             doc.pen(&Self::owned_keys(), &keypath(["use"]), Some(&on_disk)),

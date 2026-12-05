@@ -525,6 +525,7 @@ impl Integration for UvWorkspace {
 
         let mut issues = Vec::new();
         issues.extend(super::tool_missing_issue(
+            ctx,
             self,
             &super::unwritten_file("uv.lock"),
         ));
@@ -551,6 +552,7 @@ impl Integration for UvWorkspace {
         let repo_paths = ctx.detect_repos_with_manifest("pyproject.toml");
         if repo_paths.is_empty() {
             return Ok(orphaned_region_issues::<TomlDoc>(
+                ctx.workspace_root(),
                 self.name(),
                 &ctx.output_dir().join("pyproject.toml"),
                 &Self::deactivate_owned_keys(),
@@ -563,7 +565,11 @@ impl Integration for UvWorkspace {
 
         // ── MISSING ────────────────────────────────────────────────────────
         if !path.exists() {
-            return Ok(vec![missing_issue(self.name(), &path)]);
+            return Ok(vec![missing_issue(
+                ctx.workspace_root(),
+                self.name(),
+                &path,
+            )]);
         }
 
         let text = std::fs::read_to_string(&path)
@@ -588,6 +594,7 @@ impl Integration for UvWorkspace {
         );
 
         Ok(drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &path,
             pen,

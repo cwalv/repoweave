@@ -140,13 +140,13 @@ impl RootWrite {
     }
 
     /// What a verb that may not write says about it.
-    pub(crate) fn unadopted_message(&self) -> String {
+    pub(crate) fn unadopted_message(&self, root: &Path) -> String {
         format!(
             "`{}` at the weave root is a real file a tool wrote where its link belongs, not \
-             yet taken into `{}`; its link is left out until it is. Run `rwv doctor --fix` \
-             to adopt it",
+             yet taken into `{}`; its link is left out until it is. Run `{}` to adopt it",
             self.name,
-            self.in_project()
+            self.in_project(),
+            crate::workspace::rwv_line(root, "doctor --fix")
         )
     }
 
@@ -168,12 +168,13 @@ impl RootWrite {
     }
 
     /// What is said when the root file cannot be taken over the project's copy.
-    pub(crate) fn conflict_message(&self) -> String {
+    pub(crate) fn conflict_message(&self, root: &Path) -> String {
         format!(
             "{}, so neither is taken over the other and the link is left out. {}. Then re-run \
-             `rwv doctor --fix`",
+             `{}`",
             self.conflict_reason(),
-            self.conflict_remedy()
+            self.conflict_remedy(),
+            crate::workspace::rwv_line(root, "doctor --fix")
         )
     }
 

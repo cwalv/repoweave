@@ -739,7 +739,7 @@ impl Integration for CargoWorkspace {
             return Err(crate::untokened!(
                 IntegrationChannel,
                 "{}",
-                nested_workspace_error(&nested_conflicts, &cfg)
+                nested_workspace_error(ctx.workspace_root(), &nested_conflicts, &cfg)
             ));
         }
 
@@ -838,6 +838,7 @@ impl Integration for CargoWorkspace {
 
         let mut issues = Vec::new();
         issues.extend(super::tool_missing_issue(
+            ctx,
             self,
             &super::unwritten_file("Cargo.lock"),
         ));
@@ -849,7 +850,8 @@ impl Integration for CargoWorkspace {
             issues.push(Issue {
                 source: IssueSource::integration(self.name()),
                 severity: Severity::Error,
-                message: nested_workspace_error(&nested_conflicts, &cfg).into(),
+                message: nested_workspace_error(ctx.workspace_root(), &nested_conflicts, &cfg)
+                    .into(),
                 kind: IssueKind::ConfigRejected,
                 safe_to_fix: false,
             });
@@ -1150,6 +1152,7 @@ impl Integration for CargoWorkspace {
             // to predict and no patch surface to expect, so `[workspace]` is
             // the only claim left to make.
             return Ok(orphaned_region_issues::<TomlDoc>(
+                ctx.workspace_root(),
                 self.name(),
                 &ctx.output_dir().join("Cargo.toml"),
                 &Self::deactivate_owned_keys(),
@@ -1263,7 +1266,11 @@ impl CargoWorkspace {
 
         // ── MISSING ────────────────────────────────────────────────────────
         if !path.exists() {
-            return Ok(vec![missing_issue(self.name(), &path)]);
+            return Ok(vec![missing_issue(
+                ctx.workspace_root(),
+                self.name(),
+                &path,
+            )]);
         }
 
         // Parse the on-disk file. A parse failure is surfaced as an error
@@ -1302,21 +1309,21 @@ impl CargoWorkspace {
                 .collect::<Vec<_>>()
                 .join(" and ")
         };
+        let fix = ctx.rwv_line("doctor --fix");
         let user_held_remedy = match held.as_slice() {
             [] => String::new(),
-            ["members"] if authored.len() == 1 => {
+            ["members"] if authored.len() == 1 => format!(
                 "An authoring verb leaves an unmarked `members` as it is. Add `# managed by rwv` \
                  on its own line directly above `members`, or delete `members` and `resolver` \
-                 from `[workspace]`, then run `rwv doctor --fix`"
-                    .to_owned()
-            }
+                 from `[workspace]`, then run `{fix}`"
+            ),
             [first, ..] => {
                 let all: Vec<&str> = authored.iter().map(|(name, _)| *name).collect();
                 format!(
                     "An authoring verb leaves an unmarked {} as it is, and writes none of \
                      {} beside it. Add `# managed by rwv` on its own line directly above \
                      `{first}`, or delete {} and `resolver` from `[workspace]`, then run \
-                     `rwv doctor --fix`",
+                     `{fix}`",
                     spell(&held),
                     spell(&all),
                     spell(&held),
@@ -1332,6 +1339,7 @@ impl CargoWorkspace {
         // decide DRIFT vs CLEAN.
         if !marker_present && !held.is_empty() {
             return Ok(drift_issues(
+                ctx.workspace_root(),
                 self.name(),
                 &path,
                 Pen::User,
@@ -1368,6 +1376,7 @@ impl CargoWorkspace {
             drift,
         };
         let members_drift = drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &path,
             Pen::Rwv {
@@ -1396,6 +1405,7 @@ impl CargoWorkspace {
             .into_iter()
             .collect();
         let package_drift = drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &path,
             Pen::Rwv {
@@ -1422,6 +1432,7 @@ impl CargoWorkspace {
             .map(|(r, c)| format!("{r}::{c}"))
             .collect();
         Ok(drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &path,
             Pen::Rwv {
@@ -1498,7 +1509,11 @@ impl CargoWorkspace {
                 // No entries to write, no file needed — CLEAN.
                 return Ok(vec![]);
             }
-            return Ok(vec![missing_issue(self.name(), &path)]);
+            return Ok(vec![missing_issue(
+                ctx.workspace_root(),
+                self.name(),
+                &path,
+            )]);
         }
 
         // Read + parse. Same as verify_cargo_toml — parse failure bails
@@ -1542,17 +1557,22 @@ impl CargoWorkspace {
                 expected_wrapper.is_some() && wrapper_value.is_some() && !wrapper_marked;
             let user_shadows_expected = expected_keys.iter().any(|k| on_disk_unmarked.contains(k));
             if user_shadows_expected || user_shadows_wrapper {
+                let user_held = format!(
+                    "An authoring verb leaves an unmarked key as it is. Add `# managed by rwv` on \
+                     its own line directly above the conflicting `[patch.<registry>].<crate>` or \
+                     `[build].rustc-wrapper` key and run `{}`, or delete the key and run an \
+                     authoring verb, such as `rwv member add` or `rwv member set-role`, which \
+                     writes it under the marker",
+                    ctx.rwv_line("doctor --fix")
+                );
                 return Ok(drift_issues(
+                    ctx.workspace_root(),
                     self.name(),
                     &path,
                     Pen::User,
                     &[],
                     Remedy {
-                        user_held: "An authoring verb leaves an unmarked key as it is. Add \
-                                    `# managed by rwv` on its own line directly above the conflicting \
-                                    `[patch.<registry>].<crate>` or `[build].rustc-wrapper` key and run \
-                                    `rwv doctor --fix`, or delete the key and run an authoring verb, \
-                                    such as `rwv member add` or `rwv member set-role`, which writes it under the marker",
+                        user_held: &user_held,
                         drift: "",
                     },
                 ));
@@ -1574,6 +1594,7 @@ impl CargoWorkspace {
             .map(|(r, c)| format!("{r}::{c}"))
             .collect();
         Ok(drift_issues(
+            ctx.workspace_root(),
             self.name(),
             &path,
             Pen::Rwv {
@@ -1627,7 +1648,7 @@ impl CargoWorkspace {
         // missing_issue template so message text stays aligned with the hybrid
         // MISSING case (name the file, name the repair verb).
         if !path.exists() {
-            return vec![missing_issue(self.name(), &path)];
+            return vec![missing_issue(ctx.workspace_root(), self.name(), &path)];
         }
 
         // ── DRIFT (parse-fail) ────────────────────────────────────────────
@@ -1643,6 +1664,7 @@ impl CargoWorkspace {
                 // per the branch above, but its contents are unreadable; the
                 // regenerator will overwrite.
                 return vec![fully_owned_drift_issue(
+                    ctx.workspace_root(),
                     self.name(),
                     &path,
                     &format!("read failed: {e:#}"),
@@ -1651,6 +1673,7 @@ impl CargoWorkspace {
         };
         if let Err(e) = text.parse::<toml_edit::DocumentMut>() {
             return vec![fully_owned_drift_issue(
+                ctx.workspace_root(),
                 self.name(),
                 &path,
                 &format!("TOML parse failed: {e:#}"),
@@ -2965,7 +2988,11 @@ fn declares_workspace(content: &str) -> bool {
 
 /// Build the actionable error message for one or more nested-workspace
 /// conflicts. Pluralized so the wording reads naturally either way.
-fn nested_workspace_error(conflicts: &[String], cfg: &CargoWorkspaceConfig) -> String {
+fn nested_workspace_error(
+    workspace: &Path,
+    conflicts: &[String],
+    cfg: &CargoWorkspaceConfig,
+) -> String {
     let mut msg = String::new();
     if conflicts.len() == 1 {
         msg.push_str(&format!(
@@ -2990,20 +3017,26 @@ fn nested_workspace_error(conflicts: &[String], cfg: &CargoWorkspaceConfig) -> S
         .collect();
     msg.push_str("\nresolve by one of:\n");
     msg.push_str("  - remove the nested [workspace] from the repo's Cargo.toml\n");
+    let line = |args: &str| crate::workspace::rwv_line(workspace, args);
     msg.push_str(&format!(
-        "  - opt the repo out of the cargo workspace:\n    \
-         rwv integration set cargo-workspace exclude '{}'\n",
-        toml::Value::Array(excluded)
+        "  - opt the repo out of the cargo workspace:\n    {}\n",
+        line(&format!(
+            "integration set cargo-workspace exclude '{}'",
+            toml::Value::Array(excluded)
+        ))
     ));
-    msg.push_str(
+    msg.push_str(&format!(
         "  - for a repo with sub-package layouts (no root [workspace] but\n    \
-         multiple sub-crates), contribute the sub-paths instead:\n    \
-         rwv integration set cargo-workspace members '{ \"<repo>\" = { include = [\"<path>\"] } }'\n",
-    );
-    msg.push_str(
-        "  - turn the cargo-workspace integration off:\n    \
-         rwv integration set-enabled cargo-workspace false\n",
-    );
+         multiple sub-crates), contribute the sub-paths instead:\n    {}\n",
+        line(
+            "integration set cargo-workspace members \
+             '{ \"<repo>\" = { include = [\"<path>\"] } }'"
+        )
+    ));
+    msg.push_str(&format!(
+        "  - turn the cargo-workspace integration off:\n    {}\n",
+        line("integration set-enabled cargo-workspace false")
+    ));
     msg
 }
 

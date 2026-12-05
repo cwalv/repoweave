@@ -82,6 +82,7 @@ pub(crate) fn unwritten_file(file: &str) -> String {
 }
 
 pub(crate) fn tool_missing_issue<I: crate::integration::DrivesTool>(
+    ctx: &crate::integration::IntegrationContext,
     integration: &I,
     consequence: &str,
 ) -> Option<crate::integration::Issue> {
@@ -92,10 +93,13 @@ pub(crate) fn tool_missing_issue<I: crate::integration::DrivesTool>(
         source: crate::integration::IssueSource::integration(integration.name()),
         severity: crate::integration::Severity::Warning,
         message: format!(
-            "{} is not on PATH{consequence}; install it, or `rwv integration set-enabled {} \
-             false` turns this integration off for the project",
+            "{} is not on PATH{consequence}; install it, or `{}` turns this integration off \
+             for the project",
             I::TOOL,
-            integration.name()
+            ctx.rwv_line(&format!(
+                "integration set-enabled {} false",
+                integration.name()
+            ))
         )
         .into(),
         kind: crate::integration::IssueKind::ToolMissing,
