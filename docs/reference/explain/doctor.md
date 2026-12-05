@@ -12,7 +12,7 @@ the contents of its checkouts: a workweave's edits, alignment, permissions
 and clone topology are reported by a run in that workweave and by `--all`. Use `--all` to run the
 full weave-wide scan that includes orphan detection across every project and
 the integration findings of the primary and of every workweave, each led by
-where it is, and `orphaned-clone` per workweave against that workweave's own
+where it is and printing its repair as `rwv -C <there> ...`, and `orphaned-clone` per workweave against that workweave's own
 project. Run in a workweave, `--all` reads the weave from the primary. `--fix`
 repairs only the workspace doctor runs in.
 

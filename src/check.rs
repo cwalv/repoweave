@@ -13743,7 +13743,7 @@ fn collect_doctor_issues(
         }
         if let Some(label) = &target.label {
             for issue in &mut issues[first..] {
-                issue.message = issue.message.clone().at(label);
+                issue.message = issue.message.clone().at(label, workspace_dir);
             }
         }
     }

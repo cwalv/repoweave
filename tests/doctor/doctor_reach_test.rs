@@ -342,6 +342,45 @@ fn doctor_all_reports_the_integration_findings_of_every_workweave() {
     );
 }
 
+/// The repair line `--all` prints for a workweave's integration finding is
+/// addressed to that workweave: run as printed from the primary, it clears
+/// the finding.
+#[test]
+fn the_line_printed_for_a_workweaves_integration_finding_repairs_it_from_the_primary() {
+    let w = weave_of(Seed::default().history("linear").integration());
+    let primary = w.sb.place_root(&a());
+    let sibling = CanonicalPath::of(&w.sibling);
+    let address = format!(
+        "rwv -C {} doctor --fix",
+        repoweave::path_spelling::command_word(sibling.as_path())
+    );
+
+    let before = issue_messages(&w.sb, &primary, &["--all"]);
+    let labeled: Vec<&String> = before
+        .iter()
+        .filter(|m| m.starts_with("proj--w2: "))
+        .collect();
+    assert!(!labeled.is_empty(), "{before:?}");
+    for message in &labeled {
+        assert!(message.contains(&address), "{address}: {message}");
+    }
+
+    let printed: Vec<String> = address
+        .split_whitespace()
+        .skip(1)
+        .map(str::to_owned)
+        .collect();
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    let out = w.sb.rwv_command(&primary, &printed).output().unwrap();
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+
+    let after = issue_messages(&w.sb, &primary, &["--all"]);
+    assert!(
+        !after.iter().any(|m| m.starts_with("proj--w2: ")),
+        "{after:?}"
+    );
+}
+
 /// `--all` run in a seat is the whole weave's, as from the primary: it finds a
 /// defect in another project's workweave, reports the integration findings of
 /// every workweave, and judges each workweave's stray clones against that
