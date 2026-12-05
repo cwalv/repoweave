@@ -13302,6 +13302,12 @@ pub fn continue_refuses_a_staged_table_below_the_floor() -> Scenario {
             "[integrations.vscode-workspace]\nenabled = false\n\n[lock]\nmode = \"tag\"\n",
         ),
         Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+        Step::rwv(&ww("w"), &["doctor"])
+            .expect(Exit::Findings)
+            .claim(Claim::OutputContains(
+                "make the migration's edit by hand and go on: `remove the `[lock]` table",
+            ))
+            .claim(Claim::OutputLacks("doctor --fix`")),
         Step::rwv(&ww("w"), &["land", "--continue"])
             .expect(Exit::refuses(
                 Repo::Proj,
