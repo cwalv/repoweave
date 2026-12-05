@@ -13312,6 +13312,12 @@ pub fn continue_refuses_a_staged_table_below_the_floor() -> Scenario {
                  ⟨sandbox⟩/machine-a/.workweaves/proj--w/projects/proj/rwv.toml: it holds no \
                  pins",
             ))
+            .claim(Claim::OutputInOrder(&[
+                "remove the `[lock]` table",
+                "add -- rwv.toml",
+                "rwv land --continue",
+                "or abandon the operation",
+            ]))
             .claim(Claim::OutputLacks("doctor --fix"))
             .claim(Claim::OutputLacks("install rwv"))
             .claim(Claim::LocalStateUnchanged(a())),
@@ -13329,7 +13335,8 @@ pub fn continue_refuses_a_staged_table_below_the_floor() -> Scenario {
 
 /// A `--continue` reading a staged `rwv.lock` that pins a member by a name
 /// refuses, and with the landing standing prints the edit the migration
-/// makes, the commit id the name resolves to in the member's checkout, then
+/// makes, the commit id the name resolves to in the member's checkout (here
+/// the workweave's own branch, at its commit), then
 /// the line marking the file resolved and the landing's own `--continue`.
 /// Run as printed, they land with the member pinned where the workweave left
 /// it.
@@ -13338,16 +13345,26 @@ pub fn continue_refuses_a_staged_name_pin_below_the_floor() -> Scenario {
     steps.extend([
         Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"]),
         Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
-        Step::pin_lock_by_name(&ww("w"), Repo::Proj, Repo::App, "main"),
+        Step::pin_lock_by_name(&ww("w"), Repo::Proj, Repo::App, "proj--w"),
         Step::git(&ww("w"), Repo::Proj, &["add", "rwv.lock"]),
         Step::rwv(&ww("w"), &["land", "--continue"])
             .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
             .claim(Claim::OutputContains(
-                "set the `version` of `local/remotes/app` from `main` to",
+                "set the `version` of `local/remotes/app` from `proj--w` to",
             ))
+            .claim(Claim::OutputInOrder(&[
+                "from `proj--w` to",
+                "add -- rwv.lock",
+                "rwv land --continue",
+                "or abandon the operation",
+            ]))
             .claim(Claim::OutputLacks("lock --commit"))
             .claim(Claim::OutputLacks("install rwv")),
-        Step::pin_lock_as_printed(&ww("w"), Repo::Proj, Repo::App),
+        Step::pin_lock_as_printed(&ww("w"), Repo::Proj, Repo::App).claim(Claim::PinAt {
+            site: LockSite::Checkout(ww("w"), Repo::Proj, "proj--w".to_owned()),
+            member: Repo::App,
+            mark: "w-app",
+        }),
     ]);
     steps.extend(run_the_printed_resolution("rwv.lock"));
     scenario("continue refuses a staged name pin below the floor", steps)
