@@ -8,7 +8,6 @@
 //! Requires `cargo` on PATH. The test skips gracefully if cargo is absent.
 
 use std::path::Path;
-use std::process::Command;
 
 use crate::common;
 
@@ -160,7 +159,7 @@ fn e2e_cargo_workspace_wiring() {
     );
 
     // ---- Step 4: cargo check --workspace ----
-    let check_status = Command::new("cargo")
+    let check_status = crate::common::cleared_env::command("cargo")
         .args(["check", "--workspace"])
         .current_dir(root)
         .status()
@@ -171,7 +170,7 @@ fn e2e_cargo_workspace_wiring() {
     );
 
     // ---- Step 5: cargo test --workspace ----
-    let test_status = Command::new("cargo")
+    let test_status = crate::common::cleared_env::command("cargo")
         .args(["test", "--workspace"])
         .current_dir(root)
         .status()
@@ -210,7 +209,7 @@ fn cargo_release_version_pin_workflow() {
     }
 
     // ---- Step 2: verify cargo check --workspace works (baseline) ----
-    let check_status = Command::new("cargo")
+    let check_status = crate::common::cleared_env::command("cargo")
         .args(["check", "--workspace"])
         .current_dir(root)
         .status()
@@ -244,7 +243,7 @@ fn cargo_release_version_pin_workflow() {
     // Cargo path dependencies (`path = "../protocol"`) resolve relative to the
     // crate that declares them, without requiring a workspace Cargo.toml.
     let server_dir = root.join("github/chatly/server");
-    let server_check = Command::new("cargo")
+    let server_check = crate::common::cleared_env::command("cargo")
         .args(["check"])
         .current_dir(&server_dir)
         .status()
@@ -379,7 +378,7 @@ fn e2e_cargo_lock_out_of_band_rewrite_surfaces_digest_warning() {
         manifest_text.replace("version = \"0.1.0\"", "version = \"0.9.9\""),
     )
     .unwrap();
-    let status = Command::new("cargo")
+    let status = crate::common::cleared_env::command("cargo")
         .arg("generate-lockfile")
         .current_dir(root)
         .status()
@@ -614,7 +613,7 @@ fn e2e_cargo_config_surface_reaches_nested_workspace_opt_out() {
     // reports the manifest's as-declared registry req, which is what
     // caused an earlier false negative.
     let consumer_dir = root.join("github/xai-org/grok-build/crates/consumer");
-    let output = Command::new("cargo")
+    let output = crate::common::cleared_env::command("cargo")
         .args(["metadata", "--format-version=1"])
         .current_dir(&consumer_dir)
         .output()

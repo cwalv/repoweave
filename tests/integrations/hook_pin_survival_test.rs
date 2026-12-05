@@ -82,7 +82,7 @@ fn locked_pinnable_version(lock_text: &str) -> Option<String> {
 }
 
 fn cargo(args: &[&str], dir: &Path) -> std::process::Output {
-    std::process::Command::new("cargo")
+    crate::common::cleared_env::command("cargo")
         .args(args)
         .current_dir(dir)
         .output()
@@ -428,7 +428,7 @@ fn npm_activation_leaves_a_non_newest_pin_byte_identical() {
     // no longer forces.
     let npm_install = |member: &str| {
         write_file(&root, "github/acme/server/package.json", member);
-        let out = std::process::Command::new(common::node_tool("npm"))
+        let out = crate::common::cleared_env::command(common::node_tool("npm"))
             .args(["install"])
             .current_dir(&root)
             .output()
@@ -472,7 +472,7 @@ fn npm_activation_leaves_a_non_newest_pin_byte_identical() {
 
     // Control: the fixture can show movement.
     assert!(
-        std::process::Command::new(common::node_tool("npm"))
+        crate::common::cleared_env::command(common::node_tool("npm"))
             .args(["update", "--remote"])
             .current_dir(&root)
             .output()
@@ -553,7 +553,7 @@ fn uv_activation_leaves_a_non_newest_pin_byte_identical() {
     let newest = locked_uv_version(&first);
 
     // Ask uv itself for an older release, so the pinned lock is one uv wrote.
-    let downgrade = std::process::Command::new("uv")
+    let downgrade = crate::common::cleared_env::command("uv")
         .args(["lock", "--upgrade-package", "six==1.15.0"])
         .current_dir(&root)
         .output()
@@ -586,7 +586,7 @@ fn uv_activation_leaves_a_non_newest_pin_byte_identical() {
     );
 
     // Control: the fixture can show movement.
-    let control_run = std::process::Command::new("uv")
+    let control_run = crate::common::cleared_env::command("uv")
         .args(["lock", "--upgrade"])
         .current_dir(&root)
         .output()

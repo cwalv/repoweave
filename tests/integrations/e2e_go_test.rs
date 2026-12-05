@@ -6,8 +6,6 @@
 //!
 //! Requires `go` on PATH — the test skips gracefully if it is not available.
 
-use std::process::Command;
-
 use crate::common;
 
 /// Return early (skip) if `go` is not on PATH.
@@ -152,7 +150,7 @@ func Message() string {
     // compiler must locate `github.com/chatly/protocol` via the workspace
     // rather than the network.
     // ------------------------------------------------------------------
-    let build_output = Command::new("go")
+    let build_output = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(root.join("github/chatly/server"))
         .output()
@@ -356,7 +354,7 @@ func Message() string {
     // ------------------------------------------------------------------
     // 7. Verify go build works WITH go.work (workspace/dev mode — baseline)
     // ------------------------------------------------------------------
-    let build_with_workspace = Command::new("go")
+    let build_with_workspace = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(&server_dir)
         .output()
@@ -378,7 +376,7 @@ func Message() string {
     // 9. Pin server's go.mod to protocol v1.0.0 via a local replace
     //    directive (since this module is not on a Go proxy).
     // ------------------------------------------------------------------
-    let mod_edit = Command::new("go")
+    let mod_edit = crate::common::cleared_env::command("go")
         .args([
             "mod",
             "edit",
@@ -398,7 +396,7 @@ func Message() string {
     // ------------------------------------------------------------------
     // 10. Verify go build works WITHOUT go.work (release/replace mode)
     // ------------------------------------------------------------------
-    let build_without_workspace = Command::new("go")
+    let build_without_workspace = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(&server_dir)
         .env_remove("GOWORK") // ensure no ambient go.work override
@@ -506,7 +504,7 @@ fn go_mod_download_writes_through_the_declared_go_work_sum_link() {
          must still be dangling — otherwise the download below proves nothing"
     );
 
-    let download = Command::new("go")
+    let download = crate::common::cleared_env::command("go")
         .args(["mod", "download"])
         .current_dir(root)
         .output()

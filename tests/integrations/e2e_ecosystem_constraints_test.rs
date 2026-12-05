@@ -40,7 +40,6 @@
 //!   uv     0.11.2
 
 use std::path::Path;
-use std::process::Command;
 
 use crate::common;
 
@@ -73,7 +72,7 @@ fn require_tool(tool: &str, measures: &str) {
 /// every numeric stand-in for it sorts below every real version and a caller
 /// comparing versions reads it as a tool too old to measure.
 fn tool_major_version(program: &str) -> Option<u32> {
-    let output = Command::new(program)
+    let output = crate::common::cleared_env::command(program)
         .arg("--version")
         .output()
         .ok()
@@ -145,7 +144,7 @@ fn cargo_catches_workspace_version_mismatch() {
     );
 
     // ---- Step 1: baseline (lib = 1.0.0) should succeed ----
-    let baseline = Command::new("cargo")
+    let baseline = crate::common::cleared_env::command("cargo")
         .args(["check", "--workspace"])
         .current_dir(root)
         .output()
@@ -164,7 +163,7 @@ fn cargo_catches_workspace_version_mismatch() {
     );
 
     // ---- Step 3: cargo check should FAIL ----
-    let mismatch = Command::new("cargo")
+    let mismatch = crate::common::cleared_env::command("cargo")
         .args(["check", "--workspace"])
         .current_dir(root)
         .output()
@@ -240,7 +239,7 @@ fn go_work_catches_version_mismatch() {
     );
 
     // ---- Step 1: baseline (lib path = github.com/test/lib) should succeed ----
-    let baseline = Command::new("go")
+    let baseline = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(root.join("app"))
         .output()
@@ -262,7 +261,7 @@ fn go_work_catches_version_mismatch() {
     // The workspace now provides `github.com/test/lib/v2` but app requires
     // `github.com/test/lib`.  Go cannot satisfy the old import path from the
     // workspace and attempts (unsuccessfully) to fetch it from the proxy.
-    let mismatch = Command::new("go")
+    let mismatch = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(root.join("app"))
         .output()
@@ -342,7 +341,7 @@ fn npm_workspace_checks_version_mismatch() {
     );
 
     // ---- Step 1: baseline (lib = 1.0.0) should succeed ----
-    let baseline = Command::new(common::node_tool("npm"))
+    let baseline = crate::common::cleared_env::command(common::node_tool("npm"))
         .args(["install"])
         .current_dir(root)
         .output()
@@ -362,7 +361,7 @@ fn npm_workspace_checks_version_mismatch() {
     );
 
     // ---- Step 3: npm install should FAIL ----
-    let mismatch = Command::new(common::node_tool("npm"))
+    let mismatch = crate::common::cleared_env::command(common::node_tool("npm"))
         .args(["install"])
         .current_dir(root)
         .output()
@@ -425,7 +424,7 @@ fn uv_workspace_silently_allows_version_mismatch() {
     );
 
     // ---- Step 1: baseline (lib = 1.0.0) should succeed ----
-    let baseline = Command::new("uv")
+    let baseline = crate::common::cleared_env::command("uv")
         .args(["sync"])
         .current_dir(root)
         .output()
@@ -444,7 +443,7 @@ fn uv_workspace_silently_allows_version_mismatch() {
     );
 
     // ---- Step 3: uv sync should SUCCEED (silently uses local version) ----
-    let mismatch = Command::new("uv")
+    let mismatch = crate::common::cleared_env::command("uv")
         .args(["sync"])
         .current_dir(root)
         .output()

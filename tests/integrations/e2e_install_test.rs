@@ -12,8 +12,6 @@
 //! Run with:
 //!   RWV_E2E_INSTALL=1 cargo test --test integrations -- e2e_install_test:: --nocapture
 
-use std::process::Command;
-
 use crate::common;
 
 /// Skip the test if `RWV_E2E_INSTALL` is not set to `"1"`.
@@ -33,7 +31,7 @@ fn expected_version() -> &'static str {
 
 /// Run a command and return its combined stdout, asserting exit success.
 fn run_output(program: &str, args: &[&str]) -> String {
-    let out = Command::new(program)
+    let out = crate::common::cleared_env::command(program)
         .args(args)
         .output()
         .unwrap_or_else(|e| panic!("failed to run `{program}`: {e}"));
@@ -77,7 +75,7 @@ fn uv_tool_install_repoweave() {
     let version = expected_version();
 
     // Install (or upgrade) the package.
-    let install_out = Command::new(&uv)
+    let install_out = crate::common::cleared_env::command(&uv)
         .args(["tool", "install", "--force", "repoweave"])
         .output()
         .expect("uv tool install should run");
@@ -127,7 +125,7 @@ fn cargo_install_repoweave() {
 
     let version = expected_version();
 
-    let install_out = Command::new("cargo")
+    let install_out = crate::common::cleared_env::command("cargo")
         .args([
             "install",
             "--force",
@@ -179,7 +177,7 @@ fn curl_install_script() {
     let bin_dir = tmp.path().join("bin");
     std::fs::create_dir_all(&bin_dir).unwrap();
 
-    let install_out = Command::new("sh")
+    let install_out = crate::common::cleared_env::command("sh")
         .args([
             "-c",
             &format!(
@@ -197,7 +195,7 @@ fn curl_install_script() {
         // If it fails because INSTALL_DIR isn't supported, try the default path
         if stderr.contains("INSTALL_DIR") || stderr.contains("unknown") {
             eprintln!("install script doesn't support INSTALL_DIR, trying default...");
-            let install_out2 = Command::new("sh")
+            let install_out2 = crate::common::cleared_env::command("sh")
                 .args([
                     "-c",
                     "curl -fsSL https://cwalv.github.io/repoweave/install.sh | sh",
@@ -279,7 +277,7 @@ fn nix_devshell_provides_rwv() {
 
         // `nix flake check` validates the flake without entering the shell.
         // Use --no-build to keep it fast (we just want structural validity).
-        let check_out = Command::new(&nix)
+        let check_out = crate::common::cleared_env::command(&nix)
             .args(["flake", "check", "--no-build"])
             .output()
             .expect("nix flake check should run");

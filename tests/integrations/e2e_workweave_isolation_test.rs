@@ -5,8 +5,6 @@
 //!
 //! Requires `go` on PATH — the test skips gracefully if it is not available.
 
-use std::process::Command;
-
 use crate::common;
 
 /// Return early (skip) if `go` is not on PATH.
@@ -133,7 +131,7 @@ func Message() string {
     // Build from the server module — this exercises the cross-module import.
     // In go workspace mode, `go build ./...` must be run from within a module
     // directory (not the workspace root itself which contains no Go files).
-    let build_output = Command::new("go")
+    let build_output = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(&server_dir)
         .output()
@@ -213,7 +211,7 @@ func Message() string {
     //    (In workspace mode, build must be run from within a module directory.)
     // ------------------------------------------------------------------
     let ww_server_dir = ww_dir.join("github/chatly/server");
-    let ww_build = Command::new("go")
+    let ww_build = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(&ww_server_dir)
         .output()
@@ -242,7 +240,7 @@ func Greeting() string {
     )
     .unwrap();
 
-    let ww_build2 = Command::new("go")
+    let ww_build2 = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(&ww_server_dir)
         .output()
@@ -302,7 +300,7 @@ func Greeting() string {
     // ------------------------------------------------------------------
     // 13. Verify primary weave still works: go build from server module
     // ------------------------------------------------------------------
-    let final_build = Command::new("go")
+    let final_build = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(&server_dir)
         .output()

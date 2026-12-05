@@ -14,8 +14,6 @@
 //!   - Cargo:  rwv-test-lib 0.1.0
 //!   - Python: rwv-test-types 1.0.0
 
-use std::process::Command;
-
 use crate::common;
 
 // ---------------------------------------------------------------------------
@@ -103,7 +101,7 @@ func main() {
     //    This is the registry analog of `go get github.com/chatly/protocol@v1.5.0`
     //    in the release recipe above.
     // -----------------------------------------------------------------------
-    let get_output = Command::new("go")
+    let get_output = crate::common::cleared_env::command("go")
         .args([
             "get",
             "github.com/cwalv/repoweave/tests/fixtures/go/rwv-test-protocol@v1.0.0",
@@ -136,7 +134,7 @@ func main() {
     // 4. `go build` succeeds using the registry-resolved version.
     //    No go.work present — the dependency resolves via the module proxy.
     // -----------------------------------------------------------------------
-    let build_output = Command::new("go")
+    let build_output = crate::common::cleared_env::command("go")
         .args(["build", "./..."])
         .current_dir(&server_dir)
         .env_remove("GOWORK") // ensure no ambient go.work interferes
@@ -196,7 +194,7 @@ fn npm_registry_release_workflow() {
     // 2. `npm install` — resolves @cwalv/rwv-test-types from the real npm registry.
     //    This is the release-pin analog of `npm install @chatly/shared-types@1.3.0`.
     // -----------------------------------------------------------------------
-    let install_output = Command::new(common::node_tool("npm"))
+    let install_output = crate::common::cleared_env::command(common::node_tool("npm"))
         .args(["install"])
         .current_dir(dir)
         .output()
@@ -221,7 +219,7 @@ fn npm_registry_release_workflow() {
     // -----------------------------------------------------------------------
     // 4. Verify the installed module is callable via node.
     // -----------------------------------------------------------------------
-    let node_output = Command::new("node")
+    let node_output = crate::common::cleared_env::command("node")
         .args([
             "-e",
             "const t = require('@cwalv/rwv-test-types'); console.log(t.greeting());",
@@ -301,7 +299,7 @@ rwv-test-lib = "0.1.0"
     // -----------------------------------------------------------------------
     // 3. `cargo check` — resolves rwv-test-lib from crates.io.
     // -----------------------------------------------------------------------
-    let check_output = Command::new("cargo")
+    let check_output = crate::common::cleared_env::command("cargo")
         .args(["check"])
         .current_dir(dir)
         .output()
@@ -354,7 +352,7 @@ fn python_registry_release_workflow() {
     // 1. Create a venv.
     // -----------------------------------------------------------------------
     let venv_dir = dir.join(".venv");
-    let venv_output = Command::new("uv")
+    let venv_output = crate::common::cleared_env::command("uv")
         .args(["venv", venv_dir.to_str().unwrap()])
         .current_dir(dir)
         .output()
@@ -370,7 +368,7 @@ fn python_registry_release_workflow() {
     // -----------------------------------------------------------------------
     // 2. `uv pip install rwv-test-types==1.0.0` into the venv.
     // -----------------------------------------------------------------------
-    let install_output = Command::new("uv")
+    let install_output = crate::common::cleared_env::command("uv")
         .args([
             "pip",
             "install",
@@ -393,7 +391,7 @@ fn python_registry_release_workflow() {
     // 3. Verify the installed module is importable and callable.
     // -----------------------------------------------------------------------
     let python_bin = venv_dir.join("bin/python");
-    let python_output = Command::new(&python_bin)
+    let python_output = crate::common::cleared_env::command(&python_bin)
         .args([
             "-c",
             "from rwv_test_types import greeting; print(greeting())",

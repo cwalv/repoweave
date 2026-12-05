@@ -3,7 +3,7 @@
 //! suite's twin is `tests/common/cleared_env.rs`; the two lists are one list
 //! and `tests/source/cleared_env_test.rs` holds them equal.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,22 +13,21 @@ pub(crate) const PASSED_THROUGH: &[&str] = &[
     "TEMP",
     "TMP",
     "SystemRoot",
-    "SYSTEMROOT",
-    "windir",
     "SystemDrive",
-    "PATHEXT",
+    "windir",
     "ComSpec",
+    "PATHEXT",
+    "ProgramData",
+    "ProgramFiles",
     "RUSTUP_TOOLCHAIN",
     "RUSTC_WRAPPER",
-    "LLVM_PROFILE_FILE",
-    "RUST_BACKTRACE",
-    "RWV_TEST_GIT_TRACE",
-    "RWV_TEST_PAUSE_TRACE",
+    "RWV_CACHE_BIN",
+    "RWV_CACHE_TMPDIR",
+    "SCCACHE_SERVER_PORT",
+    "SCCACHE_SERVER_UDS",
 ];
 
-pub(crate) const PASSED_THROUGH_PREFIXES: &[&str] = &["SCCACHE_", "RWV_CACHE_"];
-
-pub(crate) const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@example.invalid");
+pub(crate) const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
 
 fn fresh_home() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -56,6 +55,17 @@ fn fresh_home() -> PathBuf {
     home
 }
 
+fn passes_through(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    PASSED_THROUGH.iter().any(|listed| {
+        if cfg!(windows) {
+            listed.eq_ignore_ascii_case(&name)
+        } else {
+            *listed == name
+        }
+    })
+}
+
 fn toolchain_dir(var: &str, under_home: &str) -> Option<(OsString, OsString)> {
     let dir = std::env::var_os(var).or_else(|| {
         std::env::var_os("HOME")
@@ -67,19 +77,18 @@ fn toolchain_dir(var: &str, under_home: &str) -> Option<(OsString, OsString)> {
 
 fn allowed_env(home: &Path) -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
-        .filter(|(name, _)| {
-            let name = name.to_string_lossy();
-            PASSED_THROUGH.contains(&name.as_ref())
-                || PASSED_THROUGH_PREFIXES
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
-        })
+        .filter(|(name, _)| passes_through(name))
         .collect();
     env.extend(toolchain_dir("CARGO_HOME", ".cargo"));
     env.extend(toolchain_dir("RUSTUP_HOME", ".rustup"));
     env.extend(std::env::var_os("PATH").map(|path| ("PATH".into(), path)));
     env.push(("HOME".into(), home.into()));
     env.push(("USERPROFILE".into(), home.into()));
+    env.push(("XDG_CONFIG_HOME".into(), home.join(".config").into()));
+    if cfg!(windows) {
+        env.push(("APPDATA".into(), home.join("AppData/Roaming").into()));
+        env.push(("LOCALAPPDATA".into(), home.join("AppData/Local").into()));
+    }
     match std::env::var_os("GIT_CONFIG_SYSTEM") {
         Some(system) => env.push(("GIT_CONFIG_SYSTEM".into(), system)),
         None => env.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into())),

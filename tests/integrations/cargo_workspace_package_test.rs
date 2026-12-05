@@ -128,7 +128,7 @@ fn doctor_fix_leaves_workspace_package_parseable_and_marked() {
         "`doctor --fix` must report the regeneration it ran:\n{out}"
     );
 
-    let metadata = std::process::Command::new("cargo")
+    let metadata = crate::common::cleared_env::command("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(&ws)
         .output()

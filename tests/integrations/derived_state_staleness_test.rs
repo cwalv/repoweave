@@ -517,7 +517,7 @@ fn a_bare_cargo_run_after_the_edit_is_caught_by_drift() {
 
     // Out-of-band: an operator building the workspace directly instead of
     // going through rwv.
-    let status = std::process::Command::new("cargo")
+    let status = crate::common::cleared_env::command("cargo")
         .arg("update")
         .current_dir(&ws)
         .status()
@@ -575,7 +575,7 @@ fn a_second_producer_between_regenerate_and_stamp_is_refused() {
     // Producer A's three steps, in the hook's order.
     let project = repoweave::manifest::ProjectName::new("app").unwrap();
     let observed = repoweave::owned_state::ObservedInputs::observe(&project_dir, &project, &ws);
-    let status = std::process::Command::new("cargo")
+    let status = crate::common::cleared_env::command("cargo")
         .arg("update")
         .current_dir(&ws)
         .status()

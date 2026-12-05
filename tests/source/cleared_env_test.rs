@@ -13,10 +13,13 @@
 //!
 //! RESIDUE. A statement longer than the window is read on the window alone; a
 //! `src/` test region is read without the lines before it, so a literal opened
-//! above one is not seen opening; a command built by a crate outside this repository, and one
-//! production code builds while a unit test runs, are not constructions this
-//! reads. The latter goes through `GitCommand::new`, which clears under
-//! `cfg(test)`.
+//! above one is not seen opening; a command built by a crate outside this
+//! repository, and one production code builds while a test runs, are not
+//! constructions this reads. Under a unit test the latter's git goes through
+//! `GitCommand::new`, which clears under `cfg(test)`. Under an integration
+//! test that calls the library in-process, such as an integration's
+//! `activate_hook`, the library is built without `cfg(test)` and its git and
+//! tools inherit the test process's environment.
 
 use crate::common::cleared_env;
 use crate::common::src_scan;
@@ -246,6 +249,9 @@ fn a_spawned_command_inherits_nothing_outside_the_allowlist() {
         "PATH",
         "HOME",
         "USERPROFILE",
+        "XDG_CONFIG_HOME",
+        "APPDATA",
+        "LOCALAPPDATA",
         "CARGO_HOME",
         "RUSTUP_HOME",
         "GIT_CONFIG_SYSTEM",
@@ -257,10 +263,7 @@ fn a_spawned_command_inherits_nothing_outside_the_allowlist() {
     let stray: Vec<&String> = names
         .iter()
         .filter(|name| {
-            !cleared_env::PASSED_THROUGH.contains(&name.as_str())
-                && !cleared_env::PASSED_THROUGH_PREFIXES
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
+            !cleared_env::passes_through(std::ffi::OsStr::new(name.as_str()))
                 && !expected_extra.contains(&name.as_str())
                 && !name.starts_with("GIT_CONFIG_KEY_")
                 && !name.starts_with("GIT_CONFIG_VALUE_")
@@ -309,10 +312,6 @@ fn the_unit_suites_allowlist_is_the_integration_suites() {
             .collect()
     };
     assert_eq!(listed("PASSED_THROUGH"), cleared_env::PASSED_THROUGH);
-    assert_eq!(
-        listed("PASSED_THROUGH_PREFIXES"),
-        cleared_env::PASSED_THROUGH_PREFIXES
-    );
     let (name, email) = cleared_env::TEST_IDENTITY;
     assert!(
         src.contains(&format!("(\"{name}\", \"{email}\")")),

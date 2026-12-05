@@ -20,7 +20,6 @@
 //! Both tests are skipped gracefully if `npm` is not on PATH.
 
 use std::path::Path;
-use std::process;
 
 use crate::common;
 
@@ -177,7 +176,7 @@ role = "owned"
     // -------------------------------------------------------------------------
     // Step 3: npm install from weave root
     // -------------------------------------------------------------------------
-    let npm_install = process::Command::new(common::node_tool("npm"))
+    let npm_install = crate::common::cleared_env::command(common::node_tool("npm"))
         .args(["install", "--prefer-offline"])
         .current_dir(ws)
         .output()
@@ -193,7 +192,7 @@ role = "owned"
     // -------------------------------------------------------------------------
     // Step 4: verify workspace resolution via node
     // -------------------------------------------------------------------------
-    let node_check = process::Command::new("node")
+    let node_check = crate::common::cleared_env::command("node")
         .args(["-e", "require('@chatly/shared-types')"])
         .current_dir(ws)
         .output()
@@ -313,7 +312,7 @@ role = "owned"
     // -------------------------------------------------------------------------
     // Step 2: verify npm install + require works (workspace mode baseline)
     // -------------------------------------------------------------------------
-    let npm_install = process::Command::new(common::node_tool("npm"))
+    let npm_install = crate::common::cleared_env::command(common::node_tool("npm"))
         .args(["install", "--prefer-offline"])
         .current_dir(ws)
         .output()
@@ -326,7 +325,7 @@ role = "owned"
         String::from_utf8_lossy(&npm_install.stderr),
     );
 
-    let node_check = process::Command::new("node")
+    let node_check = crate::common::cleared_env::command("node")
         .args(["-e", "require('@chatly/shared-types')"])
         .current_dir(ws)
         .output()
@@ -371,7 +370,7 @@ role = "owned"
     // -------------------------------------------------------------------------
     // Step 6: npm install from server directory
     // -------------------------------------------------------------------------
-    let npm_install_server = process::Command::new(common::node_tool("npm"))
+    let npm_install_server = crate::common::cleared_env::command(common::node_tool("npm"))
         .args(["install", "--prefer-offline"])
         .current_dir(&server_dir)
         .output()
@@ -387,7 +386,7 @@ role = "owned"
     // -------------------------------------------------------------------------
     // Step 7: node -e "require('@chatly/shared-types')" from server directory
     // -------------------------------------------------------------------------
-    let node_check_server = process::Command::new("node")
+    let node_check_server = crate::common::cleared_env::command("node")
         .args(["-e", "require('@chatly/shared-types')"])
         .current_dir(&server_dir)
         .output()
