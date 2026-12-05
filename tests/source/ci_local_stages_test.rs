@@ -3065,7 +3065,7 @@ exit 0\n";
 /// a user namespace that maps the user to root, with a mount namespace, and a
 /// nested one that maps the user back to its own uid.
 fn host_makes_the_gate_namespace() -> bool {
-    Command::new("sh")
+    common::cleared_env::command("sh")
         .args([
             "-c",
             "unshare -Ur -m -- unshare -U --map-user=\"$(id -u)\" --map-group=\"$(id -g)\" -- true",
