@@ -282,3 +282,43 @@ fn a_new_pin_a_stale_remote_tracking_branch_still_reaches_is_judged_after_a_fetc
         assert_eq!(main_of(&ws.project_bare), published, "{args:?}");
     }
 }
+
+#[test]
+fn a_features_first_push_contacts_only_the_members_whose_pin_its_target_lacks() {
+    let ws = workspace();
+    let made = common::rwv()
+        .args(["workweave", "create", "--project", &ws.project_name, "w1"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", common::cli::describe(&made));
+    let seat = PathBuf::from(
+        String::from_utf8_lossy(&made.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("workweave w1: "))
+            .expect("the workweave's path is printed")
+            .trim(),
+    );
+    let published = advance(&seat.join(A), "feature.txt");
+    for args in [&["lock", "--commit"][..], &["branch", "rename", "x"]] {
+        common::rwv()
+            .args(args)
+            .current_dir(&seat)
+            .assert()
+            .success();
+    }
+    away(bare_of(&ws, B));
+    away(bare_of(&ws, DEP));
+
+    let out = common::rwv()
+        .args(["push"])
+        .current_dir(&seat)
+        .output()
+        .unwrap();
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    assert_eq!(
+        common::git_in(bare_of(&ws, A), &["rev-parse", "x"]),
+        published
+    );
+}
