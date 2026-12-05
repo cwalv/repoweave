@@ -36,32 +36,31 @@ pub(crate) fn take_files_as_edits(checkout: &Path) -> String {
     )
 }
 
-pub(crate) fn abandon_lost_pins(workspace: &Path, checkout: &Path) -> String {
-    crate::workspace::rwv_line(
-        workspace,
-        &format!(
-            "doctor --fix --abandon-lost-pins {}",
-            command_word(checkout)
-        ),
-    )
+/// The `doctor` flags, for the caller to address and scope.
+pub(crate) fn abandon_lost_pins(checkout: &Path) -> String {
+    format!("--fix --abandon-lost-pins {}", command_word(checkout))
 }
 
 pub(crate) fn release_unreadable_claims(held: &Path) -> String {
     crate::workspace::rwv_line_for(
         held,
-        &format!(
-            "doctor --fix --release-unreadable-claims {}",
-            command_word(held)
-        ),
+        &format!("doctor {}", release_unreadable_claims_flags(held)),
     )
+}
+
+/// The `doctor` flags of [`release_unreadable_claims`], for the caller to address and scope.
+pub(crate) fn release_unreadable_claims_flags(held: &Path) -> String {
+    format!("--fix --release-unreadable-claims {}", command_word(held))
 }
 
 pub(crate) fn release_unreachable_claims(held: &Path) -> String {
     crate::workspace::rwv_line_for(
         held,
-        &format!(
-            "doctor --fix --release-unreachable-claims {}",
-            command_word(held)
-        ),
+        &format!("doctor {}", release_unreachable_claims_flags(held)),
     )
+}
+
+/// The `doctor` flags of [`release_unreachable_claims`], for the caller to address and scope.
+pub(crate) fn release_unreachable_claims_flags(held: &Path) -> String {
+    format!("--fix --release-unreachable-claims {}", command_word(held))
 }

@@ -3,8 +3,9 @@
 //!
 //! A bare `rwv update` in a finding's text runs wherever the operator typed
 //! `rwv doctor --all`, which for another workspace's finding is the wrong one.
-//! The builders (`Remedy::line`, `workspace::rwv_line`, `rwv_line_for`) add
-//! `-C <workspace>` where the typing place differs; a literal cannot.
+//! The builders (`Remedy::line`, `Remedy::doctor`, `workspace::rwv_line`,
+//! `rwv_line_for`) add `-C <workspace>` where the typing place differs; a
+//! literal cannot.
 //!
 //! The scan reads every string literal of each remedy-building scope, with
 //! `\`-continued lines joined, and reports `rwv ` followed by one of the CLI's
@@ -33,7 +34,7 @@ use common::src_scan::{body_of, production_lines, SourceLine};
 struct Scope {
     file: &'static str,
     item: Item,
-    builder: &'static str,
+    builders: &'static [&'static str],
     floor: usize,
 }
 
@@ -48,38 +49,38 @@ const SCOPES: &[Scope] = &[
     Scope {
         file: "check.rs",
         item: Item::Method("pub fn into_text_issue("),
-        builder: ".line(",
-        floor: 50,
+        builders: &[".line(", ".doctor("],
+        floor: 53,
     },
     Scope {
         file: "check.rs",
         item: Item::Method("fn issue(self, n: usize"),
-        builder: ".line(",
+        builders: &[".line(", ".doctor("],
         floor: 3,
     },
     Scope {
         file: "check.rs",
         item: Item::TopLevelFn("finishing_verbs"),
-        builder: "rwv(",
+        builders: &["rwv("],
         floor: 11,
     },
     Scope {
         file: "check.rs",
         item: Item::TopLevelFn("with_abandon"),
-        builder: "rwv_line_for(",
+        builders: &["rwv_line_for("],
         floor: 1,
     },
     Scope {
         file: "check.rs",
         item: Item::TopLevelFn("settle_duplicate_name"),
-        builder: "rwv_line(",
+        builders: &["rwv_line("],
         floor: 1,
     },
     Scope {
         file: "consent_lines.rs",
         item: Item::WholeFile,
-        builder: "rwv_line",
-        floor: 6,
+        builders: &["rwv_line"],
+        floor: 5,
     },
 ];
 
@@ -222,10 +223,15 @@ fn each_scope_is_read_and_holds_its_builders() {
     let lines = production_lines();
     for scope in SCOPES {
         let body = scope_lines(&lines, scope);
-        let calls = scope_text(&body).matches(scope.builder).count();
+        let text = scope_text(&body);
+        let calls: usize = scope
+            .builders
+            .iter()
+            .map(|builder| text.matches(builder).count())
+            .sum();
         assert!(
             calls >= scope.floor,
-            "{} `{}` holds {calls} `{}` call(s), below its floor of {}: the scan of this \
+            "{} `{}` holds {calls} `{:?}` call(s), below its floor of {}: the scan of this \
              scope no longer reads what builds its remedies",
             scope.file,
             match scope.item {
@@ -233,7 +239,7 @@ fn each_scope_is_read_and_holds_its_builders() {
                 Item::Method(signature) => signature,
                 Item::WholeFile => "(whole file)",
             },
-            scope.builder,
+            scope.builders,
             scope.floor
         );
     }

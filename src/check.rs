@@ -8710,7 +8710,7 @@ impl CollapsedClass {
     /// the per-item records are.
     fn issue(self, n: usize, severity: crate::integration::Severity, rwv: &Remedy) -> Issue {
         let s = if n == 1 { "" } else { "s" };
-        let fix = rwv.line("doctor --fix");
+        let fix = rwv.doctor("--fix");
         let body = match self {
             Self::StaleRegistryEntry => format!(
                 "{n} stale-registry-entry finding{s} — registered workweave \
@@ -8738,7 +8738,7 @@ impl CollapsedClass {
                 rwv.line("restore-point list")
             ),
         };
-        let message = format!("{body}; per-item detail: `{}`", rwv.line("doctor --json"));
+        let message = format!("{body}; per-item detail: `{}`", rwv.doctor("--json"));
         Issue {
             kind: IssueKind::CoreFinding,
             source: IssueSource::Core,
@@ -8787,7 +8787,7 @@ fn violations_to_issues(
             .into_iter()
             .map(|((class, workspace), (n, severity, token))| ReportLine {
                 token,
-                issue: class.issue(n, severity, &Remedy(&workspace)),
+                issue: class.issue(n, severity, &places.remedy(&workspace)),
             }),
     );
     lines
@@ -8817,9 +8817,19 @@ pub struct Places<'a> {
     pub here: &'a Path,
     pub primary: &'a Path,
     pub workweaves: &'a std::collections::HashMap<WorkweaveId, PathBuf>,
+    /// Whether doctor ran with `--all`, which a `doctor` line run where it
+    /// ran must repeat to reach the same findings.
+    pub all: bool,
 }
 
 impl Places<'_> {
+    fn remedy<'a>(&self, workspace: &'a Path) -> Remedy<'a> {
+        Remedy {
+            at: workspace,
+            all: self.all && CanonicalPath::of(workspace) == CanonicalPath::of(self.here),
+        }
+    }
+
     fn of_workweave(&self, workweave: Option<&WorkweaveId>) -> PathBuf {
         workweave
             .and_then(|workweave| self.workweaves.get(workweave))
@@ -8840,12 +8850,26 @@ impl Places<'_> {
     }
 }
 
-/// Spells each `rwv` line of a remedy for the workspace it acts on.
-struct Remedy<'a>(&'a Path);
+/// Spells each `rwv` line of a remedy for the workspace it acts on, and a
+/// `doctor` line for the scope that reaches the finding there.
+struct Remedy<'a> {
+    at: &'a Path,
+    all: bool,
+}
 
 impl Remedy<'_> {
     fn line(&self, args: &str) -> String {
-        crate::workspace::rwv_line(self.0, args)
+        crate::workspace::rwv_line(self.at, args)
+    }
+
+    fn doctor(&self, flags: &str) -> String {
+        let scope = if self.all { " --all" } else { "" };
+        let flags = if flags.is_empty() {
+            String::new()
+        } else {
+            format!(" {flags}")
+        };
+        self.line(&format!("doctor{scope}{flags}"))
     }
 
     /// `rwv <args>` for a workspace rwv cannot name, which the text around
@@ -8942,9 +8966,9 @@ impl CheckViolation {
         let v = self;
         let workspace_dir = places.here;
         let about = v.workspace(places);
-        let rwv = Remedy(&about);
-        let fix = rwv.line("doctor --fix");
-        let primary = Remedy(places.primary);
+        let rwv = places.remedy(&about);
+        let fix = rwv.doctor("--fix");
+        let primary = places.remedy(places.primary);
         // A foreign-primary marker that resolves to a different, valid
         // workspace is expected under a shared workweave container and
         // not this workspace's problem; every sibling weave's doctor
@@ -9171,11 +9195,11 @@ impl CheckViolation {
                             .as_ref()
                             .map_or_else(|| "<project>".to_owned(), |ww| ww.project.to_string())
                     )),
-                    primary.line("doctor --fix"),
-                    abandon = crate::consent_lines::abandon_lost_pins(&about, &dir)
+                    primary.doctor("--fix"),
+                    abandon = rwv.doctor(&crate::consent_lines::abandon_lost_pins(&dir))
                 );
                 let seat_dir = places.of_workweave(workweave.as_ref());
-                let seat = Remedy(&seat_dir);
+                let seat = places.remedy(&seat_dir);
                 let (kind_str, hint) = match kind {
                     DriftKind::Missing => (
                         "missing checkout",
@@ -9258,7 +9282,7 @@ impl CheckViolation {
                     "{project}: failed to read the lock merge driver setup (git's `check-attr` of \
                      `rwv.lock` at the project repo's HEAD, or the repo's `config`): {error}; once \
                      it reads, `{}` gives the real answer",
-                    rwv.line("doctor")
+                    rwv.doctor("")
                 )
             }
             CheckViolation::HeadUnreadable { repo, error } => {
@@ -9716,7 +9740,7 @@ impl CheckViolation {
                                 .iter()
                                 .map(|w| match places.workweaves.get(w) {
                                     Some(dir) => {
-                                        format!("`{w}`: `{}`", Remedy(dir).line("land --retire"))
+                                        format!("`{w}`: `{}`", places.remedy(dir).line("land --retire"))
                                     }
                                     None => format!("`{w}`"),
                                 })
@@ -9981,17 +10005,21 @@ impl CheckViolation {
                  and a live landing of another release would lose its claim.",
                 file.display(),
                 unreadable_claim_text(&seen),
-                crate::consent_lines::release_unreadable_claims(&file)
+                rwv.doctor(&crate::consent_lines::release_unreadable_claims_flags(
+                    &file
+                ))
             ),
-            CheckViolation::ClaimHolderUnreachable { file, held_by } => format!(
+            CheckViolation::ClaimHolderUnreachable { file, held_by } => {
+                format!(
                 "{}: claim-holder-unreachable — the filesystem has no file locks and the claim \
                  records {held_by}, a process this host cannot check. No run takes it over. \
                  Rerun from that host, where a holder that has ended releases it; if the host is \
                  gone, `{}` releases it, and a live \
                  holder would lose its claim.",
                 file.display(),
-                crate::consent_lines::release_unreachable_claims(&file)
-            ),
+                rwv.doctor(&crate::consent_lines::release_unreachable_claims_flags(&file))
+            )
+            }
             CheckViolation::CheckoutUnrecordedClean { dir, .. } => format!(
                 "{}: checkout-unrecorded-clean — its record of its moves was cleared, and it \
                  holds no tracked edit, so its files are its tip's. `{fix}` records it \
@@ -10177,7 +10205,7 @@ impl CheckViolation {
                          it: a hand-made ref, a damaged name, or one a newer rwv filed. `{fix}` \
                          leaves it; `{}` keeps what it points at as a restore point (`{}`, `{}`) \
                          where no branch reaches it, and removes the ref.",
-                    rwv.line("doctor --fix --drop-unrecognized-refs"),
+                    rwv.doctor("--fix --drop-unrecognized-refs"),
                     rwv.line("restore-point list"),
                     rwv.line("restore-point drop"),
                 )
@@ -10238,7 +10266,7 @@ impl CheckViolation {
                          `--fix --abandon-lost-pins` line for the checkout",
                     canonical_path.display(),
                     primary.line(&format!("update --project {}", workweave.project)),
-                    primary.line("doctor --fix"),
+                    primary.doctor("--fix"),
                 )
             }
             CheckViolation::UninitializedSubmodule {
@@ -14535,6 +14563,7 @@ pub fn run_check(
         fix_errors,
         &world.workspace_dir,
         ctx.primary_path(),
+        scope == Scope::Weave,
     );
 
     for ReportLine { token, issue } in &lines {
@@ -15053,6 +15082,7 @@ fn text_report(
     fix_errors: FixErrors,
     workspace_dir: &Path,
     primary: &Path,
+    all: bool,
 ) -> Vec<ReportLine> {
     use crate::integration::Severity;
     let workweave_dirs = &findings.workweave_dirs;
@@ -15063,6 +15093,7 @@ fn text_report(
         here: workspace_dir,
         primary,
         workweaves: workweave_dirs,
+        all,
     };
     let mut lines = if findings.filtered {
         itemized_violations_to_issues(findings.violations, &places, token_of)
@@ -15755,6 +15786,7 @@ mod misnamed_dir_text_tests {
                 here: Path::new("/ws"),
                 primary: Path::new("/ws"),
                 workweaves: &workweaves,
+                all: false,
             })
             .unwrap()
             .message

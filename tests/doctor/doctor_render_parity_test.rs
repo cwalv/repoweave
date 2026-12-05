@@ -81,6 +81,7 @@ fn renders_as_text(v: CheckViolation) -> bool {
         here: std::path::Path::new("/ws"),
         primary: std::path::Path::new("/ws"),
         workweaves: &workweaves,
+        all: false,
     })
     .is_some()
 }

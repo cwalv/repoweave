@@ -260,3 +260,67 @@ fn an_orphaned_clone_holding_what_no_remote_has_is_kept_until_the_printed_discar
         orphan.display()
     );
 }
+
+/// A second project, `q`, with one owned member and a workweave `w`, left
+/// inactive; returns the workweave's checkout of the member.
+fn second_project_checkout(primary: &Path) -> PathBuf {
+    let remotes = primary.parent().unwrap().join("q-remotes");
+    std::fs::create_dir_all(&remotes).unwrap();
+    let bare = remotes.join("q-member.git");
+    common::init_bare_repo_with_commit(&bare);
+    for args in [
+        vec!["init", "q", "--history", "linear"],
+        vec!["activate", "q"],
+        vec!["member", "add", &common::file_url(&bare), "--role", "owned"],
+        vec!["lock", "--commit"],
+        vec!["workweave", "create", "w"],
+        vec!["activate", PROJECT],
+    ] {
+        common::rwv()
+            .args(&args)
+            .current_dir(primary)
+            .assert()
+            .success();
+    }
+    let seat = primary.parent().unwrap().join(".workweaves").join("q--w");
+    let mut found = Vec::new();
+    let mut pending = vec![seat.clone()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.join(".git").is_file() {
+                found.push(path);
+            } else if path.is_dir()
+                && entry.file_name() != "projects"
+                && !path.join(".git").exists()
+            {
+                pending.push(path);
+            }
+        }
+    }
+    assert_eq!(found.len(), 1, "q--w holds one checkout: {found:?}");
+    found.remove(0)
+}
+
+#[test]
+fn the_fix_printed_under_all_for_another_projects_workweave_reaches_it() {
+    let (w, _) = weave();
+    let primary = &w.workspace;
+    let checkout = second_project_checkout(primary);
+    std::fs::remove_dir_all(&checkout).unwrap();
+
+    let report = doctor_all(primary);
+    let fix = printed_command(&report, "workweave-drift/missing]", "q--w", "--fix");
+    let out = run_from(primary, &fix);
+
+    assert!(
+        out.status.success(),
+        "{fix:?}: {}",
+        common::cli::describe(&out)
+    );
+    assert!(
+        checkout.join(".git").exists(),
+        "the line printed for q--w's missing checkout, {fix:?}, did not create it:\n{}",
+        common::cli::describe(&out)
+    );
+}
