@@ -346,7 +346,7 @@ pub enum Commands {
     /// first. `--detach` makes the workspace a detached one: every repo at the
     /// pins of the revision, and no record is written. A branch whose `rwv.toml`
     /// an earlier release wrote is switched onto and stops before the members
-    /// (`rwv doctor --fix` there).
+    /// (`rwv doctor --migrate`).
     #[command(arg_required_else_help = true)]
     Switch {
         /// The branch to switch to, local or on a remote as last fetched

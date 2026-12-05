@@ -380,7 +380,7 @@ Put the project repo on `<W>` and align the members to it, or detach the workspa
 | `--detach <rev>` | Detach the project repo at `<rev>` and every member at the pin the lock holds there; no record is written |
 | `--project <name>` | Operate on this project instead of the active project |
 
-The project repo moves as the VCS moves it, carrying edits the move does not overwrite. Every repo it would move is judged before anything moves: refused are a branch checked out in another workspace (`checkout`), an operation in progress or edits the move would overwrite (`edits`), an uncommitted `rwv.toml` or `rwv.lock` (`edits`, naming `rwv lock --commit`), and a member that cannot move (`alignment`). From a detached project repo, what its HEAD holds that no branch reaches is kept as a restore point first. A branch whose `rwv.toml` an earlier release wrote is switched onto and the run stops before the members (`unparseable-project` `here`). See [`rwv explain switch`](./explain/switch.md).
+The project repo moves as the VCS moves it, carrying edits the move does not overwrite. Every repo it would move is judged before anything moves: refused are a branch checked out in another workspace (`checkout`), an operation in progress or edits the move would overwrite (`edits`), an uncommitted `rwv.toml` or `rwv.lock` (`edits`, naming `rwv lock --commit`), and a member that cannot move (`alignment`). From a detached project repo, what its HEAD holds that no branch reaches is kept as a restore point first. A branch whose `rwv.toml` an earlier release wrote is switched onto and the run stops before the members, refused as `unmigrated` `member-keys`, naming `rwv doctor --migrate`. See [`rwv explain switch`](./explain/switch.md).
 
 ### `rwv pull [...]`
 

@@ -70,7 +70,7 @@ checked out can be looked at this way. Switching onto a branch again leaves it.
 
 A branch whose `rwv.toml` names member-entry keys an earlier release wrote is
 switched onto and the run stops before any member moves, refused as
-`unparseable-project` `here`; `rwv doctor --fix`, run there, rewrites the file.
+`unmigrated` `member-keys`; `rwv doctor --migrate` rewrites the file.
 
 ## Invocation
 
