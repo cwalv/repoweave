@@ -63,8 +63,10 @@ every other project's checkouts, then dropped from the report what was out of
 scope: it cost what `--all` cost, in a weave where one other project held twenty
 workweaves, thirty-seven seconds of `git status`. What a run reads now follows
 its scope. A bare run in a workweave reads that workweave's checkouts of the
-active project; in the primary, the primary's and those of each workweave of the
-active project; `--all` reads the weave. A run still reads the weave where a
+active project; in the primary, the primary's, and of each workweave of the
+active project only what the primary records of it (its registry entry, its
+marker, its operation record), never the contents of its checkouts; `--all`
+reads the weave. A run still reads the weave where a
 finding is judged against it: the history and pins other projects record for a
 member the project lists, the operation records that decide whether a starting
 state is orphaned, and the workweave registry of the project.
@@ -73,7 +75,9 @@ Two findings change what they cover. `unmigrated` was reported for every site in
 the weave whatever the scope; it is now reported for the sites in what the run
 reads, as every other finding is, and `rwv doctor --migrate` still migrates the
 weave. A bare run in a workweave no longer reports a sibling workweave's
-findings or the primary's: `rwv doctor` in the primary, or `--all`, reports them.
+findings or the primary's, and a bare run in the primary no longer reports
+what a workweave's checkouts hold (its edits, alignment, permissions and clone
+topology): a run in that workweave, or `--all`, reports them.
 
 ### Breaking: a rebase of a branch leaves the dependents checked out in workspaces, and retargeting refuses where it would strand one
 
