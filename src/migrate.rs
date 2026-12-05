@@ -301,6 +301,7 @@ impl Arm {
 enum LedgerSubject {
     ManifestTable,
     LockField,
+    LockPin,
     WeaveBranch,
 }
 
@@ -309,7 +310,15 @@ impl LedgerSubject {
         match self {
             LedgerSubject::ManifestTable => "a table of `rwv.toml`",
             LedgerSubject::LockField => "a field of `rwv.lock`",
+            LedgerSubject::LockPin => "the `version` of an `rwv.lock` entry",
             LedgerSubject::WeaveBranch => "a workweave branch shaped",
+        }
+    }
+
+    fn stated(self, name: &str) -> String {
+        match self {
+            LedgerSubject::LockPin => format!("an `rwv.lock` entry pinned by {name}"),
+            _ => format!("{} `{name}`", self.phrase()),
         }
     }
 }
@@ -354,6 +363,15 @@ const LEDGER: &[Row] = &[
         name: "workweave",
         wrote: (Release(0, 1, 0), Release(0, 16, 0)),
         route: Route::NoBridge,
+    },
+    Row {
+        subject: LedgerSubject::LockPin,
+        name: "a tag or branch name",
+        wrote: (Release(0, 1, 0), Release(0, 23, 0)),
+        route: Route::Bridge {
+            release: BRIDGE,
+            line: "rwv -C <checkout> lock --commit --project <project>",
+        },
     },
     Row {
         subject: LedgerSubject::WeaveBranch,
@@ -555,7 +573,11 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
             };
             ledger
                 .iter()
-                .find(|row| row.subject == LedgerSubject::LockField && held.contains_key(row.name))
+                .find(|row| match row.subject {
+                    LedgerSubject::LockField => held.contains_key(row.name),
+                    LedgerSubject::LockPin => pinned_by_name(&held),
+                    _ => false,
+                })
                 .map(Earlier::BelowFloor)
         }
         Subject::WeaveBranch { flat, observed } => ledger
@@ -567,6 +589,42 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
                         .is_some_and(|rest| rest.starts_with('/'))
             })
             .map(Earlier::BelowFloor),
+    }
+}
+
+/// Whether `held` is a lock with an entry whose `version` is not a commit id,
+/// and that would read with every such `version` a commit id.
+fn pinned_by_name(held: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let mut held = held.clone();
+    let Some(serde_json::Value::Object(entries)) = held.get_mut("repositories") else {
+        return false;
+    };
+    let mut named = false;
+    for version in entries
+        .values_mut()
+        .filter_map(|entry| entry.get_mut("version"))
+    {
+        if version
+            .as_str()
+            .is_some_and(|name| crate::vcs::CommitId::parse(name).is_err())
+        {
+            *version = serde_json::Value::String("0".repeat(40));
+            named = true;
+        }
+    }
+    named
+        && serde_json::from_value::<crate::manifest::LockFile>(serde_json::Value::Object(held))
+            .is_ok()
+}
+
+/// The refusal of a reader of the lock `text` at `at`, where it holds state
+/// only an earlier release wrote and an earlier release migrates.
+pub fn earlier_lock(text: &str, at: &Path) -> Option<anyhow::Error> {
+    match recognize(Subject::Lock(text))? {
+        Earlier::BelowFloor(row) if matches!(row.route, Route::Bridge { .. }) => {
+            Some(floor_refusal(&[(row, at.to_path_buf())]))
+        }
+        _ => None,
     }
 }
 
@@ -617,9 +675,8 @@ pub(crate) fn pre_flat_refusal(
 
 fn floor_state(row: &Row) -> String {
     format!(
-        "{} `{}`, which rwv {}–{} wrote",
-        row.subject.phrase(),
-        row.name,
+        "{}, which rwv {}–{} wrote",
+        row.subject.stated(row.name),
         row.wrote.0,
         row.wrote.1
     )
@@ -721,13 +778,26 @@ fn floor_sites(
     let mut found = Vec::new();
     for project in reach.projects(primary) {
         for root in reach.workspaces_of(views, primary, &project) {
-            let path = crate::workspace::project_dir(&root, &project)
-                .join(crate::manifest::Manifest::FILE_NAME);
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if let Some(Earlier::BelowFloor(row)) = recognize_in(ledger, Subject::Manifest(&text)) {
-                found.push((row, path));
+            let dir = crate::workspace::project_dir(&root, &project);
+            let manifest = dir.join(crate::manifest::Manifest::FILE_NAME);
+            if let Ok(text) = std::fs::read_to_string(&manifest) {
+                if let Some(Earlier::BelowFloor(row)) =
+                    recognize_in(ledger, Subject::Manifest(&text))
+                {
+                    found.push((row, manifest));
+                }
+            }
+            let lock = dir.join(crate::manifest::LockFile::FILE_NAME);
+            if let Ok(text) = std::fs::read_to_string(&lock) {
+                if let Some(Earlier::BelowFloor(
+                    row @ &Row {
+                        route: Route::Bridge { .. },
+                        ..
+                    },
+                )) = recognize_in(ledger, Subject::Lock(&text))
+                {
+                    found.push((row, lock));
+                }
             }
         }
     }
@@ -1093,6 +1163,24 @@ mod tests {
             Some(Earlier::BelowFloor(row)) if row.route == Route::NoBridge
         ));
         assert!(recognize(Subject::Lock(r#"{"later":1,"repositories":{}}"#)).is_none());
+    }
+
+    #[test]
+    fn a_lock_entry_pinned_by_name_is_below_the_floor_and_bridged_by_the_last_reader() {
+        let id = "a".repeat(40);
+        let lock = |version: &str| {
+            format!(
+                r#"{{"repositories":{{"a":{{"type":"git","url":"u","version":"{version}"}},"b":{{"type":"git","url":"u","version":"{id}"}}}}}}"#
+            )
+        };
+        assert!(crate::manifest::LockFile::from_json_str(&lock(&id)).is_ok());
+        assert!(matches!(
+            recognize(Subject::Lock(&lock("v1.0"))),
+            Some(Earlier::BelowFloor(row)) if matches!(row.route, Route::Bridge { release, .. } if release == BRIDGE)
+        ));
+        assert!(recognize(Subject::Lock(&lock(&id))).is_none());
+        let damaged = lock("v1.0").replace(r#""url":"u","#, "");
+        assert!(recognize(Subject::Lock(&damaged)).is_none());
     }
 
     #[test]

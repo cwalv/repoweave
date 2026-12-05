@@ -160,5 +160,6 @@ older than the floor is refused with the release that migrates it.
 |---|---|---|---|
 | a table of `rwv.toml` | `lock` | 0.17.0–0.23.0 | rwv 0.27.2: `rwv -C <checkout> doctor --fix` |
 | a field of `rwv.lock` | `workweave` | 0.1.0–0.16.0 | none: it reads as damage |
+| the `version` of an `rwv.lock` entry | `a tag or branch name` | 0.1.0–0.23.0 | rwv 0.27.2: `rwv -C <checkout> lock --commit --project <project>` |
 | a workweave branch shaped | `<project>--<name>/<segment>` | 0.1.0–0.15.0 | rwv 0.25.0: `rwv doctor --fix --all` |
 

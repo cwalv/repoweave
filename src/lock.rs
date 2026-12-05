@@ -839,6 +839,9 @@ pub(crate) fn read_lock_to_recompute(
         Err(e) if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() => Err(
             crate::check::UnparseableProjectKind::refusal(e, project, project_vcs().as_ref()),
         ),
+        Err(e) if crate::refusal::kind_of(&e) == Some(crate::refusal::RefusalKind::Unmigrated) => {
+            Err(e)
+        }
         Err(e) => {
             let hint = LockFile::unparseable_hint();
             let cause = e
@@ -879,6 +882,17 @@ pub(crate) fn lock_held(
     let Some(text) = text else {
         return Ok(None);
     };
+    let path = project_dir.join(LockFile::FILE_NAME);
+    let place = match site {
+        LockSite::Checkout => path,
+        LockSite::Head => PathBuf::from(format!("{} (at HEAD)", path.display())),
+        LockSite::Commit(commit) => {
+            PathBuf::from(format!("{} (at commit {commit})", path.display()))
+        }
+    };
+    if let Some(refusal) = crate::migrate::earlier_lock(text, &place) {
+        return Err(refusal);
+    }
     let e = match LockFile::from_json_str(text) {
         Ok(lock) => return Ok(Some(lock)),
         Err(e) => e,

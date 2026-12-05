@@ -2743,12 +2743,15 @@ impl LockFile {
     }
 
     pub fn from_path(path: &Path) -> anyhow::Result<Self> {
-        Self::read_from(std::fs::read_to_string(path), path.display())
+        Self::read_from(std::fs::read_to_string(path), path)
     }
 
     /// Load the lock file at a project's [`StatePath`].
     pub fn from_state(path: &StatePath) -> anyhow::Result<Self> {
-        Self::read_from(path.read_to_string(), path)
+        Self::read_from(
+            path.read_to_string(),
+            &path.dir().join(path.file().file_name()),
+        )
     }
 
     /// Where the lock file of the project in `project_dir` lives.
@@ -2756,11 +2759,12 @@ impl LockFile {
         StateFile::ProjectLock.in_dir(project_dir)
     }
 
-    fn read_from(
-        read: std::io::Result<String>,
-        shown: impl std::fmt::Display,
-    ) -> anyhow::Result<Self> {
+    fn read_from(read: std::io::Result<String>, at: &Path) -> anyhow::Result<Self> {
+        let shown = at.display();
         let content = read.with_context(|| format!("failed to read {shown}"))?;
+        if let Some(refusal) = crate::migrate::earlier_lock(&content, at) {
+            return Err(refusal);
+        }
         Self::from_json_str(&content)
             .with_context(|| format!("failed to parse rwv.lock at {shown}"))
     }

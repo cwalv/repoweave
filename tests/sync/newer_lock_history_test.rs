@@ -325,3 +325,65 @@ fn a_member_verb_refuses_a_truncated_working_lock_and_each_printed_mend_runs() {
         }
     }
 }
+
+/// A lock entry pinned by a tag or branch name is state an earlier release
+/// wrote and rwv 0.27.2 still read: every verb that writes the lock refuses
+/// it, `rwv lock` among them, rather than writing one that drops the commit-id
+/// pins beside it, and names rwv 0.27.2's `rwv lock --commit` as the bridge.
+/// What that bridge leaves, the name's commit id in its place, is a lock
+/// this release reads with every pin.
+#[test]
+fn a_name_pinned_lock_refuses_every_writer_naming_the_bridge_and_its_result_reads() {
+    const OTHER: &str = "github/acme/util";
+    let w = common::build_workspace("app", &[(MEMBER, "owned"), (OTHER, "owned")]);
+    let root = w.workspace.clone();
+    let project = root.join("projects/app");
+    let path = project.join("rwv.lock");
+    let mut lock: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let branch = common::git_in(root.join(MEMBER), &["branch", "--show-current"]);
+    let branch = branch.trim();
+    lock["repositories"][MEMBER]["version"] = serde_json::Value::String(branch.to_owned());
+    // raw lock bytes: a name pin is what this rwv's builder cannot write.
+    std::fs::write(&path, serde_json::to_string_pretty(&lock).unwrap()).unwrap();
+    commit_all(&project, "name pin");
+    let before = std::fs::read_to_string(&path).unwrap();
+    let state = describe_state(&[&project]);
+
+    for args in [
+        &["lock", "--commit"][..],
+        &["lock"],
+        &["member", "pin", OTHER, "HEAD"],
+    ] {
+        let out = cli::run(args, &root);
+
+        let said = cli::refused(&out, repoweave::refusal::RefusalKind::Unmigrated);
+        assert!(said.contains("unmigrated below-floor"), "{args:?}: {said}");
+        assert!(
+            said.contains("pinned by a tag or branch name"),
+            "{args:?}: {said}"
+        );
+        assert!(
+            said.contains("install rwv 0.27.2 and run") && said.contains("lock --commit"),
+            "{args:?}: {said}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "{args:?}");
+        assert_eq!(describe_state(&[&project]), state, "{args:?}");
+    }
+
+    let out = cli::run(&["doctor", "--migrate"], &root);
+    let said = cli::refused(&out, repoweave::refusal::RefusalKind::Unmigrated);
+    assert!(
+        said.contains(&format!("{}: unmigrated below-floor", path.display())),
+        "{said}"
+    );
+
+    let id = common::git_in(root.join(MEMBER), &["rev-parse", branch]);
+    lock["repositories"][MEMBER]["version"] = serde_json::Value::String(id.trim().to_owned());
+    // raw lock bytes: what rwv 0.27.2's `rwv lock --commit` leaves.
+    std::fs::write(&path, serde_json::to_string_pretty(&lock).unwrap()).unwrap();
+    commit_all(&project, "the bridge");
+    cli::succeed(&["lock", "--commit"], &root);
+    assert_eq!(pins(&project), 2, "both pins survive the bridge");
+    cli::succeed(&["member", "pin", OTHER, "HEAD"], &root);
+}

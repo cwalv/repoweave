@@ -199,6 +199,7 @@ src/lock.rs	(untokened:environment-passthrough)	-	5
 src/lock.rs	(untokened:tally)	-	1
 src/lock.rs	pin backwards	tests/docs/doc_claims_lock_test.rs	1
 src/lock.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
+src/lock.rs	unmigrated	tests/docs/doc_claims_upgrade_ladder_test.rs	1
 src/lock.rs	unparseable-project malformed	tests/docs/doc_claims_upgrade_ladder_test.rs	1
 src/lock_commit.rs	(untokened:owed)	-	1
 src/lock_driver.rs	(untokened:hook-input)	-	1
