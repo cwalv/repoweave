@@ -616,7 +616,7 @@ pub fn run_set_mode(
             .store_handle(vcs.as_ref(), &dir)?
             .history()
             .text(tip.id(), Manifest::FILE_NAME)?
-            .and_then(|text| Manifest::at_commit(&text).ok());
+            .and_then(|text| Manifest::reads_at_commit(&text));
         if let Some(manifest) = manifest {
             let mut report = Report::default();
             for judged in judge_feature_names(
@@ -1490,7 +1490,7 @@ fn member_entries(
             text.ok_or_else(|| crate::refusal::file_not_at(dir, tip.id(), Manifest::FILE_NAME))
         })
         .map_err(|e| format!("{e:#}"))?;
-    let manifest = Manifest::at_commit(&text).map_err(|e| format!("{e:#}"))?;
+    let manifest = Manifest::at_commit(&text, dir, tip.id()).map_err(|e| format!("{e:#}"))?;
     Ok(manifest
         .iter_entries()
         .map(|(path, entry)| {

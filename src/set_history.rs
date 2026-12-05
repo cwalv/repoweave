@@ -313,7 +313,7 @@ fn history_on(
         .find(|b| b.local && b.name == branch)?
         .tip;
     let manifest = crate::vcs::text_at(vcs, dir, &tip, Manifest::FILE_NAME)
-        .and_then(|text| Manifest::at_commit(&text).ok())?;
+        .and_then(|text| Manifest::reads_at_commit(&text))?;
     match member {
         Some(member) => manifest
             .iter_entries()
@@ -364,7 +364,7 @@ pub(crate) fn unset_history_advisory(
         .find(|b| b.name == target.as_str())?
         .tip;
     let text = crate::vcs::text_at(vcs, project_dir, &tip, Manifest::FILE_NAME)?;
-    if Manifest::at_commit(&text).ok()?.history.is_some() {
+    if Manifest::reads_at_commit(&text)?.history.is_some() {
         return None;
     }
     let fix = match root.history {

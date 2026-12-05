@@ -115,9 +115,7 @@ fn published(
         .history()
         .text(tip.id(), Manifest::FILE_NAME)
         .ok()??;
-    Manifest::at_commit(&text)
-        .ok()
-        .map(|manifest| entries_of(&manifest))
+    Manifest::reads_at_commit(&text).map(|manifest| entries_of(&manifest))
 }
 
 /// The entries the branch the checked-out feature lands into carries.
@@ -140,9 +138,7 @@ fn target_entries(
         .history()
         .text(tip.id(), Manifest::FILE_NAME)
         .ok()??;
-    Manifest::at_commit(&text)
-        .ok()
-        .map(|manifest| entries_of(&manifest))
+    Manifest::reads_at_commit(&text).map(|manifest| entries_of(&manifest))
 }
 
 /// What the checked-out branch's entries differ in from what the push branch

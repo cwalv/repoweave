@@ -579,7 +579,7 @@ impl ProjectMerge<'_> {
                 &NO_MANIFEST_STAGED,
             ));
         };
-        let manifest = match Manifest::from_toml_str(&text) {
+        let manifest = match Manifest::in_checkout(&text, &dir) {
             Ok(manifest) => manifest,
             Err(error) => {
                 if matches!(merged, Merged::Tree(_)) {
@@ -1046,7 +1046,7 @@ fn read_manifest_at(
         .history()
         .text(commit, Manifest::FILE_NAME)
         .ok()??;
-    Manifest::at_commit(&text).ok()
+    Manifest::reads_at_commit(&text)
 }
 
 /// Why a merge or replay whose `rwv.toml` was removed stops.
@@ -1190,7 +1190,7 @@ pub(crate) fn refuse_unparseable_working_manifest(
     if working == staged {
         return Ok(());
     }
-    match Manifest::from_toml_str(&working) {
+    match Manifest::in_checkout(&working, dir) {
         Ok(_) => Ok(()),
         Err(error) => Err(unparseable_result(
             vcs,
@@ -1297,7 +1297,7 @@ pub(crate) fn settle_replayed_manifest(
     };
     let fix = match staged {
         None => return Err(stop(&cause, &lines)),
-        Some(fix) => match Manifest::from_toml_str(&fix) {
+        Some(fix) => match Manifest::in_checkout(&fix, dir) {
             Ok(_) => fix,
             Err(error) => return Err(stop(&error, &lines)),
         },
@@ -1438,7 +1438,7 @@ fn unparseable_at(
     commit: &CommitId,
 ) -> Option<(anyhow::Error, String)> {
     let text = manifest_text_at(vcs, views, dir, commit)?;
-    Manifest::from_toml_str(&text)
-        .err()
+    crate::migrate::refuse_manifest_at_commit(&text, dir, commit)
+        .or_else(|| Manifest::from_toml_str(&text).err())
         .map(|error| (error, text))
 }

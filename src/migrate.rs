@@ -487,7 +487,7 @@ impl Unmigrated {
         let then = match (&self.standing, self.sub_kind) {
             (_, Earlier::BelowFloor(row)) => format!(
                 "this release migrates nothing that old; {}",
-                bridge_sentence(row, Path::new(self.place.as_str()))
+                FloorSite::at(row, PathBuf::from(self.place.as_str())).sentence()
             ),
             (Standing::Choice { line }, _) => {
                 format!("only the operator can name it:\n  {line}")
@@ -705,37 +705,161 @@ impl ProjectCheckout {
     }
 }
 
-/// A bridge `line` as the operator runs it for the state at `place`: the
-/// ledger's `<checkout>` and `<project>` are that state's.
-fn bridge_line(line: &str, place: &Path) -> String {
-    match ProjectCheckout::holding(place) {
-        Some(at) => line
-            .replace("<checkout>", &crate::workspace::quoted(&at.dir))
-            .replace("<project>", at.project.as_str()),
-        None => line.to_owned(),
+/// Where a bridge line for state below the floor runs.
+enum Bridgehead {
+    Checkout(ProjectCheckout),
+    NoCheckoutOn(crate::vcs::CommitId),
+    Unplaced,
+}
+
+/// One place holding state below the floor, and where its bridge runs.
+struct FloorSite {
+    row: &'static Row,
+    place: PathBuf,
+    bridgehead: Bridgehead,
+}
+
+impl FloorSite {
+    fn at(row: &'static Row, place: PathBuf) -> Self {
+        let bridgehead =
+            ProjectCheckout::holding(&place).map_or(Bridgehead::Unplaced, Bridgehead::Checkout);
+        FloorSite {
+            row,
+            place,
+            bridgehead,
+        }
+    }
+
+    /// The bridge line as the operator runs it for this state, the ledger's
+    /// `<checkout>` and `<project>` filled with its checkout's; `None` where
+    /// the line needs a checkout and no checkout holds the state.
+    fn bridge(&self) -> Option<(Release, String)> {
+        let Route::Bridge { release, line } = self.row.route else {
+            return None;
+        };
+        if !line.contains("<checkout>") && !line.contains("<project>") {
+            return Some((release, line.to_owned()));
+        }
+        match &self.bridgehead {
+            Bridgehead::Checkout(at) => Some((
+                release,
+                line.replace("<checkout>", &crate::workspace::quoted(&at.dir))
+                    .replace("<project>", at.project.as_str()),
+            )),
+            Bridgehead::Unplaced => Some((release, line.to_owned())),
+            Bridgehead::NoCheckoutOn(_) => None,
+        }
+    }
+
+    fn sentence(&self) -> String {
+        match (self.row.route, self.bridge(), &self.bridgehead) {
+            (Route::Bridge { .. }, Some((release, line)), _) => {
+                format!("migrate it with rwv {release}: `{line}`")
+            }
+            (Route::Bridge { .. }, None, Bridgehead::NoCheckoutOn(commit)) => {
+                no_checkout_on(commit)
+            }
+            (Route::Arm(arm), _, _) => {
+                format!("`rwv doctor --migrate` migrates it ({})", arm.token())
+            }
+            _ => "no release migrates it".to_owned(),
+        }
     }
 }
 
-fn bridge_sentence(row: &Row, place: &Path) -> String {
-    match row.route {
-        Route::Bridge { release, line } => {
-            format!(
-                "migrate it with rwv {release}: `{}`",
-                bridge_line(line, place)
-            )
-        }
-        Route::Arm(arm) => format!("`rwv doctor --migrate` migrates it ({})", arm.token()),
-        Route::NoBridge => "no release migrates it".to_owned(),
+fn no_checkout_on(commit: &crate::vcs::CommitId) -> String {
+    format!(
+        "no project checkout stands on commit {}, and no release rewrites a commit none stands \
+         on, so the operation needs a branch whose commits hold none of it",
+        commit.short()
+    )
+}
+
+/// The checkout of the project repo at `dir`'s store that stands on
+/// `commit`, where one does.
+fn checkout_on(dir: &Path, commit: &crate::vcs::CommitId) -> Option<PathBuf> {
+    let vcs = crate::vcs::project_vcs();
+    let view = crate::views::Views::new().store(vcs.as_ref(), dir).ok()?;
+    view.checkout_dirs().into_iter().find(|checkout| {
+        checkout.is_dir()
+            && view
+                .commit_recorded_at(checkout)
+                .is_some_and(|at| at.id() == commit)
+    })
+}
+
+/// The refusal of a reader of `text`, `rwv.toml` as `commit` in the project
+/// repo at `dir` holds it, where that is state below the floor: its bridge
+/// names the checkout standing on `commit`, or says that none does.
+pub fn refuse_manifest_at_commit(
+    text: &str,
+    dir: &Path,
+    commit: &crate::vcs::CommitId,
+) -> Option<anyhow::Error> {
+    let Some(Earlier::BelowFloor(row)) = recognize(Subject::Manifest(text)) else {
+        return None;
+    };
+    let place = PathBuf::from(format!(
+        "{} at commit {}",
+        dir.join(crate::manifest::Manifest::FILE_NAME).display(),
+        commit.short()
+    ));
+    let bridgehead = match checkout_on(dir, commit).and_then(|at| ProjectCheckout::holding(&at)) {
+        Some(at) => Bridgehead::Checkout(at),
+        None => Bridgehead::NoCheckoutOn(commit.clone()),
+    };
+    Some(floor_refusal_of(&[FloorSite {
+        row,
+        place,
+        bridgehead,
+    }]))
+}
+
+/// The refusal of a reader of `text`, `rwv.toml` as the project checkout at
+/// `dir` holds it beyond its working file, where that is state below the
+/// floor.
+pub fn refuse_manifest_in_checkout(text: &str, dir: &Path) -> Option<anyhow::Error> {
+    match recognize(Subject::Manifest(text))? {
+        Earlier::BelowFloor(row) => Some(floor_refusal_of(&[FloorSite::at(
+            row,
+            dir.join(crate::manifest::Manifest::FILE_NAME),
+        )])),
+        Earlier::Arm(_) => None,
     }
+}
+
+/// The refusal of a reader of `text`, an `rwv.toml` no checkout holds as a
+/// file of its own (a side of a merge), where that is state below the floor:
+/// no bridge migrates it.
+pub fn refuse_manifest_in_no_checkout(text: &str) -> Option<anyhow::Error> {
+    let Some(Earlier::BelowFloor(row)) = recognize(Subject::Manifest(text)) else {
+        return None;
+    };
+    Some(crate::refusal::refusal(
+        RefusalKind::Unmigrated,
+        format!(
+            "rwv.toml: unmigrated {BELOW_FLOOR} ({}); it is no checkout's file, so no release \
+             migrates it",
+            floor_state(row)
+        ),
+    ))
 }
 
 fn floor_refusal(sites: &[(&'static Row, PathBuf)]) -> anyhow::Error {
+    let sites: Vec<FloorSite> = sites
+        .iter()
+        .map(|(row, place)| FloorSite::at(row, place.clone()))
+        .collect();
+    floor_refusal_of(&sites)
+}
+
+fn floor_refusal_of(sites: &[FloorSite]) -> anyhow::Error {
     let mut text = String::new();
-    for (row, place) in sites {
+    for site in sites {
         text.push_str(&format!(
             "rwv doctor --migrate: {}: unmigrated {BELOW_FLOOR} ({})\n",
-            place.display(),
-            floor_state(row)
+            site.place.display(),
+            floor_state(site.row)
         ));
     }
     text.push_str(&format!(
@@ -743,22 +867,30 @@ fn floor_refusal(sites: &[(&'static Row, PathBuf)]) -> anyhow::Error {
          wrote nothing.\nchoices:\n",
         env!("CARGO_PKG_VERSION")
     ));
-    let mut bridges: Vec<(Release, String)> = sites
-        .iter()
-        .filter_map(|(row, place)| match row.route {
-            Route::Bridge { release, line } => Some((release, bridge_line(line, place))),
-            Route::Arm(_) | Route::NoBridge => None,
-        })
-        .collect();
+    let mut bridges: Vec<(Release, String)> = sites.iter().filter_map(FloorSite::bridge).collect();
     bridges.sort();
     bridges.dedup();
-    for (release, line) in bridges {
+    let mut stranded: Vec<String> = sites
+        .iter()
+        .filter_map(|site| match (&site.bridgehead, site.bridge()) {
+            (Bridgehead::NoCheckoutOn(commit), None) => Some(no_checkout_on(commit)),
+            _ => None,
+        })
+        .collect();
+    stranded.sort();
+    stranded.dedup();
+    for line in &stranded {
+        text.push_str(&format!("  {line}\n"));
+    }
+    for (release, line) in &bridges {
         text.push_str(&format!(
             "  migrate it with rwv {release}: install rwv {release} and run\n    {line}\n"
         ));
     }
-    text.push_str("  then install this release again and run\n    rwv doctor --migrate");
-    crate::refusal::refusal(RefusalKind::Unmigrated, text)
+    if !bridges.is_empty() {
+        text.push_str("  then install this release again and run\n    rwv doctor --migrate");
+    }
+    crate::refusal::refusal(RefusalKind::Unmigrated, text.trim_end().to_owned())
 }
 
 /// Every place under the weave whose primary is `primary` that holds state an

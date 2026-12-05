@@ -103,7 +103,7 @@ fn held_from(
         }
     }
     if let Some(manifest) =
-        text(Manifest::FILE_NAME).and_then(|text| Manifest::at_commit(&text).ok())
+        text(Manifest::FILE_NAME).and_then(|text| Manifest::reads_at_commit(&text))
     {
         for (path, entry) in manifest.iter_entries() {
             held.declared.insert(

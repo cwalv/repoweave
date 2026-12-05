@@ -474,6 +474,49 @@ fn a_below_floor_bridge_line_names_the_checkout_holding_the_state() {
     }
 }
 
+/// A workweave's sync reads its target's `rwv.toml` at the target's tip. A
+/// tip holding state below the floor refuses with the bridge in the checkout
+/// standing on that commit; with none standing on it, the refusal says so and
+/// prints no line to run.
+#[test]
+fn a_below_floor_target_commit_names_the_checkout_standing_on_it_or_that_none_does() {
+    let tmp = common::tempdir().unwrap();
+    let ws = two_project_weave(tmp.path());
+    common::cli::succeed(&["workweave", "create", "ww", "--project", "web-app"], &ws);
+    let seat = tmp.path().join(".workweaves/web-app--ww");
+    let primary_project = ws.join("projects/web-app");
+    let manifest = primary_project.join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{text}\n[lock]\nmode = \"tag\"\n")).unwrap();
+    common::git_in(
+        &primary_project,
+        &["commit", "-q", "-am", "an earlier release's table"],
+    );
+    let tip = common::git_in(&primary_project, &["rev-parse", "--short", "HEAD"]);
+
+    let out = common::cli::run(&["sync"], &seat);
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(refusal.contains(&format!("at commit {tip}")), "{refusal}");
+    let printed = bridge_dirs(&refusal);
+    assert!(
+        printed.len() == 1 && same_dir(&printed[0], &primary_project),
+        "the bridge runs in the checkout standing on the commit:\n{refusal}"
+    );
+
+    common::git_in(&primary_project, &["checkout", "-q", "--detach", "HEAD~1"]);
+    let out = common::cli::run(&["sync"], &seat);
+    let refusal = common::cli::refused(&out, RefusalKind::Unmigrated);
+    assert!(
+        refusal.contains(&format!(
+            "no project checkout stands on commit {tip}, and no release rewrites a commit none \
+             stands on"
+        )),
+        "{refusal}"
+    );
+    assert!(!refusal.contains("rwv -C"), "{refusal}");
+    assert!(!refusal.contains('<'), "{refusal}");
+}
+
 /// A `--migrate` on a weave holding nothing says so and succeeds, from the
 /// primary and from inside a workweave.
 #[test]

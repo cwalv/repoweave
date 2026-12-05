@@ -857,14 +857,16 @@ pub(crate) fn unparseable_target(
 
 fn manifest_error_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<String> {
     let text = crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?;
-    Manifest::at_commit(&text).err().map(|e| format!("{e:#}"))
+    Manifest::at_commit(&text, dir, commit)
+        .err()
+        .map(|e| format!("{e:#}"))
 }
 
 /// The `rwv.toml` `commit` declares, read through the migration of what an
 /// earlier release wrote, so a merge base naming the old keys is a base the
 /// two sides are judged against, and the rewrite alone is no change of either.
 pub(crate) fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    Manifest::at_commit(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
+    Manifest::reads_at_commit(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?)
 }
 
 pub(crate) fn lock_at(
@@ -1509,7 +1511,7 @@ pub fn rejudge_resolved(
         return Ok(Rejudged::Deferred);
     }
     let ours = match staged {
-        Some(staged) => match Manifest::from_toml_str(&staged) {
+        Some(staged) => match Manifest::in_checkout(&staged, &dir) {
             Ok(ours) => ours,
             Err(error)
                 if crate::take_in::stopped_in(

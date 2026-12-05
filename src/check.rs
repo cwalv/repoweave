@@ -5562,7 +5562,7 @@ fn url_on_default_branch(
         .history()
         .text(tip.id(), crate::manifest::Manifest::FILE_NAME)
         .ok()??;
-    let manifest = crate::manifest::Manifest::at_commit(&text).ok()?;
+    let manifest = crate::manifest::Manifest::reads_at_commit(&text)?;
     manifest.get_entry(repo_path).map(|entry| entry.url.clone())
 }
 

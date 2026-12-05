@@ -114,7 +114,7 @@ fn read(sides: &ConflictSides) -> Result<Sides, (&'static str, String)> {
         let text = text
             .as_deref()
             .ok_or((side, "it holds no rwv.toml".to_owned()))?;
-        Manifest::from_toml_str(text).map_err(|e| (side, format!("{e:#}")))
+        Manifest::merge_side(text).map_err(|e| (side, format!("{e:#}")))
     };
     Ok(Sides {
         base: sides
@@ -202,7 +202,7 @@ impl Sides {
     /// `incoming`, as the VCS's picks give them.
     fn conflicted(&self, yours: &str, incoming: &str) -> anyhow::Result<Reading> {
         let parsed = |side: &str, text: &str| {
-            Manifest::from_toml_str(&self.listing_every_side(text))
+            Manifest::merge_side(&self.listing_every_side(text))
                 .and_then(|m| m.whole())
                 .map_err(|e| {
                     format!(
@@ -609,7 +609,7 @@ pub(crate) fn check_ported_text_merge(
         })?
         .0)
     };
-    let lines = match Manifest::from_toml_str(text_merge) {
+    let lines = match Manifest::in_checkout(text_merge, dir) {
         Err(error) => std::iter::once(
             "rwv.toml: the VCS merged its text with no conflict, into a file that does not parse:"
                 .to_owned(),
@@ -956,7 +956,7 @@ pub(crate) fn continue_at_stop(
         .ok()
         .and_then(|text| Manifest::from_toml_str(&text).ok())
     {
-        if working.declares_same(&Manifest::from_toml_str(text)?) {
+        if working.declares_same(&Manifest::in_checkout(text, &dir)?) {
             resolved()?;
             eprintln!(
                 "{done}: rwv.toml as it stands declares the merge of both sides; marked it resolved"

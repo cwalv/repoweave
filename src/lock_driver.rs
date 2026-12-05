@@ -483,7 +483,7 @@ fn manifest_at(
         .history()
         .text(commit, Manifest::FILE_NAME)
         .ok()??;
-    Manifest::at_commit(&text).ok()
+    Manifest::reads_at_commit(&text)
 }
 
 fn declared_at(

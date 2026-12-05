@@ -2426,10 +2426,40 @@ impl Manifest {
         }
     }
 
-    /// Parse `rwv.toml` as read at a commit other than a checkout's working
-    /// state, through the transforms of the arms that migrate it.
-    pub fn at_commit(content: &str) -> anyhow::Result<Self> {
+    /// Parse `rwv.toml` as `commit` in the project repo at `dir` holds it,
+    /// through the transforms of the arms that migrate it.
+    pub fn at_commit(
+        content: &str,
+        dir: &Path,
+        commit: &crate::vcs::CommitId,
+    ) -> anyhow::Result<Self> {
+        if let Some(refusal) = crate::migrate::refuse_manifest_at_commit(content, dir, commit) {
+            return Err(refusal);
+        }
         Self::from_toml_str(&crate::migrate::historical(content))
+    }
+
+    /// [`Self::at_commit`] for a reader that has no use for why it does not
+    /// read.
+    pub fn reads_at_commit(content: &str) -> Option<Self> {
+        Self::from_toml_str(&crate::migrate::historical(content)).ok()
+    }
+
+    /// Parse `rwv.toml` as a side of a merge holds it, no checkout's file.
+    pub fn merge_side(content: &str) -> anyhow::Result<Self> {
+        if let Some(refusal) = crate::migrate::refuse_manifest_in_no_checkout(content) {
+            return Err(refusal);
+        }
+        Self::from_toml_str(content)
+    }
+
+    /// Parse `rwv.toml` as the project checkout at `dir` holds it other than
+    /// in its working file: staged, or settled by an operation.
+    pub fn in_checkout(content: &str, dir: &Path) -> anyhow::Result<Self> {
+        if let Some(refusal) = crate::migrate::refuse_manifest_in_checkout(content, dir) {
+            return Err(refusal);
+        }
+        Self::from_toml_str(content)
     }
 
     /// Makes `change` to the manifest `path` holds and writes it back as an
@@ -2439,6 +2469,11 @@ impl Manifest {
     pub fn edit_file(path: &Path, change: impl FnOnce(&mut Manifest)) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("failed to read {}", path.display()))?;
+        if let Some(refusal) =
+            crate::migrate::refuse_manifest_in_checkout(&text, path.parent().unwrap_or(path))
+        {
+            return Err(refusal);
+        }
         let (edited, after) = Self::edit_text(&text, change).with_context(|| {
             format!("failed to parse {} at {}", Self::FILE_NAME, path.display())
         })?;

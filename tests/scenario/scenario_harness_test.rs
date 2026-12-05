@@ -261,6 +261,12 @@ fn a_continue_judges_the_resolved_manifest_and_takes_added_consent() {
 }
 
 #[test]
+fn a_continue_refuses_a_staged_table_below_the_floor_naming_the_checkout() {
+    runner::run(scenarios::continue_refuses_a_staged_table_below_the_floor())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn a_continue_records_the_consent_it_was_given_for_a_rerun_after_a_kill() {
     runner::run(scenarios::continue_keeps_the_consent_it_was_given()).assert_fully_decided_green();
 }

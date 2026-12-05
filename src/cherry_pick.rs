@@ -176,7 +176,7 @@ fn manifest_at(
     let Some(text) = text_at(vcs, views, dir, commit, Manifest::FILE_NAME) else {
         return Ok(None);
     };
-    Manifest::at_commit(&text)
+    Manifest::at_commit(&text, dir, commit)
         .map(Some)
         .map_err(|error| unparseable_commit(vcs, label, dir, commit, &error))
 }
@@ -222,7 +222,7 @@ pub(crate) fn branch_tip_manifest(
         return Ok(None);
     };
     let branch = branch.to_string();
-    match Manifest::at_commit(&text) {
+    match Manifest::at_commit(&text, dir, tip.id()) {
         Ok(manifest) => Ok(Some(manifest)),
         Err(e) => Err(State::UnparseableProjectAt
             .of(label)

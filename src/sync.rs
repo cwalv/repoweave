@@ -1866,7 +1866,7 @@ fn reload_replayed_project(ctx: &OpContext<'_>) -> anyhow::Result<(Project, Opti
         else {
             return Err(stop(&crate::project_merge::NO_MANIFEST_STAGED));
         };
-        if let Err(error) = Manifest::from_toml_str(&staged) {
+        if let Err(error) = Manifest::in_checkout(&staged, dir) {
             return Err(stop(&error));
         }
         crate::project_merge::refuse_unparseable_working_manifest(
@@ -1947,7 +1947,7 @@ fn manifest_at_revision(
                 project_dir.display()
             )
         })?;
-    Manifest::at_commit(&content).with_context(|| {
+    Manifest::at_commit(&content, project_dir, revision.id()).with_context(|| {
         format!(
             "failed to parse {} at revision {} in {}",
             Manifest::FILE_NAME,
@@ -7441,7 +7441,7 @@ fn remap_landing(ctx: &OpContext<'_>, fix: Option<&str>) -> anyhow::Result<()> {
         eprintln!("  {}: {line}", RepoKey::Project);
     }
     let manifest = match fix {
-        Some(text) => Manifest::from_toml_str(text)?,
+        Some(text) => Manifest::in_checkout(text, &ctx.cwd_project_dir)?,
         None => Manifest::from_path(&ctx.cwd_project_dir.join(Manifest::FILE_NAME))?,
     };
     for report in landing_remapped(views, ctx, &rebases, &manifest)? {

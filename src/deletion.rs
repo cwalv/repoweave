@@ -709,7 +709,7 @@ impl<'a> Rule<'a> {
         let history: Vec<Manifest> = match &t_tip {
             Some(tip) => manifest_versions(project, views, &project_path, tip)?
                 .iter()
-                .filter_map(|text| Manifest::at_commit(text).ok())
+                .filter_map(|text| Manifest::reads_at_commit(text))
                 .collect(),
             None => Vec::new(),
         };
@@ -1447,7 +1447,7 @@ fn manifest_at(
         .history()
         .text(tip.id(), Manifest::FILE_NAME)
         .ok()??;
-    Manifest::at_commit(&text).ok()
+    Manifest::reads_at_commit(&text)
 }
 
 /// The distinct contents the manifest has had in the history `tip` reaches,

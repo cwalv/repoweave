@@ -13239,7 +13239,7 @@ pub fn dc06_member_set_from_merge() -> Scenario {
 /// `main` adds `docs` while the feature removes `lib`; the landing, `lib`
 /// named, stops on `rwv.toml`, and the resolution keeps the feature's file,
 /// which drops `docs` too.
-fn stop_resolved_to_the_features_manifest() -> Vec<Step> {
+fn landing_parked_on_the_manifest(history: &'static str) -> Vec<Step> {
     vec![
         Step::rwv(&a(), &["member", "remove", DOCS]).expect(Exit::Succeeds),
         create("w"),
@@ -13257,13 +13257,19 @@ fn stop_resolved_to_the_features_manifest() -> Vec<Step> {
         Step::commit(&ww("w"), Repo::App, "w-app"),
         Step::rwv(
             &ww("w"),
-            &["land", "--history", "linear", "--allow-member-change", LIB],
+            &["land", "--history", history, "--allow-member-change", LIB],
         )
         .expect(Exit::refuses_kind(RefusalKind::OpParked))
         .claim(Claim::OutputContains(
             "local/remotes/lib: removed (the target's entry, named by \
                  --allow-member-change)",
         )),
+    ]
+}
+
+fn stop_resolved_to_the_features_manifest() -> Vec<Step> {
+    let mut steps = landing_parked_on_the_manifest("linear");
+    steps.extend([
         Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"]),
         Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
         Step::rwv(&ww("w"), &["land", "--continue"])
@@ -13274,7 +13280,38 @@ fn stop_resolved_to_the_features_manifest() -> Vec<Step> {
                 "rwv abort",
             ]))
             .claim(Claim::LocalStateUnchanged(a())),
-    ]
+    ]);
+    steps
+}
+
+/// A `--continue` reads `rwv.toml` as the stop's resolution stages it. A
+/// staged table older than the floor refuses with the bridge in the project
+/// checkout holding it, and the printed line, run, reaches that checkout.
+pub fn continue_refuses_a_staged_table_below_the_floor() -> Scenario {
+    let mut steps = landing_parked_on_the_manifest("merge");
+    steps.extend([
+        Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"]),
+        Step::hand_edit(
+            &ww("w"),
+            Repo::Proj,
+            "rwv.toml",
+            "[integrations.vscode-workspace]\nenabled = false\n",
+            "[integrations.vscode-workspace]\nenabled = false\n\n[lock]\nmode = \"tag\"\n",
+        ),
+        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+        Step::rwv(&ww("w"), &["land", "--continue"])
+            .expect(Exit::refuses(
+                Repo::Proj,
+                State::UnparseableProjectMidOperation,
+            ))
+            .claim(Claim::OutputContains(
+                "rwv -C ⟨sandbox⟩/machine-a/.workweaves/proj--w/projects/proj doctor --fix",
+            ))
+            .claim(Claim::OutputLacks("<checkout>"))
+            .claim(Claim::LocalStateUnchanged(a())),
+        Step::rwv_printed(&ww("w"), "rwv -C ").expect(Exit::Findings),
+    ]);
+    scenario("continue refuses a staged table below the floor", steps)
 }
 
 /// The replayed tip a resolution taking the feature's whole `rwv.toml`

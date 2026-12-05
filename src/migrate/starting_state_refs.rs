@@ -16,7 +16,7 @@ fn repos(primary: &Path, reach: &crate::reach::Reach) -> Vec<(PathBuf, Box<dyn V
         let Ok(text) = std::fs::read_to_string(dir.join(Manifest::FILE_NAME)) else {
             continue;
         };
-        let Ok(manifest) = Manifest::at_commit(&text) else {
+        let Some(manifest) = Manifest::reads_at_commit(&text) else {
             continue;
         };
         for (path, entry) in manifest.iter_entries() {

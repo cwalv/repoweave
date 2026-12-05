@@ -316,7 +316,8 @@ fn a_default_recursion_is_not_written_out() {
 
 #[test]
 fn a_pre_schema_file_at_another_commit_is_read_through_the_migration() {
-    let declared = Manifest::at_commit(OLD_MANIFEST).expect("an old file is read, not refused");
+    let declared =
+        Manifest::reads_at_commit(OLD_MANIFEST).expect("an old file is read, not refused");
     assert_eq!(declared.len(), 2, "every member of it is read");
     let server = declared
         .iter_entries()
@@ -325,16 +326,18 @@ fn a_pre_schema_file_at_another_commit_is_read_through_the_migration() {
         .1;
     assert_eq!(server.recurse_submodules, SubmoduleRecursion::Skip);
     assert!(
-        Manifest::at_commit("[repositories.\"github/acme/server\"\ntype = \"git\"\n").is_err(),
+        Manifest::reads_at_commit("[repositories.\"github/acme/server\"\ntype = \"git\"\n")
+            .is_none(),
         "a file broken for any other reason is still refused"
     );
     assert_eq!(
-        Manifest::at_commit(NEW_MANIFEST).unwrap().len(),
+        Manifest::reads_at_commit(NEW_MANIFEST).unwrap().len(),
         2,
         "control: the current spelling is read in full"
     );
     assert!(
-        Manifest::at_commit(&format!("{OLD_MANIFEST}\n[lock]\nforgo-tag-names = true\n")).is_err(),
+        Manifest::reads_at_commit(&format!("{OLD_MANIFEST}\n[lock]\nforgo-tag-names = true\n"))
+            .is_none(),
         "a table below the floor is refused, not read as declaring nothing"
     );
 }

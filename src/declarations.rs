@@ -71,7 +71,7 @@ impl LiveDeclarations {
                 let Some(text) = store.history().text(tip.tip.id(), Manifest::FILE_NAME)? else {
                     continue;
                 };
-                let Ok(manifest) = Manifest::at_commit(&text) else {
+                let Some(manifest) = Manifest::reads_at_commit(&text) else {
                     continue;
                 };
                 for (path, entry) in manifest.iter_entries() {

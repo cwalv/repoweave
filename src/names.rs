@@ -68,8 +68,8 @@ pub(crate) fn other_projects_with_feature(
         else {
             continue;
         };
-        let lists =
-            Manifest::at_commit(&text).is_ok_and(|manifest| manifest.get_entry(member).is_some());
+        let lists = Manifest::reads_at_commit(&text)
+            .is_some_and(|manifest| manifest.get_entry(member).is_some());
         if lists {
             found.push(crate::workspace::project_rel_path(&other));
         }

@@ -701,7 +701,7 @@ struct Planned {
 }
 
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
-    Manifest::at_commit(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?).ok()
+    Manifest::reads_at_commit(&crate::vcs::text_at(vcs, dir, commit, Manifest::FILE_NAME)?)
 }
 
 fn lock_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Option<LockFile>> {
@@ -869,8 +869,8 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         })
         .and_then(|text| {
             match crate::migrate::recognize(crate::migrate::Subject::Manifest(&text)) {
-                Some(earlier) => Err(earlier.refusal(dir)),
-                None => Manifest::at_commit(&text),
+                Some(earlier @ crate::migrate::Earlier::Arm(_)) => Err(earlier.refusal(dir)),
+                _ => Manifest::at_commit(&text, dir, &source),
             }
         }) {
         Ok(theirs) => Some(theirs),
@@ -3020,7 +3020,7 @@ fn remap(
         say(output, &format!("{}: {}", sync.label(), dropped));
     }
     let manifest = match fix {
-        Some(text) => Manifest::from_toml_str(text)?,
+        Some(text) => Manifest::in_checkout(text, &sync.dir)?,
         None => Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME))?,
     };
     for moved in crate::remap::remapped_by_project_replay(

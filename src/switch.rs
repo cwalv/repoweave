@@ -109,7 +109,7 @@ pub(crate) fn committed_files(
         .and_then(|text| {
             text.ok_or_else(|| crate::refusal::file_not_at(dir, at.id(), Manifest::FILE_NAME))
         })
-        .and_then(|text| Manifest::at_commit(&text));
+        .and_then(|text| Manifest::at_commit(&text, dir, at.id()));
     let lock = crate::lock::lock_held(
         history.text(at.id(), LockFile::FILE_NAME)?.as_deref(),
         dir,
