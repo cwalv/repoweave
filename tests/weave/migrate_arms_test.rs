@@ -204,14 +204,52 @@ fn a_lease_with_no_schema_is_the_same_choice() {
         "{text}"
     );
     let out = migrate(&w.root);
-    assert!(
-        said(&out).contains(&format!(
-            "rwv -C {} abort --discard-unreadable-record",
-            repoweave::path_spelling::command_word(&w.nested)
-        )),
-        "{}",
-        said(&out)
+    let discard = format!(
+        "rwv -C {} abort --discard-unreadable-record",
+        repoweave::path_spelling::command_word(&w.nested)
     );
+    assert!(said(&out).contains(&discard), "{}", said(&out));
+    let before = everything_but(&w, &lease);
+
+    let ran = common::run_advised(&discard, &w.root);
+
+    assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+    assert!(!lease.exists(), "{}", said(&ran));
+    assert_eq!(everything_but(&w, &lease), before, "only the lease moved");
+    let again = migrate(&w.root);
+    assert!(again.status.success(), "{}", said(&again));
+}
+
+/// Every file of the weave's workspaces but `left_out`, with its bytes, and
+/// every ref and HEAD of their project repos.
+fn everything_but(w: &Weave, left_out: &Path) -> Vec<String> {
+    let mut state = Vec::new();
+    let mut stack = vec![w._tmp.path().to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path == left_out || path.file_name().is_some_and(|name| name == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                state.push(format!(
+                    "{}: {}",
+                    path.display(),
+                    String::from_utf8_lossy(&std::fs::read(&path).unwrap())
+                ));
+            }
+        }
+    }
+    for workspace in [&w.root, &w.seat, &w.nested] {
+        let project = project_of(workspace);
+        state.push(common::git_in(&project, &["rev-parse", "HEAD"]));
+        state.push(common::git_in(&project, &["status", "--porcelain"]));
+    }
+    state.push(common::git_in(&w.project, &["for-each-ref"]));
+    state.sort();
+    state
 }
 
 #[test]
