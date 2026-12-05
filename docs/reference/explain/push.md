@@ -191,7 +191,7 @@ lists the repos judged `behind` or `gone`, and the merges a re-pin by name waive
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/push.json (`rwv explain push --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/push.json (`rwv explain push --schema` prints it in full)
 
 ## Exit codes
 

@@ -23,7 +23,7 @@
 set -eu
 
 REPO="cwalv/repoweave"
-RELEASE="0.27.2"
+RELEASE="0.28.0"
 BINARIES="rwv rwv-each"
 FIRST_VERSION_WITH_EVERY_BINARY="0.25.0"
 REPOWEAVE_MARKER="cwalv/repoweave"

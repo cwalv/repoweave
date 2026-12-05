@@ -354,7 +354,7 @@ performs the effect.
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/update.json (`rwv explain update --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/update.json (`rwv explain update --schema` prints it in full)
 
 ### `rwv update --remote`
 
@@ -422,7 +422,7 @@ fields described above.
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/update-remote.json (`rwv explain update --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/update-remote.json (`rwv explain update --schema` prints it in full)
 
 ## Exit codes
 

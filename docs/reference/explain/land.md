@@ -406,7 +406,7 @@ and each entry in `member_changes`); a resumed landing reports them again.
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/land.json (`rwv explain land --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/land.json (`rwv explain land --schema` prints it in full)
 
 ## Exit codes
 

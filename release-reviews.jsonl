@@ -1,3 +1,4 @@
 {"version": "0.27.0", "range": {"from_tag": "v0.25.0", "to_version": "0.27.0"}, "date": "2026-11-29", "items": 658, "findings": {"coverage": 20, "repair_test": 21, "claim": 14, "register": 3, "allowlist": 2}, "open_regression": 0, "filed": 61}
 {"version": "0.27.1", "range": {"from_tag": "v0.27.0", "to_version": "0.27.1"}, "date": "2026-12-01", "items": 87, "findings": {"coverage": 3, "repair_test": 2, "claim": 4, "register": 1, "allowlist": 0}, "open_regression": 0, "filed": 10}
 {"version": "0.27.2", "range": {"from_tag": "v0.27.1", "to_version": "0.27.2"}, "date": "2026-12-01", "items": 89, "findings": {"coverage": 1, "repair_test": 0, "claim": 1, "register": 0, "allowlist": 0}, "open_regression": 0, "filed": 2}
+{"version": "0.28.0", "range": {"from_tag": "v0.27.2", "to_version": "0.28.0"}, "date": "2026-12-05", "items": 167, "findings": {"coverage": 13, "repair_test": 10, "claim": 44, "register": 1, "allowlist": 1}, "open_regression": 0, "filed": 69}

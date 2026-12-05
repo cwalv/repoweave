@@ -300,34 +300,34 @@ envelope every verb prints. The list's:
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/branch.json (`rwv explain branch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/branch.json (`rwv explain branch --schema` prints it in full)
 
 The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
 `because` and the `restore_point` kept first, when there was one), `survivors` (`path`,
 `branch`, `reason`, `detail`) and `records_dropped`:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/branch-delete.json (`rwv explain branch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/branch-delete.json (`rwv explain branch --schema` prints it in full)
 
 The create's carries `branch`, the `record` written (`mode`, and for a feature
 `target_branch` and `as`) and `at`, the commit the branch starts at:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/branch-create.json (`rwv explain branch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/branch-create.json (`rwv explain branch --schema` prints it in full)
 
 The set-mode's carries `branch`, `was`, the record it held before (`null` for
 none), and `record`, the record it holds now:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/branch-set-mode.json (`rwv explain branch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/branch-set-mode.json (`rwv explain branch --schema` prints it in full)
 
 The rename's carries `from`, `to`, the `record` it moved, `retargeted`, the
 branches whose records now land into the new name, and `left`, each `path` and
 `remote` still holding the old name:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/branch-rename.json (`rwv explain branch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/branch-rename.json (`rwv explain branch --schema` prints it in full)
 
 The set-history's carries `key` (`projects/<p>` for the top-level setting),
 `was` and `history`, each `null` for no setting, and `committed`:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/branch-set-history.json (`rwv explain branch --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/branch-set-history.json (`rwv explain branch --schema` prints it in full)
 
 ## Exit codes
 

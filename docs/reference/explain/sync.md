@@ -225,7 +225,7 @@ false when it refused or a conflict stopped it.
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/sync.json (`rwv explain sync --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/sync.json (`rwv explain sync --schema` prints it in full)
 
 ## Exit codes
 

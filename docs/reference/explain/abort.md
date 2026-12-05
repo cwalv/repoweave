@@ -238,7 +238,7 @@ record (absent where the record could not be read):
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.27.2/docs/reference/schemas/abort.json (`rwv explain abort --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/abort.json (`rwv explain abort --schema` prints it in full)
 
 A refused abort under `--json` prints no envelope: the refusal is on standard
 error and the exit status is 1.
