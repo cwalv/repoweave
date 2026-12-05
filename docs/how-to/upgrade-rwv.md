@@ -27,7 +27,7 @@ Upgrade through the channel the `rwv` you run came from. Two channels installed 
 | `cargo install --git` | `cargo install --git https://github.com/cwalv/repoweave --tag v<x.y.z>` | A file in `~/.cargo/bin` |
 | Release archive | Download the new archive and copy `rwv` and `rwv-each` over the old ones | Wherever you copied it |
 
-`VERSION=` takes any release, and installing an older one after a newer one has run in a weave is unsupported: the older `rwv` meets state it may not read ([Releases across machines](../explanation/joints/releases-across-machines.md) lists what each file does then). The one exception is the bridge release a below-floor refusal names (step 4), installed before this release has written to the weave. To go back otherwise, clone the project afresh with the older `rwv` into a weave the newer one has not run in.
+`VERSION=` takes any release from 0.25.0 on; for an earlier one the script installs nothing and prints the line that runs that release's own installer. Installing an older release after a newer one has run in a weave is unsupported: the older `rwv` meets state it may not read ([Releases across machines](../explanation/joints/releases-across-machines.md) lists what each file does then). The one exception is the bridge release a below-floor refusal names (step 4), installed before this release has written to the weave. To go back otherwise, clone the project afresh with the older `rwv` into a weave the newer one has not run in.
 
 To tell which channel installed the `rwv` that runs, list every copy on `PATH` in the order they are found and follow the first:
 
