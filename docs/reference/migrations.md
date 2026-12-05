@@ -21,7 +21,7 @@ whose sub-kind is the arm's token below.
 
 ## The floor
 
-`rwv doctor --migrate` migrates what rwv 0.25.0 and later wrote. State only an older release wrote is refused as `unmigrated` `below-floor`, naming the release to migrate it with: rwv 0.27.2 carries every arm the floor has passed.
+`rwv doctor --migrate` migrates what rwv 0.25.0 and later wrote. State only an older release wrote is refused as `unmigrated` `below-floor`, naming the release to migrate it with: rwv 0.27.2 carries every arm the floor has passed. Where an operation of this release stands in the workspace whose project file holds it, no earlier release runs there: the refusal names the edit that release's migration makes, to make by hand, then the line marking the file resolved and the operation's own `--continue`.
 
 
 ## Arms

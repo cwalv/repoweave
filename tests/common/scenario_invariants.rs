@@ -516,7 +516,9 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
             let checkout = sandbox.checkout(&place, project);
             if let Ok(text) = std::fs::read_to_string(checkout.join("rwv.lock")) {
                 let unmerged = sandbox.git(&checkout, &["ls-files", "-u", "--", "rwv.lock"]);
-                if !unmerged.stdout.is_empty() {
+                let earlier =
+                    repoweave::migrate::recognize(repoweave::migrate::Subject::Lock(&text));
+                if !unmerged.stdout.is_empty() || earlier.is_some() {
                     continue;
                 }
                 let out = sandbox.git(&checkout, &["symbolic-ref", "--short", "-q", "HEAD"]);

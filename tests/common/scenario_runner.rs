@@ -196,6 +196,14 @@ pub enum Action {
         project: Repo,
         member: Repo,
     },
+    /// Sets `member`'s `version` in the project's `rwv.lock` at `at` to
+    /// `pin`, leaving the change uncommitted.
+    SetLockPin {
+        at: Place,
+        project: Repo,
+        member: Repo,
+        pin: LockPin,
+    },
     /// Rewrites the project's `rwv.toml` at `at` with its member tables in
     /// `order` and no `[repositories]` header, as a hand edit would leave it.
     ReorderManifest {
@@ -283,6 +291,15 @@ impl Action {
                 | Action::CloneProject(..)
         )
     }
+}
+
+/// What a scenario writes as a lock entry's `version`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockPin {
+    /// A tag or branch name, as an earlier release wrote it.
+    Name(&'static str),
+    /// The commit id the last rwv output says to set it to.
+    AsPrinted,
 }
 
 /// What a scenario does to a record rwv keeps.
@@ -929,6 +946,45 @@ impl Step {
                 at: at.clone(),
                 project,
                 member,
+            },
+            Expect::succeeds(),
+        )
+    }
+
+    /// Pins `member` in the project's `rwv.lock` at `at` by the name `name`,
+    /// as an earlier release wrote it, leaving the change uncommitted.
+    pub fn pin_lock_by_name(at: &Place, project: Repo, member: Repo, name: &'static str) -> Step {
+        Step::new(
+            format!(
+                "pin {} by the name {name} in {}'s lock",
+                member.name(),
+                project.name()
+            ),
+            Action::SetLockPin {
+                at: at.clone(),
+                project,
+                member,
+                pin: LockPin::Name(name),
+            },
+            Expect::succeeds(),
+        )
+    }
+
+    /// Pins `member` in the project's `rwv.lock` at `at` at the commit id the
+    /// last rwv output says to set its `version` to, leaving the change
+    /// uncommitted.
+    pub fn pin_lock_as_printed(at: &Place, project: Repo, member: Repo) -> Step {
+        Step::new(
+            format!(
+                "pin {} in {}'s lock as printed",
+                member.name(),
+                project.name()
+            ),
+            Action::SetLockPin {
+                at: at.clone(),
+                project,
+                member,
+                pin: LockPin::AsPrinted,
             },
             Expect::succeeds(),
         )
@@ -1988,6 +2044,46 @@ impl Run<'_> {
                 let mut text = serde_json::to_string_pretty(&lock).unwrap();
                 text.push('\n');
                 // raw lock bytes: a lock with one entry removed, which the builder, taking the entries to write, cannot express over a lock it did not write.
+                std::fs::write(&path, text).unwrap();
+                (true, String::new())
+            }
+            Action::SetLockPin {
+                at,
+                project,
+                member,
+                pin,
+            } => {
+                let rel = member.rel_path();
+                let version = match pin {
+                    LockPin::Name(name) => (*name).to_owned(),
+                    LockPin::AsPrinted => {
+                        let said = format!("set the `version` of `{rel}` from `");
+                        let Some(id) = self.last_rwv_raw.lines().find_map(|line| {
+                            let rest = &line[line.find(&said)? + said.len()..];
+                            let id = rest.split_once("` to ")?.1.split([',', ' ']).next()?;
+                            Some(id.to_owned())
+                        }) else {
+                            return (
+                                false,
+                                format!("no pin for {rel} was printed:\n{}", self.last_rwv_output),
+                            );
+                        };
+                        id
+                    }
+                };
+                let path = sb.checkout(at, *project).join("rwv.lock");
+                let mut lock: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                let Some(entry) = lock["repositories"].get_mut(&rel) else {
+                    return (
+                        false,
+                        format!("{} has no entry for {}", path.display(), member.name()),
+                    );
+                };
+                entry["version"] = serde_json::Value::String(version);
+                let mut text = serde_json::to_string_pretty(&lock).unwrap();
+                text.push('\n');
+                // raw lock bytes: a pin by name is what this rwv's builder cannot write.
                 std::fs::write(&path, text).unwrap();
                 (true, String::new())
             }

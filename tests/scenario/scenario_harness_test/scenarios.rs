@@ -13285,8 +13285,11 @@ fn stop_resolved_to_the_features_manifest() -> Vec<Step> {
 }
 
 /// A `--continue` reads `rwv.toml` as the stop's resolution stages it. A
-/// staged table older than the floor refuses with the bridge in the project
-/// checkout holding it, and the printed line, run, reaches that checkout.
+/// staged table older than the floor refuses, and with the landing standing
+/// no earlier release runs there: it prints the edit the migration makes,
+/// removing the table, which holds no pins, then the line marking the file
+/// resolved and the landing's own `--continue`. Run as printed, they land
+/// with the member pinned where the workweave left it.
 pub fn continue_refuses_a_staged_table_below_the_floor() -> Scenario {
     let mut steps = landing_parked_on_the_manifest("merge");
     steps.extend([
@@ -13305,13 +13308,64 @@ pub fn continue_refuses_a_staged_table_below_the_floor() -> Scenario {
                 State::UnparseableProjectMidOperation,
             ))
             .claim(Claim::OutputContains(
-                "rwv -C ⟨sandbox⟩/machine-a/.workweaves/proj--w/projects/proj doctor --fix",
+                "remove the `[lock]` table from \
+                 ⟨sandbox⟩/machine-a/.workweaves/proj--w/projects/proj/rwv.toml: it holds no \
+                 pins",
             ))
-            .claim(Claim::OutputLacks("<checkout>"))
+            .claim(Claim::OutputLacks("doctor --fix"))
+            .claim(Claim::OutputLacks("install rwv"))
             .claim(Claim::LocalStateUnchanged(a())),
-        Step::rwv_printed(&ww("w"), "rwv -C ").expect(Exit::Findings),
+        Step::hand_edit(
+            &ww("w"),
+            Repo::Proj,
+            "rwv.toml",
+            "\n[lock]\nmode = \"tag\"\n",
+            "",
+        ),
     ]);
+    steps.extend(run_the_printed_resolution("rwv.toml"));
     scenario("continue refuses a staged table below the floor", steps)
+}
+
+/// A `--continue` reading a staged `rwv.lock` that pins a member by a name
+/// refuses, and with the landing standing prints the edit the migration
+/// makes, the commit id the name resolves to in the member's checkout, then
+/// the line marking the file resolved and the landing's own `--continue`.
+/// Run as printed, they land with the member pinned where the workweave left
+/// it.
+pub fn continue_refuses_a_staged_name_pin_below_the_floor() -> Scenario {
+    let mut steps = landing_parked_on_the_manifest("merge");
+    steps.extend([
+        Step::git(&ww("w"), Repo::Proj, &["checkout", "--theirs", "rwv.toml"]),
+        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.toml"]),
+        Step::pin_lock_by_name(&ww("w"), Repo::Proj, Repo::App, "main"),
+        Step::git(&ww("w"), Repo::Proj, &["add", "rwv.lock"]),
+        Step::rwv(&ww("w"), &["land", "--continue"])
+            .expect(Exit::refuses_kind(RefusalKind::Unmigrated))
+            .claim(Claim::OutputContains(
+                "set the `version` of `local/remotes/app` from `main` to",
+            ))
+            .claim(Claim::OutputLacks("lock --commit"))
+            .claim(Claim::OutputLacks("install rwv")),
+        Step::pin_lock_as_printed(&ww("w"), Repo::Proj, Repo::App),
+    ]);
+    steps.extend(run_the_printed_resolution("rwv.lock"));
+    scenario("continue refuses a staged name pin below the floor", steps)
+}
+
+/// The printed line marking `file` resolved, then the landing's own printed
+/// `--continue`, which lands with the workweave's member pinned.
+fn run_the_printed_resolution(file: &'static str) -> [Step; 2] {
+    [
+        Step::rwv_printed_holding(&ww("w"), "git -C ", file).expect(Exit::Succeeds),
+        Step::rwv_printed(&ww("w"), "rwv land --continue")
+            .expect(Exit::Succeeds)
+            .claim(Claim::PinAt {
+                site: main_lock(),
+                member: Repo::App,
+                mark: "w-app",
+            }),
+    ]
 }
 
 /// The replayed tip a resolution taking the feature's whole `rwv.toml`

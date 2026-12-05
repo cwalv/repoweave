@@ -261,8 +261,14 @@ fn a_continue_judges_the_resolved_manifest_and_takes_added_consent() {
 }
 
 #[test]
-fn a_continue_refuses_a_staged_table_below_the_floor_naming_the_checkout() {
+fn a_stopped_landing_takes_a_staged_table_below_the_floor_by_the_printed_edit() {
     runner::run(scenarios::continue_refuses_a_staged_table_below_the_floor())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_stopped_landing_takes_a_staged_name_pin_below_the_floor_by_the_printed_edit() {
+    runner::run(scenarios::continue_refuses_a_staged_name_pin_below_the_floor())
         .assert_fully_decided_green();
 }
 
@@ -1995,6 +2001,7 @@ every_scenario!(
     continue_refuses_a_target_moved_while_stopped(scenarios::MovedWhileStopped::RefGone),
     continue_refuses_a_target_moved_while_stopped(scenarios::MovedWhileStopped::RefMovedOn),
     continue_refuses_a_staged_table_below_the_floor,
+    continue_refuses_a_staged_name_pin_below_the_floor,
     a_receiving_branch_moved_as_a_ref_loses_its_race(scenarios::RefRace::Advanced),
     a_receiving_branch_moved_as_a_ref_loses_its_race(scenarios::RefRace::Rewound),
     a_receiving_branch_moved_as_a_ref_loses_its_race(scenarios::RefRace::CheckedOut),

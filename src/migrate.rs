@@ -346,6 +346,19 @@ pub struct Row {
     name: &'static str,
     wrote: (Release, Release),
     route: Route,
+    by_hand: Option<ByHand>,
+}
+
+/// The edit a row's bridge makes to a project file, made by hand where an
+/// operation of this release stands and no earlier release may run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ByHand {
+    /// Remove the `[lock]` table, which holds no pins: `rwv.lock` records
+    /// them.
+    RemoveLockTable,
+    /// Pin each entry pinned by a name at the commit id the name resolves
+    /// to.
+    PinNamesById,
 }
 
 const LEDGER: &[Row] = &[
@@ -357,12 +370,14 @@ const LEDGER: &[Row] = &[
             release: BRIDGE,
             line: "rwv -C <checkout> doctor --fix",
         },
+        by_hand: Some(ByHand::RemoveLockTable),
     },
     Row {
         subject: LedgerSubject::LockField,
         name: "workweave",
         wrote: (Release(0, 1, 0), Release(0, 16, 0)),
         route: Route::NoBridge,
+        by_hand: None,
     },
     Row {
         subject: LedgerSubject::LockPin,
@@ -372,6 +387,7 @@ const LEDGER: &[Row] = &[
             release: BRIDGE,
             line: "rwv -C <checkout> lock --commit --project <project>",
         },
+        by_hand: Some(ByHand::PinNamesById),
     },
     Row {
         subject: LedgerSubject::WeaveBranch,
@@ -381,6 +397,7 @@ const LEDGER: &[Row] = &[
             release: Release(0, 25, 0),
             line: "rwv doctor --fix --all",
         },
+        by_hand: None,
     },
 ];
 
@@ -709,8 +726,29 @@ impl ProjectCheckout {
 /// Where a bridge line for state below the floor runs.
 enum Bridgehead {
     Checkout(ProjectCheckout),
+    /// The checkout's own file, in a workspace an operation of this release
+    /// holds: the bridge's edit is made by hand and the operation goes on.
+    Stopped(ProjectCheckout, StoppedOp),
     NoCheckoutOn(crate::vcs::CommitId),
     Unplaced,
+}
+
+/// An operation of this release standing in a workspace, and where it
+/// resumes.
+struct StoppedOp {
+    workspace: PathBuf,
+    verb: crate::op_state::OpVerb,
+}
+
+impl StoppedOp {
+    fn holding(checkout: &ProjectCheckout) -> Option<Self> {
+        let workspace = checkout.dir.parent()?.parent()?;
+        let owner = crate::op_state::resolve_to_owner(workspace).ok()??;
+        Some(StoppedOp {
+            workspace: owner.owner_workspace.as_path().to_path_buf(),
+            verb: owner.record.verb,
+        })
+    }
 }
 
 /// One place holding state below the floor, and where its bridge runs.
@@ -722,8 +760,16 @@ struct FloorSite {
 
 impl FloorSite {
     fn at(row: &'static Row, place: PathBuf) -> Self {
-        let bridgehead =
-            ProjectCheckout::holding(&place).map_or(Bridgehead::Unplaced, Bridgehead::Checkout);
+        let bridgehead = match ProjectCheckout::holding(&place) {
+            None => Bridgehead::Unplaced,
+            Some(at) => {
+                let own_file = place.parent() == Some(at.dir.as_path());
+                match StoppedOp::holding(&at).filter(|_| own_file && row.by_hand.is_some()) {
+                    Some(op) => Bridgehead::Stopped(at, op),
+                    None => Bridgehead::Checkout(at),
+                }
+            }
+        };
         FloorSite {
             row,
             place,
@@ -748,11 +794,60 @@ impl FloorSite {
                     .replace("<project>", at.project.as_str()),
             )),
             Bridgehead::Unplaced => Some((release, line.to_owned())),
-            Bridgehead::NoCheckoutOn(_) => None,
+            Bridgehead::NoCheckoutOn(_) | Bridgehead::Stopped(..) => None,
         }
     }
 
+    /// The bridge's edit made by hand in the checkout's file, then the file
+    /// marked resolved and the stopped operation resumed: `None` unless an
+    /// operation of this release stands where the file is.
+    fn by_hand(&self) -> Option<Vec<String>> {
+        let Bridgehead::Stopped(at, op) = &self.bridgehead else {
+            return None;
+        };
+        let Route::Bridge { release, .. } = self.row.route else {
+            return None;
+        };
+        let file = self.place.display();
+        let (edits, marked): (Vec<String>, crate::vcs::Args) = match self.row.by_hand? {
+            ByHand::RemoveLockTable => (
+                vec![format!(
+                    "remove the `[lock]` table from {file}: it holds no pins, which rwv.lock \
+                     records, and rwv {release}'s migration removes it whole"
+                )],
+                &[crate::manifest::Manifest::FILE_NAME],
+            ),
+            ByHand::PinNamesById => (
+                names_pinned(&std::fs::read_to_string(&self.place).unwrap_or_default())
+                    .into_iter()
+                    .map(|(member, vcs, name)| pin_by_id(&file, &at.dir, &member, vcs, &name))
+                    .collect(),
+                &[crate::manifest::LockFile::FILE_NAME],
+            ),
+        };
+        let vcs = crate::vcs::project_vcs();
+        let mut lines = edits;
+        lines.push(crate::vcs::spelled_in(
+            vcs.as_ref(),
+            crate::vcs::Action::MarkResolved(marked),
+            &at.dir,
+        ));
+        lines.push(crate::op_state::resume_command_at(op.verb, &op.workspace));
+        Some(lines)
+    }
+
     fn sentence(&self) -> String {
+        if let Some(lines) = self.by_hand() {
+            return format!(
+                "an operation stands where it is, so make the migration's edit by hand and go \
+                 on: {}",
+                lines
+                    .iter()
+                    .map(|line| format!("`{line}`"))
+                    .collect::<Vec<_>>()
+                    .join(", then ")
+            );
+        }
         match (self.row.route, self.bridge(), &self.bridgehead) {
             (Route::Bridge { .. }, Some((release, line)), _) => {
                 format!("migrate it with rwv {release}: `{line}`")
@@ -765,6 +860,65 @@ impl FloorSite {
             }
             _ => "no release migrates it".to_owned(),
         }
+    }
+}
+
+/// Each entry of the lock `text` pinned by something other than a commit id:
+/// its member, the VCS it names, and the name.
+fn names_pinned(text: &str) -> Vec<(String, crate::manifest::VcsType, String)> {
+    let Ok(serde_json::Value::Object(held)) = serde_json::from_str(text) else {
+        return Vec::new();
+    };
+    let Some(serde_json::Value::Object(entries)) = held.get("repositories") else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|(member, entry)| {
+            let name = entry.get("version")?.as_str()?;
+            if crate::vcs::CommitId::parse(name).is_ok() {
+                return None;
+            }
+            let vcs = serde_json::from_value(entry.get("type")?.clone()).ok()?;
+            Some((member.clone(), vcs, name.to_owned()))
+        })
+        .collect()
+}
+
+/// The edit pinning `member` of the lock `file` by the commit id `name`
+/// resolves to in the member's checkout beside the project checkout
+/// `checkout`, or saying how to find it where that checkout does not
+/// resolve it.
+fn pin_by_id(
+    file: &dyn std::fmt::Display,
+    checkout: &Path,
+    member: &str,
+    vcs: crate::manifest::VcsType,
+    name: &str,
+) -> String {
+    let workspace = checkout.parent().and_then(Path::parent);
+    let member_dir = workspace.map(|workspace| workspace.join(member));
+    let resolved = member_dir.as_deref().map(|dir| {
+        crate::views::Views::new()
+            .handle(crate::vcs::vcs_for(vcs).as_ref(), dir)
+            .and_then(|handle| handle.resolve(&crate::vcs::Spelled::in_lock(name)))
+    });
+    let set = format!("in {file}, set the `version` of `{member}` from `{name}` to");
+    match (resolved, member_dir) {
+        (Some(Ok(Some(id))), Some(dir)) => format!(
+            "{set} {id}, the commit `{name}` names in {}",
+            crate::workspace::quoted(&dir)
+        ),
+        (Some(Ok(None)), Some(dir)) => format!(
+            "{set} the commit id it named: `{name}` names no commit in {}, so take it from a \
+             clone where `{name}` still names it",
+            crate::workspace::quoted(&dir)
+        ),
+        (Some(Err(why)), _) => format!(
+            "{set} the commit id it named: {why}, so take it from a clone where `{name}` names \
+             one commit"
+        ),
+        _ => format!("{set} the commit id it named, from a clone where `{name}` still names it"),
     }
 }
 
@@ -904,6 +1058,26 @@ fn floor_refusal_of(sites: &[FloorSite]) -> anyhow::Error {
     stranded.dedup();
     for line in &stranded {
         text.push_str(&format!("  {line}\n"));
+    }
+    for (site, lines) in sites
+        .iter()
+        .filter_map(|site| site.by_hand().map(|lines| (site, lines)))
+    {
+        let Bridgehead::Stopped(_, op) = &site.bridgehead else {
+            continue;
+        };
+        text.push_str(&format!(
+            "  an operation stands in {}, so no earlier release runs there: make the edit its \
+             migration makes by hand, mark the file resolved, and go on\n",
+            crate::workspace::quoted(&op.workspace)
+        ));
+        for line in lines {
+            text.push_str(&format!("    {line}\n"));
+        }
+        text.push_str(&format!(
+            "  or abandon the operation\n    {}\n",
+            crate::op_state::abort_command_at(&op.workspace)
+        ));
     }
     for (release, line) in &bridges {
         text.push_str(&format!(
@@ -1097,7 +1271,11 @@ pub fn reference_markdown(template: &str) -> anyhow::Result<String> {
     let floor = format!(
         "`rwv doctor --migrate` migrates what rwv {MIGRATES_FROM} and later wrote. State \
          only an older release wrote is refused as `unmigrated` `below-floor`, naming the \
-         release to migrate it with: rwv {BRIDGE} carries every arm the floor has passed.\n"
+         release to migrate it with: rwv {BRIDGE} carries every arm the floor has passed. \
+         Where an operation of this release stands in the workspace whose project file holds \
+         it, no earlier release runs there: the refusal names the edit that release's \
+         migration makes, to make by hand, then the line marking the file resolved and the \
+         operation's own `--continue`.\n"
     );
     let arms = Arm::ALL
         .iter()
@@ -1200,6 +1378,7 @@ mod tests {
             release: BRIDGE,
             line: "rwv -C <checkout> doctor --fix",
         },
+        by_hand: None,
     };
 
     static ROWS: [Row; 1] = [ROW];
