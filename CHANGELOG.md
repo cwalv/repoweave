@@ -17,13 +17,18 @@ repairs only the workspace it runs in. Each printed remedy is addressed to the
 workspace it acts on, rwv's own findings and the integrations' alike: a finding
 about another workspace prints `rwv -C <workspace> …` (`doctor --fix`,
 `materialize`, `update`), so the line runs as printed from where doctor was
-typed and clears the finding there. `rwv workweave create` names the new
-workweave the same way in its warning for a file it could not generate. The upgrade guide's
-step 5 is one run.
+typed and clears the finding there. Each `rwv doctor` line printed for a
+repair run where doctor ran carries `--all`, so it reaches a finding in another
+project's workweave instead of scoping to the active project. `rwv workweave
+create` names the new workweave the same way in its warning for a file it could
+not generate. The upgrade guide's step 5 is one run.
 `rwv doctor --all` is the whole weave wherever it runs: in a workweave it now
 resolves from the primary and loads every project, and `orphaned-clone` is
 judged per workweave, a workweave's stray clone against that workweave's own
-project, and carries a `workweave` field in `--json`. The clone that keeps a
+project, and carries a `workweave` field in `--json`. `rwv member remove
+--delete` removes such a clone, as `rwv doctor` advises: it refuses while the
+clone holds what no remote has, and `--discard-unpublished` removes it past
+that. The clone that keeps a
 project's workweave index is also opened once per run instead of once per
 workweave read.
 
@@ -262,7 +267,7 @@ ran `rwv sync` to take in pushed work runs `rwv fetch` first.
 
 Steps 1 and 3 are the 0.26 steps above, with steps 1 and 3 of the 0.27.x steps. In step 2, `rwv doctor --migrate` migrates everything 0.25 wrote that this release reads, in one run and in the order its arms depend on each other:
 
-- `marker-name`: every `.rwv-workweave` marker written with no `name` takes the name the project's workweave index records for its directory, wherever the directory is and nested workweaves included. A marker no index names stays, reported as `unreadable-marker` with the `rwv workweave create <name> --project <project> --dir <workweave>` line that names it, run in the workspace the workweave was made from (the primary, for a workweave made there).
+- `marker-name`: every `.rwv-workweave` marker written with no `name` takes the name the project's workweave index records for its directory, wherever the directory is and nested workweaves included. A marker no index names is `[withheld]` with the `rwv -C <parent> workweave create <name> --project <project> --dir <workweave>` line that adopts it, addressed to the parent the marker records, and `rwv doctor --migrate` fails until that line has run; plain `rwv doctor` reports the marker as `unreadable-marker` with the same line.
 - `index-path`: the workweave index at `projects/<project>/.rwv-workweave-index` is written into the project clone, with the container it recorded as the basedir, and the old file is removed. A committed old file leaves its deletion for you to commit.
 - `member-keys`: `version` is renamed `branch`, `submodules = "skip"` is `recurse-submodules = false`, and `submodules = "local"` is dropped, in every checkout's `rwv.toml`, one commit holding only that. A landing's merge base that still names the old keys is read through the same rename and never rewritten.
 - `discard-unrecognized`: a `[workweave]` `discard-unrecognized` key (0.27.1) is removed.
@@ -273,7 +278,7 @@ Nothing is run for you that is a choice: the trunk's `history`, the discard of a
 
 ### Breaking: `rwv doctor --migrate` migrates what an earlier release wrote, and `--fix` does not
 
-`rwv doctor --migrate` is a mode of `rwv doctor`: weave-wide, from the primary or from inside any workweave, whatever shape its marker or its project's index is in. It refuses `--all`, `--project`, `-w` and every other doctor flag, and prints a `[migrated]`, `[withheld]` or `[choice]` line per place; it exits 0 only when nothing remains, and a run killed part way is finished by running it again. `rwv doctor --fix` no longer migrates: it does not rewrite member keys, replace the lock merge driver, write the workweave index, or name a workweave's marker, and a verb that meets such state refuses, headed by that verb and naming `rwv doctor --migrate`, in place of repairing it as a side effect. `rwv materialize` and `rwv activate` no longer rebuild an unreadable `.rwv-owned-digests`. [Migrations](docs/reference/migrations.md) lists every arm, the releases that wrote its state, and the floor.
+`rwv doctor --migrate` is a mode of `rwv doctor`: weave-wide, from the primary or from inside any workweave, whatever shape its marker or its project's index is in. It refuses `--all`, `--project`, `-w` and every other doctor flag, and prints a `[migrated]`, `[withheld]` or `[choice]` line per place; it exits 0 only when nothing remains, and a run killed part way is finished by running it again. `rwv doctor --fix` no longer migrates: it does not rewrite member keys, replace the lock merge driver, write the workweave index, or name a workweave's marker, and a verb that meets such state refuses, headed by that verb and naming `rwv doctor --migrate`, in place of repairing it as a side effect. Met while an operation stands, the refusal names instead the edit the migration makes, to make by hand, then marking the file resolved and the operation's `--continue`. `rwv materialize` and `rwv activate` no longer rebuild an unreadable `.rwv-owned-digests`. [Migrations](docs/reference/migrations.md) lists every arm, the releases that wrote its state, and the floor.
 
 ### Breaking: finding kinds and sub-kinds that name an earlier release's state are `unmigrated`
 
@@ -297,7 +302,7 @@ The `--json` schema of `rwv doctor` carries the new kind, and `rwv explain unmig
 
 `rwv doctor --migrate` reads what rwv 0.25.0 and later wrote. The arms for state only an older release wrote are removed, along with the findings, refusals and flags that served them:
 
-- A `rwv.yaml` project, and a YAML `.rwv-workweave` marker. A directory with no `rwv.toml` is `projectless-dir`, whose remedy is `rwv init <project> --history <h> --adopt-project-repo` and `rwv member add --adopt <path> --role <role>`; a marker that is not a current JSON marker is damaged, and a workweave's directory is adopted in place by `rwv workweave create <name> --project <project> --dir <workweave>` run in the primary.
+- A `rwv.yaml` project, and a YAML `.rwv-workweave` marker. A directory with no `rwv.toml` is `projectless-dir`, whose remedy is `rwv init <project> --history <h> --adopt-project-repo` and `rwv member add --adopt <path> --role <role>`; a marker that is not a current JSON marker is damaged, and a workweave's directory is adopted in place by `rwv -C <parent> workweave create <name> --project <project> --dir <workweave>`, addressed to the parent the marker still records, else the primary.
 - `role = "primary"`, and the plain `merge=ours` lock driver, which reads as an absent driver (`missing-lock-merge-driver`, repaired by `rwv doctor --fix`).
 - A symlink at a member's path. It reads as a missing checkout (`workweave-drift` `missing` or `missing-unfetched`), and `rwv materialize` removes the link and says so, naming the slot and its target.
 - The `lock_pinned_by_name` field of `rwv status --json`.

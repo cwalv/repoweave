@@ -90,10 +90,12 @@ inside another workweave. A marker that is not a current JSON marker is
 refused at read rather than backfilled silently. One that lacks only `name`,
 as rwv 0.25.0 and earlier wrote it, is `unmigrated` `marker-name`: every verb
 run inside the workweave refuses, naming `rwv doctor --migrate`, which writes
-the name the project's workweave index records for the directory. Any other,
-YAML or missing `parent`, is damaged, and the directory is adopted in place by
-`rwv workweave create <name> --project <project> --dir <workweave>`, run in
-the primary.
+the name the project's workweave index records for the directory; where no
+index records it, `rwv doctor --migrate` prints the line that adopts it
+instead. Any other, YAML or missing `parent`, is damaged, and the directory is
+adopted in place by `rwv -C <parent> workweave create <name> --project
+<project> --dir <workweave>`, addressed to the parent the marker still
+records, else the primary.
 
 Tool-tracked parentage is what makes two operations safe to run without
 an explicit target:
