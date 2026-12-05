@@ -26834,9 +26834,10 @@ pub fn sync_recurse(tree: RecurseTree) -> Scenario {
 }
 
 /// `w1` with `w2` made inside it and checked out, holding nothing of its
-/// own; `main` moves; `w1` lands with `--retire`: `w2` is recorded as
-/// landing into `main`, `w1`'s workweave goes, and `w2`, once it accepts
-/// the new record, follows `main`.
+/// own; `main` moves; `w1` lands with `--retire`: `w2` is left, its line
+/// naming no route through the workweave the retire removes, recorded as
+/// landing into `main`, `w1`'s workweave goes, and `w2`, once it accepts the
+/// new record, follows `main`.
 pub fn a_retire_records_its_dependents_onto_its_target() -> Scenario {
     let mut steps = vec![
         Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
@@ -26854,6 +26855,11 @@ pub fn a_retire_records_its_dependents_onto_its_target() -> Scenario {
         Step::rwv(&ww("w1"), &["land", "--retire"])
             .expect(Exit::Succeeds)
             .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("'w2' is left where it stands"))
+            .claim(Claim::OutputContains(
+                "its next `rwv sync` there moves it onto where 'proj--w1' landed",
+            ))
+            .claim(Claim::OutputLacks("--recurse"))
             .claim(Claim::OutputContains("'w2' now lands into 'main'"))
             .claim(Claim::WorkweaveGone(ww("w1"))),
         Step::rwv_printed_quoted(&ww("w2"), "rwv -C", " update").expect(Exit::Succeeds),

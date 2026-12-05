@@ -93,11 +93,11 @@ fn refuses_up_front(
     workspace: &Path,
     project: &ProjectName,
 ) -> anyhow::Result<Option<String>> {
-    if crate::op_state::read_owner(workspace)?.is_some() {
+    if let Some(owner) = crate::op_state::read_owner(workspace)? {
         return Ok(Some(format!(
-            "an operation stands there: `rwv -C {} sync --continue` or `rwv -C {} abort` first",
-            crate::workspace::quoted(workspace),
-            crate::workspace::quoted(workspace)
+            "an operation stands there: `{}` or `{}` first",
+            crate::op_state::resume_command_at(owner.verb, workspace),
+            crate::op_state::abort_command_at(workspace)
         )));
     }
     let vcs = project_vcs();
@@ -135,14 +135,16 @@ fn refuses_up_front(
     }))
 }
 
-/// Whether `branch`, checked out nowhere, already holds its parent's tip.
+/// Whether `branch`, checked out nowhere, already holds its parent's tip as
+/// it stands now, read afresh: the parent's own sync in this run moved it
+/// after the run's views were read.
 fn holds_parent(
-    views: &crate::views::Views,
     vcs: &dyn Vcs,
     project_dir: &Path,
     branch: &str,
     parent: &str,
 ) -> anyhow::Result<bool> {
+    let views = &crate::views::Views::new();
     let store = views.store(vcs, project_dir)?;
     let (Some(ours), Some(theirs)) = (
         store.resolved_tip(&RawRefName::new(branch)),
@@ -183,7 +185,6 @@ pub fn run(ctx: &WorkspaceContext, jobs: usize) -> anyhow::Result<()> {
     judge_up_front(views, &project, &root, &mut refused)?;
     let mut left = Vec::new();
     walk(
-        views,
         vcs.as_ref(),
         &project_dir,
         &project,
@@ -237,7 +238,6 @@ fn judge_up_front(
 
 #[allow(clippy::too_many_arguments)]
 fn walk(
-    views: &crate::views::Views,
     vcs: &dyn Vcs,
     project_dir: &Path,
     project: &ProjectName,
@@ -289,7 +289,7 @@ fn walk(
             }
         }
         (None, Some(parent)) => {
-            if !holds_parent(views, vcs, project_dir, &node.branch, parent)? {
+            if !holds_parent(vcs, project_dir, &node.branch, parent)? {
                 skip(
                     left,
                     format!(
@@ -304,7 +304,7 @@ fn walk(
         (None, None) => {}
     }
     for below in &node.below {
-        walk(views, vcs, project_dir, project, below, jobs, refused, left)?;
+        walk(vcs, project_dir, project, below, jobs, refused, left)?;
     }
     Ok(())
 }

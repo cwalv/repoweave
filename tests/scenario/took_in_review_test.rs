@@ -479,3 +479,67 @@ fn a_retarget_holding_unlanded_work_offers_land_then_retire() {
     ]);
     runner::run(scenario("a retarget holding unlanded work", steps)).assert_fully_decided_green();
 }
+
+/// `w2`, cut in `w1` at its tip and checked out nowhere; `main` moves.
+/// `sync --recurse` in `w1` moves `w1`, after which `w2` lacks its tip: the
+/// run judges `w2` against `w1` as it now stands, lists it with the line
+/// that opens it, and exits 3. That line runs, and a sync there takes the
+/// tip in.
+#[test]
+fn sync_recurse_reports_a_nowhere_dependent_its_parents_sync_left_behind() {
+    let mut steps = vec![
+        linear(),
+        create("w1"),
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+    ];
+    steps.extend(main_moves_app("main-app"));
+    steps.extend([
+        Step::rwv(&ww("w1"), &["sync", "--recurse"])
+            .expect(Exit::Code(3))
+            .claim(Claim::OutputContains(
+                "'w2': checked out nowhere, and it lacks the tip of 'proj--w1'",
+            )),
+        Step::rwv_printed_quoted_filling(
+            &ww("w1"),
+            "rwv workweave create",
+            "--branch w2",
+            &[("<name>", "w2s")],
+        )
+        .expect(Exit::Succeeds),
+        Step::rwv(&ww("w2s"), &["sync"]).expect(Exit::Succeeds),
+        Step::git(&ww("w2s"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("main-app")),
+    ]);
+    runner::run(scenario("sync --recurse past a nowhere dependent", steps))
+        .assert_fully_decided_green();
+}
+
+/// A cherry-pick stopped in the child seat `w2`: `sync --recurse` in `w1`
+/// refuses `w2` before anything moves, naming the cherry-pick's own
+/// `--continue`, which runs.
+#[test]
+fn sync_recurse_names_the_continue_of_the_operation_standing_in_a_dependent() {
+    let mut steps = left_child();
+    steps.extend([
+        Step::rwv_paused(
+            &ww("w2"),
+            &["cherry-pick", "main"],
+            "cherry-pick-member-copied",
+            "child",
+        )
+        .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::kill("child"),
+        Step::rwv(&ww("w1"), &["sync", "--recurse"])
+            .expect(Exit::Code(3))
+            .claim(Claim::OutputContains("an operation stands there"))
+            .claim(Claim::OutputContains(" cherry-pick --continue`"))
+            .claim(Claim::OutputLacks("sync --continue")),
+        Step::rwv_printed_quoted(&ww("w1"), "rwv -C", " cherry-pick --continue")
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::git(&ww("w2"), Repo::App, &["log", "--format=%s"])
+            .claim(Claim::OutputContains("main-app")),
+    ]);
+    runner::run(scenario("sync --recurse past a stopped cherry-pick", steps)).assert_green();
+}

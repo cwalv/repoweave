@@ -479,7 +479,7 @@ Re-running sync will not prune it. Once nothing in it is needed, remove it with:
   rwv member remove local/owner/extra --delete
 ```
 
-**Exit codes:** `0` when the sync completes or has nothing to take in; `1` when it refuses, stops on a conflict (op record kept; `--continue` or `rwv abort`), or completes with a checkout it could not prune (op record cleared). Under `--json` the envelope's `complete` field tells a stopped sync from a completed one.
+**Exit codes:** `0` when the sync completes or has nothing to take in; `1` when it refuses, stops on a conflict (op record kept; `--continue` or `rwv abort`), or completes with a checkout it could not prune (op record cleared); `3` under `--recurse` when a branch of the tree did not take in its target, each listed at the end. Under `--json` the envelope's `complete` field tells a stopped sync from a completed one.
 
 ### `rwv fetch [...]`
 
@@ -1051,7 +1051,7 @@ Passing both `--regenerate-drifted` and `--adopt-drifted` is refused. The bare r
 | `0` | The verb completed everything it set out to do. |
 | `1` | The verb stopped: a refusal, a failed repo, a conflict parked for `--continue` or `rwv abort`. |
 | `2` | The arguments did not parse. |
-| `3` | The verb completed and left part of the work to you. [`rwv clone`](#rwv-clone-source-dir-) ends so when a member is left with no pin or at a pin no ref reaches; its report and `--json` envelope list each member. [`rwv branch delete`](#rwv-branch-delete-w---target-t---discard-unlanded---delete-remote---delete-remote-unlanded-repo---json---project-name), `rwv workweave delete` and `rwv land --retire` end so when the deletion rule keeps a branch; the output and `--json` `survivors` list each with its reason. |
+| `3` | The verb completed and left part of the work to you. [`rwv clone`](#rwv-clone-source-dir-) ends so when a member is left with no pin or at a pin no ref reaches; its report and `--json` envelope list each member. [`rwv branch delete`](#rwv-branch-delete-w---target-t---discard-unlanded---delete-remote---delete-remote-unlanded-repo---json---project-name), `rwv workweave delete` and `rwv land --retire` end so when the deletion rule keeps a branch; the output and `--json` `survivors` list each with its reason. `rwv sync --recurse` ends so when a branch of the tree did not take in its target; the output lists each with why. |
 
 A status of `3` is a finished run, not a failure: everything the verb could do was done, and the output names what remains.
 

@@ -132,6 +132,24 @@ impl Left {
             ),
         }
     }
+
+    /// [`Left::line`] for a landing that retires the workspace it runs in,
+    /// and the parent branch with it.
+    pub(crate) fn line_under_retire(&self) -> String {
+        let at = crate::workspace::quoted(&self.workspace);
+        match self.own {
+            0 => format!(
+                "'{}' is left where it stands, at {at}: it holds nothing of its own; its next `rwv \
+                 sync` there moves it onto where '{}' landed",
+                self.dependent, self.parent
+            ),
+            own => format!(
+                "'{}' is left where it stands, at {at}: it holds {own} commit(s) of its own, which \
+                 its next `rwv sync` there carries onto where '{}' landed",
+                self.dependent, self.parent
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Default)]

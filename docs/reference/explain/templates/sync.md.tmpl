@@ -133,6 +133,7 @@ the fetch could not complete. A conflict stops the sync with its op record kept
 ```
 rwv sync [--from <branch>] [--target <T>] [--reset-to-target <repo>]...
          [--history <linear|merge|ff-only>] [--json] [-j <N>] [--project <name>]
+rwv sync --recurse [-j <N>] [--project <name>]
 rwv sync --continue
 ```
 
@@ -147,6 +148,14 @@ rwv sync --continue
 - `--json` — emit machine-readable output (see Output below).
 - `-j <N>` — run up to `N` per-repo fetches in parallel. Default `1`.
 - `--project <name>` — operate on this project instead of the active project.
+- `--recurse` — then sync each workspace whose checked-out branch lands into
+  this one, depth first, a branch before those landing into it, each as that
+  workspace's own `rwv sync`. Before anything moves, each workspace where an
+  operation stands, naming that operation's `--continue` and `rwv abort`, or
+  whose checkouts hold uncommitted edits, is printed and skipped with the
+  branches beneath it. A branch checked out nowhere that lacks its parent's
+  tip as the run leaves it is reported with the `rwv workweave create` that
+  opens it. Each branch that did not take in its target is listed at the end.
 - `--continue` — resume a sync a conflict stopped; every parameter comes from
   the op record.
 - `--take-as-finished` — with `--continue`: take the branch of each repo whose
@@ -222,6 +231,8 @@ Schema:
 - `0` — the sync completed, or there was nothing to take in.
 - `1` — it refused before anything moved, a conflict stopped it with its op
   record kept, or it completed with a checkout it could not prune.
+- `3` — under `--recurse`, a branch of the tree did not take in its target;
+  each is listed at the end with why.
 
 ## Examples
 

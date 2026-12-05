@@ -7970,7 +7970,10 @@ fn run_relock(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             outln!("  {}", landed.line());
         }
         for left in &carries.left {
-            outln!("  {}", left.line());
+            match ctx.retire {
+                true => outln!("  {}", left.line_under_retire()),
+                false => outln!("  {}", left.line()),
+            }
         }
         for line in &carries.held {
             outln!("  {line}");
