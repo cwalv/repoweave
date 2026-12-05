@@ -27,11 +27,6 @@ pub const PASSED_THROUGH: &[&str] = &[
     "ProgramData",
     "ProgramFiles",
     "RUSTUP_TOOLCHAIN",
-    "RUSTC_WRAPPER",
-    "RWV_CACHE_BIN",
-    "RWV_CACHE_TMPDIR",
-    "SCCACHE_SERVER_PORT",
-    "SCCACHE_SERVER_UDS",
 ];
 
 pub const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
@@ -68,10 +63,20 @@ pub fn passes_through(name: &OsStr) -> bool {
     })
 }
 
-fn toolchain_dir(var: &str, under_home: &str) -> Option<(OsString, OsString)> {
-    let dir = std::env::var_os(var).or_else(|| {
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
+fn toolchain_dir(
+    parent: &[(OsString, OsString)],
+    var: &str,
+    under_home: &str,
+) -> Option<(OsString, OsString)> {
+    let inherited = |name: &str| {
+        parent
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    };
+    let dir = inherited(var).or_else(|| {
+        inherited("HOME")
+            .or_else(|| inherited("USERPROFILE"))
             .map(|home| Path::new(&home).join(under_home).into_os_string())
     })?;
     Some((var.into(), dir))
@@ -100,11 +105,25 @@ fn tool_caches() -> Vec<(OsString, OsString)> {
 
 /// The allowlist, with `home` as the command's `HOME`.
 pub fn allowed_env(home: &Path) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
-        .filter(|(name, _)| passes_through(name))
-        .collect();
-    env.extend(toolchain_dir("CARGO_HOME", ".cargo"));
-    env.extend(toolchain_dir("RUSTUP_HOME", ".rustup"));
+    allowed_env_from(&std::env::vars_os().collect::<Vec<_>>(), home)
+}
+
+/// [`allowed_env`] as a process whose own environment is `parent` would
+/// compute it.
+///
+/// A cargo it spawns compiles with no wrapper, whatever the parent or the
+/// toolchain's config names: a compiler cache's server, started from a
+/// test's command, would outlive the test holding its temp directory.
+pub fn allowed_env_from(parent: &[(OsString, OsString)], home: &Path) -> Vec<(OsString, OsString)> {
+    let mut env = vec![("RUSTC_WRAPPER".into(), OsString::new())];
+    env.extend(
+        parent
+            .iter()
+            .filter(|(name, _)| passes_through(name))
+            .cloned(),
+    );
+    env.extend(toolchain_dir(parent, "CARGO_HOME", ".cargo"));
+    env.extend(toolchain_dir(parent, "RUSTUP_HOME", ".rustup"));
     env.push(("PATH".into(), super::path_finding_this_rwv()));
     env.push(("HOME".into(), home.into()));
     env.push(("USERPROFILE".into(), home.into()));

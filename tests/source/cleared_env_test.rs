@@ -259,6 +259,7 @@ fn a_spawned_command_inherits_nothing_outside_the_allowlist() {
         "GIT_TERMINAL_PROMPT",
         "GIT_EDITOR",
         "GIT_SEQUENCE_EDITOR",
+        "RUSTC_WRAPPER",
     ];
     let stray: Vec<&String> = names
         .iter()

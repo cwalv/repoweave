@@ -20,11 +20,6 @@ pub(crate) const PASSED_THROUGH: &[&str] = &[
     "ProgramData",
     "ProgramFiles",
     "RUSTUP_TOOLCHAIN",
-    "RUSTC_WRAPPER",
-    "RWV_CACHE_BIN",
-    "RWV_CACHE_TMPDIR",
-    "SCCACHE_SERVER_PORT",
-    "SCCACHE_SERVER_UDS",
 ];
 
 pub(crate) const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
@@ -76,9 +71,8 @@ fn toolchain_dir(var: &str, under_home: &str) -> Option<(OsString, OsString)> {
 }
 
 fn allowed_env(home: &Path) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = std::env::vars_os()
-        .filter(|(name, _)| passes_through(name))
-        .collect();
+    let mut env = vec![("RUSTC_WRAPPER".into(), OsString::new())];
+    env.extend(std::env::vars_os().filter(|(name, _)| passes_through(name)));
     env.extend(toolchain_dir("CARGO_HOME", ".cargo"));
     env.extend(toolchain_dir("RUSTUP_HOME", ".rustup"));
     env.extend(std::env::var_os("PATH").map(|path| ("PATH".into(), path)));
