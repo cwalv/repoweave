@@ -440,13 +440,15 @@ the script:
   builds. A seat runs by itself any test file its change adds or names in an
   excluded binary. The full gate, the run with no argument, runs every default
   stage once and is what the batch tip, the pre-push hook and CI run.
+- `scripts/ci-local.sh --tier=release` runs every default stage and the
+  stages that otherwise run only when named: `kill-matrix`, `tool-matrix`,
+  `scale-matrix`, `git-floor`, `model-check`, `book` and `dist`.
 
-Together they are the full gate, each stage once. The script writes down only
-the seat list and computes landing from it, and
-`tests/source/ci_local_stages_test.rs` holds the partition. A change touching
-`cfg(windows)` or macOS-only code, or how line endings are read, written or compared, runs
-the full gate in its own checkout, since those are exactly what the landing
-stages catch. A tier run's terminal line names the tier and its stages, so
+The fixup and seat tiers are subsets of the full gate, not shares of it. A
+change touching `cfg(windows)` or macOS-only code, or how line endings are
+read, written or compared, runs the full gate in its own checkout, since the
+`windows`, `apple` and `test-ambient-autocrlf` stages a seat tier skips are
+what catch it. A tier run's terminal line names the tier and its stages, so
 its log never reads as a full gate's. `--tier` and `--stages` are refused
 together.
 
