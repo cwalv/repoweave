@@ -13,7 +13,12 @@ integration findings (`managed-file-drift`, `derived-state-stale`, surfacing),
 so the upgrade guide said to run it in every workweave. It now reports the
 integration findings of the primary and of every workweave, each led by where it
 is (`primary:` or `<project>--<name>:`), from wherever it runs; `--fix` still
-repairs only the workspace it runs in. The upgrade guide's step 5 is one run.
+repairs only the workspace it runs in. Each finding of another workspace prints
+the line that repairs it addressed to that workspace (`rwv -C <workspace>
+doctor --fix`, `rwv -C <workspace> materialize`), so the line run where it was
+printed clears the finding; `rwv workweave create` names the new workweave the
+same way in its warning for a file it could not generate. The upgrade guide's
+step 5 is one run.
 `rwv doctor --all` is the whole weave wherever it runs: in a workweave it now
 resolves from the primary and loads every project, and `orphaned-clone` is
 judged per workweave, a workweave's stray clone against that workweave's own
@@ -88,7 +93,8 @@ commits, and its later landing replayed them.
 - `rwv branch set-mode <W> feature --target <T'>` and `rwv branch set-mode
   <W> declared` refuse as `target` `holds unlanded work` where `<W>` holds
   commits of the feature it lands into that the feature has not landed and
-  `<T'>` lacks, offering to land `<W>` first.
+  `<T'>` lacks, offering to land `<W>` first, and, once `<W>` has landed, to
+  retire it with `rwv land --retire`.
 - No `target` dependents state offers `rwv branch set-mode` any more, and
   `protected` `declared`, met by a carry, offers landing or opening the
   dependent instead of declaring it. Each dependents refusal prints what a
@@ -97,12 +103,17 @@ commits, and its later landing replayed them.
 - `rwv land --retire` no longer refuses dependents: once the feature has
   landed, each branch landing into it is recorded as landing into the
   feature's target, and reported; its workspace reports `target` `record
-  changed` once, which `rwv update` there accepts.
+  changed` once, which `rwv update` there accepts. The refusal offers no
+  restore of the old record, whose target the retire removed, and a left
+  dependent's line names only its own `rwv sync` there.
 - A workspace records what its project branch took in as well as its members,
   and a landing records what the source then holds. `rwv workweave create
   --branch <existing>` records nothing: an opened branch's own work may lie
-  below its tip, so a rebase of its target refuses for it until a `rwv sync`
-  there records it.
+  below its tip, so a rebase of its target refuses for it as `target`
+  `dependent checked out elsewhere` until a `rwv sync` there records it. That
+  sync records what the branch holds of its target even where it has nothing
+  to take in, so the refusal's first choice, the dependent's own `rwv sync`,
+  clears it.
 
 - `rwv sync --target <X>` for one run takes `X` into the members too, each
   member taking in its receiving branch as `X`'s mode names it, as `rwv land
@@ -134,8 +145,12 @@ into it, each as that workspace's own sync. Before anything moves it prints
 each workspace that would refuse whatever it takes in (an operation standing
 there, uncommitted edits), with the branches beneath it it skips; a workspace
 that refuses or stops has the branches beneath it skipped and the rest go on;
-it ends with exit status 3 listing what did not complete. A stop is continued
-or aborted in the workspace it stopped in. Refused with `--from`, `--target`,
+it ends with exit status 3 listing what did not complete. A workspace where an
+operation stands is named with that operation's own `--continue` and `rwv
+abort`. A branch checked out nowhere is judged against its parent's tip as the
+run leaves it, so one the parent's sync left behind is listed and the run
+exits 3. A stop is continued or aborted in the workspace it stopped in. `rwv
+explain sync` documents it. Refused with `--from`, `--target`,
 `--history`, `--reset-to-target`, `--continue` and `--json`.
 
 ### Breaking: the `provenance` sub-kind `origin-url-mismatch` is `remote-url-mismatch`
@@ -191,7 +206,12 @@ A repo that is contacted is judged again on what was fetched, so a branch
 another machine pushed to first is still refused (`push-branch` `diverged`) and
 never overwritten, and a push to a remote that moved since is rejected by the
 remote. A pin the project branch's lock holds that no remote-tracking branch
-reaches fetches its member before the project branch is withheld.
+reaches fetches its member before the project branch is withheld. Each member
+whose pin the pushed lock changes from the published lock (for a feature not
+yet published, from its target's) is fetched before that pin is judged, so a
+lock pinning a commit no remote holds is withheld even where a stale
+remote-tracking branch still reaches it; a first publish of a project's lock
+fetches every pinned member.
 
 ### Work follows what changed, not the weave's size
 
@@ -252,8 +272,8 @@ The `--json` schema of `rwv doctor` carries the new kind, and `rwv explain unmig
 - A `rwv.yaml` project, and a YAML `.rwv-workweave` marker. A directory with no `rwv.toml` is `projectless-dir`, whose remedy is `rwv init <project> --history <h> --adopt-project-repo` and `rwv member add --adopt <path> --role <role>`; a marker that is not a current JSON marker is damaged, and a workweave's directory is adopted in place by `rwv workweave create <name> --project <project> --dir <workweave>` run in the primary.
 - `role = "primary"`, and the plain `merge=ours` lock driver, which reads as an absent driver (`missing-lock-merge-driver`, repaired by `rwv doctor --fix`).
 - A symlink at a member's path. It reads as a missing checkout (`workweave-drift` `missing` or `missing-unfetched`), and `rwv materialize` removes the link and says so, naming the slot and its target.
-- A lock entry pinned by a branch or tag name, and the `lock_pinned_by_name` field of `rwv status --json`. A lock pin is a commit id; a name is a lock that does not parse, which `rwv lock` and `rwv lock --commit` write afresh, pinning nothing until each member is pinned again.
-- A `[lock]` table in `rwv.toml`, a `workweave` field in `rwv.lock`, and workweave branches of the shape `<project>--<name>/<segment>`. Each is `unmigrated` / `below-floor`: `rwv doctor --migrate` writes nothing, lists every place, and names the release that migrates it (`[lock]`: rwv 0.27.2, `rwv -C <checkout> doctor --fix`; the pre-flat branches: rwv 0.25.0, `rwv doctor --fix --all`), then this release again. A `workweave` field in `rwv.lock` is read as damage, not as a newer rwv's: no release wrote one to a JSON lock.
+- The `lock_pinned_by_name` field of `rwv status --json`.
+- A `[lock]` table in `rwv.toml`, a lock entry pinned by a branch or tag name, a `workweave` field in `rwv.lock`, and workweave branches of the shape `<project>--<name>/<segment>`. Each is `unmigrated` / `below-floor`: `rwv doctor --migrate` writes nothing, lists every place, and names the release that migrates it (`[lock]`: rwv 0.27.2, `rwv -C <checkout> doctor --fix`; a name pin: rwv 0.27.2, `rwv -C <checkout> lock --commit --project <project>`; the pre-flat branches: rwv 0.25.0, `rwv doctor --fix --all`), then this release again, the oldest bridge first. A `workweave` field in `rwv.lock` is read as damage, not as a newer rwv's: no release wrote one to a JSON lock.
 - The `.code-workspace` and `package.json` marker written as a bare `true`.
 - `rwv.toml` spellings that never shipped, `run`, `entry-point` and `retire`, are gone from the table of removed spellings, which now records the release that removed each.
 
@@ -263,15 +283,31 @@ A lease records `schema` and `release` and is read strictly: a key it does not k
 
 ### Breaking: every verb that writes `rwv.lock` refuses a lock it cannot read
 
-A lock a newer rwv wrote, or one that does not parse, is refused by every verb that writes the lock from what it reads, wherever it reads it: the working tree, HEAD, or another commit a merge or replay takes in. That is `rwv cherry-pick`, `rwv pull --merge-upstream`, `rwv sync`, `rwv land` and a merge-history landing, `rwv member set-branch`, `add`, `remove`, `move`, `set-url`, `place` and `pin`, `rwv branch create` and `switch`, and `rwv workweave create`. Each read a lock that did not parse as holding no pins and wrote one that dropped them, and a newer lock as one it could rewrite. Nothing is written or committed; the refusal names the fix by where the lock is. `rwv lock` and `rwv lock --commit`, which compute every pin from the checkouts, still write a lock that does not parse afresh.
+A lock a newer rwv wrote, or one that does not parse, is refused by every verb that writes the lock from what it reads, wherever it reads it: the working tree, HEAD, or another commit a merge or replay takes in. That is `rwv cherry-pick`, `rwv pull` and `--merge-upstream`, `rwv sync`, `rwv land` and a merge-history landing, and their `--continue`, `rwv member set-branch`, `add`, `remove`, `move`, `set-url`, `place` and `pin`, `rwv update --remote`, `rwv branch create` and `switch`, `rwv workweave create`, and `rwv init --adopt-project-repo`, which wrote its first lock over one it could not read. Each read a lock that did not parse as holding no pins and wrote one that dropped them, and a newer lock as one it could rewrite. Nothing is written or committed; the refusal names the fix by where the lock is. It names, first, putting back the lock HEAD holds where that one parses, which keeps every pin; `rwv lock --commit` writes a lock that does not parse afresh, pinning nothing, and the refusal says so. A lock in another workspace's history is named with that workspace (`rwv -C <workspace> lock --commit --project <project>`), or the refusal says no checkout stands on that commit. In a workweave, `rwv sync` and its `--continue` also read the primary's working lock, and refuse a newer rwv's there before anything is replayed, naming its path. `rwv lock --merge-driver` leaves the conflict standing and names the side that does not read and why.
+
+`rwv lock` and `rwv lock --commit`, which compute every pin from the checkouts, still write a lock that does not parse afresh. A lock pinned by name is not that: it is refused by every writer, these two among them (below).
 
 ### Breaking: the lock pin is a commit id, and `rwv status --json` lost `lock_pinned_by_name`
 
-A member's `version` in `rwv.lock` is typed as a commit id: a value that is not one fails the lock's parse instead of being resolved by name. `rwv status --json` no longer has the `lock_pinned_by_name` field, and the four verbs that printed a warning for a name-pinned lock no longer do. `rwv doctor` no longer reports `lock-pinned-by-name`.
+A member's `version` in `rwv.lock` is typed as a commit id. A lock with an entry pinned by a tag or branch name, which rwv 0.1.0–0.23.0 wrote and 0.27.2 still read, is `unmigrated` / `below-floor`: every verb that writes the lock refuses it, `rwv lock` and `rwv lock --commit` among them, and `rwv doctor --migrate` lists it, naming the bridge: rwv 0.27.2's `rwv -C <checkout> lock --commit --project <project>`, which records each name's commit id and keeps every pin. `rwv status --json` no longer has the `lock_pinned_by_name` field, and the four verbs that printed a warning for a name-pinned lock no longer do. `rwv doctor` no longer reports `lock-pinned-by-name`.
 
 ### Breaking: `rwv branch set-mode` says what it replaced, and `--json` carries `was`
 
 `rwv branch set-mode` prints `<branch>: <was> -> <now>` when it replaces a differing record, and `<branch> is already <record>; nothing to change` for an identical one, which writes and commits nothing. Its `--json` envelope gains `was`, the record the branch held before (`null` for none), and `record` is the record it holds now. A script that read `record` as the record written reads the same value; one that assumed no earlier record reads `was`. `rwv branch set-history <h>` for the value the branch already records prints `history is already <h>; nothing to change` and runs no activation and no commit.
+
+### Documentation
+
+- [Build non-Bazel repos with Bazel as one
+  monorepo](docs/how-to/build-non-bazel-repos-with-bazel.md) says that `rwv land
+  --retire` in a workweave that has built stops at `unrecognized-root-entries`
+  (`MODULE.bazel.lock` and the `.bazel-*` links), and gives the two ways
+  through: `--discard-unrecognized` and `rwv workweave set-disposable`.
+- Fixed: the [tutorial](docs/tutorial.md)'s disposable-sandbox setup block
+  redirects `XDG_CONFIG_HOME` along with `HOME`. On a machine that sets
+  `XDG_CONFIG_HOME` and keeps its git config at
+  `$XDG_CONFIG_HOME/git/config`, the block wrote its test identity and
+  `url.<…>.insteadOf` rewrites into the reader's real global git
+  configuration.
 
 ### Upgrade: tokens a machine consumer reads under new names
 
