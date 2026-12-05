@@ -1799,6 +1799,7 @@ fn act(
     reported: &mut Reported,
 ) -> anyhow::Result<()> {
     let views = sync.views;
+    crate::update::shared_store_lock(sync.ctx, &sync.project)?;
     let key = SavepointKey::Op(op.id.clone());
     let source = take_in
         .upstream_tips

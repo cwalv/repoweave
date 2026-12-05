@@ -387,3 +387,58 @@ fn a_name_pinned_lock_refuses_every_writer_naming_the_bridge_and_its_result_read
     assert_eq!(pins(&project), 2, "both pins survive the bridge");
     cli::succeed(&["member", "pin", OTHER, "HEAD"], &root);
 }
+
+/// A workspace's update clones members into the shared store where the
+/// primary's working lock says: a sync in a workweave reads that lock, and
+/// one a newer rwv wrote refuses before the sync replays anything, started or
+/// continued, naming the primary's lock.
+#[test]
+fn a_sync_in_a_workweave_refuses_a_newer_rwvs_working_lock_in_the_primary_before_it_replays() {
+    for continued in [false, true] {
+        let w = common::build_workspace("app", &[(MEMBER, "owned")]);
+        let root = w.workspace.clone();
+        let project = root.join("projects/app");
+        cli::succeed(&["workweave", "create", "--project", "app", "p"], &root);
+        let seat = root.parent().unwrap().join(".workweaves/app--p");
+        let seat_project = seat.join("projects/app");
+        let file = if continued { "same.txt" } else { "seat.txt" };
+        commit_file(&seat.join(MEMBER), file, "seat\n", "seat work");
+        cli::succeed(&["lock", "--commit"], &seat);
+        let file = if continued { "same.txt" } else { "root.txt" };
+        commit_file(&root.join(MEMBER), file, "root\n", "root work");
+        cli::succeed(&["lock", "--commit"], &root);
+        let args: &[&str] = if continued {
+            let stopped = cli::run(&["sync"], &seat);
+            assert!(seat.join(".rwv-op").exists(), "{}", cli::describe(&stopped));
+            std::fs::write(seat.join(MEMBER).join("same.txt"), "both\n").unwrap();
+            common::git_in(seat.join(MEMBER), &["add", "same.txt"]);
+            &["sync", "--continue"]
+        } else {
+            &["sync"]
+        };
+        damage(&project, Damage::Newer);
+        let primary_lock = std::fs::read(project.join("rwv.lock")).unwrap();
+        let before = describe_state(&[&seat_project]);
+
+        let out = cli::run(args, &seat);
+
+        let said = cli::refused(
+            &out,
+            repoweave::diagnosis::State::UnparseableProjectMalformed,
+        );
+        assert!(
+            said.contains("written by a newer rwv than this one")
+                && said.contains(&project.join("rwv.lock").display().to_string()),
+            "{args:?}: {said}"
+        );
+        assert_eq!(
+            describe_state(&[&seat_project]),
+            before,
+            "{args:?}: replayed"
+        );
+        assert_eq!(
+            std::fs::read(project.join("rwv.lock")).unwrap(),
+            primary_lock
+        );
+    }
+}

@@ -903,7 +903,7 @@ pub(crate) fn lock_held(
     )?;
     if e.downcast_ref::<crate::manifest::NewerRwvLock>().is_some() {
         return Err(crate::check::UnparseableProjectKind::refusal(
-            e,
+            e.context(format!("rwv.lock at {} does not read", place.display())),
             &project,
             project_vcs().as_ref(),
         ));

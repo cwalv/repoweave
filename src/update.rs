@@ -430,6 +430,22 @@ pub(crate) fn align_for_activation(
     .tail
 }
 
+/// In a workweave, the primary's working lock, which says where the shared
+/// store's clones are born: read as every writer reads a lock, so one this
+/// rwv cannot read refuses naming the primary's checkout. `None` in the
+/// primary, and where the primary holds no lock.
+pub(crate) fn shared_store_lock(
+    ctx: &WorkspaceContext,
+    project: &crate::manifest::ProjectName,
+) -> anyhow::Result<Option<LockFile>> {
+    match &ctx.checkout {
+        Checkout::Workweave { .. } => {
+            crate::lock::read_old_lock(&crate::workspace::project_dir(ctx.primary_path(), project))
+        }
+        Checkout::Primary { .. } => Ok(None),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_members_for(
     views: &crate::views::Views,
@@ -511,20 +527,7 @@ fn update_members_for(
     // to write clones at `<primary>/<repo_path>/`, even when CWD is inside a
     // workweave. See docs/explanation/joints/clone-topology.md.
     let workspace_root = ctx.primary_path();
-    let primary_lock = match &ctx.checkout {
-        Checkout::Workweave { .. } => {
-            let path = LockFile::path_in(&crate::workspace::project_dir(workspace_root, &name));
-            if path.exists() {
-                Some(
-                    LockFile::from_state(&path)
-                        .with_context(|| format!("failed to read lock file at {path}"))?,
-                )
-            } else {
-                None
-            }
-        }
-        Checkout::Primary { .. } => None,
-    };
+    let primary_lock = shared_store_lock(ctx, &name)?;
     let duty = match &ctx.checkout {
         Checkout::Workweave { .. } => CloneDuty::SharedStore {
             primary_lock: primary_lock.as_ref(),
