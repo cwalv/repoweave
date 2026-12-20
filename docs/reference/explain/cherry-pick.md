@@ -46,19 +46,37 @@ tables, `[integrations]` and `[workweave]`, port as content.
 
 | Axis | State | When |
 |---|---|---|
-| `target` | `no target` | the checked-out branch is declared, not a feature |
-| `name` | `no-such-branch` | the revision names nothing in the project repo |
-| `port` | `mainline` | a merge commit without `-m`, an `-m` naming a parent the commit lacks, or an `-m` on a commit that is no merge |
-| `port` | `merge in range` | the commits a member's copy would make hold a merge |
-| `port` | `backward` | the commit moves a member's pin backward, a diverged change included |
-| `port` | `not listed` | the commit moves a member this branch does not list |
-| `pin` | `unreachable` | the commit or its parent pins a member commit this clone lacks |
-| `pin` | `not on declared branch` | a carried pin is on neither the member's declared branch nor its upstream |
-| `pin` | `ahead`, `unpinned` | a member the port copies onto is not at this branch's pin |
-| `pin` | `backwards` | an `--except` member's tip does not descend from its pin here |
-| `edits` | `dirty`, `mid-operation` | a repo the port moves holds uncommitted changes or an operation in progress |
-| `edits` | `rwv.toml or rwv.lock uncommitted` | the project repo's lock files hold uncommitted changes |
-| `alignment` | any | a member the port copies onto, or one `--except` names, is not where the branch expects it |
+| `edits` | `dirty` | for a repo the port moves |
+| `edits` | `drift left in place` | for a checkout whose edits it judges |
+| `edits` | `moved and edited` | for a checkout whose edits it judges |
+| `edits` | `unresolved` | for a checkout whose edits it judges |
+| `edits` | `set back` | for a checkout whose edits it judges |
+| `edits` | `carry interrupted` | for a checkout whose edits it judges |
+| `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `mid-operation` | for a repo the port moves |
+| `edits` | `rwv.toml or rwv.lock uncommitted` | for the project repo, before anything moves |
+| `edits` | `commit mid-operation` | as it starts |
+| `name` | `no-such-branch` | for a `<rev>` the project repo cannot resolve |
+| `unparseable-project` | `mid-operation` | with `--continue`, while the resolved `rwv.toml` does not parse |
+| `unparseable-project` | `commit` | for the commit it ports, before anything moves |
+| `pin` | `behind` | for a member it would copy onto |
+| `pin` | `ahead` | for a member it would copy onto |
+| `pin` | `unpinned` | for a member it would copy onto |
+| `pin` | `none` | for a member it would copy onto that this branch's lock has no pin for |
+| `pin` | `not on declared branch` | for a `dependency` or `reference` member's pin it would carry |
+| `pin` | `unreachable` | for a pin the ported commit or its parent holds |
+| `pin` | `backwards` | for a member `--except` names |
+| `target` | `no target` | since it ports only into a feature |
+| `alignment` | `on branch` | for a member the port copies onto, or one `--except` names |
+| `alignment` | `on branch with stray commits` | for a member the port copies onto, or one `--except` names |
+| `alignment` | `detached` | for a member the port copies onto, or one `--except` names |
+| `alignment` | `detached with unpushed commits` | for a member the port copies onto, or one `--except` names |
+| `missing-lock-merge-driver` | `attribute absent` | before it writes anything |
+| `missing-lock-merge-driver` | `config absent` | before it writes anything |
+| `port` | `mainline` | for a merge commit with no `-m`, an `-m` naming a parent the commit lacks, or an `-m` on a commit that is no merge, before anything moves |
+| `port` | `merge in range` | for a member whose copy would hold a merge commit, before anything moves, unless `--except` names the member |
+| `port` | `backward` | for a member whose pin the commit moves backward, a diverged change included, before anything moves, unless `--except` names the member |
+| `port` | `not listed` | for a member the commit moves that this branch does not list, before anything moves, unless `--except` names the member |
 
 Each `port` refusal for a member lists what its change holds and prints its
 port by hand, then the rerun with `--except <m>`, which leaves that member out
