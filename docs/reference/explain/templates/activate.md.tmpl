@@ -178,7 +178,7 @@ that runs them:
 ## Exit codes
 
 - `0` — project activated successfully.
-- non-zero — workspace could not be resolved, manifest parse failure, called
+- non-zero — workspace could not be resolved, project cannot be loaded, called
   from inside a workweave, or one or more integration install hooks returned
   an error. A hook skipped because its tool is not on `PATH` is a warning,
   not an error.
@@ -236,5 +236,8 @@ cat .rwv-active
   not written. Write each key the refusal lists with `rwv integration set
   <name> <key> <value>`, or remove it with `rwv integration set <name> <key>
   --unset`, then rerun.
-- *manifest parse failure* — `rwv.toml` could not be loaded; verify the file
-  is valid TOML.
+- *project cannot be loaded* (`unparseable-project`) — `rwv.toml` holds a key
+  this rwv does not take, a typo or a newer rwv's key, or `rwv.lock` is
+  unreadable or written by a newer rwv. `rwv doctor --fix --drop-unknown-keys`
+  removes the unknown keys; `rwv explain unparseable-project/unknown key`
+  serves the page.
