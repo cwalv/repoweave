@@ -100,7 +100,12 @@ nothing could be landed into. Then, under an op record:
    decides each of the feature's branches: one that landed is deleted, one
    that did not survives and is listed with its reason. From the primary
    nothing is removed, and the rule applies to the branches of the feature
-   it landed. When the workweave
+   it landed. Before anything is removed, each branch whose record lands into
+   the feature is recorded as landing into the target the feature landed
+   into, one line each: `rwv land: '<dep>' now lands into '<T>', where
+   '<feature>' landed`, naming the `rwv -C <workspace> update` that accepts the
+   new record where the dependent is checked out. That workspace reports
+   `target` `record changed` until it does. When the workweave
    was the directory the verb ran in, the last line names the workspace to
    continue in. Entries of the workweave's root that nothing declares
    disposable stop the retire after the landing, listed, with the workweave
@@ -112,7 +117,8 @@ Before anything is judged, `rwv land` reads the checked-out branch's record,
 with the records remotes' as last fetched merged in. A record that differs from
 the one this workspace last saw, and that this workspace did not write, refuses
 as `target` `record changed`, with the old and the new value, until `rwv update`
-accepts it or `rwv branch set-mode` restores the old value.
+accepts it or, where the old target still has a record, `rwv branch set-mode`
+restores the old value.
 
 **The `as` check.** A feature's record stores the target's mode when it was
 written. A target used another way now refuses as `target` `mode changed`:
@@ -137,7 +143,12 @@ choice is `rwv branch set-mode <W> declared`.
 only when that branch contains its base: the newest commit of its first-parent
 chain that a lock in the target's history pins. Otherwise the landing refuses as
 `pin` `off lineage`, listing the base and the branch, with the fact
-`patch-equivalent` where commits on that branch carry the same changes. A pin
+`patch-equivalent` where commits on that branch carry the same changes. It
+refuses the same way, whatever the lock history shows, where this workspace
+recorded taking in a commit of a repo from the target and the target was
+rewritten since, so that commit is no longer on it: what the source holds below
+that commit are old copies of commits landed anew, and `rwv sync` first
+carries the work onto the rewritten target. A pin
 this clone lacks does not decide the base, and the landing contacts no remote
 for it. Where a lock commit of the target's history that the source's project
 branch does not reach holds it (a lock written since the two branches parted),
@@ -218,9 +229,29 @@ merging nothing; its branch here moves there, the tip it leaves kept in a
 restore point. `rwv abort` deletes a branch the landing created where it still sits
 where it was created and another branch reaches it.
 
-Another weave branch that lands into this one refuses as
-`target` `dependents`, one line per dependent, before anything moves. A
-declared branch, which lands nowhere, lists none.
+**Dependents.** A weave branch whose record lands into the feature is a
+dependent. A landing that composes by merge commits rewrites none of the
+feature's branches, so it leaves every dependent as it stands. One that rebases
+them judges each dependent before anything moves, as `rwv sync` does (`rwv
+explain sync`):
+
+- one checked out in a workspace that records what it took in, with no
+  operation standing there, is left where it stands, whatever it holds, and
+  reported: its own next `rwv sync` there carries its own commits onto the
+  feature's new tip, or, under `--retire`, onto where the feature landed.
+  `rwv sync --recurse` in the feature's workspace does that for every such
+  workspace.
+- one checked out nowhere is carried along, its commits beyond the feature's
+  old tip replayed onto the new one (`carried '<dep>' along`); one that holds
+  work of its own and lacks the feature's tip refuses as `target` `dependent
+  lacks the tip`.
+- one checked out where it cannot be left refuses as `target` `dependent
+  checked out elsewhere`, and one known here only as a remote's copy the
+  feature's tip lacks as `target` `dependent on another machine`; a copy the
+  tip already holds has landed, and is reported.
+
+Each refusal prints its own choices: the dependent's own `rwv sync`, landing it
+first, freeing its checkout, or opening one checked out nowhere.
 
 **A target that moved.** The fast-forward compares each branch against what
 was composed for it. A target or receiving branch that another verb moved
@@ -248,6 +279,14 @@ release, in this workspace or in the target's;
 run `rwv doctor --fix` where the refusal names. A conflict while composing stops the landing
 with its op record kept (`op-parked`): resolve it in the checkout named, then
 `rwv land --continue`, or `rwv abort` to put every repo back at its starting state.
+
+The project repo's `rwv.toml` stops a composition as it stops a sync (`rwv
+explain sync`): regions in conflict are settled by `rwv land --continue --keep
+yours` or `--keep incoming`; a text merge that differs from the merge of both
+sides' values stops as `edits` `replay differs`, settled by `--keep text-merge`
+or `--keep working`; and a merged text that does not parse stops as
+`unparseable-project` `mid-operation` until an `rwv.toml` that parses is marked
+resolved.
 
 ## Op record
 
@@ -296,7 +335,8 @@ relock is what makes the lock it lands agree with the tips it lands.
 
 ```
 rwv land [--target <T>] [--allow-member-change <repo>]... [--history <linear|merge|ff-only>] [--retire] [--json] [-j <N>] [--project <name>]
-rwv land --continue [--allow-member-change <repo>]... [--json] [--project <name>]
+rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|text-merge|working>]
+                    [--json] [--project <name>]
 ```
 
 - `--target <T>` — land into `T` instead of the record's target, for one run.
@@ -307,16 +347,23 @@ rwv land --continue [--allow-member-change <repo>]... [--json] [--project <name>
   this run, where the target records no `history` for it: `linear`, `merge`
   or `ff-only`. A value differing from a recorded one is refused. The
   target's own move is a fast-forward whatever the setting.
-- `--retire` — once the landing is done, remove the workweave and apply the
-  deletion rule to the feature's branches. Its dirt, untracked files included,
-  is judged with every other refusal before anything moves. From the primary
-  there is no workweave to remove, and it is a no-op with a warning.
+- `--retire` — once the landing is done, record each dependent as landing
+  into the target, remove the workweave and apply the deletion rule to the
+  feature's branches. Its dirt, untracked files included, is judged with every
+  other refusal before anything moves. From the primary no workweave is
+  removed; the deletion rule still applies to the landed feature's branches,
+  and a feature the primary still has checked out stays, listed.
 - `--json` — emit the envelope described under Output.
 - `-j <N>` — run up to `N` per-repo steps in parallel. Default `1`.
 - `--project <name>` — operate on this project instead of the active one.
 - `--continue` — resume a landing a conflict stopped. Every parameter comes
   from the op record; `--project` asserts the recorded project and refuses
   another.
+- `--keep <yours|incoming|text-merge|working>` — with `--continue`: how to
+  settle the `rwv.toml` the stop left, marking it resolved; refused where it
+  was edited since the stop. `yours` and `incoming` take that side's value in
+  each region both sides changed; `text-merge` and `working` settle the stop
+  that found a text merge differing from the merge of the values.
 - `--take-as-finished` — with `--continue`: take the branch of each repo whose
   replay result its record cannot account for (`replay-unrecorded`) as the
   integration's result, as it stands. The relock pins it, and no pin is moved
@@ -344,7 +391,9 @@ Run `rwv land --help` for the full clap surface.
 
 ## Output
 
-Default text output reports each phase with one line per repo. A landing run
+Default text output reports each phase with one line per repo, and a line for
+each dependent the landing carried along, left where it stands, found landed
+or, under `--retire`, recorded as landing into the target. A landing run
 in a workweave without `--retire` ends with one line naming the workweave that
 remains, where it is, and the two ways it ends: `rwv workweave delete <name>`,
 or landing with `--retire`.
@@ -379,10 +428,25 @@ prints the same list. `--continue --json` emits the same envelope with a
 `resumed` field naming the phase the stopped landing had reached; a value past
 `replay` leaves `outcomes` empty. A resumed landing lists `left_behind` again,
 in text and under `--json`. `reports` holds each move the landing reported as
-it made it: a receiving branch it `created`, a member that `followed`, a
-`re-pinned` member, and `taken-in`, the target's upstream it took in (`from`,
-`to`, the upstream's `commits`, each pin it changed in `pins` with `backward`,
-and each entry in `member_changes`); a resumed landing reports them again.
+it made it: a receiving branch it `created`; a member that `followed`; a range
+`merged` by a merge commit under a rebasing setting; a branch `rebased`, and a
+dependent's branch `carried` along, each with the tip it `was` and the
+`restore_point` holding it; a pin `remapped` where a replayed project commit
+pinned a commit the rebase dropped; a checkout `relocked`, recorded in place of
+the pin the source's lock committed; a `re-pinned` member; a checkout
+`refreshed` where something outside it moved its branch forward; and
+`taken-in`, the target's upstream it took in (`from`, `to`, the upstream's
+`commits`, each pin it changed in `pins` with `backward`, and each entry in
+`member_changes`); a resumed landing reports them again.
+
+`members` lists the member checkouts a dropped entry pruned (`pruned`) or could
+not prune (`prune-refused`). A `prune-refused` record carries `refused`, each
+state the checkout was judged in that refused the removal, with that state's
+choices, or the `refusal` token when the removal was refused on a condition, and
+the full `message`. Its checkout is left on disk with no manifest naming it: the
+landing still completes and clears its op record, then exits 1, so `rwv abort`
+does not apply; `rwv member remove <path> --delete` removes it once nothing the
+refusal named stands.
 
 Schema:
 
@@ -394,6 +458,8 @@ Schema:
 - `3` — the landing completed and the workweave was retired, and the deletion
   rule kept at least one of its branches. `survivors` lists each with its
   `repo`, `branch`, `reason` and `detail`.
+- `1` — the landing completed with a member checkout it could not prune
+  (`prune-refused` under `members`).
 - non-zero — a refusal, or a phase stopped with its op record kept.
 
 ## Examples
