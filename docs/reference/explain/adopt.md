@@ -102,11 +102,17 @@ rwv abort
 - `adopt-shared-member` — a project staying in the other weave lists a member;
   adopt both in one run.
 - `adopt-pool-occupied` — the member's path here holds another repository, or a
-  directory no project declares.
+  directory no project declares. Where the path is another member here, a
+  clone of a different url than the incoming one, one path cannot hold both:
+  `rwv -C <other weave> member place <path> --project <project>` moves the
+  incoming member to where its url places it, then adopt again.
 - `adopt-pool-differs` — the incoming clone holds something this weave's clone
   lacks.
 - `clone-topology` — a workweave links to an incoming clone this weave's clone
   stands in for; land and retire it first.
 - `adopt-workweave-unverified` — a listed workweave does not verify; run `rwv -C
-  <other weave> doctor --fix` first.
+  <other weave> doctor --fix` first. Where its registered directory is gone, run
+  `rwv doctor --fix` inside it if it moved, which records it where it stands, or
+  `rwv -C <other weave> workweave delete <name> --project <project>` if it is
+  gone; then adopt again.
 - `op-in-progress` — an operation holds one of the weaves or workweaves.

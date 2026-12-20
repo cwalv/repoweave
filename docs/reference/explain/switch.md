@@ -91,7 +91,7 @@ left where it was with its choices. `--detach` prints `detached at <rev>`.
 
 - `0` — the workspace is on the branch (or detached) and the members are aligned.
 - non-zero — a refusal, listing every repo judged, or a branch whose `rwv.toml`
-  needs `rwv doctor --fix` before its members can move.
+  needs `rwv doctor --migrate` before its members can move.
 
 ## Examples
 
@@ -125,5 +125,6 @@ rwv switch --detach v1.2.0
   would overwrite, or an uncommitted `rwv.toml` or `rwv.lock`.
 - *name no-such-branch* — the project repo has no such branch, locally or on a
   remote as last fetched.
-- *unparseable-project here* — the branch's `rwv.toml` uses keys an earlier
-  release wrote; the project repo is on it, the members are not moved.
+- *unmigrated member-keys* — the branch's `rwv.toml` uses keys an earlier
+  release wrote; the project repo is on it, the members are not moved;
+  `rwv doctor --migrate` rewrites the file.

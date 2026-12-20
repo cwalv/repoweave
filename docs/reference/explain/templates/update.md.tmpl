@@ -90,6 +90,11 @@ detached because its branch is checked out in another workspace carries the
 fact `checkout`, naming where; the branch is never moved, and no clone is
 detached from a branch only the primary holds.
 
+A project repo that is detached, in a workspace not made detached by `rwv
+switch --detach`, refuses `update` as `alignment` `project detached`, as it
+refuses `update --remote`; `rwv switch <branch>` or `rwv branch create`
+leaves it.
+
 ### Which clones move
 
 A clone moves by the VCS's branch switch, which keeps the commits of the branch
@@ -116,8 +121,9 @@ After an update that aligned every member, the workspace records the branch it
 aligned for, the entries it aligned it by and the branch's record. A record
 that differs from the one the workspace last saw, and that this workspace did
 not write, is reported first as `target` `record changed`, with the old and the
-new value; storing the new one accepts it, so `rwv sync`, which refuses on such
-a change, then takes in the new target. It is the workspace's own state,
+new value; a run that stores state accepts it, printing the report once without
+choices and `rwv update: accepted the new record of '<branch>'` on stderr, so
+`rwv sync`, which refuses on such a change, then takes in the new target. It is the workspace's own state,
 kept beside the project repo's other private state and written only when it
 changes. A file that cannot be read or does not parse reads as though it were
 absent, is said so, and is written again by the next full update. A run narrowed
@@ -232,7 +238,7 @@ stay out of the commit and as they are, recorded for the next commit or not, nam
 rwv update [--project <name>] [--role <role>]...
            [--repo <selector>]... [-j <n>] [--json] [--no-materialize]
 rwv update --remote [--dirty] [--commit [-m <MSG>]]
-           [--merge-upstream] [--reset-to-upstream <repo>]...
+           [--merge-upstream] [--reset-to-upstream <repo>[:<branch>]]...
            [--project <name>] [--role <role>]... [--repo <selector>]...
            [-j <n>] [--json] [--no-materialize]
 rwv update --remote --continue
@@ -242,14 +248,17 @@ rwv update --remote --continue
   record the advanced tips in the lock, instead of aligning to the lock.
 - `--merge-upstream` — with `--remote`: merge each acted-on member branch that
   has diverged from its upstream. A member branch that a commit of the project
-  branch's unpushed range declares, which `push` publishes, is merged too, as
-  refs, where it is checked out nowhere; the lock records nothing of it. A
+  branch's unpushed range declares, which `push` publishes, is merged too when
+  named `--repo <repo>:<branch>`, as refs, where it is checked out nowhere; the
+  lock records nothing of it. A
   path the member declares derived (`<path> merge=rwv-ours`) that both sides
   changed takes the upstream's version, as a rebase onto the upstream would.
-- `--reset-to-upstream <repo>` — with `--remote`: move that member's branch to
-  its upstream, keeping the tip it leaves in a restore point, and likewise each branch
-  of it that a commit of the unpushed range declares and no checkout holds.
-  Repeat per repo.
+- `--reset-to-upstream <repo>` — with `--remote`: move the branch this
+  workspace expects for that member to its upstream, keeping the tip it leaves
+  in a restore point. `<repo>:<branch>` moves that one other branch instead,
+  which a commit of the project branch's unpushed range declares and no
+  checkout holds, as refs. The bare form moves no other branch. Repeat per
+  repo.
 - `--continue` — with `--remote`: resume the update a conflict stopped.
 - `--allow-conflict-markers <path>` — with `--continue`: accept the
   conflict-marker lines a file marked resolved holds in this path of a repo, as

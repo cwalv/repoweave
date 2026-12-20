@@ -75,10 +75,13 @@ consequences:
 
 1. A hand edit of a pin is read as the previous pin: the next `lock` moves it
    forward to where the checkout is, or refuses to move it backward.
-2. Lock conflicts across workweaves are never meaningful: after any merge,
-   the correct lock is the record of the post-merge tips. `rwv sync`
-   encodes this by excluding the lock from the merge phase and regenerating
-   it in Phase 3.
+2. A merge of two locks takes each pin three ways against the merge base's
+   lock, through the lock merge driver that `rwv init` and `rwv clone` install
+   (`rwv doctor` reports its absence as `missing-lock-merge-driver`). A pin
+   both sides moved to different commits is left between conflict markers,
+   and the lock is then `edits` `lock unresolved`: every project verb refuses
+   until you resolve it to the pins you mean and mark it resolved. `rwv sync`
+   and `rwv land` hold the driver and settle the lock themselves.
 
 ### When to run `lock`
 
@@ -123,7 +126,13 @@ every repo tip matches the lock.
 
 ```
 rwv lock [--dirty] [--repo <selector>]... [--commit [-m <MSG>]] [--project <name>]
+rwv lock --merge-driver <BASE> <OURS> <THEIRS>
 ```
+
+- `--merge-driver <BASE> <OURS> <THEIRS>` — plumbing that git runs as the lock
+  merge driver: it merges the pins of the three files three ways and writes the
+  result over OURS. A merge it cannot settle writes both locks between conflict
+  markers over OURS and exits 1.
 
 - `--dirty` — skip the uncommitted-changes check. By default, `lock` refuses
   to record any repo with uncommitted changes to tracked files (recorded

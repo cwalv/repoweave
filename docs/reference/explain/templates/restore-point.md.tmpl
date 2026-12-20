@@ -21,6 +21,8 @@ Restore points are made by:
   `<branch>/aborted`, and the working copy it discards in a checkout in the
   checkout's one slot `<branch>/aborted-working-copy`; the next abort that
   keeps something there overwrites the slot;
+- `rwv sync` and `rwv land`, which keep the old tip of a branch they rebase,
+  marked `rebased`, until the operation has finished;
 - `rwv fetch`, which keeps the old tip of a remote-tracking branch the remote
   rewrote, marked `superseded`, so work built on it stays reachable and is not
   counted as unpushed;
@@ -30,8 +32,11 @@ Restore points are made by:
 A restore point is named `<branch>/<id>`: the branch it backs up (`HEAD` for a
 detached HEAD) and an id that begins with the mark, if it has one, and ends
 with the abbreviated id of the commit it holds. Making the same restore point twice
-names the same one. An abort slot's id is its mark alone. It stays until it is dropped — no verb drops one on its
-own, and nothing but `rwv restore-point` does.
+names the same one. An abort slot's id is its mark alone. It stays until it is dropped. No verb drops one of its own accord, with these
+exceptions: a `rebased` restore point that a `sync` or `land` made is dropped
+by that operation once its rebased commits hold the work, and by `rwv abort`
+once the branch is back at its tip; an abort's slot is overwritten by the next
+abort that keeps something there. Nothing else but `rwv restore-point` drops one.
 
 ### What `list` shows
 
@@ -58,8 +63,8 @@ the locks that pin it, and nothing is dropped. The ways out are the ones it
 prints: publish the work (`rwv push`), or publish the commit under a branch name
 you choose so a branch reaches it, then drop.
 
-`drop` and `prune` also refuse while an operation is in progress (`rwv abort`
-or `--continue` first); `list` does not.
+`drop`, `prune` and `restore` also refuse while an operation is in progress
+(`rwv abort` or `--continue` first); `list` and `show` do not.
 
 `drop` refuses a restore point that is the only home of versions rwv kept for
 you, such as edits set aside, naming `--dropping-kept-versions`, the spelling
