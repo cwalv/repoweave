@@ -29,8 +29,13 @@ rwv member add <url>              # works — workspace context resolves
 Running `rwv init` in a non-empty, non-workspace directory is refused with a
 clear error naming the state and the corrective action.
 
-If CWD is already a workspace, `init` skips the bootstrap and creates the
-project directory inside the existing workspace.
+If CWD is the root of a weave, `init` skips the bootstrap and creates the
+project directory inside it. Anywhere else inside a weave, a subdirectory or a
+workweave, `init` refuses (`init-inside-weave`) and prints
+`rwv -C <primary> init <name> --history <h>` to add the project to the primary
+weave, or the command to run from an empty directory outside any weave to start
+a new one. A name inside an existing project's directory refuses
+(`nested-project-name`).
 
 ### New-project form (`rwv init <name> --history <h>`)
 
@@ -69,7 +74,7 @@ project is not activated.
 ## Invocation
 
 ```
-rwv init <name> --history <linear|merge|ff-only> [--provider <registry/owner>] [--no-activate]
+rwv init <name> --history <linear|merge|ff-only> [--provider <registry/owner>] [--no-activate] [--adopt-project-repo]
 ```
 
 - `<name>` — project name. Creates `projects/<name>/` as a new repository (for git, `git init`) with a
@@ -82,11 +87,18 @@ rwv init <name> --history <linear|merge|ff-only> [--provider <registry/owner>] [
 - `--adopt-project-repo` — make the repository already at
   `projects/<name>`, which holds no `rwv.toml`, the project: write the skeleton
   `rwv.toml` and the lock merge driver's attribute line into it and commit
-  them, as `rwv clone --init-manifest` does for a cloned one.
+  them, as `rwv clone --init-manifest` does for a cloned one. It prints
+  `Made the repository at <dir> project '<name>'` in place of the
+  `Initialized project` line. It refuses (`inapplicable-flag`) a directory that
+  holds no repository and one whose repository already has an `rwv.toml`, and a
+  repository whose `rwv.lock` a newer rwv wrote (`unparseable-project`).
 - `--provider <registry/owner>` — configure a git remote for the new project
   repo. Format: `<registry>/<owner>` (e.g., `github/myorg`). The remote URL
   is derived from the named registry. Known registries: `github`, `gitlab`,
-  `bitbucket`.
+  `bitbucket`, `local`. `local` names no repository from an owner and a name
+  alone, so `--provider local/<owner>` refuses (`provider-cannot-mint-url`).
+  A remote is set later with `rwv member set-url projects/<name> <url>`, which
+  records it as the project repo's url remote.
 
 Run `rwv init --help` for the full clap surface.
 
@@ -107,7 +119,7 @@ A hook whose tool is not on `PATH` is skipped with its `tool-missing` warning.
 - `0` — project created and committed, and activated when no project was
   active.
 - non-zero — CWD is a non-empty non-workspace directory; project already
-  exists at `projects/<name>/`; the provider registry is unknown; no commit
+  exists at `projects/<name>/`; CWD is inside a weave but is not its root; the provider registry is unknown; no commit
   author is configured; the commit failed; or activation returned
   an error.
 
@@ -141,14 +153,26 @@ rwv init my-lib --history linear --provider github/myorg
 - *`rwv init` requires either an existing workspace or an empty directory* —
   CWD contains files but is not a repoweave workspace. Run `rwv init` in a
   fresh empty directory, or `cd` into an existing workspace.
-- *project '<name>' already exists at projects/<name>/* — a project directory
-  with this name already exists. Choose a different name or remove the
-  existing directory. A second `init` of the same name changes and commits
+- *cannot create project '<name>'* (`project-dir-occupied`) — `projects/<name>/`
+  is already there. When it is a repository holding no `rwv.toml`, the refusal
+  names `rwv init <name> --history <h> --adopt-project-repo`, which makes that
+  repository the project; otherwise choose another name, or work in the project
+  that is already there. A second `init` of the same name changes and commits
   nothing.
+- *inside a weave* (`init-inside-weave`) — CWD is a subdirectory of a weave or
+  a workweave. Run `rwv -C <primary> init <name> --history <h>` to add the
+  project to the primary weave, or run `init` from an empty directory outside
+  any weave.
+- *`projects/<enclosing>/` is already a project* (`nested-project-name`) —
+  `<name>` places the project below another project's directory, where rwv would
+  never list it. Choose a name outside it.
 - *no author is configured for that commit* — `init` commits what it writes;
   configure the author name and email it prints, then run it again. Nothing
   was written.
 - *invalid --provider format '...', expected 'registry/owner'* — the
   `--provider` argument must be `<registry>/<owner>` (e.g., `github/myorg`).
-- *unknown registry '...'* — the registry name is not one of `github`,
-  `gitlab`, `bitbucket`.
+- *unknown registry '...'* (`unknown-registry`) — the registry name is not one
+  of `github`, `gitlab`, `bitbucket`, `local`.
+- *'local' cannot name a repository* (`provider-cannot-mint-url`) — create the
+  project without `--provider`, then run `rwv member set-url projects/<name>
+  <url>` once the repository exists.

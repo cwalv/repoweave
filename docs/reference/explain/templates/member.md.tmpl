@@ -22,7 +22,7 @@ so the resulting files can be committed alongside the `rwv.toml` change.
 rwv member add <url> [--role <role>] [--no-recurse-submodules] [--project <name>] [--no-materialize]
 rwv member add <path> --adopt [--role <role>] [--no-recurse-submodules] [--project <name>] [--no-materialize]
 rwv member add <creation-address> --new [--param <name>=<value>]... [--params-json <json>] [--role <role>] [--no-recurse-submodules] [--project <name>] [--no-materialize]
-rwv member remove <path> [--delete] [--delete-shared-clone] [--project <name>] [--no-materialize]
+rwv member remove <path> [--delete [--delete-shared-clone] [--discard-unpublished]] [--project <name>] [--no-materialize]
 rwv member set-role <repo> <role> [--project <name>] [--no-materialize]
 rwv member set-recurse-submodules <repo> <true|false> [--project <name>] [--no-materialize]
 rwv member pin <repo> <rev> [--commit] [--project <name>]
@@ -34,14 +34,43 @@ rwv member move <repo>... --to <project> [--project <name>] [--no-materialize] [
 rwv member move --continue [--abandon-interrupted] [--json]
 ```
 
-Every member verb commits its own change and nothing else: another uncommitted
-edit to `rwv.toml` stays uncommitted. `member set-branch` has two meanings with
-two spellings: without `--new` the branch must exist (else `name`
-`no-such-branch`, naming `rwv fetch` and `--new`); with `--new` it must exist
-nowhere (else `name` `exists`) and is created at the pin or at `--at`. Entry
+Every member verb but `member pin` commits its own change and nothing else:
+another uncommitted edit to `rwv.toml` stays uncommitted. `member pin` writes
+`rwv.lock` and commits it only with `--commit`. Every member verb refuses a
+project whose `rwv.lock` is unreadable or written by a newer rwv, with the
+remedy in the refusal.
+
+`member set-branch <repo> <branch>` declares the branch the member follows and
+pins it at that branch's tip, and has two meanings with two spellings: without
+`--new` the branch must exist (else `name` `no-such-branch`, naming `rwv fetch`
+and `--new`); with `--new` it must exist nowhere (else `name` `exists`) and is
+created at the pin or at `--at`. A `--new` naming the branch the entry already
+declares changes nothing in the entry. Without `--new`, `--at <rev>` pins the
+member at that commit of the branch instead of its tip, and refuses (`pin` `not
+on declared branch`) when the branch does not reach it. For an owned or fork
+member of a feature, `--at` refuses (`inapplicable-flag`): its pin stays on the
+feature's branch and only its entry changes. A name that reads as a commit id
+(`name` `a revision`), as a release tag, as a reserved name (`name`
+`reserved`) or as a feature branch (`name` `feature`) refuses. `--url <url>`
+sets the member's url as `member set-url` does, in the same commit. Entry
 changes are reported as `member-changed` until the push branch carries them.
+
+`member set-url <repo> <url>` changes the member's url in the entry and the
+lock, and relinks the branch the member sits on to the remote at the new url.
+The relink waits for a fetch when the new remote's copy of the branch is not yet
+fetched, and says so, naming `rwv fetch`; it refuses (`push-branch`) when the
+branch and the new remote's copy have each moved. With no clone on disk it
+says `rwv update` clones it.
 `member set-url projects/<name> <url>` records the remote at the url as the
 project repo's url remote, adding the remote when the repo has none for it.
+
+`rwv member move <repo>... --to <project>` moves the entries and their pins
+from the project it runs against into another, as two commits in the two
+project repos, and leaves each clone where it is. `rwv abort` puts both
+commits back. It refuses a name that is not a member of the source project
+(`repo-not-in-manifest`), a member the destination already lists
+(`repo-already-in-project`), a `--to` that names the source project, and a
+command that names no member. A stop is resumed with `--continue`.
 
 `rwv member move --continue --abandon-interrupted` ends each write the move
 began that a kill or a failed step cut short and that can no longer be
@@ -60,14 +89,18 @@ placement it changes nothing. Either way the clone is left holding a remote at
 the entry's url, added beside the old one when it has none, so `member set-url`
 then `member place` is a whole rename. It runs in the primary weave and refuses a path
 another entry or clone holds, a url that places nowhere, and a clone workweaves
-hold worktrees of.
+hold worktrees of, or an entry another project lists too (`shared-clone-referenced`:
+move it there first or remove it from that project). It commits as `member move
+<repo>`.
 `member split-branch <repo>...` keeps commits only the checked-out declared
 branch holds off a member branch other live weave branches declare too, such
-as `main`, where a commit made while this branch is checked out lands. Each
+as `main`, where a commit made while this branch is checked out lands. It acts
+on owned and fork members of a declared workspace; `rwv lock` and `rwv status`
+print the line that runs it where a member carries such commits. Each
 named member is given a branch named after the checked-out branch at its
 checkout's commit (a branch of that name the commit already holds, checked out
 nowhere, is moved forward to it), switched onto it, declared in its entry and
-pinned, in one commit. The shared branch goes back to the newest commit
+pinned, each member in its own commit. The shared branch goes back to the newest commit
 something else holds (its upstream as last fetched, the committed pin, or a
 live lock's pin), and its old tip stays reachable from the new branch.
 `rwv push` then publishes the new branch, and `rwv switch` between the
@@ -78,14 +111,16 @@ holds on a shared branch, or splitting it would mean guessing, because those
 commits do not all sit after what something else holds, a branch of the new
 name holds commits the checkout lacks or is checked out elsewhere, the shared
 branch is checked out in another workspace, or a remote's copy of the shared
-branch already holds commits no lock pins, which moving it back would rewrite.
+branch already holds commits no lock pins, which moving it back would rewrite. A member with
+nothing to split needs nothing: `rwv lock --commit` records its commits where they are.
 `rwv member set-branch <m> <branch> --new --at <rev>` gives a member a branch
 of its own and leaves the shared one as it is.
 `member add` of a registered member refuses a `--role` or
 `--no-recurse-submodules` that disagrees with the entry, naming the setter.
 
-Every form takes `--project <name>` to operate on that project rather than the
-active one (this does not change `.rwv-active`) and `--no-materialize` to skip
+Every form but `member pin` takes `--no-materialize`, and every form takes
+`--project <name>` to operate on that project rather than the
+active one (this does not change `.rwv-active`); `--no-materialize` skips
 the integration install hooks (`npm install`, `uv sync`, `cargo fetch`, …) of
 the regeneration it runs at primary; `rwv materialize` runs them later. Inside
 a workweave the hooks are skipped either way.
@@ -181,8 +216,10 @@ file://<absolute path>` to clone from a local remote, and `rwv member add --adop
 `--new` is expected to be rare. The common path is to create the repo with
 the registry's own tools (a forge's web UI, `gh`/`glab`, or `mkdir` + `git
 init` for a local one) and then run a plain `rwv member add <url>`, which already
-works for anything `placement` covers. `--new` is a secondary convenience for
-when that isn't done yet.
+works for anything `placement` covers. A repo just created on a forge has no
+branch yet, so that add refuses (`no-remote-default-branch`) until a commit is
+published there and recorded as the remote's default branch; the refusal prints
+the commands. `--new` is a secondary convenience for when that isn't done yet.
 
 With `--new`, the positional argument is a **creation address**, not a URL or
 a path — a bare registry name (`local`), or a three-segment shorthand
@@ -370,9 +407,15 @@ rwv member add local --new --params-json '{"root": "/srv/repos", "owner": "myorg
 - *foreign clone at placement* (`foreign-clone-at-placement`) — the URL's
   placement already holds a clone of a different repository; register it with
   `--adopt`, or move it aside.
+- *no remote default branch* (`no-remote-default-branch`) — the remote has no
+  branch, or no default branch is recorded for it. Commit and publish a branch
+  there, then record it as the remote's default branch, as the refusal prints.
 - *clone failed* — network error or authentication problem; inspect git output.
-- *manifest parse failure* — `rwv.toml` could not be loaded; verify the file
-  is valid TOML.
+- *project cannot be loaded* (`unparseable-project`) — `rwv.toml` holds a key
+  this rwv does not take, a typo or a newer rwv's key, or `rwv.lock` is
+  unreadable or written by a newer rwv. `rwv doctor --fix --drop-unknown-keys`
+  removes the unknown keys; `rwv explain unparseable-project/unknown key`
+  serves the page.
 - *missing creation parameter* — `--new` and a required parameter (see the
   table above) was not supplied by the address, `--param`, or `--params-json`.
 - *duplicate creation parameter* — the same parameter name arrived through
@@ -439,7 +482,15 @@ Every guard runs before the manifest is written, so a refused delete leaves
 - before that question, the clone's remotes, and each submodule's, are
   fetched, so it is asked of the remotes as they are; a remote that does not
   answer refuses (`remotes-unconfirmed`), and `rwv member remove <path>`
-  without `--delete` removes the member and keeps the clone.
+  without `--delete` removes the member and keeps the clone. For a remote gone
+  for good, `--discard-unpublished` removes the clone judged against the remote
+  as last fetched.
+
+`--discard-unpublished` removes the clone with what its stores, nested ones
+included, hold that no remote is confirmed to have, a remote that does not
+answer counting as having nothing more than it last gave. Each such thing is
+listed before the clone goes. No restore point is kept, because it would go
+with the store.
 
 A local branch whose commits a remote reaches holds nothing alone, so it does
 not refuse the delete: its name and the upstream configured for it go with
@@ -458,6 +509,10 @@ tree.
   `--delete` deletes" above).
 - `--delete-shared-clone` — delete the clone even when another project still
   references it. Requires `--delete`.
+- `--discard-unpublished` — with `--delete`, remove the clone even when it
+  holds work no remote is confirmed to have (see "What `--delete` deletes").
+  The two refusals above, `dropped-repo-has-unique-commits` and
+  `remotes-unconfirmed`, print the line that spells it.
 
 ### Output
 
@@ -526,12 +581,13 @@ rwv member remove github/myorg/old-repo --delete --delete-shared-clone
   with `rwv status`.
 - *uncommitted changes* or *unique commits* — `--delete` would lose work,
   a restore point's included. Commit and push it, or discard it (`rwv restore-point drop`
-  for a restore point), then re-run.
+  for a restore point), then re-run; or remove the clone with it by adding
+  `--discard-unpublished`.
 - *another project references this path; refusing --delete without
   --delete-shared-clone* — the clone is shared. Verify the other project and
   use `--delete-shared-clone` only when safe.
-- *manifest parse failure* — `rwv.toml` could not be loaded; verify the file
-  is valid TOML.
+- *project cannot be loaded* (`unparseable-project`) — as for `member add`:
+  `rwv doctor --fix --drop-unknown-keys` removes keys `rwv.toml` does not take.
 
 ## `rwv member set-role`
 
@@ -705,8 +761,9 @@ Then, in order:
    the tip again.
 4. With `--commit`, the lock is committed.
 
-A workspace that holds no checkout of the member gets the pin only; `rwv
-update` creates the checkout at it. A detached workspace refuses.
+A workweave that holds no worktree of the member gets the pin only; `rwv
+update` creates the worktree at it. In the primary weave, a missing clone
+refuses, naming `rwv update`. A detached workspace refuses.
 
 ### Exit codes
 

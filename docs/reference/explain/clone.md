@@ -44,12 +44,18 @@ placed every member at its pin.
 ## Invocation
 
 ```
-rwv clone <source> [--init-manifest --history <linear|merge|ff-only>] [--allow-non-empty-dir] [--role <role>...] [--repo <selector>...]
+rwv clone <source> [<dir>] [--init-manifest --history <linear|merge|ff-only>] [--allow-non-empty-dir] [--role <role>...] [--repo <selector>...]
           [-j <N>] [--json] [--no-materialize]
 ```
 
 - `<source>` — full clone URL (`file://` for a local remote) or
   `<registry>/<owner>/<repo>` shorthand.
+- `<dir>` — the directory to make the weave in, created when absent. Omitted,
+  the weave is made in the working directory itself, not in a new directory
+  named after the project. A directory holding anything is refused
+  (`occupied-bootstrap-dir`): a weave root is told to clone another project into
+  it with `rwv -C <dir> clone <source>`, and any other occupied directory is
+  made the weave only with `--allow-non-empty-dir`.
 - `--init-manifest` — the repository holds no `rwv.toml` (an empty one
   included): write the skeleton `rwv.toml` and the lock merge driver's
   attribute line, commit those and nothing else as one commit (the first, for an
@@ -58,7 +64,7 @@ rwv clone <source> [--init-manifest --history <linear|merge|ff-only>] [--allow-n
 - `--history <linear|merge|ff-only>` — required with `--init-manifest`, and
   only with it: the top-level `history` the written `rwv.toml` records, as
   `rwv init --history` takes it.
-- `--allow-non-empty-dir` — clone into a non-empty directory that is not
+- `--allow-non-empty-dir` — make the weave in a non-empty directory that is not
   already a workspace (normally an error).
 - `--role <role>` / `--repo <selector>` — clone only the members they name,
   for this run (useful when mirrors are offline). A member left out is not
@@ -98,10 +104,15 @@ whatever `-j` is:
 
 `outcomes` lists the repos sorted by repo path, however the workers finished.
 Each record has the shape: `path` (manifest-relative), `absolute_path`
-(on-disk), `status` (`ok` / `skipped` / `failed`), `message` (human-readable
-detail; absent for `ok`, present for `skipped` and `failed`), and, on a
-`failed` record whose cause is a refusal, `refusal`: its token, which `rwv
-explain <token>` resolves.
+(on-disk), `status` (`ok` / `failed`), `message` (human-readable detail;
+absent for `ok`, present for `failed`), and, on a `failed` record whose cause
+is a refusal, `refusal`: its token, which `rwv explain <token>` resolves. A
+record carries `moved_from`, the branch the checkout was moved off, when it
+was neither a declared branch nor named after a recorded weave branch, and
+`facts`, what holds for the member in its expected state, such as the branch
+it would sit on being checked out in another workspace. The envelope's
+`resolution` names the weave root, the workweave when there is one, and the
+project; it is absent when no project is resolved.
 
 `left` lists the members the clone completed without a commit to place them
 at, one record each: `path`, `axis` (`pin`), `state` (`none` or `unreachable`)
@@ -192,8 +203,12 @@ rwv clone github/owner/myproject --json | jq -r '.left[].path'
 
 - *cannot clone project 'X': projects/X already exists* — if that is the
   project you meant, `rwv update --project X` brings up its members in place;
-  otherwise run `rwv clone <source>` in an empty directory, which becomes a
-  weave of its own.
+  otherwise run `rwv clone <source> <dir>` with a new or empty directory, which
+  becomes a weave of its own.
+- *`<dir>` is a weave already* and *`<dir>` is not empty*
+  (`occupied-bootstrap-dir`) — the first names `rwv -C <dir> clone <source>`,
+  which adds the project to that weave; the second asks for a new or empty
+  directory, or `--allow-non-empty-dir`.
 - *`<source>` holds no `rwv.toml`, so it is not a project* (`not-a-project`) —
   the repository is not a project. Nothing was left on disk; the line it
   prints, `rwv clone <source> --init-manifest --history <linear|merge|ff-only>`,
