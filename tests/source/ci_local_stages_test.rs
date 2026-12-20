@@ -1819,7 +1819,8 @@ fn tier_and_stages_together_are_refused_naming_both() {
             "{stderr}"
         );
         assert!(
-            stderr.contains("Usage: ") && stderr.contains("--tier=fixup|docs|seat|release | --stages="),
+            stderr.contains("Usage: ")
+                && stderr.contains("--tier=fixup|docs|seat|release | --stages="),
             "{stderr}"
         );
         assert!(
