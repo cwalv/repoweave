@@ -1,6 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod dependent_choices_test;
 mod git_spawns_test;
 mod post_op_align_test;
 mod records_invariant_test;

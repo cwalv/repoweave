@@ -280,14 +280,11 @@ pub(crate) fn judge_dependents(
     if dependents.is_empty() {
         return Ok(());
     }
-    let label = format!(
-        "{}/{}",
-        crate::workspace::PROJECTS_DIR,
-        project_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-    );
+    let project = project_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let label = format!("{}/{project}", crate::workspace::PROJECTS_DIR);
     let store = crate::records::Store::open(vcs, views, project_dir)?;
     let target = crate::records::BranchName::parse(vcs, branch)
         .ok()
@@ -303,6 +300,12 @@ pub(crate) fn judge_dependents(
                 .subject(&dependent)
                 .listing([format!("{dependent} lands into {branch}")])
                 .dependent(vcs, views, project_dir, &dependent, target.as_deref())
+                .bind(
+                    "<ww>",
+                    dependent
+                        .strip_prefix(&format!("{project}--"))
+                        .unwrap_or(&dependent),
+                )
                 .judge(vcs),
         );
     }

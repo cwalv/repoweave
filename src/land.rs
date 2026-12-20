@@ -1054,6 +1054,7 @@ pub fn judge(
             &stack,
             &repos,
             landing.target.as_str(),
+            false,
             "land",
             None,
             report,

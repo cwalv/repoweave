@@ -334,7 +334,7 @@ src/stack.rs	(untokened:owed)	-	1
 src/stack.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	2
 src/stack.rs	protected declared	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/stack.rs	target dependent checked out elsewhere	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/stack.rs	target dependent lacks the tip	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/stack.rs	target dependent lacks the tip	tests/scenario/dependent_choices_test.rs	1
 src/stack.rs	target dependent moved mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/stack.rs	target dependent on another machine	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/stack.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1

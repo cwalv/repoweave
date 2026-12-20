@@ -2350,7 +2350,12 @@ impl State {
                     ),
                 ],
                 offers: &[Form::C2UpdateRemote, Form::C12Declared],
-                verb_offers: &[("sync", Form::C35), ("land", Form::C35)],
+                verb_offers: &[
+                    ("sync", Form::C35),
+                    ("land", Form::C35),
+                    ("sync", Form::OpenWorkweave),
+                    ("land", Form::OpenWorkweave),
+                ],
             },
             Self::ProtectedDeclaredMode => &StateRow {
                 axis: Axis::Protected,
@@ -2432,8 +2437,11 @@ impl State {
                          where it stands",
                     ),
                 ],
-                offers: &[Form::C35, Form::C35Retire],
-                verb_offers: &[],
+                offers: &[Form::C35, Form::C35Retire, Form::OpenWorkweave],
+                verb_offers: &[
+                    ("branch delete", Form::RetargetDependent),
+                    ("workweave delete", Form::RetargetDependent),
+                ],
             },
             Self::TargetDependentLacksTip => &StateRow {
                 axis: Axis::Target,
@@ -2453,7 +2461,7 @@ impl State {
                     When("land", "where it would rebase this branch; nothing moves"),
                 ],
                 offers: &[Form::C36Dependent, Form::C35, Form::OpenWorkweave],
-                verb_offers: &[],
+                verb_offers: &[("sync", Form::MergeTargetIn)],
             },
             Self::TargetDependentCheckedOut => &StateRow {
                 axis: Axis::Target,
@@ -2478,7 +2486,7 @@ impl State {
                     Form::C16WorkweaveDelete,
                     Form::LostRace,
                 ],
-                verb_offers: &[],
+                verb_offers: &[("sync", Form::MergeTargetIn)],
             },
             Self::TargetDependentOnAnotherMachine => &StateRow {
                 axis: Axis::Target,
@@ -2494,7 +2502,7 @@ impl State {
                     When("land", "where it would rebase this branch; nothing moves"),
                 ],
                 offers: &[Form::C35],
-                verb_offers: &[],
+                verb_offers: &[("sync", Form::MergeTargetIn)],
             },
             Self::TargetDependentMovedMidOperation => &StateRow {
                 axis: Axis::Target,
@@ -2875,6 +2883,8 @@ pub enum ChoiceId {
     NameLandedOn,
     MergeBranchIn,
     WorkInFeature,
+    MergeTargetIn,
+    RetargetDependent,
 }
 
 /// A choice's id, as `--json` and the page print it (none for a choice the
@@ -3305,6 +3315,17 @@ impl ChoiceId {
                 phrase: "do the work in a feature onto this branch, which lands into it",
                 keeps_work: "creates only",
             },
+            Self::MergeTargetIn => &ChoiceRow {
+                id: None,
+                phrase: "merge `<T>` in for this run instead: a merge commit rewrites nothing, \
+                         so every dependent stays as it stands",
+                keeps_work: "merges only; `rwv abort` undoes it",
+            },
+            Self::RetargetDependent => &ChoiceRow {
+                id: None,
+                phrase: "record `<dep>` as landing into `<T>` instead",
+                keeps_work: "records only, and refuses where `<dep>` holds work `<T>` lacks",
+            },
             Self::FollowSubmodule => &ChoiceRow {
                 id: None,
                 phrase: "move each listed submodule to the commit its member records",
@@ -3616,6 +3637,8 @@ pub enum Form {
     NameLandedOn,
     MergeBranchIn,
     WorkInFeature,
+    MergeTargetIn,
+    RetargetDependent,
 }
 
 /// A form's choice, steps and Where, and whether its verb has shipped.
@@ -3643,7 +3666,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 137] = [
+    pub const ALL: [Form; 139] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3775,6 +3798,8 @@ impl Form {
         Self::NameLandedOn,
         Self::MergeBranchIn,
         Self::WorkInFeature,
+        Self::MergeTargetIn,
+        Self::RetargetDependent,
         Self::StashUnreadDrift,
         Self::UnmarkThenStashUnreadDrift,
         Self::TakeFilesAsEdits,
@@ -4532,6 +4557,18 @@ impl Form {
                 at: W::Here,
                 shipped: true,
             },
+            Self::MergeTargetIn => &FormRow {
+                choice: C::MergeTargetIn,
+                steps: &[Rwv("rwv sync --from <T>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::RetargetDependent => &FormRow {
+                choice: C::RetargetDependent,
+                steps: &[Rwv("rwv branch set-mode <dep> feature --target <T>")],
+                at: W::Any,
+                shipped: true,
+            },
             Self::FollowSubmodule => &FormRow {
                 choice: C::FollowSubmodule,
                 steps: &[Do(Action::FollowNested(&["<paths>"]))],
@@ -5129,7 +5166,8 @@ impl Judging {
 
     /// A branch whose record lands into the judged one: its bindings, and the
     /// workspace holding it where its choices run. One checked out nowhere has
-    /// no workspace for the choices that run there, so they are left out.
+    /// no workspace for the choices that run there, so they are left out and
+    /// opening it is offered; one checked out somewhere is not opened again.
     pub fn dependent(
         mut self,
         vcs: &dyn Vcs,
@@ -5143,11 +5181,16 @@ impl Judging {
             Some(target) => self = self.bind("<T>", target),
             None => self.without.push(ChoiceId::C12),
         }
-        let workspace = views
+        let holders = views
             .store(vcs, project_dir)
             .map(|view| view.holders(&crate::vcs::RawRefName::new(dependent)))
-            .ok()
-            .and_then(|held| held.into_iter().next())
+            .unwrap_or_default();
+        if !holders.is_empty() {
+            self.without.push(ChoiceId::OpenIt);
+        }
+        let workspace = holders
+            .into_iter()
+            .next()
             .and_then(|checkout| Some(checkout.parent()?.parent()?.to_path_buf()));
         match workspace {
             Some(workspace) => self.dependents_workspace = Some(workspace),

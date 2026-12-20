@@ -464,6 +464,14 @@ impl<'a> Rule<'a> {
                             dependent.as_str(),
                             Some(request.target.as_str()),
                         )
+                        .bind(
+                            "<ww>",
+                            dependent
+                                .as_str()
+                                .strip_prefix(&format!("{}--", request.project))
+                                .unwrap_or(dependent.as_str()),
+                        )
+                        .by_verb(request.verb)
                         .judge(project_vcs.as_ref()),
                 );
             }

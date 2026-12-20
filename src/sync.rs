@@ -3714,7 +3714,16 @@ impl OpContext<'_> {
             )?;
             let stack = crate::stack::walk(views, &repos, &landing_feature(self)?, &moved, &[])?;
             let mut report = Report::default();
-            crate::stack::judge(views, &stack, &repos, &target, "land", None, &mut report)?;
+            crate::stack::judge(
+                views,
+                &stack,
+                &repos,
+                &target,
+                false,
+                "land",
+                None,
+                &mut report,
+            )?;
             report.into_result()?;
         }
         if let Some(merge) = merged {

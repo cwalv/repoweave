@@ -759,14 +759,6 @@ fn judge_leaving_target(
         false => crate::diagnosis::Form::C35,
     };
     let lacking = to.map_or_else(|| "a declared branch".to_owned(), |to| format!("'{to}'"));
-    let held_open: Vec<crate::diagnosis::ChoiceId> = match views
-        .store(vcs, dir)
-        .map(|view| view.holders(&RawRefName::new(branch.as_str())))?
-        .is_empty()
-    {
-        true => Vec::new(),
-        false => vec![crate::diagnosis::ChoiceId::OpenIt],
-    };
     Ok(Some(
         State::TargetHoldsUnlandedWork
             .of(label(project))
@@ -793,7 +785,6 @@ fn judge_leaving_target(
                     .strip_prefix(&format!("{project}--"))
                     .unwrap_or(branch.as_str()),
             )
-            .without(&held_open)
             .only_forms(&[landing, crate::diagnosis::Form::OpenWorkweave])
             .checkout(dir)
             .by_verb("branch set-mode")
@@ -852,6 +843,12 @@ fn judge_declaring_over_dependents(
                     unlanded.len()
                 )])
                 .dependent(vcs, views, dir, &dependent, Some(target.as_str()))
+                .bind(
+                    "<ww>",
+                    dependent
+                        .strip_prefix(&format!("{project}--"))
+                        .unwrap_or(&dependent),
+                )
                 .checkout(dir)
                 .by_verb("branch set-mode")
                 .judge(vcs),

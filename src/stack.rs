@@ -515,12 +515,16 @@ fn workweave_of(checkout: &Path, project: &ProjectName) -> Option<String> {
 /// it holds the landing claim on: a landing into one of those cannot run, and
 /// nothing that moves or deletes one can either, so a dependent held leaves
 /// only the abort that puts the operation back; the abort is offered only
-/// where an operation stands.
+/// where an operation stands. Merging `t` in instead, which rewrites
+/// nothing, is offered where `merge_offered`: a sync taking in a branch other
+/// than its record's target, whose setting a merge would not contradict.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn judge(
     views: &crate::views::Views,
     stack: &Stack,
     repos: &Repos<'_>,
     t: &str,
+    merge_offered: bool,
     verb: &'static str,
     held: Option<&[&str]>,
     report: &mut Report,
@@ -560,12 +564,8 @@ pub(crate) fn judge(
         .checkout(&project_dir)
         .by_verb(verb);
         use ChoiceId as Choice;
-        if !views
-            .store(vcs.as_ref(), &project_dir)
-            .map(|view| view.holders(&RawRefName::new(dependent)))?
-            .is_empty()
-        {
-            judging = judging.without(&[Choice::OpenIt]);
+        if !merge_offered {
+            judging = judging.without(&[Choice::MergeTargetIn]);
         }
         match held {
             None => judging = judging.without(&[Choice::LostRace]),
@@ -663,7 +663,14 @@ fn judge_protection(
                     dependent.as_str(),
                     Some(t),
                 )
-                .only(&[ChoiceId::C35])
+                .bind(
+                    "<ww>",
+                    dependent
+                        .as_str()
+                        .strip_prefix(&format!("{}--", repos.project))
+                        .unwrap_or(dependent.as_str()),
+                )
+                .only(&[ChoiceId::C35, ChoiceId::OpenIt])
                 .by_verb(verb)
                 .judge(repos.vcs(&RepoKey::Project)?.as_ref()),
         );
@@ -1235,6 +1242,7 @@ impl Carrier<'_> {
             &stack,
             &self.repos,
             self.t,
+            false,
             verb,
             Some(&claimed),
             &mut report,
@@ -1664,6 +1672,7 @@ impl Carrier<'_> {
                 &opened,
                 &self.repos,
                 self.t,
+                false,
                 verb,
                 Some(&claimed),
                 &mut report,
