@@ -218,32 +218,6 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
     }
 }
 
-#[cfg(test)]
-pub(crate) mod waiting {
-    static NOTED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-    pub(crate) fn note(path: &std::path::Path) {
-        NOTED.lock().unwrap().push(path.to_path_buf());
-    }
-
-    pub(crate) fn until_waiting_on(path: &std::path::Path) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while !NOTED.lock().unwrap().iter().any(|noted| noted == path) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "nothing waited on the claim at {}",
-                path.display()
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-}
-
-#[cfg(not(test))]
-mod waiting {
-    pub(super) fn note(_: &std::path::Path) {}
-}
-
 /// Remove the claim at `path`, which read `seen` naming a holder that no
 /// longer runs, by `remove`. A removal that leaves the name standing, as
 /// Windows does while any handle to the file is open, is tried again, backing
@@ -1717,4 +1691,30 @@ mod tests {
         peer.release().unwrap();
         assert!(!path.exists(), "the peer's own release removes its claim");
     }
+}
+
+#[cfg(test)]
+pub(crate) mod waiting {
+    static NOTED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(crate) fn note(path: &std::path::Path) {
+        NOTED.lock().unwrap().push(path.to_path_buf());
+    }
+
+    pub(crate) fn until_waiting_on(path: &std::path::Path) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !NOTED.lock().unwrap().iter().any(|noted| noted == path) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "nothing waited on the claim at {}",
+                path.display()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+#[cfg(not(test))]
+mod waiting {
+    pub(super) fn note(_: &std::path::Path) {}
 }
