@@ -5168,6 +5168,9 @@ impl Judging {
     /// workspace holding it where its choices run. One checked out nowhere has
     /// no workspace for the choices that run there, so they are left out and
     /// opening it is offered; one checked out somewhere is not opened again.
+    /// One known here only from another machine's publish is landed on its
+    /// machine, and neither opened nor retargeted here, which would write a
+    /// record that machine's record does not hold.
     pub fn dependent(
         mut self,
         vcs: &dyn Vcs,
@@ -5181,10 +5184,16 @@ impl Judging {
             Some(target) => self = self.bind("<T>", target),
             None => self.without.push(ChoiceId::C12),
         }
-        let holders = views
+        let name = crate::vcs::RawRefName::new(dependent);
+        let (local, holders) = views
             .store(vcs, project_dir)
-            .map(|view| view.holders(&crate::vcs::RawRefName::new(dependent)))
+            .map(|view| (view.resolved_tip(&name).is_some(), view.holders(&name)))
             .unwrap_or_default();
+        if !local {
+            self.without
+                .extend([ChoiceId::OpenIt, ChoiceId::RetargetDependent, ChoiceId::C36]);
+            return self;
+        }
         if !holders.is_empty() {
             self.without.push(ChoiceId::OpenIt);
         }

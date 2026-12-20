@@ -30091,7 +30091,8 @@ pub fn stack_cycle() -> Scenario {
 /// `stack-remote-dependent`: B publishes `w2`, landing into A's published
 /// `w1`. A's `w1` `sync` under a moved `linear` `main` reads `w2` as on
 /// another machine: nothing moves, and C35 (on its machine) is printed, no
-/// rebind; A's `branch delete w1` refuses too. Once A rebinds `w2` here, a
+/// rebind; A's `branch delete w1` refuses too, printing the same C35 and
+/// neither opening nor rebinding `w2` here. Once A rebinds `w2` here, a
 /// record of this machine alone that a push of it would publish, the sync
 /// carries nothing and passes.
 pub fn stack_remote_dependent() -> Scenario {
@@ -30157,7 +30158,9 @@ pub fn stack_remote_dependent() -> Scenario {
             .claim(Claim::LocalStateUnchanged(ww("w1"))),
         Step::rwv(&a(), &["branch", "delete", "w1"])
             .expect(Exit::refuses(Repo::Proj, State::TargetDependents))
+            .claim(Claim::OutputContains("rwv land"))
             .claim(Claim::OutputLacks("set-mode"))
+            .claim(Claim::OutputLacks("workweave create"))
             .claim(Claim::LocalStateUnchanged(a())),
         Step::rwv(
             &ww("w1"),
