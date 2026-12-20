@@ -430,6 +430,19 @@ the script:
   parent that passed a seat tier. The reuse of that parent's suite result is
   the caller's judgment; the line names the parent, and the full gate's
   whole-suite run is the backstop.
+- `scripts/ci-local.sh --tier=docs --base=<rev>` runs `drift` and
+  `test-docs`, for a change under `docs/` and nowhere else. It refuses before
+  any stage, naming `--tier=seat`, when a path outside `docs/` differs between
+  the merge base of `<rev>` and `HEAD` and the working tree, untracked files
+  included; its line names that merge base. `test-docs` runs the `docs`
+  binary whole and each module `tests/docs-readers.tsv` lists, by binary.
+  `scripts/docs-readers.sh` writes that list: it builds the seat suite with
+  every file under `docs/` empty and runs it with `docs/` an empty directory,
+  both through bind mounts in a user and mount namespace, and lists the test
+  modules with a test that fails there twice and passes with `docs/` in
+  place. The `docs-readers` stage runs it with `--check` and fails on a list
+  that no longer matches. A test that begins reading a page between two
+  checks is missed by the docs tier and caught by the full gate.
 - `scripts/ci-local.sh --tier=seat` runs `fmt`, `clippy`, `model-build`,
   `doc`, `drift`, `no-test-pause` and `test-inner`, for a seat that reports
   before landing. `test-inner` is the suite without the binaries
@@ -442,9 +455,10 @@ the script:
   stage once and is what the batch tip, the pre-push hook and CI run.
 - `scripts/ci-local.sh --tier=release` runs every default stage and the
   stages that otherwise run only when named: `kill-matrix`, `tool-matrix`,
-  `scale-matrix`, `git-floor`, `model-check`, `book` and `dist`.
+  `scale-matrix`, `git-floor`, `model-check`, `book`, `dist` and
+  `docs-readers`.
 
-The fixup and seat tiers are subsets of the full gate, not shares of it. A
+The fixup, docs and seat tiers are subsets of the full gate, not shares of it. A
 change touching `cfg(windows)` or macOS-only code, or how line endings are
 read, written or compared, runs the full gate in its own checkout, since the
 `windows`, `apple` and `test-ambient-autocrlf` stages a seat tier skips are

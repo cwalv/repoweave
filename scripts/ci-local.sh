@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist] [--reuses=<sha>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
@@ -64,6 +64,24 @@
 # tier. --reuses=<sha> names that parent and the terminal line repeats it. Reuse
 # of the parent's suite result is the caller's judgment; the full gate's
 # whole-suite run is what catches a wrong one.
+#
+# --tier=docs runs drift and test-docs, for a change under docs/ and nowhere
+# else: --base=<rev> names the branch the change will land on, and the run
+# refuses before any stage, naming --tier=seat, when a path outside docs/
+# differs between the merge base of <rev> and HEAD and the working tree,
+# untracked files included. No Rust source differs, so the lint, doc and model
+# stages would repeat the base's result; the pages and templates are what the
+# drift stage regenerates from, and test-docs runs the tests a page can reach.
+# The terminal line names the merge base the run stands on.
+#
+# test-docs runs the docs binary whole and each test module that
+# tests/docs-readers.tsv lists, by binary: the tests outside the docs binary
+# that turn red with docs/ hidden. scripts/docs-readers.sh writes that file by
+# hiding docs/ from a build and a run of the seat suite, and the docs-readers
+# stage, run only when named or by --tier=release, runs it with --check, failing
+# where the committed file no longer matches the suite. A test that starts
+# reading a page between two such checks is missed by the docs tier and caught
+# by the full gate.
 #
 # --tier=seat runs fmt, clippy, model-build, doc, drift, no-test-pause and
 # test-inner: the lint, doc and drift stages and the suite without the
@@ -333,11 +351,13 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist)
+OPT_IN_STAGES=(test-inner test-docs kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
-TIERS=(fixup seat release)
+TIERS=(fixup docs seat release)
 FIXUP_STAGES=(fmt clippy model-build doc drift)
+DOCS_STAGES=(drift test-docs)
+DOCS_TIER_PATHS=(docs/)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
 
 join_by_comma() {
@@ -354,11 +374,12 @@ is_one_of() {
     return 1
 }
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix scale-matrix git-floor model-check book dist)
+RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix scale-matrix git-floor model-check book dist docs-readers)
 
 usage() {
-    printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
+    printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
     printf '  fixup: %s (reuses the parent'"'"'s suite result: --reuses=<sha>)\n' "$(join_by_comma "${FIXUP_STAGES[@]}")" >&2
+    printf '  docs: %s (a change under %s alone, against --base=<rev>)\n' "$(join_by_comma "${DOCS_STAGES[@]}")" "$(join_by_comma "${DOCS_TIER_PATHS[@]}")" >&2
     printf '  seat: %s\n' "$(join_by_comma "${SEAT_STAGES[@]}")" >&2
     printf '  release: %s\n' "$(join_by_comma "${RELEASE_STAGES[@]}")" >&2
     printf '  also valid in --stages, not run by default: %s\n' "$(join_by_comma "${OPT_IN_STAGES[@]}")" >&2
@@ -368,12 +389,17 @@ tier=""
 selector=""
 test_shard=""
 reuses=""
+base=""
 stages_csv="$(join_by_comma "${ALL_STAGES[@]}")"
 for arg in "$@"; do
     case "$arg" in
         --tier=* | --stages=*) ;;
         --reuses=*)
             reuses="${arg#--reuses=}"
+            continue
+            ;;
+        --base=*)
+            base="${arg#--base=}"
             continue
             ;;
         --test-shard=*)
@@ -395,6 +421,7 @@ for arg in "$@"; do
     selector="$arg"
     case "$arg" in
         --tier=fixup) tier=fixup stages_csv="$(join_by_comma "${FIXUP_STAGES[@]}")" ;;
+        --tier=docs) tier=docs stages_csv="$(join_by_comma "${DOCS_STAGES[@]}")" ;;
         --tier=seat) tier=seat stages_csv="$(join_by_comma "${SEAT_STAGES[@]}")" ;;
         --tier=release) tier=release stages_csv="$(join_by_comma "${RELEASE_STAGES[@]}")" ;;
         --tier=*)
@@ -418,6 +445,41 @@ if [ "$tier" = fixup ]; then
     }
 elif [ -n "$reuses" ]; then
     printf -- '--reuses is for --tier=fixup only\n' >&2
+    usage
+    exit 1
+fi
+
+merge_base=""
+if [ "$tier" = docs ]; then
+    if [ -z "$base" ]; then
+        printf -- '--tier=docs checks the change against the branch it lands on, and names it: --base=<rev>\n' >&2
+        usage
+        exit 1
+    fi
+    merge_base="$(git merge-base "$base" HEAD)" || {
+        printf -- '--base=%s has no merge base with HEAD here\n' "$base" >&2
+        exit 1
+    }
+    outside=()
+    while IFS= read -r changed; do
+        inside=""
+        for allowed in "${DOCS_TIER_PATHS[@]}"; do
+            case "$changed" in "$allowed"*) inside=1 ;; esac
+        done
+        [ -n "$inside" ] || outside+=("$changed")
+    done < <(
+        top="$(git rev-parse --show-toplevel)"
+        git -C "$top" diff --name-only --no-renames "$merge_base"
+        git -C "$top" ls-files --others --exclude-standard --full-name
+    )
+    if [ "${#outside[@]}" -ne 0 ]; then
+        printf -- '--tier=docs runs only for a change under %s, and these paths outside it differ from %s (the merge base with %s):\n' "$(join_by_comma "${DOCS_TIER_PATHS[@]}")" "$merge_base" "$base" >&2
+        printf '  %s\n' "${outside[@]}" >&2
+        printf 'run --tier=seat\n' >&2
+        exit 1
+    fi
+elif [ -n "$base" ]; then
+    printf -- '--base is for --tier=docs only\n' >&2
     usage
     exit 1
 fi
@@ -860,6 +922,31 @@ if run_stage test-inner; then
     with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[@]+"${inner_binaries[@]}"}
 fi
 
+if run_stage test-docs; then
+    readers="tests/docs-readers.tsv"
+    if [ ! -f "$readers" ]; then
+        printf 'test-docs: %s is missing; scripts/docs-readers.sh writes it\n' "$readers" >&2
+        exit 1
+    fi
+    header "cargo test --release --no-fail-fast --features test-pause --test docs"
+    docs_status=0
+    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --test docs || docs_status=$?
+    for reader_binary in $(grep -v '^#' "$readers" | cut -f1 | sort -u); do
+        reader_modules=()
+        while IFS="$(printf '\t')" read -r binary module; do
+            [ "$binary" = "$reader_binary" ] && reader_modules+=("$module")
+        done < <(grep -v '^#' "$readers")
+        if [ "$reader_binary" = lib ]; then
+            reader_target=(--lib)
+        else
+            reader_target=(--test "$reader_binary")
+        fi
+        header "cargo test --release --no-fail-fast --features test-pause ${reader_target[*]} -- ${reader_modules[*]} (the modules $readers lists)"
+        with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause "${reader_target[@]}" -- "${reader_modules[@]}" || docs_status=$?
+    done
+    [ "$docs_status" -eq 0 ] || exit "$docs_status"
+fi
+
 if run_stage kill-matrix; then
     header "cargo test --release --no-fail-fast --features test-pause --test kill_matrix (every cell)"
     with_symlinked_tmpdir env RWV_KILL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test kill_matrix
@@ -964,6 +1051,11 @@ if run_stage dist; then
     }
 fi
 
+if run_stage docs-readers; then
+    header "docs-readers: tests/docs-readers.tsv still lists the tests a change under docs/ can turn red"
+    with_symlinked_tmpdir "$(dirname "$0")/docs-readers.sh" --check 200>&-
+fi
+
 ran_stages=()
 for s in "${KNOWN_STAGES[@]}"; do
     if run_stage "$s"; then
@@ -974,5 +1066,5 @@ done
 if [ -z "$test_shard" ] && [ "${ran_stages[*]-}" = "${ALL_STAGES[*]}" ]; then
     printf '\nAll checks passed.\n'
 else
-    printf '\nAll checks passed (%s%s%sstages: %s).\n' "${tier:+tier: $tier; }" "${reused_sha:+the suite result of $reused_sha is reused, not rerun; }" "${test_shard:+test-shard: $test_shard; }" "$(join_by_comma ${ran_stages[@]+"${ran_stages[@]}"})"
+    printf '\nAll checks passed (%s%s%s%sstages: %s).\n' "${tier:+tier: $tier; }" "${reused_sha:+the suite result of $reused_sha is reused, not rerun; }" "${merge_base:+only docs/ differs from $merge_base; }" "${test_shard:+test-shard: $test_shard; }" "$(join_by_comma ${ran_stages[@]+"${ran_stages[@]}"})"
 fi
