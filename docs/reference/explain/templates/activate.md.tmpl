@@ -175,8 +175,6 @@ that runs them:
 [skipped] core: the install hooks did not run (--no-materialize); `rwv materialize` runs them
 ```
 
-On success, `.rwv-active` is written (no confirmation message by default).
-
 ## Exit codes
 
 - `0` — project activated successfully.
@@ -229,5 +227,14 @@ cat .rwv-active
   Commit or set aside the changes, or rerun with `--update`.
 - *project directory not found* — `projects/<project>/` does not exist or
   has no valid `rwv.toml`. Verify the project name.
+- *`rival-integrations-enabled`* — `rwv.toml` enables two rival integrations,
+  so the install hooks were not run; surfacing has happened but `.rwv-active`
+  is not written. `rwv integration swap <from> <to>` keeps one of them, or
+  `rwv integration set-enabled <name> false` turns one off.
+- *`[integrations.<name>]` block(s) yielded no settings* — a malformed
+  integration setting, so the install hooks were not run and `.rwv-active` is
+  not written. Write each key the refusal lists with `rwv integration set
+  <name> <key> <value>`, or remove it with `rwv integration set <name> <key>
+  --unset`, then rerun.
 - *manifest parse failure* — `rwv.toml` could not be loaded; verify the file
   is valid TOML.

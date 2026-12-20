@@ -20,9 +20,11 @@ rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materi
   `vscode-workspace` or `static-files`. A name no built-in integration has is
   refused (`unknown-integration-setting`), listing the accepted ones.
 - `set-enabled` writes `enabled`. Turning an integration on authors the managed
-  files it declares and commits them with the key. Turning one off deletes
-  nothing: the files it authored stay, and the verb names `rwv materialize` as
-  the step that strips them.
+  files it declares and commits them with the key. Turning one off strips what
+  it authored (its marked regions, the whole files rwv wrote, its surfacing
+  links) and commits the strip with the key. Turning one on beside an enabled
+  rival is refused (`rival-integrations-enabled`); `rwv integration swap` is
+  the move.
 - `swap` turns the enabled `<from>` off and its rival `<to>` on in one commit,
   carrying the files each change authored and stripped. Two integrations that
   are not rivals, or two of which neither is on, are refused
@@ -33,7 +35,9 @@ rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materi
   refused (`unknown-integration-setting`); the refusal for a key lists the keys
   the integration takes. `enabled` is refused, naming `set-enabled`. `--unset`
   removes the key, whatever it holds, so the integration's default applies.
-- Every integration takes `install`, a boolean that defaults to `true`.
+- The integrations with an install hook (`cargo-workspace`, `npm-workspaces`,
+  `pnpm-workspaces` and `uv-workspace`) take `install`, a boolean that defaults
+  to `true`; the others have no such key and `set` refuses it.
   `rwv integration set <name> install false` stops every verb running that
   integration's install hook, `rwv materialize` included; each verb that would
   have run it prints a `[skipped]` line naming `rwv integration set <name>
@@ -48,7 +52,8 @@ rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materi
   `rwv materialize` runs them later.
 
 Every other uncommitted edit to `rwv.toml` stays uncommitted: the commit holds
-the key this verb changed.
+the key this verb changed, and the files that change newly surfaces (a
+`static-files` entry's source file, for one).
 
 ## Examples
 
@@ -77,9 +82,8 @@ Swap an integration for its rival in one commit:
 rwv integration swap npm-workspaces pnpm-workspaces
 ```
 
-Turn an integration off, then strip what it authored:
+Turn an integration off and strip what it authored, in one commit:
 
 ```
 rwv integration set-enabled npm-workspaces false
-rwv materialize
 ```

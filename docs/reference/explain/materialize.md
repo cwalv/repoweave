@@ -154,8 +154,9 @@ where the ambiguity is real.
 
 This is where the consent is given, and not the only verb it binds. The hooks
 are what settles drift, so every verb that runs them withholds them while drift
-stands, and says so on stderr: `rwv activate`, `rwv member add`, `rwv member remove`,
-`rwv update --remote` and `rwv doctor --fix`. None of those carries a flag to answer
+stands, and says so on stderr: `rwv activate`, the `rwv member` and `rwv integration`
+verbs that change the manifest, `rwv update --remote`, `rwv doctor --fix`,
+`rwv init`, `rwv clone` and `rwv workweave create`. None of those carries a flag to answer
 with — the answer is given here, once, and then they go through.
 
 ## Invocation
@@ -212,6 +213,13 @@ rwv materialize
   with `--adopt-drifted` or `--regenerate-drifted`, per "Arriving at drift"
   above. `rwv doctor` reports the same files, and its finding names the same
   two flags.
+- *`rival-integrations-enabled`* — `rwv.toml` enables two rival integrations,
+  so the install hooks were not run. `rwv integration swap <from> <to>` keeps
+  one of them, or `rwv integration set-enabled <name> false` turns one off.
+- *`[integrations.<name>]` block(s) yielded no settings* — a malformed
+  integration setting; nothing was changed. Write each key the refusal lists
+  with `rwv integration set <name> <key> <value>`, or remove it with `rwv
+  integration set <name> <key> --unset`, then rerun.
 - *integration activate-hook error* — an install command returned non-zero. Fix
   the underlying ecosystem problem and rerun.
 - *`<name>` is a weave-root link into project `<p>` at a name `<p>` no longer
