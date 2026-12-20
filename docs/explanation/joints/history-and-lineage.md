@@ -115,7 +115,10 @@ Each refusal prints what the rebase would leave the dependent built on, and its
 own choices, run in the dependent's workspace: its own `rwv sync`, which records
 what it took in so the rebase then leaves it; landing it first, so its work is
 rewritten with the branch; freeing its checkout, so the rebase carries it; or,
-for one checked out nowhere, opening it in a workweave. A rerun after any choice
+for one checked out nowhere, opening it in a workweave. A sync that takes in a
+branch other than its record's target for one run (`--target <T>`) also offers
+`rwv sync --from <T>`: a merge rewrites nothing, so no dependent stands in its
+way. A rerun after any choice
 shows the state that remains; nothing is printed as a sequence. A dependent known
 only from another machine's publish whose every published copy the branch's old
 tip already holds has landed: nothing is carried, and the operation reports it.

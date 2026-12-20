@@ -429,7 +429,7 @@ Every refusal is judged before anything moves, and all of them are reported toge
 | `target` | `no target` | The branch is declared and `--from` names nothing to merge |
 | `target` | `gone` | The target exists neither here nor on a remote |
 | `target` | `record changed` | The branch's record changed since this workspace last saw it; `rwv update` accepts the new one |
-| `target` | `dependent lacks the tip`, `dependent checked out elsewhere`, `dependent on another machine` | Another weave branch lands into this one, the sync would rewrite the commits that branch's work is built on, and it can neither be carried along nor left where it stands (see [history and lineage](../explanation/joints/history-and-lineage.md#stacks)) |
+| `target` | `dependent lacks the tip`, `dependent checked out elsewhere`, `dependent on another machine` | Another weave branch lands into this one, the sync would rewrite the commits that branch's work is built on, and it can neither be carried along nor left where it stands (see [history and lineage](../explanation/joints/history-and-lineage.md#stacks)). Where the sync takes in a branch other than its record's target (`--target <T>`), the refusal offers `rwv sync --from <T>`, which merges and rewrites nothing |
 | `name` | `no-such-branch` | `--from` names a branch that exists nowhere |
 | `history` | `unset` | A repo needs more than a fast-forward, the target records no `history` for it, and no `--history` gives one |
 | `history` | `contradicted` | `--history` differs from the setting the target records for a repo |
@@ -445,7 +445,7 @@ Every refusal is judged before anything moves, and all of them are reported toge
 | `checkout` | `in another workspace` | A member branch the sync would move is checked out in another workspace |
 | `alignment` | (any) | A member is not where the branch expects it; `rwv update` puts it there |
 
-`inapplicable-flag` refuses `--target` with `--from`, and a `--reset-to-target` naming a repo the sync takes nothing into. `rwv sync` contacts no remote, as the VCS's own merge or rebase of a local branch contacts none (for git, `git merge` and `git rebase`): the target, each branch it moves and their upstreams are read as last fetched, and work a remote holds comes in by `rwv fetch` or `rwv pull` first. A branch the sync moves while a remote holds commits it lacks is caught by `rwv push`, which refuses a branch behind or diverged from its push branch.
+`inapplicable-flag` refuses `--history` with `--from`, and a `--reset-to-target` naming a repo the sync takes nothing into; `--target` with `--from` is a usage error, exit 2. `rwv sync` contacts no remote, as the VCS's own merge or rebase of a local branch contacts none (for git, `git merge` and `git rebase`): the target, each branch it moves and their upstreams are read as last fetched, and work a remote holds comes in by `rwv fetch` or `rwv pull` first. A branch the sync moves while a remote holds commits it lacks is caught by `rwv push`, which refuses a branch behind or diverged from its push branch.
 
 A conflict stops the sync with its op record kept (`op-parked`), naming the checkout: resolve it, then `rwv sync --continue`, or `rwv abort` to put every repo back at its starting state. Where `rwv.toml` is unmerged the stop lists each entry in conflict in the regions the VCS left, and `rwv sync --continue --keep yours` or `--keep incoming` writes the merge of both sides, marked resolved, taking that side for each; what the VCS merged outside the regions stands.
 

@@ -41,15 +41,25 @@ together. Then, under an op record:
 4. **Alignment.** Members the new entries drop are pruned (a checkout goes
    with its ignored files, as when the VCS removes a working tree; one holding
    uncommitted changes or work no other clone reaches is left, reported), missing ones are
-   cloned, and every member — `dependency` and `reference` members included —
-   is aligned as `rwv update` aligns it, to the lock just committed.
+   cloned, and each member whose entry or pin the take-in changed, and each
+   member the sync moved — `dependency` and `reference` members included — is
+   aligned as `rwv update` aligns it, to the lock just committed. A member the
+   take-in neither changed nor moved is left where it stands.
 
 **The lineage rule.** A member holding new work, and one that would follow while
 another weave branch lands into this one, moves only when the branch it lands
 on contains its base: the newest commit of its first-parent chain that a lock in
-the target's history pins. Otherwise the sync refuses as `pin` `off lineage`,
-listing the base and the branch, with the fact `patch-equivalent` where commits
-on that branch carry the same changes. `rwv sync` contacts no remote: the
+the target's history pins. Where it does not, the branch was rewritten under the
+member (amended, or rebased by a landing), and under `linear` or `ff-only` the
+sync carries the member's own commits, those beyond the base, onto the branch's
+tip instead: one journaled replay after a `rebased` restore point, its line
+naming the base and how many commits it carries. Where this workspace recorded
+taking in a commit for the member from its target, at its creation or its last
+sync, and that commit is no longer on the target, that commit is the base. A
+sync that would merge the member, or one that would follow while the branch has
+dependents, refuses as `pin` `off lineage` instead, listing the base and the
+branch, with the fact `patch-equivalent` where commits on that branch carry the
+same changes. `rwv sync` contacts no remote: the
 rule judges on the pins this clone holds, and after `rwv fetch` a pin published
 on a branch or tag of a member's remotes is judged like any other. A pin this
 clone lacks does not decide the base. Where a lock commit of the target's history that this
@@ -57,6 +67,38 @@ branch does not reach holds it (a lock written since the two branches parted),
 the sync reports it once, as `history pin absent` (under `--json`,
 `history-pin-absent` in `reports`), naming the pin and its lock commit; an
 older one is not reported.
+
+**Dependents.** A weave branch whose record lands into this one is a dependent.
+A sync that merges rewrites nothing, so it leaves every dependent as it stands.
+A sync that rebases this branch, or moves it onto a rewritten target, judges each
+dependent before anything moves:
+
+- one checked out in a workspace that records what it took in, with no
+  operation standing there, is left where it stands, whatever it holds, and
+  reported: `'<dep>' is left where it stands, at <workspace>`. Its own next
+  `rwv sync` there carries its own commits onto this branch's new tip, and
+  `rwv sync --recurse` here does that for every such workspace, depth first.
+  Nothing in that workspace moves until then.
+- one checked out nowhere is carried along: its commits beyond this branch's
+  old tip are replayed onto the new one, its branch moving with this one's.
+  One that holds work of its own and lacks this branch's tip cannot be carried
+  and refuses as `target` `dependent lacks the tip`, offering to open it in a
+  workweave.
+- one checked out where it cannot be left — outside a workspace, in a workspace
+  where an operation stands, or in one that records no commit it took in for a
+  repo the sync moves — refuses as `target` `dependent checked out elsewhere`,
+  or `dependent lacks the tip` where it lacks it.
+- one known here only as a remote's copy refuses as `target` `dependent on
+  another machine`, unless this branch's tip already holds that copy: then it
+  has landed, and is reported.
+
+Each refusal prints its own choices, most of them run in the dependent's
+workspace: its own `rwv sync`, landing it first, or freeing its checkout.
+Where the sync takes in a branch other than its record's target (`--target
+<T>`), each also offers `rwv sync --from <T>`, which merges `<T>` in and so
+rewrites nothing. `--reset-to-target` of the project branch, which would leave
+every dependent's work on commits this branch no longer holds, refuses as
+`target` `dependents`.
 
 **`--from <branch>`** merges the branch's history in for one run, whatever the
 setting: each member that lacks the branch's pin merges it as a merge commit
@@ -71,14 +113,24 @@ instead of integrating it, skipping the lineage rule and the push-branch
 judgment for it: a member to the tip of the branch it lands on, `projects/<p>` to
 the target's tip with the target's lock. The tip it leaves is kept as a restore point,
 and the new work it drops is listed with the commands that copy it back or merge
-it in.
+it in. A member whose branch holds a commit a live lock pins, which the reset
+would leave only the restore point reaching, refuses as `pin` `would be
+unreachable`, listing the locks that pin it.
 
 Before anything moves, `rwv sync` reads the checked-out branch's record,
 with the records remotes' as last fetched merged in. A record that differs from
 the one this workspace last saw, and that this workspace did not write, refuses
 as `target` `record changed`, with the old and the new value, until `rwv update`
-accepts it or `rwv branch set-mode` restores the old value. A workspace that has
-stored no record for the branch stores the one it reads, without a report.
+accepts it or, where the old target still has a record, `rwv branch set-mode`
+restores the old value. A workspace that has stored no record for the branch
+stores the one it reads, without a report.
+
+`rwv sync` refuses as `op-in-progress` while another workspace that has the
+branch it takes in checked out stands in an operation, naming that operation's
+`--continue` and `rwv abort` there: a landing moves the project branch before
+its members, so until it ends that branch is part rewritten. What a workspace
+records it took in is only what it took from the branch its record lands it
+into; a `--target` or `--from` for one run records nothing.
 
 Sync runs no install hooks. Where the take-in changed an input of the project
 the weave root presents — the project's `rwv.toml` or `rwv.lock`, or a member's
@@ -109,12 +161,25 @@ as landed, and the sync goes on. It refuses when a superseded tip of the
 upstream is all that reaches those commits (the fact `rewritten`: the upstream
 was rewritten), and when it holds commits never pushed.
 
-`inapplicable-flag` refuses `--target` with `--from`, `--history` with `--from`, and a `--reset-to-target`
-naming a repo the sync takes nothing into. `rwv sync` contacts no remote: the
+`inapplicable-flag` refuses `--history` with `--from`, and a `--reset-to-target`
+naming a repo the sync takes nothing into; `--target` with `--from` is a usage
+error, exit 2. `rwv sync` contacts no remote: the
 target, each branch it moves and their upstreams are read as last fetched, and
 work a remote holds comes in by `rwv fetch` or `rwv pull` first. A conflict stops the sync with its op record kept
 (`op-parked`): resolve it in the checkout named, then `rwv sync --continue`, or
 `rwv abort` to put every repo back at its starting state.
+
+Three stops concern the project repo's `rwv.toml`. Where the VCS left regions of
+it in conflict, the stop lists each entry in conflict with the value on each
+side, and `rwv sync --continue --keep yours` or `--keep incoming` writes the
+merge of both sides, marked resolved, taking that side for each. Where the VCS
+merged it as text with no conflict but the result differs from the merge of both
+sides' values, the sync stops as `edits` `replay differs`, listing each entry
+that differs: `--keep text-merge` keeps the text merge as the VCS made it, and
+`--keep working` takes the working copy's `rwv.toml`. Where the merged text does
+not parse, the sync stops as `unparseable-project` `mid-operation`, naming the
+parser's error: edit `rwv.toml` until it parses, mark it resolved, then `rwv
+sync --continue`. `rwv abort` puts every repo back from any of them.
 
 ## Invocation
 
@@ -122,7 +187,7 @@ work a remote holds comes in by `rwv fetch` or `rwv pull` first. A conflict stop
 rwv sync [--from <branch>] [--target <T>] [--reset-to-target <repo>]...
          [--history <linear|merge|ff-only>] [--json] [-j <N>] [--project <name>]
 rwv sync --recurse [-j <N>] [--project <name>]
-rwv sync --continue
+rwv sync --continue [--keep <yours|incoming|text-merge|working>]
 ```
 
 - `--from <branch>` — merge this weave branch's history in for one run.
@@ -146,6 +211,12 @@ rwv sync --continue
   opens it. Each branch that did not take in its target is listed at the end.
 - `--continue` — resume a sync a conflict stopped; every parameter comes from
   the op record.
+- `--keep <yours|incoming|text-merge|working>` — with `--continue`: how to
+  settle the `rwv.toml` the stop left, marking it resolved; refused where it
+  was edited since the stop. `yours` and `incoming` take that side's value in
+  each region both sides changed (`yours` is the branch checked out, or the
+  branch a carry replays); `text-merge` and `working` settle the stop that
+  found a text merge differing from the merge of the values (above).
 - `--take-as-finished` — with `--continue`: take the branch of each repo whose
   replay result its record cannot account for (`replay-unrecorded`) as the
   integration's result, as it stands. The relock pins it, and no pin is moved
@@ -169,8 +240,13 @@ Text output is one line per repo that moved (`fast-forwarded`, `follows`,
 merge that a rebasing setting integrated by a merge commit, the commits beyond the target's pin each
 member's landing branch holds, a line per member file placement, the
 `rwv materialize` line when a materialized input changed, and a closing
-`rwv sync: took in <branch>`. With nothing to take in it prints
-`<project>: already contains <branch>`.
+`rwv sync: took in <branch>`. Each dependent the sync judged gets a line: one it
+carried along (`carried '<dep>' along`, the tip it left kept in a `rebased`
+restore point, and a `re-pinned ... in the carried '<dep>'` line for each pin of
+it whose commit the rebase dropped), one it left where it stands (naming its workspace and
+`rwv sync --recurse` here or `rwv sync` there), and one that has landed
+(`'<dep>' has landed into '<branch>': nothing to carry`). With nothing to take
+in it prints `<project>: already contains <branch>`.
 
 Under `--json`, output is one pretty-printed envelope:
 
