@@ -671,7 +671,7 @@ fn savepoint_repos(here: &Here<'_>, record: &PickRecord) -> Vec<(PathBuf, Box<dy
     repos
 }
 
-/// The parent `<rev>` is read against, judged as the vcs.as_ref()'s own cherry-pick
+/// The parent `<rev>` is read against, judged as the VCS's own cherry-pick
 /// judges `-m`.
 fn judge_mainline(
     here: &Here<'_>,
@@ -1627,7 +1627,7 @@ fn conflict_stop(
     )
 }
 
-/// A step the vcs.as_ref() refused once the op had started: the op is held.
+/// A step the VCS refused once the op had started: the op is held.
 fn held(repo: &str, what: &str, error: &dyn std::fmt::Display) -> anyhow::Error {
     crate::refusal::refusal(
         RefusalKind::OpParked,
@@ -2190,7 +2190,7 @@ fn commit_project(
                 .collect();
             let listed: String = differs.iter().map(|line| format!("{line}\n")).collect();
             let holds = if !differs.is_empty() {
-                "rwv.toml holds the vcs.as_ref()'s text merge"
+                "rwv.toml holds the VCS's text merge"
             } else if applied {
                 "rwv.toml holds this branch's tables"
             } else {
