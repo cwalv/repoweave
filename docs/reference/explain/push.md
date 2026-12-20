@@ -94,6 +94,12 @@ commits the target's pin for the member lacks, read in the target's lock at
 the newer of the target and its own upstream; a target diverged from its
 upstream refuses as `push-branch` `diverged`.
 
+**A feature's target goes first.** A feature whose record's target has no
+push branch on the remote the feature publishes to is not published: the
+project branch and its record are withheld (`publish` `target unpublished`).
+Push the target first (`rwv push --branch <target>`), or rebind the feature
+with `rwv branch set-mode`.
+
 **A half-published composition.** A push that publishes members and then does
 not publish the project branch (a pin withheld, or the remote refusing the
 project branch because it moved after the fetch) leaves members' new commits
@@ -186,7 +192,8 @@ has an uncommitted `rwv.toml` or `rwv.lock`, before anything is pushed; and each
 push the remote rejected, as `publish` `withheld`, when the project repo was
 not pushed because of it, and the project repo the same way when its own push
 was rejected. It is empty, not absent, otherwise. `reported`
-lists the repos judged `behind` or `gone`, and the merges a re-pin by name waived
+lists the repos judged `behind`, `gone` or `pin` `held by no branch` (a pin no
+branch holds, which nothing refuses), and the merges a re-pin by name waived
 (`pin` `waived`), and went past; it is empty when none was.
 
 Schema:
@@ -255,6 +262,17 @@ rwv push -j 4
   checkout of the lock commit detaches HEAD, which push refuses.
 - *`<member>: pin none`* — the lock has no entry for the member. `rwv member pin
   <member> <rev> --commit` gives it one.
+- *`projects/<name>: publish target unpublished`* — the branch is a feature
+  whose target has no push branch on the remote it publishes to, so the project
+  branch and its record were not pushed. `rwv push --branch <target>` publishes
+  the target; then re-run.
+- *`projects/<name>: publish no pin`* — the project branch's lock has no entry
+  for a member the push does not act on, so the project repo was not pushed.
+  `rwv member pin <member> <rev> --commit` gives it one.
+- *`projects/<name>: name declared`* or *`name feature`* — the feature's name is
+  one a live weave branch declares as a member's branch, or one another
+  project's feature uses for a member both list, so the push refuses. Give the
+  work another name.
 - *`<member>: pin behind`* or *`pin diverged`* — the checkout is behind its pin,
   or has gone its own way. `rwv update` moves a checkout behind its pin;
   `rwv member pin <member> HEAD --commit` pins the checkout, by name.

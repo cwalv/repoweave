@@ -20,8 +20,8 @@ moves, and all of them are reported together. Then, under an op record:
    was rebased), oldest first; each copy records the commit it copies. A copy
    that comes out empty is dropped and reported. Where the old pin reaches
    commits this branch holds neither itself nor as such a copy, the port does
-   not bring them: they are reported `not ported` with the old pin, to port
-   first by the project commits that pinned them. Where the new pin is a merge whose
+   not bring them: they are reported `not ported` with the old pin (`base_not_held` under `--json`),
+   to port first by the project commits that pinned them. Where the new pin is a merge whose
    parent `-m` names is the old pin, that merge is copied against the same
    parent instead, so a landing made by merge ports whole. Each `dependency`
    or `reference` member is never copied: its new pin is carried by name,
@@ -78,8 +78,10 @@ key at most one side changed, a key both changed keeping the VCS's text; where
 it does not parse or differs, the port stops with `rwv.toml` in conflict and the
 VCS's text merge in place, untouched, listing what differs. A table only one side changed is
 taken by value, and entries and `history` are never ported, so neither is
-compared. There is no `--keep` at this stop: edit `rwv.toml`, mark it resolved, then
-`rwv cherry-pick --continue`, or `rwv abort`. A step the VCS refuses once the port has started (an untracked file in
+compared. The stop stands until `rwv cherry-pick --continue --keep text-merge` marks
+that text merge resolved as the VCS made it, or `--keep working` marks
+`rwv.toml` as it stands in the working copy resolved; nothing marked resolved
+by hand settles it. `rwv abort` puts every repo back. A step the VCS refuses once the port has started (an untracked file in
 a member's way, a hook) also holds the op (`op-parked`), naming what failed.
 
 `--continue` rechecks every repo the port moves before it moves anything: a
@@ -96,7 +98,7 @@ recorded where it ends.
 ```
 rwv cherry-pick <project-rev> [-m <n>] [--except <repo>]... [--json]
                 [--project <name>]
-rwv cherry-pick --continue
+rwv cherry-pick --continue [--keep <text-merge|working>]
 ```
 
 - `-m <n>` — pick a merge commit against its parent `n`, from 1.
@@ -106,6 +108,10 @@ rwv cherry-pick --continue
 - `--project <name>` — operate on this project instead of the active project.
 - `--continue` — resume a port a conflict stopped; every parameter comes from
   the op record.
+- `--keep <text-merge|working>` — with `--continue`: settle the stop where the
+  VCS's text merge of `rwv.toml` differs from the merge of both sides' values.
+  `text-merge` keeps that text merge, `working` keeps `rwv.toml` as it stands
+  in the working copy. Typed at any other stop it refuses.
 - `--allow-conflict-markers <path>` — with `--continue`: accept the
   conflict-marker lines a file marked resolved holds in this path of a repo, as
   a file that holds such lines on purpose does. Repeat per path. Without it, a
@@ -136,6 +142,7 @@ Under `--json`, output is one pretty-printed envelope:
   "carried": [ { "path": "...", "from": "...", "to": "..." } ],
   "excepted": [ { "path": "...", "tip": "..." } ],
   "not_ported": [ { "entry": "...", "field": "...", "parent": "...", "rev": "...", "here": "..." } ],
+  "base_not_held": [ { "path": "...", "pin": "<id>", "commits": [ "<id>" ] } ],
   "commit": "<id>",
   "complete": true,
   "refused": [ ... ]

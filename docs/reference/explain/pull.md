@@ -22,7 +22,11 @@ holds. A path a repo declares derived (`<path> merge=rwv-ours` in its
 attributes) that both sides changed takes the upstream's version, in the
 project repo and in each member, as a rebase onto the upstream would; any other
 path both sides changed conflicts. A conflict stops with the backend's hint up
-to marking it resolved;
+to marking it resolved, and a conflict in `rwv.toml` lists each entry in
+conflict with the value on each side; a member whose pins diverged without a
+merge of the member prints `pin` `unmerged`; a merged `rwv.toml` that does not
+parse stops as `unparseable-project` `mid-operation` with that file marked
+resolved;
 `rwv pull --continue` resumes and `rwv abort` restores everything the operation
 moved. `--reset-to-upstream` keeps the tip it leaves in a restore point (`rwv restore-point
 list`) and refuses where the upstream is gone, a record lands into the branch, or
@@ -55,7 +59,7 @@ the checkout has edits.
 rwv pull [--merge-upstream] [--reset-to-upstream]
          [--project <name>] [--role <role>]...
          [--repo <selector>]... [-j <N>] [--json] [--no-materialize]
-rwv pull --continue
+rwv pull --continue [--keep <yours|incoming|text-merge|working>]
 ```
 
 - `--role` / `--repo` — limit the update of step 3 to a subset of the manifest.
@@ -68,6 +72,15 @@ rwv pull --continue
   `min(nproc, 8)`.
 - `--json` — emit machine-readable output (see Output below).
 - `--no-materialize` — as for `rwv update`.
+- `--keep <yours|incoming|text-merge|working>` — with `--continue`: settle the
+  `rwv.toml` the stop left, marking it resolved; refused where it was edited
+  since the stop. `yours` or `incoming` takes that side's value for every entry
+  in the regions both sides changed differently. `text-merge` and `working`
+  settle the stop where the VCS's text merge of `rwv.toml` differs from the
+  merge of both sides' values: the first keeps that text merge, the second
+  `rwv.toml` as it stands in the working copy.
+- `--merge-upstream` and `--reset-to-upstream` beside `--continue` refuse
+  (`inapplicable-flag`), naming `rwv pull --continue`.
 - `--allow-conflict-markers <path>` — with `--continue`: accept the
   conflict-marker lines a file marked resolved holds in this path of a repo, as
   a file that holds such lines on purpose does. Repeat per path. Without it, a
@@ -103,9 +116,12 @@ Under `--json`, `pull` emits a single envelope when every step is done:
 `fetched` holds the records of `rwv fetch --json`'s `repos`, and `outcomes`,
 `placements` and `skipped` the update's, as `rwv update --json` has them.
 `project` carries `path`, `branch` (absent when the project repo is detached),
-`result` (`advanced`, `even`, `ahead`, `no-upstream` or `detached`), `from` and
-`to` for `advanced`, `re_pinned` (`path`, `from`, `to`) and `member_changes`
-(`path`, `change`, `fields`).
+`result` (`advanced`, `even`, `ahead`, `no-upstream`, `detached`, `merged` or
+`reset`), `from` and `to` for `advanced`, `merged` and `reset`, `restore_point`
+for `reset`, naming the restore point that holds the tip it left, `re_pinned`
+(`path`, `from`, `to`) and `member_changes` (`path`, `change`, `fields`).
+`judged` lists each member the update left where it was, with that state's
+choices.
 
 Schema:
 

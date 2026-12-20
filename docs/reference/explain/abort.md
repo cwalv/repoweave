@@ -22,6 +22,9 @@ workspace and the recorded target are rolled back, whichever of the two
 
 ### What is restored
 
+Where a `rwv sync` or `rwv land` rebased branches that depend on the one it
+moved and carried them along, abort puts those dependents' branches back too.
+
 For each member repo and the project repo in every involved workspace, abort
 puts the checkout back at its starting state, and keeps first whatever that
 discards, whoever made it: the operation, you, or another tool. The outcome by
