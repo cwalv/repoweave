@@ -133,7 +133,14 @@ const COMMON_COMMANDS: &[(&str, &str)] = &[
         "rwv status",
         "Per-repo branch, working-tree and lock alignment",
     ),
-    ("rwv sync", "Take the target's new work into this branch"),
+    (
+        "rwv sync",
+        "Take the target's new work into this branch; a workspace landing into it stays where it stands",
+    ),
+    (
+        "rwv sync --recurse",
+        "Sync this workspace, then each workspace landing into it, depth first",
+    ),
     (
         "rwv lock --commit",
         "Record each member's tip in rwv.lock and commit it",
@@ -143,8 +150,12 @@ const COMMON_COMMANDS: &[(&str, &str)] = &[
         "Put back every repo an operation a conflict stopped had moved",
     ),
     (
+        "rwv cherry-pick REV",
+        "Port one project commit onto the checked-out feature",
+    ),
+    (
         "rwv doctor",
-        "Check workspace conventions (`--fix` repairs what it can)",
+        "Check workspace conventions (`--fix` repairs what it can, `--all` checks every project, `--migrate` migrates state an earlier release wrote)",
     ),
     (
         "rwv explain TOKEN",
@@ -181,7 +192,7 @@ const PRIMARY_COMMANDS: &[(&str, &str)] = &[
 const WORKWEAVE_COMMANDS: &[(&str, &str)] = &[
     (
         "rwv land --retire",
-        "Land this workweave's work into its target, then remove it",
+        "Land this workweave's work into its record's target (`--target T` for one run), then remove it; `rwv status` shows the record",
     ),
     (
         "rwv branch rename NAME",

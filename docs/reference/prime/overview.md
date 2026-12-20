@@ -52,7 +52,7 @@ rwv push
 | `rwv` | Show workspace context (active project, repos, workweaves) |
 | `rwv status` | Per-repo branch, working-tree, and lock alignment status |
 | `rwv log [RANGE]` | The VCS's log per repo; `--against W` lists the commits beyond weave branch W's pins (`--diff` for the diff) |
-| `rwv doctor` | Check workspace conventions (`--fix` repairs auto-fixable findings) |
+| `rwv doctor` | Check workspace conventions (`--fix` repairs auto-fixable findings, `--all` checks every project, `--migrate` migrates state an earlier release wrote) |
 | `rwv activate PROJECT` | Switch `.rwv-active`, surface weave-root symlinks, run install hooks |
 | `rwv materialize` | Settle drift, clean up disabled integrations, repair symlinks, run hooks |
 | `rwv clone SOURCE` | Clone a project and each member at the commit `rwv.lock` pins (exit status 3 when a member is left unpinned) |
@@ -69,9 +69,13 @@ rwv push
 | `rwv workweave create NAME` | Create an isolated workweave on branch `PROJECT--NAME` and run its install hooks |
 | `rwv workweave list` | List active workweaves for a project, each with its path |
 | `rwv workweave delete NAME` | Delete a workweave (refuses on uncommitted or unmerged work) |
-| `rwv sync` | Take the target's new work into this feature, or `--from BRANCH` to merge a weave branch in (`--continue` to resume) |
-| `rwv land [TARGET]` | Land CWD's work into target workspace (`--retire` deletes workweave after) |
-| `rwv abort` | Roll an in-progress `sync` or `land` back to its starting states, from either workspace it touched |
+| `rwv sync` | Take the target's new work into this feature, or `--from BRANCH` to merge a weave branch in (`--continue` to resume); a workspace whose branch lands into this one stays where it stands |
+| `rwv sync --recurse` | Sync this workspace, then each workspace landing into it, depth first |
+| `rwv land [--target T]` | Land CWD's work into its branch's recorded target, or into `T` for one run (`--retire` deletes workweave after) |
+| `rwv cherry-pick REV` | Port one project commit onto the checked-out feature as new commits |
+| `rwv switch BRANCH` | Put the project repo on a weave branch and align the members |
+| `rwv each -- CMD` | Run a command in each repo |
+| `rwv abort` | Roll an operation that stopped (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`, `member move`, `adopt`) back to its starting states, from either workspace it touched |
 | `rwv restore-point <list\|show\|restore\|drop\|prune>` | List, show, restore, drop or prune the restore points kept before a discard (`--json` on `list`); `restore` keeps what stands as a restore point before it writes; `drop` and `prune` refuse where a live lock pins a commit only the restore point reaches |
 | `rwv branch <set-mode\|list>` | Record how a weave branch is used (`feature --target T` or `declared`), or list the weave branches with their records (`--json` on `list`); the verbs that align, lock, land or publish refuse a branch with no record |
 | `rwv explain [VERB]` | Print per-verb reference bundle and JSON Schema (or error/finding entry) |
@@ -85,15 +89,15 @@ primary weave  <── rwv land [--retire] ──  workweave (.workweaves/<proje
                ─── rwv sync ───────────────>
 ```
 
-- `rwv sync` — take the new work of the branch this feature lands into (its target) into the feature: members first, then the project branch, then the relock. members holding new work are rebased or merged as the target's `history` setting says (`--history <h>` for one run where it records none); `--from <branch>` merges another weave branch's history in instead.
-- `rwv land [target]` — land CWD's state into `target` (composes CWD onto `target`, records the member tips in one project commit, then fast-forwards `target`; `target` defaults to the recorded `parent` inside a workweave). Pass `--retire` to delete the workweave once the landing succeeds.
-- `rwv abort` — roll every repo the op touched, in both workspaces, back to its pre-operation starting state if a `sync` or `land` stops on a conflict or a refusal. Run it from either workspace.
+- `rwv sync` — take the new work of the branch this feature lands into (its target) into the feature: members first, then the project branch, then the relock. A workspace whose branch lands into this one is a dependent: a plain `rwv sync` leaves it where it stands when it records this take-in, so run `rwv sync --recurse` to bring the whole tree up, each workspace as its own sync. `rwv status` prints `landed into by` on the `record:` line. Members holding new work are rebased or merged as the target's `history` setting says (`--history <h>` for one run where it records none); `--from <branch>` merges another weave branch's history in instead.
+- `rwv land` — land CWD's state into the branch its record names (composes CWD onto it, records the member tips in one project commit, then fast-forwards it). `--target <T>` lands into another branch for one run and leaves the record alone; `rwv status` (its `record:` line) and `rwv branch list` read the record, and `rwv branch set-mode` writes one for a branch with none. Pass `--retire` to delete the workweave once the landing succeeds; a workspace landing into it is rebound onto its target.
+- `rwv abort` — roll every repo the op touched, in both workspaces, back to its pre-operation starting state if an operation (`sync`, `land` and the others the table names) stops on a conflict or a refusal. Run it from either workspace.
 
 Run `rwv --help` or `rwv <command> --help` for full flag details.
 
 ## Agent integration surfaces
 
-Machine-readable `--json` output is supported on `rwv status --json`, `rwv doctor --json`, `rwv sync --json`, `rwv land --json`, `rwv clone --json`, `rwv fetch --json`, `rwv pull --json`, `rwv update --json`, `rwv update --remote --json`, `rwv push --json`, `rwv log --json`, `rwv restore-point list`, and `rwv branch list` (with `--json`). Each emits one JSON envelope; on the multi-worker verbs (`clone`, `fetch`, `pull`, `update`, `push`, `sync`, `land`) `-j` changes only how many repos run at once:
+Machine-readable `--json` output is supported on `rwv status --json`, `rwv doctor --json`, `rwv sync --json`, `rwv land --json`, `rwv clone --json`, `rwv fetch --json`, `rwv pull --json`, `rwv update --json`, `rwv update --remote --json`, `rwv push --json`, `rwv log --json`, `rwv abort --json`, `rwv cherry-pick --json`, `rwv each --json`, `rwv workweave list --json`, `rwv restore-point list`, and `rwv branch list` (with `--json`). Each emits one JSON envelope; on the multi-worker verbs (`clone`, `fetch`, `pull`, `update`, `push`, `sync`, `land`) `-j` changes only how many repos run at once:
 - `rwv status --json` — per-repo records carry `path` (manifest-relative) and `absolute_path` (fully resolved on disk); status records are flat and have no `kind` field.
 - `rwv sync --json` / `rwv land --json` — one envelope whose `complete` is `true` when the op finished and cleared op-state; `refused` carries each judged line of a refusal with its choices. `land`'s per-repo outcome records carry `kind` (kebab-case discriminant), `path`, and `absolute_path`. Both exit 1 when a checkout the op could not prune is left on disk, even though the op completed.
 - `rwv doctor --json` — violations carry a kebab-case `kind` discriminant (and optional `sub_kind`); path fields are per-variant: per-repo variants carry `path` + `absolute_path`, `weave-root-identity-conflict` carries `root`, and `workweave-tree-integrity` carries `workweave_dir`. Integration findings appear on the `issues` array.

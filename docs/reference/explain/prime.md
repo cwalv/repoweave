@@ -43,7 +43,10 @@ Run `rwv prime --help` for the full clap surface.
 - Repository table (path, role, branch, URL) from the active project's
   `rwv.toml`.
 - Enabled integrations.
-- Key commands reference table.
+- Key commands reference table: a short table, the commands every checkout
+  shares plus those of a primary weave or of a workweave, whichever this is.
+  A workweave missing from the registry also prints the notice naming the
+  repair.
 - Directory layout tree (registry dirs, projects with active marker).
 - Agent integration surfaces: structured-output verbs, per-verb reflection
   via `rwv explain <verb>`, committed schema paths.
@@ -56,8 +59,11 @@ multi-repo flow, essential commands, and sync-family guidance.
 
 ## Exit codes
 
-- `0` — always. `prime` does not fail on workspace-resolution errors; it
+- `0` — once it runs. `prime` does not fail on workspace-resolution errors; it
   is either silent or emits orientation context depending on `--no-suppress`.
+- Non-zero — where no usable git is installed (`missing-vcs-tool` or
+  `unsupported-vcs-tool`), before anything is read; a usage error from the
+  command line exits `2`.
 
 ## Examples
 
@@ -85,5 +91,7 @@ rwv setup claude
 - *project not active* — no `.rwv-active` is set; prime emits weave-level
   context but omits the repository table and per-project sections.
 - *manifest parse failure* — if the active project's `rwv.toml` cannot be
-  parsed, the repository table section is silently omitted (the rest of the
-  output still emits).
+  parsed, the warning naming the line prints on standard error and a
+  `## Repositories` section reads `Unknown: rwv.toml did not load`, with the
+  error beneath it; the rest of the output still emits. A manifest with no
+  members omits the table.
