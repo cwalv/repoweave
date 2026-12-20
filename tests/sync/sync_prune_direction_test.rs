@@ -151,7 +151,7 @@ fn a_seat_that_adds_a_reference_member_lands_and_retires_with_it() {
     assert_no_prune_line(&stdout);
     assert!(
         stdout.contains(&format!(
-            "{EXTRA}: kept (not in the source's lock; the replayed manifest names it)"
+            "{EXTRA}: kept (not in the target's lock; the replayed manifest names it)"
         )),
         "the replay must say it kept the member and why:\n{stdout}"
     );
@@ -254,7 +254,7 @@ fn a_seat_with_no_history_in_common_with_its_target_keeps_its_members() {
     assert_not_pruned(&stdout, &s1);
     assert!(
         stdout.contains(&format!(
-            "{EXTRA}: kept (not in the source's lock; the replayed manifest names it)"
+            "{EXTRA}: kept (not in the target's lock; the replayed manifest names it)"
         )),
         "the replay must say it kept the member and why:\n{stdout}"
     );

@@ -314,7 +314,7 @@ workweave `rwv doctor` reports as `workweave-drift` missing, which
 `rwv doctor --fix` makes. A member CWD's manifest named when the op started and this
 manifest no longer names is pruned, behind the dirty, unique-commit and
 store-claim refusals. A member it still names is kept, with a `kept` line
-when the source's lock lacks it. So a member CWD dropped is not brought
+when the source's lock lacks it (the target's lock, for `land`). So a member CWD dropped is not brought
 back because the source still names it, and a member CWD added, or
 dropped and added back, survives a source that dropped it. Histories with
 no commit in common follow the same rule: Phase 1' replays the whole of

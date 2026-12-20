@@ -7232,8 +7232,13 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             continue;
         }
         if emit_text {
+            let lock_owner = if ctx.verb == op_state::OpVerb::Land {
+                "target"
+            } else {
+                "source"
+            };
             outln!(
-                "  {repo_path}: kept (not in the source's lock; the replayed manifest names it)"
+                "  {repo_path}: kept (not in the {lock_owner}'s lock; the replayed manifest names it)"
             );
         }
         ctx.handler
