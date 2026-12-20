@@ -155,7 +155,7 @@ const COMMON_COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "rwv doctor",
-        "Check workspace conventions (`--fix` repairs what it can, `--all` checks every project, `--migrate` migrates state an earlier release wrote)",
+        "Check workspace conventions (`--fix` repairs what it can, `--all` checks every project, `--migrate` runs the migrations an `unmigrated` finding names)",
     ),
     (
         "rwv explain TOKEN",
