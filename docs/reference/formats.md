@@ -138,7 +138,7 @@ copy = [".cache/build-seed"]
 | `copy` | no | Gitignored paths to deep-copy from the source workspace into the new workweave. |
 | `disposable` | no | Paths at a workweave's root that deleting it removes without asking, though rwv did not make them. |
 
-`rwv workweave set-link [<path>...]`, `rwv workweave set-copy [<path>...]` and `rwv workweave set-disposable [<path>...]` write each list, naming none to clear it. `discard-unrecognized`, which an earlier release read here, is retired: a file holding it does not load, and `rwv doctor --fix` removes it, committing only that. Removing what nothing declares disposable is asked for on each run, with `--discard-unrecognized`.
+`rwv workweave set-link [<path>...]`, `rwv workweave set-copy [<path>...]` and `rwv workweave set-disposable [<path>...]` write each list, naming none to clear it. `discard-unrecognized`, which an earlier release read here, is retired: a file holding it does not load, and `rwv doctor --migrate` removes it, committing only that. Removing what nothing declares disposable is asked for on each run, with `--discard-unrecognized`.
 
 Both lists default to empty and only apply to gitignored artifacts (secrets, local caches, local overrides). Tracked files inside member repositories do not need to be listed here: `rwv workweave create` provisions every member as a git worktree and automatically shares file storage with the source checkout via copy-on-write reflinks (or hardlinks for read-only `reference` files on Linux) when the filesystem supports them.
 
