@@ -562,6 +562,18 @@ fn a_judged_line_matches_its_state_whole_and_not_a_longer_one() {
 }
 
 #[test]
+fn a_refusal_by_a_verb_its_states_row_does_not_list_is_unmet() {
+    let off_lineage = Exit::refuses(Repo::App, State::PinOffLineage);
+    let listed = "rwv land: local/remotes/app: pin off lineage\n\nrwv explain pin\n";
+    assert_eq!(refused_by_rwv(1, listed).meets(off_lineage), Ok(()));
+    let unlisted = "rwv push: local/remotes/app: pin off lineage\n\nrwv explain pin\n";
+    let why = refused_by_rwv(1, unlisted)
+        .meets(off_lineage)
+        .expect_err("a verb the row does not list met the refusal");
+    assert!(why.contains("does not list `rwv push`"), "{why}");
+}
+
+#[test]
 fn a_refusal_naming_a_kind_ends_in_that_kinds_route() {
     let kind = Exit::refuses_kind(RefusalKind::HeadNotOnBranch);
     let printed = "Error: rwv branch create: the project repo stands on no branch\n\n\

@@ -86,18 +86,18 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `dirty` | the checkout has uncommitted changes, listed by file | `rwv sync` and `rwv land`, for a repo they would rebase or fast-forward (tracked changes only); `rwv lock` without `--dirty`, for a member (tracked changes only); `rwv pull`, for project-repo files its fast-forward would overwrite; `rwv member set-role <repo> reference`; `rwv member remove --delete` and replay's prune of a dropped member; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave; `rwv activate`, for a member the project shares with the project the weave root presents; `rwv update` and `rwv pull`, for such a member that is not aligned for a project the weave root does not present |
-| `drift left in place` | the checkout's branch moved under it from another checkout, and the refresh that brings it to its commit wrote none of these paths, listed, for the reason named: a path changed after it was read or something on disk was in the way, the branch moved again, the checkout holds unresolved conflicts, or the write failed. They still hold the old tip's content, so committing them would record the move's reverse. The checkout's other edits are judged once the drift is refreshed; a landing lists them beside it, with no choice of their own until then. Where its drift cannot be read at all (no record of where the checkout stood, its branch moved to a commit that does not contain where it stood, or part of the move taken in a way its history does not show), nothing it holds is judged an edit and the one choice sets aside every difference; where only the record is missing, recording the files as standing on the tip is the other, for a checkout where no difference is the move reversed. Where the checkout is stopped in a merge or copy, nothing is refreshed, since concluding it would record the move's reverse, and the one choice abandons the operation | `rwv land`, for a checkout whose edits it judges, in either workspace, and every other verb that judges a checkout's edits |
-| `moved and edited` | the checkout's branch moved under it from another checkout, and each listed file was changed both by that move and by an uncommitted edit here, or stands where the move puts a file or directory of its own. Nothing in the checkout is refreshed or recorded while such a file stands, so the move's other files still hold the old tip's content and a commit there would record the move's reverse; the checkout's other edits get no choice of their own. The merge and the set-aside each hand the edits to the VCS against the tip the files hold, so what is merged or set aside is the edits alone | every verb that judges a checkout's edits, `rwv doctor` with or without `--fix` included, for a checkout in either workspace; conflicted files are judged `unresolved` first |
-| `unresolved` | the checkout holds conflicted files, listed, with no operation in progress, as a merge of edits onto a moved tip leaves the files it could not resolve: each holds both versions between conflict markers, and no commit is possible until each is resolved and marked resolved | every verb that refuses a `dirty` checkout, in its place |
-| `set back` | the merge or set-aside of edits onto a branch's moved tip pointed the checkout at the tip its files hold, named in the subject with the branch it left, and did not finish: the VCS refused the next step, its reason quoted, or the run was stopped. The checkout's commit names what the files hold, so the listed edits are the only difference from it and a commit or a set-aside made here records them and nothing of the move. Running the merge or the set-aside again carries them onto wherever the branch is then | every verb that judges a checkout's edits, `rwv doctor --fix` included |
-| `carry interrupted` | a carry of the checkout's edits onto its branch's moved tip was cut short, by a kill or by a step that failed, its reason quoted; the restore point named in the subject holds the files and the next-commit versions as they stood before it. Finishing the carry writes only what still stands as the carry left it, and turns any path changed since into a conflict; walking away puts the checkout back as the restore point holds it | every verb that judges a checkout's edits, `rwv doctor --fix` included |
+| `dirty` | the checkout has uncommitted changes, listed by file | `rwv sync` and `rwv land`, for a repo it would rebase or fast-forward (tracked changes only); `rwv cherry-pick`, for a repo the port moves; `rwv update --remote`, for a member it would move in its checkout; `rwv switch`, for a member it would move; `rwv lock`, for a member, without `--dirty` (tracked changes only); `rwv pull`, for project-repo files its fast-forward would overwrite; `rwv member set-role <repo> reference` and `rwv member remove --delete`; replay's prune of a dropped member; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave; `rwv activate`, for a member the project shares with the project the weave root presents; `rwv update` and `rwv pull`, for such a member that is not aligned for a project the weave root does not present |
+| `drift left in place` | the checkout's branch moved under it from another checkout, and the refresh that brings it to its commit wrote none of these paths, listed, for the reason named: a path changed after it was read or something on disk was in the way, the branch moved again, the checkout holds unresolved conflicts, or the write failed. They still hold the old tip's content, so committing them would record the move's reverse. The checkout's other edits are judged once the drift is refreshed; a landing lists them beside it, with no choice of their own until then. Where its drift cannot be read at all (no record of where the checkout stood, its branch moved to a commit that does not contain where it stood, or part of the move taken in a way its history does not show), nothing it holds is judged an edit and the one choice sets aside every difference; where only the record is missing, recording the files as standing on the tip is the other, for a checkout where no difference is the move reversed. Where the checkout is stopped in a merge or copy, nothing is refreshed, since concluding it would record the move's reverse, and the one choice abandons the operation | `rwv land`, for a checkout whose edits it judges, in either workspace; every verb that judges a checkout's edits |
+| `moved and edited` | the checkout's branch moved under it from another checkout, and each listed file was changed both by that move and by an uncommitted edit here, or stands where the move puts a file or directory of its own. Nothing in the checkout is refreshed or recorded while such a file stands, so the move's other files still hold the old tip's content and a commit there would record the move's reverse; the checkout's other edits get no choice of their own. The merge and the set-aside each hand the edits to the VCS against the tip the files hold, so what is merged or set aside is the edits alone | every verb that judges a checkout's edits; `rwv doctor` judges it with or without `--fix`, for a checkout in either workspace; conflicted files are judged `unresolved` first |
+| `unresolved` | the checkout holds conflicted files, listed, with no operation in progress, as a merge of edits onto a moved tip leaves the files it could not resolve: each holds both versions between conflict markers, and no commit is possible until each is resolved and marked resolved | every verb that judges a checkout's edits; it is judged in place of `dirty` |
+| `set back` | the merge or set-aside of edits onto a branch's moved tip pointed the checkout at the tip its files hold, named in the subject with the branch it left, and did not finish: the VCS refused the next step, its reason quoted, or the run was stopped. The checkout's commit names what the files hold, so the listed edits are the only difference from it and a commit or a set-aside made here records them and nothing of the move. Running the merge or the set-aside again carries them onto wherever the branch is then | every verb that judges a checkout's edits; `rwv doctor --fix` included |
+| `carry interrupted` | a carry of the checkout's edits onto its branch's moved tip was cut short, by a kill or by a step that failed, its reason quoted; the restore point named in the subject holds the files and the next-commit versions as they stood before it. Finishing the carry writes only what still stands as the carry left it, and turns any path changed since into a conflict; walking away puts the checkout back as the restore point holds it | every verb that judges a checkout's edits; `rwv doctor --fix` included |
 | `submodule behind` | each listed submodule's checkout stands at a commit other than the one its member records, and holds no edits of its own: the member's history moved the submodule and its checkout was not moved with it, as for a member that does not recurse into its submodules. Committing it would record the commit the checkout stands at, undoing the move | every verb that judges a checkout's edits |
-| `mid-operation` | a rebase, merge, cherry-pick, revert or bisect is in progress, named. It is the checkout's only line: where its commit stands and what it holds are the operation's until it ends | `rwv sync` and `rwv land`, for a repo they would rebase or fast-forward; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave, whatever their discard flags; `rwv switch`, `rwv member set-branch`, `rwv member pin`, `rwv lock` and `rwv push`, for a member not where they would put it or read it; `rwv update` reports it for a member it would move, and moves the others; `rwv activate`, `rwv update` and `rwv pull`, for a shared member as `dirty` is |
-| `rwv.toml or rwv.lock uncommitted` | the project repo's only uncommitted changes are to `rwv.toml` or `rwv.lock`, or either is not yet tracked | `rwv push`; `rwv switch`, and `rwv branch create` for an `rwv.lock` where the branch starts at another commit than the checked-out one. In a detached project repo the choice is `rwv branch create`, which carries both files |
-| `lock unresolved` | the project repo's `rwv.lock` is conflicted: a merge, rebase or copy the lock merge driver could not settle left it conflicted with both pins marked, or a driver that could not run left one side in the working file with the conflict recorded only by the VCS. Resolve it to the pins you mean and mark it resolved | every verb resolved for a project, until it is resolved; `rwv doctor` and `rwv abort` run |
-| `commit mid-operation` | the project repo is in the middle of a merge, rebase, cherry-pick or revert, named, with each path still conflicted listed. A commit made there now would become that operation's commit, concluding it with only what the commit carries. The operation ends by its own continue, which commits what you marked resolved, or by its abort | every verb that commits the project repo: the `rwv member` and `rwv branch` setters, `rwv lock --commit`, `rwv doctor --fix`, and `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote` as they start; each operation's own `--continue` and `rwv abort` run |
-| `replay differs` | under linear history the replay finished and the replayed tip's `rwv.toml` parses, but differs from the merge of the values of the merge base, the commit replayed onto and the branch's tip before the replay, each entry that differs listed; an entry both sides changed differently keeps the tip's value. Nothing is committed until the file is settled | `rwv sync`, `rwv land` and `rwv pull --merge-upstream` when they first read what the replay produced; `rwv abort` runs |
+| `mid-operation` | a rebase, merge, cherry-pick, revert or bisect is in progress, named. It is the checkout's only line: where its commit stands and what it holds are the operation's until it ends | `rwv sync` and `rwv land`, for a repo it would rebase or fast-forward; `rwv cherry-pick`, for a repo the port moves; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave, whatever its discard flags; `rwv switch`, `rwv member set-branch`, `rwv member pin`, `rwv lock` and `rwv push`, for a member not where it would put it or read it; `rwv update` reports it for a member it would move, and moves the others; `rwv activate`, `rwv update` and `rwv pull`, for a shared member as `dirty` is |
+| `rwv.toml or rwv.lock uncommitted` | the project repo's only uncommitted changes are to `rwv.toml` or `rwv.lock`, or either is not yet tracked | `rwv push` and `rwv switch`; `rwv branch create`, for an `rwv.lock` where the branch starts at another commit than the checked-out one; `rwv cherry-pick`, for the project repo, before anything moves; in a detached project repo the choice is `rwv branch create`, which carries both files |
+| `lock unresolved` | the project repo's `rwv.lock` is conflicted: a merge, rebase or copy the lock merge driver could not settle left it conflicted with both pins marked, or a driver that could not run left one side in the working file with the conflict recorded only by the VCS. Resolve it to the pins you mean and mark it resolved | every verb resolved for a project, until it is resolved, among them: `rwv sync` and `rwv status`; `rwv doctor` and `rwv abort` run |
+| `commit mid-operation` | the project repo is in the middle of a merge, rebase, cherry-pick or revert, named, with each path still conflicted listed. A commit made there now would become that operation's commit, concluding it with only what the commit carries. The operation ends by its own continue, which commits what you marked resolved, or by its abort | every verb that commits the project repo: the `rwv member` and `rwv branch` setters; `rwv lock --commit` and `rwv doctor --fix`, as it commits the project repo; `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, as it starts; each operation's own `--continue` and `rwv abort` run |
+| `replay differs` | under linear history the replay finished and the replayed tip's `rwv.toml` parses, but differs from the merge of the values of the merge base, the commit replayed onto and the branch's tip before the replay, each entry that differs listed; an entry both sides changed differently keeps the tip's value. Nothing is committed until the file is settled | `rwv sync`, `rwv land` and `rwv pull --merge-upstream`, when it first reads what the replay produced; `rwv abort` runs |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -169,8 +169,8 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `in another workspace` | a workweave's checkout derives from the clone, named; or the branch is checked out there, the primary's own checkout included, or was and the directory is gone, the workweave still holding it | `rwv member remove --delete` in the primary, and replay's prune of a dropped member there; `rwv branch delete`, `rwv switch` and `rwv workweave create --branch`, for a project branch checked out in another workspace |
-| `in a raw linked checkout` | a linked checkout no workweave records derives from the clone, named by path; or the branch is checked out there | `rwv member remove --delete` in the primary, and replay's prune of a dropped member there; `rwv branch delete`, for a branch checked out in a raw linked checkout |
+| `in another workspace` | a workweave's checkout derives from the clone, named; or the branch is checked out there, the primary's own checkout included, or was and the directory is gone, the workweave still holding it | `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv branch delete`, `rwv switch` and `rwv workweave create --branch`, for a project branch checked out in another workspace; `rwv sync`, for a member branch it would move; `rwv land`, for a receiving branch, or from the primary the target |
+| `in a raw linked checkout` | a linked checkout no workweave records derives from the clone, named by path; or the branch is checked out there | `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv branch delete`, for a branch checked out in a raw linked checkout; `rwv land`, for a receiving branch, or from the primary the target |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -194,11 +194,11 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `diverged` | the branch and its upstream each hold commits the other lacks, counted on the line | `rwv pull`, for the project branch; `rwv update --remote`, for a member, and with `--merge-upstream` for a member branch a commit of the unpushed project range declares, checked out nowhere, whose merge as refs would conflict; `rwv branch create` and `rwv workweave create`, for a branch that would start at the tip of a branch that has diverged from its upstream |
-| `behind` | the branch is an ancestor of its push branch, as last fetched: the remote holds commits the branch lacks | `rwv push` skips it and reports it; `rwv status` reports it |
-| `ahead` | its push branch is an ancestor of the branch, as last fetched: the branch holds commits the remote lacks | `rwv status` reports it, and `rwv land` for the branch it landed into; `rwv push` publishes it |
-| `gone` | the branch takes in from a branch its remote no longer has, as last fetched, and holds commits no remote-tracking branch reaches, listed | `rwv push` skips it unless `--repo` names it; `rwv status` reports it |
-| `foreign upstream` | the branch takes in from a branch of another name, which the subject names; a branch publishes to the branch of its own name | `rwv push`; `rwv status` reports it |
+| `diverged` | the branch and its upstream each hold commits the other lacks, counted on the line | `rwv pull`, for the project branch; `rwv update --remote`, for a member; `rwv update --remote --merge-upstream`, for a member branch a commit of the unpushed project range declares, checked out nowhere, whose merge as refs would conflict; `rwv branch create` and `rwv workweave create`, for a branch that would start at the tip of a branch that has diverged from its upstream; `rwv sync`, for a branch it would move, or the target, unless all the branch holds beyond its push branch is on the branch it lands on; `rwv land`, for the target or a receiving branch; `rwv push` |
+| `behind` | the branch is an ancestor of its push branch, as last fetched: the remote holds commits the branch lacks | `rwv sync`, for a branch it would move; `rwv push` skips it and reports it; `rwv status` reports it |
+| `ahead` | its push branch is an ancestor of the branch, as last fetched: the branch holds commits the remote lacks | nothing refuses; `rwv status` reports it, and `rwv land` for the branch it landed into; `rwv push` publishes it |
+| `gone` | the branch takes in from a branch its remote no longer has, as last fetched, and holds commits no remote-tracking branch reaches, listed | `rwv push`, where `--repo` names it; it skips it otherwise; `rwv status` reports it |
+| `foreign upstream` | the branch takes in from a branch of another name, which the subject names; a branch publishes to the branch of its own name | `rwv push`; `rwv update`, for a member it would align; `rwv status` reports it |
 | `no push target` | no remote is configured for the branch to push to, and the repo has no url remote to fall back on | `rwv push`; `rwv status` reports it |
 | `unconfirmed` | the last pruning fetch of the remote the branch publishes to could not complete, the cause listed; the verb needs the remote's answer and judges nothing from refs as last fetched | `rwv push` |
 
@@ -246,8 +246,8 @@ The others follow.
 | `taken` | the project already records a workweave by this name at another path, or the directory the workweave would take is another workweave's, or holds a workweave that is not clean, was made from another parent, or holds something other than what this spelling would make; or a member's or the project repo's clone has a remote holding the name its url remote would take, with another url | `rwv workweave create`; for a url remote, `rwv fetch`, `rwv pull`, `rwv update`, `rwv update --remote`, `rwv restore-point prune`, `rwv init`, `rwv member add`, `rwv member set-url` and `rwv member place` |
 | `exists` | a repo already has a branch of the name the verb would give its checkout, standing at a revision other than the one the verb would start it at, which the line lists; it holds commits the verb did not put there. For a rename, the new name is a local branch of the project repo or of a member the rename would move, or a branch a remote has, as last fetched; `--adopt` takes up the remote's | `rwv workweave create`, for the branch it mints in the project repo and in each owned or fork member; `rwv branch rename`; `rwv member set-branch --new`, for a branch the member's repo already has; `rwv branch create`, for a name any repo of the workspace has, locally or on a remote as last fetched |
 | `a revision` | the branch `rwv member add` would declare reads as a commit id (seven or more hex digits) or a release tag (`v2.0`, `v0.3.4-rc1`) | `rwv member add`, for the remote's default branch or, with `--new`, the branch the new repo is on; `rwv member set-branch` |
-| `no-such-branch` | a branch or revision the verb was asked to read names nothing in this repo, spelled as the repo's VCS resolves it; the name is listed with the repo it is missing from, and the repos that have it are still read | `rwv log`, for a range endpoint a member lacks, and for the weave branch `--against` names; `rwv branch set-mode`, for a branch the project repo has neither locally nor on a remote as last fetched; `rwv member set-branch`, for a branch the member's repo has neither locally nor on a remote as last fetched; `rwv member pin`, for a `<rev>` the repo cannot resolve and its remote has no branch of; `rwv lock --commit` and `rwv update --remote`, for a declared branch a hand edit named that exists nowhere; `rwv switch`, for a branch the project repo lacks, and `rwv branch create`, for a `--target` or `--at` that names nothing here; `rwv cherry-pick`, for a `<rev>` the project repo cannot resolve |
-| `reserved` | the name is the one rwv keeps its branch records under, or is below it (`<records>/<name>`); no weave branch can take it | `rwv branch set-mode`, `rwv branch create`, `rwv switch`, `rwv init`, `rwv clone`, and the verbs that align, lock, land or publish while the project repo is on a branch of that name; `rwv member set-branch` |
+| `no-such-branch` | a branch or revision the verb was asked to read names nothing in this repo, spelled as the repo's VCS resolves it; the name is listed with the repo it is missing from, and the repos that have it are still read | `rwv log`, for a range endpoint a member lacks, and for the weave branch `--against` names; `rwv branch set-mode`, for a branch the project repo has neither locally nor on a remote as last fetched; `rwv member set-branch`, for a branch the member's repo has neither locally nor on a remote as last fetched; `rwv member pin`, for a `<rev>` the repo cannot resolve and its remote has no branch of; `rwv lock --commit` and `rwv update --remote`, for a declared branch a hand edit named that exists nowhere; `rwv switch`, for a branch the project repo lacks; `rwv branch create`, for a `--target` or `--at` that names nothing here; `rwv sync`, for the branch `--from` names, where it exists nowhere; `rwv push`, for a `--branch` that names nothing here; `rwv branch delete`, for a branch no repo of the project has; `rwv workweave create --branch`, for a branch a member has and the project repo does not; `rwv cherry-pick`, for a `<rev>` the project repo cannot resolve |
+| `reserved` | the name is the one rwv keeps its branch records under, or is below it (`<records>/<name>`); no weave branch can take it | `rwv branch set-mode`, `rwv branch create`, `rwv switch`, `rwv init` and `rwv clone`; the verbs that align, lock, land or publish while the project repo is on a branch of that name; `rwv member set-branch` |
 | `minted` | the project branch is the name `rwv workweave create` gave a workweave that was not given one, `<project>--<workweave>`, which is never published, and neither is its record | `rwv push` |
 | `declared` | a feature would take a name that a live weave branch declares as a member's branch, the member and the declaring branches listed: the member's branch of that name is the declared branch, and a feature's own member branch cannot be it | the verbs that write, open, align or publish a feature |
 | `feature` | a feature would take a name that another project's feature of that name already uses for a member both list, the project and the member named: one member branch would serve two features | the verbs that write, open, align or publish a feature; `rwv member set-branch`, for a branch a feature of that name uses |
@@ -333,23 +333,23 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `no target` | the branch's record is `declared`, so it names no branch the branch lands into | `rwv branch delete`, which needs the branch whose commits should have landed, named with `--target`; `rwv land`, since a declared branch lands nowhere; `rwv sync`, which takes in only a feature's target; `rwv cherry-pick`, which ports into a feature onto the branch |
-| `unrecorded` | the branch has no record here: a raw switch or rename made it, its record was never published, or it came from a remote that carries none. The branches that could be its target are listed, nearest first | `rwv lock`, `rwv update`, `rwv pull`, `rwv sync`, `rwv land` and `rwv push`, for the project repo's checked-out branch; `rwv workweave create`, for the branch it forks from; `rwv branch create` with no spelling, for the branch it starts at, and `--target`, for a target that has no record; `rwv switch` and `rwv workweave create --branch`, for a branch with no record; `rwv branch set-mode`, for a `--target` that has no record; `rwv branch delete` with no `--target`, for a branch with no record, naming the repos that hold it |
-| `conflict` | two writers recorded the branch differently and a merge kept both values, listed; the conflict stays on the machine whose merge met it | every verb that reads the branch's record on this machine |
-| `differs` | the record a verb would give the branch differs from the one it holds, both listed: a record is replaced only by `rwv branch set-mode`; nothing on the records branch is conflicted | `rwv branch rename --adopt` onto a name recorded otherwise |
-| `unreadable` | the branch's entry on the records branch does not read as a record, with why and the rwv release that wrote it when its commit names one; other branches' entries read as usual | every verb that reads the branch's record |
-| `cycle` | the branch's target chain returns to it, listed from the branch | `rwv branch set-mode`, for a `--target` that would close one, and every verb that reads the record of a branch a merge of records put on one |
-| `gone` | the branch the record lands into exists nowhere: not as a local branch, nor on a remote as last fetched; or the record was published on a remote where that branch is not, so the local branch of that name is another branch | `rwv land` and `rwv sync`; `rwv branch list` reports it |
-| `dependents` | another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record naming a branch that is gone, and resetting it would leave that branch's work built on commits this one no longer holds | `rwv branch delete`, `rwv workweave delete`, and `--reset-to-target` or `--reset-to-upstream` on this branch; `rwv branch set-mode` declaring this branch where such a branch holds commits of it its own target lacks; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands |
-| `dependent lacks the tip` | a branch whose record names this branch as the one it lands into holds work of its own built on an older commit of this branch: in the repos listed it lacks this branch's tip. A rebase of this branch replays its commits as new ones, and that branch's work would be left on the old ones, which this branch would no longer hold; where it is checked out nowhere, or where its workspace records no commit it took in, nothing says where its own work begins, so the rebase cannot carry it. Nothing moves. A dependent holding nothing of its own is carried along instead, and one whose workspace records what it took in is left where it stands, whatever it holds, for its own next `rwv sync` | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
-| `dependent checked out elsewhere` | a branch whose record names this branch as the one it lands into is checked out where it cannot be left to take the rebase in itself: in a checkout outside a workspace, in a workspace where an operation stands, or in one that records no commit it took in for a repo the rebase moves. The rebase replays this branch's commits as new ones, and that branch's work would be left on the old ones with nothing recording where its own work begins. Nothing moves. A dependent checked out in a workspace that records what it took in is left where it stands instead, whatever it holds, and its own next `rwv sync` carries it | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
-| `dependent on another machine` | a branch whose record names this branch as the one it lands into is here only as a remote's copy, published from another machine with its record, holding commits this branch's tip lacks: a rebase of this branch replays its commits as new ones, that work would be left on the old ones, and no verb here moves it. A copy this branch's tip already holds has landed: it is reported, not refused | `rwv sync` and `rwv land` where they would rebase this branch; nothing moves |
-| `dependent moved mid-operation` | a dependent's branch a carry composed moved after the carry read it, so what the carry composed no longer holds it: each branch and where it now stands, listed. The operation stopped before moving any dependent's branch it had not moved already | `rwv sync` and `rwv land` as a carry moves the dependents' branches |
+| `no target` | the branch's record is `declared`, so it names no branch the branch lands into | `rwv branch delete`, which needs the branch whose commits should have landed, named with `--target`; `rwv land`, since a declared branch lands nowhere; `rwv sync`, where no `--from` names a branch to merge, since it takes in only a feature's target; `rwv cherry-pick`, since it ports only into a feature |
+| `unrecorded` | the branch has no record here: a raw switch or rename made it, its record was never published, or it came from a remote that carries none. The branches that could be its target are listed, nearest first | `rwv lock`, `rwv update`, `rwv pull`, `rwv sync`, `rwv land` and `rwv push`, for the project repo's checked-out branch; `rwv workweave create`, for the branch it forks from; `rwv branch create`, with no spelling, for the branch it starts at, and with `--target`, for a target that has no record; `rwv switch` and `rwv workweave create --branch`, for a branch with no record; `rwv branch set-mode`, for a `--target` that has no record; `rwv branch delete`, with no `--target`, for a branch with no record, naming the repos that hold it |
+| `conflict` | two writers recorded the branch differently and a merge kept both values, listed; the conflict stays on the machine whose merge met it | every verb that reads the branch's record on this machine, among them: `rwv push` |
+| `differs` | the record a verb would give the branch differs from the one it holds, both listed: a record is replaced only by `rwv branch set-mode`; nothing on the records branch is conflicted | `rwv branch rename --adopt`, onto a name recorded otherwise |
+| `unreadable` | the branch's entry on the records branch does not read as a record, with why and the rwv release that wrote it when its commit names one; other branches' entries read as usual | every verb that reads the branch's record, among them: `rwv lock` |
+| `cycle` | the branch's target chain returns to it, listed from the branch | `rwv branch set-mode`, for a `--target` that would close one; every verb that reads the record of a branch a merge of records put on one, among them: `rwv branch delete` and `rwv push` |
+| `gone` | the branch the record lands into exists nowhere: not as a local branch, nor on a remote as last fetched; or the record was published on a remote where that branch is not, so the local branch of that name is another branch | `rwv land` and `rwv sync`, for the target its record names, before anything moves; `rwv branch list` reports it |
+| `dependents` | another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record naming a branch that is gone, and resetting it would leave that branch's work built on commits this one no longer holds | `rwv branch delete` and `rwv workweave delete`; `rwv sync --reset-to-target`, `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`, where another weave branch lands into the branch it resets; `rwv branch set-mode`, declaring this branch where such a branch holds commits of it its own target lacks; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands |
+| `dependent lacks the tip` | a branch whose record names this branch as the one it lands into holds work of its own built on an older commit of this branch: in the repos listed it lacks this branch's tip. A rebase of this branch replays its commits as new ones, and that branch's work would be left on the old ones, which this branch would no longer hold; where it is checked out nowhere, or where its workspace records no commit it took in, nothing says where its own work begins, so the rebase cannot carry it. Nothing moves. A dependent holding nothing of its own is carried along instead, and one whose workspace records what it took in is left where it stands, whatever it holds, for its own next `rwv sync` | `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves |
+| `dependent checked out elsewhere` | a branch whose record names this branch as the one it lands into is checked out where it cannot be left to take the rebase in itself: in a checkout outside a workspace, in a workspace where an operation stands, or in one that records no commit it took in for a repo the rebase moves. The rebase replays this branch's commits as new ones, and that branch's work would be left on the old ones with nothing recording where its own work begins. Nothing moves. A dependent checked out in a workspace that records what it took in is left where it stands instead, whatever it holds, and its own next `rwv sync` carries it | `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves |
+| `dependent on another machine` | a branch whose record names this branch as the one it lands into is here only as a remote's copy, published from another machine with its record, holding commits this branch's tip lacks: a rebase of this branch replays its commits as new ones, that work would be left on the old ones, and no verb here moves it. A copy this branch's tip already holds has landed: it is reported, not refused | `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves |
+| `dependent moved mid-operation` | a dependent's branch a carry composed moved after the carry read it, so what the carry composed no longer holds it: each branch and where it now stands, listed. The operation stopped before moving any dependent's branch it had not moved already | `rwv sync` and `rwv land`, as a carry moves the dependents' branches |
 | `holds unlanded work` | the branch lands into a feature and holds commits of it that neither that feature's own target nor the branch the change names holds, counted in the project repo, the newest listed: that feature has not landed them, its landing rebases them into new ones, and moving the record off it would leave this branch on the old ones, past the refusal that waits for them. A record moves no commit. Once that feature has landed them they are on its target, and the change runs; a branch whose record is wrong and holds them is built on the wrong work too, and its own commits are copied onto a branch cut from the right one | `rwv branch set-mode`, where it records the branch as landing into another branch, or as declared |
 | `record changed` | the checked-out branch's record differs from the one this workspace last saw it hold, and this workspace did not write the change: the old and the new value, listed, and whether the change arrived by fetch or was written in another workspace of this clone | `rwv sync` and `rwv land`, before anything moves, until the change is accepted or the old value restored; `rwv status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` report it |
-| `mode changed` | the branch the feature lands into is used another way than when the feature's record was written: its mode then and now, listed. A landing never redirects into it | `rwv land`, before anything moves, until the feature is rebound or the target's mode restored |
-| `member changes` | the landing would change the target's entry for a member, each changed field listed with the target's value and the feature's, remove the member, move a `dependency` or `reference` member's pin backward, or change the target's top-level `history`; a landing changes the target's entries only where they are named. Each live weave branch whose entries match the feature's is listed as a `--target` candidate | `rwv land`, before anything moves, unless `--allow-member-change` names the repo: the member's path, or `projects/<p>` for the top-level `history`; and its `--continue`, judging `rwv.toml` as the stop's resolution leaves it, unless the landing's start or the `--continue` names the repo |
-| `moved mid-operation` | the target, or a branch the landing fast-forwards, moved after the landing read it, or the checkout there is on another branch, so the work composed in the source no longer fast-forwards onto it: the repo and where it now stands, listed. The landing stopped with its op record kept and the refs it already moved left as moved. Once the landing has written its target, abort cannot put the target back over what moved it, so the choice ends the landing leaving the target as it stands | `rwv land`, at the fast-forward, and its `--continue`, since the plan no longer describes the landing |
+| `mode changed` | the branch the feature lands into is used another way than when the feature's record was written: its mode then and now, listed. A landing never redirects into it | `rwv land`, where the target is used another way than the feature's record says, before anything moves, until the feature is rebound or the target's mode restored |
+| `member changes` | the landing would change the target's entry for a member, each changed field listed with the target's value and the feature's, remove the member, move a `dependency` or `reference` member's pin backward, or change the target's top-level `history`; a landing changes the target's entries only where they are named. Each live weave branch whose entries match the feature's is listed as a `--target` candidate | `rwv land`, where the landing would change the target's entries or top-level `history`, before anything moves, unless `--allow-member-change` names the repo: the member's path, or `projects/<p>` for the top-level `history`; and at its `--continue`, judging `rwv.toml` as the stop's resolution leaves it, unless the landing's start or the `--continue` names the repo |
+| `moved mid-operation` | the target, or a branch the landing fast-forwards, moved after the landing read it, or the checkout there is on another branch, so the work composed in the source no longer fast-forwards onto it: the repo and where it now stands, listed. The landing stopped with its op record kept and the refs it already moved left as moved. Once the landing has written its target, abort cannot put the target back over what moved it, so the choice ends the landing leaving the target as it stands | `rwv land`, at the fast-forward, and at its `--continue`, since the plan no longer describes the landing |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -426,8 +426,8 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `contradicted` | the run names a `history` for one run, and the branch it moves into records another for this repo | a verb that takes a target's work in or lands work into it, run with a `history` for one run |
-| `not fast-forward` | the branch records `ff-only` for this repo, and the landing is not a fast-forward: the target has work the source has not taken in | a landing into a branch that records `ff-only` |
+| `contradicted` | the run names a `history` for one run, and the branch it moves into records another for this repo | `rwv sync` and `rwv land`, with a `--history` differing from the setting the target records for a repo |
+| `not fast-forward` | the branch records `ff-only` for this repo, and the landing is not a fast-forward: the target has work the source has not taken in | `rwv land`, into a branch that records `ff-only` |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -450,7 +450,7 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `declared` | a member's branch that some live weave branch declares, listed with the weave branches declaring it; rwv never rewrites, renames or deletes it | `rwv push --overwrite`, for a member; `rwv branch delete` and `rwv workweave delete` with `--delete-remote` or `--delete-remote-unlanded`, for a member branch of the deleted name; `rwv sync` where the target's `history` rebases a member on the branch that has commits to replay; `rwv sync` and `rwv land` where carrying a dependent along would rewrite its member branch |
+| `declared` | a member's branch that some live weave branch declares, listed with the weave branches declaring it; rwv never rewrites, renames or deletes it | `rwv push --overwrite`, for a member; `rwv branch delete` and `rwv workweave delete`, with `--delete-remote` or `--delete-remote-unlanded`, for a member branch of the deleted name; `rwv sync` and `rwv land`, where carrying a dependent along would rewrite its member branch |
 | `declared mode` | a project branch whose record is `declared`; rwv never rewrites it, and never deletes its unlanded push branch. Renaming it, and deleting its push branch once landed, run | `rwv push --overwrite`; `rwv branch delete --delete-remote-unlanded`, for the project repo |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
@@ -476,10 +476,10 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `mainline` | the commit is a merge and no `-m` names the parent to pick it against, or `-m` names a parent it does not have, or names one for a commit that is no merge; its parents are listed, numbered from 1 | `rwv cherry-pick`, before anything moves |
-| `merge in range` | the commits the member's copy would make hold a merge commit, listed with the whole range: copied commit by commit it would be flattened. A member whose new pin is a merge on the parent's pin, picked against the parent `-m` names, ports as that one merge and is not refused | `rwv cherry-pick`, before anything moves, unless `--except` names the member |
-| `backward` | the commit moves the member's pin backward: the parent's pin is not an ancestor of the commit's, a diverged change included, and the commits it drops are listed | `rwv cherry-pick`, before anything moves, unless `--except` names the member |
-| `not listed` | the commit moves the pin of a member this branch does not list | `rwv cherry-pick`, before anything moves, unless `--except` names the member |
+| `mainline` | the commit is a merge and no `-m` names the parent to pick it against, or `-m` names a parent it does not have, or names one for a commit that is no merge; its parents are listed, numbered from 1 | `rwv cherry-pick`, for a merge commit with no `-m`, an `-m` naming a parent the commit lacks, or an `-m` on a commit that is no merge, before anything moves |
+| `merge in range` | the commits the member's copy would make hold a merge commit, listed with the whole range: copied commit by commit it would be flattened. A member whose new pin is a merge on the parent's pin, picked against the parent `-m` names, ports as that one merge and is not refused | `rwv cherry-pick`, for a member whose copy would hold a merge commit, before anything moves, unless `--except` names the member |
+| `backward` | the commit moves the member's pin backward: the parent's pin is not an ancestor of the commit's, a diverged change included, and the commits it drops are listed | `rwv cherry-pick`, for a member whose pin the commit moves backward, a diverged change included, before anything moves, unless `--except` names the member |
+| `not listed` | the commit moves the pin of a member this branch does not list | `rwv cherry-pick`, for a member the commit moves that this branch does not list, before anything moves, unless `--except` names the member |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -508,7 +508,7 @@ there.
 
 **Means.** the checkout has uncommitted changes, listed by file
 
-**Refused by.** `rwv sync` and `rwv land`, for a repo they would rebase or fast-forward (tracked changes only); `rwv lock` without `--dirty`, for a member (tracked changes only); `rwv pull`, for project-repo files its fast-forward would overwrite; `rwv member set-role <repo> reference`; `rwv member remove --delete` and replay's prune of a dropped member; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave; `rwv activate`, for a member the project shares with the project the weave root presents; `rwv update` and `rwv pull`, for such a member that is not aligned for a project the weave root does not present
+**Refused by.** `rwv sync` and `rwv land`, for a repo it would rebase or fast-forward (tracked changes only); `rwv cherry-pick`, for a repo the port moves; `rwv update --remote`, for a member it would move in its checkout; `rwv switch`, for a member it would move; `rwv lock`, for a member, without `--dirty` (tracked changes only); `rwv pull`, for project-repo files its fast-forward would overwrite; `rwv member set-role <repo> reference` and `rwv member remove --delete`; replay's prune of a dropped member; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave; `rwv activate`, for a member the project shares with the project the weave root presents; `rwv update` and `rwv pull`, for such a member that is not aligned for a project the weave root does not present
 
 **Choices.**
 
@@ -526,7 +526,7 @@ there.
 
 **Means.** the checkout's branch moved under it from another checkout, and the refresh that brings it to its commit wrote none of these paths, listed, for the reason named: a path changed after it was read or something on disk was in the way, the branch moved again, the checkout holds unresolved conflicts, or the write failed. They still hold the old tip's content, so committing them would record the move's reverse. The checkout's other edits are judged once the drift is refreshed; a landing lists them beside it, with no choice of their own until then. Where its drift cannot be read at all (no record of where the checkout stood, its branch moved to a commit that does not contain where it stood, or part of the move taken in a way its history does not show), nothing it holds is judged an edit and the one choice sets aside every difference; where only the record is missing, recording the files as standing on the tip is the other, for a checkout where no difference is the move reversed. Where the checkout is stopped in a merge or copy, nothing is refreshed, since concluding it would record the move's reverse, and the one choice abandons the operation
 
-**Refused by.** `rwv land`, for a checkout whose edits it judges, in either workspace, and every other verb that judges a checkout's edits
+**Refused by.** `rwv land`, for a checkout whose edits it judges, in either workspace; every verb that judges a checkout's edits
 
 **Choices.**
 
@@ -544,7 +544,7 @@ there.
 
 **Means.** the checkout's branch moved under it from another checkout, and each listed file was changed both by that move and by an uncommitted edit here, or stands where the move puts a file or directory of its own. Nothing in the checkout is refreshed or recorded while such a file stands, so the move's other files still hold the old tip's content and a commit there would record the move's reverse; the checkout's other edits get no choice of their own. The merge and the set-aside each hand the edits to the VCS against the tip the files hold, so what is merged or set aside is the edits alone
 
-**Refused by.** every verb that judges a checkout's edits, `rwv doctor` with or without `--fix` included, for a checkout in either workspace; conflicted files are judged `unresolved` first
+**Refused by.** every verb that judges a checkout's edits; `rwv doctor` judges it with or without `--fix`, for a checkout in either workspace; conflicted files are judged `unresolved` first
 
 **Choices.**
 
@@ -561,7 +561,7 @@ there.
 
 **Means.** the checkout holds conflicted files, listed, with no operation in progress, as a merge of edits onto a moved tip leaves the files it could not resolve: each holds both versions between conflict markers, and no commit is possible until each is resolved and marked resolved
 
-**Refused by.** every verb that refuses a `dirty` checkout, in its place
+**Refused by.** every verb that judges a checkout's edits; it is judged in place of `dirty`
 
 **Choices.**
 
@@ -573,7 +573,7 @@ there.
 
 **Means.** the merge or set-aside of edits onto a branch's moved tip pointed the checkout at the tip its files hold, named in the subject with the branch it left, and did not finish: the VCS refused the next step, its reason quoted, or the run was stopped. The checkout's commit names what the files hold, so the listed edits are the only difference from it and a commit or a set-aside made here records them and nothing of the move. Running the merge or the set-aside again carries them onto wherever the branch is then
 
-**Refused by.** every verb that judges a checkout's edits, `rwv doctor --fix` included
+**Refused by.** every verb that judges a checkout's edits; `rwv doctor --fix` included
 
 **Choices.**
 
@@ -595,7 +595,7 @@ there.
 
 **Means.** a carry of the checkout's edits onto its branch's moved tip was cut short, by a kill or by a step that failed, its reason quoted; the restore point named in the subject holds the files and the next-commit versions as they stood before it. Finishing the carry writes only what still stands as the carry left it, and turns any path changed since into a conflict; walking away puts the checkout back as the restore point holds it
 
-**Refused by.** every verb that judges a checkout's edits, `rwv doctor --fix` included
+**Refused by.** every verb that judges a checkout's edits; `rwv doctor --fix` included
 
 **Choices.**
 
@@ -621,7 +621,7 @@ there.
 
 **Means.** a rebase, merge, cherry-pick, revert or bisect is in progress, named. It is the checkout's only line: where its commit stands and what it holds are the operation's until it ends
 
-**Refused by.** `rwv sync` and `rwv land`, for a repo they would rebase or fast-forward; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave, whatever their discard flags; `rwv switch`, `rwv member set-branch`, `rwv member pin`, `rwv lock` and `rwv push`, for a member not where they would put it or read it; `rwv update` reports it for a member it would move, and moves the others; `rwv activate`, `rwv update` and `rwv pull`, for a shared member as `dirty` is
+**Refused by.** `rwv sync` and `rwv land`, for a repo it would rebase or fast-forward; `rwv cherry-pick`, for a repo the port moves; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave, whatever its discard flags; `rwv switch`, `rwv member set-branch`, `rwv member pin`, `rwv lock` and `rwv push`, for a member not where it would put it or read it; `rwv update` reports it for a member it would move, and moves the others; `rwv activate`, `rwv update` and `rwv pull`, for a shared member as `dirty` is
 
 **Choices.**
 
@@ -633,7 +633,7 @@ there.
 
 **Means.** the project repo's only uncommitted changes are to `rwv.toml` or `rwv.lock`, or either is not yet tracked
 
-**Refused by.** `rwv push`; `rwv switch`, and `rwv branch create` for an `rwv.lock` where the branch starts at another commit than the checked-out one. In a detached project repo the choice is `rwv branch create`, which carries both files
+**Refused by.** `rwv push` and `rwv switch`; `rwv branch create`, for an `rwv.lock` where the branch starts at another commit than the checked-out one; `rwv cherry-pick`, for the project repo, before anything moves; in a detached project repo the choice is `rwv branch create`, which carries both files
 
 **Choices.**
 
@@ -647,7 +647,7 @@ there.
 
 **Means.** the project repo's `rwv.lock` is conflicted: a merge, rebase or copy the lock merge driver could not settle left it conflicted with both pins marked, or a driver that could not run left one side in the working file with the conflict recorded only by the VCS. Resolve it to the pins you mean and mark it resolved
 
-**Refused by.** every verb resolved for a project, until it is resolved; `rwv doctor` and `rwv abort` run
+**Refused by.** every verb resolved for a project, until it is resolved, among them: `rwv sync` and `rwv status`; `rwv doctor` and `rwv abort` run
 
 **Choices.**
 
@@ -662,7 +662,7 @@ there.
 
 **Means.** the project repo is in the middle of a merge, rebase, cherry-pick or revert, named, with each path still conflicted listed. A commit made there now would become that operation's commit, concluding it with only what the commit carries. The operation ends by its own continue, which commits what you marked resolved, or by its abort
 
-**Refused by.** every verb that commits the project repo: the `rwv member` and `rwv branch` setters, `rwv lock --commit`, `rwv doctor --fix`, and `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote` as they start; each operation's own `--continue` and `rwv abort` run
+**Refused by.** every verb that commits the project repo: the `rwv member` and `rwv branch` setters; `rwv lock --commit` and `rwv doctor --fix`, as it commits the project repo; `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, as it starts; each operation's own `--continue` and `rwv abort` run
 
 **Choices.**
 
@@ -679,7 +679,7 @@ there.
 
 **Means.** under linear history the replay finished and the replayed tip's `rwv.toml` parses, but differs from the merge of the values of the merge base, the commit replayed onto and the branch's tip before the replay, each entry that differs listed; an entry both sides changed differently keeps the tip's value. Nothing is committed until the file is settled
 
-**Refused by.** `rwv sync`, `rwv land` and `rwv pull --merge-upstream` when they first read what the replay produced; `rwv abort` runs
+**Refused by.** `rwv sync`, `rwv land` and `rwv pull --merge-upstream`, when it first reads what the replay produced; `rwv abort` runs
 
 **Choices.**
 
@@ -693,7 +693,7 @@ there.
 
 **Means.** a workweave's checkout derives from the clone, named; or the branch is checked out there, the primary's own checkout included, or was and the directory is gone, the workweave still holding it
 
-**Refused by.** `rwv member remove --delete` in the primary, and replay's prune of a dropped member there; `rwv branch delete`, `rwv switch` and `rwv workweave create --branch`, for a project branch checked out in another workspace
+**Refused by.** `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv branch delete`, `rwv switch` and `rwv workweave create --branch`, for a project branch checked out in another workspace; `rwv sync`, for a member branch it would move; `rwv land`, for a receiving branch, or from the primary the target
 
 **Choices.**
 
@@ -708,7 +708,7 @@ there.
 
 **Means.** a linked checkout no workweave records derives from the clone, named by path; or the branch is checked out there
 
-**Refused by.** `rwv member remove --delete` in the primary, and replay's prune of a dropped member there; `rwv branch delete`, for a branch checked out in a raw linked checkout
+**Refused by.** `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv branch delete`, for a branch checked out in a raw linked checkout; `rwv land`, for a receiving branch, or from the primary the target
 
 **Choices.**
 
@@ -720,7 +720,7 @@ there.
 
 **Means.** the branch and its upstream each hold commits the other lacks, counted on the line
 
-**Refused by.** `rwv pull`, for the project branch; `rwv update --remote`, for a member, and with `--merge-upstream` for a member branch a commit of the unpushed project range declares, checked out nowhere, whose merge as refs would conflict; `rwv branch create` and `rwv workweave create`, for a branch that would start at the tip of a branch that has diverged from its upstream
+**Refused by.** `rwv pull`, for the project branch; `rwv update --remote`, for a member; `rwv update --remote --merge-upstream`, for a member branch a commit of the unpushed project range declares, checked out nowhere, whose merge as refs would conflict; `rwv branch create` and `rwv workweave create`, for a branch that would start at the tip of a branch that has diverged from its upstream; `rwv sync`, for a branch it would move, or the target, unless all the branch holds beyond its push branch is on the branch it lands on; `rwv land`, for the target or a receiving branch; `rwv push`
 
 **Choices.**
 
@@ -742,7 +742,7 @@ there.
 
 **Means.** the branch is an ancestor of its push branch, as last fetched: the remote holds commits the branch lacks
 
-**Refused by.** `rwv push` skips it and reports it; `rwv status` reports it
+**Refused by.** `rwv sync`, for a branch it would move; `rwv push` skips it and reports it; `rwv status` reports it
 
 **Choices.**
 
@@ -755,7 +755,7 @@ there.
 
 **Means.** its push branch is an ancestor of the branch, as last fetched: the branch holds commits the remote lacks
 
-**Refused by.** `rwv status` reports it, and `rwv land` for the branch it landed into; `rwv push` publishes it
+**Refused by.** nothing refuses; `rwv status` reports it, and `rwv land` for the branch it landed into; `rwv push` publishes it
 
 **Choices.**
 
@@ -769,7 +769,7 @@ there.
 
 **Means.** the branch takes in from a branch its remote no longer has, as last fetched, and holds commits no remote-tracking branch reaches, listed
 
-**Refused by.** `rwv push` skips it unless `--repo` names it; `rwv status` reports it
+**Refused by.** `rwv push`, where `--repo` names it; it skips it otherwise; `rwv status` reports it
 
 **Choices.**
 
@@ -785,7 +785,7 @@ there.
 
 **Means.** the branch takes in from a branch of another name, which the subject names; a branch publishes to the branch of its own name
 
-**Refused by.** `rwv push`; `rwv status` reports it
+**Refused by.** `rwv push`; `rwv update`, for a member it would align; `rwv status` reports it
 
 **Choices.**
 
@@ -839,7 +839,7 @@ there.
 
 **Means.** the lock pins a commit that neither the member's declared branch nor its upstream reaches, so the checkout sits detached at the pin
 
-**Refused by.** `rwv member pin`, for a commit that neither reaches; `rwv cherry-pick`, for a `dependency` or `reference` member's pin it would carry; `rwv update` and `rwv status` report it
+**Refused by.** `rwv member pin`, for a commit that neither reaches; `rwv cherry-pick`, for a `dependency` or `reference` member's pin it would carry; `rwv sync`, with `--from` on a declared branch, for a member the named branch declares on another branch; `rwv land`, for a receiving branch that does not reach the target's pin, or a `dependency` or `reference` member's branch that does not reach the feature's pin; `rwv update` and `rwv status` report it
 
 **Choices.**
 
@@ -871,7 +871,7 @@ there.
 
 **Means.** recording the commit the checkout is at would move the pin to one that does not descend from the pinned commit: it is behind the pin or has diverged from it, or the pinned commit is in no ref here
 
-**Refused by.** `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace they run in, before anything moves. A pin moves backward only by name: `rwv member pin`, a setter, or a hand edit of the member's entry that `rwv lock --commit` commits
+**Refused by.** `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace it runs in, before anything moves; a pin moves backward only by name: `rwv member pin`, a setter, or a hand edit of the member's entry that `rwv lock --commit` commits
 
 **Choices.**
 
@@ -884,7 +884,7 @@ there.
 
 **Means.** a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. At a landing: the feature and the target each changed a `dependency` or `reference` member's pin since their merge base, and neither pin contains the other
 
-**Refused by.** `rwv push`; `rwv land`, before anything moves
+**Refused by.** `rwv push`; `rwv land`, for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other, before anything moves
 
 **Choices.**
 
@@ -905,7 +905,7 @@ there.
 
 **Means.** a live lock pins a commit that only the restore points being dropped reach, listed with the locks that pin it
 
-**Refused by.** `rwv restore-point drop` and `rwv restore-point prune`
+**Refused by.** `rwv restore-point drop` and `rwv restore-point prune`; `rwv sync --reset-to-target`, where only the tip the reset moves the member off reaches a commit a live lock pins
 
 **Choices.**
 
@@ -930,7 +930,7 @@ there.
 
 **Means.** a member's branch that some live weave branch declares, listed with the weave branches declaring it; rwv never rewrites, renames or deletes it
 
-**Refused by.** `rwv push --overwrite`, for a member; `rwv branch delete` and `rwv workweave delete` with `--delete-remote` or `--delete-remote-unlanded`, for a member branch of the deleted name; `rwv sync` where the target's `history` rebases a member on the branch that has commits to replay; `rwv sync` and `rwv land` where carrying a dependent along would rewrite its member branch
+**Refused by.** `rwv push --overwrite`, for a member; `rwv branch delete` and `rwv workweave delete`, with `--delete-remote` or `--delete-remote-unlanded`, for a member branch of the deleted name; `rwv sync` and `rwv land`, where carrying a dependent along would rewrite its member branch
 
 **Choices.**
 
@@ -1009,7 +1009,7 @@ there.
 
 **Means.** a branch or revision the verb was asked to read names nothing in this repo, spelled as the repo's VCS resolves it; the name is listed with the repo it is missing from, and the repos that have it are still read
 
-**Refused by.** `rwv log`, for a range endpoint a member lacks, and for the weave branch `--against` names; `rwv branch set-mode`, for a branch the project repo has neither locally nor on a remote as last fetched; `rwv member set-branch`, for a branch the member's repo has neither locally nor on a remote as last fetched; `rwv member pin`, for a `<rev>` the repo cannot resolve and its remote has no branch of; `rwv lock --commit` and `rwv update --remote`, for a declared branch a hand edit named that exists nowhere; `rwv switch`, for a branch the project repo lacks, and `rwv branch create`, for a `--target` or `--at` that names nothing here; `rwv cherry-pick`, for a `<rev>` the project repo cannot resolve
+**Refused by.** `rwv log`, for a range endpoint a member lacks, and for the weave branch `--against` names; `rwv branch set-mode`, for a branch the project repo has neither locally nor on a remote as last fetched; `rwv member set-branch`, for a branch the member's repo has neither locally nor on a remote as last fetched; `rwv member pin`, for a `<rev>` the repo cannot resolve and its remote has no branch of; `rwv lock --commit` and `rwv update --remote`, for a declared branch a hand edit named that exists nowhere; `rwv switch`, for a branch the project repo lacks; `rwv branch create`, for a `--target` or `--at` that names nothing here; `rwv sync`, for the branch `--from` names, where it exists nowhere; `rwv push`, for a `--branch` that names nothing here; `rwv branch delete`, for a branch no repo of the project has; `rwv workweave create --branch`, for a branch a member has and the project repo does not; `rwv cherry-pick`, for a `<rev>` the project repo cannot resolve
 
 **Choices.**
 
@@ -1025,7 +1025,7 @@ there.
 
 **Means.** the name is the one rwv keeps its branch records under, or is below it (`<records>/<name>`); no weave branch can take it
 
-**Refused by.** `rwv branch set-mode`, `rwv branch create`, `rwv switch`, `rwv init`, `rwv clone`, and the verbs that align, lock, land or publish while the project repo is on a branch of that name; `rwv member set-branch`
+**Refused by.** `rwv branch set-mode`, `rwv branch create`, `rwv switch`, `rwv init` and `rwv clone`; the verbs that align, lock, land or publish while the project repo is on a branch of that name; `rwv member set-branch`
 
 **Choices.**
 
@@ -1129,7 +1129,7 @@ there.
 
 **Means.** the `rwv.toml` at the tip of a live branch the verb acts on, not the checked-out one, does not parse, with the parser's error; a commit on that branch fixes it
 
-**Refused by.** the verbs that act on that branch
+**Refused by.** `rwv sync`, for the target, or the branch `--from` names; `rwv land`, for the target, as the landing starts and at its `--continue`; the other verbs that act on that branch
 
 **Choices.** None: the state prints no choice.
 
@@ -1137,7 +1137,7 @@ there.
 
 **Means.** the `rwv.toml` the operation's merge or replay of the project repo produced does not parse, listed with the parser's error: the two sides merged as text without a conflict into a file that is not a manifest, or a conflict in it was resolved into one. Under merge history the merge is in progress and the merged file is in the working tree, marked resolved; continuing commits it in the merge. Under linear history the replay finished and the replayed tip holds the file; continuing makes the resolved file part of that commit, which the replay wrote and nothing has published. A resolved file that parses under a working file that differs and does not parse stops here too, before anything is committed. A copy of a picked commit that stopped on `rwv.toml` commits the resolved file, which must parse
 
-**Refused by.** `rwv sync`, `rwv land` and `rwv pull --merge-upstream` when they first read what the merge or replay produced, and their `--continue` while the resolved `rwv.toml` does not parse; `rwv cherry-pick --continue` while the resolved `rwv.toml` does not parse; `rwv abort` runs
+**Refused by.** `rwv sync`, `rwv land` and `rwv pull --merge-upstream`, when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse; `rwv cherry-pick --continue`, while the resolved `rwv.toml` does not parse; `rwv abort` runs
 
 **Choices.**
 
@@ -1151,7 +1151,7 @@ there.
 
 **Means.** the `rwv.toml` of a commit the verb reads by name does not parse, listed with the commit and the parser's error: one it copies from or compares with, or one it would check out or start a workweave at. The verb cannot tell which members the commit declares, so it moves and makes nothing; a commit is never rewritten, so nothing makes its `rwv.toml` parse
 
-**Refused by.** `rwv cherry-pick`, `rwv switch` to a commit, `rwv workweave create --at`
+**Refused by.** `rwv cherry-pick`, for the commit it ports, before anything moves; `rwv switch`, to a commit; `rwv workweave create --at`
 
 **Choices.** None: the state prints no choice.
 
@@ -1159,7 +1159,7 @@ there.
 
 **Means.** as of the checked-out commit `rwv.lock` is not assigned the `rwv-lock` merge driver, so a merge rwv does not make merges the lock as text
 
-**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
+**Refused by.** every verb that writes the project repo or its lock: `rwv lock`, `rwv sync`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, before it writes anything; `rwv land`, before it writes anything, here and in the project checkout it composes onto; the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
 
 **Choices.**
 
@@ -1171,7 +1171,7 @@ there.
 
 **Means.** the clone's config does not define the lock merge driver's command, so git merges the lock as text
 
-**Refused by.** every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
+**Refused by.** every verb that writes the project repo or its lock: `rwv lock`, `rwv sync`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, before it writes anything; `rwv land`, before it writes anything, here and in the project checkout it composes onto; the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead
 
 **Choices.**
 
@@ -1183,7 +1183,7 @@ there.
 
 **Means.** the branch's record is `declared`, so it names no branch the branch lands into
 
-**Refused by.** `rwv branch delete`, which needs the branch whose commits should have landed, named with `--target`; `rwv land`, since a declared branch lands nowhere; `rwv sync`, which takes in only a feature's target; `rwv cherry-pick`, which ports into a feature onto the branch
+**Refused by.** `rwv branch delete`, which needs the branch whose commits should have landed, named with `--target`; `rwv land`, since a declared branch lands nowhere; `rwv sync`, where no `--from` names a branch to merge, since it takes in only a feature's target; `rwv cherry-pick`, since it ports only into a feature
 
 **Choices.**
 
@@ -1201,7 +1201,7 @@ there.
 
 **Means.** the branch has no record here: a raw switch or rename made it, its record was never published, or it came from a remote that carries none. The branches that could be its target are listed, nearest first
 
-**Refused by.** `rwv lock`, `rwv update`, `rwv pull`, `rwv sync`, `rwv land` and `rwv push`, for the project repo's checked-out branch; `rwv workweave create`, for the branch it forks from; `rwv branch create` with no spelling, for the branch it starts at, and `--target`, for a target that has no record; `rwv switch` and `rwv workweave create --branch`, for a branch with no record; `rwv branch set-mode`, for a `--target` that has no record; `rwv branch delete` with no `--target`, for a branch with no record, naming the repos that hold it
+**Refused by.** `rwv lock`, `rwv update`, `rwv pull`, `rwv sync`, `rwv land` and `rwv push`, for the project repo's checked-out branch; `rwv workweave create`, for the branch it forks from; `rwv branch create`, with no spelling, for the branch it starts at, and with `--target`, for a target that has no record; `rwv switch` and `rwv workweave create --branch`, for a branch with no record; `rwv branch set-mode`, for a `--target` that has no record; `rwv branch delete`, with no `--target`, for a branch with no record, naming the repos that hold it
 
 **Choices.**
 
@@ -1216,7 +1216,7 @@ there.
 
 **Means.** two writers recorded the branch differently and a merge kept both values, listed; the conflict stays on the machine whose merge met it
 
-**Refused by.** every verb that reads the branch's record on this machine
+**Refused by.** every verb that reads the branch's record on this machine, among them: `rwv push`
 
 **Choices.**
 
@@ -1229,7 +1229,7 @@ there.
 
 **Means.** the record a verb would give the branch differs from the one it holds, both listed: a record is replaced only by `rwv branch set-mode`; nothing on the records branch is conflicted
 
-**Refused by.** `rwv branch rename --adopt` onto a name recorded otherwise
+**Refused by.** `rwv branch rename --adopt`, onto a name recorded otherwise
 
 **Choices.**
 
@@ -1242,7 +1242,7 @@ there.
 
 **Means.** the branch's entry on the records branch does not read as a record, with why and the rwv release that wrote it when its commit names one; other branches' entries read as usual
 
-**Refused by.** every verb that reads the branch's record
+**Refused by.** every verb that reads the branch's record, among them: `rwv lock`
 
 **Choices.**
 
@@ -1255,7 +1255,7 @@ there.
 
 **Means.** the branch's target chain returns to it, listed from the branch
 
-**Refused by.** `rwv branch set-mode`, for a `--target` that would close one, and every verb that reads the record of a branch a merge of records put on one
+**Refused by.** `rwv branch set-mode`, for a `--target` that would close one; every verb that reads the record of a branch a merge of records put on one, among them: `rwv branch delete` and `rwv push`
 
 **Choices.**
 
@@ -1268,7 +1268,7 @@ there.
 
 **Means.** the branch the record lands into exists nowhere: not as a local branch, nor on a remote as last fetched; or the record was published on a remote where that branch is not, so the local branch of that name is another branch
 
-**Refused by.** `rwv land` and `rwv sync`; `rwv branch list` reports it
+**Refused by.** `rwv land` and `rwv sync`, for the target its record names, before anything moves; `rwv branch list` reports it
 
 **Choices.**
 
@@ -1281,7 +1281,7 @@ there.
 
 **Means.** another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record naming a branch that is gone, and resetting it would leave that branch's work built on commits this one no longer holds
 
-**Refused by.** `rwv branch delete`, `rwv workweave delete`, and `--reset-to-target` or `--reset-to-upstream` on this branch; `rwv branch set-mode` declaring this branch where such a branch holds commits of it its own target lacks; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands
+**Refused by.** `rwv branch delete` and `rwv workweave delete`; `rwv sync --reset-to-target`, `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`, where another weave branch lands into the branch it resets; `rwv branch set-mode`, declaring this branch where such a branch holds commits of it its own target lacks; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands
 
 **Choices.**
 
@@ -1294,7 +1294,7 @@ there.
 
 **Means.** a branch whose record names this branch as the one it lands into holds work of its own built on an older commit of this branch: in the repos listed it lacks this branch's tip. A rebase of this branch replays its commits as new ones, and that branch's work would be left on the old ones, which this branch would no longer hold; where it is checked out nowhere, or where its workspace records no commit it took in, nothing says where its own work begins, so the rebase cannot carry it. Nothing moves. A dependent holding nothing of its own is carried along instead, and one whose workspace records what it took in is left where it stands, whatever it holds, for its own next `rwv sync`
 
-**Refused by.** `rwv sync` and `rwv land` where they would rebase this branch; nothing moves
+**Refused by.** `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves
 
 **Choices.**
 
@@ -1308,7 +1308,7 @@ there.
 
 **Means.** a branch whose record names this branch as the one it lands into is checked out where it cannot be left to take the rebase in itself: in a checkout outside a workspace, in a workspace where an operation stands, or in one that records no commit it took in for a repo the rebase moves. The rebase replays this branch's commits as new ones, and that branch's work would be left on the old ones with nothing recording where its own work begins. Nothing moves. A dependent checked out in a workspace that records what it took in is left where it stands instead, whatever it holds, and its own next `rwv sync` carries it
 
-**Refused by.** `rwv sync` and `rwv land` where they would rebase this branch; nothing moves
+**Refused by.** `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves
 
 **Choices.**
 
@@ -1324,7 +1324,7 @@ there.
 
 **Means.** a branch whose record names this branch as the one it lands into is here only as a remote's copy, published from another machine with its record, holding commits this branch's tip lacks: a rebase of this branch replays its commits as new ones, that work would be left on the old ones, and no verb here moves it. A copy this branch's tip already holds has landed: it is reported, not refused
 
-**Refused by.** `rwv sync` and `rwv land` where they would rebase this branch; nothing moves
+**Refused by.** `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves
 
 **Choices.**
 
@@ -1336,7 +1336,7 @@ there.
 
 **Means.** a dependent's branch a carry composed moved after the carry read it, so what the carry composed no longer holds it: each branch and where it now stands, listed. The operation stopped before moving any dependent's branch it had not moved already
 
-**Refused by.** `rwv sync` and `rwv land` as a carry moves the dependents' branches
+**Refused by.** `rwv sync` and `rwv land`, as a carry moves the dependents' branches
 
 **Choices.**
 
@@ -1363,7 +1363,7 @@ there.
 
 **Means.** the run names a `history` for one run, and the branch it moves into records another for this repo
 
-**Refused by.** a verb that takes a target's work in or lands work into it, run with a `history` for one run
+**Refused by.** `rwv sync` and `rwv land`, with a `--history` differing from the setting the target records for a repo
 
 **Choices.**
 
@@ -1377,7 +1377,7 @@ there.
 
 **Means.** the branch records `ff-only` for this repo, and the landing is not a fast-forward: the target has work the source has not taken in
 
-**Refused by.** a landing into a branch that records `ff-only`
+**Refused by.** `rwv land`, into a branch that records `ff-only`
 
 **Choices.**
 
@@ -1415,7 +1415,7 @@ there.
 
 **Means.** the branch the feature lands into is used another way than when the feature's record was written: its mode then and now, listed. A landing never redirects into it
 
-**Refused by.** `rwv land`, before anything moves, until the feature is rebound or the target's mode restored
+**Refused by.** `rwv land`, where the target is used another way than the feature's record says, before anything moves, until the feature is rebound or the target's mode restored
 
 **Choices.**
 
@@ -1428,7 +1428,7 @@ there.
 
 **Means.** the landing would change the target's entry for a member, each changed field listed with the target's value and the feature's, remove the member, move a `dependency` or `reference` member's pin backward, or change the target's top-level `history`; a landing changes the target's entries only where they are named. Each live weave branch whose entries match the feature's is listed as a `--target` candidate
 
-**Refused by.** `rwv land`, before anything moves, unless `--allow-member-change` names the repo: the member's path, or `projects/<p>` for the top-level `history`; and its `--continue`, judging `rwv.toml` as the stop's resolution leaves it, unless the landing's start or the `--continue` names the repo
+**Refused by.** `rwv land`, where the landing would change the target's entries or top-level `history`, before anything moves, unless `--allow-member-change` names the repo: the member's path, or `projects/<p>` for the top-level `history`; and at its `--continue`, judging `rwv.toml` as the stop's resolution leaves it, unless the landing's start or the `--continue` names the repo
 
 **Choices.**
 
@@ -1453,7 +1453,7 @@ there.
 
 **Means.** the target, or a branch the landing fast-forwards, moved after the landing read it, or the checkout there is on another branch, so the work composed in the source no longer fast-forwards onto it: the repo and where it now stands, listed. The landing stopped with its op record kept and the refs it already moved left as moved. Once the landing has written its target, abort cannot put the target back over what moved it, so the choice ends the landing leaving the target as it stands
 
-**Refused by.** `rwv land`, at the fast-forward, and its `--continue`, since the plan no longer describes the landing
+**Refused by.** `rwv land`, at the fast-forward, and at its `--continue`, since the plan no longer describes the landing
 
 **Choices.**
 
@@ -1480,7 +1480,7 @@ there.
 
 **Means.** the checkout is on a branch other than the expected one, and no commit it holds would be left on no other branch or restore point if it moved off
 
-**Refused by.** `rwv update` reports it for a checkout it did not move, one with uncommitted changes or an operation in progress; `rwv status` reports it; `rwv activate` refuses it for a member shared with the project the weave root presents, `rwv update` and `rwv pull` for one of a project the weave root does not present, and `rwv update --remote` for one whose expected branch is checked out nowhere, since the pin it records would leave the checkout behind
+**Refused by.** `rwv update` reports it for a checkout it did not move, one with uncommitted changes or an operation in progress; `rwv status` reports it; `rwv activate`, for a member shared with the project the weave root presents; `rwv update` and `rwv pull`, for a member of a project the weave root does not present; `rwv update --remote`, for a member whose expected branch is checked out nowhere, since the pin it records would leave the checkout behind; `rwv sync`, for a member it would move; `rwv land`, for a member here, or in the target's workspace; `rwv cherry-pick`, for a member the port copies onto, or one `--except` names; `rwv switch`, for a member it would move; `rwv lock`, for a member it would pin; `rwv push`, for a member it would publish
 
 **Choices.**
 
@@ -1493,7 +1493,7 @@ there.
 
 **Means.** the checkout is on a branch other than the expected one, which is neither a declared branch nor named after a recorded weave branch, and holds the commits listed that no other branch, remote-tracking branch or restore point reaches
 
-**Refused by.** `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update`, `rwv update --remote` and `rwv pull` refuse it as `on branch` is refused
+**Refused by.** `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update`, `rwv update --remote` and `rwv pull`, as `on branch` is refused; `rwv sync`, for a member it would move; `rwv land`, for a member here, or in the target's workspace; `rwv cherry-pick`, for a member the port copies onto, or one `--except` names; `rwv switch`, for a member it would move; `rwv lock`, for a member it would pin; `rwv push`, for a member it would publish
 
 **Choices.**
 
@@ -1506,7 +1506,7 @@ there.
 
 **Means.** the checkout is detached and holds the commits listed, which no branch or remote-tracking branch reaches
 
-**Refused by.** `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it as `on branch` is refused
+**Refused by.** `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull`, as `on branch` is refused; `rwv sync`, for a member it would move; `rwv land`, for a member here, or in the target's workspace; `rwv cherry-pick`, for a member the port copies onto, or one `--except` names; `rwv switch`, for a member it would move; `rwv lock`, for a member it would pin; `rwv push`, for a member it would publish
 
 **Choices.**
 
@@ -1544,7 +1544,7 @@ there.
 
 **Means.** the project repo's checkout is on no branch and the workspace was not made detached; the commits it holds that no branch reaches are listed
 
-**Refused by.** `rwv update`; `rwv branch create` with no spelling, `rwv branch rename` and `rwv workweave create`, which need a checked-out branch; `rwv status` reports it
+**Refused by.** `rwv update`; `rwv branch create`, with no spelling, since it needs a checked-out branch; `rwv branch rename`, `rwv workweave create`, `rwv sync` and `rwv land`, since it needs a checked-out branch; `rwv status` reports it
 
 **Choices.**
 
@@ -1558,7 +1558,7 @@ there.
 
 **Means.** the commit is a merge and no `-m` names the parent to pick it against, or `-m` names a parent it does not have, or names one for a commit that is no merge; its parents are listed, numbered from 1
 
-**Refused by.** `rwv cherry-pick`, before anything moves
+**Refused by.** `rwv cherry-pick`, for a merge commit with no `-m`, an `-m` naming a parent the commit lacks, or an `-m` on a commit that is no merge, before anything moves
 
 **Choices.**
 
@@ -1571,7 +1571,7 @@ there.
 
 **Means.** the commits the member's copy would make hold a merge commit, listed with the whole range: copied commit by commit it would be flattened. A member whose new pin is a merge on the parent's pin, picked against the parent `-m` names, ports as that one merge and is not refused
 
-**Refused by.** `rwv cherry-pick`, before anything moves, unless `--except` names the member
+**Refused by.** `rwv cherry-pick`, for a member whose copy would hold a merge commit, before anything moves, unless `--except` names the member
 
 **Choices.**
 
@@ -1584,7 +1584,7 @@ there.
 
 **Means.** the commit moves the member's pin backward: the parent's pin is not an ancestor of the commit's, a diverged change included, and the commits it drops are listed
 
-**Refused by.** `rwv cherry-pick`, before anything moves, unless `--except` names the member
+**Refused by.** `rwv cherry-pick`, for a member whose pin the commit moves backward, a diverged change included, before anything moves, unless `--except` names the member
 
 **Choices.**
 
@@ -1597,7 +1597,7 @@ there.
 
 **Means.** the commit moves the pin of a member this branch does not list
 
-**Refused by.** `rwv cherry-pick`, before anything moves, unless `--except` names the member
+**Refused by.** `rwv cherry-pick`, for a member the commit moves that this branch does not list, before anything moves, unless `--except` names the member
 
 **Choices.**
 

@@ -413,6 +413,7 @@ impl Refusal {
     fn printed_in(self, output: &str) -> Result<(), String> {
         if let Refusal::Judged(repo, state) = self {
             judged_line(output, repo, state)?;
+            refused_by_its_row(output, repo, state)?;
         }
         let lines: Vec<&str> = output.lines().filter(|l| !l.trim().is_empty()).collect();
         let routes: Vec<&str> = lines
@@ -451,6 +452,33 @@ fn judged_line(output: &str, repo: Repo, state: State) -> Result<(), String> {
     } else {
         Err(format!("no line judges {path}{state_line}:\n{output}"))
     }
+}
+
+/// Every verb printed refusing `repo` in `state` is one the state's row says
+/// refuses it, so the "Refused by" prose and the Refusals tables written
+/// from it name each verb a run shows refusing.
+fn refused_by_its_row(output: &str, repo: Repo, state: State) -> Result<(), String> {
+    let state_line = format!(": {} {}", state.axis().token(), state.name());
+    let path = repo.rel_path();
+    for line in output.lines() {
+        let Some(verb) = line
+            .strip_prefix("rwv ")
+            .and_then(|rest| rest.split_once(": "))
+            .map(|(verb, _)| verb)
+        else {
+            continue;
+        };
+        let judges = line.contains(&format!("{path}{state_line}"))
+            || line.contains(&format!("{path} in ")) && line.contains(&state_line);
+        if judges && state.row().refused_where(verb).is_empty() {
+            return Err(format!(
+                "`rwv {verb}` refused {path} as {}, and the state's row does not list \
+                 `rwv {verb}` among the verbs that refuse it:\n{output}",
+                state_line.trim_start_matches(": ")
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The lines of `output` that judge `repo`: its path, standing alone as a

@@ -398,16 +398,34 @@ impl Axis {
     }
 }
 
-const INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY: &str = "every verb that makes, removes or writes a \
-     checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an \
-     operation's own `--continue` and `rwv abort` finish one a step of that operation began \
-     instead; `rwv status` and `rwv doctor` report it";
+const INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY: &[Raiser] = &[
+    Raiser::Note("every verb that makes, removes or writes a checkout at that path:"),
+    Raiser::When("workweave delete", "for a checkout of the workweave"),
+    Raiser::When("land --retire", "for a checkout of the workweave"),
+    Raiser::Note(
+        "an operation's own `--continue` and `rwv abort` finish one a step of that operation \
+         began instead",
+    ),
+    Raiser::Note("`rwv status` and `rwv doctor` report it"),
+];
 
-const LOCK_DRIVER_REFUSED_BY: &str = "every verb that writes the project repo or its lock, \
-before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it \
-composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` \
-and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, \
-`delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead";
+const LOCK_DRIVER_REFUSED_BY: &[Raiser] = &[
+    Raiser::Note("every verb that writes the project repo or its lock:"),
+    Raiser::When("lock", "before it writes anything"),
+    Raiser::When("sync", "before it writes anything"),
+    Raiser::When("pull", "before it writes anything"),
+    Raiser::When("cherry-pick", "before it writes anything"),
+    Raiser::When(UPDATE_REMOTE, "before it writes anything"),
+    Raiser::When(
+        "land",
+        "before it writes anything, here and in the project checkout it composes onto",
+    ),
+    Raiser::Note(
+        "the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and \
+         `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`",
+    ),
+    Raiser::Note("`rwv doctor` reports it instead"),
+];
 
 const UNKNOWN_KEY_ENTRY: &str =
     "The project's `rwv.toml` holds keys it does not take, in any table \
@@ -600,12 +618,229 @@ pub struct StateRow {
     pub axis: Axis,
     pub name: &'static str,
     pub means: &'static str,
-    pub refused_by: &'static str,
+    pub refused_by: &'static [Raiser],
     pub offers: &'static [Form],
     /// Forms only the named verb's refusal offers, because the flag that
     /// spells them belongs to that verb. The name is the verb's subcommand
     /// path, as `rwv explain` and a refusal's `rwv <verb>:` prefix print it.
     pub verb_offers: &'static [(&'static str, Form)],
+}
+
+/// One clause of a state's "Refused by" prose. A verb is spelled as its
+/// subcommand path, as a refusal's `rwv <verb>:` prefix prints it, optionally
+/// followed by the flags or operands that narrow it (`land --retire`).
+pub enum Raiser {
+    /// The verb refuses the state wherever it judges it.
+    By(&'static str),
+    /// The verb refuses the state in the case the clause names, which reads
+    /// after the verb's name: `for a repo it would rebase`.
+    When(&'static str, &'static str),
+    /// Every verb of the class refuses the state.
+    Every(&'static VerbClass),
+    /// A clause naming no single verb that refuses: a class of verbs, one
+    /// that only reports the state, or how a verb meets it without refusing.
+    Note(&'static str),
+}
+
+/// Verbs a "Refused by" clause names by what they do, and the case in which
+/// each refuses.
+pub struct VerbClass {
+    pub phrase: &'static str,
+    pub case: &'static str,
+    pub verbs: &'static [&'static str],
+}
+
+/// The verbs whose judgment of a checkout's edits refuses every state of
+/// that judgment, `dirty` and `mid-operation` aside, which say where each
+/// verb refuses them.
+pub const JUDGES_EDITS: VerbClass = VerbClass {
+    phrase: "every verb that judges a checkout's edits",
+    case: "for a checkout whose edits it judges",
+    verbs: &[
+        "sync",
+        "land",
+        "cherry-pick",
+        "pull",
+        "switch",
+        UPDATE_REMOTE,
+        "activate",
+        "workweave delete",
+        "lock",
+        "doctor",
+        "member remove",
+    ],
+};
+
+/// The verbs that set an entry or a record in the project's `rwv.toml` and
+/// commit it.
+pub const PROJECT_SETTERS: VerbClass = VerbClass {
+    phrase: "the `rwv member` and `rwv branch` setters",
+    case: "as it commits the project repo",
+    verbs: &[
+        "member add",
+        "member remove",
+        "member move",
+        "member set-role",
+        "member pin",
+        "member set-branch",
+        "member set-url",
+        "member place",
+        "member split-branch",
+        "member set-recurse-submodules",
+        "branch set-mode",
+        "branch set-history",
+    ],
+};
+
+const WHEREVER_JUDGED: &str = "wherever it judges it";
+
+/// A spelled verb's subcommand path, and the flags or operands after it.
+fn verb_path(spelled: &'static str) -> (&'static str, &'static str) {
+    match spelled
+        .match_indices(' ')
+        .map(|(at, _)| at)
+        .find(|at| spelled[at + 1..].starts_with(['-', '<']))
+    {
+        Some(at) => (&spelled[..at], &spelled[at + 1..]),
+        None => (spelled, ""),
+    }
+}
+
+fn verb_list(verbs: &[&str]) -> String {
+    let spelled: Vec<String> = verbs.iter().map(|v| format!("`rwv {v}`")).collect();
+    match spelled.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+impl StateRow {
+    /// The "Refused by" prose: each clause in order, verbs that share a case
+    /// named together.
+    pub fn refused_by_prose(&self) -> String {
+        let mut clauses: Vec<String> = Vec::new();
+        let mut group: Vec<&str> = Vec::new();
+        let mut case: Option<&str> = None;
+        let flush = |group: &mut Vec<&str>, case: Option<&str>, clauses: &mut Vec<String>| {
+            if group.is_empty() {
+                return;
+            }
+            let verbs = verb_list(group);
+            clauses.push(match case {
+                Some(case) => format!("{verbs}, {case}"),
+                None => verbs,
+            });
+            group.clear();
+        };
+        for raiser in self.refused_by {
+            let (verb, this_case) = match raiser {
+                Raiser::By(verb) => (Some(*verb), None),
+                Raiser::When(verb, case) => (Some(*verb), Some(*case)),
+                Raiser::Every(class) => {
+                    flush(&mut group, case, &mut clauses);
+                    clauses.push(class.phrase.to_owned());
+                    (None, None)
+                }
+                Raiser::Note(note) => {
+                    flush(&mut group, case, &mut clauses);
+                    clauses.push((*note).to_owned());
+                    (None, None)
+                }
+            };
+            let Some(verb) = verb else {
+                case = None;
+                continue;
+            };
+            if !group.is_empty() && case != this_case {
+                flush(&mut group, case, &mut clauses);
+            }
+            group.push(verb);
+            case = this_case;
+        }
+        flush(&mut group, case, &mut clauses);
+        let mut prose = String::new();
+        for clause in clauses {
+            if !prose.is_empty() {
+                prose.push_str(if prose.ends_with(':') { " " } else { "; " });
+            }
+            prose.push_str(&clause);
+        }
+        prose
+    }
+
+    /// The subcommand path of every verb a clause says refuses the state.
+    pub fn refusing_verbs(&self) -> Vec<&'static str> {
+        self.refused_by
+            .iter()
+            .flat_map(|raiser| match raiser {
+                Raiser::By(spelled) | Raiser::When(spelled, _) => vec![verb_path(spelled).0],
+                Raiser::Every(class) => class.verbs.iter().map(|v| verb_path(v).0).collect(),
+                Raiser::Note(_) => Vec::new(),
+            })
+            .collect()
+    }
+
+    /// Where `verb` refuses the state, one case per clause naming it, after
+    /// the flags the clause spells; a class's case only where no clause names
+    /// the verb itself. Empty where `verb` does not refuse it.
+    pub fn refused_where(&self, verb: &str) -> Vec<String> {
+        let named: Vec<String> = self
+            .refused_by
+            .iter()
+            .filter_map(|raiser| {
+                let (spelled, case) = match raiser {
+                    Raiser::By(spelled) => (*spelled, None),
+                    Raiser::When(spelled, case) => (*spelled, Some(*case)),
+                    Raiser::Every(_) | Raiser::Note(_) => return None,
+                };
+                let (path, narrowed) = verb_path(spelled);
+                (path == verb).then(|| {
+                    let case = case.unwrap_or(WHEREVER_JUDGED);
+                    if narrowed.is_empty() {
+                        case.to_owned()
+                    } else {
+                        format!("with `{narrowed}`, {case}")
+                    }
+                })
+            })
+            .collect();
+        if !named.is_empty() {
+            return named;
+        }
+        self.refused_by
+            .iter()
+            .filter_map(|raiser| match raiser {
+                Raiser::Every(class) if class.verbs.iter().any(|v| verb_path(v).0 == verb) => {
+                    Some(class.case.to_owned())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// The Refusals table of `rwv explain <verb>`: every state some clause of
+/// its row says `verb` refuses, by axis, with where. `None` where no state
+/// names the verb.
+pub fn refusals_table(verb: &str) -> Option<String> {
+    let mut rows = String::new();
+    for axis in Axis::ALL {
+        for state in State::ALL.into_iter().filter(|s| s.axis() == axis) {
+            let row = state.row();
+            let cases = row.refused_where(verb);
+            if cases.is_empty() {
+                continue;
+            }
+            rows.push_str(&format!(
+                "| `{}` | `{}` | {} |\n",
+                axis.token(),
+                row.name,
+                cases.join("; ")
+            ));
+        }
+    }
+    (!rows.is_empty()).then(|| format!("| Axis | State | When |\n|---|---|---|\n{rows}"))
 }
 
 impl State {
@@ -703,22 +938,47 @@ impl State {
     ];
 
     pub fn row(self) -> &'static StateRow {
+        use Raiser::{By, Every, Note, When};
         match self {
             Self::EditsDirty => &StateRow {
                 axis: Axis::Edits,
                 name: "dirty",
                 means: "the checkout has uncommitted changes, listed by file",
-                refused_by: "`rwv sync` and `rwv land`, for a repo they would rebase or \
-                             fast-forward (tracked changes only); `rwv lock` without `--dirty`, \
-                             for a member (tracked changes only); `rwv pull`, for project-repo \
-                             files its fast-forward would overwrite; `rwv member \
-                             set-role <repo> reference`; `rwv member remove --delete` and \
-                             replay's prune of a dropped member; `rwv workweave delete` and \
-                             `rwv land --retire`, for every checkout in the workweave; \
-                             `rwv activate`, for a member the project shares with the project \
-                             the weave root presents; `rwv update` and `rwv pull`, for such a \
-                             member that is not aligned for a project the weave root does not \
-                             present",
+                refused_by: &[
+                    When(
+                        "sync",
+                        "for a repo it would rebase or fast-forward (tracked changes only)",
+                    ),
+                    When(
+                        "land",
+                        "for a repo it would rebase or fast-forward (tracked changes only)",
+                    ),
+                    When("cherry-pick", "for a repo the port moves"),
+                    When(UPDATE_REMOTE, "for a member it would move in its checkout"),
+                    When("switch", "for a member it would move"),
+                    When("lock", "for a member, without `--dirty` (tracked changes only)"),
+                    When("pull", "for project-repo files its fast-forward would overwrite"),
+                    By("member set-role <repo> reference"),
+                    By("member remove --delete"),
+                    Note("replay's prune of a dropped member"),
+                    When("workweave delete", "for every checkout in the workweave"),
+                    When("land --retire", "for every checkout in the workweave"),
+                    When(
+                        "activate",
+                        "for a member the project shares with the project the weave root \
+                         presents",
+                    ),
+                    When(
+                        "update",
+                        "for such a member that is not aligned for a project the weave root \
+                         does not present",
+                    ),
+                    When(
+                        "pull",
+                        "for such a member that is not aligned for a project the weave root \
+                         does not present",
+                    ),
+                ],
                 offers: &[Form::C13],
                 verb_offers: &[
                     ("workweave delete", Form::C13WorkweaveDelete),
@@ -746,8 +1006,10 @@ impl State {
                         the move reversed. Where the checkout is stopped in a merge or copy, nothing \
                         is refreshed, since concluding it would record the move's reverse, and \
                         the one choice abandons the operation",
-                refused_by: "`rwv land`, for a checkout whose edits it judges, in either \
-                             workspace, and every other verb that judges a checkout's edits",
+                refused_by: &[
+                    When("land", "for a checkout whose edits it judges, in either workspace"),
+                    Every(&JUDGES_EDITS),
+                ],
                 offers: &[
                     Form::DriftLandAgain,
                     Form::DriftResolveThenLand,
@@ -771,9 +1033,13 @@ impl State {
                         get no choice of their own. The merge and the set-aside each hand the \
                         edits to the VCS against the tip the files hold, so what is merged or \
                         set aside is the edits alone",
-                refused_by: "every verb that judges a checkout's edits, `rwv doctor` with or \
-                             without `--fix` included, for a checkout in either workspace; \
-                             conflicted files are judged `unresolved` first",
+                refused_by: &[
+                    Every(&JUDGES_EDITS),
+                    Note(
+                        "`rwv doctor` judges it with or without `--fix`, for a checkout in \
+                         either workspace; conflicted files are judged `unresolved` first",
+                    ),
+                ],
                 offers: &[
                     Form::MergeEditedDrift,
                     Form::SetEditsAside,
@@ -791,7 +1057,10 @@ impl State {
                         progress, as a merge of edits onto a moved tip leaves the files it \
                         could not resolve: each holds both versions between conflict markers, \
                         and no commit is possible until each is resolved and marked resolved",
-                refused_by: "every verb that refuses a `dirty` checkout, in its place",
+                refused_by: &[
+                    Every(&JUDGES_EDITS),
+                    Note("it is judged in place of `dirty`"),
+                ],
                 offers: &[Form::ResolveConflicts],
                 verb_offers: &[],
             },
@@ -805,8 +1074,7 @@ impl State {
                         listed edits are the only difference from it and a commit or a \
                         set-aside made here records them and nothing of the move. Running the merge or \
                         the set-aside again carries them onto wherever the branch is then",
-                refused_by: "every verb that judges a checkout's edits, `rwv doctor --fix` \
-                             included",
+                refused_by: &[Every(&JUDGES_EDITS), Note("`rwv doctor --fix` included")],
                 offers: &[
                     Form::MergeEditedDrift,
                     Form::SetEditsAside,
@@ -831,8 +1099,7 @@ impl State {
                         versions as they stood before it. Finishing the carry writes only what \
                         still stands as the carry left it, and turns any path changed since into \
                         a conflict; walking away puts the checkout back as the restore point holds it",
-                refused_by: "every verb that judges a checkout's edits, `rwv doctor --fix` \
-                             included",
+                refused_by: &[Every(&JUDGES_EDITS), Note("`rwv doctor --fix` included")],
                 offers: &[Form::MergeEditedDrift, Form::WalkAwayFromCarry],
                 verb_offers: &[],
             },
@@ -844,7 +1111,7 @@ impl State {
                         history moved the submodule and its checkout was not moved with it, as \
                         for a member that does not recurse into its submodules. Committing it \
                         would record the commit the checkout stands at, undoing the move",
-                refused_by: "every verb that judges a checkout's edits",
+                refused_by: &[Every(&JUDGES_EDITS)],
                 offers: &[Form::FollowSubmodule],
                 verb_offers: &[("workweave delete", Form::C13WorkweaveDelete)],
             },
@@ -854,14 +1121,30 @@ impl State {
                 means: "a rebase, merge, cherry-pick, revert or bisect is in progress, \
                         named. It is the checkout's only line: where its commit stands and \
                         what it holds are the operation's until it ends",
-                refused_by: "`rwv sync` and `rwv land`, for a repo they would rebase or \
-                             fast-forward; `rwv workweave delete` and `rwv land --retire`, for \
-                             every checkout in the workweave, whatever their discard flags; \
-                             `rwv switch`, `rwv member set-branch`, `rwv member pin`, `rwv lock` \
-                             and `rwv push`, for a member not where they would put it or read \
-                             it; `rwv update` reports it for a member it would move, and moves \
-                             the others; `rwv activate`, `rwv update` and `rwv pull`, for a \
-                             shared member as `dirty` is",
+                refused_by: &[
+                    When("sync", "for a repo it would rebase or fast-forward"),
+                    When("land", "for a repo it would rebase or fast-forward"),
+                    When("cherry-pick", "for a repo the port moves"),
+                    When(
+                        "workweave delete",
+                        "for every checkout in the workweave, whatever its discard flags",
+                    ),
+                    When(
+                        "land --retire",
+                        "for every checkout in the workweave, whatever its discard flags",
+                    ),
+                    When("switch", "for a member not where it would put it or read it"),
+                    When("member set-branch", "for a member not where it would put it or read it"),
+                    When("member pin", "for a member not where it would put it or read it"),
+                    When("lock", "for a member not where it would put it or read it"),
+                    When("push", "for a member not where it would put it or read it"),
+                    Note(
+                        "`rwv update` reports it for a member it would move, and moves the others",
+                    ),
+                    When("activate", "for a shared member as `dirty` is"),
+                    When("update", "for a shared member as `dirty` is"),
+                    When("pull", "for a shared member as `dirty` is"),
+                ],
                 offers: &[Form::C32],
                 verb_offers: &[],
             },
@@ -873,8 +1156,12 @@ impl State {
                         pins marked, or a driver that could not run left one side in the \
                         working file with the conflict recorded only by the VCS. Resolve it \
                         to the pins you mean and mark it resolved",
-                refused_by: "every verb resolved for a project, until it is resolved; `rwv \
-                             doctor` and `rwv abort` run",
+                refused_by: &[
+                    Note("every verb resolved for a project, until it is resolved, among them:"),
+                    By("sync"),
+                    By("status"),
+                    Note("`rwv doctor` and `rwv abort` run"),
+                ],
                 offers: &[
                     Form::MarkResolved,
                     Form::ResumeOperation,
@@ -891,11 +1178,18 @@ impl State {
                         there now would become that operation's commit, concluding it with \
                         only what the commit carries. The operation ends by its own continue, \
                         which commits what you marked resolved, or by its abort",
-                refused_by: "every verb that commits the project repo: the `rwv member` and \
-                             `rwv branch` setters, `rwv lock --commit`, `rwv doctor --fix`, and \
-                             `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and \
-                             `rwv update --remote` as they start; each operation's own \
-                             `--continue` and `rwv abort` run",
+                refused_by: &[
+                    Note("every verb that commits the project repo:"),
+                    Every(&PROJECT_SETTERS),
+                    When("lock --commit", "as it commits the project repo"),
+                    When("doctor --fix", "as it commits the project repo"),
+                    When("sync", "as it starts"),
+                    When("land", "as it starts"),
+                    When("pull", "as it starts"),
+                    When("cherry-pick", "as it starts"),
+                    When(UPDATE_REMOTE, "as it starts"),
+                    Note("each operation's own `--continue` and `rwv abort` run"),
+                ],
                 offers: &[
                     Form::MarkResolved,
                     Form::KeepYours,
@@ -911,10 +1205,20 @@ impl State {
                 name: "rwv.toml or rwv.lock uncommitted",
                 means: "the project repo's only uncommitted changes are to `rwv.toml` or \
                         `rwv.lock`, or either is not yet tracked",
-                refused_by: "`rwv push`; `rwv switch`, and `rwv branch create` for an `rwv.lock` \
-                             where the branch starts at another commit than the checked-out \
-                             one. In a detached project repo the choice is `rwv branch create`, \
-                             which carries both files",
+                refused_by: &[
+                    By("push"),
+                    By("switch"),
+                    When(
+                        "branch create",
+                        "for an `rwv.lock` where the branch starts at another commit than the \
+                         checked-out one",
+                    ),
+                    When("cherry-pick", "for the project repo, before anything moves"),
+                    Note(
+                        "in a detached project repo the choice is `rwv branch create`, which \
+                         carries both files",
+                    ),
+                ],
                 offers: &[Form::C5Lock],
                 verb_offers: &[
                     ("switch", Form::C30BranchCreate),
@@ -927,10 +1231,24 @@ impl State {
                 means: "a workweave's checkout derives from the clone, named; or the \
                         branch is checked out there, the primary's own checkout included, or \
                         was and the directory is gone, the workweave still holding it",
-                refused_by: "`rwv member remove --delete` in the primary, and replay's prune \
-                             of a dropped member there; `rwv branch delete`, `rwv switch` and \
-                             `rwv workweave create --branch`, for a project branch checked out \
-                             in another workspace",
+                refused_by: &[
+                    When("member remove --delete", "in the primary"),
+                    Note("replay's prune of a dropped member there"),
+                    When(
+                        "branch delete",
+                        "for a project branch checked out in another workspace",
+                    ),
+                    When("switch", "for a project branch checked out in another workspace"),
+                    When(
+                        "workweave create --branch",
+                        "for a project branch checked out in another workspace",
+                    ),
+                    When("sync", "for a member branch it would move"),
+                    When(
+                        "land",
+                        "for a receiving branch, or from the primary the target",
+                    ),
+                ],
                 offers: &[Form::C16MemberRemove, Form::C16WorkweaveDelete],
                 verb_offers: &[
                     ("switch", Form::C16Detach),
@@ -942,9 +1260,15 @@ impl State {
                 name: "in a raw linked checkout",
                 means: "a linked checkout no workweave records derives from the clone, named by \
                         path; or the branch is checked out there",
-                refused_by: "`rwv member remove --delete` in the primary, and replay's prune \
-                             of a dropped member there; `rwv branch delete`, for a branch \
-                             checked out in a raw linked checkout",
+                refused_by: &[
+                    When("member remove --delete", "in the primary"),
+                    Note("replay's prune of a dropped member there"),
+                    When("branch delete", "for a branch checked out in a raw linked checkout"),
+                    When(
+                        "land",
+                        "for a receiving branch, or from the primary the target",
+                    ),
+                ],
                 offers: &[Form::C16Raw],
                 verb_offers: &[],
             },
@@ -953,12 +1277,32 @@ impl State {
                 name: "diverged",
                 means: "the branch and its upstream each hold commits the other lacks, counted \
                         on the line",
-                refused_by: "`rwv pull`, for the project branch; `rwv update --remote`, for a \
-                             member, and with `--merge-upstream` for a member branch a commit \
-                             of the unpushed project range declares, checked out nowhere, whose \
-                             merge as refs would conflict; `rwv branch create` and `rwv \
-                             workweave create`, for a branch that would start at the tip of a \
-                             branch that has diverged from its upstream",
+                refused_by: &[
+                    When("pull", "for the project branch"),
+                    When(UPDATE_REMOTE, "for a member"),
+                    When(
+                        "update --remote --merge-upstream",
+                        "for a member branch a commit of the unpushed project range declares, \
+                         checked out nowhere, whose merge as refs would conflict",
+                    ),
+                    When(
+                        "branch create",
+                        "for a branch that would start at the tip of a branch that has \
+                         diverged from its upstream",
+                    ),
+                    When(
+                        "workweave create",
+                        "for a branch that would start at the tip of a branch that has \
+                         diverged from its upstream",
+                    ),
+                    When(
+                        "sync",
+                        "for a branch it would move, or the target, unless all the branch \
+                         holds beyond its push branch is on the branch it lands on",
+                    ),
+                    When("land", "for the target or a receiving branch"),
+                    By("push"),
+                ],
                 offers: &[
                     Form::C2Pull,
                     Form::C3Pull,
@@ -980,7 +1324,11 @@ impl State {
                 name: "behind",
                 means: "the branch is an ancestor of its push branch, as last fetched: the \
                         remote holds commits the branch lacks",
-                refused_by: "`rwv push` skips it and reports it; `rwv status` reports it",
+                refused_by: &[
+                    When("sync", "for a branch it would move"),
+                    Note("`rwv push` skips it and reports it"),
+                    Note("`rwv status` reports it"),
+                ],
                 offers: &[Form::C1Pull, Form::C1UpdateRemote],
                 verb_offers: &[],
             },
@@ -989,8 +1337,13 @@ impl State {
                 name: "ahead",
                 means: "its push branch is an ancestor of the branch, as last fetched: the \
                         branch holds commits the remote lacks",
-                refused_by: "`rwv status` reports it, and `rwv land` for the branch it \
-                             landed into; `rwv push` publishes it",
+                refused_by: &[
+                    Note(
+                        "nothing refuses; `rwv status` reports it, and `rwv land` for the branch \
+                         it landed into",
+                    ),
+                    Note("`rwv push` publishes it"),
+                ],
                 offers: &[Form::C7Push, Form::C7PushRepo],
                 verb_offers: &[("land", Form::C7PushBranch)],
             },
@@ -999,8 +1352,10 @@ impl State {
                 name: "gone",
                 means: "the branch takes in from a branch its remote no longer has, as last \
                         fetched, and holds commits no remote-tracking branch reaches, listed",
-                refused_by: "`rwv push` skips it unless `--repo` names it; `rwv status` \
-                             reports it",
+                refused_by: &[
+                    When("push", "where `--repo` names it; it skips it otherwise"),
+                    Note("`rwv status` reports it"),
+                ],
                 offers: &[
                     Form::C10Adopt,
                     Form::C11SetBranch,
@@ -1015,7 +1370,11 @@ impl State {
                 name: "foreign upstream",
                 means: "the branch takes in from a branch of another name, which the subject \
                         names; a branch publishes to the branch of its own name",
-                refused_by: "`rwv push`; `rwv status` reports it",
+                refused_by: &[
+                    By("push"),
+                    When("update", "for a member it would align"),
+                    Note("`rwv status` reports it"),
+                ],
                 offers: &[Form::StopTakingIn],
                 verb_offers: &[],
             },
@@ -1024,7 +1383,7 @@ impl State {
                 name: "no push target",
                 means: "no remote is configured for the branch to push to, and the repo has no \
                         url remote to fall back on",
-                refused_by: "`rwv push`; `rwv status` reports it",
+                refused_by: &[By("push"), Note("`rwv status` reports it")],
                 offers: &[Form::SetUrl],
                 verb_offers: &[],
             },
@@ -1034,7 +1393,7 @@ impl State {
                 means: "the last pruning fetch of the remote the branch publishes to could not \
                         complete, the cause listed; the verb needs the remote's answer and \
                         judges nothing from refs as last fetched",
-                refused_by: "`rwv push`",
+                refused_by: &[By("push")],
                 offers: &[Form::C33],
                 verb_offers: &[],
             },
@@ -1044,10 +1403,20 @@ impl State {
                 means: "the lock has no entry for the member, or there is no lock file; the \
                         checkout is on the declared branch at the tip of the remote's branch, \
                         or where it was found",
-                refused_by: "`rwv push`; `rwv land` and `rwv sync`, for a member of the \
-                             workspace they run in; `rwv clone`, which does not refuse: it \
-                             completes, lists the member and exits with status 3; `rwv lock`, `rwv \
-                             update` and `rwv status` report it",
+                refused_by: &[
+                    By("push"),
+                    When("land", "for a member of the workspace it runs in"),
+                    When("sync", "for a member of the workspace it runs in"),
+                    When(
+                        "cherry-pick",
+                        "for a member it would copy onto that this branch's lock has no pin for",
+                    ),
+                    Note(
+                        "`rwv clone`, which does not refuse: it completes, lists the member and \
+                         exits with status 3",
+                    ),
+                    Note("`rwv lock`, `rwv update` and `rwv status` report it"),
+                ],
                 offers: &[Form::C25, Form::C1UpdateRemoteCommit],
                 verb_offers: &[],
             },
@@ -1056,11 +1425,24 @@ impl State {
                 name: "unreachable",
                 means: "the lock pins a commit that no ref in the clone reaches; the checkout \
                         is on the declared branch at the tip of the remote's branch",
-                refused_by: "`rwv push`; `rwv sync` and `rwv land`, for a pin of the target's \
-                             lock as last fetched, naming `rwv fetch`; `rwv clone`, which does \
-                             not refuse: it completes, lists the member and exits with status 3; \
-                             `rwv cherry-pick`, for a pin the ported commit or its parent holds; \
-                             `rwv status` reports it",
+                refused_by: &[
+                    By("push"),
+                    When(
+                        "sync",
+                        "for a pin of the target's lock as last fetched, naming `rwv fetch`",
+                    ),
+                    When(
+                        "land",
+                        "for a pin of the target's lock, or its upstream's as last fetched, \
+                         naming `rwv fetch`",
+                    ),
+                    Note(
+                        "`rwv clone`, which does not refuse: it completes, lists the member and \
+                         exits with status 3",
+                    ),
+                    When("cherry-pick", "for a pin the ported commit or its parent holds"),
+                    Note("`rwv status` reports it"),
+                ],
                 offers: &[Form::AddRemote, Form::C25, Form::C19],
                 verb_offers: &[("sync", Form::C33), ("land", Form::C33)],
             },
@@ -1073,10 +1455,14 @@ impl State {
                         holds something other than what this spelling would make; or a \
                         member's or the project repo's clone has a remote holding the name \
                         its url remote would take, with another url",
-                refused_by: "`rwv workweave create`; for a url remote, `rwv fetch`, \
-                             `rwv pull`, `rwv update`, `rwv update --remote`, \
-                             `rwv restore-point prune`, `rwv init`, `rwv member add`, \
-                             `rwv member set-url` and `rwv member place`",
+                refused_by: &[
+                    By("workweave create"),
+                    Note(
+                        "for a url remote, `rwv fetch`, `rwv pull`, `rwv update`, `rwv update \
+                         --remote`, `rwv restore-point prune`, `rwv init`, `rwv member add`, \
+                         `rwv member set-url` and `rwv member place`",
+                    ),
+                ],
                 offers: &[],
                 verb_offers: &[
                     ("workweave create", Form::AnotherName),
@@ -1100,11 +1486,20 @@ impl State {
                         put there. For a rename, the new name is a local branch of the project \
                         repo or of a member the rename would move, or a branch a remote has, \
                         as last fetched; `--adopt` takes up the remote's",
-                refused_by: "`rwv workweave create`, for the branch it mints in the project \
-                             repo and in each owned or fork member; `rwv branch rename`; \
-                             `rwv member set-branch --new`, for a branch the member's repo \
-                             already has; `rwv branch create`, for a name any repo of the \
-                             workspace has, locally or on a remote as last fetched",
+                refused_by: &[
+                    When(
+                        "workweave create",
+                        "for the branch it mints in the project repo and in each owned or fork \
+                         member",
+                    ),
+                    By("branch rename"),
+                    When("member set-branch --new", "for a branch the member's repo already has"),
+                    When(
+                        "branch create",
+                        "for a name any repo of the workspace has, locally or on a remote as \
+                         last fetched",
+                    ),
+                ],
                 offers: &[],
                 verb_offers: &[
                     ("workweave create", Form::AnotherName),
@@ -1121,8 +1516,14 @@ impl State {
                 name: "a revision",
                 means: "the branch `rwv member add` would declare reads as a commit id (seven \
                         or more hex digits) or a release tag (`v2.0`, `v0.3.4-rc1`)",
-                refused_by: "`rwv member add`, for the remote's default branch or, with \
-                             `--new`, the branch the new repo is on; `rwv member set-branch`",
+                refused_by: &[
+                    When(
+                        "member add",
+                        "for the remote's default branch or, with `--new`, the branch the new \
+                         repo is on",
+                    ),
+                    By("member set-branch"),
+                ],
                 offers: &[Form::C11SetBranch],
                 verb_offers: &[],
             },
@@ -1132,17 +1533,45 @@ impl State {
                 means: "a branch or revision the verb was asked to read names nothing in this \
                         repo, spelled as the repo's VCS resolves it; the name is listed with the \
                         repo it is missing from, and the repos that have it are still read",
-                refused_by: "`rwv log`, for a range endpoint a member lacks, and for the weave \
-                             branch `--against` names; `rwv branch set-mode`, for a branch the \
-                             project repo has neither locally nor on a remote as last fetched; \
-                             `rwv member set-branch`, for a branch the member's repo has neither \
-                             locally nor on a remote as last fetched; `rwv member pin`, for a \
-                             `<rev>` the repo cannot resolve and its remote has no branch of; `rwv lock --commit` and `rwv \
-                             update --remote`, for a declared branch a hand edit named that \
-                             exists nowhere; `rwv switch`, \
-                             for a branch the project repo lacks, and `rwv branch create`, for a \
-                             `--target` or `--at` that names nothing here; `rwv cherry-pick`, \
-                             for a `<rev>` the project repo cannot resolve",
+                refused_by: &[
+                    When(
+                        "log",
+                        "for a range endpoint a member lacks, and for the weave branch \
+                         `--against` names",
+                    ),
+                    When(
+                        "branch set-mode",
+                        "for a branch the project repo has neither locally nor on a remote as \
+                         last fetched",
+                    ),
+                    When(
+                        "member set-branch",
+                        "for a branch the member's repo has neither locally nor on a remote as \
+                         last fetched",
+                    ),
+                    When(
+                        "member pin",
+                        "for a `<rev>` the repo cannot resolve and its remote has no branch of",
+                    ),
+                    When(
+                        "lock --commit",
+                        "for a declared branch a hand edit named that exists nowhere",
+                    ),
+                    When(
+                        UPDATE_REMOTE,
+                        "for a declared branch a hand edit named that exists nowhere",
+                    ),
+                    When("switch", "for a branch the project repo lacks"),
+                    When("branch create", "for a `--target` or `--at` that names nothing here"),
+                    When("sync", "for the branch `--from` names, where it exists nowhere"),
+                    When("push", "for a `--branch` that names nothing here"),
+                    When("branch delete", "for a branch no repo of the project has"),
+                    When(
+                        "workweave create --branch",
+                        "for a branch a member has and the project repo does not",
+                    ),
+                    When("cherry-pick", "for a `<rev>` the project repo cannot resolve"),
+                ],
                 offers: &[Form::C33, Form::C11SetBranchNew, Form::C18],
                 verb_offers: &[
                     ("switch", Form::C24),
@@ -1154,9 +1583,18 @@ impl State {
                 name: "reserved",
                 means: "the name is the one rwv keeps its branch records under, or is below it \
                         (`<records>/<name>`); no weave branch can take it",
-                refused_by: "`rwv branch set-mode`, `rwv branch create`, `rwv switch`, `rwv init`, \
-                             `rwv clone`, and the verbs that align, lock, land or publish while \
-                             the project repo is on a branch of that name; `rwv member set-branch`",
+                refused_by: &[
+                    By("branch set-mode"),
+                    By("branch create"),
+                    By("switch"),
+                    By("init"),
+                    By("clone"),
+                    Note(
+                        "the verbs that align, lock, land or publish while the project repo is on \
+                         a branch of that name",
+                    ),
+                    By("member set-branch"),
+                ],
                 offers: &[Form::C10],
                 verb_offers: &[
                     ("member set-branch", Form::C11SetBranch),
@@ -1170,7 +1608,7 @@ impl State {
                 means: "the project branch is the name `rwv workweave create` gave a workweave \
                         that was not given one, `<project>--<workweave>`, which is never \
                         published, and neither is its record",
-                refused_by: "`rwv push`",
+                refused_by: &[By("push")],
                 offers: &[Form::C10],
                 verb_offers: &[],
             },
@@ -1181,7 +1619,7 @@ impl State {
                         member's branch, the member and the declaring branches listed: the \
                         member's branch of that name is the declared branch, and a feature's \
                         own member branch cannot be it",
-                refused_by: "the verbs that write, open, align or publish a feature",
+                refused_by: &[Note("the verbs that write, open, align or publish a feature")],
                 offers: &[Form::C10, Form::C12Declared],
                 verb_offers: &[("branch create", Form::AnotherName)],
             },
@@ -1191,8 +1629,10 @@ impl State {
                 means: "a feature would take a name that another project's feature of that \
                         name already uses for a member both list, the project and the member \
                         named: one member branch would serve two features",
-                refused_by: "the verbs that write, open, align or publish a feature; `rwv member \
-                             set-branch`, for a branch a feature of that name uses",
+                refused_by: &[
+                    Note("the verbs that write, open, align or publish a feature"),
+                    When("member set-branch", "for a branch a feature of that name uses"),
+                ],
                 offers: &[Form::C10, Form::C12Declared],
                 verb_offers: &[
                     ("member set-branch", Form::C11SetBranch),
@@ -1206,7 +1646,7 @@ impl State {
                         holds is not reached by the remote-tracking branches that must reach \
                         it, or the remote rejected a member's push; the branches that do reach \
                         each pin, and what the remote answered, are listed",
-                refused_by: "`rwv push`",
+                refused_by: &[By("push")],
                 offers: &[
                     Form::C7Push,
                     Form::C7PushRepo,
@@ -1224,7 +1664,7 @@ impl State {
                         published without its record there. What the remote answered is \
                         listed. Another machine opening the branch finds it unrecorded and is \
                         asked once how to treat it (`target` `unrecorded`)",
-                refused_by: "nothing: `rwv push` reports it and publishes the branch",
+                refused_by: &[Note("nothing: `rwv push` reports it and publishes the branch")],
                 offers: &[],
                 verb_offers: &[],
             },
@@ -1234,7 +1674,7 @@ impl State {
                 means: "the project branch's lock has no entry for a member the push does not \
                         act on, so the project repo was not pushed with a lock that pins \
                         nothing there",
-                refused_by: "`rwv push`",
+                refused_by: &[By("push")],
                 offers: &[Form::C25],
                 verb_offers: &[],
             },
@@ -1245,9 +1685,13 @@ impl State {
                         any depth, and would load without them: each a typo, or written by a \
                         newer rwv; each is listed where it stands, with the verb that writes the \
                         key it is nearest to, filled with the value written under it",
-                refused_by: "every verb that reads the project's `rwv.toml`; `rwv doctor` \
-                             reports it instead, and `rwv status` and `rwv prime` skip the \
-                             project with a warning",
+                refused_by: &[
+                    Note("every verb that reads the project's `rwv.toml`"),
+                    Note(
+                        "`rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip \
+                         the project with a warning",
+                    ),
+                ],
                 offers: &[Form::RemoveUnknownKeys],
                 verb_offers: &[],
             },
@@ -1256,10 +1700,21 @@ impl State {
                 name: "malformed",
                 means: "the project's `rwv.toml` or `rwv.lock` does not parse, listed with the \
                         file that failed and the parser's error",
-                refused_by: "`rwv sync` and `rwv land`, when the `rwv.lock` committed at the \
-                             project tip they read does not load, or the project's `rwv.lock` \
-                             does not load after the project repo is replayed; `rwv doctor` \
-                             reports it for every project",
+                refused_by: &[
+                    When(
+                        "sync",
+                        "when the `rwv.lock` committed at the project tip it reads does not \
+                         load, or the project's `rwv.lock` does not load after the project repo \
+                         is replayed",
+                    ),
+                    When(
+                        "land",
+                        "when the `rwv.lock` committed at the project tip it reads does not \
+                         load, or the project's `rwv.lock` does not load after the project repo \
+                         is replayed",
+                    ),
+                    Note("`rwv doctor` reports it for every project"),
+                ],
                 offers: &[],
                 verb_offers: &[],
             },
@@ -1269,7 +1724,11 @@ impl State {
                 means: "the `rwv.toml` at the tip of a live branch the verb acts on, not the \
                         checked-out one, does not parse, with the parser's error; a commit on \
                         that branch fixes it",
-                refused_by: "the verbs that act on that branch",
+                refused_by: &[
+                    When("sync", "for the target, or the branch `--from` names"),
+                    When("land", "for the target, as the landing starts and at its `--continue`"),
+                    Note("the other verbs that act on that branch"),
+                ],
                 offers: &[],
                 verb_offers: &[],
             },
@@ -1288,11 +1747,28 @@ impl State {
                         stops here too, before anything is committed. A copy of a picked \
                         commit that stopped on `rwv.toml` commits the resolved file, which \
                         must parse",
-                refused_by: "`rwv sync`, `rwv land` and `rwv pull --merge-upstream` when they \
-                             first read what the merge or replay produced, and their \
-                             `--continue` while the resolved `rwv.toml` does not parse; `rwv \
-                             cherry-pick --continue` while the resolved `rwv.toml` does not \
-                             parse; `rwv abort` runs",
+                refused_by: &[
+                    When(
+                        "sync",
+                        "when it first reads what the merge or replay produced, and at its \
+                         `--continue` while the resolved `rwv.toml` does not parse",
+                    ),
+                    When(
+                        "land",
+                        "when it first reads what the merge or replay produced, and at its \
+                         `--continue` while the resolved `rwv.toml` does not parse",
+                    ),
+                    When(
+                        "pull --merge-upstream",
+                        "when it first reads what the merge or replay produced, and at its \
+                         `--continue` while the resolved `rwv.toml` does not parse",
+                    ),
+                    When(
+                        "cherry-pick --continue",
+                        "while the resolved `rwv.toml` does not parse",
+                    ),
+                    Note("`rwv abort` runs"),
+                ],
                 offers: &[
                     Form::StageParsingManifest,
                     Form::ResumeWithManifest,
@@ -1309,8 +1785,12 @@ impl State {
                         replay, each entry that differs listed; an entry both sides changed \
                         differently keeps the tip's value. Nothing is committed until the \
                         file is settled",
-                refused_by: "`rwv sync`, `rwv land` and `rwv pull --merge-upstream` when they \
-                             first read what the replay produced; `rwv abort` runs",
+                refused_by: &[
+                    When("sync", "when it first reads what the replay produced"),
+                    When("land", "when it first reads what the replay produced"),
+                    When("pull --merge-upstream", "when it first reads what the replay produced"),
+                    Note("`rwv abort` runs"),
+                ],
                 offers: &[
                     Form::KeepTextMerge,
                     Form::StageOwnManifest,
@@ -1326,8 +1806,11 @@ impl State {
                         with, or one it would check out or start a workweave at. The verb cannot \
                         tell which members the commit declares, so it moves and makes nothing; \
                         a commit is never rewritten, so nothing makes its `rwv.toml` parse",
-                refused_by: "`rwv cherry-pick`, `rwv switch` to a commit, `rwv workweave create \
-                             --at`",
+                refused_by: &[
+                    When("cherry-pick", "for the commit it ports, before anything moves"),
+                    When("switch", "to a commit"),
+                    By("workweave create --at"),
+                ],
                 offers: &[],
                 verb_offers: &[],
             },
@@ -1372,7 +1855,15 @@ impl State {
                 name: "would be unreachable",
                 means: "a live lock pins a commit that only the restore points being dropped reach, \
                         listed with the locks that pin it",
-                refused_by: "`rwv restore-point drop` and `rwv restore-point prune`",
+                refused_by: &[
+                    By("restore-point drop"),
+                    By("restore-point prune"),
+                    When(
+                        "sync --reset-to-target",
+                        "where only the tip the reset moves the member off reaches a commit a \
+                         live lock pins",
+                    ),
+                ],
                 offers: &[Form::C7Push, Form::C27],
                 verb_offers: &[],
             },
@@ -1386,7 +1877,7 @@ impl State {
                         where a commit of the range re-pinned the member by name off it or off \
                         a commit containing it. Only the pushed tip's pins must be reached, so \
                         the push publishes the range",
-                refused_by: "nothing refuses; `rwv push` reports it",
+                refused_by: &[Note("nothing refuses; `rwv push` reports it")],
                 offers: &[Form::C27],
                 verb_offers: &[],
             },
@@ -1395,11 +1886,20 @@ impl State {
                 name: "no target",
                 means: "the branch's record is `declared`, so it names no branch the branch \
                         lands into",
-                refused_by: "`rwv branch delete`, which needs the branch whose commits \
-                             should have landed, named with `--target`; `rwv land`, since a \
-                             declared branch lands nowhere; `rwv sync`, which takes in only a \
-                             feature's target; `rwv cherry-pick`, which ports into a feature \
-                             onto the branch",
+                refused_by: &[
+                    When(
+                        "branch delete",
+                        "which needs the branch whose commits should have landed, named with \
+                         `--target`",
+                    ),
+                    When("land", "since a declared branch lands nowhere"),
+                    When(
+                        "sync",
+                        "where no `--from` names a branch to merge, since it takes in only a \
+                         feature's target",
+                    ),
+                    When("cherry-pick", "since it ports only into a feature"),
+                ],
                 offers: &[],
                 verb_offers: &[
                     ("branch delete", Form::NameLandedOn),
@@ -1417,15 +1917,28 @@ impl State {
                 means: "the branch has no record here: a raw switch or rename made it, its \
                         record was never published, or it came from a remote that carries none. \
                         The branches that could be its target are listed, nearest first",
-                refused_by: "`rwv lock`, `rwv update`, `rwv pull`, `rwv sync`, `rwv land` and \
-                             `rwv push`, for the project repo's checked-out branch; `rwv \
-                             workweave create`, for the branch it forks from; `rwv branch \
-                             create` with no spelling, for the branch it starts at, and `--target`, \
-                             for a target that has no record; `rwv switch` and `rwv workweave \
-                             create --branch`, for a branch with no record; `rwv branch \
-                             set-mode`, for a `--target` that has no record; `rwv branch \
-                             delete` with no `--target`, for a branch with no record, naming \
-                             the repos that hold it",
+                refused_by: &[
+                    When("lock", "for the project repo's checked-out branch"),
+                    When("update", "for the project repo's checked-out branch"),
+                    When("pull", "for the project repo's checked-out branch"),
+                    When("sync", "for the project repo's checked-out branch"),
+                    When("land", "for the project repo's checked-out branch"),
+                    When("push", "for the project repo's checked-out branch"),
+                    When("workweave create", "for the branch it forks from"),
+                    When(
+                        "branch create",
+                        "with no spelling, for the branch it starts at, and with `--target`, \
+                         for a target that has no record",
+                    ),
+                    When("switch", "for a branch with no record"),
+                    When("workweave create --branch", "for a branch with no record"),
+                    When("branch set-mode", "for a `--target` that has no record"),
+                    When(
+                        "branch delete",
+                        "with no `--target`, for a branch with no record, naming the repos that \
+                         hold it",
+                    ),
+                ],
                 offers: &[Form::C33, Form::C12Feature, Form::C12Declared],
                 verb_offers: &[("branch delete", Form::NameLandedOn)],
             },
@@ -1434,7 +1947,10 @@ impl State {
                 name: "conflict",
                 means: "two writers recorded the branch differently and a merge kept both \
                         values, listed; the conflict stays on the machine whose merge met it",
-                refused_by: "every verb that reads the branch's record on this machine",
+                refused_by: &[
+                    Note("every verb that reads the branch's record on this machine, among them:"),
+                    By("push"),
+                ],
                 offers: &[Form::C12Feature, Form::C12Declared],
                 verb_offers: &[],
             },
@@ -1444,7 +1960,7 @@ impl State {
                 means: "the record a verb would give the branch differs from the one it holds, \
                         both listed: a record is replaced only by `rwv branch set-mode`; \
                         nothing on the records branch is conflicted",
-                refused_by: "`rwv branch rename --adopt` onto a name recorded otherwise",
+                refused_by: &[When("branch rename --adopt", "onto a name recorded otherwise")],
                 offers: &[Form::C12Feature, Form::C12Declared],
                 verb_offers: &[],
             },
@@ -1454,7 +1970,10 @@ impl State {
                 means: "the branch's entry on the records branch does not read as a record, \
                         with why and the rwv release that wrote it when its commit names one; \
                         other branches' entries read as usual",
-                refused_by: "every verb that reads the branch's record",
+                refused_by: &[
+                    Note("every verb that reads the branch's record, among them:"),
+                    By("lock"),
+                ],
                 offers: &[Form::C12Feature, Form::C12Declared],
                 verb_offers: &[],
             },
@@ -1462,9 +1981,15 @@ impl State {
                 axis: Axis::Target,
                 name: "cycle",
                 means: "the branch's target chain returns to it, listed from the branch",
-                refused_by: "`rwv branch set-mode`, for a `--target` that would close one, and \
-                             every verb that reads the record of a branch a merge of records \
-                             put on one",
+                refused_by: &[
+                    When("branch set-mode", "for a `--target` that would close one"),
+                    Note(
+                        "every verb that reads the record of a branch a merge of records put on \
+                         one, among them:",
+                    ),
+                    By("branch delete"),
+                    By("push"),
+                ],
                 offers: &[Form::C12Feature, Form::C12Declared],
                 verb_offers: &[],
             },
@@ -1474,13 +1999,33 @@ impl State {
                 means: "the checkout is on a branch other than the expected one, and no \
                         commit it holds would be left on no other branch or restore point if it \
                         moved off",
-                refused_by: "`rwv update` reports it for a checkout it did not move, one with \
-                             uncommitted changes or an operation in progress; `rwv status` \
-                             reports it; `rwv activate` refuses it for a member shared with \
-                             the project the weave root presents, `rwv update` and `rwv \
-                             pull` for one of a project the weave root does not present, and \
-                             `rwv update --remote` for one whose expected branch is checked out \
-                             nowhere, since the pin it records would leave the checkout behind",
+                refused_by: &[
+                    Note(
+                        "`rwv update` reports it for a checkout it did not move, one with \
+                         uncommitted changes or an operation in progress",
+                    ),
+                    Note("`rwv status` reports it"),
+                    When(
+                        "activate",
+                        "for a member shared with the project the weave root presents",
+                    ),
+                    When("update", "for a member of a project the weave root does not present"),
+                    When("pull", "for a member of a project the weave root does not present"),
+                    When(
+                        UPDATE_REMOTE,
+                        "for a member whose expected branch is checked out nowhere, since the \
+                         pin it records would leave the checkout behind",
+                    ),
+                    When("sync", "for a member it would move"),
+                    When("land", "for a member here, or in the target's workspace"),
+                    When(
+                        "cherry-pick",
+                        "for a member the port copies onto, or one `--except` names",
+                    ),
+                    When("switch", "for a member it would move"),
+                    When("lock", "for a member it would pin"),
+                    When("push", "for a member it would publish"),
+                ],
                 offers: &[Form::C6],
                 verb_offers: &[(ACTIVATE, Form::C6Activate)],
             },
@@ -1491,9 +2036,23 @@ impl State {
                         neither a declared branch nor named after a recorded weave branch, and \
                         holds the commits listed that no other branch, remote-tracking branch \
                         or restore point reaches",
-                refused_by: "`rwv update` reports it and leaves the checkout; `rwv status` \
-                             reports it; `rwv activate`, `rwv update`, `rwv update --remote` \
-                             and `rwv pull` refuse it as `on branch` is refused",
+                refused_by: &[
+                    Note("`rwv update` reports it and leaves the checkout"),
+                    Note("`rwv status` reports it"),
+                    When("activate", "as `on branch` is refused"),
+                    When("update", "as `on branch` is refused"),
+                    When(UPDATE_REMOTE, "as `on branch` is refused"),
+                    When("pull", "as `on branch` is refused"),
+                    When("sync", "for a member it would move"),
+                    When("land", "for a member here, or in the target's workspace"),
+                    When(
+                        "cherry-pick",
+                        "for a member the port copies onto, or one `--except` names",
+                    ),
+                    When("switch", "for a member it would move"),
+                    When("lock", "for a member it would pin"),
+                    When("push", "for a member it would publish"),
+                ],
                 offers: &[Form::C15OntoCheckedOut, Form::C14Keep],
                 verb_offers: &[],
             },
@@ -1502,9 +2061,22 @@ impl State {
                 name: "detached",
                 means: "the checkout is detached where it is not expected to be, and no commit \
                         reaches it that a branch lacks",
-                refused_by: "`rwv update` reports it for a checkout it did not move; `rwv \
-                             status` reports it; `rwv activate`, `rwv update` and `rwv pull` \
-                             refuse it as `on branch` is refused",
+                refused_by: &[
+                    Note("`rwv update` reports it for a checkout it did not move"),
+                    Note("`rwv status` reports it"),
+                    When("activate", "as `on branch` is refused"),
+                    When("update", "as `on branch` is refused"),
+                    When("pull", "as `on branch` is refused"),
+                    When("sync", "for a member it would move"),
+                    When("land", "for a member here, or in the target's workspace"),
+                    When(
+                        "cherry-pick",
+                        "for a member the port copies onto, or one `--except` names",
+                    ),
+                    When("switch", "for a member it would move"),
+                    When("lock", "for a member it would pin"),
+                    When("push", "for a member it would publish"),
+                ],
                 offers: &[Form::C6],
                 verb_offers: &[(ACTIVATE, Form::C6Activate)],
             },
@@ -1513,9 +2085,22 @@ impl State {
                 name: "detached with unpushed commits",
                 means: "the checkout is detached and holds the commits listed, which no branch \
                         or remote-tracking branch reaches",
-                refused_by: "`rwv update` reports it and leaves the checkout; `rwv status` \
-                             reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it \
-                             as `on branch` is refused",
+                refused_by: &[
+                    Note("`rwv update` reports it and leaves the checkout"),
+                    Note("`rwv status` reports it"),
+                    When("activate", "as `on branch` is refused"),
+                    When("update", "as `on branch` is refused"),
+                    When("pull", "as `on branch` is refused"),
+                    When("sync", "for a member it would move"),
+                    When("land", "for a member here, or in the target's workspace"),
+                    When(
+                        "cherry-pick",
+                        "for a member the port copies onto, or one `--except` names",
+                    ),
+                    When("switch", "for a member it would move"),
+                    When("lock", "for a member it would pin"),
+                    When("push", "for a member it would publish"),
+                ],
                 offers: &[Form::C14Keep, Form::C15OntoCheckedOut],
                 verb_offers: &[],
             },
@@ -1524,7 +2109,14 @@ impl State {
                 name: "unaligned",
                 means: "the lock has no entry for the member and its expected branch is found \
                         nowhere, so it stays where it is and its pin stays out of the lock",
-                refused_by: "`rwv update` and `rwv status` report it",
+                refused_by: &[
+                    When(
+                        "land",
+                        "for a member of the target's workspace not on the branch the landing \
+                         lands into",
+                    ),
+                    Note("`rwv update` and `rwv status` report it"),
+                ],
                 offers: &[Form::C25, Form::C18],
                 verb_offers: &[],
             },
@@ -1533,9 +2125,10 @@ impl State {
                 name: "project moved",
                 means: "the project repo is on another branch than the one the workspace last \
                         aligned its members for, which still exists, named in the subject",
-                refused_by: "nothing refuses at the project level; `rwv status` reports it as \
-                             a fact, and each member not aligned for the checked-out branch \
-                             reports its own line",
+                refused_by: &[Note(
+                    "nothing refuses at the project level; `rwv status` reports it as a fact, \
+                     and each member not aligned for the checked-out branch reports its own line",
+                )],
                 offers: &[Form::C30Switch, Form::C6],
                 verb_offers: &[],
             },
@@ -1544,7 +2137,7 @@ impl State {
                 name: "project unaligned",
                 means: "the workspace has no record of the branch it last aligned its members \
                         for, or that branch is gone",
-                refused_by: "`rwv status` reports it; `rwv update` records it",
+                refused_by: &[Note("`rwv status` reports it; `rwv update` records it")],
                 offers: &[Form::C6],
                 verb_offers: &[],
             },
@@ -1553,9 +2146,15 @@ impl State {
                 name: "project detached",
                 means: "the project repo's checkout is on no branch and the workspace was not made \
                         detached; the commits it holds that no branch reaches are listed",
-                refused_by: "`rwv update`; `rwv branch create` with no spelling, `rwv branch \
-                             rename` and `rwv workweave create`, which need a checked-out \
-                             branch; `rwv status` reports it",
+                refused_by: &[
+                    By("update"),
+                    When("branch create", "with no spelling, since it needs a checked-out branch"),
+                    When("branch rename", "since it needs a checked-out branch"),
+                    When("workweave create", "since it needs a checked-out branch"),
+                    When("sync", "since it needs a checked-out branch"),
+                    When("land", "since it needs a checked-out branch"),
+                    Note("`rwv status` reports it"),
+                ],
                 offers: &[Form::C14KeepThenSwitch, Form::C30Switch, Form::C30BranchCreate],
                 verb_offers: &[],
             },
@@ -1564,9 +2163,25 @@ impl State {
                 name: "not on declared branch",
                 means: "the lock pins a commit that neither the member's declared branch nor \
                         its upstream reaches, so the checkout sits detached at the pin",
-                refused_by: "`rwv member pin`, for a commit that neither reaches; `rwv \
-                             cherry-pick`, for a `dependency` or `reference` member's pin it \
-                             would carry; `rwv update` and `rwv status` report it",
+                refused_by: &[
+                    When("member pin", "for a commit that neither reaches"),
+                    When(
+                        "cherry-pick",
+                        "for a `dependency` or `reference` member's pin it would carry",
+                    ),
+                    When(
+                        "sync",
+                        "with `--from` on a declared branch, for a member the named branch \
+                         declares on another branch",
+                    ),
+                    When(
+                        "land",
+                        "for a receiving branch that does not reach the target's pin, or a \
+                         `dependency` or `reference` member's branch that does not reach the \
+                         feature's pin",
+                    ),
+                    Note("`rwv update` and `rwv status` report it"),
+                ],
                 offers: &[Form::C19, Form::C15, Form::C25, Form::C11SetBranch],
                 verb_offers: &[("cherry-pick", Form::C25AtCherryPick)],
             },
@@ -1575,7 +2190,11 @@ impl State {
                 name: "behind",
                 means: "the checkout's commit is an ancestor of the commit the lock pins: the \
                         lock records commits the checkout lacks",
-                refused_by: "`rwv push`; `rwv status` reports it",
+                refused_by: &[
+                    By("push"),
+                    When("cherry-pick", "for a member it would copy onto"),
+                    Note("`rwv status` reports it"),
+                ],
                 offers: &[Form::C6, Form::C1UpdateRemote],
                 verb_offers: &[],
             },
@@ -1585,8 +2204,10 @@ impl State {
                 means: "the checkout holds commits beyond the commit the lock pins, and each is \
                         pushed or pinned by another live lock, which the facts name; the \
                         commits are published with `rwv push` only where none is pushed yet",
-                refused_by: "`rwv status` reports it; `rwv push` reports it and goes on; `rwv \
-                             cherry-pick` refuses it for a member it would copy onto",
+                refused_by: &[
+                    Note("`rwv status` reports it; `rwv push` reports it and goes on"),
+                    When("cherry-pick", "for a member it would copy onto"),
+                ],
                 offers: &[Form::C5Lock, Form::C7PushRepo],
                 verb_offers: &[],
             },
@@ -1595,9 +2216,16 @@ impl State {
                 name: "unpinned",
                 means: "the checkout holds the commits listed beyond the commit the lock pins, \
                         which no remote-tracking branch and no live lock reaches",
-                refused_by: "`rwv push`; `rwv cherry-pick`, for a member it would copy onto; \
-                             `rwv land`, in the target's workspace, or for a branch the target \
-                             declares and nothing has checked out; `rwv status` reports it",
+                refused_by: &[
+                    By("push"),
+                    When("cherry-pick", "for a member it would copy onto"),
+                    When(
+                        "land",
+                        "in the target's workspace, or for a branch the target declares and \
+                         nothing has checked out",
+                    ),
+                    Note("`rwv status` reports it"),
+                ],
                 offers: &[
                     Form::C5Lock,
                     Form::SplitMemberBranch,
@@ -1611,7 +2239,7 @@ impl State {
                 name: "diverged",
                 means: "neither the checkout's commit nor the commit the lock pins is an \
                         ancestor of the other",
-                refused_by: "`rwv push`; `rwv status` reports it",
+                refused_by: &[By("push"), Note("`rwv status` reports it")],
                 offers: &[Form::C25, Form::C3UpdateRemote, Form::C22],
                 verb_offers: &[],
             },
@@ -1623,13 +2251,21 @@ impl State {
                         lock in the target's history pins or built on, or the commit its \
                         workspace recorded taking in from the target where the target was \
                         rewritten since, listed with the receiving branch",
-                refused_by: "`rwv sync`, for a member it would merge, or that would follow \
-                             while the branch has dependents (one it would replay has its own \
-                             commits beyond the base carried onto the branch instead); `rwv \
-                             land`, for a repo it would move, and for one whose recorded \
-                             take-in the target no longer holds; `rwv update --remote \
-                             --merge-upstream` and `rwv pull --merge-upstream`, for a \
-                             feature's member",
+                refused_by: &[
+                    When(
+                        "sync",
+                        "for a member it would merge, or that would follow while the branch has \
+                         dependents (one it would replay has its own commits beyond the base \
+                         carried onto the branch instead)",
+                    ),
+                    When(
+                        "land",
+                        "for a repo it would move, and for one whose recorded take-in the target \
+                         no longer holds",
+                    ),
+                    When("update --remote --merge-upstream", "for a feature's member"),
+                    When("pull --merge-upstream", "for a feature's member"),
+                ],
                 offers: &[Form::C22, Form::C11SetBranch],
                 verb_offers: &[
                     ("land", Form::C36),
@@ -1649,7 +2285,7 @@ impl State {
                         publishing it where the member's checkout holds the pin, else \
                         pinning another commit; elsewhere the state is a fact and offers \
                         waiting",
-                refused_by: "nothing refuses; `rwv fetch` and `rwv pull` report it",
+                refused_by: &[Note("nothing refuses; `rwv fetch` and `rwv pull` report it")],
                 offers: &[
                     Form::C22,
                     Form::C7PushRepo,
@@ -1674,7 +2310,15 @@ impl State {
                         waives nothing and is listed. At a landing: the feature and the target each changed a \
                         `dependency` or `reference` member's pin since their merge base, and \
                         neither pin contains the other",
-                refused_by: "`rwv push`; `rwv land`, before anything moves",
+                refused_by: &[
+                    By("push"),
+                    When(
+                        "land",
+                        "for a `dependency` or `reference` member whose pin the feature and the \
+                         target each changed, neither containing the other, before anything \
+                         moves",
+                    ),
+                ],
                 offers: &[Form::C26, Form::C25],
                 verb_offers: &[],
             },
@@ -1684,13 +2328,27 @@ impl State {
                 means: "a member's branch that some live weave branch declares, listed with \
                         the weave branches declaring it; rwv never rewrites, renames or \
                         deletes it",
-                refused_by: "`rwv push --overwrite`, for a member; `rwv branch \
-                             delete` and `rwv workweave delete` with `--delete-remote` or \
-                             `--delete-remote-unlanded`, for a member branch of the deleted \
-                             name; `rwv sync` where the target's `history` rebases a member \
-                             on the branch that has commits to replay; `rwv sync` and `rwv \
-                             land` where carrying a dependent along would rewrite its member \
-                             branch",
+                refused_by: &[
+                    When("push --overwrite", "for a member"),
+                    When(
+                        "branch delete",
+                        "with `--delete-remote` or `--delete-remote-unlanded`, for a member \
+                         branch of the deleted name",
+                    ),
+                    When(
+                        "workweave delete",
+                        "with `--delete-remote` or `--delete-remote-unlanded`, for a member \
+                         branch of the deleted name",
+                    ),
+                    When(
+                        "sync",
+                        "where carrying a dependent along would rewrite its member branch",
+                    ),
+                    When(
+                        "land",
+                        "where carrying a dependent along would rewrite its member branch",
+                    ),
+                ],
                 offers: &[Form::C2UpdateRemote, Form::C12Declared],
                 verb_offers: &[("sync", Form::C35), ("land", Form::C35)],
             },
@@ -1700,8 +2358,10 @@ impl State {
                 means: "a project branch whose record is `declared`; rwv never rewrites it, \
                         and never deletes its unlanded push branch. Renaming it, and deleting \
                         its push branch once landed, run",
-                refused_by: "`rwv push --overwrite`; `rwv branch delete \
-                             --delete-remote-unlanded`, for the project repo",
+                refused_by: &[
+                    By("push --overwrite"),
+                    When("branch delete --delete-remote-unlanded", "for the project repo"),
+                ],
                 offers: &[Form::C2Pull],
                 verb_offers: &[("branch delete", Form::RetireDeclared)],
             },
@@ -1715,7 +2375,7 @@ impl State {
                         and the verb that made it are listed. A landing that rebased the member \
                         records that re-pin in its project commit, from the commit the feature \
                         pinned to the one the rebase made of it, and is listed as such",
-                refused_by: "nothing refuses; `rwv push` reports it and goes on",
+                refused_by: &[Note("nothing refuses; `rwv push` reports it and goes on")],
                 offers: &[],
                 verb_offers: &[],
             },
@@ -1725,12 +2385,17 @@ impl State {
                 means: "recording the commit the checkout is at would move the pin to one that \
                         does not descend from the pinned commit: it is behind the pin or has \
                         diverged from it, or the pinned commit is in no ref here",
-                refused_by: "`rwv lock`, with or without `--repo`; `rwv update --remote`; \
-                             `rwv cherry-pick`, for a member `--except` names; `rwv land` and \
-                             `rwv sync`, for a member of the workspace they run in, before \
-                             anything moves. A pin moves backward only by name: `rwv member pin`, a setter, \
-                             or a hand edit of the member's entry that `rwv lock --commit` \
-                             commits",
+                refused_by: &[
+                    When("lock", "with or without `--repo`"),
+                    By(UPDATE_REMOTE),
+                    When("cherry-pick", "for a member `--except` names"),
+                    When("land", "for a member of the workspace it runs in, before anything moves"),
+                    When("sync", "for a member of the workspace it runs in, before anything moves"),
+                    Note(
+                        "a pin moves backward only by name: `rwv member pin`, a setter, or a \
+                         hand edit of the member's entry that `rwv lock --commit` commits",
+                    ),
+                ],
                 offers: &[Form::C25],
                 verb_offers: &[("update", Form::C3UpdateRemote)],
             },
@@ -1741,13 +2406,32 @@ impl State {
                         one line for each such branch; deleting this one would leave that \
                         record naming a branch that is gone, and resetting it would leave that \
                         branch's work built on commits this one no longer holds",
-                refused_by: "`rwv branch delete`, `rwv workweave delete`, and \
-                             `--reset-to-target` or `--reset-to-upstream` on this branch; `rwv \
-                             branch set-mode` declaring this branch where such a branch holds \
-                             commits of it its own target lacks; `rwv \
-                             land --retire` instead records each such branch as landing into \
-                             the target it landed into, and a rebase carries each along or \
-                             leaves it where it stands",
+                refused_by: &[
+                    By("branch delete"),
+                    By("workweave delete"),
+                    When(
+                        "sync --reset-to-target",
+                        "where another weave branch lands into the branch it resets",
+                    ),
+                    When(
+                        "pull --reset-to-upstream",
+                        "where another weave branch lands into the branch it resets",
+                    ),
+                    When(
+                        "update --remote --reset-to-upstream",
+                        "where another weave branch lands into the branch it resets",
+                    ),
+                    When(
+                        "branch set-mode",
+                        "declaring this branch where such a branch holds commits of it its own \
+                         target lacks",
+                    ),
+                    Note(
+                        "`rwv land --retire` instead records each such branch as landing into \
+                         the target it landed into, and a rebase carries each along or leaves it \
+                         where it stands",
+                    ),
+                ],
                 offers: &[Form::C35, Form::C35Retire],
                 verb_offers: &[],
             },
@@ -1764,8 +2448,10 @@ impl State {
                         moves. A dependent holding nothing of its own is carried along instead, \
                         and one whose workspace records what it took in is left where it stands, \
                         whatever it holds, for its own next `rwv sync`",
-                refused_by: "`rwv sync` and `rwv land` where they would rebase this branch; \
-                             nothing moves",
+                refused_by: &[
+                    When("sync", "where it would rebase this branch; nothing moves"),
+                    When("land", "where it would rebase this branch; nothing moves"),
+                ],
                 offers: &[Form::C36Dependent, Form::C35, Form::OpenWorkweave],
                 verb_offers: &[],
             },
@@ -1781,8 +2467,10 @@ impl State {
                         its own work begins. Nothing moves. A dependent checked out in a \
                         workspace that records what it took in is left where it stands instead, \
                         whatever it holds, and its own next `rwv sync` carries it",
-                refused_by: "`rwv sync` and `rwv land` where they would rebase this branch; \
-                             nothing moves",
+                refused_by: &[
+                    When("sync", "where it would rebase this branch; nothing moves"),
+                    When("land", "where it would rebase this branch; nothing moves"),
+                ],
                 offers: &[
                     Form::C36Dependent,
                     Form::C35,
@@ -1801,8 +2489,10 @@ impl State {
                         this branch replays its commits as new ones, that work would be left \
                         on the old ones, and no verb here moves it. A copy this branch's tip \
                         already holds has landed: it is reported, not refused",
-                refused_by: "`rwv sync` and `rwv land` where they would rebase this branch; \
-                             nothing moves",
+                refused_by: &[
+                    When("sync", "where it would rebase this branch; nothing moves"),
+                    When("land", "where it would rebase this branch; nothing moves"),
+                ],
                 offers: &[Form::C35],
                 verb_offers: &[],
             },
@@ -1813,8 +2503,10 @@ impl State {
                         so what the carry composed no longer holds it: each branch and where \
                         it now stands, listed. The operation stopped before moving any \
                         dependent's branch it had not moved already",
-                refused_by: "`rwv sync` and `rwv land` as a carry moves the dependents' \
-                             branches",
+                refused_by: &[
+                    When("sync", "as a carry moves the dependents' branches"),
+                    When("land", "as a carry moves the dependents' branches"),
+                ],
                 offers: &[Form::CarryAgain, Form::LostRace],
                 verb_offers: &[],
             },
@@ -1831,8 +2523,10 @@ impl State {
                         a branch whose record is wrong and holds them is built on the wrong \
                         work too, and its own commits are copied onto a branch cut from the \
                         right one",
-                refused_by: "`rwv branch set-mode`, where it records the branch as landing into \
-                             another branch, or as declared",
+                refused_by: &[When(
+                    "branch set-mode",
+                    "where it records the branch as landing into another branch, or as declared",
+                )],
                 offers: &[Form::C35, Form::C35Retire, Form::OpenWorkweave],
                 verb_offers: &[],
             },
@@ -1841,8 +2535,18 @@ impl State {
                 name: "contradicted",
                 means: "the run names a `history` for one run, and the branch it moves into \
                         records another for this repo",
-                refused_by: "a verb that takes a target's work in or lands work into it, run \
-                             with a `history` for one run",
+                refused_by: &[
+                    When(
+                        "sync",
+                        "with a `--history` differing from the setting the target records for \
+                         a repo",
+                    ),
+                    When(
+                        "land",
+                        "with a `--history` differing from the setting the target records for \
+                         a repo",
+                    ),
+                ],
                 offers: &[
                     Form::C23SetHistory,
                     Form::C23SetHistoryRepo,
@@ -1855,7 +2559,7 @@ impl State {
                 name: "not fast-forward",
                 means: "the branch records `ff-only` for this repo, and the landing is not a \
                         fast-forward: the target has work the source has not taken in",
-                refused_by: "a landing into a branch that records `ff-only`",
+                refused_by: &[When("land", "into a branch that records `ff-only`")],
                 offers: &[Form::C36],
                 verb_offers: &[],
             },
@@ -1864,7 +2568,7 @@ impl State {
                 name: "disagreement",
                 means: "projects listing this member record different `history` for it on \
                         their live weave branches, each branch listed with its value",
-                refused_by: "nothing refuses; `rwv doctor` reports it",
+                refused_by: &[Note("nothing refuses; `rwv doctor` reports it")],
                 offers: &[Form::C11SetHistory],
                 verb_offers: &[],
             },
@@ -1874,8 +2578,12 @@ impl State {
                 means: "the branch the feature lands into is used another way than when the \
                         feature's record was written: its mode then and now, listed. A landing \
                         never redirects into it",
-                refused_by: "`rwv land`, before anything moves, until the feature is rebound or \
-                             the target's mode restored",
+                refused_by: &[When(
+                    "land",
+                    "where the target is used another way than the feature's record says, \
+                     before anything moves, until the feature is rebound or the target's mode \
+                     restored",
+                )],
                 offers: &[Form::C12Feature, Form::C12RestoreTarget],
                 verb_offers: &[],
             },
@@ -1888,11 +2596,15 @@ impl State {
                         change the target's top-level `history`; a landing changes the \
                         target's entries only where they are named. Each live weave branch \
                         whose entries match the feature's is listed as a `--target` candidate",
-                refused_by: "`rwv land`, before anything moves, unless `--allow-member-change` \
-                             names the repo: the member's path, or `projects/<p>` for the \
-                             top-level `history`; and its `--continue`, judging `rwv.toml` \
-                             as the stop's resolution leaves it, unless the landing's start or \
-                             the `--continue` names the repo",
+                refused_by: &[When(
+                    "land",
+                    "where the landing would change the target's entries or top-level \
+                     `history`, before anything moves, unless `--allow-member-change` names \
+                     the repo: the member's path, or `projects/<p>` for the top-level \
+                     `history`; and at its \
+                     `--continue`, judging `rwv.toml` as the stop's resolution leaves it, \
+                     unless the landing's start or the `--continue` names the repo",
+                )],
                 offers: &[
                     Form::C12Feature,
                     Form::C11SetBranch,
@@ -1922,8 +2634,11 @@ impl State {
                         landing has written its target, abort cannot put the target back over \
                         what moved it, so the choice ends the landing leaving the target as it \
                         stands",
-                refused_by: "`rwv land`, at the fast-forward, and its `--continue`, since \
-                             the plan no longer describes the landing",
+                refused_by: &[When(
+                    "land",
+                    "at the fast-forward, and at its `--continue`, since the plan no longer \
+                     describes the landing",
+                )],
                 offers: &[Form::LostRaceLanding, Form::LeaveTarget],
                 verb_offers: &[],
             },
@@ -1934,7 +2649,7 @@ impl State {
                         the feature publishes to, so another machine reading the record would \
                         resolve the target to a branch of that name it holds, or to none; the \
                         project branch and its record were not pushed",
-                refused_by: "`rwv push`, for a feature",
+                refused_by: &[When("push", "for a feature")],
                 offers: &[Form::C7PushTarget, Form::C10, Form::C12Feature],
                 verb_offers: &[],
             },
@@ -1945,10 +2660,22 @@ impl State {
                         last saw it hold, and this workspace did not write the change: the \
                         old and the new value, listed, and whether the change arrived by \
                         fetch or was written in another workspace of this clone",
-                refused_by: "`rwv sync` and `rwv land`, before anything moves, \
-                             until the change is accepted or the old value restored; `rwv \
-                             status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` \
-                             report it",
+                refused_by: &[
+                    When(
+                        "sync",
+                        "before anything moves, until the change is accepted or the old value \
+                         restored",
+                    ),
+                    When(
+                        "land",
+                        "before anything moves, until the change is accepted or the old value \
+                         restored",
+                    ),
+                    Note(
+                        "`rwv status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` \
+                         report it",
+                    ),
+                ],
                 offers: &[Form::C6, Form::C12Feature, Form::C12Declared],
                 verb_offers: &[],
             },
@@ -1959,7 +2686,11 @@ impl State {
                         nor on a remote as last fetched; or the record was published on a \
                         remote where that branch is not, so the local branch of that name is \
                         another branch",
-                refused_by: "`rwv land` and `rwv sync`; `rwv branch list` reports it",
+                refused_by: &[
+                    When("land", "for the target its record names, before anything moves"),
+                    When("sync", "for the target its record names, before anything moves"),
+                    Note("`rwv branch list` reports it"),
+                ],
                 offers: &[Form::C12Feature, Form::C12Declared],
                 verb_offers: &[],
             },
@@ -1969,7 +2700,11 @@ impl State {
                 means: "the commit is a merge and no `-m` names the parent to pick it against, \
                         or `-m` names a parent it does not have, or names one for a commit that \
                         is no merge; its parents are listed, numbered from 1",
-                refused_by: "`rwv cherry-pick`, before anything moves",
+                refused_by: &[When(
+                    "cherry-pick",
+                    "for a merge commit with no `-m`, an `-m` naming a parent the commit lacks, \
+                     or an `-m` on a commit that is no merge, before anything moves",
+                )],
                 offers: &[Form::C38, Form::C38NoMainline],
                 verb_offers: &[],
             },
@@ -1980,8 +2715,10 @@ impl State {
                         with the whole range: copied commit by commit it would be flattened. \
                         A member whose new pin is a merge on the parent's pin, picked against \
                         the parent `-m` names, ports as that one merge and is not refused",
-                refused_by: "`rwv cherry-pick`, before anything moves, unless `--except` names \
-                             the member",
+                refused_by: &[When(
+                    "cherry-pick",
+                    "for a member whose copy would hold a merge commit, before anything moves, unless `--except` names the member",
+                )],
                 offers: &[Form::C15AtCherryPick, Form::C26AtCherryPick],
                 verb_offers: &[],
             },
@@ -1991,8 +2728,11 @@ impl State {
                 means: "the commit moves the member's pin backward: the parent's pin is not an \
                         ancestor of the commit's, a diverged change included, and the commits \
                         it drops are listed",
-                refused_by: "`rwv cherry-pick`, before anything moves, unless `--except` names \
-                             the member",
+                refused_by: &[When(
+                    "cherry-pick",
+                    "for a member whose pin the commit moves backward, a diverged change \
+                     included, before anything moves, unless `--except` names the member",
+                )],
                 offers: &[Form::C39, Form::C25AtCherryPick],
                 verb_offers: &[],
             },
@@ -2000,8 +2740,10 @@ impl State {
                 axis: Axis::Port,
                 name: "not listed",
                 means: "the commit moves the pin of a member this branch does not list",
-                refused_by: "`rwv cherry-pick`, before anything moves, unless `--except` names \
-                             the member",
+                refused_by: &[When(
+                    "cherry-pick",
+                    "for a member the commit moves that this branch does not list, before anything moves, unless `--except` names the member",
+                )],
                 offers: &[Form::C11MemberAdd, Form::C40],
                 verb_offers: &[],
             },
@@ -6123,7 +6865,9 @@ fn kind_sections(axis: Axis, vcs: &dyn Vcs, vcs_name: &str) -> String {
         let row = state.row();
         out.push_str(&format!(
             "| `{}` | {} | {} |\n",
-            row.name, row.means, row.refused_by
+            row.name,
+            row.means,
+            row.refused_by_prose()
         ));
     }
     out.push_str(
@@ -6204,7 +6948,8 @@ fn state_body(state: State, vcs: &dyn Vcs, vcs_name: &str) -> String {
     let row = state.row();
     let mut out = format!(
         "**Means.** {}\n\n**Refused by.** {}\n\n",
-        row.means, row.refused_by
+        row.means,
+        row.refused_by_prose()
     );
     let choices = state_choices(state);
     if choices.is_empty() {

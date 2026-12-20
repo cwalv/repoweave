@@ -99,22 +99,52 @@ regenerating from their source of record.
 
 | Axis | State | When |
 |---|---|---|
-| `target` | `no target` | the branch is declared and no `--from` names a branch to merge |
-| `target` | `gone` | the target exists neither here nor on a remote |
-| `target` | `record changed` | the branch's record changed since this workspace last saw it |
-| `target` | `dependents` | another weave branch lands into this one, and the sync would rewrite a branch it is built on |
-| `name` | `no-such-branch` | `--from` names a branch that exists nowhere |
-| `history` | `unset` | a repo needs more than a fast-forward and the target records no `history` for it, and no `--history` gives one |
-| `history` | `contradicted` | `--history` differs from the setting the target records for a repo |
-| `pin` | `off lineage` | a member's base is not on the branch it lands on |
-| `pin` | `unreachable` | the target pins a commit this clone lacks |
-| `pin` | `not on declared branch` | `--from` on a declared branch, for a member the named branch declares elsewhere |
-| `push-branch` | `behind` | a branch the sync would move is behind its push branch |
-| `push-branch` | `diverged` | a branch the sync would move, or the target, has diverged from its upstream |
-| `protected` | `declared` | a rebase, follow or reset would rewrite a member branch some weave branch declares |
-| `edits` | `dirty` | a repo the sync would move holds uncommitted changes to tracked files |
-| `checkout` | `in another workspace` | a member branch the sync would move is checked out in another workspace |
-| `alignment` | any | a member is not where the branch expects it |
+| `edits` | `dirty` | for a repo it would rebase or fast-forward (tracked changes only) |
+| `edits` | `drift left in place` | for a checkout whose edits it judges |
+| `edits` | `moved and edited` | for a checkout whose edits it judges |
+| `edits` | `unresolved` | for a checkout whose edits it judges |
+| `edits` | `set back` | for a checkout whose edits it judges |
+| `edits` | `carry interrupted` | for a checkout whose edits it judges |
+| `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `mid-operation` | for a repo it would rebase or fast-forward |
+| `edits` | `lock unresolved` | wherever it judges it |
+| `edits` | `commit mid-operation` | as it starts |
+| `edits` | `replay differs` | when it first reads what the replay produced |
+| `checkout` | `in another workspace` | for a member branch it would move |
+| `push-branch` | `diverged` | for a branch it would move, or the target, unless all the branch holds beyond its push branch is on the branch it lands on |
+| `push-branch` | `behind` | for a branch it would move |
+| `name` | `no-such-branch` | for the branch `--from` names, where it exists nowhere |
+| `unparseable-project` | `malformed` | when the `rwv.lock` committed at the project tip it reads does not load, or the project's `rwv.lock` does not load after the project repo is replayed |
+| `unparseable-project` | `at` | for the target, or the branch `--from` names |
+| `unparseable-project` | `mid-operation` | when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse |
+| `pin` | `none` | for a member of the workspace it runs in |
+| `pin` | `off lineage` | for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead) |
+| `pin` | `not on declared branch` | with `--from` on a declared branch, for a member the named branch declares on another branch |
+| `pin` | `unreachable` | for a pin of the target's lock as last fetched, naming `rwv fetch` |
+| `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
+| `pin` | `would be unreachable` | with `--reset-to-target`, where only the tip the reset moves the member off reaches a commit a live lock pins |
+| `target` | `no target` | where no `--from` names a branch to merge, since it takes in only a feature's target |
+| `target` | `unrecorded` | for the project repo's checked-out branch |
+| `target` | `gone` | for the target its record names, before anything moves |
+| `target` | `dependents` | with `--reset-to-target`, where another weave branch lands into the branch it resets |
+| `target` | `dependent lacks the tip` | where it would rebase this branch; nothing moves |
+| `target` | `dependent checked out elsewhere` | where it would rebase this branch; nothing moves |
+| `target` | `dependent on another machine` | where it would rebase this branch; nothing moves |
+| `target` | `dependent moved mid-operation` | as a carry moves the dependents' branches |
+| `target` | `record changed` | before anything moves, until the change is accepted or the old value restored |
+| `history` | `contradicted` | with a `--history` differing from the setting the target records for a repo |
+| `alignment` | `on branch` | for a member it would move |
+| `alignment` | `on branch with stray commits` | for a member it would move |
+| `alignment` | `detached` | for a member it would move |
+| `alignment` | `detached with unpushed commits` | for a member it would move |
+| `alignment` | `project detached` | since it needs a checked-out branch |
+| `protected` | `declared` | where carrying a dependent along would rewrite its member branch |
+| `missing-lock-merge-driver` | `attribute absent` | before it writes anything |
+| `missing-lock-merge-driver` | `config absent` | before it writes anything |
+
+A repo that needs more than a fast-forward, where the target records no `history`
+for it and no `--history` gives one, refuses as `unmigrated` `history-unset`:
+`rwv doctor --migrate` prints the `rwv branch set-history` line that records one.
 
 A branch diverged from its push branch is not refused when everything it holds
 beyond the push branch is already on the branch it lands on: that is reported

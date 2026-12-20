@@ -2740,6 +2740,22 @@ mod tests {
     }
 
     #[test]
+    fn every_verb_a_state_says_refuses_it_is_a_command() {
+        let mut commands = Vec::new();
+        leaves(&crate::cli::Cli::command(), &[], &mut commands);
+        for state in crate::diagnosis::State::ALL {
+            for verb in state.row().refusing_verbs() {
+                assert!(
+                    commands.iter().any(|command| command == verb),
+                    "{} {}: `rwv {verb}` is no command",
+                    state.axis().token(),
+                    state.name()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_text_of_the_verbs_a_lock_driver_setup_refuses_is_the_verbs_that_write_the_project() {
         let mut clap_leaves = Vec::new();
         leaves(&crate::cli::Cli::command(), &[], &mut clap_leaves);
@@ -2752,10 +2768,11 @@ mod tests {
         clap_leaves.sort_unstable();
         assert_eq!(clap_leaves, table, "every verb is decided here");
 
-        let text = crate::diagnosis::State::MissingLockMergeDriverAttributeAbsent
+        let prose = crate::diagnosis::State::MissingLockMergeDriverAttributeAbsent
             .row()
-            .refused_by
-            .split_once(';')
+            .refused_by_prose();
+        let text = prose
+            .rsplit_once(';')
             .expect("the verbs that refuse come before the one that reports")
             .0;
         for (spelling, argv, writes) in VERBS {

@@ -1060,6 +1060,32 @@ fn render_template(template: &str, verb: &str, has_schema: bool) -> String {
     }
 }
 
+/// Splice `verb`'s Refusals table, written from the state table, in place
+/// of `{{REFUSALS}}`. A table written into the template by hand is refused:
+/// it restates the state table and drifts from it.
+fn render_refusals(template: &str, verb: &str) -> anyhow::Result<String> {
+    if let Some(line) = template
+        .lines()
+        .find(|line| line.starts_with("| Axis | State |"))
+    {
+        anyhow::bail!(
+            "verb '{verb}': the template writes a Refusals table by hand ({line}); \
+             `{{{{REFUSALS}}}}` writes it from the state table"
+        );
+    }
+    let placeholder = "{{REFUSALS}}";
+    if !template.contains(placeholder) {
+        return Ok(template.to_owned());
+    }
+    let table = repoweave::diagnosis::refusals_table(verb).ok_or_else(|| {
+        anyhow::anyhow!(
+            "verb '{verb}': the template asks for a Refusals table, and no state's row names \
+             the verb"
+        )
+    })?;
+    Ok(template.replace(placeholder, table.trim_end()))
+}
+
 /// Registry mapping `{{MSG:<key>}}` placeholder keys → the exact string the
 /// runtime emits, sourced directly from the code that produces it.
 ///
@@ -5366,8 +5392,9 @@ fn main() -> anyhow::Result<()> {
         let schema_artifact = verb.schema.map(|gen| flatten_rustdoc_links(&gen()));
 
         let after_schema = render_template(&template, verb.name, schema_artifact.is_some());
+        let after_refusals = render_refusals(&after_schema, verb.name)?;
         // Splice {{MSG:<key>}} placeholders from the named-string registry.
-        let rendered = resolve_msg_placeholders(&after_schema, &msg_registry)
+        let rendered = resolve_msg_placeholders(&after_refusals, &msg_registry)
             .map_err(|e| anyhow::anyhow!("verb '{}': {e:#}", verb.name))?;
 
         let md_path = explain_dir.join(format!("{}.md", verb.name));
@@ -5924,6 +5951,25 @@ mod tests {
 
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_refusals_table_comes_from_the_state_table_and_never_from_the_template() {
+        let page = render_refusals("## Refusals\n\n{{REFUSALS}}\n\nMore.\n", "land").unwrap();
+        assert!(page.contains("| Axis | State | When |"), "{page}");
+        assert!(
+            page.contains("| `pin` | `unmerged` | before anything moves |"),
+            "{page}"
+        );
+        assert!(!page.contains("`name` | `declared`"), "{page}");
+        let by_hand = "## Refusals\n\n| Axis | State | When |\n|---|---|---|\n\
+                       | `pin` | `unmerged` | before anything moves |\n";
+        let refused = render_refusals(by_hand, "land").unwrap_err().to_string();
+        assert!(refused.contains("by hand"), "{refused}");
+        let unnamed = render_refusals("{{REFUSALS}}\n", "fetch")
+            .unwrap_err()
+            .to_string();
+        assert!(unnamed.contains("no state's row names"), "{unnamed}");
+    }
 
     /// Build a minimal temp docs tree and return its root path.
     ///

@@ -294,10 +294,10 @@ A project directory exists but does not load: its `rwv.toml` or its `rwv.lock` f
 | State | Means | Refused by |
 |---|---|---|
 | `unknown key` | the project's `rwv.toml` holds keys it does not take, in any table at any depth, and would load without them: each a typo, or written by a newer rwv; each is listed where it stands, with the verb that writes the key it is nearest to, filled with the value written under it | every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip the project with a warning |
-| `malformed` | the project's `rwv.toml` or `rwv.lock` does not parse, listed with the file that failed and the parser's error | `rwv sync` and `rwv land`, when the `rwv.lock` committed at the project tip they read does not load, or the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project |
-| `at` | the `rwv.toml` at the tip of a live branch the verb acts on, not the checked-out one, does not parse, with the parser's error; a commit on that branch fixes it | the verbs that act on that branch |
-| `mid-operation` | the `rwv.toml` the operation's merge or replay of the project repo produced does not parse, listed with the parser's error: the two sides merged as text without a conflict into a file that is not a manifest, or a conflict in it was resolved into one. Under merge history the merge is in progress and the merged file is in the working tree, marked resolved; continuing commits it in the merge. Under linear history the replay finished and the replayed tip holds the file; continuing makes the resolved file part of that commit, which the replay wrote and nothing has published. A resolved file that parses under a working file that differs and does not parse stops here too, before anything is committed. A copy of a picked commit that stopped on `rwv.toml` commits the resolved file, which must parse | `rwv sync`, `rwv land` and `rwv pull --merge-upstream` when they first read what the merge or replay produced, and their `--continue` while the resolved `rwv.toml` does not parse; `rwv cherry-pick --continue` while the resolved `rwv.toml` does not parse; `rwv abort` runs |
-| `commit` | the `rwv.toml` of a commit the verb reads by name does not parse, listed with the commit and the parser's error: one it copies from or compares with, or one it would check out or start a workweave at. The verb cannot tell which members the commit declares, so it moves and makes nothing; a commit is never rewritten, so nothing makes its `rwv.toml` parse | `rwv cherry-pick`, `rwv switch` to a commit, `rwv workweave create --at` |
+| `malformed` | the project's `rwv.toml` or `rwv.lock` does not parse, listed with the file that failed and the parser's error | `rwv sync` and `rwv land`, when the `rwv.lock` committed at the project tip it reads does not load, or the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project |
+| `at` | the `rwv.toml` at the tip of a live branch the verb acts on, not the checked-out one, does not parse, with the parser's error; a commit on that branch fixes it | `rwv sync`, for the target, or the branch `--from` names; `rwv land`, for the target, as the landing starts and at its `--continue`; the other verbs that act on that branch |
+| `mid-operation` | the `rwv.toml` the operation's merge or replay of the project repo produced does not parse, listed with the parser's error: the two sides merged as text without a conflict into a file that is not a manifest, or a conflict in it was resolved into one. Under merge history the merge is in progress and the merged file is in the working tree, marked resolved; continuing commits it in the merge. Under linear history the replay finished and the replayed tip holds the file; continuing makes the resolved file part of that commit, which the replay wrote and nothing has published. A resolved file that parses under a working file that differs and does not parse stops here too, before anything is committed. A copy of a picked commit that stopped on `rwv.toml` commits the resolved file, which must parse | `rwv sync`, `rwv land` and `rwv pull --merge-upstream`, when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse; `rwv cherry-pick --continue`, while the resolved `rwv.toml` does not parse; `rwv abort` runs |
+| `commit` | the `rwv.toml` of a commit the verb reads by name does not parse, listed with the commit and the parser's error: one it copies from or compares with, or one it would check out or start a workweave at. The verb cannot tell which members the commit declares, so it moves and makes nothing; a commit is never rewritten, so nothing makes its `rwv.toml` parse | `rwv cherry-pick`, for the commit it ports, before anything moves; `rwv switch`, to a commit; `rwv workweave create --at` |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -324,7 +324,7 @@ Plain `--fix` leaves them where they stand: a key may be one a newer rwv wrote, 
 
 **Means.** the project's `rwv.toml` or `rwv.lock` does not parse, listed with the file that failed and the parser's error
 
-**Refused by.** `rwv sync` and `rwv land`, when the `rwv.lock` committed at the project tip they read does not load, or the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project
+**Refused by.** `rwv sync` and `rwv land`, when the `rwv.lock` committed at the project tip it reads does not load, or the project's `rwv.lock` does not load after the project repo is replayed; `rwv doctor` reports it for every project
 
 **Choices.** None: the state prints no choice.
 
@@ -338,19 +338,19 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 | State | Means | Refused by |
 |---|---|---|
-| `behind` | the checkout's commit is an ancestor of the commit the lock pins: the lock records commits the checkout lacks | `rwv push`; `rwv status` reports it |
-| `ahead` | the checkout holds commits beyond the commit the lock pins, and each is pushed or pinned by another live lock, which the facts name; the commits are published with `rwv push` only where none is pushed yet | `rwv status` reports it; `rwv push` reports it and goes on; `rwv cherry-pick` refuses it for a member it would copy onto |
+| `behind` | the checkout's commit is an ancestor of the commit the lock pins: the lock records commits the checkout lacks | `rwv push`; `rwv cherry-pick`, for a member it would copy onto; `rwv status` reports it |
+| `ahead` | the checkout holds commits beyond the commit the lock pins, and each is pushed or pinned by another live lock, which the facts name; the commits are published with `rwv push` only where none is pushed yet | `rwv status` reports it; `rwv push` reports it and goes on; `rwv cherry-pick`, for a member it would copy onto |
 | `unpinned` | the checkout holds the commits listed beyond the commit the lock pins, which no remote-tracking branch and no live lock reaches | `rwv push`; `rwv cherry-pick`, for a member it would copy onto; `rwv land`, in the target's workspace, or for a branch the target declares and nothing has checked out; `rwv status` reports it |
-| `none` | the lock has no entry for the member, or there is no lock file; the checkout is on the declared branch at the tip of the remote's branch, or where it was found | `rwv push`; `rwv land` and `rwv sync`, for a member of the workspace they run in; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv lock`, `rwv update` and `rwv status` report it |
+| `none` | the lock has no entry for the member, or there is no lock file; the checkout is on the declared branch at the tip of the remote's branch, or where it was found | `rwv push`; `rwv land` and `rwv sync`, for a member of the workspace it runs in; `rwv cherry-pick`, for a member it would copy onto that this branch's lock has no pin for; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv lock`, `rwv update` and `rwv status` report it |
 | `diverged` | neither the checkout's commit nor the commit the lock pins is an ancestor of the other | `rwv push`; `rwv status` reports it |
 | `off lineage` | the repo's work is built on a commit the branch it would move into lacks: its base, the newest commit of its first-parent chain that a lock in the target's history pins or built on, or the commit its workspace recorded taking in from the target where the target was rewritten since, listed with the receiving branch | `rwv sync`, for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead); `rwv land`, for a repo it would move, and for one whose recorded take-in the target no longer holds; `rwv update --remote --merge-upstream` and `rwv pull --merge-upstream`, for a feature's member |
-| `not on declared branch` | the lock pins a commit that neither the member's declared branch nor its upstream reaches, so the checkout sits detached at the pin | `rwv member pin`, for a commit that neither reaches; `rwv cherry-pick`, for a `dependency` or `reference` member's pin it would carry; `rwv update` and `rwv status` report it |
-| `unreachable` | the lock pins a commit that no ref in the clone reaches; the checkout is on the declared branch at the tip of the remote's branch | `rwv push`; `rwv sync` and `rwv land`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it |
+| `not on declared branch` | the lock pins a commit that neither the member's declared branch nor its upstream reaches, so the checkout sits detached at the pin | `rwv member pin`, for a commit that neither reaches; `rwv cherry-pick`, for a `dependency` or `reference` member's pin it would carry; `rwv sync`, with `--from` on a declared branch, for a member the named branch declares on another branch; `rwv land`, for a receiving branch that does not reach the target's pin, or a `dependency` or `reference` member's branch that does not reach the feature's pin; `rwv update` and `rwv status` report it |
+| `unreachable` | the lock pins a commit that no ref in the clone reaches; the checkout is on the declared branch at the tip of the remote's branch | `rwv push`; `rwv sync`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv land`, for a pin of the target's lock, or its upstream's as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it |
 | `off remote` | a live lock pins a commit that no remote-tracking branch of the member reaches after the pruning fetch, listed with the locks that pin it. Choices print only in a workspace whose checked-out branch's lock holds the pin: a feature's offers publishing it, a declared branch's offers publishing it where the member's checkout holds the pin, else pinning another commit; elsewhere the state is a fact and offers waiting | nothing refuses; `rwv fetch` and `rwv pull` report it |
-| `backwards` | recording the commit the checkout is at would move the pin to one that does not descend from the pinned commit: it is behind the pin or has diverged from it, or the pinned commit is in no ref here | `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace they run in, before anything moves. A pin moves backward only by name: `rwv member pin`, a setter, or a hand edit of the member's entry that `rwv lock --commit` commits |
-| `unmerged` | a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. At a landing: the feature and the target each changed a `dependency` or `reference` member's pin since their merge base, and neither pin contains the other | `rwv push`; `rwv land`, before anything moves |
+| `backwards` | recording the commit the checkout is at would move the pin to one that does not descend from the pinned commit: it is behind the pin or has diverged from it, or the pinned commit is in no ref here | `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace it runs in, before anything moves; a pin moves backward only by name: `rwv member pin`, a setter, or a hand edit of the member's entry that `rwv lock --commit` commits |
+| `unmerged` | a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. At a landing: the feature and the target each changed a `dependency` or `reference` member's pin since their merge base, and neither pin contains the other | `rwv push`; `rwv land`, for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other, before anything moves |
 | `waived` | a merge in the range being pushed left one member's pins unmerged, and a commit in the range at or after it, the merge's own included, records re-pinning the member backward by name to a commit that does not reach the pin the merge left. The merge, the re-pin that waived it and the verb that made it are listed. A landing that rebased the member records that re-pin in its project commit, from the commit the feature pinned to the one the rebase made of it, and is listed as such | nothing refuses; `rwv push` reports it and goes on |
-| `would be unreachable` | a live lock pins a commit that only the restore points being dropped reach, listed with the locks that pin it | `rwv restore-point drop` and `rwv restore-point prune` |
+| `would be unreachable` | a live lock pins a commit that only the restore points being dropped reach, listed with the locks that pin it | `rwv restore-point drop` and `rwv restore-point prune`; `rwv sync --reset-to-target`, where only the tip the reset moves the member off reaches a commit a live lock pins |
 | `held by no branch` | a project commit of the range being pushed pins the commit named, which no branch or remote-tracking branch reaches, listed with the project commits pinning it, the restore points holding it, and the pushed tip's pin where that records a copy of it. A pin no restore point holds is not listed where a commit of the range re-pinned the member by name off it or off a commit containing it. Only the pushed tip's pins must be reached, so the push publishes the range | nothing refuses; `rwv push` reports it |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
@@ -409,7 +409,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 **Means.** the lock has no entry for the member, or there is no lock file; the checkout is on the declared branch at the tip of the remote's branch, or where it was found
 
-**Refused by.** `rwv push`; `rwv land` and `rwv sync`, for a member of the workspace they run in; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv lock`, `rwv update` and `rwv status` report it
+**Refused by.** `rwv push`; `rwv land` and `rwv sync`, for a member of the workspace it runs in; `rwv cherry-pick`, for a member it would copy onto that this branch's lock has no pin for; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv lock`, `rwv update` and `rwv status` report it
 
 **Choices.**
 
@@ -424,7 +424,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 **Means.** the lock pins a commit that no ref in the clone reaches; the checkout is on the declared branch at the tip of the remote's branch
 
-**Refused by.** `rwv push`; `rwv sync` and `rwv land`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it
+**Refused by.** `rwv push`; `rwv sync`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv land`, for a pin of the target's lock, or its upstream's as last fetched, naming `rwv fetch`; `rwv clone`, which does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it
 
 **Choices.**
 
@@ -442,7 +442,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 **Means.** the checkout's commit is an ancestor of the commit the lock pins: the lock records commits the checkout lacks
 
-**Refused by.** `rwv push`; `rwv status` reports it
+**Refused by.** `rwv push`; `rwv cherry-pick`, for a member it would copy onto; `rwv status` reports it
 
 **Choices.**
 
@@ -457,7 +457,7 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 
 **Means.** the checkout holds commits beyond the commit the lock pins, and each is pushed or pinned by another live lock, which the facts name; the commits are published with `rwv push` only where none is pushed yet
 
-**Refused by.** `rwv status` reports it; `rwv push` reports it and goes on; `rwv cherry-pick` refuses it for a member it would copy onto
+**Refused by.** `rwv status` reports it; `rwv push` reports it and goes on; `rwv cherry-pick`, for a member it would copy onto
 
 **Choices.**
 
@@ -625,8 +625,8 @@ A project repo's lock merge driver is not set up as this release sets it up: the
 
 | State | Means | Refused by |
 |---|---|---|
-| `attribute absent` | as of the checked-out commit `rwv.lock` is not assigned the `rwv-lock` merge driver, so a merge rwv does not make merges the lock as text | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
-| `config absent` | the clone's config does not define the lock merge driver's command, so git merges the lock as text | every verb that writes the project repo or its lock, before it writes anything: `rwv lock`, `rwv sync`, `rwv land` (for the project checkout it composes onto too), `rwv pull`, `rwv cherry-pick`, `rwv update --remote`, the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
+| `attribute absent` | as of the checked-out commit `rwv.lock` is not assigned the `rwv-lock` merge driver, so a merge rwv does not make merges the lock as text | every verb that writes the project repo or its lock: `rwv lock`, `rwv sync`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, before it writes anything; `rwv land`, before it writes anything, here and in the project checkout it composes onto; the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
+| `config absent` | the clone's config does not define the lock merge driver's command, so git merges the lock as text | every verb that writes the project repo or its lock: `rwv lock`, `rwv sync`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, before it writes anything; `rwv land`, before it writes anything, here and in the project checkout it composes onto; the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`; `rwv doctor` reports it instead |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -1622,14 +1622,14 @@ A member's checkout, or the project repo's, is not where the checked-out project
 
 | State | Means | Refused by |
 |---|---|---|
-| `on branch` | the checkout is on a branch other than the expected one, and no commit it holds would be left on no other branch or restore point if it moved off | `rwv update` reports it for a checkout it did not move, one with uncommitted changes or an operation in progress; `rwv status` reports it; `rwv activate` refuses it for a member shared with the project the weave root presents, `rwv update` and `rwv pull` for one of a project the weave root does not present, and `rwv update --remote` for one whose expected branch is checked out nowhere, since the pin it records would leave the checkout behind |
-| `on branch with stray commits` | the checkout is on a branch other than the expected one, which is neither a declared branch nor named after a recorded weave branch, and holds the commits listed that no other branch, remote-tracking branch or restore point reaches | `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update`, `rwv update --remote` and `rwv pull` refuse it as `on branch` is refused |
-| `detached` | the checkout is detached where it is not expected to be, and no commit reaches it that a branch lacks | `rwv update` reports it for a checkout it did not move; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it as `on branch` is refused |
-| `detached with unpushed commits` | the checkout is detached and holds the commits listed, which no branch or remote-tracking branch reaches | `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it as `on branch` is refused |
-| `unaligned` | the lock has no entry for the member and its expected branch is found nowhere, so it stays where it is and its pin stays out of the lock | `rwv update` and `rwv status` report it |
+| `on branch` | the checkout is on a branch other than the expected one, and no commit it holds would be left on no other branch or restore point if it moved off | `rwv update` reports it for a checkout it did not move, one with uncommitted changes or an operation in progress; `rwv status` reports it; `rwv activate`, for a member shared with the project the weave root presents; `rwv update` and `rwv pull`, for a member of a project the weave root does not present; `rwv update --remote`, for a member whose expected branch is checked out nowhere, since the pin it records would leave the checkout behind; `rwv sync`, for a member it would move; `rwv land`, for a member here, or in the target's workspace; `rwv cherry-pick`, for a member the port copies onto, or one `--except` names; `rwv switch`, for a member it would move; `rwv lock`, for a member it would pin; `rwv push`, for a member it would publish |
+| `on branch with stray commits` | the checkout is on a branch other than the expected one, which is neither a declared branch nor named after a recorded weave branch, and holds the commits listed that no other branch, remote-tracking branch or restore point reaches | `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update`, `rwv update --remote` and `rwv pull`, as `on branch` is refused; `rwv sync`, for a member it would move; `rwv land`, for a member here, or in the target's workspace; `rwv cherry-pick`, for a member the port copies onto, or one `--except` names; `rwv switch`, for a member it would move; `rwv lock`, for a member it would pin; `rwv push`, for a member it would publish |
+| `detached` | the checkout is detached where it is not expected to be, and no commit reaches it that a branch lacks | `rwv update` reports it for a checkout it did not move; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull`, as `on branch` is refused; `rwv sync`, for a member it would move; `rwv land`, for a member here, or in the target's workspace; `rwv cherry-pick`, for a member the port copies onto, or one `--except` names; `rwv switch`, for a member it would move; `rwv lock`, for a member it would pin; `rwv push`, for a member it would publish |
+| `detached with unpushed commits` | the checkout is detached and holds the commits listed, which no branch or remote-tracking branch reaches | `rwv update` reports it and leaves the checkout; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull`, as `on branch` is refused; `rwv sync`, for a member it would move; `rwv land`, for a member here, or in the target's workspace; `rwv cherry-pick`, for a member the port copies onto, or one `--except` names; `rwv switch`, for a member it would move; `rwv lock`, for a member it would pin; `rwv push`, for a member it would publish |
+| `unaligned` | the lock has no entry for the member and its expected branch is found nowhere, so it stays where it is and its pin stays out of the lock | `rwv land`, for a member of the target's workspace not on the branch the landing lands into; `rwv update` and `rwv status` report it |
 | `project moved` | the project repo is on another branch than the one the workspace last aligned its members for, which still exists, named in the subject | nothing refuses at the project level; `rwv status` reports it as a fact, and each member not aligned for the checked-out branch reports its own line |
 | `project unaligned` | the workspace has no record of the branch it last aligned its members for, or that branch is gone | `rwv status` reports it; `rwv update` records it |
-| `project detached` | the project repo's checkout is on no branch and the workspace was not made detached; the commits it holds that no branch reaches are listed | `rwv update`; `rwv branch create` with no spelling, `rwv branch rename` and `rwv workweave create`, which need a checked-out branch; `rwv status` reports it |
+| `project detached` | the project repo's checkout is on no branch and the workspace was not made detached; the commits it holds that no branch reaches are listed | `rwv update`; `rwv branch create`, with no spelling, since it needs a checked-out branch; `rwv branch rename`, `rwv workweave create`, `rwv sync` and `rwv land`, since it needs a checked-out branch; `rwv status` reports it |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -1668,7 +1668,7 @@ A member's checkout, or the project repo's, is not where the checked-out project
 
 **Means.** the checkout is detached where it is not expected to be, and no commit reaches it that a branch lacks
 
-**Refused by.** `rwv update` reports it for a checkout it did not move; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull` refuse it as `on branch` is refused
+**Refused by.** `rwv update` reports it for a checkout it did not move; `rwv status` reports it; `rwv activate`, `rwv update` and `rwv pull`, as `on branch` is refused; `rwv sync`, for a member it would move; `rwv land`, for a member here, or in the target's workspace; `rwv cherry-pick`, for a member the port copies onto, or one `--except` names; `rwv switch`, for a member it would move; `rwv lock`, for a member it would pin; `rwv push`, for a member it would publish
 
 **Choices.**
 
@@ -1687,7 +1687,7 @@ A member's checkout, or the project repo's, is not where the checked-out project
 
 **Means.** the lock has no entry for the member and its expected branch is found nowhere, so it stays where it is and its pin stays out of the lock
 
-**Refused by.** `rwv update` and `rwv status` report it
+**Refused by.** `rwv land`, for a member of the target's workspace not on the branch the landing lands into; `rwv update` and `rwv status` report it
 
 **Choices.**
 
@@ -2135,8 +2135,8 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 | State | Means | Refused by |
 |---|---|---|
-| `create` | a create of this checkout stopped after registering it and before writing every file | every verb that makes, removes or writes a checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it |
-| `remove` | a remove of this checkout stopped after keeping its work and before deleting all of it | every verb that makes, removes or writes a checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it |
+| `create` | a create of this checkout stopped after registering it and before writing every file | every verb that makes, removes or writes a checkout at that path: `rwv workweave delete` and `rwv land --retire`, for a checkout of the workweave; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it |
+| `remove` | a remove of this checkout stopped after keeping its work and before deleting all of it | every verb that makes, removes or writes a checkout at that path: `rwv workweave delete` and `rwv land --retire`, for a checkout of the workweave; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -2155,7 +2155,7 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 **Means.** a create of this checkout stopped after registering it and before writing every file
 
-**Refused by.** every verb that makes, removes or writes a checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it
+**Refused by.** every verb that makes, removes or writes a checkout at that path: `rwv workweave delete` and `rwv land --retire`, for a checkout of the workweave; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it
 
 **Choices.**
 
@@ -2171,7 +2171,7 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 **Means.** a remove of this checkout stopped after keeping its work and before deleting all of it
 
-**Refused by.** every verb that makes, removes or writes a checkout at that path, `rwv workweave delete` and a landing's `--retire` included; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it
+**Refused by.** every verb that makes, removes or writes a checkout at that path: `rwv workweave delete` and `rwv land --retire`, for a checkout of the workweave; an operation's own `--continue` and `rwv abort` finish one a step of that operation began instead; `rwv status` and `rwv doctor` report it
 
 **Choices.**
 

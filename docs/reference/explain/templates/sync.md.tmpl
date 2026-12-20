@@ -97,24 +97,11 @@ regenerating from their source of record.
 
 ## Refusals
 
-| Axis | State | When |
-|---|---|---|
-| `target` | `no target` | the branch is declared and no `--from` names a branch to merge |
-| `target` | `gone` | the target exists neither here nor on a remote |
-| `target` | `record changed` | the branch's record changed since this workspace last saw it |
-| `target` | `dependents` | another weave branch lands into this one, and the sync would rewrite a branch it is built on |
-| `name` | `no-such-branch` | `--from` names a branch that exists nowhere |
-| `history` | `unset` | a repo needs more than a fast-forward and the target records no `history` for it, and no `--history` gives one |
-| `history` | `contradicted` | `--history` differs from the setting the target records for a repo |
-| `pin` | `off lineage` | a member's base is not on the branch it lands on |
-| `pin` | `unreachable` | the target pins a commit this clone lacks |
-| `pin` | `not on declared branch` | `--from` on a declared branch, for a member the named branch declares elsewhere |
-| `push-branch` | `behind` | a branch the sync would move is behind its push branch |
-| `push-branch` | `diverged` | a branch the sync would move, or the target, has diverged from its upstream |
-| `protected` | `declared` | a rebase, follow or reset would rewrite a member branch some weave branch declares |
-| `edits` | `dirty` | a repo the sync would move holds uncommitted changes to tracked files |
-| `checkout` | `in another workspace` | a member branch the sync would move is checked out in another workspace |
-| `alignment` | any | a member is not where the branch expects it |
+{{REFUSALS}}
+
+A repo that needs more than a fast-forward, where the target records no `history`
+for it and no `--history` gives one, refuses as `unmigrated` `history-unset`:
+`rwv doctor --migrate` prints the `rwv branch set-history` line that records one.
 
 A branch diverged from its push branch is not refused when everything it holds
 beyond the push branch is already on the branch it lands on: that is reported

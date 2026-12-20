@@ -235,29 +235,57 @@ the landing.
 
 | Axis | State | When |
 |---|---|---|
-| `target` | `no target` | the checked-out branch is declared |
-| `target` | `record changed` | the branch's record changed since this workspace last saw it |
-| `target` | `mode changed` | the target is used another way than the record says |
-| `target` | `gone` | the target exists nowhere, or only as a branch another machine's record does not name |
-| `target` | `member changes` | the landing would change the target's entries or top-level `history`, unnamed |
-| `target` | `dependents` | another weave branch lands into this one |
-| `target` | `moved mid-operation` | the target or a receiving branch moved after the landing read it |
-| `history` | `unset` | a repo needs more than a fast-forward and the target records no `history` for it, and no `--history` gives one |
-| `history` | `contradicted` | `--history` differs from the setting the target records for a repo |
-| `history` | `not fast-forward` | the target records `ff-only` for a repo and the landing is not a fast-forward |
-| `pin` | `off lineage` | a member's base is not on its receiving branch |
-| `pin` | `unreachable` | the target, or its upstream as last fetched, pins a commit this clone lacks |
-| `pin` | `not on declared branch` | a receiving branch does not reach the target's pin, or a `dependency` or `reference` member's branch does not reach the feature's pin |
-| `pin` | `unmerged` | the feature and the target changed a `dependency` or `reference` member's pin, neither containing the other |
-| `pin` | `unpinned` | a receiving branch holds commits nothing records |
-| `pin` | `backwards` | the source's relock would move a pin backward |
-| `pin` | `none` | the source's lock has no pin for a member |
-| `push-branch` | `diverged` | the target or a receiving branch has diverged from its upstream |
-| `name` | `declared` | a member branch of the feature's name is one some weave branch declares, so the landing would rebase a declared branch |
-| `edits` | `dirty` | a repo the landing moves holds uncommitted changes; under `--retire`, any checkout of the workweave |
-| `edits` | `mid-operation` | a repo the landing moves is in the middle of a rebase, merge or other operation |
-| `checkout` | `in another workspace` | a receiving branch, or from the primary the target, is checked out elsewhere |
-| `alignment` | any | a member here, or in the target's workspace, is not where its branch expects it |
+| `edits` | `dirty` | for a repo it would rebase or fast-forward (tracked changes only); with `--retire`, for every checkout in the workweave |
+| `edits` | `drift left in place` | for a checkout whose edits it judges, in either workspace |
+| `edits` | `moved and edited` | for a checkout whose edits it judges |
+| `edits` | `unresolved` | for a checkout whose edits it judges |
+| `edits` | `set back` | for a checkout whose edits it judges |
+| `edits` | `carry interrupted` | for a checkout whose edits it judges |
+| `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `mid-operation` | for a repo it would rebase or fast-forward; with `--retire`, for every checkout in the workweave, whatever its discard flags |
+| `edits` | `commit mid-operation` | as it starts |
+| `edits` | `replay differs` | when it first reads what the replay produced |
+| `checkout` | `in another workspace` | for a receiving branch, or from the primary the target |
+| `checkout` | `in a raw linked checkout` | for a receiving branch, or from the primary the target |
+| `push-branch` | `diverged` | for the target or a receiving branch |
+| `unparseable-project` | `malformed` | when the `rwv.lock` committed at the project tip it reads does not load, or the project's `rwv.lock` does not load after the project repo is replayed |
+| `unparseable-project` | `at` | for the target, as the landing starts and at its `--continue` |
+| `unparseable-project` | `mid-operation` | when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse |
+| `pin` | `unpinned` | in the target's workspace, or for a branch the target declares and nothing has checked out |
+| `pin` | `none` | for a member of the workspace it runs in |
+| `pin` | `off lineage` | for a repo it would move, and for one whose recorded take-in the target no longer holds |
+| `pin` | `not on declared branch` | for a receiving branch that does not reach the target's pin, or a `dependency` or `reference` member's branch that does not reach the feature's pin |
+| `pin` | `unreachable` | for a pin of the target's lock, or its upstream's as last fetched, naming `rwv fetch` |
+| `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
+| `pin` | `unmerged` | for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other, before anything moves |
+| `target` | `no target` | since a declared branch lands nowhere |
+| `target` | `unrecorded` | for the project repo's checked-out branch |
+| `target` | `gone` | for the target its record names, before anything moves |
+| `target` | `dependent lacks the tip` | where it would rebase this branch; nothing moves |
+| `target` | `dependent checked out elsewhere` | where it would rebase this branch; nothing moves |
+| `target` | `dependent on another machine` | where it would rebase this branch; nothing moves |
+| `target` | `dependent moved mid-operation` | as a carry moves the dependents' branches |
+| `target` | `record changed` | before anything moves, until the change is accepted or the old value restored |
+| `target` | `mode changed` | where the target is used another way than the feature's record says, before anything moves, until the feature is rebound or the target's mode restored |
+| `target` | `member changes` | where the landing would change the target's entries or top-level `history`, before anything moves, unless `--allow-member-change` names the repo: the member's path, or `projects/<p>` for the top-level `history`; and at its `--continue`, judging `rwv.toml` as the stop's resolution leaves it, unless the landing's start or the `--continue` names the repo |
+| `target` | `moved mid-operation` | at the fast-forward, and at its `--continue`, since the plan no longer describes the landing |
+| `history` | `contradicted` | with a `--history` differing from the setting the target records for a repo |
+| `history` | `not fast-forward` | into a branch that records `ff-only` |
+| `alignment` | `on branch` | for a member here, or in the target's workspace |
+| `alignment` | `on branch with stray commits` | for a member here, or in the target's workspace |
+| `alignment` | `detached` | for a member here, or in the target's workspace |
+| `alignment` | `detached with unpushed commits` | for a member here, or in the target's workspace |
+| `alignment` | `unaligned` | for a member of the target's workspace not on the branch the landing lands into |
+| `alignment` | `project detached` | since it needs a checked-out branch |
+| `protected` | `declared` | where carrying a dependent along would rewrite its member branch |
+| `missing-lock-merge-driver` | `attribute absent` | before it writes anything, here and in the project checkout it composes onto |
+| `missing-lock-merge-driver` | `config absent` | before it writes anything, here and in the project checkout it composes onto |
+| `interrupted-checkout-write` | `create` | with `--retire`, for a checkout of the workweave |
+| `interrupted-checkout-write` | `remove` | with `--retire`, for a checkout of the workweave |
+
+A repo that needs more than a fast-forward, where the target records no `history`
+for it and no `--history` gives one, refuses as `unmigrated` `history-unset`:
+`rwv doctor --migrate` prints the `rwv branch set-history` line that records one.
 
 At the retire, after the landing, `unrecognized-root-entries` stops it where
 the workweave's root holds entries nothing declares disposable.
