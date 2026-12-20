@@ -20,9 +20,10 @@ weave or workweave — absence of output is not an error. Pass
 `--no-suppress` to always emit output: outside a workspace this produces
 `render_overview`, a fuller orientation document covering repoweave
 concepts (weave / workweave / lock-and-sync), common pitfalls, a typical
-multi-repo flow, and the full command reference. The `--no-suppress` path
-is used by SessionStart hooks that may fire before the agent has cd'd into
-a workspace.
+multi-repo flow, and the full command reference. `--no-suppress` prints
+the overview outside a workspace too. The SessionStart and PreCompact hooks
+`rwv setup` registers run plain `rwv prime`: they fire in every session on the
+machine, so outside a workspace they print nothing.
 
 There is no `--json` mode; prime is the markdown-orientation channel by
 design.
