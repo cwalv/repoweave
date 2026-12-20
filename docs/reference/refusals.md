@@ -2831,8 +2831,7 @@ directory too.
 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
 `rwv land --retire`, holds at its root entries nothing declares disposable, and
-neither `--discard-unrecognized` nor the project's `discard-unrecognized`
-setting consents to losing them.
+`--discard-unrecognized` does not consent to losing them.
 
 **Why.** A seat's root is where briefs, reports and logs end up, content held
 nowhere else, and removing the directory would lose them with no way back.

@@ -10,10 +10,9 @@ clone on the branch `{project}--{name}`; a `dependency` or `reference` repo is
 checked out detached at its pin. A `reference` repo's tracked files carry no write
 bit, here and in the primary: every verb that writes or moves a member's files
 settles them for its role, and `rwv doctor` reports a member whose files
-disagree (`rwv explain member-permissions`). A member slot holding a symlink —
-the shape older releases gave `reference` repos — is not one rwv operates on:
-verbs that walk the workweave's members refuse it (`rwv explain
-workweave-drift`), and `rwv doctor --fix` replaces it with a worktree. Each
+disagree (`rwv explain member-permissions`). A symlink at a member's slot counts as
+no checkout (`rwv explain workweave-drift`): `rwv update` or `rwv doctor --fix`
+replaces it with a worktree and never touches what it pointed at. Each
 workweave is fully
 self-describing: it carries `.rwv-workweave`, recording the primary weave,
 project, and parent workspace. That marker is a workweave root's only
@@ -25,8 +24,9 @@ in the primary weave while an agent works in `.workweaves/{project}--{name}/`.
 They are also the landing model: `rwv land --retire` brings the workweave's
 commits into the parent and deletes the workweave in one step.
 
-The parent workspace recorded in `.rwv-workweave` becomes the default land
-target for bare `rwv land` from inside the workweave.
+Bare `rwv land` from inside the workweave lands into the branch the workweave's
+record names (`rwv status`, its `record:` line, or `rwv branch list`), wherever
+that branch is checked out.
 
 With no branch flag, `create` makes a feature under the minted name
 `{project}--{name}` onto the branch the parent's project repo has checked out,
@@ -61,7 +61,10 @@ rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [
   entries. A name any repo already has is refused (`name` `exists`).
 - `--branch <W>` — open `W` by its record. A branch with no record is refused
   (`target` `unrecorded`): record it with `rwv branch set-mode`, then open it. A
-  branch another workspace has checked out is refused (`checkout`).
+  branch another workspace has checked out is refused (`checkout`). A branch a
+  deleted workweave left is reopened with what that workweave had taken in, which
+  decides whether a later rebase of its target carries it or refuses it
+  (`target` `dependent lacks the tip`, `dependent checked out elsewhere`).
 - `--detach <rev>` — a detached workspace at any revision, a branch another
   workspace has checked out included. Every repo sits at the pins of that
   commit's lock, and no record is written.
@@ -74,8 +77,12 @@ rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [
   member at `<rev>`, as `member set-branch --at <rev>` does; a `--pin` with no
   `--set-branch` or `--set-new-branch` for its member, or two for one member, is
   refused. Every one is judged before anything is written.
-- `--at <rev>` — start a created branch at this revision. Otherwise it starts
-  at the parent's checked-out commit, or at the tip of the `--target` branch.
+- `--at <rev>` — start a created branch at this revision. Otherwise a
+  `--declared` create starts at the parent's checked-out commit, and a bare or
+  `--target` create at the tip of the branch it lands into: the newer of that
+  branch and its upstream as last fetched. A create that starts at that tip is
+  refused while the branch and its upstream have diverged (`push-branch`
+  `diverged`); `--at <T>` starts from this clone's `<T>`.
 - `--dir <path>` — the exact path to place the workweave at; there is no
   default. Relative paths resolve against the directory rwv runs in, or the
   `-C`/`-w` directory. The absolute path is recorded in the project clone's workweave index, so every
@@ -116,7 +123,7 @@ listing what differs, and changes nothing.
    and every other member detached at its pin. A branch of the chosen name
    that any repo already has is refused as `name` `exists`.
 2. A copy of every rwv-owned generated file the source workspace has accepted
-   — its lockfiles (carried when the workweave starts at the parent's checked-out commit), plus the `.rwv-owned-digests` record attesting them. These
+   — its lockfiles (carried when the workweave starts at the parent's checked-out commit: `--declared`, or `--at` that commit), plus the `.rwv-owned-digests` record attesting them. These
    are gitignore-eligible, so the worktrees above arrive without them, and
    re-running the ecosystem generator here would resolve against a registry
    that has moved since the source resolved: the new workweave would hold a
@@ -126,8 +133,8 @@ listing what differs, and changes nothing.
 3. `workweave:` artifacts from `rwv.toml` — `copy:` entries are deep-copied;
    `link:` entries are absolute symlinks pointing at the source root.
 4. `.rwv-workweave` marker recording `{primary, project, parent}`. `parent`
-   is the workspace the verb ran in, which becomes the default
-   land target for bare `rwv land` from inside the workweave. No
+   is the workspace the verb ran in: provenance, read by `rwv status --json
+   .parent` and by child adoption, and not where `rwv land` lands. No
    `.rwv-active` is written beside it: selection is primary-only, and a
    workweave's project is fixed here at creation.
 5. Integration activation: surfaces symlinks, runs the install hooks in the
@@ -155,20 +162,17 @@ from the workspace a new workweave is made from. The list becomes exactly the
 paths named; naming none clears it. Commits only this change. Takes
 `--project <name>`.
 
-### `rwv workweave set-disposable [<path>...]` and `set-discard-unrecognized <true|false>`
+### `rwv workweave set-disposable [<path>...]`
 
-`set-disposable` writes the `[workweave]` `disposable` list of the project's
+Writes the `[workweave]` `disposable` list of the project's
 `rwv.toml`: the paths, relative to the weave root, that deleting a workweave
 removes without asking though rwv did not make them. The list becomes exactly
 the paths named; naming none clears it.
 
-`set-discard-unrecognized` writes the `[workweave]` `discard-unrecognized`
-setting. `true` makes deleting a workweave of the project remove every entry of
-its root that nothing declares disposable, as `--discard-unrecognized` does,
-with no backup; `false`, the default, refuses them. There is no setting for
-every project.
-
-Each commits only its change and takes `--project <name>`.
+Commits only this change and takes `--project <name>`. No setting removes every
+other entry: `--discard-unrecognized` asks for that on each run. A
+`discard-unrecognized` key an earlier release wrote in `[workweave]` is
+removed by `rwv doctor --migrate`.
 
 ### `rwv workweave set-default-create-basedir <path>`
 
@@ -193,7 +197,7 @@ project the verb resolves to; another project's address is refused
 Delete a workweave, and apply the deletion rule to its branches.
 
 ```
-rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--discard-unrecognized] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
+rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--discard-unpublished] [--discard-unrecognized] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
 ```
 
 Refuses, before it changes anything, if:
@@ -203,23 +207,34 @@ Refuses, before it changes anything, if:
 - Any checkout's HEAD is detached holding **commits no branch or
   remote-tracking branch reaches** (`alignment` `detached with unpushed
   commits`).
+- Any checkout under the workweave is **stopped mid-operation** (a rebase,
+  merge, cherry-pick or bisect), or the workspace records an operation (`edits`
+  `mid-operation`). No discard flag lifts it: the operation's own continue, or
+  `rwv abort`, ends it.
+- A store nested in a checkout (a submodule's) **holds what no remote is
+  confirmed to have** (`dropped-repo-has-unique-commits`), or a remote does not
+  answer (`remotes-unconfirmed`). Push it, or pass `--discard-unpublished`.
 - The workweave's branch is a feature other branches' records land into
   (`target` `dependents`), or is checked out in another workspace (`checkout`).
+  Land the feature with `rwv land --retire`, which records each dependent as
+  landing into the target the feature landed into (each accepts the new record
+  with `rwv update`); or retarget a dependent with `rwv branch set-mode <dep>
+  feature --target <T>`, or land it first. `rwv workweave create --branch <dep>`
+  opens a dependent checked out nowhere, and `rwv sync --recurse` brings a stack
+  of workweaves up to date (`rwv explain sync`).
 - The workweave's root holds entries nothing declares disposable
   (`unrecognized-root-entries`). Disposable by declaration alone: rwv's own
-  files, the paths an enabled integration generates at the root (cargo's
-  `target`, `node_modules`, `.venv`), the `[workweave]` `link` entries, `copy`
+  files, the paths an enabled integration that governs a member generates at the root
+  (cargo's `target`, `node_modules`, `.venv`), the `[workweave]` `link` entries, `copy`
   entries still byte-identical to their source, and the `disposable` list. The
   refusal lists the rest. `--discard-unrecognized` removes them, with no
-  backup, and the project's `discard-unrecognized` setting makes that the
-  default; `rwv land --retire` lands, then stops with the workweave in place,
+  backup, for that run; `rwv land --retire` lands, then stops with the workweave in place,
   and `rwv land --continue --discard-unrecognized` finishes it.
 
 It then removes the worktrees, prunes their registrations and removes the
 workweave directory whole: ignored files in a checkout go with it, as they do
 when the VCS removes a working tree, and the entries of the root that
-`--discard-unrecognized` or the project's setting consents to, named in one line
-before they go. The workweave's own branches are the rule's: the branch
+`--discard-unrecognized` consents to, named in one line before they go. The workweave's own branches are the rule's: the branch
 the workweave is aligned for, when its record is a feature, and the branch of
 that name in each member that lists it.
 
@@ -245,7 +260,10 @@ declared branch never belongs, so `main` and a release line's member branches
 are never touched. When anything survives the exit status is **3**, and
 `--json` lists what survived and why.
 
-**`--discard-uncommitted`** waives the `edits` refusal; **`--discard-unlanded`**
+**`--discard-unpublished`** waives the nested-store refusal, listing what goes;
+no restore point is kept, since it would go with the store.
+
+**`--discard-uncommitted`** waives the `edits` `dirty` refusal; **`--discard-unlanded`**
 waives the detached-commits refusal and lifts clause 1 for every branch of the
 workweave, deleting a branch that has not landed. Neither discards for good.
 Before anything is removed each keeps what it consents to losing as a restore point
@@ -291,13 +309,12 @@ path of the directory it is in, one per line.
 
 ```
 rwv workweave create <name> [--new-branch <W> | --branch <W> | --detach <rev>] [--target <T> | --declared] [--at <rev>] [--dir <path> | --basedir <path>] [--project <name>] [--no-materialize]
-rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--discard-unrecognized] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
+rwv workweave delete <name> [--discard-uncommitted] [--discard-unlanded] [--discard-unpublished] [--discard-unrecognized] [--delete-remote] [--delete-remote-unlanded <repo>]... [--json] [--project <name>]
 rwv workweave list [--json] [--project <name>]
 rwv workweave set-default-create-basedir <path> [--project <name>]
 rwv workweave set-link [<path>...] [--project <name>]
 rwv workweave set-copy [<path>...] [--project <name>]
 rwv workweave set-disposable [<path>...] [--project <name>]
-rwv workweave set-discard-unrecognized <true|false> [--project <name>]
 rwv workweave --hook-mode create <name> [...]
 rwv workweave --claude-hook
 ```
@@ -336,7 +353,13 @@ one line: `[skipped] core: the install hooks did not run (--no-materialize);
 (on stderr, with the commits or locks behind it) for a survivor, and the
 restore points and discards by kind on stderr. With `--json` it emits one envelope,
 whose `discarded` object lists `edits`, `detached_commits` and
-`unlanded_branches`, and whose `deleted` and `survivors` arrays carry the rest:
+`unlanded_branches`, and whose `deleted`, `survivors` and `published` arrays carry
+the rest. `published` lists the push branches left on their remotes, for the
+operator to delete; on stderr each is a `published: <path>: <remote>'s copy of
+<branch> ...` line with its standing (`landed`, `equivalent`, `unlanded`) and the
+`choices:` that follow it (`rwv branch delete <branch> --target <T>
+--delete-remote`, `--discard-unlanded --delete-remote-unlanded <repo>`, `rwv
+push`):
 
 Schema:
 
@@ -417,7 +440,8 @@ rwv workweave list --project foundations
 
 - *workweave has uncommitted changes; refusing to delete without
   --discard-uncommitted* — list the named paths; commit or discard the changes,
-  or pass the flag to discard them.
+  or pass the flag to discard them. A checkout stopped mid-operation is refused
+  whatever flag is passed: continue or `rwv abort` it.
 - *alignment: detached with unpushed commits* — a checkout's detached HEAD
   holds commits no branch reaches. Keep them on a branch, or pass
   `--discard-unlanded` to keep them as a restore point and remove the workweave.

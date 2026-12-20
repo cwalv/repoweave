@@ -304,7 +304,12 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas
 
 The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
 `because` and the `restore_point` kept first, when there was one), `survivors` (`path`,
-`branch`, `reason`, `detail`) and `records_dropped`:
+`branch`, `reason`, `detail`), `published` (the push branches left on their
+remotes, for the operator to delete) and `records_dropped`. On stderr each
+published branch is a `published: <path>: <remote>'s copy of <branch> ...` line
+with its standing (`landed`, `equivalent`, `unlanded`), followed by the
+`choices:` for it (`rwv branch delete <W> --target <T> --delete-remote`,
+`--discard-unlanded --delete-remote-unlanded <repo>`, `rwv push`):
 
 https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/branch-delete.json (`rwv explain branch --schema` prints it in full)
 
@@ -415,12 +420,19 @@ rwv branch delete feat-x --discard-unlanded --delete-remote
 - *push-branch diverged* with `rwv branch create` — the branch it would start
   at has diverged from its upstream; `--at <T>` starts from this clone's.
 - *target dependents* — other branches' records land into the branch, one line
-  for each. Land each into the branch first, `rwv land` in its workspace; one
-  that has landed is retired with `rwv land --retire`.
+  for each. Land the branch with `rwv land --retire`, which records each
+  dependent as landing into the target the branch landed into; or retarget a
+  dependent with `rwv branch set-mode <dep> feature --target <T>` (refused as
+  `holds unlanded work` where it would strand commits), or land it into the
+  branch first, `rwv land` in its workspace. `rwv workweave create --branch
+  <dep>` opens a dependent checked out nowhere, and `rwv sync --recurse` brings
+  a stack of workweaves up to date (`rwv explain sync`).
 - *target holds unlanded work* with `set-mode` — the branch holds commits of the
   feature it lands into that the feature has not landed. Land the branch into
   the feature first, `rwv land` in its workspace, then retire it with `rwv land
-  --retire`; or let the feature land them, after which the change runs.
+  --retire`; or let the feature land them, after which the change runs. Where
+  the branch is checked out nowhere, `rwv workweave create --branch <W>` opens
+  it.
 - *target no target* — the branch is declared, so its record names no branch it
   landed on. Name one with `--target <T>`.
 - *protected declared* — a member branch the rename would move is declared by the
@@ -433,6 +445,8 @@ rwv branch delete feat-x --discard-unlanded --delete-remote
   declared branch has, nor one another project's feature uses for a member both
   list.
 - *checkout* — the branch is checked out in another workspace (named). Switch
-  that workspace off it, or delete its workweave.
+  that workspace off it, or delete its workweave. A raw linked checkout that no
+  workweave records is removed, and the primary's checkout detached, by the
+  choice the refusal prints.
 - *name no-such-branch* — `<W>` is a branch nowhere in the project repo, local or
   remote as last fetched. `rwv fetch` brings in what a remote has published.
