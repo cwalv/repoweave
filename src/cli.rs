@@ -755,7 +755,8 @@ pub enum Commands {
         /// Scan all projects and run weave-wide checks (orphan detection, cross-project stale locks, etc.).
         /// By default only the active project is checked, in the workspace doctor runs in: a workweave
         /// reads itself, the primary reads itself and the project's workweaves. `--all` also reports
-        /// the integration findings of the primary and of every workweave.
+        /// the integration findings of the primary and of every workweave. In a workweave it reads
+        /// the weave from the primary, so `--fix --all` refuses there.
         #[arg(long)]
         all: bool,
         /// With `--fix`, relink the workweave checkout at this path (repeatable) whose

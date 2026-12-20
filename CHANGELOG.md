@@ -4,6 +4,18 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## Unreleased
+
+### Fixed: `rwv doctor --fix --all` in a workweave repaired the primary
+
+Run in a workweave, `--all` reads the weave from the primary, and with `--fix`
+it also repaired there: it regenerated the primary's integration content and
+surfacing and left the workweave's own findings unrepaired, though `--fix`
+repairs only the workspace doctor runs in. It now refuses in a workweave before
+writing anything, naming `rwv doctor --fix` for the workweave, `rwv doctor
+--all` for the whole weave's report, and the `rwv -C <primary> doctor --fix
+--all` line for the primary.
+
 ## 0.28.0
 
 ### Breaking: `rwv doctor --all` reports every workspace's integration findings

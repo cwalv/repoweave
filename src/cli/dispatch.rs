@@ -1843,6 +1843,16 @@ pub fn run() -> anyhow::Result<()> {
                 Some(check::KindFilter::new(&kind)?)
             };
             if fix {
+                if all && matches!(ctx.checkout, crate::workspace::Checkout::Workweave { .. }) {
+                    crate::refuse!(
+                        RefusalKind::InapplicableFlag,
+                        "`--fix --all` in a workweave would repair the primary: `--all` reads \
+                         the weave from the primary, and `--fix` repairs only the workspace \
+                         doctor runs in. Run `rwv doctor --fix` to repair this workweave and \
+                         `rwv doctor --all` to read the whole weave; `{}` repairs the primary.",
+                        crate::workspace::rwv_line(ctx.primary_path(), "doctor --fix --all")
+                    );
+                }
                 ctx.refuse_cwd_in_inactive_project()?;
             }
             if let Some(gone) = forget_gone_workspace {

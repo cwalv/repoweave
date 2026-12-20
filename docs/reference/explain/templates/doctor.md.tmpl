@@ -14,7 +14,10 @@ full weave-wide scan that includes orphan detection across every project and
 the integration findings of the primary and of every workweave, each led by
 where it is and printing its repair as `rwv -C <there> ...`, and `orphaned-clone` per workweave against that workweave's own
 project. Run in a workweave, `--all` reads the weave from the primary. `--fix`
-repairs only the workspace doctor runs in.
+repairs only the workspace doctor runs in, so `--fix --all` refuses in a
+workweave and writes nothing: `rwv doctor --fix` repairs the workweave,
+`rwv doctor --all` reads the whole weave, and the refusal prints the
+`rwv -C <primary> doctor --fix --all` line that repairs the primary.
 
 The check is intentionally pure: filesystem scanning happens up front, then
 a closed enum (`CheckViolation`) is reduced to violations. Each variant has
@@ -200,7 +203,8 @@ drift arms all repair state that
 exists once *per weave*. Run inside a workweave, they repair that workweave
 and nothing else: primary's copy of the same file is left alone, including
 primary's own drift, and the drift scan does not enumerate sibling weaves at
-all. Repairing primary is a separate `rwv doctor --fix` run from primary.
+all. Repairing primary is a separate `rwv doctor --fix` run from primary;
+`--fix --all` run inside a workweave refuses rather than repair it.
 Run at primary, these arms repair primary's own copy — except the drift and
 state-hygiene arms, which additionally enumerate every workweave primary
 parents, a scope only primary can name.

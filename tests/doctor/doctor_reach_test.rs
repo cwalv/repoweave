@@ -441,3 +441,42 @@ fn a_run_opens_the_clone_that_keeps_the_index_once() {
         "{in_project} git started in the primary's project clone"
     );
 }
+
+/// `--fix` repairs only the workspace doctor runs in, and `--all` in a seat
+/// reads the weave from the primary, so the two together in a seat refuse
+/// before anything is written, naming the run for each: the managed file the
+/// primary and a sibling seat lack stays absent from both.
+#[test]
+fn doctor_fix_all_in_a_seat_refuses_and_writes_nothing() {
+    let w = weave_of(Seed::default().history("linear").integration());
+    let managed = |root: &Path| root.join("projects/proj/proj.code-workspace");
+    let primary = w.sb.place_root(&a());
+    let before = issue_messages(&w.sb, &w.seat, &["--all"]);
+    for root in [&primary, &w.sibling] {
+        let path = managed(root).display().to_string();
+        assert!(
+            before.iter().any(|m| m.contains(&path)),
+            "{path}: {before:?}"
+        );
+    }
+    assert!(!managed(&primary).exists());
+    assert!(!managed(&w.sibling).exists());
+
+    let out =
+        w.sb.rwv_command(&w.seat, &["doctor", "--fix", "--all"])
+            .output()
+            .unwrap();
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InapplicableFlag);
+    assert!(stderr.contains("`rwv doctor --fix`"), "{stderr}");
+    assert!(stderr.contains("`rwv doctor --all`"), "{stderr}");
+    assert!(
+        !managed(&primary).exists(),
+        "{}",
+        common::cli::describe(&out)
+    );
+    assert!(
+        !managed(&w.sibling).exists(),
+        "{}",
+        common::cli::describe(&out)
+    );
+}
