@@ -4,8 +4,9 @@
 
 Report per-repo workspace state for the active project (or all projects in a
 weave): branch tip, lock SHA, lock relation, mid-operation state, the
-checkout's uncommitted files, role, and URL. This is the read-only orientation verb — it never mutates anything on
-disk. Agents call it to decide what to do next (sync, recover from a mid-op,
+checkout's uncommitted files, role, and URL. This is the orientation verb: it reads, and writes only the restoration
+every verb makes first, when a workweave's marker or index disagrees with the
+other two records of it. That restoration is announced on stderr as `rwv: ...`. Agents call it to decide what to do next (sync, recover from a mid-op,
 inspect drift) without touching git plumbing themselves.
 
 ## Invocation
@@ -23,8 +24,8 @@ rwv status [--json] [--project <name>]
   `update` and `push` take: a bare `--repo` value matches a manifest path exactly,
   `re:<pat>` as a regex, `glob:<pat>` as a glob; repeated flags, and `--role`
   with `--repo`, combine as a union. With neither flag every repo is
-  reported. A filter that matches no repo is not an error: the table has no
-  rows, `repos` is `[]`, and the exit code is 0.
+  reported. A filter that names no repo of the project is refused (`no repo
+  matched ...`, exit 1) and writes nothing.
 
 Run `rwv status --help` for the full clap surface.
 
@@ -45,12 +46,12 @@ its pin (`pin` `ahead` or `unpinned`), a line below the table reads `rwv land
 records these pins:` and lists the members: a landing records them itself, so
 no `rwv lock --commit` is needed first.
 
-When this workspace owns an in-flight `sync`/`land` op, or leases one to
+When this workspace owns an in-flight op (any verb `op` lists), or leases one to
 another workspace, a header line prints ahead of the table: verb, op id,
 phase, age, and the owning workspace, followed by the two remedies
 (`--continue` from the owning workspace, or `rwv abort`). This is the same
 disclosure the in-flight refusal makes on a conflicting mutation — `status`
-surfaces it read-only, so a clean working tree in every repo is not mistaken
+surfaces it without changing anything, so a clean working tree in every repo is not mistaken
 for "no op in progress".
 
 Below the table, `status` prints what stands apart, reading refs as last
@@ -67,18 +68,29 @@ fetched:
   the project repo, `project moved`, `project unaligned` or `project detached`
   against the aligned branch. A workspace state file that cannot be read is
   said so, and reads as absent.
+- `record: <project> <branch>: <record>`, one for the project's checked-out
+  branch, where `<record>` is `feature onto <target>, a <mode> branch`,
+  `declared`, `unrecorded`, `conflict`, `cycle: ...` or `unreadable: ...`. When
+  other branches land into this one it ends `; landed into by <b1>, <b2>`: the
+  branches `rwv sync --recurse` takes this one into. An `unrecorded` line adds
+  that `rwv fetch` brings a record published elsewhere, else `rwv branch
+  set-mode <branch> declared` records it.
 - `target record changed (<branch>)` for the project repo's checked-out branch
   when its record differs from the one this workspace last saw and this
   workspace did not write the change: the old and the new value, and whether
   it arrived by fetch or was written in another workspace of this clone.
   `rwv update` accepts it; `rwv branch set-mode` restores the old value. Like
   the `aligned for` line, it prints only without `--role` or `--repo`.
-- One `pin` line for each member whose HEAD is not at the commit the lock pins
-  for it, with that state's choices: `none` (the lock has no entry for it),
-  `unreachable`, `behind`, `diverged`, `unpinned` (commits beyond the pin that
-  nothing else holds, listed) or `ahead` (commits beyond it that are pushed or
+- One `edits` line for each member that is mid-operation, set back, or holds
+  drift its checkout carries, with that state's choices. Such a member gets no
+  `alignment` or `pin` line.
+- One `pin` line for each other member whose HEAD is not at the commit the lock
+  pins for it, with that state's choices: `none` (the lock has no entry for it),
+  `unreachable`, `not on declared branch`, `behind`, `diverged` (which may offer
+  `--reset-to-target`), `unpinned` (commits beyond the pin that nothing else
+  holds, listed; it may offer `rwv member split-branch`) or `ahead` (commits beyond it that are pushed or
   pinned by another project's live lock, with the fact `pinned-by` naming the
-  lock).
+  lock). While an op is in flight, lines print without choices.
 - One `push-branch` line for each member whose checked-out branch needs
   attention, with that state's choices: `behind`, `diverged`, `gone`, `foreign
   upstream` or `no push target`. A branch `ahead` of its push branch is the
@@ -92,6 +104,17 @@ fetched:
   declared branch of that member. Such a branch is legal, so no choice prints.
 - `restore point <repo>  <name>  <tip>` for each restore point a repo holds, the listing
   `rwv restore-point list` gives.
+- One line per `holds` entry: `<state> <says>` for a checkout another process is
+  writing (`busy`), an rwv write was cut short in (`interrupted`), or whose stop
+  or cut-short write names a restore point that has lost its name
+  (`unanchored`), naming the verb that ends it.
+- One line for each `ignored_keys` entry: a key in a project's `ignore-if-unknown`
+  list that this release does not know, or one it reads, whose entry the next
+  write removes.
+
+At the end, `next:` lines name the verb for what the table shows:
+`rwv update` brings up the checkouts marked `[missing]`, and `rwv doctor --fix`
+puts back the weave-root links the project declares.
 
 Under `--json`, output is the envelope:
 
@@ -102,6 +125,11 @@ Under `--json`, output is the envelope:
   "unreadable_projects": [ { "project": "...", "error": "..." } ],
   "aligned": [ { "project": "...", "branch": "main", "detached": false } ],
   "judged": [ { "path": "...", "axis": "alignment", "state": "on-branch", "choices": [ ... ] } ],
+  "ignored_keys": [ { "project": "...", "key": "...", "line": "..." } ],
+  "records": [ { "project": "...", "branch": "...", "record": { ... }, "dependents": [ ... ] } ],
+  "resolution": { ... },
+  "holds": [ { "absolute_path": "...", "state": "busy", "says": "..." } ],
+  "unreadable_op": "...",
   "operator_branches": [ { "path": "...", "branch": "...", "unpushed": 2, "commits": [ ... ], "gone_upstream": false } ],
   "restore_points": [ { "path": "...", ... } ],
   "op": { "id": "...", "verb": "sync", "phase": "replay", ... }
@@ -112,15 +140,16 @@ The `$schema` URL points to the committed schema artifact. Each element of
 `repos` is a `RepoStatus` record: `path` (manifest-relative), `absolute_path`
 (fully resolved), `branch`, `tip`, `lock_sha`, `relation`
 (`ok`/`ahead`/`behind`/`diverged`/`no-lock`/`unknown`/`missing`/`unreachable`),
-`mid_op` (`mid-rebase`/`mid-merge`/`mid-cherry-pick`/`mid-bisect`, or `null`),
-`role`, `url`, `project`.
+`mid_op` (`mid-rebase`/`mid-merge`/`mid-cherry-pick`/`mid-revert`/`mid-bisect`,
+or `null`), `edits`, `role`, `url`, `project`, and in a workweave `parent`: the
+recorded parent workspace's `path` and this repo's `tip` there.
 
 `aligned` has one element for each project: the `branch` its workspace last
 aligned for (absent where none is recorded or the workspace is detached),
 `detached`, and `unreadable` with the reason when the state file could not be
 read.
 
-`judged` carries the `alignment`, `pin` and `push-branch` lines above as the table's
+`judged` carries the `alignment`, `edits`, `pin` and `push-branch` lines above as the table's
 generated choices: each element has the repo's `path`, the `axis` and `state`
 it was judged on, its `facts` and its `choices`. Empty, not absent, when no
 member stands apart.
@@ -143,10 +172,11 @@ in `repos`. The table prints a warning for each instead, and the exit code is
 Empty, not absent, when every read succeeded.
 
 `op` is present only when this workspace owns or leases an in-flight op: an
-`OpStatus` record carrying `id`, `verb` (`sync`/`land`), `phase`
-(`replay`/`relock`/`advance-target`/`retire`), `started_at`, the `owner`
-workspace (where `--continue`/`abort` must run), `source`, `target`, and
-`overrides`. Absent (not `null`) when no op is in progress.
+`OpStatus` record carrying `id`, `verb` (`sync`, `land`, `pull`,
+`update-remote`, `cherry-pick`, `member-move` or `adopt`), `phase` (`replay`,
+`relock`, `advance-target`, `retire` or `move`), `started_at`, the `owner`
+workspace (where `--continue`/`abort` must run), `source`, and `target` (absent
+where the landing's target is checked out nowhere). Absent (not `null`) when no op is in progress.
 
 Schema:
 
@@ -187,8 +217,10 @@ rwv status --json | jq -r '.repos[] | select(.role == "fork") | .absolute_path'
 
 - *workspace could not be resolved* — `cwd` is not inside a weave or
   workweave. Run from inside the workspace tree.
-- *manifest parse failure* — a project's `rwv.toml` is malformed; fix the
-  YAML and retry.
-- `mid_op` set (`mid-rebase`, `mid-merge`, `mid-cherry-pick` or `mid-bisect`)
+- *a project's `rwv.toml` does not parse* — its repos are absent from `repos`,
+  `unreadable_projects` names the file and line, and the exit code is 3. Run
+  `rwv doctor` (`unparseable-project`).
+- `mid_op` set (`mid-rebase`, `mid-merge`, `mid-cherry-pick`, `mid-revert` or
+  `mid-bisect`)
   — the repo is in the middle of a git operation. Resolve it before retrying
   mutating commands.

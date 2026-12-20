@@ -24,7 +24,7 @@ follow-up actions.
 ## Invocation
 
 ```
-rwv doctor [--all] [--locked] [--json] [--fix] [--abandon-lost-pins <checkout>]...
+rwv doctor [--all] [--project <name>] [--locked] [--json] [--fix] [--abandon-lost-pins <checkout>]...
            [--merge-edited-drift <checkout>]... [--set-aside-edited-drift <checkout>]...
            [--take-files-as-edits <checkout>]...
            [--abandon-interrupted] [--drop-unknown-keys] [--drop-unrecognized-refs]
@@ -36,13 +36,14 @@ rwv doctor --migrate
 ```
 
 - `--migrate` migrates state an earlier release wrote, weave-wide, from the
-  primary or from inside any workweave, and takes no other flag. `--fix`
-  never runs it. See `rwv explain unmigrated`.
+  primary or from inside any workweave, and takes no other flag: not `--all`,
+  `--project`, `-w` or any `--fix` consent. `--fix` never runs it. See `rwv explain unmigrated`.
 
 - `--all` runs checks across every project under `projects/` and enables
   weave-wide orphan detection (repos on disk that belong to no project).
-  Without `--all`, only the active project is checked and orphan detection
-  is skipped (a repo absent from the active project may belong to another
+  Without `--all`, only the active project (or the one `--project` names) is
+  checked, and orphan detection is skipped; a workspace with no active project
+  has nothing to narrow to and is scanned weave-wide (a repo absent from the active project may belong to another
   project — flagging it as orphaned would produce false positives). What a
   run reads follows that scope: a bare run in a workweave opens no other
   workweave and no other project's checkouts, and a bare run in the primary
@@ -52,10 +53,12 @@ rwv doctor --migrate
   operation records that decide whether a starting state is orphaned, the
   workweave registry of the project).
 - `--locked` exits zero iff every repo's tip matches its `rwv.lock`
-  entry. Prints per-repo `ok` / `tip ≠ lock` lines to stdout. Useful
-  as a scriptable precondition before `rwv sync` (note: `rwv sync`
-  also runs its own lock-freshness check at op start; `--locked` is
-  the explicit external gate). Mutually exclusive with `--fix` and
+  entry. Prints one line per repo to stdout: `<repo>: ok`, `<repo>: tip <sha> ≠
+  lock <sha>`, `<repo>: missing on disk (lock pins <sha>); run `rwv update` to
+  materialize it`, or `<repo>: lock pins unknown revision <sha>`. A feature
+  checkout holding commits beyond its pins is the ordinary state a landing
+  records itself, and `--locked` exits non-zero for it, so it is not a
+  precondition for work in progress. Mutually exclusive with `--fix` and
   `--json`.
 - `--json` emits machine-readable output (see Output below). Mutually
   exclusive with `--locked` and `--fix`. Honors the same scoping as the
@@ -86,6 +89,7 @@ rwv doctor --migrate
   `dangling-link-unfetched` finding prints the line with its checkout, and a
   path that is no workweave checkout of the run refuses. Named for what it
   destroys.
+- `--release-unreadable-claims-on <TARGET>` is refused with `--all`.
 - `--release-unreadable-claims <path>`, `--release-unreadable-claims-on <TARGET>`,
   `--release-unreachable-claims <path>` and `--forget-gone-workspace <dir>`
   (each refused without `--fix`) release a claim or hold that `--fix`
@@ -276,8 +280,15 @@ primary.
 
 ## Output
 
-Default text output is one human-readable line per violation, grouped by
-severity. Each line opens `[<severity>: <token>] <source>:`, where `<token>`
+Default text output is one human-readable line per finding, grouped by
+severity, except that five classes of reclamation findings each collapse into
+one count line naming `rwv doctor --fix` as what prunes them:
+`stale-registry-entry`, a `stale-checkout-registration` whose directory is
+gone, `dead-op-lease`, and `orphaned-starting-state` in its `redundant` and
+`live` forms. `--kind <kind>` itemizes them, and so does `--json`, which also
+carries `workweave-tree-integrity/foreign-primary-other-workspace`, a finding
+the text output leaves out. When a finding is a refusal class, trailing
+`rwv explain <token>` lines go to stderr. Each line opens `[<severity>: <token>] <source>:`, where `<token>`
 is the finding's `kind`, or `<kind>/<sub-kind>` for a finding with a
 sub-kind — the name `rwv explain <token>` serves the finding's entry under. A
 run with no finding to show says so on stderr: `doctor: no findings`. Under `--json`, output is the envelope:
@@ -287,7 +298,9 @@ run with no finding to show says so on stderr: `doctor: no findings`. Under `--j
   "$schema": "<url>",
   "violations": [ { "kind": "...", ... }, ... ],
   "issues": [ { "kind": "...", "integration": "...", "severity": "...", ... }, ... ],
-  "plugins": [ { "name": "...", "path": "...", "shadowed": false }, ... ]
+  "advisories": [ { "kind": "derived-state-stale", "remedy": "rwv materialize", "inputs": [ ... ] }, ... ],
+  "plugins": [ { "name": "...", "path": "...", "shadowed": false }, ... ],
+  "resolution": { ... }
 }
 ```
 
@@ -298,6 +311,12 @@ Every per-repo variant carries `path` (manifest-relative) and
 ({{MSG:doctor_subkind_variants}}) carry an additional `sub_kind` field.
 `workweave-tree-integrity` carries `workweave_dir` and a `sub_kind`
 ({{MSG:doctor_workweave_tree_integrity_subkinds}}).
+
+`advisories` lists the standing conditions the checkout raises, each with the
+verb that resolves it as `remedy` and the workspace-relative `inputs` that
+raised it; it is empty, not absent, when there are none. `resolution` is the
+resolved weave root, workweave and project, and is absent when no project
+resolves.
 
 The `plugins` array is the PATH inventory of `rwv-*` executables found at
 run time. Each record carries `name` (the verb typed as `rwv <verb>`: the file
@@ -322,6 +341,15 @@ also the message prefix. Doctor is the **standing observation
 arm** for the category — `rwv update --remote` reports the same finding at the moment it
 creates one. Neither gates: nothing refuses on this category, and `--fix`
 cannot repair it.
+
+### Findings `--fix` does not repair, and the verb that does
+
+- `derived-state-stale`, and an integration the project disables that left
+  generated state behind: run `rwv materialize`, which re-derives it.
+  `--fix` has no arm for either.
+- A checkout marked `missing` (status prints the same `next:` line): run
+  `rwv update`, which brings it up.
+- `unmigrated`: run `rwv doctor --migrate`.
 
 Schema:
 

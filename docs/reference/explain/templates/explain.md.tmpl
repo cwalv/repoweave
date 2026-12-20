@@ -61,11 +61,9 @@ Run `rwv explain --help` for the full clap surface.
 
 Every invocation (index or bundle) opens with a `rwv <version>` line — the
 same string `rwv --version` prints — then a blank line, then markdown to
-stdout. For JSON-capable verbs (`status`, `doctor`, `sync`, `fetch`,
-`update`), the bundle carries a line with the JSON Schema's URL and the
+stdout. For a verb whose line in the verb listing says `--json` available, the bundle carries a line with the JSON Schema's URL and the
 spelling that prints it in full (`--schema`), which replaces that line with a
-fenced ```json block. For markdown-only verbs (`prime`, `explain`), the bundle
-names no schema.
+fenced ```json block. For any other verb the bundle names no schema.
 
 ## Exit codes
 
@@ -84,7 +82,7 @@ rwv explain
 Get the JSON Schema for `sync` output:
 
 ```
-rwv explain sync
+rwv explain sync --schema
 ```
 
 Read the schema for `doctor --json` directly from the committed artifact:
@@ -99,6 +97,9 @@ cat docs/reference/schemas/doctor.json
   isn't in the explain registry, but its spelling is within edit distance
   of a known core verb. Try the suggestion, or run `rwv explain` (no args)
   for the full index.
+- *a removed verb or flag spelling* — the entry names its successor in place
+  of a suggestion; the retired verbs `project`, `publish` and `record` do the
+  same.
 - *`<sub-kind>` is a sub-kind of more than one finding kind* — the
   refusal lists `rwv explain <kind>/<sub-kind>` for each kind; run the one
   for the finding you met.

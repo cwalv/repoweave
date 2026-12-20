@@ -14,8 +14,10 @@ landed on its target, or to resolve a revision range across every repo at once.
 rwv log [<range>] [--against <W>] [--diff] [--json] [--project <name>]
 ```
 
-- `<range>` is a range in the VCS's own syntax (for git, `main..feat-x`,
-  `feat-x..`, `v1.2...main`). Each endpoint resolves in each repo as the VCS
+- `<range>` is one of `A..B`, `A...B`, `^A` or a bare revision `A` (everything
+  reachable from it), with endpoints spelled as the VCS spells them (for git,
+  `main..feat-x`, `feat-x..`, `v1.2...main`). Several revisions, `--since` and
+  pathspecs are not accepted. Each endpoint resolves in each repo as the VCS
   would resolve it. With neither `<range>` nor `--against`, each repo lists
   the VCS's log of its HEAD. There is no default weave branch.
 - `--against <W>` lists, per member, the commits HEAD reaches that `<W>`'s pin
@@ -39,7 +41,10 @@ To read a workweave from elsewhere, address it with `-w`: `rwv -w
 Text output is a header line, then one `=== <path> ===` section per member and
 a last `=== (project) ===` for the project repo. A section lists one
 `<12-character sha> <subject>` line per commit, newest first, or the diff under
-`--diff`, or says nothing was found.
+`--diff`, or says nothing was found. A diff is preceded by `(diff from <sha> to
+the checkout's commit)`, and under `--diff` a line `N commit(s) beyond <W>
+change no file` counts commits that have no diff. A `note:` line explains a
+repo that could not be read in full.
 
 A `<range>` endpoint that names nothing in a repo prints `name no-such-branch`
 and the endpoint in that repo's section. The other repos are still listed, and
@@ -59,7 +64,8 @@ Under `--json`, output is the envelope:
 
 `range` is present only for a range, and `against` (the weave branch) only for
 `--against`. Each element of `repos` is one repo: `path` (manifest-relative,
-or `(project)`), `head`, and `commits` (each `{ sha, short, subject }`). With
+or `(project)`), `head` (absent when the checkout is missing or its HEAD cannot
+be read), and `commits` (each `{ sha, short, subject }`). With
 `--against`, `pin` is the commit `<W>` pins for the repo, or `<W>`'s own tip for
 the project repo, and is absent for a member `<W>` does not pin. With a range,
 `endpoints` lists the commit each endpoint names in that repo. Under `--diff`,
