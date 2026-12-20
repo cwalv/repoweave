@@ -200,6 +200,7 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                 if std::time::Instant::now() >= deadline {
                     return Err(ClaimError::Io(e));
                 }
+                waiting::note(path);
                 std::thread::sleep(CLAIM_POLL);
                 continue;
             }
@@ -212,8 +213,35 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
             return Err(ClaimError::Held(held_by));
         }
         crate::test_pause::point("claim-held");
+        waiting::note(path);
         std::thread::sleep(CLAIM_POLL);
     }
+}
+
+#[cfg(test)]
+pub(crate) mod waiting {
+    static NOTED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(crate) fn note(path: &std::path::Path) {
+        NOTED.lock().unwrap().push(path.to_path_buf());
+    }
+
+    pub(crate) fn until_waiting_on(path: &std::path::Path) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !NOTED.lock().unwrap().iter().any(|noted| noted == path) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "nothing waited on the claim at {}",
+                path.display()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+#[cfg(not(test))]
+mod waiting {
+    pub(super) fn note(_: &std::path::Path) {}
 }
 
 /// Remove the claim at `path`, which read `seen` naming a holder that no
@@ -1537,11 +1565,11 @@ mod tests {
         let path = tmp.path().join("claim");
         let held = claim(&path).unwrap();
         let wait = std::time::Duration::from_millis(200);
+        let started = std::time::Instant::now();
         let holder = std::thread::spawn(move || {
             std::thread::sleep(wait * 3);
             held.release().unwrap();
         });
-        let started = std::time::Instant::now();
         let taken = claim_within(&path, wait);
         holder.join().unwrap();
         assert!(taken.is_ok(), "{:?}", taken.err());

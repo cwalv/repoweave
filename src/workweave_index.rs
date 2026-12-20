@@ -1258,7 +1258,7 @@ mod tests {
                 )
             }
         });
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        crate::durable_file::waiting::until_waiting_on(&claim.reported());
         assert!(
             read(&primary, &project).unwrap().is_none(),
             "the write did not wait for the claim's holder"
