@@ -404,10 +404,7 @@ fn the_fsync_switch_is_read_in_one_place_behind_the_test_pause_feature() {
         .collect();
     assert_eq!(
         readers,
-        [
-            PathBuf::from("test_env.rs"),
-            PathBuf::from("test_pause.rs")
-        ],
+        [PathBuf::from("test_env.rs"), PathBuf::from("test_pause.rs")],
         "the switch is read only by test_pause and set only by test_env"
     );
     let pause = std::fs::read_to_string(root.join("test_pause.rs")).unwrap();
