@@ -575,7 +575,19 @@ count may be today; the stage prints the table, fails when a count passes its
 listed ceiling, and fails when a listed count is back within its target, so a
 fix that lands removes its entry. `--baseline` prints every count above its
 target as an `EXCEPTIONS` line, for writing a new entry or re-baselining after
-a fix; `--list` prints the verbs, `--verbs a,b` runs a subset. The stage needs
+a fix; `--list` prints the verbs, `--verbs a,b` runs a subset.
+
+Growing members does not grow what else a weave holds, so the stage then runs a
+growth pass: one project of three members, built twice, once small and once
+grown in workweaves (each with a lock of its own), the changed member's local
+branches, its restore points and the relocks in the project's history, with the
+seat's member ahead of its target and behind it. `sync`, a `sync` that stops on
+a conflict, `land` and `land --retire` run in each, and the git processes each
+starts in the grown weave must total the same as in the small one, or exceed it
+by no more than its `GROWTH_EXCEPTIONS` entry allows; an entry whose verb no
+longer grows fails, as an `EXCEPTIONS` entry does. Wall time is printed for
+both and never asserted. `--growth off` skips the pass and `--growth only` runs
+nothing else. The stage needs
 python3, GNU `cp` (for `--reflink=auto`) and a real filesystem in `TMPDIR`,
 and takes a few minutes, most of it building the fixture.
 

@@ -14,8 +14,18 @@ A count above its target must be listed in EXCEPTIONS with the most it may be
 today; a listed count that no longer exceeds its target fails the stage, so an
 exception whose fix has landed has to be removed.
 
+The growth pass then grows the weave around one changed member instead of
+growing its members: one project of three members, built twice, once small
+and once grown in workweaves (each with a lock of its own), the member's
+local branches, its restore points and the relocks in the project's history.
+The seat's member is ahead of its target and behind it. sync, a sync that
+stops on a conflict, land and land --retire run in each, and the total of
+git processes each starts in the grown weave must equal the total in the small
+one, or exceed it by no more than GROWTH_EXCEPTIONS allows.
+
     scripts/scale-matrix.py --rwv <abs path to rwv> [--out <abs dir>] [--keep]
         [--projects P] [--members M] [--workweaves W] [--verbs a,b] [--list] [--baseline]
+        [--growth on|off|only]
 """
 import argparse
 import collections
@@ -70,6 +80,17 @@ EXCEPTIONS = [
     ("rwv-bvrh", "member pin", "procs_unch", 8),
     ("rwv-bvrh", "member set-role", "procs_unch", 4),
 ]
+
+# (issue, verb, most the grown weave's git processes may exceed the small one's today)
+GROWTH_EXCEPTIONS = []
+
+GROWTH_SIZES = {
+    "small": {"workweaves": 2, "branches": 2, "backups": 2, "relocks": 2},
+    "grown": {"workweaves": 12, "branches": 40, "backups": 200, "relocks": 100},
+}
+
+GROWTH_AHEAD = 5
+GROWTH_BEHIND = 3
 
 METRICS = [
     "net_unch",
@@ -540,6 +561,129 @@ def judge(fx, verb, counts, exit_code):
     return failures
 
 
+def commit_files(fx, checkout, stem, count):
+    for i in range(count):
+        with open("%s/%s-%d.txt" % (checkout, stem, i), "w") as out:
+            out.write("%s %d\n" % (stem, i))
+        fx.git(checkout, "add", ".")
+        fx.git(checkout, "commit", "-qm", "%s %d" % (stem, i))
+
+
+def relock_history(fx, relocks):
+    """`relocks` commits of the member, each pinned by a lock commit of the project's main."""
+    member = "%s/local/p0/m0" % fx.weave
+    project = "%s/projects/p0" % fx.weave
+    for i in range(relocks):
+        commit_files(fx, member, "relock%d" % i, 1)
+        head = fx.git(member, "rev-parse", "HEAD").stdout.strip()
+        with open(project + "/rwv.lock") as f:
+            lock = json.load(f)
+        lock["repositories"]["local/p0/m0"]["version"] = head
+        with open(project + "/rwv.lock", "w") as f:
+            f.write(json.dumps(lock, indent=2) + "\n")
+        fx.git(project, "commit", "-qam", "lock: relock %d" % i)
+
+
+def build_growth(fx, size):
+    build_base(fx)
+    seat_member = "%s/local/p0/m0" % fx.seat
+    primary_member = "%s/local/p0/m0" % fx.weave
+    commit_files(fx, seat_member, "seat", GROWTH_AHEAD)
+    relock_history(fx, size["relocks"])
+    commit_files(fx, primary_member, "target", GROWTH_BEHIND)
+    fx.rwv_(["-C", fx.weave, "lock", "--commit", "--project", "p0"])
+    for k in range(2, fx.W + 1):
+        sibling = "%s/p0--w%d" % (fx.ww, k)
+        commit_files(fx, sibling + "/local/p0/m0", "w%d" % k, 1)
+        fx.rwv_(["-C", sibling, "lock", "--commit"])
+    for b in range(size["branches"]):
+        fx.git(primary_member, "branch", "op-%d" % b, "HEAD~%d" % (b % GROWTH_BEHIND))
+    if size["branches"]:
+        for b in range(size["branches"]):
+            fx.git(primary_member, "checkout", "-q", "op-%d" % b)
+            commit_files(fx, primary_member, "op%d" % b, 1)
+        fx.git(primary_member, "checkout", "-q", "main")
+    tree = fx.git(primary_member, "rev-parse", "HEAD^{tree}").stdout.strip()
+    parents = fx.git(primary_member, "rev-list", "--all").stdout.split()
+    updates = []
+    for i in range(size["backups"]):
+        kept = fx.git(primary_member, "commit-tree", tree, "-p", parents[i % len(parents)],
+                      "-m", "kept %d" % i).stdout.strip()
+        updates.append("create refs/rwv/backup/kept-%d/%s %s\n" % (i, kept[:12], kept))
+    if updates:
+        subprocess.run(["git", "-C", primary_member, "update-ref", "--stdin"], input="".join(updates),
+                       text=True, check=True, capture_output=True, env=fx.env())
+
+
+def conflicting_edits(fx):
+    for checkout, side in ((fx.seat, "seat"), (fx.weave, "target")):
+        member = checkout + "/local/p0/m0"
+        with open(member + "/f0.txt", "w") as out:
+            out.write("%s side\n" % side)
+        fx.git(member, "commit", "-qam", "%s edits f0" % side)
+    fx.rwv_(["-C", fx.weave, "lock", "--commit", "--project", "p0"])
+
+
+GROWTH_VERBS = [
+    ("sync", ["sync"], None),
+    ("sync (conflict)", ["sync"], conflicting_edits),
+    ("land", ["land"], None),
+    ("land --retire", ["land", "--retire"], None),
+]
+
+
+def git_processes(trace):
+    started = 0
+    with open(trace, errors="replace") as f:
+        for line in f:
+            try:
+                started += json.loads(line).get("event") == "start"
+            except ValueError:
+                continue
+    return started
+
+
+def growth_pass(out, rwv):
+    counts = {}
+    for name, size in GROWTH_SIZES.items():
+        base = "%s/growth-%s" % (out, name)
+        fx = Fixture(base + "/live", rwv, 1, 3, size["workweaves"])
+        shutil.rmtree(base, ignore_errors=True)
+        started = time.time()
+        build_growth(fx, size)
+        reflink_copy(fx.root, base + "/state")
+        print("scale-matrix: growth fixture %s %s built in %.0f s" % (name, size, time.time() - started), flush=True)
+        for verb, argv, prep in GROWTH_VERBS:
+            shutil.rmtree(fx.root, ignore_errors=True)
+            reflink_copy(base + "/state", fx.root)
+            if prep:
+                prep(fx)
+            trace = base + "/trace.json"
+            if os.path.exists(trace):
+                os.remove(trace)
+            started = time.time()
+            result = run([rwv, "-C", fx.seat] + argv, env=fx.env({"GIT_TRACE2_EVENT": trace}), check=False)
+            wall = time.time() - started
+            counts[(verb, name)] = git_processes(trace)
+            print("%s\t%s\texit %d\t%.2f s\t%d git processes" % (name, verb, result.returncode, wall,
+                                                                   counts[(verb, name)]), flush=True)
+        shutil.rmtree(fx.root, ignore_errors=True)
+    failures = []
+    allowed = {verb: (issue, most) for issue, verb, most in GROWTH_EXCEPTIONS}
+    for verb, _, _ in GROWTH_VERBS:
+        grew = counts[(verb, "grown")] - counts[(verb, "small")]
+        entry = allowed.get(verb)
+        if entry is None:
+            if grew != 0:
+                failures.append("growth %s: %d git processes in the grown weave against %d in the small one"
+                                % (verb, counts[(verb, "grown")], counts[(verb, "small")]))
+        elif grew <= 0:
+            failures.append("growth %s: no longer grows, so the exception for %s is stale; remove it" % (verb, entry[0]))
+        elif grew > entry[1]:
+            failures.append("growth %s: grows by %d, more than the %d that %s allows" % (verb, grew, entry[1], entry[0]))
+    return failures
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rwv", required=True)
@@ -551,6 +695,7 @@ def main():
     ap.add_argument("--verbs", default="")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--baseline", action="store_true", help="print every count above its target as an EXCEPTIONS line instead of judging")
+    ap.add_argument("--growth", choices=("on", "off", "only"), default="on")
     args = ap.parse_args()
     if not os.path.isabs(args.rwv):
         sys.exit("scale-matrix: --rwv must be an absolute path")
@@ -563,28 +708,35 @@ def main():
         print("\n".join(v.name for v in table))
         return 0
     started = time.time()
-    prepare_states(fx, out)
-    print("scale-matrix: fixture P%d M%d W%d built in %.0f s" % (fx.P, fx.M, fx.W, time.time() - started), flush=True)
-    head = ["verb", "exit", "wall_s", "procs_total", "procs_changed"] + METRICS + ["net_total"]
-    print("\t".join(head), flush=True)
     failures = []
-    baseline = []
-    for verb in table:
-        counts, wall, result = measure(fx, out, verb)
-        print("\t".join([verb.name, str(result.returncode), "%.2f" % wall, str(counts["procs_total"]), str(counts["procs_changed"])]
-                        + [str(counts[m]) for m in METRICS] + [str(counts["net_total"])]), flush=True)
+    if args.growth != "only":
+        prepare_states(fx, out)
+        print("scale-matrix: fixture P%d M%d W%d built in %.0f s" % (fx.P, fx.M, fx.W, time.time() - started), flush=True)
+        head = ["verb", "exit", "wall_s", "procs_total", "procs_changed"] + METRICS + ["net_total"]
+        print("\t".join(head), flush=True)
+        baseline = []
+        for verb in table:
+            counts, wall, result = measure(fx, out, verb)
+            print("\t".join([verb.name, str(result.returncode), "%.2f" % wall, str(counts["procs_total"]), str(counts["procs_changed"])]
+                            + [str(counts[m]) for m in METRICS] + [str(counts["net_total"])]), flush=True)
+            if args.baseline:
+                for metric, target in targets(fx, verb).items():
+                    if target is not None and counts[metric] > target:
+                        baseline.append('    ("rwv-?", "%s", "%s", %d),' % (verb.name, metric, counts[metric]))
+            else:
+                failures += judge(fx, verb, counts, result.returncode)
+        shutil.rmtree(fx.root, ignore_errors=True)
         if args.baseline:
-            for metric, target in targets(fx, verb).items():
-                if target is not None and counts[metric] > target:
-                    baseline.append('    ("rwv-?", "%s", "%s", %d),' % (verb.name, metric, counts[metric]))
-        else:
-            failures += judge(fx, verb, counts, result.returncode)
-    shutil.rmtree(fx.root, ignore_errors=True)
-    if args.baseline:
-        print("\n".join(baseline))
-    print("\nknown exceptions (issue, verb, metric, allowed today):")
-    for issue, verb, metric, allowed in EXCEPTIONS:
-        print("  %s\t%s\t%s\t<= %d" % (issue, verb, metric, allowed))
+            print("\n".join(baseline))
+        print("\nknown exceptions (issue, verb, metric, allowed today):")
+        for issue, verb, metric, allowed in EXCEPTIONS:
+            print("  %s\t%s\t%s\t<= %d" % (issue, verb, metric, allowed))
+    if args.growth != "off":
+        print("\nscale-matrix: growth pass, %s against %s" % (GROWTH_SIZES["grown"], GROWTH_SIZES["small"]), flush=True)
+        failures += growth_pass(out, os.path.realpath(args.rwv))
+        print("\nknown growth exceptions (issue, verb, most the grown weave may add today):")
+        for issue, verb, most in GROWTH_EXCEPTIONS:
+            print("  %s\t%s\t<= %d" % (issue, verb, most))
     if failures:
         print("\nSCALE-MATRIX: %d failure(s); scratch kept at %s" % (len(failures), out), file=sys.stderr)
         for failure in failures:
@@ -592,7 +744,9 @@ def main():
         return 1
     if not args.keep and not args.out:
         shutil.rmtree(out, ignore_errors=True)
-    print("SCALE-MATRIX: %d verbs met their targets or their listed exceptions in %.0f s" % (len(table), time.time() - started))
+    print("SCALE-MATRIX: %d verbs met their targets or their listed exceptions in %.0f s"
+          % ((len(table) if args.growth != "only" else 0) + (len(GROWTH_VERBS) if args.growth != "off" else 0),
+             time.time() - started))
     return 0
 
 
