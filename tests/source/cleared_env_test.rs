@@ -260,6 +260,7 @@ fn a_spawned_command_inherits_nothing_outside_the_allowlist() {
         "GIT_EDITOR",
         "GIT_SEQUENCE_EDITOR",
         "RUSTC_WRAPPER",
+        cleared_env::FSYNC_SWITCH,
     ];
     let stray: Vec<&String> = names
         .iter()
@@ -357,4 +358,67 @@ fn a_statement_is_read_from_its_start_and_a_literal_across_its_lines() {
         "}",
     ];
     assert_eq!(uncleared(&lines), [11]);
+}
+
+#[test]
+fn rwv_publish_fsyncs_are_off_in_a_cleared_environment_unless_the_process_holds_a_value() {
+    let home = std::path::Path::new("/home");
+    let value = |parent: &[(std::ffi::OsString, std::ffi::OsString)]| {
+        cleared_env::allowed_env_from(parent, home)
+            .into_iter()
+            .find(|(name, _)| name == cleared_env::FSYNC_SWITCH)
+            .map(|(_, value)| value)
+    };
+    assert_eq!(value(&[]), Some("0".into()));
+    assert_eq!(
+        value(&[(cleared_env::FSYNC_SWITCH.into(), "1".into())]),
+        Some("1".into())
+    );
+}
+
+#[test]
+fn the_unit_suites_cleared_environment_names_the_same_fsync_switch() {
+    let src =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/test_env.rs"))
+            .unwrap();
+    assert!(src.contains(&format!("\"{}\".into()", cleared_env::FSYNC_SWITCH)));
+}
+
+/// The switch lives in the `test-pause` build alone: the build every release
+/// makes carries no read of an `RWV_TEST_` variable
+/// (`tests/test_pause_build`), and no source outside `src/test_pause.rs`
+/// spells it.
+#[test]
+fn the_fsync_switch_is_read_in_one_place_behind_the_test_pause_feature() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    walk(&root, &mut files);
+    let readers: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            std::fs::read_to_string(file)
+                .unwrap()
+                .contains(&format!("\"{}\"", cleared_env::FSYNC_SWITCH))
+        })
+        .map(|file| file.strip_prefix(&root).unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        readers,
+        [
+            PathBuf::from("test_env.rs"),
+            PathBuf::from("test_pause.rs")
+        ],
+        "the switch is read only by test_pause and set only by test_env"
+    );
+    let pause = std::fs::read_to_string(root.join("test_pause.rs")).unwrap();
+    let reader = pause
+        .split("pub(crate) fn fsync_skipped")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("test_pause reads the switch");
+    assert!(
+        reader.contains("#[cfg(feature = \"test-pause\")]")
+            && reader.contains("#[cfg(not(feature = \"test-pause\"))]\n    false"),
+        "{reader}"
+    );
 }

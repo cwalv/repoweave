@@ -9,6 +9,10 @@
 //! its own holding a fixed identity, the variables the platform needs to
 //! start a program, and the toolchain locations a nested cargo needs, and
 //! nothing else unless the test names it.
+//!
+//! `RWV_TEST_FSYNC` is `0` in it, which makes a test build of rwv skip its
+//! publish fsyncs, unless the process computing the environment holds its own
+//! value: the kill-matrix stage holds `1`.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -28,6 +32,9 @@ pub const PASSED_THROUGH: &[&str] = &[
     "ProgramFiles",
     "RUSTUP_TOOLCHAIN",
 ];
+
+/// The variable that turns rwv's publish fsyncs off in a test build.
+pub const FSYNC_SWITCH: &str = "RWV_TEST_FSYNC";
 
 pub const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
 
@@ -160,6 +167,13 @@ pub fn allowed_env_from(parent: &[(OsString, OsString)], home: &Path) -> Vec<(Os
         None => env.push(("GIT_CONFIG_NOSYSTEM".into(), "1".into())),
     }
     env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+    env.push((
+        FSYNC_SWITCH.into(),
+        parent
+            .iter()
+            .find(|(name, _)| name == FSYNC_SWITCH)
+            .map_or_else(|| "0".into(), |(_, value)| value.clone()),
+    ));
     env.push(("GIT_EDITOR".into(), "true".into()));
     env.push(("GIT_SEQUENCE_EDITOR".into(), "true".into()));
     env.extend(tool_caches());

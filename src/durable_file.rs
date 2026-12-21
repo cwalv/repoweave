@@ -977,7 +977,7 @@ fn stage_into(
     match f
         .file_mut()
         .write_all(bytes)
-        .and_then(|()| f.file().sync_all())
+        .and_then(|()| sync_file(f.file()))
     {
         Ok(()) => Ok(Staged {
             path: tmp_path.to_path_buf(),
@@ -1082,12 +1082,20 @@ fn held_to_remove(tmp: &Path) -> std::io::Result<std::fs::File> {
         .open(tmp)
 }
 
+/// fsync `file`, unless a test build has turned rwv's fsyncs off.
+pub(crate) fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    if crate::test_pause::fsync_skipped() {
+        return Ok(());
+    }
+    file.sync_all()
+}
+
 /// fsync the directory so the **publish** is durable, not just the bytes it
 /// exposed. Without this a crash can resurrect the pre-publish directory
 /// entry with the new file's contents already on disk.
 #[cfg(unix)]
 fn sync_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::File::open(dir).and_then(|d| d.sync_all())
+    std::fs::File::open(dir).and_then(|d| sync_file(&d))
 }
 
 /// No portable directory-fsync exists off unix; `File::open` on a directory

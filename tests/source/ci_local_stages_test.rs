@@ -1983,8 +1983,25 @@ fn the_kill_matrix_stage_alone_turns_the_cells_on() {
         .and_then(|rest| rest.split("\nfi\n").next())
         .expect("a kill-matrix stage");
     assert!(
-        stage.contains("env RWV_KILL_MATRIX=run cargo test"),
+        stage.contains("env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 cargo test"),
         "{stage}"
+    );
+}
+
+/// Every stage runs with rwv's publish fsyncs off but the one that kills
+/// processes mid-publish.
+#[test]
+fn the_gate_turns_the_fsync_switch_off_for_every_stage_but_the_kill_matrix() {
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    assert_eq!(
+        script.matches("\"RWV_TEST_FSYNC=0\"").count(),
+        1,
+        "the stage environment sets it once"
+    );
+    assert_eq!(
+        script.matches("RWV_TEST_FSYNC=1").count(),
+        1,
+        "only the kill-matrix stage holds it on"
     );
 }
 

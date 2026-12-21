@@ -21,6 +21,10 @@
 //! directory it runs in, a tab and its arguments to `<file>`, one start per
 //! line, so a test can count them and say where they ran.
 //!
+//! `RWV_TEST_FSYNC=0` makes every file and directory fsync rwv itself issues
+//! when it publishes a file a no-op, as git's `GIT_TEST_FSYNC=0` does for its
+//! suite. Any other value, or none, leaves them on.
+//!
 //! `RWV_TEST_EUID=<uid>` names the user id a workweave removal reads as its
 //! own, so a directory the test owns reads as another user's.
 
@@ -71,6 +75,15 @@ pub(crate) fn withheld_at(capability: &str, path: &std::path::Path) -> bool {
         let _ = (capability, path);
         false
     }
+}
+
+/// Whether a test turned rwv's publish fsyncs off with `RWV_TEST_FSYNC=0`.
+/// Always false unless the crate is built with the `test-pause` feature.
+pub(crate) fn fsync_skipped() -> bool {
+    #[cfg(feature = "test-pause")]
+    return std::env::var("RWV_TEST_FSYNC").is_ok_and(|value| value == "0");
+    #[cfg(not(feature = "test-pause"))]
+    false
 }
 
 /// The user id a removal reads as this process's own: `RWV_TEST_EUID`, where a

@@ -1241,7 +1241,7 @@ impl IndexLock {
             .take()
             .expect("a lock holds its file until it commits");
         file.write_all(&bytes).map_err(io)?;
-        file.sync_all().map_err(io)?;
+        crate::durable_file::sync_file(&file).map_err(io)?;
         drop(file);
         std::fs::rename(&self.path, &self.index).map_err(io)?;
         self.path = PathBuf::new();

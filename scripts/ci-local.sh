@@ -710,6 +710,7 @@ stage_env() {
         "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}"
         "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}"
         "HOME=$gate_home" "XDG_CONFIG_HOME=$gate_home/.config"
+        "RWV_TEST_FSYNC=0"
     )
     case "$(uname -s)" in
         MINGW* | MSYS* | CYGWIN*)
@@ -953,7 +954,7 @@ fi
 
 if run_stage kill-matrix; then
     header "cargo test --release --no-fail-fast --features test-pause --test kill_matrix (every cell)"
-    with_symlinked_tmpdir env RWV_KILL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test kill_matrix
+    with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 cargo test --release --no-fail-fast --features test-pause --test kill_matrix
 fi
 
 if run_stage tool-matrix; then
