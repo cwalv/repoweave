@@ -1022,6 +1022,39 @@ fn a_stale_entry_goes_with_the_next_deletion_whatever_branch_it_names() {
 }
 
 #[test]
+fn an_entry_a_workweave_is_aligned_for_stays_through_the_next_deletion_though_its_branch_is_gone() {
+    let weave = Weave::new();
+    weave.branch("gone");
+    succeed(&["branch", "set-mode", "gone", "declared"], &weave.ws);
+    let basedir = weave.tmp.path().join("ww");
+    succeed(
+        &[
+            "workweave",
+            "create",
+            "w",
+            "--basedir",
+            basedir.to_str().unwrap(),
+        ],
+        &weave.ws,
+    );
+    let seat_branch = "demo--w";
+    assert!(weave.has_entry(seat_branch));
+    common::git_in(
+        basedir.join("demo--w/projects/demo"),
+        &["switch", "-q", "--detach"],
+    );
+    common::git_in(weave.project(), &["branch", "-D", seat_branch]);
+
+    succeed(&["branch", "delete", "gone", "--target", "main"], &weave.ws);
+
+    assert!(!weave.has_entry("gone"), "the deletion swept");
+    assert!(
+        weave.has_entry(seat_branch),
+        "the workweave is still aligned for its branch, so its entry is live"
+    );
+}
+
+#[test]
 fn an_entry_a_merge_brought_in_is_kept_by_that_merge_and_dropped_by_the_next() {
     let weave = Weave::new();
     weave.with_origin();
