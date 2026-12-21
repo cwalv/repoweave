@@ -613,6 +613,29 @@ pub fn is_workspace_root(dir: &Path) -> bool {
     dir.join(PROJECTS_DIR).is_dir()
 }
 
+/// Where a search for the weave enclosing a path starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WeaveSearch {
+    /// The path may itself be the weave root: a directory an invocation runs
+    /// from.
+    IncludingPath,
+    /// The path lies inside a weave and is never its root: a checkout, a
+    /// project, a file. A checkout holding a `projects/` directory of its own
+    /// is still not the weave it is a member of.
+    AbovePath,
+}
+
+/// Every weave root enclosing `path`, nearest first.
+pub(crate) fn enclosing_weaves(path: &Path, search: WeaveSearch) -> impl Iterator<Item = &Path> {
+    let skip = match search {
+        WeaveSearch::IncludingPath => 0,
+        WeaveSearch::AbovePath => 1,
+    };
+    path.ancestors()
+        .skip(skip)
+        .filter(|dir| is_workspace_root(dir))
+}
+
 static TYPED_FROM: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Record the directory the operator typed this invocation in, before `-C`
@@ -629,7 +652,7 @@ pub(crate) fn rwv_line(workspace: &Path, args: &str) -> String {
 /// `rwv <args>` as a line for the operator to run against the workspace
 /// holding `path`, or unaddressed where no workspace holds it.
 pub(crate) fn rwv_line_for(path: &Path, args: &str) -> String {
-    match path.ancestors().skip(1).find(|dir| is_workspace_root(dir)) {
+    match enclosing_weaves(path, WeaveSearch::AbovePath).next() {
         Some(workspace) => rwv_line(workspace, args),
         None => format!("rwv {args}"),
     }
@@ -640,7 +663,7 @@ pub(crate) fn rwv_line_for(path: &Path, args: &str) -> String {
 pub(crate) fn addressed(workspace: &Path, command: &str) -> String {
     let typed_in = TYPED_FROM
         .get()
-        .map(|dir| dir.ancestors().find(|dir| is_workspace_root(dir)));
+        .map(|dir| enclosing_weaves(dir, WeaveSearch::IncludingPath).next());
     match (typed_in, command.strip_prefix("rwv ")) {
         (Some(root), Some(args)) if root != Some(workspace) => {
             format!("rwv -C {} {args}", quoted(workspace))

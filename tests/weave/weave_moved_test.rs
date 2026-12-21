@@ -247,6 +247,41 @@ fn a_weave_with_no_workweave_carries_its_urls_by_the_root_it_remembers() {
     assert!(!again.contains("re-pointed"), "{again}");
 }
 
+/// A project repo holding a `projects/` directory of its own is shaped like a
+/// weave root, and is still not the weave its state remembers.
+#[test]
+fn a_project_holding_a_projects_directory_remembers_the_weave_root_above_it() {
+    let ws = common::build_workspace("app", &[(MEMBER, "owned")]);
+    let sandbox = ws._tmp.path().to_path_buf();
+    let primary = ws.workspace.clone();
+    std::fs::create_dir_all(primary.join("projects/app/projects")).unwrap();
+    let inside = primary.join("remotes/lib.git");
+    std::fs::create_dir_all(inside.parent().unwrap()).unwrap();
+    common::git_in(
+        &sandbox,
+        &[
+            "clone",
+            "--bare",
+            "-q",
+            ws.manifest_bares[0].1.to_str().unwrap(),
+            inside.to_str().unwrap(),
+        ],
+    );
+    let old_url = common::file_url(&inside);
+    must(&primary, &["member", "set-url", MEMBER, &old_url]);
+    must(&primary, &["update"]);
+
+    let moved = sandbox.join("moved");
+    std::fs::rename(&primary, &moved).unwrap();
+
+    let fixed = must(&moved, &["doctor", "--fix"]);
+    let new_url = common::file_url(moved.join("remotes/lib.git"));
+    assert!(
+        fixed.contains(&format!("from {old_url} to {new_url}")),
+        "{fixed}"
+    );
+}
+
 /// The refusal's printed repair, `rwv doctor --fix` run from the weave's new
 /// location, is what lets the refused verb run again in the workweave.
 #[test]

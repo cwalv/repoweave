@@ -893,10 +893,11 @@ pub fn run_and_report() -> std::process::ExitCode {
 fn unpresented_project(at: &clap::ArgMatches) -> Option<ProjectName> {
     let named = at.try_get_one::<String>("project").ok().flatten()?;
     let named = ProjectName::new(named).ok()?;
-    let root = RESOLVED_ORIGIN
-        .get()?
-        .ancestors()
-        .find(|dir| crate::workspace::is_workspace_root(dir))?;
+    let root = crate::workspace::enclosing_weaves(
+        RESOLVED_ORIGIN.get()?,
+        crate::workspace::WeaveSearch::IncludingPath,
+    )
+    .next()?;
     crate::shared_members::outgoing(root, &named).map(|_| named)
 }
 

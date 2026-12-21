@@ -38,30 +38,31 @@ pub(crate) enum Listing {
 impl Listing {
     /// The checkout at `checkout`, by the manifests on disk where it lives.
     pub(crate) fn of(checkout: &Path) -> Listing {
-        for root in checkout.ancestors().skip(1) {
-            let Ok(repo) = RepoPath::below(root, checkout) else {
-                return Listing::Unplaced;
-            };
-            let role_in = |project: &crate::manifest::ProjectName| {
-                Manifest::from_path(
-                    &crate::workspace::project_dir(root, project).join(Manifest::FILE_NAME),
-                )
-                .ok()
-                .and_then(|m| m.get_entry(&repo).map(|e| e.role))
-            };
-            if let Some(marker) = crate::workspace::WorkweaveMarker::read(root).ok().flatten() {
-                return Listing::Workweave(role_in(marker.project()));
-            }
-            if crate::workspace::projects_dir(root).is_dir() {
-                return Listing::Primary(
-                    crate::workspace::discover_projects(root)
-                        .into_iter()
-                        .filter_map(|p| role_in(&p).map(|role| (p, role)))
-                        .collect(),
-                );
-            }
+        let Some(root) =
+            crate::workspace::enclosing_weaves(checkout, crate::workspace::WeaveSearch::AbovePath)
+                .next()
+        else {
+            return Listing::Unplaced;
+        };
+        let Ok(repo) = RepoPath::below(root, checkout) else {
+            return Listing::Unplaced;
+        };
+        let role_in = |project: &crate::manifest::ProjectName| {
+            Manifest::from_path(
+                &crate::workspace::project_dir(root, project).join(Manifest::FILE_NAME),
+            )
+            .ok()
+            .and_then(|m| m.get_entry(&repo).map(|e| e.role))
+        };
+        if let Some(marker) = crate::workspace::WorkweaveMarker::read(root).ok().flatten() {
+            return Listing::Workweave(role_in(marker.project()));
         }
-        Listing::Unplaced
+        Listing::Primary(
+            crate::workspace::discover_projects(root)
+                .into_iter()
+                .filter_map(|p| role_in(&p).map(|role| (p, role)))
+                .collect(),
+        )
     }
 
     /// Whether the checkout's files hold `reference`: some manifest lists it,

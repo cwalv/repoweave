@@ -207,13 +207,10 @@ fn source_of(arg: &Path) -> anyhow::Result<Source> {
     if !dir.join(Manifest::FILE_NAME).is_file() {
         return refuse("holds no rwv.toml");
     }
-    for root in dir.ancestors().skip(1) {
+    for root in crate::workspace::enclosing_weaves(&dir, crate::workspace::WeaveSearch::AbovePath) {
         let Ok(name) = dir.strip_prefix(projects_dir(root)) else {
             continue;
         };
-        if !crate::workspace::is_workspace_root(root) {
-            continue;
-        }
         if !matches!(
             crate::workspace::observe_root(root),
             Some(crate::workspace::RootObservation::Primary { .. })

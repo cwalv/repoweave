@@ -388,7 +388,8 @@ fn decide(
 
     let reach = MemberReach {
         views,
-        root: weave_root_of(dir),
+        root: crate::workspace::enclosing_weaves(dir, crate::workspace::WeaveSearch::AbovePath)
+            .next(),
         manifest: ours_manifest.as_ref(),
     };
     let merged = merge_pins(
@@ -507,12 +508,6 @@ fn declared_at(
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn weave_root_of(dir: &Path) -> Option<&Path> {
-    dir.ancestors()
-        .skip(1)
-        .find(|candidate| crate::workspace::is_workspace_root(candidate))
 }
 
 struct MemberReach<'a> {

@@ -33,6 +33,7 @@ mod doctor_modes_compile_fail_test;
 mod doctor_remedies_are_addressed_test;
 mod doctor_wire_workweave_compile_fail_test;
 mod drift_issues_pen_compile_fail_test;
+mod enclosing_weave_has_one_walk_test;
 mod error_alternate_flag_test;
 mod fixture_encoding_test;
 mod fixture_lock_test;

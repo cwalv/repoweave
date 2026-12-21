@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 pub(super) fn primary_of(from: &Path) -> anyhow::Result<PathBuf> {
     let start = CanonicalPath::existing(from)
         .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{}: {e:#}", from.display()))?;
-    let Some(root) = start
-        .as_path()
-        .ancestors()
-        .find(|dir| crate::workspace::is_workspace_root(dir))
-    else {
+    let Some(root) = crate::workspace::enclosing_weaves(
+        start.as_path(),
+        crate::workspace::WeaveSearch::IncludingPath,
+    )
+    .next() else {
         crate::refuse!(
             RefusalKind::NoWeaveRoot,
             "{} is in no weave: no directory above it holds `projects/`",

@@ -300,10 +300,10 @@ pub fn store_state(
         return Ok(false);
     };
     let mut next = next.clone();
-    next.root = project_dir
-        .ancestors()
-        .find(|dir| crate::workspace::is_workspace_root(dir))
-        .map(crate::path_spelling::CanonicalPath::of);
+    next.root =
+        crate::workspace::enclosing_weaves(project_dir, crate::workspace::WeaveSearch::AbovePath)
+            .next()
+            .map(crate::path_spelling::CanonicalPath::of);
     let bytes = serde_json::to_vec_pretty(&next).context("failed to render the workspace state")?;
     if path.read().is_ok_and(|held| held == bytes) {
         return Ok(false);

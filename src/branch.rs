@@ -1787,10 +1787,11 @@ impl ExistingBranches {
         dir: &Path,
     ) -> anyhow::Result<Self> {
         let store = crate::workweave::store_behind(vcs, views, dir);
-        let home = store.ancestors().skip(1).find_map(|root| {
-            let name = crate::workspace::project_name_from_dir(root, &store)?;
-            crate::workspace::is_workspace_root(root).then_some((name, root))
-        });
+        let home =
+            crate::workspace::enclosing_weaves(&store, crate::workspace::WeaveSearch::AbovePath)
+                .find_map(|root| {
+                    Some((crate::workspace::project_name_from_dir(root, &store)?, root))
+                });
         match home {
             Some((project, primary)) => {
                 Self::read(vcs, views, &ProjectName::new(project)?, primary)
