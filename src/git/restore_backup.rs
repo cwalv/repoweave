@@ -941,7 +941,7 @@ fn locked_write(
         .map_err(|source| VcsError::io(format!("failed to read {copy}"), source))?;
     use std::io::Write;
     held.write_all(&bytes)
-        .and_then(|()| crate::durable_file::sync_file(&held))
+        .and_then(|()| crate::durable_file::sync_file(held))
         .map_err(|source| VcsError::io(format!("failed to write {}", lock.display()), source))?;
     std::fs::rename(lock, index)
         .map_err(|source| VcsError::io(format!("failed to replace {}", index.display()), source))
