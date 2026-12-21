@@ -58,6 +58,7 @@ mod mid_operation_single_mint_test;
 mod migration_has_one_owner_test;
 mod model_link_test;
 mod naming_is_a_leaf_test;
+mod nextest_pin_test;
 mod operand_base_seal_test;
 mod operator_vocabulary_test;
 mod origin_dir_single_read_test;

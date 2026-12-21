@@ -81,6 +81,12 @@ jobs:
         with:
           node-version: 'lts/*'
 
+      - name: Cache the pinned cargo-nextest
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rwv/nextest
+          key: nextest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.config/nextest.toml', 'scripts/nextest-pinned.sh') }}
+
       - name: Run CI checks
         # Single source of truth: scripts/ci-local.sh runs the same checks
         # locally and here.
@@ -162,6 +168,12 @@ jobs:
           path: ~/.cache/rwv/git-floor
           key: git-floor-${{ runner.os }}-${{ hashFiles('scripts/git-floor.sh', 'src/git.rs') }}
           restore-keys: git-floor-${{ runner.os }}-
+
+      - name: Cache the pinned cargo-nextest
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rwv/nextest
+          key: nextest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.config/nextest.toml', 'scripts/nextest-pinned.sh') }}
 
       - name: Run the suite against the oldest supported git
         shell: bash

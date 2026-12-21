@@ -132,25 +132,42 @@ with, and its `mod` line goes in that area's `main.rs`.
 ### Running part of the suite
 
 The gate's test stages pass `--release --features test-pause`, and so should
-any run whose result you compare with one; they are left out below.
+any run whose result you compare with one; they are left out below. The gate
+runs the suite under cargo-nextest, which `scripts/ci-local.sh` builds at the
+release `.config/nextest.toml` pins; `cargo install cargo-nextest --locked
+--version <that release>` gives the same one.
 
 ```sh
-cargo test --test sync                                 # one area
-cargo test --test sync -- sync_to_test::               # one file's tests
-cargo test --test sync -- sync_to_test::a_test --exact # one test
+cargo nextest run --test sync                           # one area
+cargo nextest run --test sync sync_to_test::            # one file's tests
+cargo nextest run --test sync -E 'test(=sync_to_test::a_test)' # one test
+cargo test --doc                                        # the doctests
 ```
 
-A filter is a substring of the test's name, so `sync_to_test::` also selects a
-file whose name ends in `sync_to_test`; `--exact` takes the whole name.
+A positional filter is a substring of the test's name, so `sync_to_test::`
+also selects a file whose name ends in `sync_to_test`; `-E 'test(=<name>)'`
+takes the whole name. nextest does not run doctests, so those go through
+`cargo test --doc`.
 
-### Everything in a binary shares one process
+### Every test runs in a process of its own, and still owns nothing process-wide
 
-libtest runs a binary's tests on threads of one process, so a test owns
-nothing process-wide: not the environment, not the working directory, not a
-signal handler or panic hook, not a fixed temp path or port. A test that needs
-any of those starts a process — usually this binary again, playing a child
-role — and passes what the child needs on its command line and environment.
-Two rules come with that:
+nextest runs each test in a process of its own, a test of one binary beside a
+test of another, all at once, `RUST_TEST_THREADS` of them (see the gate
+section). A test still owns nothing process-wide: `scripts/docs-readers.sh`
+and `windows-tests.yml` run a binary's tests as threads of one process, and a
+test that passes only when it runs alone is a test that fails on a busier host.
+So a test owns not the environment, not the working directory, not a signal
+handler or panic hook, not a fixed temp path or port. A test that needs any of
+those starts a process — usually this binary again, playing a child role — and
+passes what the child needs on its command line and environment. What a
+process of its own changes is what a static holds: a `OnceLock` caching the
+temp root, a listing check or a helper name is computed once per test instead
+of once per binary and shared with nothing, and a thread-local cleans up when
+its thread ends, which on the process's main thread may be never. The
+statics in `tests/common/` are all of that kind, caches that a test rebuilds
+for itself, and no test reads what another left in one; the suite passes with
+every test alone in its process and with tests sharing one. Two rules come with
+that:
 
 - **A child is selected by a derived name.** `common::test_name(f)` takes the
   `#[test]` function itself and returns the name libtest selects it by,
@@ -264,11 +281,11 @@ defect it guards:
   like proof.
 - **Run each instrument on its own.** To learn which instruments catch a
   mutation, run one test file per invocation — its binary and its module,
-  `cargo test --release --features test-pause --test <area> -- <file>::` —
+  `cargo nextest run --release --features test-pause --test <area> <file>::` —
   and record a verdict for each. A whole-binary run reports a red for the
-  binary, not for the instrument, and `cargo test` without `--no-fail-fast`
-  stops at the first failing binary, leaving every later one unrun rather
-  than green.
+  binary, not for the instrument, and `cargo nextest run` without
+  `--no-fail-fast` stops at the first failing test, leaving every later one
+  unrun rather than green.
 
 A mutation that stays green is a finding, not a pass. Green has exactly
 three explanations, and the recorded evidence must say which:
@@ -500,25 +517,19 @@ without it.
 `scripts/ci-local.sh --test-shard=K/N` runs the K-th of N shares of the suite in
 every stage that runs it (`test`, `test-ambient-autocrlf`, `git-floor`), for a
 host too slow to run the whole suite inside the bound; CI's macOS job runs it
-as shards, the count set in `ci-checks.yml`. `scripts/test-shard.sh` draws the shares from what cargo lists:
-`cargo test --no-run --message-format=json` names every test target and each
-target's executable lists its tests, so a new target or test is in some share
-without anyone editing a list. The unit of a share is one test, hashed by
-target and name, which splits the scenario binary (by far the largest) across
-shares and balances them by count; the doctests are one unit, run by the share
-"doctests" hashes to. Each target with tests in a share runs as its own cargo
-invocation with `-- --exact <names>`, a target with none does not run, and all
-run before the exit status is read. With no `--tier` or `--stages`, shard 1 of N
-also runs every stage that is not the suite and the others run only the suite
-stages; an explicit `--tier` or `--stages` names what runs in every share.
-Names go to a target in as many invocations as keep each command line under
-12000 bytes, so a share of the scenario binary fits Windows' command-line
-limit. `scripts/test-shard.sh --only-test NAME K/N <cargo test arguments>`
-shards one integration-test target and runs nothing else, which is how
-windows-tests.yml runs the scenario binary as three jobs without going through
-`ci-local.sh`. `kill-matrix` is one test and is not split. `tests/source/ci_local_stages_test.rs`
-holds that the shares partition the stub cargo's targets for several N and that
-a malformed shard is refused before any stage runs. It needs `jq`.
+as shards, the count set in `ci-checks.yml`. A share is nextest's
+`--partition hash:K/N`: every test of every binary is in exactly one share,
+hashed by its binary and name, so a new binary or test is in some share without
+anyone editing a list and the scenario binary (by far the largest) is split
+across shares. nextest does not run doctests; they are run by the first share.
+With no `--tier` or `--stages`, shard 1 of N also runs every stage that is not
+the suite and the others run only the suite stages; an explicit `--tier` or
+`--stages` names what runs in every share. `scripts/test-shard.sh` is what
+`windows-tests.yml` still uses to run the scenario binary as three jobs under
+`cargo test`, without going through `ci-local.sh`. `kill-matrix` is one test and
+is not split. `tests/source/ci_local_stages_test.rs` holds that every suite
+stage takes the partition, that the doctests run in exactly one share, and that
+a malformed shard is refused before any stage runs.
 
 The kill matrix is not in the full gate. `scripts/ci-local.sh
 --stages=kill-matrix` runs its cells (about a quarter of an hour) and sets
@@ -606,11 +617,30 @@ fails it, and `dist generate` is the fix. CI's `dist` job runs it. The source te
 the source, and the test that every point a shape passes has a cell or a
 `same_as` entry, stay in the `test` stage.
 
-Every stage that runs the suite hands it `RUST_TEST_THREADS`: half the
-host's cores, never fewer than four (or every core, on a smaller host), unless
-the caller set it. A test binary's tests all run in one process, and at one
-thread per core several gates at once oversubscribe the host while one gate
-alone runs no faster; the script's header gives the measurement.
+Every stage that runs the suite runs it under cargo-nextest and sets
+`NEXTEST_TEST_THREADS` from `RUST_TEST_THREADS`: half the host's cores, never
+fewer than four (or every core, on a smaller host), unless the caller set
+`RUST_TEST_THREADS`. nextest runs that many tests at once across all binaries,
+each in a process of its own, and the same value is exported to the tests
+themselves (the kill matrix sizes its own pool from it). At one process per core
+several gates at once oversubscribe the host while one gate alone runs no faster.
+
+The release of nextest is `nextest-version` in `.config/nextest.toml`.
+`scripts/nextest-pinned.sh` prints the directory to put first on `PATH` for
+that release: nothing where the `cargo-nextest` on `PATH` already is that
+release, else a build with `cargo install --locked --version` into
+`$RWV_NEXTEST_CACHE` (default `~/.cache/rwv/nextest/<release>`), outside the
+repository and outside the stages' mount namespace. The profile in
+`.config/nextest.toml` runs every test to the end, reports a test over 60
+seconds as SLOW and never stops one: the gate's own `RWV_GATE_TIMEOUT_SECS` is
+the one clock. nextest puts each test in a process group of its own and stops
+the tests itself on SIGTERM, so the timeout's group signal reaches a test's
+descendants only through nextest; a descendant that ignores SIGTERM and
+detaches from the test outlives the cut, as one that starts its own session
+always did. nextest runs no doctests: the `test` stage follows its run with
+`cargo test --doc`, and `test-ambient-autocrlf` and `git-floor` leave them to
+it. `no-test-pause` passes `--run-ignored all`, which is what `--include-ignored`
+was; `book` and `model-check` still run their own tests under `cargo test`.
 
 ## The scenario harness
 
@@ -664,7 +694,7 @@ per phase with the points each rwv passes traced to a file
 cell nor a `same_as` entry, or a cell is named for a point the shape does not
 pass. A shape is a verb in one setup (history, a stop, a carried dependent, an
 in-place or as-refs landing); the cells are generated from the rows, and one
-test runs every cell of every shape from one pool, as many at once as libtest
+test runs every cell of every shape from one pool, as many at once as the gate
 runs tests (`RUST_TEST_THREADS`), the unkilled runs a continue is compared with
 first and then the cells with the most steps, so the stage ends on its
 shortest cells rather than on its longest shape. `KILL_MATRIX_ONLY=<text>`
@@ -836,7 +866,7 @@ changing. Every rwv a test spawns has the arming variable removed, so only
 that step arms one.
 
 The feature reaches the binary because the `rwv` an integration test spawns
-is the one cargo builds for that `cargo test` invocation:
+is the one cargo builds for that test invocation:
 `scripts/ci-local.sh` passes `--features test-pause` to both test stages, and
 CI and the pre-push hook run that script. Two cargo invocations with
 different features in one target directory relink the same

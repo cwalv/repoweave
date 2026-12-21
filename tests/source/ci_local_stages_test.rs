@@ -11,8 +11,8 @@
 //! so it can never be mistaken for a full gate by a reader holding only the
 //! log; the windows-wine stage runs only when named; the ambient-autocrlf
 //! stage runs the suite under a system config that converts line endings and
-//! leaves the tree as it found it; and every `cargo test` it runs sees
-//! `TMPDIR` behind a symlink made inside the one it was handed, except on a
+//! leaves the tree as it found it; and every `cargo nextest run` and `cargo test`
+//! it runs sees `TMPDIR` behind a symlink made inside the one it was handed, except on a
 //! host that cannot make one, which says so. `--tier=seat` is the lint,
 //! doc and drift stages and the suite without its slowest binaries, and says
 //! which tier ran on the terminal line.
@@ -112,6 +112,22 @@ fn write_stub(dir: &Path, name: &str, body: impl AsRef<str>) {
     );
 }
 
+/// The release `.config/nextest.toml` pins, which `scripts/nextest-pinned.sh`
+/// reads from there.
+fn pinned_nextest() -> String {
+    let config = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).unwrap();
+    config
+        .lines()
+        .find_map(|line| line.strip_prefix("nextest-version = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .expect(".config/nextest.toml pins a nextest-version")
+        .to_owned()
+}
+
+/// Stands in for `scripts/nextest-pinned.sh` beside a copy of the script
+/// under test: nothing to put on `PATH`.
+const STUB_NEXTEST_PINNED: &str = "#!/bin/sh\nexit 0\n";
+
 /// Writes `body`, a `#!` script, as the stub `cargo` in `dir`, answering
 /// `cargo metadata` before anything in `body` runs.
 fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
@@ -120,6 +136,16 @@ fn write_cargo_stub(dir: &Path, body: impl AsRef<str>) {
         .split_once('\n')
         .expect("a stub starts with its #! line");
     write_stub(dir, "cargo", format!("{shebang}\n{ANSWERS_METADATA}{rest}"));
+    let nextest = dir.join("cargo-nextest");
+    if !nextest.exists() {
+        common::write_executable(
+            &nextest,
+            format!(
+                "#!/bin/sh\necho 'cargo-nextest {} (stub)'\n",
+                pinned_nextest()
+            ),
+        );
+    }
 }
 
 /// Refuses as `unshare` does on a kernel that denies unprivileged user
@@ -244,11 +270,11 @@ fn stderr_of(out: &Output) -> String {
 }
 
 const AMBIENT_AUTOCRLF_HEADER: &str =
-    "==> cargo test --release --no-fail-fast --features test-pause \
+    "==> cargo nextest run --release --no-fail-fast --features test-pause \
      (ambient core.autocrlf=true, as Git for Windows installs it)";
 
-const NO_TEST_PAUSE_HEADER: &str = "==> cargo test --no-fail-fast --test test_pause_build \
-     -- --include-ignored (built as releases build it: without test-pause)";
+const NO_TEST_PAUSE_HEADER: &str = "==> cargo nextest run --no-fail-fast --test test_pause_build \
+     --run-ignored all (built as releases build it: without test-pause)";
 
 const HEADERS_IN_ORDER: &[&str] = &[
     "==> cargo fmt --all -- --check",
@@ -262,7 +288,8 @@ const HEADERS_IN_ORDER: &[&str] = &[
     "==> cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings",
     "==> cargo check --locked --all-targets --features test-pause --target aarch64-apple-darwin",
     "==> cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings",
-    "==> cargo test --release --no-fail-fast --features test-pause",
+    "==> cargo nextest run --release --no-fail-fast --features test-pause",
+    "==> cargo test --release --no-fail-fast --features test-pause --doc",
     AMBIENT_AUTOCRLF_HEADER,
     NO_TEST_PAUSE_HEADER,
 ];
@@ -337,7 +364,7 @@ fn assert_cargo_headers_agree_with_invocations(stdout: &str) {
 /// `assert_eq!` has nothing to object to. Only the comparison count catches
 /// the drop.
 #[test]
-#[should_panic(expected = "expected 13 header/invocation comparisons")]
+#[should_panic(expected = "expected 14 header/invocation comparisons")]
 fn header_invocation_floor_catches_a_header_the_position_scan_never_finds() {
     let stdout = "\n==> cargo check\nSTUB_CARGO: check\n\
 \n==> cargo check --locked --all-targets --target x86_64-pc-windows-msvc\nSTUB_CARGO: check --locked --all-targets --target x86_64-pc-windows-msvc\n\
@@ -767,6 +794,7 @@ fn ci_local_beside_a_stub_wine_script() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(&scripts).unwrap();
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
+    common::write_executable(&scripts.join("nextest-pinned.sh"), STUB_NEXTEST_PINNED);
     let wine = scripts.join("windows-wine.sh");
     common::write_executable(
         &wine,
@@ -889,7 +917,7 @@ autocrlf=$(git config --get core.autocrlf || echo unset)\n\
 printf '%s\\t%s\\t%s\\n' \"$*\" \"${GIT_CONFIG_SYSTEM:-unset}\" \"$autocrlf\" >> \"$CI_LOCAL_TEST_GIT_CONFIG_LOG\"\n\
 exit \"${CI_LOCAL_TEST_CARGO_EXIT:-0}\"\n";
 
-/// What one stub `cargo test` saw of git's config.
+/// What one stub `cargo nextest run` saw of git's config.
 struct SeenGitConfig {
     argv: String,
     /// `GIT_CONFIG_SYSTEM`, or `None` where it was unset.
@@ -899,7 +927,7 @@ struct SeenGitConfig {
 }
 
 /// Runs the script over `cwd` with a stub `cargo` recording, for every
-/// `cargo test`, its argv, `GIT_CONFIG_SYSTEM`, and the `core.autocrlf` git
+/// `cargo nextest run`, its argv, `GIT_CONFIG_SYSTEM`, and the `core.autocrlf` git
 /// reads there. The host's global config is emptied for the run; its system
 /// config still reaches a stage that sets none, so only the ambient stage's
 /// `core.autocrlf` is one a test can assert on.
@@ -934,12 +962,12 @@ fn run_recording_git_config(
                 autocrlf: fields[2].to_owned(),
             }
         })
-        .filter(|seen| seen.argv.split(' ').next() == Some("test"))
+        .filter(|seen| seen.argv.split(' ').next() == Some("nextest"))
         .collect();
     (seen, out)
 }
 
-/// The default run's second `cargo test` reads `core.autocrlf=true` from a
+/// The default run's second `cargo nextest run` reads `core.autocrlf=true` from a
 /// system config of the stage's own, which is gone once it is done; the
 /// others are given none.
 #[test]
@@ -949,7 +977,7 @@ fn the_ambient_autocrlf_stage_runs_the_suite_under_a_system_config_that_converts
     assert!(out.status.success(), "{}", stderr_of(&out));
     let [plain, ambient, unfeatured] = &seen[..] else {
         panic!(
-            "expected three `cargo test` runs; the stub saw {:?}",
+            "expected three `cargo nextest run` runs; the stub saw {:?}",
             seen.iter().map(|s| &s.argv).collect::<Vec<_>>()
         );
     };
@@ -1133,7 +1161,7 @@ fn with_no_tmpdir_the_suite_runs_under_the_users_cache_directory() {
         fixture.path(),
         &[("HOME", home.path().to_str().unwrap())],
         &["TMPDIR", "XDG_CACHE_HOME"],
-        &["--stages=test"],
+        &["--stages=test-ambient-autocrlf"],
         "0",
         &[],
     );
@@ -1157,7 +1185,13 @@ fn a_tmpdir_inside_a_weave_is_refused_before_any_stage_runs() {
     std::fs::create_dir_all(weave.path().join("projects")).unwrap();
     let inside = weave.path().join("seat/tmp");
     std::fs::create_dir_all(&inside).unwrap();
-    let (seen, out) = run_recording_tmpdir(fixture.path(), &inside, &["--stages=test"], "0", &[]);
+    let (seen, out) = run_recording_tmpdir(
+        fixture.path(),
+        &inside,
+        &["--stages=test-ambient-autocrlf"],
+        "0",
+        &[],
+    );
     assert_eq!(out.status.code(), Some(2), "{}", stderr_of(&out));
     assert!(
         stderr_of(&out).contains("is inside a weave"),
@@ -1174,16 +1208,21 @@ fn entries(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Every `cargo test` the script runs sees `TMPDIR` as a symlink, made inside
+/// Every `cargo nextest run` and `cargo test` the script runs sees `TMPDIR` as a symlink, made inside
 /// the `TMPDIR` the script was handed and pointing at a directory beside it,
 /// and nothing of it is left once the stage is done.
 ///
 /// The population is read from the runs rather than listed: the default run,
-/// asserted to have run `cargo test` once per test stage, so a stage that
+/// asserted to have run the suite once per test stage, so a stage that
 /// stopped running the suite fails here rather than leaving nothing to check.
 #[test]
 fn every_cargo_test_runs_with_tmpdir_behind_a_symlink_inside_the_handed_one() {
-    let test_stages = ["test", "test-ambient-autocrlf", "no-test-pause"];
+    let test_stages = [
+        "test",
+        "test (doctests)",
+        "test-ambient-autocrlf",
+        "no-test-pause",
+    ];
     let fixture = fixture_repo();
     let handed = common::tempdir().expect("tempdir");
     let (seen, out) = run_recording_tmpdir(fixture.path(), handed.path(), &[], "0", &[]);
@@ -1191,12 +1230,12 @@ fn every_cargo_test_runs_with_tmpdir_behind_a_symlink_inside_the_handed_one() {
 
     let tests: Vec<&SeenTmpdir> = seen
         .iter()
-        .filter(|s| s.argv.split(' ').next() == Some("test"))
+        .filter(|s| matches!(s.argv.split(' ').next(), Some("nextest" | "test")))
         .collect();
     assert_eq!(
         tests.len(),
         test_stages.len(),
-        "expected one `cargo test` per test stage {test_stages:?}; the stub saw {:?}",
+        "expected one suite run per test stage {test_stages:?}; the stub saw {:?}",
         seen.iter().map(|s| &s.argv).collect::<Vec<_>>()
     );
     for (stage, test) in test_stages.iter().zip(tests) {
@@ -1242,8 +1281,8 @@ fn a_red_cargo_test_under_the_link_is_the_runs_status_and_leaves_nothing_behind(
         stdout_of(&out)
     );
     assert!(
-        seen.len() == 1 && seen[0].is_link,
-        "the red run must still have been under the link"
+        seen.len() == 2 && seen.iter().all(|run| run.is_link),
+        "the red run, doctests included, must still have been under the link"
     );
     assert!(
         !stdout_of(&out).contains("All checks passed"),
@@ -1268,7 +1307,7 @@ fn a_host_that_makes_no_symlink_runs_the_suite_under_the_handed_tmpdir_and_says_
     let (seen, out) = run_recording_tmpdir(
         fixture.path(),
         handed.path(),
-        &["--stages=test"],
+        &["--stages=test-ambient-autocrlf"],
         "0",
         &[("ln", COPYING_LN)],
     );
@@ -1309,7 +1348,7 @@ fn a_compiler_cache_server_is_started_under_the_handed_tmpdir_not_the_per_run_on
     let out = run_ci_local(
         fixture.path(),
         stub.path(),
-        &["--stages=test"],
+        &["--stages=test-ambient-autocrlf"],
         &[
             ("TMPDIR", handed.path().to_str().unwrap()),
             ("RUSTC_WRAPPER", "sccache"),
@@ -1345,7 +1384,7 @@ fn a_compiler_cache_server_starts_in_its_own_session_away_from_the_gate() {
         &ci_local_sh(),
         fixture.path(),
         stub.path(),
-        &["--stages=test"],
+        &["--stages=test-ambient-autocrlf"],
         &[
             ("RUSTC_WRAPPER", "sccache"),
             ("CI_LOCAL_TEST_SERVER_LOG", log.to_str().unwrap()),
@@ -1408,7 +1447,7 @@ fn every_compile_of_a_run_first_ensures_the_cache_server_under_the_outer_tmpdir(
     let out = run_ci_local(
         fixture.path(),
         stub.path(),
-        &["--stages=test"],
+        &["--stages=test-ambient-autocrlf"],
         &[
             ("TMPDIR", handed.path().to_str().unwrap()),
             ("RUSTC_WRAPPER", "sccache"),
@@ -1463,7 +1502,13 @@ fn cache_server_seen(
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ];
     env.extend_from_slice(extra_env);
-    let mut cmd = script_command(&ci_local_sh(), cwd, stub.path(), &["--stages=test"], &env);
+    let mut cmd = script_command(
+        &ci_local_sh(),
+        cwd,
+        stub.path(),
+        &["--stages=test-ambient-autocrlf"],
+        &env,
+    );
     for name in unset {
         cmd.env_remove(name);
     }
@@ -1530,7 +1575,7 @@ fn a_gate_inside_a_gate_starts_the_cache_server_under_the_outermost_tmpdir() {
 }
 
 const FLOOR_HEADER: &str =
-    "==> cargo test --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)";
+    "==> cargo nextest run --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)";
 
 /// `scripts/ci-local.sh` copied beside a stub `git-floor.sh` whose "built"
 /// git answers `git version $CI_LOCAL_TEST_FLOOR_GIT`, and which names
@@ -1545,6 +1590,10 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
     for (path, body) in [
+        (
+            scripts.join("nextest-pinned.sh"),
+            STUB_NEXTEST_PINNED.to_owned(),
+        ),
         (
             scripts.join("git-floor.sh"),
             format!(
@@ -1626,7 +1675,7 @@ fn the_git_floor_stage_runs_the_suite_with_the_floor_git_first_on_path() {
     assert!(stdout.contains("git version 2.43.0 from "), "{stdout}");
     assert_eq!(
         stdout
-            .matches("STUB_CARGO: test --release --no-fail-fast --features test-pause")
+            .matches("STUB_CARGO: nextest run --release --no-fail-fast --features test-pause")
             .count(),
         1,
         "{stdout}"
@@ -1832,10 +1881,10 @@ fn tier_and_stages_together_are_refused_naming_both() {
 }
 
 const STUB_CARGO_RECORDING_THREADS: &str = "#!/bin/sh\n\
-printf '%s\\t%s\\n' \"$*\" \"${RUST_TEST_THREADS:-unset}\" >> \"$CI_LOCAL_TEST_THREADS_LOG\"\n\
+printf '%s\\t%s\\t%s\\n' \"$*\" \"${RUST_TEST_THREADS:-unset}\" \"${NEXTEST_TEST_THREADS:-unset}\" >> \"$CI_LOCAL_TEST_THREADS_LOG\"\n\
 exit 0\n";
 
-/// The `RUST_TEST_THREADS` each `cargo test` the script runs was handed, on a
+/// The `RUST_TEST_THREADS` each `cargo nextest run` the script runs was handed, on a
 /// host reporting `cores` online, with `caller` as the caller's own setting.
 fn test_threads_handed(cores: &str, caller: Option<&str>) -> Vec<String> {
     let fixture = common::tempdir().expect("tempdir");
@@ -1861,13 +1910,20 @@ fn test_threads_handed(cores: &str, caller: Option<&str>) -> Vec<String> {
     let seen: Vec<String> = std::fs::read_to_string(&log)
         .unwrap_or_default()
         .lines()
-        .filter(|line| line.starts_with("test "))
-        .map(|line| line.split('\t').nth(1).unwrap().to_owned())
+        .filter(|line| line.starts_with("nextest "))
+        .map(|line| {
+            let columns: Vec<&str> = line.split('\t').collect();
+            assert_eq!(
+                columns[1], columns[2],
+                "nextest runs as many tests at once as RUST_TEST_THREADS says: {line}"
+            );
+            columns[1].to_owned()
+        })
         .collect();
     assert_eq!(
         seen.len(),
         3,
-        "every test stage ran cargo test once: {seen:?}"
+        "every test stage ran cargo nextest run once: {seen:?}"
     );
     seen
 }
@@ -1892,6 +1948,34 @@ fn the_test_stages_run_on_half_the_cores_and_never_fewer_than_four() {
 #[test]
 fn a_callers_test_thread_count_is_the_one_the_test_stages_use() {
     assert_eq!(test_threads_handed("32", Some("3")), vec!["3"; 3]);
+}
+
+/// Without `--no-fail-fast` the runner stops at the first failing test and
+/// every later test is unrun rather than green, so every run of the suite
+/// the script makes, in every stage, carries it.
+#[test]
+fn every_suite_run_in_every_stage_runs_to_the_end_past_a_failing_test() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+    let out = run_script(
+        &ci_local,
+        fixture.path(),
+        stub.path(),
+        &["--stages=test,test-ambient-autocrlf,no-test-pause,test-inner,git-floor,kill-matrix,tool-matrix"],
+        &[],
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let runs: Vec<&str> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("STUB_CARGO: "))
+        .filter(|argv| argv.starts_with("nextest run ") || argv.starts_with("test "))
+        .collect();
+    assert_eq!(runs.len(), 8, "seven suite runs and the doctests: {runs:?}");
+    for run in runs {
+        assert!(run.contains(" --no-fail-fast"), "{run}");
+    }
 }
 
 const KILL_MATRIX_HEADER: &str = "--test kill_matrix (every cell)";
@@ -1983,7 +2067,9 @@ fn the_kill_matrix_stage_alone_turns_the_cells_on() {
         .and_then(|rest| rest.split("\nfi\n").next())
         .expect("a kill-matrix stage");
     assert!(
-        stage.contains("env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 cargo test"),
+        stage.contains(
+            "env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 NEXTEST_TEST_THREADS=\"$RUST_TEST_THREADS\" cargo nextest run"
+        ),
         "{stage}"
     );
 }
@@ -2053,7 +2139,9 @@ fn the_tool_matrix_stage_alone_turns_the_rows_on() {
         .and_then(|rest| rest.split("\nfi\n").next())
         .expect("a tool-matrix stage");
     assert!(
-        stage.contains("env RWV_TOOL_MATRIX=run cargo test"),
+        stage.contains(
+            "env RWV_TOOL_MATRIX=run NEXTEST_TEST_THREADS=\"$RUST_TEST_THREADS\" cargo nextest run"
+        ),
         "{stage}"
     );
 }
@@ -2660,57 +2748,40 @@ fn run_shard(suite: &ShardedSuite, shard: &str, extra: &[&str]) -> Output {
     run_ci_local(fixture.path(), &suite.dir.path().join("bin"), &args, &[])
 }
 
+/// A share is nextest's hash partition, in every stage that runs the suite;
+/// the doctests, which nextest does not run, are the first share's.
 #[test]
-fn the_shards_partition_every_test_of_every_target_cargo_lists() {
-    if common::skip_without_tool("jq") {
-        return;
-    }
+fn a_shard_is_nextests_hash_partition_in_every_suite_stage_and_the_doctests_are_the_first_shares() {
     let suite = sharded_suite();
-    let mut all: Vec<(String, String)> = Vec::new();
-    for (kind, name, tests) in &suite.targets {
-        let selector = match *kind {
-            "lib" => "--lib".to_owned(),
-            other => format!("--{other} {name}"),
-        };
-        all.extend(tests.iter().map(|t| (selector.clone(), t.clone())));
-    }
-    all.sort();
-    for count in [1, 2, 3, 5, 8] {
-        let mut union = Vec::new();
+    for count in [1, 2, 3, 5] {
         let mut doc_runs = 0;
         for index in 1..=count {
-            let out = run_shard(&suite, &format!("{index}/{count}"), &["--stages=test"]);
+            let out = run_shard(
+                &suite,
+                &format!("{index}/{count}"),
+                &["--stages=test,test-ambient-autocrlf"],
+            );
             assert!(out.status.success(), "{index}/{count}: {}", stderr_of(&out));
-            let (picked, docs) = shard_selections(&suite);
-            union.extend(picked);
-            doc_runs += docs;
+            let calls = std::fs::read_to_string(suite.dir.path().join("calls")).unwrap();
+            let runs: Vec<&str> = calls
+                .lines()
+                .filter_map(|l| l.strip_prefix("STUB_CARGO: "))
+                .filter(|l| l.starts_with("nextest run "))
+                .collect();
+            assert_eq!(runs.len(), 2, "{index}/{count}: {calls}");
+            for run in runs {
+                assert!(
+                    run.ends_with(&format!(" --partition hash:{index}/{count}")),
+                    "{index}/{count}: {run}"
+                );
+            }
+            doc_runs += calls.lines().filter(|l| l.ends_with(" --doc")).count();
         }
-        union.sort();
-        assert_eq!(union, all, "N={count}: every test in exactly one shard");
         assert_eq!(
             doc_runs, 1,
             "N={count}: the doctests run in exactly one shard"
         );
     }
-}
-
-#[test]
-fn a_target_with_no_test_in_a_shard_is_not_run_there() {
-    if common::skip_without_tool("jq") {
-        return;
-    }
-    let suite = sharded_suite();
-    let mut runs_of_the_lonely_target = 0;
-    for index in 1..=5 {
-        let out = run_shard(&suite, &format!("{index}/5"), &["--stages=test"]);
-        assert!(out.status.success(), "{}", stderr_of(&out));
-        let calls = std::fs::read_to_string(suite.dir.path().join("calls")).unwrap();
-        runs_of_the_lonely_target += calls
-            .lines()
-            .filter(|l| l.starts_with("STUB_CARGO: test") && l.contains("--test only_one"))
-            .count();
-    }
-    assert_eq!(runs_of_the_lonely_target, 1);
 }
 
 #[test]
@@ -2735,9 +2806,6 @@ fn a_shard_that_is_not_k_of_n_is_refused_before_anything_runs() {
 
 #[test]
 fn the_stages_that_are_not_the_suite_run_in_the_first_shard_only() {
-    if common::skip_without_tool("jq") {
-        return;
-    }
     let suite = sharded_suite();
     let first = stdout_of(&run_shard(&suite, "1/3", &[]));
     let second = stdout_of(&run_shard(&suite, "2/3", &[]));
@@ -2749,31 +2817,12 @@ fn the_stages_that_are_not_the_suite_run_in_the_first_shard_only() {
         assert!(!second.contains(stage), "shard 2 runs {stage:?}: {second}");
     }
     for stdout in [&first, &second] {
-        assert!(stdout.contains("(shard "), "{stdout}");
-        assert!(
-            stdout.contains(AMBIENT_AUTOCRLF_HEADER.trim_end_matches(')')),
-            "{stdout}"
-        );
+        assert!(stdout.contains(" --partition hash:"), "{stdout}");
+        assert!(stdout.contains("(ambient core.autocrlf=true"), "{stdout}");
     }
     assert!(
         !stdout_of(&run_shard(&suite, "1/3", &[])).contains("\nAll checks passed.\n"),
         "a shard is never the full gate's terminal line"
-    );
-}
-
-#[test]
-fn the_names_of_a_large_target_are_passed_in_several_invocations_that_each_fit() {
-    if common::skip_without_tool("jq") {
-        return;
-    }
-    let suite = sharded_suite();
-    let out = run_shard(&suite, "1/1", &["--stages=test"]);
-    assert!(out.status.success(), "{}", stderr_of(&out));
-    let calls = std::fs::read_to_string(suite.dir.path().join("calls")).unwrap();
-    let invocations = calls.lines().filter(|l| l.contains("--test big ")).count();
-    assert!(
-        invocations > 1,
-        "400 long names fit one command line:\n{calls}"
     );
 }
 
@@ -2847,7 +2896,7 @@ fn a_red_lint_stage_ends_the_gate_before_the_suite_runs() {
         stdout.contains("STUB_CARGO: fmt --all -- --check"),
         "{stdout}"
     );
-    assert!(!stdout.contains("STUB_CARGO: test"), "{stdout}");
+    assert!(!stdout.contains("STUB_CARGO: nextest"), "{stdout}");
 }
 
 /// `--tier=seat` is the lint stages and the suite without the scenario,
@@ -2866,7 +2915,7 @@ fn the_seat_tier_runs_the_suite_without_the_slow_binaries() {
     let stdout = stdout_of(&out);
     let suite = stdout
         .lines()
-        .find(|line| line.starts_with("STUB_CARGO: test ") && line.contains("--lib"))
+        .find(|line| line.starts_with("STUB_CARGO: nextest run ") && line.contains("--lib"))
         .unwrap_or_else(|| panic!("no suite ran:\n{stdout}"));
     assert!(suite.contains("--test docs"), "{suite}");
     assert!(suite.contains("--test sync"), "{suite}");
@@ -2914,7 +2963,7 @@ fn the_seat_tier_skips_no_test_target_cargo_test_runs_but_the_ones_it_names() {
     let stdout = stdout_of(&out);
     let suite = stdout
         .lines()
-        .find(|line| line.starts_with("STUB_CARGO: test ") && line.contains("--lib"))
+        .find(|line| line.starts_with("STUB_CARGO: nextest run ") && line.contains("--lib"))
         .unwrap_or_else(|| panic!("no suite ran:\n{stdout}"));
     assert!(suite.contains("--bins"), "{suite}");
     assert!(suite.contains("--example tested-example"), "{suite}");
@@ -2964,7 +3013,7 @@ fn the_fixup_tier_runs_the_lint_stages_alone_and_names_the_parent_it_reuses() {
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
     let stdout = stdout_of(&out);
-    assert!(!stdout.contains("STUB_CARGO: test"), "{stdout}");
+    assert!(!stdout.contains("STUB_CARGO: nextest"), "{stdout}");
     assert_eq!(
         stdout.trim_end().lines().last().unwrap_or(""),
         format!(
@@ -3170,7 +3219,7 @@ fn a_suite_stage_cannot_write_the_home_directory_outside_the_checkout() {
     let run = run_writing_home(stubs.path());
     let (stdout, stderr) = (stdout_of(&run.out), stderr_of(&run.out));
     assert!(run.out.status.success(), "{stdout}\n{stderr}");
-    assert_eq!(stdout.matches("STUB_CARGO: test").count(), 2, "{stdout}");
+    assert_eq!(stdout.matches("STUB_CARGO: nextest").count(), 2, "{stdout}");
     if !host_makes_the_gate_namespace() {
         assert!(stderr.contains("NOTICE: gate isolation is off"), "{stderr}");
         assert!(run.home.path().join("escaped").exists(), "{stdout}");
@@ -3466,9 +3515,9 @@ fn the_docs_tier_runs_drift_the_docs_binary_and_the_listed_readers() {
         runs,
         [
             "run --release --features test-pause --quiet --example generate-explain",
-            "test --release --no-fail-fast --features test-pause --test docs",
-            "test --release --no-fail-fast --features test-pause --lib -- prime::tests::",
-            "test --release --no-fail-fast --features test-pause --test sync -- backup_restore_test:: land_json_test::",
+            "nextest run --release --no-fail-fast --features test-pause --test docs",
+            "nextest run --release --no-fail-fast --features test-pause --lib prime::tests::",
+            "nextest run --release --no-fail-fast --features test-pause --test sync backup_restore_test:: land_json_test::",
         ],
         "{stdout}"
     );
@@ -3567,7 +3616,7 @@ fn a_red_docs_reader_fails_the_docs_tier_after_every_module_runs() {
     );
     assert_eq!(out.status.code(), Some(101), "{}", stdout_of(&out));
     assert!(
-        stdout_of(&out).contains("--test sync -- backup_restore_test:: land_json_test::"),
+        stdout_of(&out).contains("--test sync backup_restore_test:: land_json_test::"),
         "{}",
         stdout_of(&out)
     );

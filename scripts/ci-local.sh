@@ -100,9 +100,10 @@
 #
 # --test-shard=K/N runs the K-th of N shares of the suite in every stage that
 # runs it (test, test-ambient-autocrlf, git-floor), so a host too slow for the
-# whole suite inside the bound runs it as N jobs. scripts/test-shard.sh says
-# how the shares are drawn: every test of every target cargo lists is in
-# exactly one share, by a hash of its name, with no list kept anywhere. The
+# whole suite inside the bound runs it as N jobs. The shares are nextest's
+# `--partition hash:K/N`: every test of every target is in exactly one share,
+# by a hash of its binary and name, with no list kept anywhere. The doctests,
+# which nextest does not run, are the first share's. The
 # other stages are not shares of anything and run once: with no --tier or
 # --stages, shard 1 runs them all and shards 2 to N run only the suite stages;
 # an explicit --tier or --stages names what runs in every shard, which is how
@@ -129,12 +130,17 @@
 # .gitattributes keeps them LF under any config, and
 # tests/source/repo_line_endings_test.rs holds that.
 #
-# Every stage that runs the suite runs each test binary's tests on
-# RUST_TEST_THREADS threads of one process, half the host's cores and never
-# fewer than four (or every core, on a host with fewer). On a 32-core host the
-# suite measured no faster at 32 threads than at 16 and spent more system
-# time, while 8 cost half again: half the cores is as fast for one gate and
-# leaves room for another beside it. A caller's own RUST_TEST_THREADS wins.
+# Every stage that runs the suite runs it under cargo-nextest, at the release
+# .config/nextest.toml pins: scripts/nextest-pinned.sh builds that release
+# into a cache outside the repository on first use, and a cargo-nextest of that
+# release already on PATH is used as it is. nextest runs every test of every
+# binary in a process of its own, RUST_TEST_THREADS of them at a time across
+# binaries, half the host's cores and never fewer than four (or every core, on
+# a host with fewer): half the cores leaves room for another gate beside this
+# one. A caller's own RUST_TEST_THREADS wins. nextest does not run doctests;
+# the test stage runs them with `cargo test --doc`. A test running over 60
+# seconds is reported SLOW; no test is cut short, the run's own bound is the
+# one clock.
 #
 # The whole run is bounded: RWV_GATE_TIMEOUT_SECS seconds (default 10800, three
 # hours), the one clock the gate has, since no wait inside a test ends on one.
@@ -497,7 +503,9 @@ for s in ${requested[@]+"${requested[@]}"}; do
     fi
 done
 
-SHARD_SCRIPT="$(dirname "$0")/test-shard.sh"
+SUITE_ARGS=(--release --no-fail-fast --features test-pause)
+shard_args=()
+[ -z "$test_shard" ] || shard_args=(--partition "hash:$test_shard")
 
 run_stage() {
     is_one_of "$1" ${requested[@]+"${requested[@]}"}
@@ -507,6 +515,14 @@ header() {
     printf '%s' "$1" > "$RWV_GATE_STAGE_FILE"
     printf '\n==> %s\n' "$1"
 }
+
+for suite_stage in test test-ambient-autocrlf no-test-pause test-inner test-docs kill-matrix tool-matrix git-floor; do
+    if run_stage "$suite_stage"; then
+        nextest_dir="$("$(dirname "$0")/nextest-pinned.sh")" || exit 1
+        [ -z "$nextest_dir" ] || PATH="$nextest_dir:$PATH"
+        break
+    fi
+done
 
 # Runs a command with TMPDIR behind a symlink, made inside the TMPDIR this
 # script was handed so fixtures stay on that filesystem. rwv records and
@@ -873,17 +889,18 @@ if run_stage test; then
     # --no-fail-fast: without it cargo stops at the first failing binary and
     # every later one goes unrun rather than green — this is what makes the
     # red list a list.
-    if [ -z "$test_shard" ]; then
-        header "cargo test --release --no-fail-fast --features test-pause"
-        with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause
-    else
-        header "cargo test --release --no-fail-fast --features test-pause (shard $test_shard)"
-        with_symlinked_tmpdir "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause
+    header "cargo nextest run ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}}"
+    suite_status=0
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || suite_status=$?
+    if [ -z "$test_shard" ] || [ "${test_shard%/*}" = 1 ]; then
+        header "cargo test ${SUITE_ARGS[*]} --doc"
+        with_symlinked_tmpdir cargo test "${SUITE_ARGS[@]}" --doc || suite_status=$?
     fi
+    [ "$suite_status" -eq 0 ] || exit "$suite_status"
 fi
 
 if run_stage test-ambient-autocrlf; then
-    header "cargo test --release --no-fail-fast --features test-pause (ambient core.autocrlf=true, as Git for Windows installs it)${test_shard:+ (shard $test_shard)}"
+    header "cargo nextest run ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (ambient core.autocrlf=true, as Git for Windows installs it)"
     # GIT_CONFIG_SYSTEM, not GIT_CONFIG_GLOBAL: the system tier is where Git
     # for Windows' installer sets it, below anyone's identity rather than in
     # place of it, so a test that sandboxes its own HOME for an identity or a
@@ -891,21 +908,17 @@ if run_stage test-ambient-autocrlf; then
     ambient_config="$(mktemp)"
     printf '[core]\n\tautocrlf = true\n' > "$ambient_config"
     ambient_status=0
-    if [ -z "$test_shard" ]; then
-        with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" cargo test --release --no-fail-fast --features test-pause || ambient_status=$?
-    else
-        with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause || ambient_status=$?
-    fi
+    with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || ambient_status=$?
     rm -f "$ambient_config"
     [ "$ambient_status" -eq 0 ] || exit "$ambient_status"
 fi
 
 if run_stage no-test-pause; then
-    header "cargo test --no-fail-fast --test test_pause_build -- --include-ignored (built as releases build it: without test-pause)"
+    header "cargo nextest run --no-fail-fast --test test_pause_build --run-ignored all (built as releases build it: without test-pause)"
     # No feature flags, as releases build. Debug, not the test stages' release
     # profile: whether the pause is compiled in turns on the features, never
     # on the profile, and the debug build compiles faster.
-    with_symlinked_tmpdir cargo test --no-fail-fast --test test_pause_build -- --include-ignored
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run --no-fail-fast --test test_pause_build --run-ignored all
 fi
 
 if run_stage test-inner; then
@@ -923,8 +936,8 @@ if run_stage test-inner; then
     while IFS= read -r example_name; do
         inner_examples+=(--example "$example_name")
     done < <(awk '/^\[/ { example = ($0 ~ /^\[\[example\]\]/); name = ""; next } example && /^name *=/ { split($0, kv, "\""); name = kv[2] } example && /^test *= *true/ { if (name != "") print name }' Cargo.toml)
-    header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_examples[*]-} ${inner_binaries[*]-} (without the $(join_by_comma "${TEST_INNER_EXCLUDED_BINARIES[@]}") binaries)"
-    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_examples[@]+"${inner_examples[@]}"} ${inner_binaries[@]+"${inner_binaries[@]}"}
+    header "cargo nextest run ${SUITE_ARGS[*]} --lib --bins ${inner_examples[*]-} ${inner_binaries[*]-} (without the $(join_by_comma "${TEST_INNER_EXCLUDED_BINARIES[@]}") binaries)"
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" --lib --bins ${inner_examples[@]+"${inner_examples[@]}"} ${inner_binaries[@]+"${inner_binaries[@]}"}
 fi
 
 if run_stage test-docs; then
@@ -933,9 +946,9 @@ if run_stage test-docs; then
         printf 'test-docs: %s is missing; scripts/docs-readers.sh writes it\n' "$readers" >&2
         exit 1
     fi
-    header "cargo test --release --no-fail-fast --features test-pause --test docs"
+    header "cargo nextest run ${SUITE_ARGS[*]} --test docs"
     docs_status=0
-    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --test docs || docs_status=$?
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" --test docs || docs_status=$?
     for reader_binary in $(grep -v '^#' "$readers" | cut -f1 | sort -u); do
         reader_modules=()
         while IFS="$(printf '\t')" read -r binary module; do
@@ -946,20 +959,20 @@ if run_stage test-docs; then
         else
             reader_target=(--test "$reader_binary")
         fi
-        header "cargo test --release --no-fail-fast --features test-pause ${reader_target[*]} -- ${reader_modules[*]} (the modules $readers lists)"
-        with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause "${reader_target[@]}" -- "${reader_modules[@]}" || docs_status=$?
+        header "cargo nextest run ${SUITE_ARGS[*]} ${reader_target[*]} ${reader_modules[*]} (the modules $readers lists)"
+        with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" "${reader_target[@]}" "${reader_modules[@]}" || docs_status=$?
     done
     [ "$docs_status" -eq 0 ] || exit "$docs_status"
 fi
 
 if run_stage kill-matrix; then
-    header "cargo test --release --no-fail-fast --features test-pause --test kill_matrix (every cell)"
-    with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 cargo test --release --no-fail-fast --features test-pause --test kill_matrix
+    header "cargo nextest run ${SUITE_ARGS[*]} --test kill_matrix (every cell)"
+    with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" --test kill_matrix
 fi
 
 if run_stage tool-matrix; then
-    header "cargo test --release --no-fail-fast --features test-pause --test tool_matrix (every row)"
-    with_symlinked_tmpdir env RWV_TOOL_MATRIX=run cargo test --release --no-fail-fast --features test-pause --test tool_matrix
+    header "cargo nextest run ${SUITE_ARGS[*]} --test tool_matrix (every row)"
+    with_symlinked_tmpdir env RWV_TOOL_MATRIX=run NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" --test tool_matrix
 fi
 
 if run_stage scale-matrix; then
@@ -975,7 +988,7 @@ if run_stage windows-wine; then
 fi
 
 if run_stage git-floor; then
-    header "cargo test --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)${test_shard:+ (shard $test_shard)}"
+    header "cargo nextest run ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (against the oldest git rwv runs on)"
     floor_bin="$("$(dirname "$0")/git-floor.sh")"
     floor_release="$("$(dirname "$0")/git-floor.sh" --print-release)"
     found="$(PATH="$floor_bin:$PATH" git version)"
@@ -984,11 +997,7 @@ if run_stage git-floor; then
         exit 1
     fi
     printf '%s from %s\n' "$found" "$floor_bin"
-    if [ -z "$test_shard" ]; then
-        with_symlinked_tmpdir env PATH="$floor_bin:$PATH" cargo test --release --no-fail-fast --features test-pause
-    else
-        with_symlinked_tmpdir env PATH="$floor_bin:$PATH" "$SHARD_SCRIPT" "$test_shard" --release --no-fail-fast --features test-pause
-    fi
+    with_symlinked_tmpdir env PATH="$floor_bin:$PATH" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
 fi
 
 if run_stage model-check; then
