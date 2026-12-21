@@ -9,21 +9,27 @@
 //! the bracket that encloses it, or the close of a block it opens (a `for`
 //! loop's body, an `if let`'s). It applies the rule where that span calls
 //! `is_workspace_root`, or spells the rule out as `projects_dir(…).is_dir()` or
-//! `join(PROJECTS_DIR).is_dir()`. String and char literals and comments in
-//! the span are skipped.
+//! `join(PROJECTS_DIR).is_dir()`, with `"projects"` written for the constant
+//! or not. Other string and char literals and comments in the span are
+//! skipped.
+//!
+//! It reads `src/` and `tests/`: a test helper that walks to the enclosing
+//! weave goes through the same function, so a test and the code it tests
+//! cannot disagree about which weave holds a path.
 //!
 //! Residue, for anyone extending this. A walk spelled as a loop over
 //! `parent()` is not an `ancestors()` call and is not seen; neither is one that
 //! reaches the rule through a helper whose name is not one of the needles, or a
 //! walk whose iterator is bound to a variable and consumed in a later
 //! statement. Over-reach runs the other way: an `if let` whose condition walks
-//! and whose body calls the rule for some other path is reported. It inherits
-//! `src_scan`'s filters: `#[cfg(test)]` items are not read, so a test module's
-//! own walks are out of scope.
+//! and whose body calls the rule for some other path is reported. In `src/` it
+//! inherits `src_scan`'s filters: `#[cfg(test)]` items are not read, so a unit
+//! test module's own walks are out of scope.
 
 use crate::common;
 
 use common::src_scan::{body_of, production_lines, SourceLine};
+use std::path::{Path, PathBuf};
 
 const OWNER_FILE: &str = "workspace.rs";
 const OWNER_FN: &str = "enclosing_weaves";
@@ -62,8 +68,11 @@ fn walks(lines: &[SourceLine]) -> Vec<Walk> {
     out
 }
 
+const PROJECTS_LITERAL: [char; 10] = ['"', 'p', 'r', 'o', 'j', 'e', 'c', 't', 's', '"'];
+
 /// `text` with every string literal, char literal and comment blanked to
-/// spaces, line breaks kept, so offsets and line numbers still match.
+/// spaces, line breaks kept, so line numbers still match. The literal
+/// `"projects"` is read as `PROJECTS_DIR`, the name it spells.
 fn code_only(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -107,6 +116,9 @@ fn code_only(text: &str) -> String {
                 blank(&mut out, chars[i]);
                 i += 1;
             }
+        } else if chars[i..].starts_with(&PROJECTS_LITERAL) {
+            out.push_str("PROJECTS_DIR");
+            i += PROJECTS_LITERAL.len();
         } else if c == '"' {
             blank(&mut out, c);
             i += 1;
@@ -200,6 +212,45 @@ fn applies_rule(span: &str) -> bool {
     })
 }
 
+/// Every non-comment line of every Rust file under `tests/`, named
+/// `tests/<path>`.
+fn test_tree_lines() -> Vec<SourceLine> {
+    fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read tests dir").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    collect(&root.join("tests"), &mut files);
+    files.sort();
+    let mut out = Vec::new();
+    for file in files {
+        let name = file
+            .strip_prefix(root)
+            .expect("walked path is under the crate")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(&file).expect("read test source");
+        out.extend(
+            text.lines()
+                .enumerate()
+                .filter(|(_, l)| !l.trim_start().starts_with("//"))
+                .map(|(n, l)| SourceLine {
+                    file: name.clone(),
+                    line: n + 1,
+                    text: l.to_string(),
+                }),
+        );
+    }
+    out
+}
+
 fn owner_lines(lines: &[SourceLine]) -> Vec<usize> {
     body_of(lines, OWNER_FILE, OWNER_FN)
         .iter()
@@ -246,7 +297,14 @@ fn the_scan_reads_walks_and_finds_the_owner_applying_the_rule() {
 #[test]
 fn no_walk_outside_the_owner_applies_the_weave_root_rule() {
     let lines = production_lines();
-    let found = walks(&lines);
+    let mut found = walks(&lines);
+    let tests = test_tree_lines();
+    assert!(
+        tests.len() >= 10_000,
+        "expected at least 10000 lines under tests/, got {}",
+        tests.len()
+    );
+    found.extend(walks(&tests));
     let owner = owner_lines(&lines);
     let strays: Vec<String> = outside_owner(&found, &owner)
         .iter()
@@ -320,6 +378,14 @@ fn each_spelling_of_a_stray_walk_is_reported_and_neighbours_are_not() {
             "i.rs",
             "    let ok = f(dir.ancestors().count()) && is_workspace_root(dir);",
         ),
+        ("j.rs", "    if let Some(dir) = resolved"),
+        ("j.rs", "        .ancestors()"),
+        ("j.rs", "        .find(|dir| dir.join(\"projects\").is_dir())"),
+        ("j.rs", "    {"),
+        ("j.rs", "        panic!(\"{} holds projects/\", dir.display());"),
+        ("j.rs", "    }"),
+        ("k.rs", "    temp_root.ancestors().find(|dir| dir.join(crate::workspace::PROJECTS_DIR).is_dir())"),
+        ("l.rs", "    let made = dir.ancestors().find(|d| d.join(\"projects/x\").is_dir());"),
     ]
     .iter()
     .enumerate()
@@ -338,15 +404,16 @@ fn each_spelling_of_a_stray_walk_is_reported_and_neighbours_are_not() {
         .collect();
     assert_eq!(
         reported,
-        ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs"],
+        ["a.rs", "b.rs", "c.rs", "d.rs", "e.rs", "j.rs", "k.rs"],
         "each stray walk must be reported, and the rule applied after a walk's \
          statement ends, a needle in a string, a `projects_dir` not tested with \
-         `is_dir`, and a walk closed inside a call's parentheses must not be: \
+         `is_dir`, a walk closed inside a call's parentheses, and a literal \
+         naming a path below `projects/` must not be: \
          {found:?}"
     );
     assert_eq!(
         found.len(),
-        9,
+        12,
         "every `ancestors()` call in the corpus is a walk: {found:?}"
     );
 }

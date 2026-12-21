@@ -615,7 +615,7 @@ pub fn is_workspace_root(dir: &Path) -> bool {
 
 /// Where a search for the weave enclosing a path starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WeaveSearch {
+pub enum WeaveSearch {
     /// The path may itself be the weave root: a directory an invocation runs
     /// from.
     IncludingPath,
@@ -626,7 +626,7 @@ pub(crate) enum WeaveSearch {
 }
 
 /// Every weave root enclosing `path`, nearest first.
-pub(crate) fn enclosing_weaves(path: &Path, search: WeaveSearch) -> impl Iterator<Item = &Path> {
+pub fn enclosing_weaves(path: &Path, search: WeaveSearch) -> impl Iterator<Item = &Path> {
     let skip = match search {
         WeaveSearch::IncludingPath => 0,
         WeaveSearch::AbovePath => 1,
