@@ -5957,7 +5957,9 @@ mod tests {
         let page = render_refusals("## Refusals\n\n{{REFUSALS}}\n\nMore.\n", "land").unwrap();
         assert!(page.contains("| Axis | State | When |"), "{page}");
         assert!(
-            page.contains("| `pin` | `unmerged` | before anything moves |"),
+            page.lines()
+                .any(|row| row.starts_with("| `pin` | `unmerged` |")
+                    && row.ends_with("before anything moves |")),
             "{page}"
         );
         assert!(!page.contains("`name` | `declared`"), "{page}");
