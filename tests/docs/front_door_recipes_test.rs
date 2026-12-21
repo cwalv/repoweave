@@ -81,3 +81,19 @@ fn every_page_the_script_runs_by_default_has_a_test() {
         .expect("the script names its default pages as PAGES=${*:-...}");
     assert_eq!(defaults.split_whitespace().collect::<Vec<_>>(), PAGES);
 }
+
+#[test]
+fn the_script_carries_the_fsync_switch_through_its_own_cleared_environment() {
+    let script = std::fs::read_to_string(script()).unwrap();
+    let reexec = script
+        .lines()
+        .find(|line| line.contains("exec env -i"))
+        .expect("the script clears its environment");
+    assert!(
+        reexec.contains(&format!(
+            "${{{0}:+{0}=\"${0}\"}}",
+            common::cleared_env::FSYNC_SWITCH
+        )),
+        "{reexec}"
+    );
+}
