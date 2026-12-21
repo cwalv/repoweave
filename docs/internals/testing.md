@@ -582,7 +582,7 @@ growth pass: one project of three members, built twice, once small and once
 grown in workweaves (each with a lock of its own), the changed member's local
 branches, its restore points and the relocks in the project's history, with the
 seat's member ahead of its target and behind it. `sync`, a `sync` that stops on
-a conflict, `land` and `land --retire` run in each, and the git processes each
+a conflict, `land`, `land --retire` and `status` run in each, and the git processes each
 starts in the grown weave must total the same as in the small one, or exceed it
 by no more than its `GROWTH_EXCEPTIONS` entry allows; an entry whose verb no
 longer grows fails, as an `EXCEPTIONS` entry does. Wall time is printed for
