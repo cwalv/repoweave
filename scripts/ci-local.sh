@@ -918,8 +918,12 @@ if run_stage test-inner; then
         [ -f "$inner_dir/main.rs" ] || continue
         is_one_of "$inner_name" "${TEST_INNER_EXCLUDED_BINARIES[@]}" || inner_binaries+=(--test "$inner_name")
     done
-    header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[*]-} (without the $(join_by_comma "${TEST_INNER_EXCLUDED_BINARIES[@]}") binaries)"
-    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_binaries[@]+"${inner_binaries[@]}"}
+    inner_examples=()
+    while IFS= read -r example_name; do
+        inner_examples+=(--example "$example_name")
+    done < <(awk '/^\[\[example\]\]/ { name = ""; next } /^\[/ { name = "" } /^name *=/ { split($0, kv, "\""); name = kv[2] } /^test *= *true/ { if (name != "") print name }' Cargo.toml)
+    header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_examples[*]-} ${inner_binaries[*]-} (without the $(join_by_comma "${TEST_INNER_EXCLUDED_BINARIES[@]}") binaries)"
+    with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_examples[@]+"${inner_examples[@]}"} ${inner_binaries[@]+"${inner_binaries[@]}"}
 fi
 
 if run_stage test-docs; then

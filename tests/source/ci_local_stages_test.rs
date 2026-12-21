@@ -2873,6 +2873,38 @@ fn the_seat_tier_runs_the_suite_without_the_slow_binaries() {
     );
 }
 
+/// The seat tier runs every test target `cargo test` would, bar the binaries
+/// it names as left out: the library, the bins, each `tests/<area>` and each
+/// `[[example]]` declared `test = true`.
+#[test]
+fn the_seat_tier_skips_no_test_target_cargo_test_runs_but_the_ones_it_names() {
+    let fixture = fixture_repo();
+    for area in ["docs", "sync", "scenario"] {
+        let dir = fixture.path().join("tests").join(area);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.rs"), "").unwrap();
+    }
+    std::fs::write(
+        fixture.path().join("Cargo.toml"),
+        "[[example]]\nname = \"tested-example\"\npath = \"a.rs\"\ntest = true\n\n\
+         [[example]]\nname = \"untested-example\"\npath = \"b.rs\"\n\n\
+         [[example]]\nname = \"also-tested\"\npath = \"c.rs\"\ntest = true\n",
+    )
+    .unwrap();
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &["--tier=seat"], &[]);
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    let suite = stdout
+        .lines()
+        .find(|line| line.starts_with("STUB_CARGO: test ") && line.contains("--lib"))
+        .unwrap_or_else(|| panic!("no suite ran:\n{stdout}"));
+    assert!(suite.contains("--bins"), "{suite}");
+    assert!(suite.contains("--example tested-example"), "{suite}");
+    assert!(suite.contains("--example also-tested"), "{suite}");
+    assert!(!suite.contains("untested-example"), "{suite}");
+}
+
 /// A binary the seat tier leaves out is one that exists: a stale name in the
 /// script's list would silently shrink nothing and mislead whoever reads it.
 #[test]
