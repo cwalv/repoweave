@@ -362,11 +362,25 @@ pub fn tempdir() -> std::io::Result<tempfile::TempDir> {
 
 fn temp_root() -> &'static std::path::Path {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
-    ROOT.get_or_init(|| {
-        let raw = std::env::temp_dir();
-        repoweave::path_spelling::resolve(&raw)
-            .unwrap_or_else(|e| panic!("temp dir {} does not resolve: {e}", raw.display()))
-    })
+    ROOT.get_or_init(|| temp_root_at(&std::env::temp_dir()))
+}
+
+/// `raw` resolved, refused when a directory at or above it holds `projects/`:
+/// `rwv` run in a fixture there would resolve to that weave.
+pub fn temp_root_at(raw: &std::path::Path) -> PathBuf {
+    let resolved = repoweave::path_spelling::resolve(raw)
+        .unwrap_or_else(|e| panic!("temp dir {} does not resolve: {e}", raw.display()));
+    if let Some(dir) = resolved
+        .ancestors()
+        .find(|dir| dir.join("projects").is_dir())
+    {
+        panic!(
+            "TMPDIR={} is inside a weave: {} holds projects/, so rwv run in a test fixture would resolve to it. Point TMPDIR at a directory with no projects/ at or above it.",
+            resolved.display(),
+            dir.display()
+        );
+    }
+    resolved
 }
 
 /// An empty directory under the canonical temp root: the working directory a

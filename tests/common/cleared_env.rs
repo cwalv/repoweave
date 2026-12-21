@@ -31,25 +31,48 @@ pub const PASSED_THROUGH: &[&str] = &[
 
 pub const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
 
-/// A new, empty home directory under the suite's temp root, whose global git
-/// config holds [`TEST_IDENTITY`] and nothing else.
+/// The home the current thread's commands share: a directory under the
+/// suite's temp root whose global git config holds [`TEST_IDENTITY`] and
+/// nothing else. The test that runs on this thread owns it; it is removed when
+/// the thread ends, a panic included.
 pub fn fresh_home() -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let home = super::temp_root().join("rwv-tests-home").join(format!(
-        "{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&home).expect("create a test home");
-    std::fs::write(
-        home.join(".gitconfig"),
-        format!(
-            "[user]\n\tname = {}\n\temail = {}\n",
-            TEST_IDENTITY.0, TEST_IDENTITY.1
-        ),
-    )
-    .expect("write the test home's git config");
-    home
+    thread_local! {
+        static HOME: ThreadHome = ThreadHome::create();
+    }
+    HOME.with(|home| home.0.clone())
+}
+
+fn homes_dir() -> PathBuf {
+    super::temp_root().join("rwv-tests-home")
+}
+
+struct ThreadHome(PathBuf);
+
+impl ThreadHome {
+    fn create() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let home = homes_dir().join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&home).expect("create a test home");
+        std::fs::write(
+            home.join(".gitconfig"),
+            format!(
+                "[user]\n\tname = {}\n\temail = {}\n",
+                TEST_IDENTITY.0, TEST_IDENTITY.1
+            ),
+        )
+        .expect("write the test home's git config");
+        ThreadHome(home)
+    }
+}
+
+impl Drop for ThreadHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 pub fn passes_through(name: &OsStr) -> bool {

@@ -24,30 +24,69 @@ pub(crate) const PASSED_THROUGH: &[&str] = &[
 
 pub(crate) const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
 
-fn fresh_home() -> PathBuf {
+pub(crate) fn homes_dir() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = ROOT.get_or_init(|| {
+    ROOT.get_or_init(|| {
         let raw = std::env::temp_dir();
-        crate::path_spelling::resolve(&raw)
-            .unwrap_or_else(|e| panic!("temp dir {} does not resolve: {e:#}", raw.display()))
-            .join("rwv-unit-tests-home")
-    });
-    let home = root.join(format!(
-        "{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&home).expect("create a test home");
-    std::fs::write(
-        home.join(".gitconfig"),
-        format!(
-            "[user]\n\tname = {}\n\temail = {}\n",
-            TEST_IDENTITY.0, TEST_IDENTITY.1
-        ),
-    )
-    .expect("write the test home's git config");
-    home
+        let resolved = crate::path_spelling::resolve(&raw)
+            .unwrap_or_else(|e| panic!("temp dir {} does not resolve: {e:#}", raw.display()));
+        if let Some(message) = inside_weave(&resolved) {
+            panic!("{message}");
+        }
+        resolved.join("rwv-unit-tests-home")
+    })
+    .clone()
+}
+
+pub(crate) fn inside_weave(temp_root: &Path) -> Option<String> {
+    temp_root
+        .ancestors()
+        .find(|dir| dir.join(crate::workspace::PROJECTS_DIR).is_dir())
+        .map(|dir| {
+            format!(
+                "TMPDIR={} is inside a weave: {} holds projects/, so rwv run in a test fixture would resolve to it. Point TMPDIR at a directory with no projects/ at or above it.",
+                temp_root.display(),
+                dir.display()
+            )
+        })
+}
+
+/// The home the current thread's commands share, removed when the thread
+/// ends, a panic included.
+pub(crate) fn fresh_home() -> PathBuf {
+    thread_local! {
+        static HOME: ThreadHome = ThreadHome::create();
+    }
+    HOME.with(|home| home.0.clone())
+}
+
+struct ThreadHome(PathBuf);
+
+impl ThreadHome {
+    fn create() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let home = homes_dir().join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&home).expect("create a test home");
+        std::fs::write(
+            home.join(".gitconfig"),
+            format!(
+                "[user]\n\tname = {}\n\temail = {}\n",
+                TEST_IDENTITY.0, TEST_IDENTITY.1
+            ),
+        )
+        .expect("write the test home's git config");
+        ThreadHome(home)
+    }
+}
+
+impl Drop for ThreadHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 fn passes_through(name: &OsStr) -> bool {
@@ -102,4 +141,43 @@ pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(program);
     clear(&mut cmd);
     cmd
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_temp_root_under_a_weave_is_named_as_such() {
+        let weave = crate::tempdir().unwrap();
+        std::fs::create_dir_all(weave.path().join("projects")).unwrap();
+        let nested = weave.path().join("tmp");
+        let message = inside_weave(&nested).expect("a root under projects/ is refused");
+        assert!(message.contains("is inside a weave"), "{message}");
+        assert!(
+            message.contains(&*weave.path().to_string_lossy()),
+            "{message}"
+        );
+        let bare = crate::tempdir().unwrap();
+        assert_eq!(inside_weave(bare.path()), None);
+    }
+
+    #[test]
+    fn a_thread_home_is_removed_when_its_thread_ends() {
+        let home = std::thread::spawn(fresh_home).join().unwrap();
+        assert!(!home.exists(), "{} outlived its thread", home.display());
+        let home = std::thread::spawn(|| {
+            let home = fresh_home();
+            std::panic::panic_any(home);
+        })
+        .join()
+        .unwrap_err()
+        .downcast::<PathBuf>()
+        .unwrap();
+        assert!(
+            !home.exists(),
+            "{} outlived its panicked thread",
+            home.display()
+        );
+    }
 }
