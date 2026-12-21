@@ -167,6 +167,10 @@ fn fixture_repo() -> tempfile::TempDir {
         &repo_root().join("scripts/ci-local.sh"),
         &root.join("scripts/ci-local.sh"),
     );
+    write_executable(
+        &root.join("scripts/nextest-pinned.sh"),
+        "#!/bin/sh\nexit 0\n",
+    );
 
     std::fs::copy(
         repo_root().join(".gitattributes"),
@@ -257,7 +261,7 @@ fn cargo_runs_of_one_gate() -> &'static [String] {
         let runs = stub_cargo_lines(&out);
         assert!(
             runs.iter()
-                .any(|r| r == "test --release --no-fail-fast --features test-pause"),
+                .any(|r| r == "nextest run --release --no-fail-fast --features test-pause"),
             "one gate run did not reach the test stage: {runs:?}"
         );
         runs

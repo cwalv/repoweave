@@ -46,8 +46,9 @@ fn stub_cargo(log: &Path) -> String {
              shift\n\
          done\n\
          mkdir -p \"$root/bin\"\n\
-         printf '#!/bin/sh\\necho \"cargo-nextest %s (0000000 2000-01-01)\"\\n' \"${{CARGO_FAKE_INSTALLS:-$asked}}\" > \"$root/bin/cargo-nextest\"\n\
-         chmod +x \"$root/bin/cargo-nextest\"\n",
+         printf '#!/bin/sh\\necho \"cargo-nextest %s (0000000 2000-01-01)\"\\n' \"${{CARGO_FAKE_INSTALLS:-$asked}}\" > \"$root/bin/fake\"\n\
+         install -m 755 \"$root/bin/fake\" \"$root/bin/cargo-nextest\"\n\
+         rm \"$root/bin/fake\"\n",
         log.display()
     )
 }
