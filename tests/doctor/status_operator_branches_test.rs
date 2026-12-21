@@ -84,6 +84,50 @@ fn a_branch_holding_unpushed_commits_is_listed_with_its_count_and_its_commits() 
 }
 
 #[test]
+fn branches_sharing_unpushed_commits_each_list_their_own_count() {
+    let w = weave();
+    let m = member(&w);
+    common::git_in(&m, &["switch", "-c", "long-wip"]);
+    commit(&m, "shared.txt");
+    commit(&m, "two.txt");
+    commit(&m, "three.txt");
+    common::git_in(&m, &["switch", "-c", "short-wip", "long-wip~2"]);
+    commit(&m, "one.txt");
+    common::git_in(&m, &["switch", "main"]);
+
+    let counts: Vec<(String, u64, Vec<String>)> = operator_branches(&w.workspace)
+        .iter()
+        .map(|b| {
+            (
+                b["branch"].as_str().unwrap().to_owned(),
+                b["unpushed"].as_u64().unwrap(),
+                b["commits"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c["subject"].as_str().unwrap().to_owned())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            (
+                "long-wip".to_owned(),
+                3,
+                vec!["three.txt".into(), "two.txt".into(), "shared.txt".into()]
+            ),
+            (
+                "short-wip".to_owned(),
+                2,
+                vec!["one.txt".into(), "shared.txt".into()]
+            ),
+        ]
+    );
+}
+
+#[test]
 fn a_listed_branch_whose_upstream_is_gone_says_so() {
     let w = weave();
     let m = member(&w);
