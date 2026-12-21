@@ -31,7 +31,12 @@
 # git processes, network contacts and writes in the members, seats and projects
 # the verb did not need, and fails where a count is above its target and no
 # listed exception covers it, or where a listed exception's count is back
-# within its target. Counts only: wall time is printed and never asserted.
+# within its target. A growth pass then builds one project of three members
+# twice, small and grown in workweaves, branches, restore points and relocks
+# around the one changed member, runs sync, a sync that stops on a conflict,
+# land and land --retire in each, and fails where the grown weave starts more
+# git processes than the small one and no GROWTH_EXCEPTIONS entry allows it.
+# Counts only: wall time is printed and never asserted.
 # windows-wine runs only when named: it is scripts/windows-wine.sh, which
 # downloads several GB on first use and reports reds that belong to Wine
 # rather than to the code. git-floor runs only when named, or by --tier=release:
