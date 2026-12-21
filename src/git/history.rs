@@ -963,7 +963,7 @@ mod tests {
         );
         assert_eq!(
             history
-                .contained(&[one.clone(), side.clone()], &[base.clone()])
+                .contained(&[one.clone(), side.clone()], std::slice::from_ref(&base))
                 .unwrap(),
             BTreeSet::new()
         );
