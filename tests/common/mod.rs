@@ -370,9 +370,11 @@ fn temp_root() -> &'static std::path::Path {
 pub fn temp_root_at(raw: &std::path::Path) -> PathBuf {
     let resolved = repoweave::path_spelling::resolve(raw)
         .unwrap_or_else(|e| panic!("temp dir {} does not resolve: {e}", raw.display()));
-    if let Some(dir) = resolved
-        .ancestors()
-        .find(|dir| dir.join("projects").is_dir())
+    if let Some(dir) = repoweave::workspace::enclosing_weaves(
+        &resolved,
+        repoweave::workspace::WeaveSearch::IncludingPath,
+    )
+    .next()
     {
         panic!(
             "TMPDIR={} is inside a weave: {} holds projects/, so rwv run in a test fixture would resolve to it. Point TMPDIR at a directory with no projects/ at or above it.",

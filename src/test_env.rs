@@ -39,9 +39,8 @@ pub(crate) fn homes_dir() -> PathBuf {
 }
 
 pub(crate) fn inside_weave(temp_root: &Path) -> Option<String> {
-    temp_root
-        .ancestors()
-        .find(|dir| dir.join(crate::workspace::PROJECTS_DIR).is_dir())
+    crate::workspace::enclosing_weaves(temp_root, crate::workspace::WeaveSearch::IncludingPath)
+        .next()
         .map(|dir| {
             format!(
                 "TMPDIR={} is inside a weave: {} holds projects/, so rwv run in a test fixture would resolve to it. Point TMPDIR at a directory with no projects/ at or above it.",
