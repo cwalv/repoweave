@@ -630,8 +630,11 @@ The release of nextest is `nextest-version` in `.config/nextest.toml`.
 that release: nothing where the `cargo-nextest` on `PATH` already is that
 release, else a build with `cargo install --locked --version` into
 `$RWV_NEXTEST_CACHE` (default `~/.cache/rwv/nextest/<release>`), outside the
-repository and outside the stages' mount namespace. The profile in
-`.config/nextest.toml` runs every test to the end, reports a test over 60
+repository and outside the stages' mount namespace. nextest reads
+`.config/nextest.toml` from the workspace root, which inside a weave is the
+weave root and not this repository, so the gate passes `--config-file
+.config/nextest.toml` (a run without it takes nextest's defaults, which list
+every passing test). The profile runs every test to the end, reports a test over 60
 seconds as SLOW and never stops one: the gate's own `RWV_GATE_TIMEOUT_SECS` is
 the one clock. nextest puts each test in a process group of its own and stops
 the tests itself on SIGTERM, so the timeout's group signal reaches a test's

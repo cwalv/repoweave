@@ -261,7 +261,7 @@ fn cargo_runs_of_one_gate() -> &'static [String] {
         let runs = stub_cargo_lines(&out);
         assert!(
             runs.iter()
-                .any(|r| r == "nextest run --release --no-fail-fast --features test-pause"),
+                .any(|r| r == "nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause"),
             "one gate run did not reach the test stage: {runs:?}"
         );
         runs

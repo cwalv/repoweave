@@ -503,6 +503,7 @@ for s in ${requested[@]+"${requested[@]}"}; do
     fi
 done
 
+NEXTEST_CONFIG=(--config-file .config/nextest.toml)
 SUITE_ARGS=(--release --no-fail-fast --features test-pause)
 shard_args=()
 [ -z "$test_shard" ] || shard_args=(--partition "hash:$test_shard")
@@ -889,9 +890,9 @@ if run_stage test; then
     # --no-fail-fast: without it cargo stops at the first failing binary and
     # every later one goes unrun rather than green — this is what makes the
     # red list a list.
-    header "cargo nextest run ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}}"
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}}"
     suite_status=0
-    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || suite_status=$?
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || suite_status=$?
     if [ -z "$test_shard" ] || [ "${test_shard%/*}" = 1 ]; then
         header "cargo test ${SUITE_ARGS[*]} --doc"
         with_symlinked_tmpdir cargo test "${SUITE_ARGS[@]}" --doc || suite_status=$?
@@ -900,7 +901,7 @@ if run_stage test; then
 fi
 
 if run_stage test-ambient-autocrlf; then
-    header "cargo nextest run ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (ambient core.autocrlf=true, as Git for Windows installs it)"
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (ambient core.autocrlf=true, as Git for Windows installs it)"
     # GIT_CONFIG_SYSTEM, not GIT_CONFIG_GLOBAL: the system tier is where Git
     # for Windows' installer sets it, below anyone's identity rather than in
     # place of it, so a test that sandboxes its own HOME for an identity or a
@@ -908,17 +909,17 @@ if run_stage test-ambient-autocrlf; then
     ambient_config="$(mktemp)"
     printf '[core]\n\tautocrlf = true\n' > "$ambient_config"
     ambient_status=0
-    with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || ambient_status=$?
+    with_symlinked_tmpdir env GIT_CONFIG_SYSTEM="$ambient_config" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"} || ambient_status=$?
     rm -f "$ambient_config"
     [ "$ambient_status" -eq 0 ] || exit "$ambient_status"
 fi
 
 if run_stage no-test-pause; then
-    header "cargo nextest run --no-fail-fast --test test_pause_build --run-ignored all (built as releases build it: without test-pause)"
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} --no-fail-fast --test test_pause_build --run-ignored all (built as releases build it: without test-pause)"
     # No feature flags, as releases build. Debug, not the test stages' release
     # profile: whether the pause is compiled in turns on the features, never
     # on the profile, and the debug build compiles faster.
-    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run --no-fail-fast --test test_pause_build --run-ignored all
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --no-fail-fast --test test_pause_build --run-ignored all
 fi
 
 if run_stage test-inner; then
@@ -936,8 +937,8 @@ if run_stage test-inner; then
     while IFS= read -r example_name; do
         inner_examples+=(--example "$example_name")
     done < <(awk '/^\[/ { example = ($0 ~ /^\[\[example\]\]/); name = ""; next } example && /^name *=/ { split($0, kv, "\""); name = kv[2] } example && /^test *= *true/ { if (name != "") print name }' Cargo.toml)
-    header "cargo nextest run ${SUITE_ARGS[*]} --lib --bins ${inner_examples[*]-} ${inner_binaries[*]-} (without the $(join_by_comma "${TEST_INNER_EXCLUDED_BINARIES[@]}") binaries)"
-    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" --lib --bins ${inner_examples[@]+"${inner_examples[@]}"} ${inner_binaries[@]+"${inner_binaries[@]}"}
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --lib --bins ${inner_examples[*]-} ${inner_binaries[*]-} (without the $(join_by_comma "${TEST_INNER_EXCLUDED_BINARIES[@]}") binaries)"
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --lib --bins ${inner_examples[@]+"${inner_examples[@]}"} ${inner_binaries[@]+"${inner_binaries[@]}"}
 fi
 
 if run_stage test-docs; then
@@ -946,9 +947,9 @@ if run_stage test-docs; then
         printf 'test-docs: %s is missing; scripts/docs-readers.sh writes it\n' "$readers" >&2
         exit 1
     fi
-    header "cargo nextest run ${SUITE_ARGS[*]} --test docs"
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test docs"
     docs_status=0
-    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" --test docs || docs_status=$?
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test docs || docs_status=$?
     for reader_binary in $(grep -v '^#' "$readers" | cut -f1 | sort -u); do
         reader_modules=()
         while IFS="$(printf '\t')" read -r binary module; do
@@ -959,20 +960,20 @@ if run_stage test-docs; then
         else
             reader_target=(--test "$reader_binary")
         fi
-        header "cargo nextest run ${SUITE_ARGS[*]} ${reader_target[*]} ${reader_modules[*]} (the modules $readers lists)"
-        with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" "${reader_target[@]}" "${reader_modules[@]}" || docs_status=$?
+        header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} ${reader_target[*]} ${reader_modules[*]} (the modules $readers lists)"
+        with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" "${reader_target[@]}" "${reader_modules[@]}" || docs_status=$?
     done
     [ "$docs_status" -eq 0 ] || exit "$docs_status"
 fi
 
 if run_stage kill-matrix; then
-    header "cargo nextest run ${SUITE_ARGS[*]} --test kill_matrix (every cell)"
-    with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" --test kill_matrix
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test kill_matrix (every cell)"
+    with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test kill_matrix
 fi
 
 if run_stage tool-matrix; then
-    header "cargo nextest run ${SUITE_ARGS[*]} --test tool_matrix (every row)"
-    with_symlinked_tmpdir env RWV_TOOL_MATRIX=run NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" --test tool_matrix
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test tool_matrix (every row)"
+    with_symlinked_tmpdir env RWV_TOOL_MATRIX=run NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test tool_matrix
 fi
 
 if run_stage scale-matrix; then
@@ -988,7 +989,7 @@ if run_stage windows-wine; then
 fi
 
 if run_stage git-floor; then
-    header "cargo nextest run ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (against the oldest git rwv runs on)"
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]}${shard_args[*]:+ ${shard_args[*]}} (against the oldest git rwv runs on)"
     floor_bin="$("$(dirname "$0")/git-floor.sh")"
     floor_release="$("$(dirname "$0")/git-floor.sh" --print-release)"
     found="$(PATH="$floor_bin:$PATH" git version)"
@@ -997,7 +998,7 @@ if run_stage git-floor; then
         exit 1
     fi
     printf '%s from %s\n' "$found" "$floor_bin"
-    with_symlinked_tmpdir env PATH="$floor_bin:$PATH" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
+    with_symlinked_tmpdir env PATH="$floor_bin:$PATH" NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" ${shard_args[@]+"${shard_args[@]}"}
 fi
 
 if run_stage model-check; then

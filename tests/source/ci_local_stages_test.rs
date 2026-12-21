@@ -270,10 +270,10 @@ fn stderr_of(out: &Output) -> String {
 }
 
 const AMBIENT_AUTOCRLF_HEADER: &str =
-    "==> cargo nextest run --release --no-fail-fast --features test-pause \
+    "==> cargo nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause \
      (ambient core.autocrlf=true, as Git for Windows installs it)";
 
-const NO_TEST_PAUSE_HEADER: &str = "==> cargo nextest run --no-fail-fast --test test_pause_build \
+const NO_TEST_PAUSE_HEADER: &str = "==> cargo nextest run --config-file .config/nextest.toml --no-fail-fast --test test_pause_build \
      --run-ignored all (built as releases build it: without test-pause)";
 
 const HEADERS_IN_ORDER: &[&str] = &[
@@ -288,7 +288,7 @@ const HEADERS_IN_ORDER: &[&str] = &[
     "==> cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings",
     "==> cargo check --locked --all-targets --features test-pause --target aarch64-apple-darwin",
     "==> cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings",
-    "==> cargo nextest run --release --no-fail-fast --features test-pause",
+    "==> cargo nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause",
     "==> cargo test --release --no-fail-fast --features test-pause --doc",
     AMBIENT_AUTOCRLF_HEADER,
     NO_TEST_PAUSE_HEADER,
@@ -1575,7 +1575,7 @@ fn a_gate_inside_a_gate_starts_the_cache_server_under_the_outermost_tmpdir() {
 }
 
 const FLOOR_HEADER: &str =
-    "==> cargo nextest run --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)";
+    "==> cargo nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause (against the oldest git rwv runs on)";
 
 /// `scripts/ci-local.sh` copied beside a stub `git-floor.sh` whose "built"
 /// git answers `git version $CI_LOCAL_TEST_FLOOR_GIT`, and which names
@@ -1675,7 +1675,7 @@ fn the_git_floor_stage_runs_the_suite_with_the_floor_git_first_on_path() {
     assert!(stdout.contains("git version 2.43.0 from "), "{stdout}");
     assert_eq!(
         stdout
-            .matches("STUB_CARGO: nextest run --release --no-fail-fast --features test-pause")
+            .matches("STUB_CARGO: nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause")
             .count(),
         1,
         "{stdout}"
@@ -3514,9 +3514,9 @@ fn the_docs_tier_runs_drift_the_docs_binary_and_the_listed_readers() {
         runs,
         [
             "run --release --features test-pause --quiet --example generate-explain",
-            "nextest run --release --no-fail-fast --features test-pause --test docs",
-            "nextest run --release --no-fail-fast --features test-pause --lib prime::tests::",
-            "nextest run --release --no-fail-fast --features test-pause --test sync backup_restore_test:: land_json_test::",
+            "nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause --test docs",
+            "nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause --lib prime::tests::",
+            "nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause --test sync backup_restore_test:: land_json_test::",
         ],
         "{stdout}"
     );
