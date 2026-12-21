@@ -369,7 +369,7 @@ impl dyn History + '_ {
             .collect())
     }
 
-    /// [`Self::file`] as text.
+    /// The bytes of `path` in the tree `at` names, as text.
     pub fn text<'a>(
         &self,
         at: impl Into<ContentAt<'a>>,
