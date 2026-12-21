@@ -2613,7 +2613,6 @@ fn a_run_naming_a_slot_queue_knob_is_refused_naming_the_niceness() {
 /// says it built, each executable listing its own tests, and the doctests.
 struct ShardedSuite {
     dir: tempfile::TempDir,
-    targets: Vec<(&'static str, &'static str, Vec<String>)>,
 }
 
 const ARTIFACT_MESSAGE_FLAG: &str = "--message-format=json";
@@ -2693,7 +2692,7 @@ fn sharded_suite() -> ShardedSuite {
         ),
     );
     common::write_executable(&root.join("bin/rustup"), STUB_RUSTUP);
-    ShardedSuite { dir, targets }
+    ShardedSuite { dir }
 }
 
 /// Every `cargo test <target> -- --exact <names>` a shard's run logged, as
