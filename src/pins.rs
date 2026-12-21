@@ -78,19 +78,12 @@ fn live_pins_of(
             tips.iter().map(|branch| branch.tip.id().into()).collect();
         let texts = views
             .store_handle(&*vcs, &dir)
-            .and_then(|store| store.history().file_in_each(&at, LockFile::FILE_NAME))
+            .and_then(|store| store.history().texts_in_each(&at, LockFile::FILE_NAME))
             .with_context(|| format!("projects/{project}: could not read its branches' locks"))?;
         for (branch, text) in tips.iter().zip(texts) {
             let Some(text) = text else {
                 continue;
             };
-            let text = String::from_utf8(text).map_err(|_| {
-                anyhow::anyhow!(
-                    "projects/{project}: could not read the lock at {}: {} is not UTF-8",
-                    branch.label,
-                    LockFile::FILE_NAME
-                )
-            })?;
             let Ok(lock) = LockFile::from_json_str(&text) else {
                 continue;
             };

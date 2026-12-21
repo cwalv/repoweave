@@ -376,15 +376,29 @@ impl dyn History + '_ {
         path: &str,
     ) -> Result<Option<String>, VcsError> {
         let at = at.into();
-        self.file(at, path)?
-            .map(|bytes| {
-                String::from_utf8(bytes).map_err(|_| {
-                    VcsError::io(
-                        format!("{path} at {at} is not UTF-8"),
-                        std::io::Error::from(std::io::ErrorKind::InvalidData),
-                    )
-                })
+        Ok(self.texts_in_each(&[at], path)?.pop().flatten())
+    }
+
+    /// [`History::file_in_each`] as text.
+    pub fn texts_in_each(
+        &self,
+        at: &[ContentAt<'_>],
+        path: &str,
+    ) -> Result<Vec<Option<String>>, VcsError> {
+        at.iter()
+            .zip(self.file_in_each(at, path)?)
+            .map(|(at, bytes)| {
+                bytes
+                    .map(|bytes| {
+                        String::from_utf8(bytes).map_err(|_| {
+                            VcsError::io(
+                                format!("{path} at {at} is not UTF-8"),
+                                std::io::Error::from(std::io::ErrorKind::InvalidData),
+                            )
+                        })
+                    })
+                    .transpose()
             })
-            .transpose()
+            .collect()
     }
 }

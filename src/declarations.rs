@@ -70,18 +70,11 @@ impl LiveDeclarations {
             let tips = store.view()?.branch_tips();
             let at: Vec<crate::vcs::ContentAt<'_>> =
                 tips.iter().map(|tip| tip.tip.id().into()).collect();
-            let read = store.history().file_in_each(&at, Manifest::FILE_NAME)?;
-            for (tip, bytes) in tips.iter().zip(read) {
-                let Some(bytes) = bytes else {
+            let read = store.history().texts_in_each(&at, Manifest::FILE_NAME)?;
+            for (tip, text) in tips.iter().zip(read) {
+                let Some(text) = text else {
                     continue;
                 };
-                let text = String::from_utf8(bytes).map_err(|_| {
-                    anyhow::anyhow!(
-                        "{} at {} is not UTF-8",
-                        Manifest::FILE_NAME,
-                        tip.tip.id().short()
-                    )
-                })?;
                 let Some(manifest) = Manifest::reads_at_commit(&text) else {
                     continue;
                 };
