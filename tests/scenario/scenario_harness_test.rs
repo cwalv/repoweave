@@ -4145,6 +4145,147 @@ macro_rules! holding_rwv {
     };
 }
 
+/// One test per case of a scenario that runs the same shape over several
+/// inputs, so the cases run side by side instead of one after another, and a
+/// red names its case. `holding` is for a body that holds rwv at a pause
+/// point, which needs `--features test-pause`; `plain` is any other.
+macro_rules! cases {
+    (
+        $(#[$meta:meta])*
+        $holding:ident fn $name:ident($($arg:ident: $ty:ty),*) $body:block
+        $($case:ident: ($($val:expr),*);)*
+    ) => {
+        $(#[$meta])*
+        mod $name {
+            use super::*;
+
+            fn run_case($($arg: $ty),*) $body
+
+            $(
+                #[test]
+                fn $case() {
+                    if stringify!($holding) == "holding" && !cfg!(feature = "test-pause") {
+                        common::report_skip(&format!(
+                            "{} holds rwv at a pause point, which needs --features test-pause",
+                            stringify!($name)
+                        ));
+                    } else {
+                        run_case($($val),*);
+                    }
+                }
+            )*
+        }
+    };
+}
+
+cases! {
+    /// A target another landing built on after the first released it is
+    /// restored whole or not at all: the first's abort refuses before
+    /// anything moves, a landing into the target still lands, and
+    /// `--leave-target` ends the first leaving the target as it stands.
+    holding fn abort_after_another_landing_built_on_the_target_leaves_it(on: scenarios::BuiltOn, at: scenarios::TargetAt) {
+        runner::run(scenarios::abort_after_another_landing_built_on_the_target(
+            on,
+            at,
+            scenarios::EndedBy::LeaveTarget,
+        ))
+        .assert_fully_decided_green();
+    }
+    same_member_nowhere: (scenarios::BuiltOn::SameMember, scenarios::TargetAt::Nowhere);
+    same_member_in_place: (scenarios::BuiltOn::SameMember, scenarios::TargetAt::InPlace);
+    same_member_primary: (scenarios::BuiltOn::SameMember, scenarios::TargetAt::Primary);
+    other_member_nowhere: (scenarios::BuiltOn::OtherMember, scenarios::TargetAt::Nowhere);
+    other_member_in_place: (scenarios::BuiltOn::OtherMember, scenarios::TargetAt::InPlace);
+    other_member_primary: (scenarios::BuiltOn::OtherMember, scenarios::TargetAt::Primary);
+}
+
+cases! {
+    /// The other choice the same refusal prints: finish the first
+    /// landing's retire.
+    holding fn abort_after_another_landing_built_on_the_target_continues(on: scenarios::BuiltOn) {
+        runner::run(scenarios::abort_after_another_landing_built_on_the_target(
+            on,
+            scenarios::TargetAt::Primary,
+            scenarios::EndedBy::ContinueTheRetire,
+        ))
+        .assert_fully_decided_green();
+    }
+    same_member: (scenarios::BuiltOn::SameMember);
+    other_member: (scenarios::BuiltOn::OtherMember);
+}
+
+cases! {
+    /// A branch a landing created as its member entered the target, moved
+    /// or checked out since, refuses the whole abort before anything moves;
+    /// each choice the refusal prints clears it.
+    holding fn abort_after_an_entered_branch_moved(then: scenarios::EnteredThen, end: scenarios::EnteredEnd) {
+        runner::run(scenarios::abort_after_an_entered_branch_moved(then, end))
+            .assert_fully_decided_green();
+    }
+    built_on_leave_target: (scenarios::EnteredThen::BuiltOn, scenarios::EnteredEnd::LeaveTarget);
+    built_on_continue_the_retire: (scenarios::EnteredThen::BuiltOn, scenarios::EnteredEnd::ContinueTheRetire);
+    hand_commit_leave_target: (scenarios::EnteredThen::HandCommit, scenarios::EnteredEnd::LeaveTarget);
+    hand_commit_continue_the_retire: (scenarios::EnteredThen::HandCommit, scenarios::EnteredEnd::ContinueTheRetire);
+    checked_out_leave_target: (scenarios::EnteredThen::CheckedOut, scenarios::EnteredEnd::LeaveTarget);
+    checked_out_continue_the_retire: (scenarios::EnteredThen::CheckedOut, scenarios::EnteredEnd::ContinueTheRetire);
+    checked_out_restore: (scenarios::EnteredThen::CheckedOut, scenarios::EnteredEnd::Restore);
+}
+
+cases! {
+    /// A `--continue` killed while it carries a staged `rwv.toml` into the
+    /// replayed tip, at the re-map's record and after the branch moved: run
+    /// again it finishes, and `rwv abort` puts everything back without
+    /// `--abandon-foreign-tip`.
+    holding fn a_carried_fix_killed_part_way_is_left_by_continue_or_abort(taking_in: scenarios::TakingIn, point: &'static str, then: scenarios::ThenRun) {
+        runner::run(scenarios::a_carried_fix_killed_part_way(taking_in, point, then))
+            .assert_fully_decided_green();
+    }
+    sync_linear_remap_recorded_continue: (scenarios::TakingIn::SyncLinear, "remap-recorded", scenarios::ThenRun::Continue);
+    sync_linear_remap_recorded_abort: (scenarios::TakingIn::SyncLinear, "remap-recorded", scenarios::ThenRun::Abort);
+    sync_linear_remap_moved_continue: (scenarios::TakingIn::SyncLinear, "remap-moved", scenarios::ThenRun::Continue);
+    sync_linear_remap_moved_abort: (scenarios::TakingIn::SyncLinear, "remap-moved", scenarios::ThenRun::Abort);
+    land_linear_remap_recorded_continue: (scenarios::TakingIn::LandLinear, "remap-recorded", scenarios::ThenRun::Continue);
+    land_linear_remap_recorded_abort: (scenarios::TakingIn::LandLinear, "remap-recorded", scenarios::ThenRun::Abort);
+    land_linear_relocking_continue: (scenarios::TakingIn::LandLinear, "relocking", scenarios::ThenRun::Continue);
+    land_linear_relocking_abort: (scenarios::TakingIn::LandLinear, "relocking", scenarios::ThenRun::Abort);
+}
+
+const _: () = assert!(
+    scenarios::ClaimedMove::ALL.len() == 7,
+    "a new ClaimedMove needs its case in a_verb_refuses_a_branch_a_stopped_landing_claims"
+);
+
+cases! {
+    /// Each rwv verb that would move, delete, rename, re-point or publish a
+    /// branch a stopped landing claims refuses, naming the abort that ends it.
+    holding fn a_verb_refuses_a_branch_a_stopped_landing_claims(verb: scenarios::ClaimedMove) {
+        runner::run(scenarios::a_verb_refuses_a_branch_a_stopped_landing_claims(verb))
+            .assert_fully_decided_green();
+    }
+    switch: (scenarios::ClaimedMove::Switch);
+    switch_detached: (scenarios::ClaimedMove::SwitchDetached);
+    rename: (scenarios::ClaimedMove::Rename);
+    set_mode: (scenarios::ClaimedMove::SetMode);
+    set_branch: (scenarios::ClaimedMove::SetBranch);
+    delete: (scenarios::ClaimedMove::Delete);
+    push: (scenarios::ClaimedMove::Push);
+}
+
+cases! {
+    plain fn an_unparseable_merged_manifest_is_left_by_its_printed_choices(taking_in: scenarios::TakingIn, left_by: scenarios::LeftBy) {
+        runner::run(scenarios::unparseable_merged_manifest(taking_in, left_by))
+            .assert_fully_decided_green();
+    }
+    sync_linear_staged_fix: (scenarios::TakingIn::SyncLinear, scenarios::LeftBy::StagedFix);
+    sync_linear_abort: (scenarios::TakingIn::SyncLinear, scenarios::LeftBy::Abort);
+    sync_merge_staged_fix: (scenarios::TakingIn::SyncMerge, scenarios::LeftBy::StagedFix);
+    sync_merge_abort: (scenarios::TakingIn::SyncMerge, scenarios::LeftBy::Abort);
+    land_linear_staged_fix: (scenarios::TakingIn::LandLinear, scenarios::LeftBy::StagedFix);
+    land_linear_abort: (scenarios::TakingIn::LandLinear, scenarios::LeftBy::Abort);
+    land_merge_staged_fix: (scenarios::TakingIn::LandMerge, scenarios::LeftBy::StagedFix);
+    land_merge_abort: (scenarios::TakingIn::LandMerge, scenarios::LeftBy::Abort);
+}
+
 /// The planner composes by merge only a tip that diverged from what it takes
 /// in: a seat whose `repo` tip `main` already holds off its first-parent
 /// chain, by a merge of a side branch, lands without composing that repo.
@@ -4499,27 +4640,6 @@ holding_rwv! {
             .assert_fully_decided_green();
     }
 
-    /// A target another landing built on after the first released it is
-    /// restored whole or not at all: the first's abort refuses before
-    /// anything moves, a landing into the target still lands, and
-    /// `--leave-target` ends the first leaving the target as it stands.
-    fn abort_after_another_landing_built_on_the_target_leaves_it() {
-        for on in [scenarios::BuiltOn::SameMember, scenarios::BuiltOn::OtherMember] {
-            for at in [
-                scenarios::TargetAt::Nowhere,
-                scenarios::TargetAt::InPlace,
-                scenarios::TargetAt::Primary,
-            ] {
-                runner::run(scenarios::abort_after_another_landing_built_on_the_target(
-                    on,
-                    at,
-                    scenarios::EndedBy::LeaveTarget,
-                ))
-                .assert_fully_decided_green();
-            }
-        }
-    }
-
     /// A target built on and a commit in the source: one refusal, and the
     /// printed `--leave-target` ends it, the commit kept as a restore point.
     fn abort_over_a_target_built_on_with_a_commit_in_the_source() {
@@ -4537,43 +4657,6 @@ holding_rwv! {
     fn abort_of_a_landing_a_member_entered_with() {
         runner::run(scenarios::abort_of_a_landing_a_member_entered_with())
             .assert_fully_decided_green();
-    }
-
-    /// A branch a landing created as its member entered the target, moved
-    /// or checked out since, refuses the whole abort before anything moves;
-    /// each choice the refusal prints clears it.
-    fn abort_after_an_entered_branch_moved() {
-        use scenarios::{EnteredEnd, EnteredThen};
-        for (then, end) in [
-            (EnteredThen::BuiltOn, EnteredEnd::LeaveTarget),
-            (EnteredThen::BuiltOn, EnteredEnd::ContinueTheRetire),
-            (EnteredThen::HandCommit, EnteredEnd::LeaveTarget),
-            (EnteredThen::HandCommit, EnteredEnd::ContinueTheRetire),
-            (EnteredThen::CheckedOut, EnteredEnd::LeaveTarget),
-            (EnteredThen::CheckedOut, EnteredEnd::ContinueTheRetire),
-        ] {
-            runner::run(scenarios::abort_after_an_entered_branch_moved(then, end))
-                .assert_fully_decided_green();
-        }
-        runner::run(scenarios::abort_after_an_entered_branch_moved(
-            EnteredThen::CheckedOut,
-            EnteredEnd::Restore,
-        ))
-        .assert_fully_decided_green();
-
-    }
-
-    /// The other choice the same refusal prints: finish the first
-    /// landing's retire.
-    fn abort_after_another_landing_built_on_the_target_continues() {
-        for on in [scenarios::BuiltOn::SameMember, scenarios::BuiltOn::OtherMember] {
-            runner::run(scenarios::abort_after_another_landing_built_on_the_target(
-                on,
-                scenarios::TargetAt::Primary,
-                scenarios::EndedBy::ContinueTheRetire,
-            ))
-            .assert_fully_decided_green();
-        }
     }
 
     /// Abort at retire skips an in-place workspace that is gone, and
@@ -4665,15 +4748,6 @@ holding_rwv! {
     fn a_switch_refuses_to_align_a_member_onto_a_claimed_branch() {
         runner::run(scenarios::a_switch_refuses_to_align_a_member_onto_a_claimed_branch())
             .assert_fully_decided_green();
-    }
-
-    /// Each rwv verb that would move, delete, rename, re-point or publish a
-    /// branch a stopped landing claims refuses, naming the abort that ends it.
-    fn a_verb_refuses_a_branch_a_stopped_landing_claims() {
-        for verb in scenarios::ClaimedMove::ALL {
-            runner::run(scenarios::a_verb_refuses_a_branch_a_stopped_landing_claims(verb))
-                .assert_fully_decided_green();
-        }
     }
 
     /// Abort typed in the target's workspace names the one landing it takes
@@ -9020,22 +9094,6 @@ fn abort_of_a_landing_whose_alignment_made_a_checkout_removes_it() {
 }
 
 #[test]
-fn an_unparseable_merged_manifest_is_left_by_its_printed_choices() {
-    use scenarios::{LeftBy, TakingIn};
-    for taking_in in [
-        TakingIn::SyncLinear,
-        TakingIn::SyncMerge,
-        TakingIn::LandLinear,
-        TakingIn::LandMerge,
-    ] {
-        for left_by in [LeftBy::StagedFix, LeftBy::Abort] {
-            runner::run(scenarios::unparseable_merged_manifest(taking_in, left_by))
-                .assert_fully_decided_green();
-        }
-    }
-}
-
-#[test]
 fn an_unparseable_landing_is_aborted_from_its_target() {
     use scenarios::{LeftBy, TakingIn};
     for taking_in in [TakingIn::LandLinear, TakingIn::LandMerge] {
@@ -9088,26 +9146,7 @@ fn a_replay_in_flight_is_not_judged_on_its_rwv_toml() {
     }
 }
 
-holding_rwv! {
-    /// A `--continue` killed while it carries a staged `rwv.toml` into the
-    /// replayed tip, at the re-map's record and after the branch moved: run
-    /// again it finishes, and `rwv abort` puts everything back without
-    /// `--abandon-foreign-tip`.
-    fn a_carried_fix_killed_part_way_is_left_by_continue_or_abort() {
-        use scenarios::{TakingIn, ThenRun};
-        for (taking_in, point) in [
-            (TakingIn::SyncLinear, "remap-recorded"),
-            (TakingIn::SyncLinear, "remap-moved"),
-            (TakingIn::LandLinear, "remap-recorded"),
-            (TakingIn::LandLinear, "relocking"),
-        ] {
-            for then in [ThenRun::Continue, ThenRun::Abort] {
-                runner::run(scenarios::a_carried_fix_killed_part_way(taking_in, point, then))
-                    .assert_fully_decided_green();
-            }
-        }
-    }
-}
+holding_rwv! {}
 
 #[test]
 fn a_carried_fix_beside_an_edited_lock_is_refused_before_anything_moves() {
