@@ -96,7 +96,7 @@ The others follow.
 | `mid-operation` | a rebase, merge, cherry-pick, revert or bisect is in progress, named. It is the checkout's only line: where its commit stands and what it holds are the operation's until it ends | `rwv sync` and `rwv land`, for a repo it would rebase or fast-forward; `rwv cherry-pick`, for a repo the port moves; `rwv workweave delete` and `rwv land --retire`, for every checkout in the workweave, whatever its discard flags; `rwv switch`, `rwv member set-branch`, `rwv member pin`, `rwv lock` and `rwv push`, for a member not where it would put it or read it; `rwv update` reports it for a member it would move, and moves the others; `rwv activate`, `rwv update` and `rwv pull`, for a shared member as `dirty` is |
 | `rwv.toml or rwv.lock uncommitted` | the project repo's only uncommitted changes are to `rwv.toml` or `rwv.lock`, or either is not yet tracked | `rwv push` and `rwv switch`; `rwv branch create`, for an `rwv.lock` where the branch starts at another commit than the checked-out one; `rwv cherry-pick`, for the project repo, before anything moves; in a detached project repo the choice is `rwv branch create`, which carries both files |
 | `lock unresolved` | the project repo's `rwv.lock` is conflicted: a merge, rebase or copy the lock merge driver could not settle left it conflicted with both pins marked, or a driver that could not run left one side in the working file with the conflict recorded only by the VCS. Resolve it to the pins you mean and mark it resolved | every verb resolved for a project, until it is resolved, among them: `rwv sync` and `rwv status`; `rwv doctor` and `rwv abort` run |
-| `commit mid-operation` | the project repo is in the middle of a merge, rebase, cherry-pick or revert, named, with each path still conflicted listed. A commit made there now would become that operation's commit, concluding it with only what the commit carries. The operation ends by its own continue, which commits what you marked resolved, or by its abort | every verb that commits the project repo: the `rwv member` and `rwv branch` setters; `rwv lock --commit` and `rwv doctor --fix`, as it commits the project repo; `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, as it starts; each operation's own `--continue` and `rwv abort` run |
+| `commit mid-operation` | the project repo is in the middle of a merge, rebase, cherry-pick or revert, named, with each path still conflicted listed. A commit made there now would become that operation's commit, concluding it with only what the commit carries. The operation ends by its own continue, which commits what you marked resolved, or by its abort | every verb that commits the project repo: the `rwv member` and `rwv branch` setters; `rwv lock --commit` and `rwv doctor --fix`, as it commits the project repo; `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, as it starts; each operation's own `--continue` runs; `rwv abort` runs |
 | `replay differs` | under linear history the replay finished and the replayed tip's `rwv.toml` parses, but differs from the merge of the values of the merge base, the commit replayed onto and the branch's tip before the replay, each entry that differs listed; an entry both sides changed differently keeps the tip's value. Nothing is committed until the file is settled | `rwv sync`, `rwv land` and `rwv pull --merge-upstream`, when it first reads what the replay produced; `rwv abort` runs |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
@@ -196,7 +196,7 @@ The others follow.
 |---|---|---|
 | `diverged` | the branch and its upstream each hold commits the other lacks, counted on the line | `rwv pull`, for the project branch; `rwv update --remote`, for a member; `rwv update --remote --merge-upstream`, for a member branch a commit of the unpushed project range declares, checked out nowhere, whose merge as refs would conflict; `rwv branch create` and `rwv workweave create`, for a branch that would start at the tip of a branch that has diverged from its upstream; `rwv sync`, for a branch it would move, or the target, unless all the branch holds beyond its push branch is on the branch it lands on; `rwv land`, for the target or a receiving branch; `rwv push` |
 | `behind` | the branch is an ancestor of its push branch, as last fetched: the remote holds commits the branch lacks | `rwv sync`, for a branch it would move; `rwv push` skips it and reports it; `rwv status` reports it |
-| `ahead` | its push branch is an ancestor of the branch, as last fetched: the branch holds commits the remote lacks | nothing refuses; `rwv status` reports it, and `rwv land` for the branch it landed into; `rwv push` publishes it |
+| `ahead` | its push branch is an ancestor of the branch, as last fetched: the branch holds commits the remote lacks | nothing refuses; `rwv status` reports it; `rwv land` reports it for the branch it landed into; `rwv push` publishes it |
 | `gone` | the branch takes in from a branch its remote no longer has, as last fetched, and holds commits no remote-tracking branch reaches, listed | `rwv push`, where `--repo` names it; it skips it otherwise; `rwv status` reports it |
 | `foreign upstream` | the branch takes in from a branch of another name, which the subject names; a branch publishes to the branch of its own name | `rwv push`; `rwv update`, for a member it would align; `rwv status` reports it |
 | `no push target` | no remote is configured for the branch to push to, and the repo has no url remote to fall back on | `rwv push`; `rwv status` reports it |
@@ -243,7 +243,7 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `taken` | the project already records a workweave by this name at another path, or the directory the workweave would take is another workweave's, or holds a workweave that is not clean, was made from another parent, or holds something other than what this spelling would make; or a member's or the project repo's clone has a remote holding the name its url remote would take, with another url | `rwv workweave create`; for a url remote, `rwv fetch`, `rwv pull`, `rwv update`, `rwv update --remote`, `rwv restore-point prune`, `rwv init`, `rwv member add`, `rwv member set-url` and `rwv member place` |
+| `taken` | the project already records a workweave by this name at another path, or the directory the workweave would take is another workweave's, or holds a workweave that is not clean, was made from another parent, or holds something other than what this spelling would make; or a member's or the project repo's clone has a remote holding the name its url remote would take, with another url | `rwv workweave create`; `rwv fetch`, `rwv pull`, `rwv push`, `rwv update`, `rwv update --remote`, `rwv restore-point prune`, `rwv init`, `rwv member add`, `rwv member set-url` and `rwv member place`, for a url remote |
 | `exists` | a repo already has a branch of the name the verb would give its checkout, standing at a revision other than the one the verb would start it at, which the line lists; it holds commits the verb did not put there. For a rename, the new name is a local branch of the project repo or of a member the rename would move, or a branch a remote has, as last fetched; `--adopt` takes up the remote's | `rwv workweave create`, for the branch it mints in the project repo and in each owned or fork member; `rwv branch rename`; `rwv member set-branch --new`, for a branch the member's repo already has; `rwv branch create`, for a name any repo of the workspace has, locally or on a remote as last fetched |
 | `a revision` | the branch `rwv member add` would declare reads as a commit id (seven or more hex digits) or a release tag (`v2.0`, `v0.3.4-rc1`) | `rwv member add`, for the remote's default branch or, with `--new`, the branch the new repo is on; `rwv member set-branch` |
 | `no-such-branch` | a branch or revision the verb was asked to read names nothing in this repo, spelled as the repo's VCS resolves it; the name is listed with the repo it is missing from, and the repos that have it are still read | `rwv log`, for a range endpoint a member lacks, and for the weave branch `--against` names; `rwv branch set-mode`, for a branch the project repo has neither locally nor on a remote as last fetched; `rwv member set-branch`, for a branch the member's repo has neither locally nor on a remote as last fetched; `rwv member pin`, for a `<rev>` the repo cannot resolve and its remote has no branch of; `rwv lock --commit` and `rwv update --remote`, for a declared branch a hand edit named that exists nowhere; `rwv switch`, for a branch the project repo lacks; `rwv branch create`, for a `--target` or `--at` that names nothing here; `rwv sync`, for the branch `--from` names, where it exists nowhere; `rwv push`, for a `--branch` that names nothing here; `rwv branch delete`, for a branch no repo of the project has; `rwv workweave create --branch`, for a branch a member has and the project repo does not; `rwv cherry-pick`, for a `<rev>` the project repo cannot resolve |
@@ -670,7 +670,7 @@ there.
 
 **Means.** the project repo is in the middle of a merge, rebase, cherry-pick or revert, named, with each path still conflicted listed. A commit made there now would become that operation's commit, concluding it with only what the commit carries. The operation ends by its own continue, which commits what you marked resolved, or by its abort
 
-**Refused by.** every verb that commits the project repo: the `rwv member` and `rwv branch` setters; `rwv lock --commit` and `rwv doctor --fix`, as it commits the project repo; `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, as it starts; each operation's own `--continue` and `rwv abort` run
+**Refused by.** every verb that commits the project repo: the `rwv member` and `rwv branch` setters; `rwv lock --commit` and `rwv doctor --fix`, as it commits the project repo; `rwv sync`, `rwv land`, `rwv pull`, `rwv cherry-pick` and `rwv update --remote`, as it starts; each operation's own `--continue` runs; `rwv abort` runs
 
 **Choices.**
 
@@ -763,7 +763,7 @@ there.
 
 **Means.** its push branch is an ancestor of the branch, as last fetched: the branch holds commits the remote lacks
 
-**Refused by.** nothing refuses; `rwv status` reports it, and `rwv land` for the branch it landed into; `rwv push` publishes it
+**Refused by.** nothing refuses; `rwv status` reports it; `rwv land` reports it for the branch it landed into; `rwv push` publishes it
 
 **Choices.**
 
@@ -879,7 +879,7 @@ there.
 
 **Means.** recording the commit the checkout is at would move the pin to one that does not descend from the pinned commit: it is behind the pin or has diverged from it, or the pinned commit is in no ref here
 
-**Refused by.** `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace it runs in, before anything moves; a pin moves backward only by name: `rwv member pin`, a setter, or a hand edit of the member's entry that `rwv lock --commit` commits
+**Refused by.** `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace it runs in, before anything moves; a pin moves backward only by name: `rwv member pin` moves it, as does a setter or a hand edit of the member's entry that `rwv lock --commit` commits
 
 **Choices.**
 
@@ -968,7 +968,7 @@ there.
 
 **Means.** the project already records a workweave by this name at another path, or the directory the workweave would take is another workweave's, or holds a workweave that is not clean, was made from another parent, or holds something other than what this spelling would make; or a member's or the project repo's clone has a remote holding the name its url remote would take, with another url
 
-**Refused by.** `rwv workweave create`; for a url remote, `rwv fetch`, `rwv pull`, `rwv update`, `rwv update --remote`, `rwv restore-point prune`, `rwv init`, `rwv member add`, `rwv member set-url` and `rwv member place`
+**Refused by.** `rwv workweave create`; `rwv fetch`, `rwv pull`, `rwv push`, `rwv update`, `rwv update --remote`, `rwv restore-point prune`, `rwv init`, `rwv member add`, `rwv member set-url` and `rwv member place`, for a url remote
 
 **Choices.**
 
@@ -1127,7 +1127,7 @@ there.
 
 **Means.** the project's `rwv.toml` holds keys it does not take, in any table at any depth, and would load without them: each a typo, or written by a newer rwv; each is listed where it stands, with the verb that writes the key it is nearest to, filled with the value written under it
 
-**Refused by.** every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip the project with a warning
+**Refused by.** every verb that reads the project's `rwv.toml`; `rwv doctor` reports it instead; `rwv status` and `rwv prime` skip the project with a warning
 
 **Choices.**
 

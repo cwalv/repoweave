@@ -403,10 +403,10 @@ const INTERRUPTED_CHECKOUT_WRITE_REFUSED_BY: &[Raiser] = &[
     Raiser::When("workweave delete", "for a checkout of the workweave"),
     Raiser::When("land --retire", "for a checkout of the workweave"),
     Raiser::Note(
-        "an operation's own `--continue` and `rwv abort` finish one a step of that operation \
-         began instead",
+        "an operation's own `--continue` finishes one a step of that operation began instead",
     ),
-    Raiser::Note("`rwv status` and `rwv doctor` report it"),
+    Raiser::Meets(&["abort"], "does too"),
+    Raiser::Meets(&["status", "doctor"], "report it"),
 ];
 
 const LOCK_DRIVER_REFUSED_BY: &[Raiser] = &[
@@ -420,11 +420,8 @@ const LOCK_DRIVER_REFUSED_BY: &[Raiser] = &[
         "land",
         "before it writes anything, here and in the project checkout it composes onto",
     ),
-    Raiser::Note(
-        "the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, and \
-         `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`",
-    ),
-    Raiser::Note("`rwv doctor` reports it instead"),
+    Raiser::Every(&PROJECT_EDITORS),
+    Raiser::Meets(&["doctor"], "reports it instead"),
 ];
 
 const UNKNOWN_KEY_ENTRY: &str =
@@ -637,8 +634,11 @@ pub enum Raiser {
     When(&'static str, &'static str),
     /// Every verb of the class refuses the state.
     Every(&'static VerbClass),
-    /// A clause naming no single verb that refuses: a class of verbs, one
-    /// that only reports the state, or how a verb meets it without refusing.
+    /// The verbs meet the state without refusing it, as the clause says,
+    /// which reads after their names: `report it`.
+    Meets(&'static [&'static str], &'static str),
+    /// A clause naming no verb but one a clause of the same row says refuses
+    /// the state.
     Note(&'static str),
 }
 
@@ -692,6 +692,39 @@ pub const PROJECT_SETTERS: VerbClass = VerbClass {
     ],
 };
 
+/// The verbs, beside those that take in or lock, that write the project repo
+/// or its lock: they edit its `rwv.toml` or its workweave records.
+pub const PROJECT_EDITORS: VerbClass = VerbClass {
+    phrase: "the `rwv member` and `rwv integration` verbs, every `rwv branch` verb but `list`, \
+             and `rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`",
+    case: "before it writes anything",
+    verbs: &[
+        "member add",
+        "member remove",
+        "member move",
+        "member set-role",
+        "member pin",
+        "member set-branch",
+        "member set-url",
+        "member place",
+        "member split-branch",
+        "member set-recurse-submodules",
+        "integration set-enabled",
+        "integration swap",
+        "integration set",
+        "branch set-mode",
+        "branch set-history",
+        "branch rename",
+        "branch create",
+        "branch delete",
+        "workweave create",
+        "workweave delete",
+        "workweave set-link",
+        "workweave set-copy",
+        "workweave set-disposable",
+    ],
+};
+
 const WHEREVER_JUDGED: &str = "wherever it judges it";
 
 /// A spelled verb's subcommand path, and the flags or operands after it.
@@ -742,6 +775,11 @@ impl StateRow {
                     clauses.push(class.phrase.to_owned());
                     (None, None)
                 }
+                Raiser::Meets(verbs, how) => {
+                    flush(&mut group, case, &mut clauses);
+                    clauses.push(format!("{} {how}", verb_list(verbs)));
+                    (None, None)
+                }
                 Raiser::Note(note) => {
                     flush(&mut group, case, &mut clauses);
                     clauses.push((*note).to_owned());
@@ -776,7 +814,7 @@ impl StateRow {
             .flat_map(|raiser| match raiser {
                 Raiser::By(spelled) | Raiser::When(spelled, _) => vec![verb_path(spelled).0],
                 Raiser::Every(class) => class.verbs.iter().map(|v| verb_path(v).0).collect(),
-                Raiser::Note(_) => Vec::new(),
+                Raiser::Meets(..) | Raiser::Note(_) => Vec::new(),
             })
             .collect()
     }
@@ -792,7 +830,7 @@ impl StateRow {
                 let (spelled, case) = match raiser {
                     Raiser::By(spelled) => (*spelled, None),
                     Raiser::When(spelled, case) => (*spelled, Some(*case)),
-                    Raiser::Every(_) | Raiser::Note(_) => return None,
+                    Raiser::Every(_) | Raiser::Meets(..) | Raiser::Note(_) => return None,
                 };
                 let (path, narrowed) = verb_path(spelled);
                 (path == verb).then(|| {
@@ -938,7 +976,7 @@ impl State {
     ];
 
     pub fn row(self) -> &'static StateRow {
-        use Raiser::{By, Every, Note, When};
+        use Raiser::{By, Every, Meets, Note, When};
         match self {
             Self::EditsDirty => &StateRow {
                 axis: Axis::Edits,
@@ -1138,8 +1176,9 @@ impl State {
                     When("member pin", "for a member not where it would put it or read it"),
                     When("lock", "for a member not where it would put it or read it"),
                     When("push", "for a member not where it would put it or read it"),
-                    Note(
-                        "`rwv update` reports it for a member it would move, and moves the others",
+                    Meets(
+                        &["update"],
+                        "reports it for a member it would move, and moves the others",
                     ),
                     When("activate", "for a shared member as `dirty` is"),
                     When("update", "for a shared member as `dirty` is"),
@@ -1160,7 +1199,7 @@ impl State {
                     Note("every verb resolved for a project, until it is resolved, among them:"),
                     By("sync"),
                     By("status"),
-                    Note("`rwv doctor` and `rwv abort` run"),
+                    Meets(&["doctor", "abort"], "run"),
                 ],
                 offers: &[
                     Form::MarkResolved,
@@ -1188,7 +1227,8 @@ impl State {
                     When("pull", "as it starts"),
                     When("cherry-pick", "as it starts"),
                     When(UPDATE_REMOTE, "as it starts"),
-                    Note("each operation's own `--continue` and `rwv abort` run"),
+                    Note("each operation's own `--continue` runs"),
+                    Meets(&["abort"], "runs"),
                 ],
                 offers: &[
                     Form::MarkResolved,
@@ -1216,7 +1256,7 @@ impl State {
                     When("cherry-pick", "for the project repo, before anything moves"),
                     Note(
                         "in a detached project repo the choice is `rwv branch create`, which \
-                         carries both files",
+                          carries both files"
                     ),
                 ],
                 offers: &[Form::C5Lock],
@@ -1326,8 +1366,8 @@ impl State {
                         remote holds commits the branch lacks",
                 refused_by: &[
                     When("sync", "for a branch it would move"),
-                    Note("`rwv push` skips it and reports it"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["push"], "skips it and reports it"),
+                    Meets(&["status"], "reports it"),
                 ],
                 offers: &[Form::C1Pull, Form::C1UpdateRemote],
                 verb_offers: &[],
@@ -1338,11 +1378,10 @@ impl State {
                 means: "its push branch is an ancestor of the branch, as last fetched: the \
                         branch holds commits the remote lacks",
                 refused_by: &[
-                    Note(
-                        "nothing refuses; `rwv status` reports it, and `rwv land` for the branch \
-                         it landed into",
-                    ),
-                    Note("`rwv push` publishes it"),
+                    Note("nothing refuses"),
+                    Meets(&["status"], "reports it"),
+                    Meets(&["land"], "reports it for the branch it landed into"),
+                    Meets(&["push"], "publishes it"),
                 ],
                 offers: &[Form::C7Push, Form::C7PushRepo],
                 verb_offers: &[("land", Form::C7PushBranch)],
@@ -1354,7 +1393,7 @@ impl State {
                         fetched, and holds commits no remote-tracking branch reaches, listed",
                 refused_by: &[
                     When("push", "where `--repo` names it; it skips it otherwise"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["status"], "reports it"),
                 ],
                 offers: &[
                     Form::C10Adopt,
@@ -1373,7 +1412,7 @@ impl State {
                 refused_by: &[
                     By("push"),
                     When("update", "for a member it would align"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["status"], "reports it"),
                 ],
                 offers: &[Form::StopTakingIn],
                 verb_offers: &[],
@@ -1383,7 +1422,7 @@ impl State {
                 name: "no push target",
                 means: "no remote is configured for the branch to push to, and the repo has no \
                         url remote to fall back on",
-                refused_by: &[By("push"), Note("`rwv status` reports it")],
+                refused_by: &[By("push"), Meets(&["status"], "reports it")],
                 offers: &[Form::SetUrl],
                 verb_offers: &[],
             },
@@ -1411,11 +1450,11 @@ impl State {
                         "cherry-pick",
                         "for a member it would copy onto that this branch's lock has no pin for",
                     ),
-                    Note(
-                        "`rwv clone`, which does not refuse: it completes, lists the member and \
-                         exits with status 3",
+                    Meets(
+                        &["clone"],
+                        "does not refuse: it completes, lists the member and exits with status 3",
                     ),
-                    Note("`rwv lock`, `rwv update` and `rwv status` report it"),
+                    Meets(&["lock", "update", "status"], "report it"),
                 ],
                 offers: &[Form::C25, Form::C1UpdateRemoteCommit],
                 verb_offers: &[],
@@ -1436,12 +1475,12 @@ impl State {
                         "for a pin of the target's lock, or its upstream's as last fetched, \
                          naming `rwv fetch`",
                     ),
-                    Note(
-                        "`rwv clone`, which does not refuse: it completes, lists the member and \
-                         exits with status 3",
+                    Meets(
+                        &["clone"],
+                        "does not refuse: it completes, lists the member and exits with status 3",
                     ),
                     When("cherry-pick", "for a pin the ported commit or its parent holds"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["status"], "reports it"),
                 ],
                 offers: &[Form::AddRemote, Form::C25, Form::C19],
                 verb_offers: &[("sync", Form::C33), ("land", Form::C33)],
@@ -1457,11 +1496,16 @@ impl State {
                         its url remote would take, with another url",
                 refused_by: &[
                     By("workweave create"),
-                    Note(
-                        "for a url remote, `rwv fetch`, `rwv pull`, `rwv update`, `rwv update \
-                         --remote`, `rwv restore-point prune`, `rwv init`, `rwv member add`, \
-                         `rwv member set-url` and `rwv member place`",
-                    ),
+                    When("fetch", "for a url remote"),
+                    When("pull", "for a url remote"),
+                    When("push", "for a url remote"),
+                    When("update", "for a url remote"),
+                    When(UPDATE_REMOTE, "for a url remote"),
+                    When("restore-point prune", "for a url remote"),
+                    When("init", "for a url remote"),
+                    When("member add", "for a url remote"),
+                    When("member set-url", "for a url remote"),
+                    When("member place", "for a url remote"),
                 ],
                 offers: &[],
                 verb_offers: &[
@@ -1664,7 +1708,10 @@ impl State {
                         published without its record there. What the remote answered is \
                         listed. Another machine opening the branch finds it unrecorded and is \
                         asked once how to treat it (`target` `unrecorded`)",
-                refused_by: &[Note("nothing: `rwv push` reports it and publishes the branch")],
+                refused_by: &[
+                    Note("nothing:"),
+                    Meets(&["push"], "reports it and publishes the branch"),
+                ],
                 offers: &[],
                 verb_offers: &[],
             },
@@ -1687,10 +1734,8 @@ impl State {
                         key it is nearest to, filled with the value written under it",
                 refused_by: &[
                     Note("every verb that reads the project's `rwv.toml`"),
-                    Note(
-                        "`rwv doctor` reports it instead, and `rwv status` and `rwv prime` skip \
-                         the project with a warning",
-                    ),
+                    Meets(&["doctor"], "reports it instead"),
+                    Meets(&["status", "prime"], "skip the project with a warning"),
                 ],
                 offers: &[Form::RemoveUnknownKeys],
                 verb_offers: &[],
@@ -1713,7 +1758,7 @@ impl State {
                          load, or the project's `rwv.lock` does not load after the project repo \
                          is replayed",
                     ),
-                    Note("`rwv doctor` reports it for every project"),
+                    Meets(&["doctor"], "reports it for every project"),
                 ],
                 offers: &[],
                 verb_offers: &[],
@@ -1767,7 +1812,7 @@ impl State {
                         "cherry-pick --continue",
                         "while the resolved `rwv.toml` does not parse",
                     ),
-                    Note("`rwv abort` runs"),
+                    Meets(&["abort"], "runs"),
                 ],
                 offers: &[
                     Form::StageParsingManifest,
@@ -1789,7 +1834,7 @@ impl State {
                     When("sync", "when it first reads what the replay produced"),
                     When("land", "when it first reads what the replay produced"),
                     When("pull --merge-upstream", "when it first reads what the replay produced"),
-                    Note("`rwv abort` runs"),
+                    Meets(&["abort"], "runs"),
                 ],
                 offers: &[
                     Form::KeepTextMerge,
@@ -1877,7 +1922,10 @@ impl State {
                         where a commit of the range re-pinned the member by name off it or off \
                         a commit containing it. Only the pushed tip's pins must be reached, so \
                         the push publishes the range",
-                refused_by: &[Note("nothing refuses; `rwv push` reports it")],
+                refused_by: &[
+                    Note("nothing refuses"),
+                    Meets(&["push"], "reports it"),
+                ],
                 offers: &[Form::C27],
                 verb_offers: &[],
             },
@@ -2000,11 +2048,12 @@ impl State {
                         commit it holds would be left on no other branch or restore point if it \
                         moved off",
                 refused_by: &[
-                    Note(
-                        "`rwv update` reports it for a checkout it did not move, one with \
-                         uncommitted changes or an operation in progress",
+                    Meets(
+                        &["update"],
+                        "reports it for a checkout it did not move, one with uncommitted changes \
+                         or an operation in progress",
                     ),
-                    Note("`rwv status` reports it"),
+                    Meets(&["status"], "reports it"),
                     When(
                         "activate",
                         "for a member shared with the project the weave root presents",
@@ -2037,8 +2086,8 @@ impl State {
                         holds the commits listed that no other branch, remote-tracking branch \
                         or restore point reaches",
                 refused_by: &[
-                    Note("`rwv update` reports it and leaves the checkout"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["update"], "reports it and leaves the checkout"),
+                    Meets(&["status"], "reports it"),
                     When("activate", "as `on branch` is refused"),
                     When("update", "as `on branch` is refused"),
                     When(UPDATE_REMOTE, "as `on branch` is refused"),
@@ -2062,8 +2111,8 @@ impl State {
                 means: "the checkout is detached where it is not expected to be, and no commit \
                         reaches it that a branch lacks",
                 refused_by: &[
-                    Note("`rwv update` reports it for a checkout it did not move"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["update"], "reports it for a checkout it did not move"),
+                    Meets(&["status"], "reports it"),
                     When("activate", "as `on branch` is refused"),
                     When("update", "as `on branch` is refused"),
                     When("pull", "as `on branch` is refused"),
@@ -2086,8 +2135,8 @@ impl State {
                 means: "the checkout is detached and holds the commits listed, which no branch \
                         or remote-tracking branch reaches",
                 refused_by: &[
-                    Note("`rwv update` reports it and leaves the checkout"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["update"], "reports it and leaves the checkout"),
+                    Meets(&["status"], "reports it"),
                     When("activate", "as `on branch` is refused"),
                     When("update", "as `on branch` is refused"),
                     When("pull", "as `on branch` is refused"),
@@ -2115,7 +2164,7 @@ impl State {
                         "for a member of the target's workspace not on the branch the landing \
                          lands into",
                     ),
-                    Note("`rwv update` and `rwv status` report it"),
+                    Meets(&["update", "status"], "report it"),
                 ],
                 offers: &[Form::C25, Form::C18],
                 verb_offers: &[],
@@ -2125,10 +2174,14 @@ impl State {
                 name: "project moved",
                 means: "the project repo is on another branch than the one the workspace last \
                         aligned its members for, which still exists, named in the subject",
-                refused_by: &[Note(
-                    "nothing refuses at the project level; `rwv status` reports it as a fact, \
-                     and each member not aligned for the checked-out branch reports its own line",
-                )],
+                refused_by: &[
+                    Note("nothing refuses at the project level"),
+                    Meets(
+                        &["status"],
+                        "reports it as a fact, and each member not aligned for the checked-out \
+                         branch reports its own line",
+                    ),
+                ],
                 offers: &[Form::C30Switch, Form::C6],
                 verb_offers: &[],
             },
@@ -2137,7 +2190,7 @@ impl State {
                 name: "project unaligned",
                 means: "the workspace has no record of the branch it last aligned its members \
                         for, or that branch is gone",
-                refused_by: &[Note("`rwv status` reports it; `rwv update` records it")],
+                refused_by: &[Meets(&["status"], "reports it"), Meets(&["update"], "records it")],
                 offers: &[Form::C6],
                 verb_offers: &[],
             },
@@ -2153,7 +2206,7 @@ impl State {
                     When("workweave create", "since it needs a checked-out branch"),
                     When("sync", "since it needs a checked-out branch"),
                     When("land", "since it needs a checked-out branch"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["status"], "reports it"),
                 ],
                 offers: &[Form::C14KeepThenSwitch, Form::C30Switch, Form::C30BranchCreate],
                 verb_offers: &[],
@@ -2180,7 +2233,7 @@ impl State {
                          `dependency` or `reference` member's branch that does not reach the \
                          feature's pin",
                     ),
-                    Note("`rwv update` and `rwv status` report it"),
+                    Meets(&["update", "status"], "report it"),
                 ],
                 offers: &[Form::C19, Form::C15, Form::C25, Form::C11SetBranch],
                 verb_offers: &[("cherry-pick", Form::C25AtCherryPick)],
@@ -2193,7 +2246,7 @@ impl State {
                 refused_by: &[
                     By("push"),
                     When("cherry-pick", "for a member it would copy onto"),
-                    Note("`rwv status` reports it"),
+                    Meets(&["status"], "reports it"),
                 ],
                 offers: &[Form::C6, Form::C1UpdateRemote],
                 verb_offers: &[],
@@ -2205,7 +2258,8 @@ impl State {
                         pushed or pinned by another live lock, which the facts name; the \
                         commits are published with `rwv push` only where none is pushed yet",
                 refused_by: &[
-                    Note("`rwv status` reports it; `rwv push` reports it and goes on"),
+                    Meets(&["status"], "reports it"),
+                    Meets(&["push"], "reports it and goes on"),
                     When("cherry-pick", "for a member it would copy onto"),
                 ],
                 offers: &[Form::C5Lock, Form::C7PushRepo],
@@ -2224,7 +2278,7 @@ impl State {
                         "in the target's workspace, or for a branch the target declares and \
                          nothing has checked out",
                     ),
-                    Note("`rwv status` reports it"),
+                    Meets(&["status"], "reports it"),
                 ],
                 offers: &[
                     Form::C5Lock,
@@ -2239,7 +2293,7 @@ impl State {
                 name: "diverged",
                 means: "neither the checkout's commit nor the commit the lock pins is an \
                         ancestor of the other",
-                refused_by: &[By("push"), Note("`rwv status` reports it")],
+                refused_by: &[By("push"), Meets(&["status"], "reports it")],
                 offers: &[Form::C25, Form::C3UpdateRemote, Form::C22],
                 verb_offers: &[],
             },
@@ -2285,7 +2339,10 @@ impl State {
                         publishing it where the member's checkout holds the pin, else \
                         pinning another commit; elsewhere the state is a fact and offers \
                         waiting",
-                refused_by: &[Note("nothing refuses; `rwv fetch` and `rwv pull` report it")],
+                refused_by: &[
+                    Note("nothing refuses"),
+                    Meets(&["fetch", "pull"], "report it"),
+                ],
                 offers: &[
                     Form::C22,
                     Form::C7PushRepo,
@@ -2380,7 +2437,10 @@ impl State {
                         and the verb that made it are listed. A landing that rebased the member \
                         records that re-pin in its project commit, from the commit the feature \
                         pinned to the one the rebase made of it, and is listed as such",
-                refused_by: &[Note("nothing refuses; `rwv push` reports it and goes on")],
+                refused_by: &[
+                    Note("nothing refuses"),
+                    Meets(&["push"], "reports it and goes on"),
+                ],
                 offers: &[],
                 verb_offers: &[],
             },
@@ -2396,9 +2456,11 @@ impl State {
                     When("cherry-pick", "for a member `--except` names"),
                     When("land", "for a member of the workspace it runs in, before anything moves"),
                     When("sync", "for a member of the workspace it runs in, before anything moves"),
-                    Note(
-                        "a pin moves backward only by name: `rwv member pin`, a setter, or a \
-                         hand edit of the member's entry that `rwv lock --commit` commits",
+                    Note("a pin moves backward only by name:"),
+                    Meets(
+                        &["member pin"],
+                        "moves it, as does a setter or a hand edit of the member's entry that \
+                         `rwv lock --commit` commits",
                     ),
                 ],
                 offers: &[Form::C25],
@@ -2431,10 +2493,10 @@ impl State {
                         "declaring this branch where such a branch holds commits of it its own \
                          target lacks",
                     ),
-                    Note(
-                        "`rwv land --retire` instead records each such branch as landing into \
-                         the target it landed into, and a rebase carries each along or leaves it \
-                         where it stands",
+                    Meets(
+                        &["land --retire"],
+                        "instead records each such branch as landing into the target it landed \
+                         into, and a rebase carries each along or leaves it where it stands",
                     ),
                 ],
                 offers: &[Form::C35, Form::C35Retire, Form::OpenWorkweave],
@@ -2576,7 +2638,10 @@ impl State {
                 name: "disagreement",
                 means: "projects listing this member record different `history` for it on \
                         their live weave branches, each branch listed with its value",
-                refused_by: &[Note("nothing refuses; `rwv doctor` reports it")],
+                refused_by: &[
+                    Note("nothing refuses"),
+                    Meets(&["doctor"], "reports it"),
+                ],
                 offers: &[Form::C11SetHistory],
                 verb_offers: &[],
             },
@@ -2679,10 +2744,7 @@ impl State {
                         "before anything moves, until the change is accepted or the old value \
                          restored",
                     ),
-                    Note(
-                        "`rwv status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` \
-                         report it",
-                    ),
+                    Meets(&["status", "update", "pull", "switch", "push"], "report it"),
                 ],
                 offers: &[Form::C6, Form::C12Feature, Form::C12Declared],
                 verb_offers: &[],
@@ -2697,7 +2759,7 @@ impl State {
                 refused_by: &[
                     When("land", "for the target its record names, before anything moves"),
                     When("sync", "for the target its record names, before anything moves"),
-                    Note("`rwv branch list` reports it"),
+                    Meets(&["branch list"], "reports it"),
                 ],
                 offers: &[Form::C12Feature, Form::C12Declared],
                 verb_offers: &[],
@@ -7169,6 +7231,44 @@ mod tests {
                 State::ALL.iter().any(|s| s.axis() == axis),
                 "{axis:?} has no state"
             );
+        }
+    }
+
+    #[test]
+    fn a_free_text_clause_names_only_verbs_its_row_structures() {
+        let named = |text: &'static str| -> Vec<&'static str> {
+            text.split('`')
+                .skip(1)
+                .step_by(2)
+                .filter_map(|span| span.strip_prefix("rwv "))
+                .collect()
+        };
+        for state in State::ALL {
+            let row = state.row();
+            let mut structured = row.refusing_verbs();
+            let mut texts = Vec::new();
+            for raiser in row.refused_by {
+                match raiser {
+                    Raiser::Meets(verbs, how) => {
+                        structured.extend(verbs.iter().map(|v| verb_path(v).0));
+                        texts.push(*how);
+                    }
+                    Raiser::Note(note) => texts.push(*note),
+                    Raiser::By(_) | Raiser::When(..) | Raiser::Every(_) => {}
+                }
+            }
+            for text in texts {
+                for verb in named(text) {
+                    assert!(
+                        structured
+                            .iter()
+                            .any(|path| verb == *path || verb.starts_with(&format!("{path} "))),
+                        "{} {}: `rwv {verb}` is named only in the text \"{text}\"",
+                        state.axis().token(),
+                        state.name()
+                    );
+                }
+            }
         }
     }
 

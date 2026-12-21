@@ -2714,37 +2714,23 @@ mod tests {
         ("setup claude", &["setup", "claude"], false),
     ];
 
-    fn mentions(spelling: &str, text: &str) -> bool {
-        let group = spelling.split(' ').next().unwrap();
-        match group {
-            "member" => text.contains("the `rwv member` and"),
-            "integration" => text.contains("`rwv integration` verbs"),
-            "branch" => {
-                spelling != "branch list" && text.contains("every `rwv branch` verb but `list`")
-            }
-            "workweave" => {
-                matches!(
-                    spelling,
-                    "workweave create"
-                        | "workweave delete"
-                        | "workweave set-link"
-                        | "workweave set-copy"
-                        | "workweave set-disposable"
-                ) && text.contains(
-                    "`rwv workweave create`, `delete`, `set-link`, `set-copy` and `set-disposable`",
-                )
-            }
-            "update" => spelling == "update --remote" && text.contains("`rwv update --remote`"),
-            _ => text.contains(&format!("`rwv {spelling}`")),
-        }
-    }
-
     #[test]
-    fn every_verb_a_state_says_refuses_it_is_a_command() {
+    fn every_verb_a_state_row_names_is_a_command() {
         let mut commands = Vec::new();
         leaves(&crate::cli::Cli::command(), &[], &mut commands);
         for state in crate::diagnosis::State::ALL {
-            for verb in state.row().refusing_verbs() {
+            let meeting = state
+                .row()
+                .refused_by
+                .iter()
+                .flat_map(|raiser| match raiser {
+                    crate::diagnosis::Raiser::Meets(verbs, _) => verbs.to_vec(),
+                    _ => Vec::new(),
+                });
+            let meeting: Vec<&str> = meeting
+                .map(|spelled| spelled.split(" --").next().unwrap_or(spelled))
+                .collect();
+            for verb in state.row().refusing_verbs().into_iter().chain(meeting) {
                 assert!(
                     commands.iter().any(|command| command == verb),
                     "{} {}: `rwv {verb}` is no command",
@@ -2756,7 +2742,7 @@ mod tests {
     }
 
     #[test]
-    fn the_text_of_the_verbs_a_lock_driver_setup_refuses_is_the_verbs_that_write_the_project() {
+    fn the_verbs_a_lock_driver_setup_refuses_are_the_verbs_that_write_the_project() {
         let mut clap_leaves = Vec::new();
         leaves(&crate::cli::Cli::command(), &[], &mut clap_leaves);
         let mut table: Vec<&str> = VERBS
@@ -2768,13 +2754,15 @@ mod tests {
         clap_leaves.sort_unstable();
         assert_eq!(clap_leaves, table, "every verb is decided here");
 
-        let prose = crate::diagnosis::State::MissingLockMergeDriverAttributeAbsent
-            .row()
-            .refused_by_prose();
-        let text = prose
-            .rsplit_once(';')
-            .expect("the verbs that refuse come before the one that reports")
-            .0;
+        use crate::diagnosis::{Raiser, State};
+        let row = State::MissingLockMergeDriverAttributeAbsent.row();
+        let refuses = |spelling: &str| {
+            row.refused_by.iter().any(|raiser| match raiser {
+                Raiser::By(spelled) | Raiser::When(spelled, _) => *spelled == spelling,
+                Raiser::Every(class) => class.verbs.contains(&spelling),
+                Raiser::Meets(..) | Raiser::Note(_) => false,
+            })
+        };
         for (spelling, argv, writes) in VERBS {
             let matches = crate::cli::Cli::command()
                 .try_get_matches_from(std::iter::once("rwv").chain(argv.iter().copied()))
@@ -2786,8 +2774,11 @@ mod tests {
                 *writes,
                 "{spelling}: the table and the code disagree"
             );
-            let spelled = mentions(spelling, text) == *writes;
-            assert!(spelled, "{spelling}: the refused-by text disagrees: {text}");
+            assert_eq!(
+                refuses(spelling),
+                *writes,
+                "{spelling}: the lock-driver row's refusing verbs disagree"
+            );
         }
     }
 }
