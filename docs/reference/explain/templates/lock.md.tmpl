@@ -29,9 +29,9 @@ selects) at the commit its checkout is at, judged against the pin the lock
 holds for it. Every other pin stays as it was.
 
 - **Forward** (the checkout is ahead of its pin): recorded.
-- **No pin** (the lock has no entry for the member, or no lock file, or a
-  lock that does not parse; or the member has no commit yet): the member
-  keeps none, and the run reports `pin` `none`. A first pin comes from a
+- **No pin** (the lock has no entry for the member, or no lock file; or the
+  member has no commit yet): the member keeps none, and the run reports `pin`
+  `none`. A first pin comes from a
   verb that names the commit: `rwv member add`, `rwv member pin`, `rwv
   update --remote`.
 - **Backward** (the checkout is behind its pin or has diverged from it, or the
@@ -40,6 +40,10 @@ holds for it. Every other pin stays as it was.
   `rwv member pin <m> <rev> [--commit]` (printed with `HEAD` where it would
   succeed), a setter, or a hand edit of the entry that `lock --commit`
   commits, which is reported `re-pinned`.
+- **A lock that does not parse** holds no pins: `lock` says so on stderr and
+  writes the lock afresh, so every pin the unreadable file held is gone and
+  each member reports `pin` `none` until `rwv member pin` pins it again. A lock a newer rwv wrote refuses instead,
+  naming the upgrade.
 - **Not aligned** (the member is not where the checked-out branch's record
   puts it): refused on the `alignment` axis, with `rwv update` as the choice.
 - **Detached workspace or project repo**: refused (`alignment` `project
@@ -211,6 +215,10 @@ Record even when repos have uncommitted changes:
 ```
 rwv lock --dirty
 ```
+
+## Refusals
+
+{{REFUSALS}}
 
 ## Common errors
 

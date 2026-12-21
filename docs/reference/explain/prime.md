@@ -74,8 +74,8 @@ Prime the workspace (typically invoked by a SessionStart hook):
 rwv prime
 ```
 
-Always emit context even outside a workspace (SessionStart hook outside a
-weave):
+Always emit context even outside a workspace (the SessionStart hook runs plain
+`rwv prime`, which prints nothing there):
 
 ```
 rwv prime --no-suppress

@@ -51,6 +51,9 @@ interrupted write there refuses, naming the verb that finishes it.
 - a member that cannot move is refused as `alignment` reports it: commits it
   would leave on no other branch (`on branch with stray commits`), a detached
   HEAD holding unpushed commits
+- a project `rwv.lock`, in the project repo or on the branch it switches to,
+  that does not parse is refused (`unparseable-project` `malformed`), naming the
+  file and what mends it; nothing moves
 - a branch the project repo lacks is refused (`name` `no-such-branch`), naming
   `rwv fetch`; where a member has it, that member is named with the way to look
   at it without a weave branch
@@ -114,6 +117,30 @@ Look at a commit without a branch:
 ```
 rwv switch --detach v1.2.0
 ```
+
+## Refusals
+
+| Axis | State | When |
+|---|---|---|
+| `edits` | `dirty` | for a member it would move |
+| `edits` | `drift left in place` | for a checkout whose edits it judges |
+| `edits` | `moved and edited` | for a checkout whose edits it judges |
+| `edits` | `unresolved` | for a checkout whose edits it judges |
+| `edits` | `set back` | for a checkout whose edits it judges |
+| `edits` | `carry interrupted` | for a checkout whose edits it judges |
+| `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `mid-operation` | for a member not where it would put it or read it |
+| `edits` | `rwv.toml or rwv.lock uncommitted` | wherever it judges it |
+| `checkout` | `in another workspace` | for a project branch checked out in another workspace |
+| `name` | `no-such-branch` | for a branch the project repo lacks |
+| `name` | `reserved` | wherever it judges it |
+| `unparseable-project` | `malformed` | when the `rwv.lock` of the project repo, or of the branch it switches to, does not load |
+| `unparseable-project` | `commit` | to a commit |
+| `target` | `unrecorded` | for a branch with no record |
+| `alignment` | `on branch` | for a member it would move |
+| `alignment` | `on branch with stray commits` | for a member it would move |
+| `alignment` | `detached` | for a member it would move |
+| `alignment` | `detached with unpushed commits` | for a member it would move |
 
 ## Common errors
 

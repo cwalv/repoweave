@@ -120,7 +120,7 @@ pub fn render_context(ctx: &WorkspaceContext) -> String {
 
     // -- Agent integration surfaces ---------------------------------------------
     out.push_str("\n## Agent integration surfaces\n\n");
-    out.push_str("- **Structured output:** `rwv status --json`, `rwv doctor --json`, `rwv sync --json`. Array-of-records with `path` + `absolute_path` identifiers; per-record `kind` for failure discrimination.\n");
+    out.push_str("- **Structured output:** `rwv status --json`, `rwv doctor --json`, `rwv sync --json`, `rwv land --json`, `rwv log --json`, `rwv abort --json`. Array-of-records with `path` + `absolute_path` identifiers; per-record `kind` for failure discrimination.\n");
     out.push_str("- **Per-verb reflection:** `rwv explain <verb>` returns a markdown bundle (purpose, invocation, output description with the URL of its JSON Schema; add `--schema` to print the schema in full). Use when scripting against an unfamiliar verb.\n");
     out.push_str("- **Schemas:** committed at `docs/reference/schemas/<verb>.json`. Each `--json` output embeds a `$schema` URL pointing here.\n");
 
@@ -135,7 +135,7 @@ const COMMON_COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "rwv sync",
-        "Take the target's new work into this branch; a workspace landing into it stays where it stands",
+        "Take the target's new work into this branch; a workspace landing into it stays where it stands (`rwv status` prints `landed into by`); `--reset-to-target REPO` moves one repo to the target instead of integrating",
     ),
     (
         "rwv sync --recurse",
@@ -192,7 +192,7 @@ const PRIMARY_COMMANDS: &[(&str, &str)] = &[
 const WORKWEAVE_COMMANDS: &[(&str, &str)] = &[
     (
         "rwv land --retire",
-        "Land this workweave's work into its record's target (`--target T` for one run), then remove it; `rwv status` shows the record",
+        "Land this workweave's work into its record's target (`--target T` for one run), then remove it; a workspace landing into it is rebound onto its target; `rwv status` shows the record",
     ),
     (
         "rwv branch rename NAME",

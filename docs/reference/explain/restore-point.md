@@ -23,6 +23,11 @@ Restore points are made by:
   keeps something there overwrites the slot;
 - `rwv sync` and `rwv land`, which keep the old tip of a branch they rebase,
   marked `rebased`, until the operation has finished;
+- `rwv sync --reset-to-target`, `rwv pull --reset-to-upstream` and `rwv update
+  --remote --reset-to-upstream`, which keep the tip of the branch they move to
+  another commit;
+- `--abandon-interrupted` of `rwv sync`, `rwv land`, `rwv pull`, `rwv update`
+  and `rwv member move`, which keeps what each write it ends held;
 - `rwv fetch`, which keeps the old tip of a remote-tracking branch the remote
   rewrote, marked `superseded`, so work built on it stays reachable and is not
   counted as unpushed;
@@ -67,8 +72,35 @@ you choose so a branch reaches it, then drop.
 (`rwv abort` or `--continue` first); `list` and `show` do not.
 
 `drop` refuses a restore point that is the only home of versions rwv kept for
-you, such as edits set aside, naming `--dropping-kept-versions`, the spelling
-that drops it anyway.
+you, such as edits set aside or a carry's kept versions, naming
+`--dropping-kept-versions`, the spelling that drops it anyway.
+
+`drop` and `prune` never drop a restore point that a checkout's interrupted or
+stopped operation names, with or without that flag. The refusal names the
+checkout and what frees the restore point: finishing the operation, or walking
+away from it with `rwv restore-point restore <repo> <name> --whole` there.
+
+## Getting work back
+
+`show <repo> <name>` lists the paths a restore point holds that differ from what
+stands in this workspace's checkout, each with how it differs, and the commits
+it holds that no branch reaches. With `-- <path>` it prints that version as
+the checkout would write it; `--next-commit` prints the version recorded for the
+next commit, and `--carried` the version a carry planned for the path.
+
+`restore <repo> <name>` puts those versions back, first keeping what stands as
+a new restore point. A path changed since the restore point was taken is left
+and named, never overwritten. `-- <paths>` narrows it to those paths,
+`--next-commit` puts back the versions recorded for the next commit and leaves
+the files as they stand, `--merge` merges each version onto what stands with the
+restore point's own base, leaving a conflict as a conflict, and `--resolve`
+writes a path that stands conflicted, replacing its conflict.
+
+`restore <repo> <name> --whole` puts back the whole checkout as it stood when
+the restore point was taken: every file and next-commit version, every entry the
+restore point lacks removed, and the checkout detached where it was taken. It is
+also the way to walk away from an operation that restore point belongs to, in
+any state.
 
 ## Invocation
 

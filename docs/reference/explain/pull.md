@@ -149,6 +149,33 @@ Narrow the update to one member:
 rwv pull --repo github/acme/server
 ```
 
+## Refusals
+
+| Axis | State | When |
+|---|---|---|
+| `edits` | `dirty` | for project-repo files its fast-forward would overwrite; for such a member that is not aligned for a project the weave root does not present |
+| `edits` | `drift left in place` | for a checkout whose edits it judges |
+| `edits` | `moved and edited` | for a checkout whose edits it judges |
+| `edits` | `unresolved` | for a checkout whose edits it judges |
+| `edits` | `set back` | for a checkout whose edits it judges |
+| `edits` | `carry interrupted` | for a checkout whose edits it judges |
+| `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `mid-operation` | for a shared member as `dirty` is |
+| `edits` | `commit mid-operation` | as it starts |
+| `edits` | `replay differs` | with `--merge-upstream`, when it first reads what the replay produced |
+| `push-branch` | `diverged` | for the project branch |
+| `name` | `taken` | for a url remote |
+| `unparseable-project` | `mid-operation` | with `--merge-upstream`, when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse |
+| `pin` | `off lineage` | with `--merge-upstream`, for a feature's member |
+| `target` | `unrecorded` | for the project repo's checked-out branch |
+| `target` | `dependents` | with `--reset-to-upstream`, where another weave branch lands into the branch it resets |
+| `alignment` | `on branch` | for a member of a project the weave root does not present |
+| `alignment` | `on branch with stray commits` | as `on branch` is refused |
+| `alignment` | `detached` | as `on branch` is refused |
+| `alignment` | `detached with unpushed commits` | as `on branch` is refused |
+| `missing-lock-merge-driver` | `attribute absent` | before it writes anything |
+| `missing-lock-merge-driver` | `config absent` | before it writes anything |
+
 ## Common errors
 
 - *push-branch diverged* — the project branch and its upstream each hold

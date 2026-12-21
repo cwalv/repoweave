@@ -78,6 +78,12 @@ tables, `[integrations]` and `[workweave]`, port as content.
 | `port` | `backward` | for a member whose pin the commit moves backward, a diverged change included, before anything moves, unless `--except` names the member |
 | `port` | `not listed` | for a member the commit moves that this branch does not list, before anything moves, unless `--except` names the member |
 
+An uncommitted version of a file an enabled integration writes in the project
+repo does not refuse: the checkout is kept as a restore point, named, the
+version set aside and the file regenerated. Every other uncommitted change to a
+tracked project file refuses as `edits` `dirty`, a `static-files` source among
+them, since no integration writes one.
+
 Each `port` refusal for a member lists what its change holds and prints its
 port by hand, then the rerun with `--except <m>`, which leaves that member out
 and records it as it stands. `inapplicable-flag` refuses an `--except` naming

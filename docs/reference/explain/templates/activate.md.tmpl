@@ -43,6 +43,9 @@ A member listed by both the project being activated and the project the weave
 root presents has one checkout, and the incoming project's install hooks run
 against it. `activate` refuses, before it changes anything, while such a member
 
+- is shared while the incoming project's checked-out branch has no record
+  (`target` `unrecorded`): `rwv fetch` looks for a record published but not
+  yet fetched, and `rwv branch set-mode` says how the branch is used.
 - has uncommitted changes, or an operation in progress (`edits`). The
   refusal offers committing the changes or setting them aside; it does not
   offer `--update`, which also refuses a member with changes.

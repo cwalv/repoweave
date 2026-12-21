@@ -795,3 +795,114 @@ Move a pin backward, by name:
 ```
 rwv member pin github/myorg/lib v1.4.0
 ```
+
+## `rwv member set-branch`
+
+### Arguments
+
+- `<repo>` — manifest-relative path of the member.
+- `<branch>` — the branch to declare. It must exist, locally or on a remote as
+  last fetched, unless `--new` creates it.
+- `--new` — create the branch, which must exist nowhere, at the member's pin or
+  at `--at`.
+- `--at <rev>` — pin the member at this commit of the branch, or of its
+  upstream, instead of its tip; with `--new`, create the branch there.
+- `--url <url>` — set the member's url as `member set-url` does, in the same
+  commit.
+
+### Exit codes
+
+- `0` — the entry declares the branch and the lock pins the member on it.
+- non-zero — a refusal, with nothing changed.
+
+### Common errors
+
+- *`name` `no-such-branch`* — the branch exists nowhere; `rwv fetch` brings a
+  remote's copy, and `--new` creates it.
+- *`name` `exists`* — with `--new`, the branch exists somewhere.
+- *`name` `a revision`*, *`reserved`*, *`feature`* — the name reads as a commit
+  id, a release tag, a reserved name or a feature branch.
+- *`pin` `not on declared branch`* — `--at` names a commit the branch does not
+  reach.
+- *`inapplicable-flag`* — `--at` on an owned or fork member of a feature.
+
+## `rwv member split-branch`
+
+### Arguments
+
+- `<repo>...` — the members to split, each a manifest-relative path.
+
+### Exit codes
+
+- `0` — each named member was split, or had nothing to split.
+- non-zero — a refusal, judged for every named member before anything changes.
+
+### Common errors
+
+- *`branch-not-splittable`* — the member carries no commits only this branch
+  holds on a shared branch, or splitting it would mean guessing; a branch of
+  the new name holds commits the checkout lacks or is checked out elsewhere;
+  the shared branch is checked out in another workspace; or a remote's copy of
+  the shared branch holds commits no lock pins.
+
+## `rwv member set-url`
+
+### Arguments
+
+- `<repo>` — the member's path, or `projects/<name>` for the project repo.
+- `<url>` — the new url.
+
+### Exit codes
+
+- `0` — the entry and the lock hold the new url, and the branch is relinked, or
+  waits for a fetch, said so.
+- non-zero — a refusal, with nothing changed.
+
+### Common errors
+
+- *`push-branch`* — the branch and the new remote's copy of it have each moved.
+- *waiting for a fetch* — not a refusal: the new remote's copy of the branch is
+  not yet fetched; `rwv fetch` brings it.
+
+## `rwv member place`
+
+### Arguments
+
+- `<repo>` — the member's path as the entry keys it now.
+
+### Exit codes
+
+- `0` — the clone and the entry stand at the path the url places them at, or
+  already did.
+- non-zero — a refusal, with nothing changed.
+
+### Common errors
+
+- *`shared-clone-referenced`* — a clone workweaves hold worktrees of, or an
+  entry another project lists too: move it there first or remove it from that
+  project.
+- a path another entry or clone holds, or a url that places nowhere, refuses.
+- it runs in the primary weave only.
+
+## `rwv member move`
+
+### Arguments
+
+- `<repo>...` — the members to move, from the project the verb runs against.
+- `--to <project>` — the destination project.
+- `--continue` — resume a stopped move; `--abandon-interrupted` with it ends
+  each write a kill or a failed step cut short that can no longer be finished.
+- `--json` — one envelope once the move is done.
+
+### Exit codes
+
+- `0` — the move is done.
+- non-zero — a refusal, or a stop to resume with `--continue` or put back with
+  `rwv abort`.
+
+### Common errors
+
+- *`repo-not-in-manifest`* — a name that is not a member of the source project.
+- *`repo-already-in-project`* — a member the destination already lists.
+- a `--to` that names the source project, or a command that names no member,
+  refuses.

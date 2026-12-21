@@ -117,6 +117,18 @@ mid-rebase, mid-merge, mid-cherry-pick or mid-bisect. `update` exits 0 for
 these, and prints no failure for a clone it merely reports. A clone whose
 branch takes in from a branch of another name is a failure of that repo.
 
+Three more states are reported, not refused, and `update` exits 0 for them:
+
+- `pin` `not on declared branch`: the lock pins a commit that neither the
+  member's declared branch nor its upstream reaches, so the checkout sits
+  detached at the pin.
+- `alignment` `unaligned`: the lock has no entry for the member and its
+  expected branch is found nowhere, so it stays where it is and its pin stays
+  out of the lock.
+- `alignment` `project unaligned`: the workspace has no record of the branch it
+  last aligned its members for, or that branch is gone. `update` records it
+  (see below).
+
 After an update that aligned every member, the workspace records the branch it
 aligned for, the entries it aligned it by and the branch's record. A record
 that differs from the one the workspace last saw, and that this workspace did
@@ -323,8 +335,8 @@ whatever `-j` is:
 
 `outcomes` lists the repos sorted by repo path, however the workers finished.
 Each record has the shape: `path` (manifest-relative), `absolute_path` (on-disk),
-`status` (`ok` / `skipped` / `failed`), `message` (human-readable detail; absent
-for `ok`, present for `skipped` and `failed`), and, on a `failed` record whose
+`status` (`ok` / `failed`), `message` (human-readable detail; absent
+for `ok`, present for `failed`), and, on a `failed` record whose
 cause is a refusal, `refusal`: its token, which `rwv explain <token>` resolves.
 A repo that moved off a branch nothing declares carries `moved_from`, and one
 carrying a fact carries `facts`. `judged` lists the repos left where they were,

@@ -1758,6 +1758,11 @@ impl State {
                          load, or the project's `rwv.lock` does not load after the project repo \
                          is replayed",
                     ),
+                    When(
+                        "switch",
+                        "when the `rwv.lock` of the project repo, or of the branch it switches \
+                         to, does not load",
+                    ),
                     Meets(&["doctor"], "reports it for every project"),
                 ],
                 offers: &[],
@@ -1977,6 +1982,11 @@ impl State {
                         "branch create",
                         "with no spelling, for the branch it starts at, and with `--target`, \
                          for a target that has no record",
+                    ),
+                    When(
+                        "activate",
+                        "for the incoming project's checked-out branch, where it shares a \
+                         member with the project the weave root presents",
                     ),
                     When("switch", "for a branch with no record"),
                     When("workweave create --branch", "for a branch with no record"),

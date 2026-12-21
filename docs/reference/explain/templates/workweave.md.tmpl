@@ -21,8 +21,8 @@ pointer, and the two are mutually exclusive.
 
 Workweaves are the isolation primitive for concurrent work — the human works
 in the primary weave while an agent works in `.workweaves/{project}--{name}/`.
-They are also the landing model: `rwv land --retire` brings the workweave's
-commits into the parent and deletes the workweave in one step.
+They are also the landing model: `rwv land --retire` lands the workweave's
+commits into the branch its record names and deletes the workweave in one step.
 
 Bare `rwv land` from inside the workweave lands into the branch the workweave's
 record names (`rwv status`, its `record:` line, or `rwv branch list`), wherever

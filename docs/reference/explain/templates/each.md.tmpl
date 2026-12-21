@@ -34,7 +34,11 @@ rwv [-C <path> | -w <project>--<name>] each [options] --shell '<command string>'
 - `--timeout <duration>` kills a repo's process tree after `<duration>`
   (`90`, `1m30s`, `2h`) and counts the repo as `timed-out`.
 - `--dry-run` prints each selected repo and the command it would run, and
-  runs nothing.
+  runs nothing. A repo not present on disk is listed as such. It exits `0`
+  whenever the selection resolved, whatever the repos' state.
+- `--joblog <FILE>` and `--results <DIR>` refuse `-` as a usage error (exit 2):
+  stdout carries the commands' output, so `-` does not mean stdout. Spell a
+  file named `-` as `./-`.
 - Each command runs in the repo's checkout with `RWV_REPO`,
   `RWV_REPO_ROLE` and `RWV_REPO_PATH` set.
 
@@ -61,7 +65,10 @@ Schema:
 
 - `0` — every selected repo's command exited 0.
 - `1` — any repo did not succeed, nothing matched the selectors, or the
-  selection could not be resolved.
+  selection could not be resolved. A project whose `rwv.toml` or `rwv.lock`
+  did not load is among the last: which repos it has is unknown, so `each`
+  refuses before running anything, naming the project, and `rwv doctor` names
+  the line.
 - `2` — usage error.
 - `130` — interrupted.
 

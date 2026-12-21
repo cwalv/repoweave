@@ -29,9 +29,9 @@ selects) at the commit its checkout is at, judged against the pin the lock
 holds for it. Every other pin stays as it was.
 
 - **Forward** (the checkout is ahead of its pin): recorded.
-- **No pin** (the lock has no entry for the member, or no lock file, or a
-  lock that does not parse; or the member has no commit yet): the member
-  keeps none, and the run reports `pin` `none`. A first pin comes from a
+- **No pin** (the lock has no entry for the member, or no lock file; or the
+  member has no commit yet): the member keeps none, and the run reports `pin`
+  `none`. A first pin comes from a
   verb that names the commit: `rwv member add`, `rwv member pin`, `rwv
   update --remote`.
 - **Backward** (the checkout is behind its pin or has diverged from it, or the
@@ -40,6 +40,10 @@ holds for it. Every other pin stays as it was.
   `rwv member pin <m> <rev> [--commit]` (printed with `HEAD` where it would
   succeed), a setter, or a hand edit of the entry that `lock --commit`
   commits, which is reported `re-pinned`.
+- **A lock that does not parse** holds no pins: `lock` says so on stderr and
+  writes the lock afresh, so every pin the unreadable file held is gone and
+  each member reports `pin` `none` until `rwv member pin` pins it again. A lock a newer rwv wrote refuses instead,
+  naming the upgrade.
 - **Not aligned** (the member is not where the checked-out branch's record
   puts it): refused on the `alignment` axis, with `rwv update` as the choice.
 - **Detached workspace or project repo**: refused (`alignment` `project
@@ -211,6 +215,30 @@ Record even when repos have uncommitted changes:
 ```
 rwv lock --dirty
 ```
+
+## Refusals
+
+| Axis | State | When |
+|---|---|---|
+| `edits` | `dirty` | for a member, without `--dirty` (tracked changes only) |
+| `edits` | `drift left in place` | for a checkout whose edits it judges |
+| `edits` | `moved and edited` | for a checkout whose edits it judges |
+| `edits` | `unresolved` | for a checkout whose edits it judges |
+| `edits` | `set back` | for a checkout whose edits it judges |
+| `edits` | `carry interrupted` | for a checkout whose edits it judges |
+| `edits` | `submodule behind` | for a checkout whose edits it judges |
+| `edits` | `mid-operation` | for a member not where it would put it or read it |
+| `edits` | `commit mid-operation` | with `--commit`, as it commits the project repo |
+| `name` | `no-such-branch` | with `--commit`, for a declared branch a hand edit named that exists nowhere |
+| `pin` | `backwards` | with or without `--repo` |
+| `target` | `unrecorded` | for the project repo's checked-out branch |
+| `target` | `unreadable` | wherever it judges it |
+| `alignment` | `on branch` | for a member it would pin |
+| `alignment` | `on branch with stray commits` | for a member it would pin |
+| `alignment` | `detached` | for a member it would pin |
+| `alignment` | `detached with unpushed commits` | for a member it would pin |
+| `missing-lock-merge-driver` | `attribute absent` | before it writes anything |
+| `missing-lock-merge-driver` | `config absent` | before it writes anything |
 
 ## Common errors
 

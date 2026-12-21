@@ -4,8 +4,11 @@
 
 Read history across the repos of a project in one call: the VCS's own log in
 every member and in the project repo, or, with `--against`, the commits a
-checkout holds that a weave branch's pins do not. It is read-only and runs in a
-primary weave or a workweave. Agents call it to see what a feature has not
+checkout holds that a weave branch's pins do not. It changes no repo and no
+file of the project, and runs in a primary weave or a workweave. It writes only
+what every verb writes first: when a workweave's marker or index disagrees with
+the other two records of it, the verb restores it and announces that on stderr
+as `rwv: ...`. Agents call it to see what a feature has not
 landed on its target, or to resolve a revision range across every repo at once.
 
 ## Invocation

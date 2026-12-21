@@ -144,6 +144,13 @@ The `$schema` URL points to the committed schema artifact. Each element of
 or `null`), `edits`, `role`, `url`, `project`, and in a workweave `parent`: the
 recorded parent workspace's `path` and this repo's `tip` there.
 
+`resolution` is how this invocation resolved its workspace, the same facts
+the plugin environment carries: `workspace` (the primary weave root),
+`workweave` (the identity, `<project>--<name>`, absent at the primary and for
+a workweave no registry entry names), `workweave_unregistered` (present, `true`,
+only for that last case; `rwv doctor --fix` registers it) and `project`
+(absent where no project resolved).
+
 `aligned` has one element for each project: the `branch` its workspace last
 aligned for (absent where none is recorded or the workspace is detached),
 `detached`, and `unreadable` with the reason when the state file could not be
