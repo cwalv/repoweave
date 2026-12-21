@@ -1194,7 +1194,7 @@ fn operator_branches_of(
         }
         let gone_upstream = match views
             .store(vcs, repo_abs)
-            .map(|view| view.takes_in_from(&name).cloned())?
+            .map(|view| view.takes_in_from(name).cloned())?
         {
             Some(upstream) => !views
                 .store(vcs, repo_abs)
