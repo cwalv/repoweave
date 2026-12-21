@@ -53,7 +53,7 @@ pub use integrate::{
 };
 pub use reach::{
     held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote,
-    refs_unreachable_from, stray_commits, summaries, unpushed_on,
+    refs_unreachable_from, stray_commits, summaries, unpushed_on, unpushed_on_each,
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{

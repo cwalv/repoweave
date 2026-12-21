@@ -629,6 +629,7 @@ GROWTH_VERBS = [
     ("sync (conflict)", ["sync"], conflicting_edits),
     ("land", ["land"], None),
     ("land --retire", ["land", "--retire"], None),
+    ("status", ["status"], None),
 ]
 
 

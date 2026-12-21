@@ -287,6 +287,17 @@ impl Views {
         crate::vcs::unpushed_on(&store, &view, branch)
     }
 
+    /// [`crate::vcs::unpushed_on_each`] in the store `dir` belongs to.
+    pub fn unpushed_on_each(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        branches: &[RawRefName],
+    ) -> Result<Vec<Vec<CommitSummary>>, VcsError> {
+        let (store, view) = self.store_and_view(vcs, dir)?;
+        crate::vcs::unpushed_on_each(&store, &view, branches)
+    }
+
     /// [`crate::vcs::held_by_no_remote`] in the store `dir` belongs to.
     pub fn held_by_no_remote(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Vec<HeldAlone>, VcsError> {
         let (store, view) = self.store_and_view(vcs, dir)?;

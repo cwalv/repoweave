@@ -1167,7 +1167,7 @@ fn operator_branches_of(
     repo_abs: &Path,
     accounting: &Accounting,
 ) -> anyhow::Result<Vec<OperatorBranch>> {
-    let mut found = Vec::new();
+    let mut candidates = Vec::new();
     for name in views
         .store(vcs, repo_abs)
         .map(|view| view.branches.keys().cloned().collect::<Vec<_>>())?
@@ -1183,7 +1183,12 @@ fn operator_branches_of(
         {
             continue;
         }
-        let unpushed = views.unpushed_on(vcs, repo_abs, &name)?;
+        candidates.push(name);
+    }
+    let unpushed_each = views.unpushed_on_each(vcs, repo_abs, &candidates)?;
+    let mut found = Vec::new();
+    for (name, unpushed) in candidates.iter().zip(unpushed_each) {
+        let text = name.as_str();
         if unpushed.is_empty() {
             continue;
         }

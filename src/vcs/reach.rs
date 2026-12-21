@@ -233,7 +233,7 @@ pub fn listed_backups(
     view: &StoreView,
     remote_tracking: RemoteTracking,
 ) -> Result<Vec<ListedBackup>, VcsError> {
-    let tips: BTreeSet<CommitId> = view
+    let tips: Vec<CommitId> = view
         .kept
         .backups
         .iter()
@@ -242,9 +242,41 @@ pub fn listed_backups(
     let Some(first) = tips.first() else {
         return Ok(Vec::new());
     };
-    let mut range = view.reached_by_no_branch(first, remote_tracking);
-    range.to = tips.into_iter().collect();
-    let walked = store.history().commits(&range)?;
+    let excluding = view.reached_by_no_branch(first, remote_tracking).excluding;
+    let mut held = each_beyond(store, &tips, excluding)?.into_iter();
+    Ok(view
+        .kept
+        .backups
+        .iter()
+        .map(|backup| ListedBackup {
+            backup: backup.clone(),
+            held: held.next().expect("one answer per tip asked"),
+        })
+        .collect())
+}
+
+/// For each of `tips`, in order, the commits it reaches that no commit of
+/// `excluding` reaches, newest first. A path from a tip to such a commit
+/// passes only through such commits, so each tip's share is read from one
+/// walk of them all through parents.
+fn each_beyond(
+    store: &Store,
+    tips: &[CommitId],
+    excluding: Vec<CommitId>,
+) -> Result<Vec<Vec<CommitSummary>>, VcsError> {
+    if tips.is_empty() {
+        return Ok(Vec::new());
+    }
+    let walked = store.history().commits(&Range {
+        to: tips
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+        excluding,
+        ..Range::default()
+    })?;
     let parents: HashMap<&CommitId, &[CommitId]> = walked
         .iter()
         .map(|commit| (&commit.id, commit.parents.as_slice()))
@@ -268,23 +300,18 @@ pub fn listed_backups(
         }
         reached
     };
-    Ok(view
-        .kept
-        .backups
+    Ok(tips
         .iter()
-        .map(|backup| {
-            let reached = reached_from(backup.tip.id());
-            ListedBackup {
-                backup: backup.clone(),
-                held: walked
-                    .iter()
-                    .filter(|commit| reached.contains(&commit.id))
-                    .map(|commit| CommitSummary {
-                        id: commit.id.clone(),
-                        subject: commit.summary.clone(),
-                    })
-                    .collect(),
-            }
+        .map(|tip| {
+            let reached = reached_from(tip);
+            walked
+                .iter()
+                .filter(|commit| reached.contains(&commit.id))
+                .map(|commit| CommitSummary {
+                    id: commit.id.clone(),
+                    subject: commit.summary.clone(),
+                })
+                .collect()
         })
         .collect())
 }
@@ -313,6 +340,28 @@ pub fn unpushed_on(
         return Ok(Vec::new());
     };
     Ok(summaries(store.history().commits(&view.unpushed(tip))?))
+}
+
+/// [`unpushed_on`] of each of `branches`, in order, read in one walk.
+pub fn unpushed_on_each(
+    store: &Store,
+    view: &StoreView,
+    branches: &[RawRefName],
+) -> Result<Vec<Vec<CommitSummary>>, VcsError> {
+    let tips: Vec<Option<&CommitId>> = branches.iter().map(|branch| view.tip(branch)).collect();
+    let present: Vec<CommitId> = tips.iter().flatten().map(|tip| (*tip).clone()).collect();
+    let Some(first) = present.first() else {
+        return Ok(vec![Vec::new(); branches.len()]);
+    };
+    let excluding = view.unpushed(first).excluding;
+    let mut held = each_beyond(store, &present, excluding)?.into_iter();
+    Ok(tips
+        .iter()
+        .map(|tip| match tip {
+            Some(_) => held.next().expect("one answer per tip asked"),
+            None => Vec::new(),
+        })
+        .collect())
 }
 
 /// Everything `store` holds whose commits no branch of a remote it records a

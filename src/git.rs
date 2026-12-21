@@ -7987,6 +7987,43 @@ mod remote_role_tests {
     }
 
     #[test]
+    fn unpushed_commits_read_together_are_each_branchs_own_and_a_missing_branch_holds_none() {
+        let (_tmp, repo, _bare) = tracking("fork");
+        git(&repo, &["switch", "-q", "-c", "left"]);
+        commit(&repo, "shared");
+        commit(&repo, "left one");
+        git(&repo, &["switch", "-q", "-c", "right", "HEAD~1"]);
+        commit(&repo, "right one");
+        git(&repo, &["switch", "-q", "-c", "pushed", "HEAD~2"]);
+        let branches: Vec<RawRefName> = ["left", "pushed", "absent", "right"]
+            .into_iter()
+            .map(RawRefName::new)
+            .collect();
+        let store = handle::open_store(&repo).unwrap();
+        let each = crate::vcs::unpushed_on_each(&store, &store.view().unwrap(), &branches).unwrap();
+        let subjects: Vec<Vec<&str>> = each
+            .iter()
+            .map(|commits| commits.iter().map(|c| c.subject.as_str()).collect())
+            .collect();
+        assert_eq!(
+            subjects,
+            vec![
+                vec!["left one", "shared"],
+                vec![],
+                vec![],
+                vec!["right one", "shared"],
+            ]
+        );
+        for (branch, together) in branches.iter().zip(&each) {
+            assert_eq!(
+                &unpushed(&repo, branch).unwrap(),
+                together,
+                "{branch} read alone"
+            );
+        }
+    }
+
+    #[test]
     fn a_superseded_tip_is_not_unpushed() {
         let (_tmp, repo, _bare) = tracking("fork");
         git(&repo, &["switch", "-c", "feature"]);
