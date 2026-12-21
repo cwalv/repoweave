@@ -921,7 +921,7 @@ if run_stage test-inner; then
     inner_examples=()
     while IFS= read -r example_name; do
         inner_examples+=(--example "$example_name")
-    done < <(awk '/^\[\[example\]\]/ { name = ""; next } /^\[/ { name = "" } /^name *=/ { split($0, kv, "\""); name = kv[2] } /^test *= *true/ { if (name != "") print name }' Cargo.toml)
+    done < <(awk '/^\[/ { example = ($0 ~ /^\[\[example\]\]/); name = ""; next } example && /^name *=/ { split($0, kv, "\""); name = kv[2] } example && /^test *= *true/ { if (name != "") print name }' Cargo.toml)
     header "cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_examples[*]-} ${inner_binaries[*]-} (without the $(join_by_comma "${TEST_INNER_EXCLUDED_BINARIES[@]}") binaries)"
     with_symlinked_tmpdir cargo test --release --no-fail-fast --features test-pause --lib --bins ${inner_examples[@]+"${inner_examples[@]}"} ${inner_binaries[@]+"${inner_binaries[@]}"}
 fi
