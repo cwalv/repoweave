@@ -205,7 +205,14 @@ const SEAM: &[Trait] = &[
             ("relation", Designed),
             ("merge_bases", Designed),
             ("commits", Designed),
-            ("file", Designed),
+            ("file_in_each", Designed),
+            (
+                "held",
+                Extra(
+                    "which of many ids name a commit the store holds, asked at once, where a \
+                     range or a file read refuses at the first it lacks",
+                ),
+            ),
             ("files", Designed),
             ("changed_paths", Designed),
             (

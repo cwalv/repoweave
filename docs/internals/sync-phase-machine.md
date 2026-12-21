@@ -652,7 +652,7 @@ mechanism is:
 | Backup abort keeps | `refs/rwv/backup/<branch>/aborted` and `refs/rwv/backup/<branch>/aborted-working-copy`, each written with a reflog that holds what the slot held before |
 | VCS-native mid-op state / continue / abort | rebase/cherry-pick state dirs; `--continue` / `--abort` |
 | Atomic source pin (T₀) | one `HEAD` resolution of the source project repo |
-| Read manifest/lock at a revision | `git cat-file --batch` of `<rev>:<path>` (`History::file`) |
+| Read manifest/lock at a revision | `git cat-file --batch` of `<rev>:<path>`, one process for every revision asked (`History::file_in_each`) |
 | ff-advance to converged tip | `git merge --ff-only <rev>` (never `reset --hard`) |
 | Restore | `git reset --hard <savepoint>`, a tip holding a commit nothing else reaches, and the working copy it would discard, kept in the slots first |
 | Object transfer of pinned revisions | shared object store (worktrees: no-op) |

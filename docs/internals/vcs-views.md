@@ -154,7 +154,8 @@ stands.
 ## History
 
 `StoreOps::history` answers facts about commit ids (`src/vcs/history.rs`):
-`relation`, `merge_bases`, `commits` of a `Range`, `file`, `files`,
+`relation`, `merge_bases`, `commits` of a `Range`, `file_in_each` (one path
+in many trees), `held` (which of many ids the store holds), `files`,
 `changed_paths` and `patch_equivalents`. Every argument is an id, and an id names
 its content in any store, so an answer is a fact about ids, true wherever it was
 read. `diff` is the one answer shaped by more than the ids: the change between two

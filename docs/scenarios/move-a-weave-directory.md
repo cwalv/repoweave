@@ -18,6 +18,7 @@ rwv workweave create: target-recorded: app--feat lands into main
 $ rwv status
 github/acme/lib  main    <sha>  lock: <sha>  [ok]
 
+record: app main: declared; landed into by app--feat
 projects/app aligned for no branch
 
 rwv status: projects/app: alignment project unaligned
@@ -27,8 +28,6 @@ choices:
 
 rwv explain alignment
 target: project app (.rwv-active)
-rwv status: could not read the branch records of project app: <sandbox>/.workweaves/app--feat/projects/app is meant to be a checkout and its records do not read: VCS action (git: `git -C <sandbox>/.workweaves/app--feat/projects/app rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir`) failed: <vcs said>
-[exit 3]
 $ rwv workweave list
 target: project app (.rwv-active)
 $ rwv status

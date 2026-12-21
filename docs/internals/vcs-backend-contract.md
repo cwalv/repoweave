@@ -48,7 +48,7 @@ its answer from the others.
 | A checkout's view | `CheckoutOps::view`: what the checkout is on and the commit it stands on, where its files were last brought (`standing`, from the checkout's own record of its moves), its edits with each conflict's kind, the operation it is stopped in and the branch that operation moves when done, and the VCS's own in-use mark | one read of the checkout's state at one moment, a plain value core keeps; git: `status --porcelain=v2`, `ls-files -v` for the paths git is told not to compare, and file reads of `HEAD`, its log and the operation markers |
 | Display names | `StoreOps::display_names` | the names display text shows for given commits (git: tags, a release-shape name first); never a pin |
 | Observation | `CheckoutOps::resolve`, `StoreOps::view` (`StoreView`: `tip`, `named_branches`, `branch_tips`) | read refs; no observation moves anything. `resolve` takes a `Spelled` revision, reads it where the checkout stands, and refuses a spelling two refs answer to with different commits |
-| History | `StoreOps::history`: `relation` (same, ahead *n*, behind *n*, diverged, unrelated), `merge_bases`, `commits` of a `Range`, `file`, `files`, `changed_paths`, `patch_equivalents`, `diff` | facts about commit ids, true in any store that holds them: the backend may keep each answer for the life of the store; an id the store lacks is `NotInStore`, never kept; the patch-equivalence fact is advice and never settles anything; `diff` is text for the operator, never judged |
+| History | `StoreOps::history`: `relation` (same, ahead *n*, behind *n*, diverged, unrelated), `merge_bases`, `commits` of a `Range`, `file_in_each` (one path in many trees), `held`, `files`, `changed_paths`, `patch_equivalents`, `diff` | facts about commit ids, true in any store that holds them: the backend may keep each answer for the life of the store; an id the store lacks is `NotInStore`, never kept; the patch-equivalence fact is advice and never settles anything; `diff` is text for the operator, never judged |
 | Roles of remotes | `StoreOps::url_remote`, `StoreOps::add_remote`, `ProjectStore::record_url_remote`; the `StoreView`'s `roles` and `push_target`, `upstream_tip`, `copy`, `project_url_remote`, `home_remote`, `branch_push_targets`, `takes_in_from`, `copies_of`, `recorded_urls` | resolve each role from the url and the VCS's own configuration; the project repo's url remote is recorded by the verb that created it |
 | Relation to refs | `vcs::reach::reached_by_remote`, `held_by_no_remote`: functions over a store and its `StoreView`, not seam methods; `History::commits` of a `Range` whose `excluding` the view supplies | ancestry against what refs hold |
 | Fetching | `StoreOps::fetch` (takes a `&FetchClaim`, returns the `Effect`) | a pruning fetch that reports what it could not complete and keeps superseded tips |
@@ -105,9 +105,10 @@ Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `bri
 
 ### `History` (`src/vcs/history.rs`)
 
-Designed: `relation`, `merge_bases`, `commits`, `file`, `files`, `changed_paths`, `merge`, `patch_equivalents`.
+Designed: `relation`, `merge_bases`, `commits`, `file_in_each`, `files`, `changed_paths`, `merge`, `patch_equivalents`.
 
 - `diff`: the change between two commits' trees as text the operator reads.
+- `held`: which of many ids name a commit the store holds, asked at once, where a range or a file read refuses at the first it lacks.
 
 ### `LinkedCheckouts` (`src/vcs/capability.rs`)
 
