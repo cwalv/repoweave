@@ -52,8 +52,8 @@ pub use integrate::{
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
 pub use reach::{
-    held_by_no_remote, reached_by_no_branch, reached_by_remote, refs_unreachable_from,
-    stray_commits, summaries, unpushed_on,
+    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote,
+    refs_unreachable_from, stray_commits, summaries, unpushed_on,
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{

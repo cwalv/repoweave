@@ -3,7 +3,7 @@
 //! first-parent chain that the target's history pinned or built on.
 
 use crate::manifest::{LockFile, RepoPath};
-use crate::vcs::{CommitId, Range, Vcs, VcsError};
+use crate::vcs::{CommitId, ContentAt, Range, Vcs, VcsError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -42,17 +42,8 @@ pub(crate) struct PinHistory {
     source: Option<CommitId>,
 }
 
-fn pins_at(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    commit: &CommitId,
-) -> Option<BTreeMap<RepoPath, CommitId>> {
-    let text = views
-        .store_handle(vcs, dir)
-        .and_then(|store| store.history().text(commit, LockFile::FILE_NAME))
-        .ok()??;
-    let lock = LockFile::from_json_str(&text).ok()?;
+fn pins_in(text: &[u8]) -> Option<BTreeMap<RepoPath, CommitId>> {
+    let lock = LockFile::from_json_str(std::str::from_utf8(text).ok()?).ok()?;
     Some(
         lock.iter_entries()
             .map(|(path, entry)| (path.clone(), entry.version.clone()))
@@ -73,16 +64,24 @@ impl PinHistory {
             tip: Some(tip.clone()),
             ..Self::default()
         };
-        let changing = views
-            .store_handle(project_vcs, project_dir)?
+        let store = views.store_handle(project_vcs, project_dir)?;
+        let changing: Vec<CommitId> = store
             .history()
             .commits(&Range {
                 to: vec![tip.clone()],
                 touching: vec![LockFile::FILE_NAME.to_owned()],
                 ..Range::default()
-            })?;
-        for commit in changing.into_iter().map(|c| c.id) {
-            let held = pins_at(project_vcs, views, project_dir, &commit).unwrap_or_default();
+            })?
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        let at: Vec<ContentAt<'_>> = changing.iter().map(ContentAt::from).collect();
+        let texts = store
+            .history()
+            .file_in_each(&at, LockFile::FILE_NAME)
+            .unwrap_or_else(|_| vec![None; changing.len()]);
+        for (commit, text) in changing.iter().zip(texts) {
+            let held = text.as_deref().and_then(pins_in).unwrap_or_default();
             for (path, pin) in &held {
                 history
                     .pins
@@ -90,7 +89,7 @@ impl PinHistory {
                     .or_default()
                     .insert(pin.clone());
             }
-            history.locks.push((commit, held));
+            history.locks.push((commit.clone(), held));
         }
         Ok(history)
     }
@@ -178,45 +177,12 @@ pub(crate) fn split_present(
     dir: &Path,
     pins: &BTreeSet<CommitId>,
 ) -> (Vec<CommitId>, Vec<CommitId>) {
-    let checkout = views.handle(vcs, dir);
-    pins.iter().cloned().partition(|pin| {
-        checkout
-            .as_ref()
-            .map_err(|_| ())
-            .and_then(|checkout| {
-                checkout
-                    .resolve(&crate::vcs::Spelled::in_lock(pin.as_str()))
-                    .map_err(|_| ())
-            })
-            .is_ok_and(|found| found.is_some())
-    })
-}
-
-/// The newest commit of `chain` (newest first) that is an ancestor of
-/// `of`, found by halving: the chain's commits that `of` contains are a
-/// suffix of it.
-fn newest_contained(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    chain: &[CommitId],
-    of: &CommitId,
-) -> Result<Option<usize>, VcsError> {
-    let store = views.store_handle(vcs, dir)?;
-    let contains = |i: usize| store.history().is_ancestor(&chain[i], of);
-    if chain.is_empty() || !contains(chain.len() - 1)? {
-        return Ok(None);
-    }
-    let (mut lo, mut hi) = (0, chain.len() - 1);
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if contains(mid)? {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    Ok(Some(lo))
+    let asked: Vec<CommitId> = pins.iter().cloned().collect();
+    let held = views
+        .handle(vcs, dir)
+        .and_then(|checkout| checkout.store().history().held(&asked))
+        .unwrap_or_default();
+    asked.into_iter().partition(|pin| held.contains(pin))
 }
 
 /// The base of `work`: the newest commit on its first-parent chain that a
@@ -228,24 +194,29 @@ pub(crate) fn base_of(
     work: &CommitId,
     present: &[CommitId],
 ) -> Result<Option<CommitId>, VcsError> {
-    let chain: Vec<CommitId> = views
-        .store_handle(vcs, dir)?
-        .history()
+    if present.is_empty() {
+        return Ok(None);
+    }
+    let store = views.store_handle(vcs, dir)?;
+    let history = store.history();
+    let chain = history.commits(&Range {
+        to: vec![work.clone()],
+        first_parent: true,
+        ..Range::default()
+    })?;
+    let beyond_every_pin: BTreeSet<CommitId> = history
         .commits(&Range {
             to: vec![work.clone()],
-            first_parent: true,
+            excluding: present.to_vec(),
             ..Range::default()
         })?
         .into_iter()
         .map(|c| c.id)
         .collect();
-    let mut newest: Option<usize> = None;
-    for pin in present {
-        if let Some(at) = newest_contained(vcs, views, dir, &chain, pin)? {
-            newest = Some(newest.map_or(at, |n| n.min(at)));
-        }
-    }
-    Ok(newest.map(|at| chain[at].clone()))
+    Ok(chain
+        .into_iter()
+        .map(|c| c.id)
+        .find(|c| !beyond_every_pin.contains(c)))
 }
 
 /// Judge `work` against `receiving` by the pins the target's history held

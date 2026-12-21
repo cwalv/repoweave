@@ -446,6 +446,7 @@ impl<'a> Rule<'a> {
                 views,
                 request.project,
                 request.primary,
+                &crate::branch::dependent_names(&view, &request.branch),
             )?,
         );
         if !dependents.is_empty() {

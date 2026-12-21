@@ -242,7 +242,12 @@ pub(crate) fn dependents_of(
     };
     let store = crate::records::Store::open(project_vcs, views, project_dir)?;
     let view = store.view()?;
-    let existing = crate::branch::ExistingBranches::of_checkout(project_vcs, views, project_dir)?;
+    let existing = crate::branch::ExistingBranches::of_checkout(
+        project_vcs,
+        views,
+        project_dir,
+        &crate::branch::dependent_names(&view, &name),
+    )?;
     Ok(crate::branch::live_dependents(&view, &name, &existing)
         .into_iter()
         .map(|dependent| dependent.to_string())

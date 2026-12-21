@@ -117,6 +117,9 @@ pub struct Registered {
     pub gone: bool,
     /// The checkout the store lives in.
     pub home: bool,
+    /// Where the VCS keeps this checkout's own state, as the checkout names
+    /// it; `None` where it names none.
+    pub private_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -792,6 +795,7 @@ mod tests {
             at: None,
             gone: false,
             home: true,
+            private_dir: None,
         });
         view
     }

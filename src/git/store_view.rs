@@ -383,11 +383,10 @@ impl GitVcs {
                     dir = home;
                 }
             }
+            let private_dir = git_dir_link(&dir).map(|link| link.git_dir().to_path_buf());
             if holds.is_none() && !gone {
-                holds = match git_dir_link(&dir) {
-                    Some(GitDirLink::Owned(private) | GitDirLink::Linked(private)) => {
-                        rebasing_in(&private)
-                    }
+                holds = match &private_dir {
+                    Some(private) => rebasing_in(private),
                     None => Self::rebasing(&dir)?,
                 };
             }
@@ -397,6 +396,7 @@ impl GitVcs {
                 at: head.filter(|_| detached),
                 gone,
                 home: n == 0,
+                private_dir,
             });
         }
         Ok(checkouts)

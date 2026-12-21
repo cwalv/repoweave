@@ -255,12 +255,25 @@ pub fn read_state(
     views: &crate::views::Views,
     project_dir: &Path,
 ) -> anyhow::Result<StateReading> {
+    match state_path(vcs, views, project_dir)? {
+        Some(path) => read_state_at(&path),
+        None => Ok(StateReading {
+            state: WorkspaceState::default(),
+            corrupt: None,
+        }),
+    }
+}
+
+/// [`read_state`] of the checkout whose own state the VCS keeps in
+/// `private_dir`.
+pub fn read_state_in(private_dir: &Path) -> anyhow::Result<StateReading> {
+    read_state_at(&StateFile::WorkspaceState.in_dir(private_dir))
+}
+
+fn read_state_at(path: &crate::state_file::StatePath) -> anyhow::Result<StateReading> {
     let absent = |corrupt| StateReading {
         state: WorkspaceState::default(),
         corrupt,
-    };
-    let Some(path) = state_path(vcs, views, project_dir)? else {
-        return Ok(absent(None));
     };
     let bytes = match path.read() {
         Ok(bytes) => bytes,

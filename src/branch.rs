@@ -686,7 +686,12 @@ pub fn run_set_mode(
         &before,
         &view,
         &branch,
-        &ExistingBranches::of_checkout(vcs.as_ref(), views, &dir)?,
+        &ExistingBranches::of_checkout(
+            vcs.as_ref(),
+            views,
+            &dir,
+            &dependent_names(&view, &branch),
+        )?,
     );
     if changed && checked_out(vcs.as_ref(), views, &dir)?.as_deref() == Some(branch.as_str()) {
         crate::update::align_after_switch(views, ctx, "branch set-mode")?;
@@ -1339,7 +1344,7 @@ pub fn run_rename(
     let dependents: Vec<BranchName> = live_dependents(
         &view,
         &old,
-        &ExistingBranches::of_checkout(vcs.as_ref(), views, &dir)?,
+        &ExistingBranches::of_checkout(vcs.as_ref(), views, &dir, &dependent_names(&view, &old))?,
     )
     .into_iter()
     .filter(|dependent| *dependent != new)
@@ -1736,33 +1741,54 @@ fn unrecorded_for_delete(
     Ok(judging.judge(vcs).refused())
 }
 
-/// The weave branches of a project that exist somewhere: a local or
-/// remote-tracking branch of its project repo, or the branch a workspace of
-/// this machine is aligned for. A record of a branch outside them is stale:
-/// no reader counts it, and the deletion rule's sweep drops it.
+/// Of the weave branches of a project asked about, those that exist
+/// somewhere: a local or remote-tracking branch of its project repo, or the
+/// branch a workspace of this machine is aligned for. A record of a branch
+/// outside them is stale: no reader counts it, and the deletion rule's sweep
+/// drops it.
 pub(crate) struct ExistingBranches(std::collections::BTreeSet<String>);
 
 impl ExistingBranches {
+    /// Which of `asked` exist. The workspaces' alignments are read only
+    /// where a branch of `asked` is no branch of the project repo.
     pub(crate) fn read(
         vcs: &dyn Vcs,
         views: &crate::views::Views,
         project: &ProjectName,
         primary: &Path,
+        asked: &[String],
     ) -> anyhow::Result<Self> {
+        let asked: std::collections::BTreeSet<&String> = asked.iter().collect();
+        if asked.is_empty() {
+            return Ok(Self(std::collections::BTreeSet::new()));
+        }
         let dir = crate::workspace::project_dir(primary, project);
         let mut existing: std::collections::BTreeSet<String> = views
             .store(vcs, &dir)
             .map(|view| view.named_branches())?
             .into_iter()
             .map(|b| b.name)
+            .filter(|name| asked.contains(name))
             .collect();
+        if existing.len() == asked.len() {
+            return Ok(Self(existing));
+        }
         let mut workspaces: Vec<std::path::PathBuf> = vec![dir.clone()];
         for (_, root) in
             crate::sync::recorded_workweaves_of(primary, std::slice::from_ref(project))?
         {
             workspaces.push(crate::workspace::project_dir(root.as_path(), project));
         }
+        let store = views.store(vcs, &dir)?;
         for workspace in workspaces {
+            let reading = match store.registration(&workspace) {
+                Some(crate::vcs::Registered {
+                    private_dir: Some(private_dir),
+                    gone: false,
+                    ..
+                }) => crate::alignment::read_state_in(private_dir)?,
+                _ => crate::alignment::read_state(vcs, views, &workspace)?,
+            };
             if let crate::alignment::StateReading {
                 state:
                     crate::alignment::WorkspaceState {
@@ -1770,9 +1796,11 @@ impl ExistingBranches {
                         ..
                     },
                 ..
-            } = crate::alignment::read_state(vcs, views, &workspace)?
+            } = reading
             {
-                existing.insert(aligned);
+                if asked.contains(&aligned) {
+                    existing.insert(aligned);
+                }
             }
         }
         Ok(Self(existing))
@@ -1785,7 +1813,11 @@ impl ExistingBranches {
         vcs: &dyn Vcs,
         views: &crate::views::Views,
         dir: &Path,
+        asked: &[String],
     ) -> anyhow::Result<Self> {
+        if asked.is_empty() {
+            return Ok(Self(std::collections::BTreeSet::new()));
+        }
         let store = crate::workweave::store_behind(vcs, views, dir);
         let home =
             crate::workspace::enclosing_weaves(&store, crate::workspace::WeaveSearch::AbovePath)
@@ -1794,7 +1826,7 @@ impl ExistingBranches {
                 });
         match home {
             Some((project, primary)) => {
-                Self::read(vcs, views, &ProjectName::new(project)?, primary)
+                Self::read(vcs, views, &ProjectName::new(project)?, primary, asked)
             }
             None => Err(crate::untokened!(
                 InternalInvariant,
@@ -1811,6 +1843,15 @@ impl ExistingBranches {
 }
 
 /// The branches whose records land into `branch` and that exist somewhere.
+/// The branches the records hold as landing into `branch`, as
+/// [`ExistingBranches`] is asked about them.
+pub(crate) fn dependent_names(view: &View, branch: &BranchName) -> Vec<String> {
+    view.dependents(branch)
+        .into_iter()
+        .map(|dependent| dependent.to_string())
+        .collect()
+}
+
 pub(crate) fn live_dependents(
     view: &View,
     branch: &BranchName,
@@ -1843,7 +1884,7 @@ pub fn drop_records(
     let dir = crate::workspace::project_dir(primary, project);
     let gone = |names: &[String]| -> anyhow::Result<std::collections::BTreeSet<String>> {
         views.waited();
-        let existing = ExistingBranches::read(vcs.as_ref(), views, project, primary)?;
+        let existing = ExistingBranches::read(vcs.as_ref(), views, project, primary, names)?;
         Ok(names
             .iter()
             .filter(|name| !existing.holds(name))
@@ -2027,7 +2068,12 @@ pub fn project_record(
         dependents: live_dependents(
             &view,
             &branch,
-            &ExistingBranches::of_checkout(vcs.as_ref(), views, dir)?,
+            &ExistingBranches::of_checkout(
+                vcs.as_ref(),
+                views,
+                dir,
+                &dependent_names(&view, &branch),
+            )?,
         )
         .iter()
         .map(ToString::to_string)

@@ -315,18 +315,7 @@ impl Views {
         remote_tracking: RemoteTracking,
     ) -> Result<Vec<ListedBackup>, VcsError> {
         let (store, view) = self.store_and_view(vcs, dir)?;
-        view.kept
-            .backups
-            .iter()
-            .map(|backup| {
-                let range = view.reached_by_no_branch(backup.tip.id(), remote_tracking);
-                let held = crate::vcs::summaries(store.history().commits(&range)?);
-                Ok(ListedBackup {
-                    backup: backup.clone(),
-                    held,
-                })
-            })
-            .collect()
+        crate::vcs::listed_backups(&store, &view, remote_tracking)
     }
 
     fn store_and_view(

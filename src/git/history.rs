@@ -95,19 +95,12 @@ impl GitHistory {
         if ids.is_empty() {
             return Ok(());
         }
-        let asked: String = ids.iter().map(|id| format!("{id}^{{commit}}\n")).collect();
-        let args = ["cat-file", "--batch-check=%(objectname)"];
-        let output = self.output(&args, asked.as_bytes())?;
-        if !output.status.success() {
+        let asked: Vec<CommitId> = ids.iter().map(|id| (*id).clone()).collect();
+        let Ok(held) = self.read_held(&asked) else {
             return Ok(());
-        }
-        let answers = String::from_utf8_lossy(&output.stdout);
-        match ids
-            .iter()
-            .zip(answers.lines())
-            .find(|(_, line)| line.ends_with(" missing"))
-        {
-            Some((id, _)) => Err(VcsError::NotInStore {
+        };
+        match asked.into_iter().find(|id| !held.contains(id)) {
+            Some(id) => Err(VcsError::NotInStore {
                 repo: self.run_in().to_path_buf(),
                 id: id.to_string(),
             }),
@@ -259,27 +252,70 @@ impl GitHistory {
         })
     }
 
-    fn read_file(&self, at: ContentAt<'_>, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+    fn read_file_in_each(
+        &self,
+        at: &[ContentAt<'_>],
+        path: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, VcsError> {
+        if at.is_empty() {
+            return Ok(Vec::new());
+        }
         let args = ["cat-file", "--batch"];
-        let (name, kind, ids) = match at {
-            ContentAt::Commit(commit) => (commit.as_str(), "commit", vec![commit]),
-            ContentAt::Tree(tree) => (tree.as_str(), "tree", Vec::new()),
-        };
-        let asked = format!("{name}^{{{kind}}}\n{name}:{path}\n");
+        let named: Vec<(&str, &str)> = at
+            .iter()
+            .map(|at| match at {
+                ContentAt::Commit(commit) => (commit.as_str(), "commit"),
+                ContentAt::Tree(tree) => (tree.as_str(), "tree"),
+            })
+            .collect();
+        let ids: Vec<&CommitId> = at
+            .iter()
+            .filter_map(|at| match at {
+                ContentAt::Commit(commit) => Some(*commit),
+                ContentAt::Tree(_) => None,
+            })
+            .collect();
+        let asked: String = named
+            .iter()
+            .map(|(name, kind)| format!("{name}^{{{kind}}}\n{name}:{path}\n"))
+            .collect();
         let out = self.run(&args, &ids, asked.as_bytes())?;
         let mut objects = Objects::new(&out);
-        if objects.next(&args, self.run_in())?.is_none() {
-            return Err(VcsError::NotInStore {
-                repo: self.run_in().to_path_buf(),
-                id: name.to_owned(),
+        let mut read = Vec::with_capacity(named.len());
+        for (name, _) in &named {
+            if objects.next(&args, self.run_in())?.is_none() {
+                return Err(VcsError::NotInStore {
+                    repo: self.run_in().to_path_buf(),
+                    id: (*name).to_owned(),
+                });
+            }
+            read.push(match objects.next(&args, self.run_in())? {
+                Some((header, body)) => {
+                    (header.split(' ').nth(1) == Some("blob")).then(|| body.to_vec())
+                }
+                None => {
+                    self.lost_entry(name, path)?;
+                    None
+                }
             });
         }
-        match objects.next(&args, self.run_in())? {
-            Some((header, body)) => {
-                Ok((header.split(' ').nth(1) == Some("blob")).then(|| body.to_vec()))
-            }
-            None => self.lost_entry(name, path).map(|()| None),
+        Ok(read)
+    }
+
+    fn read_held(&self, of: &[CommitId]) -> Result<BTreeSet<CommitId>, VcsError> {
+        if of.is_empty() {
+            return Ok(BTreeSet::new());
         }
+        let asked: String = of.iter().map(|id| format!("{id}^{{commit}}\n")).collect();
+        let args = ["cat-file", "--batch-check=%(objectname)"];
+        let out = self.run(&args, &[], asked.as_bytes())?;
+        let answers = self.text(&args, out)?;
+        Ok(of
+            .iter()
+            .zip(answers.lines())
+            .filter(|(_, line)| !line.ends_with(" missing") && !line.ends_with(" ambiguous"))
+            .map(|(id, _)| id.clone())
+            .collect())
     }
 
     /// `NotInStore` for the object `path` names in `at`'s tree when the tree
@@ -564,16 +600,47 @@ impl History for GitHistory {
         )
     }
 
-    fn file(&self, at: ContentAt<'_>, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
-        let name = match at {
-            ContentAt::Commit(commit) => commit.as_str(),
-            ContentAt::Tree(tree) => tree.as_str(),
+    fn file_in_each(
+        &self,
+        at: &[ContentAt<'_>],
+        path: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, VcsError> {
+        let key = |at: &ContentAt<'_>| {
+            let name = match at {
+                ContentAt::Commit(commit) => commit.as_str(),
+                ContentAt::Tree(tree) => tree.as_str(),
+            };
+            (name.to_owned(), path.to_owned())
         };
-        self.remembered(
-            |m| &mut m.files,
-            (name.to_owned(), path.to_owned()),
-            || self.read_file(at, path),
-        )
+        let lock = || self.memo.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut found: Vec<Option<Option<Vec<u8>>>> = {
+            let memo = lock();
+            at.iter()
+                .map(|at| memo.files.get(&key(at)).cloned())
+                .collect()
+        };
+        let unread: Vec<ContentAt<'_>> = at
+            .iter()
+            .zip(&found)
+            .filter(|(_, found)| found.is_none())
+            .map(|(at, _)| *at)
+            .collect();
+        let mut read = self.read_file_in_each(&unread, path)?.into_iter();
+        let remember = !self.common_dir.join("shallow").exists();
+        for (at, slot) in at.iter().zip(found.iter_mut()) {
+            if slot.is_none() {
+                let bytes = read.next().expect("one answer per tree asked");
+                if remember {
+                    lock().files.insert(key(at), bytes.clone());
+                }
+                *slot = Some(bytes);
+            }
+        }
+        Ok(found.into_iter().flatten().collect())
+    }
+
+    fn held(&self, of: &[CommitId]) -> Result<BTreeSet<CommitId>, VcsError> {
+        self.read_held(of)
     }
 
     fn files(&self, at: &CommitId) -> Result<Vec<CommittedFile>, VcsError> {
@@ -834,6 +901,76 @@ mod tests {
     }
 
     #[test]
+    fn files_read_together_answer_each_tree_in_the_order_asked() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        let first = commit(&dir, "f", "one\n", "one");
+        let second = commit(&dir, "g", "other\n", "no change to f");
+        let third = commit(&dir, "f", "three\n", "three");
+        std::fs::remove_file(dir.join("f")).unwrap();
+        git(&dir, &["rm", "-q", "--cached", "f"]);
+        git(&dir, &["commit", "-q", "-m", "drop f"]);
+        let without = CommitId::parse(&git(&dir, &["rev-parse", "HEAD"])).unwrap();
+        let store = store(&dir);
+        let read = store
+            .history()
+            .file_in_each(
+                &[
+                    ContentAt::Commit(&third),
+                    ContentAt::Commit(&without),
+                    ContentAt::Commit(&first),
+                    ContentAt::Commit(&second),
+                ],
+                "f",
+            )
+            .unwrap();
+        assert_eq!(
+            read,
+            vec![
+                Some(b"three\n".to_vec()),
+                None,
+                Some(b"one\n".to_vec()),
+                Some(b"one\n".to_vec())
+            ]
+        );
+    }
+
+    #[test]
+    fn held_names_the_commits_the_store_holds_and_contained_those_a_tip_reaches() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = repo(tmp.path());
+        let base = commit(&dir, "f", "1", "base");
+        let one = commit(&dir, "f", "2", "one");
+        git(&dir, &["checkout", "-q", "-b", "side", base.as_str()]);
+        let side = commit(&dir, "g", "1", "side");
+        let foreign = CommitId::parse(&"e".repeat(40)).unwrap();
+        let store = store(&dir);
+        let history = store.history();
+        assert_eq!(
+            history
+                .held(&[one.clone(), foreign.clone(), side.clone()])
+                .unwrap(),
+            BTreeSet::from([one.clone(), side.clone()])
+        );
+        assert_eq!(
+            history
+                .contained(
+                    &[base.clone(), one.clone(), side.clone()],
+                    std::slice::from_ref(&one)
+                )
+                .unwrap(),
+            BTreeSet::from([base.clone(), one.clone()])
+        );
+        assert_eq!(
+            history
+                .contained(&[one.clone(), side.clone()], &[base.clone()])
+                .unwrap(),
+            BTreeSet::new()
+        );
+        assert_eq!(history.contained(&[one], &[]).unwrap(), BTreeSet::new());
+    }
+
+    #[test]
     fn a_range_lists_parents_annotations_and_the_commit_copied_from() {
         let tmp = crate::tempdir().unwrap();
         let dir = repo(tmp.path());
@@ -986,7 +1123,9 @@ mod tests {
             ],
         );
         let history = GitHistory::new(&shallow, &shallow.join(".git"));
-        history.file(ContentAt::Commit(&tip), "f").unwrap();
+        history
+            .file_in_each(&[ContentAt::Commit(&tip)], "f")
+            .unwrap();
         assert!(history.memo.lock().unwrap().files.is_empty());
     }
 

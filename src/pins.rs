@@ -74,20 +74,23 @@ fn live_pins_of(
             .store(&*vcs, &dir)
             .map(|view| view.branch_tips())
             .with_context(|| format!("projects/{project}: could not list its branches"))?;
-        for branch in tips {
-            let read = views
-                .store_handle(&*vcs, &dir)
-                .and_then(|store| store.history().text(branch.tip.id(), LockFile::FILE_NAME));
-            let text = match read {
-                Ok(Some(text)) => text,
-                Ok(None) => continue,
-                Err(e) => {
-                    return Err(anyhow::Error::new(e).context(format!(
-                        "projects/{project}: could not read the lock at {}",
-                        branch.label
-                    )))
-                }
+        let at: Vec<crate::vcs::ContentAt<'_>> =
+            tips.iter().map(|branch| branch.tip.id().into()).collect();
+        let texts = views
+            .store_handle(&*vcs, &dir)
+            .and_then(|store| store.history().file_in_each(&at, LockFile::FILE_NAME))
+            .with_context(|| format!("projects/{project}: could not read its branches' locks"))?;
+        for (branch, text) in tips.iter().zip(texts) {
+            let Some(text) = text else {
+                continue;
             };
+            let text = String::from_utf8(text).map_err(|_| {
+                anyhow::anyhow!(
+                    "projects/{project}: could not read the lock at {}: {} is not UTF-8",
+                    branch.label,
+                    LockFile::FILE_NAME
+                )
+            })?;
             let Ok(lock) = LockFile::from_json_str(&text) else {
                 continue;
             };
@@ -129,17 +132,47 @@ pub(crate) enum Standing {
     Unpinned(Beyond),
 }
 
-fn reached_by(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    commit: &CommitId,
-    pin: &CommitId,
-) -> bool {
-    views
-        .store_handle(vcs, dir)
-        .and_then(|store| store.history().is_ancestor(commit, pin))
-        .unwrap_or(false)
+/// Which commits of `live` contain a commit of `beyond`, and which commits
+/// of `beyond` one of them contains. `base` must contain none of `beyond`.
+fn holding(
+    history: &dyn crate::vcs::History,
+    live: &BTreeSet<CommitId>,
+    beyond: &BTreeSet<CommitId>,
+    base: &CommitId,
+) -> Result<(BTreeSet<CommitId>, BTreeSet<CommitId>), crate::vcs::VcsError> {
+    if live.is_empty() || beyond.is_empty() {
+        return Ok((BTreeSet::new(), BTreeSet::new()));
+    }
+    let held: Vec<CommitId> = history
+        .held(&live.iter().cloned().collect::<Vec<_>>())?
+        .into_iter()
+        .collect();
+    if held.is_empty() {
+        return Ok((BTreeSet::new(), BTreeSet::new()));
+    }
+    let walked = history.commits(&crate::vcs::Range {
+        to: held.clone(),
+        excluding: vec![base.clone()],
+        ..crate::vcs::Range::default()
+    })?;
+    let mut reaches: BTreeMap<&CommitId, bool> = BTreeMap::new();
+    for commit in walked.iter().rev() {
+        let through_parent = commit
+            .parents
+            .iter()
+            .any(|parent| reaches.get(parent).copied().unwrap_or(false));
+        reaches.insert(&commit.id, beyond.contains(&commit.id) || through_parent);
+    }
+    let pins = held
+        .into_iter()
+        .filter(|pin| reaches.get(pin).copied().unwrap_or(false))
+        .collect();
+    let held_beyond = beyond
+        .iter()
+        .filter(|commit| reaches.contains_key(commit))
+        .cloned()
+        .collect();
+    Ok((pins, held_beyond))
 }
 
 /// Where `head` stands to `pin`, `live` being the live pins of this member.
@@ -166,19 +199,18 @@ pub(crate) fn standing(
                 let range = views.store(vcs, dir)?.unpushed_beyond(head.id(), pin.id());
                 let unpushed = crate::vcs::summaries(store.history().commits(&range)?);
                 let any_unpushed = !unpushed.is_empty();
-                let mut unpinned = Vec::new();
-                let mut held_by = BTreeSet::new();
-                for commit in unpushed {
-                    let holding: Vec<&LivePin> = live
-                        .iter()
-                        .filter(|p| reached_by(vcs, views, dir, &commit.id, &p.commit))
-                        .collect();
-                    if holding.is_empty() {
-                        unpinned.push(commit);
-                    } else {
-                        held_by.extend(holding.iter().map(|p| p.held_by.clone()));
-                    }
-                }
+                let beyond: BTreeSet<CommitId> = unpushed.iter().map(|c| c.id.clone()).collect();
+                let pins: BTreeSet<CommitId> = live.iter().map(|p| p.commit.clone()).collect();
+                let (holding, pinned) = holding(store.history(), &pins, &beyond, pin.id())?;
+                let unpinned: Vec<CommitSummary> = unpushed
+                    .into_iter()
+                    .filter(|commit| !pinned.contains(&commit.id))
+                    .collect();
+                let held_by: BTreeSet<String> = live
+                    .iter()
+                    .filter(|p| holding.contains(&p.commit))
+                    .map(|p| p.held_by.clone())
+                    .collect();
                 let beyond = Beyond {
                     unpinned,
                     held_by: held_by.into_iter().collect(),
@@ -655,6 +687,10 @@ pub(crate) fn stranded_by_dropping(
     stranded(vcs, views, dir, live, &was, &left, |_| false)
 }
 
+fn ids<'a>(tips: impl IntoIterator<Item = &'a ResolvedRevisionId>) -> Vec<CommitId> {
+    tips.into_iter().map(|tip| tip.id().clone()).collect()
+}
+
 /// What still reaches commits once a change is made.
 struct Left {
     /// Each branch's tip, and whether it is remote-tracking.
@@ -677,44 +713,36 @@ fn stranded(
     for pin in live.iter().filter(|pin| !exempt(pin)) {
         by_commit.entry(&pin.commit).or_default().push(pin);
     }
+    if by_commit.is_empty() {
+        return Ok(Vec::new());
+    }
+    let store = views.store_handle(vcs, dir)?;
+    let history = store.history();
+    let asked: Vec<CommitId> = by_commit.keys().map(|commit| (*commit).clone()).collect();
+    let pinned: Vec<CommitId> = history.held(&asked)?.into_iter().collect();
+    let judged: Vec<CommitId> = history.contained(&pinned, &ids(was))?.into_iter().collect();
+    let by_ref = history.contained(&judged, &ids(left.refs.iter().map(|(_, tip)| tip)))?;
+    let by_remote = match left.remote_change {
+        true => {
+            let remote = left.refs.iter().filter(|(remote, _)| *remote);
+            history.contained(&judged, &ids(remote.map(|(_, tip)| tip)))?
+        }
+        false => BTreeSet::new(),
+    };
+    let unreferenced: Vec<CommitId> = judged
+        .iter()
+        .filter(|commit| !by_ref.contains(*commit))
+        .cloned()
+        .collect();
+    let by_backup = history.contained(&unreferenced, &ids(&left.backups))?;
     let mut stranded = Vec::new();
     for (commit, holders) in by_commit {
-        let store = views.store_handle(vcs, dir)?;
-        let Some(pinned) = views
-            .handle(vcs, dir)?
-            .resolve_spelled(&Spelled::in_lock(commit.as_str()))?
-        else {
-            continue;
-        };
-        let reaches = |tip: &ResolvedRevisionId| store.history().is_ancestor(pinned.id(), tip.id());
-        let mut reached_by_change = false;
-        for tip in was {
-            if reaches(tip)? {
-                reached_by_change = true;
-                break;
-            }
-        }
-        if !reached_by_change {
+        if !judged.contains(commit) {
             continue;
         }
-        let mut by_any = false;
-        let mut by_remote = false;
-        for (remote, tip) in &left.refs {
-            if reaches(tip)? {
-                by_any = true;
-                by_remote |= *remote;
-            }
-        }
-        if !by_any {
-            for tip in &left.backups {
-                if reaches(tip)? {
-                    by_any = true;
-                    break;
-                }
-            }
-        }
+        let by_any = by_ref.contains(commit) || by_backup.contains(commit);
         let remote_clause = left.remote_change && holders.iter().any(|pin| pin.branch.is_remote());
-        if !by_any || (remote_clause && !by_remote) {
+        if !by_any || (remote_clause && !by_remote.contains(commit)) {
             let mut held_by: Vec<String> = holders.iter().map(|pin| pin.held_by.clone()).collect();
             held_by.sort();
             held_by.dedup();

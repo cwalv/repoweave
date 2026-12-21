@@ -6,6 +6,7 @@
 
 use super::{CommitId, CommittedFile, DerivedContentPolicy, PatchEquivalents, TreeId, VcsError};
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 pub trait History: Send + Sync {
     /// How `a` stands to `b` by ancestry.
@@ -19,9 +20,16 @@ pub trait History: Send + Sync {
     /// a parent of.
     fn commits(&self, range: &Range) -> Result<Vec<CommitInfo>, VcsError>;
 
-    /// The bytes of `path` in the tree `at` names; `None` where that tree
-    /// holds no file there.
-    fn file(&self, at: ContentAt<'_>, path: &str) -> Result<Option<Vec<u8>>, VcsError>;
+    /// The bytes of `path` in each tree `at` names, in the order asked;
+    /// `None` where that tree holds no file there.
+    fn file_in_each(
+        &self,
+        at: &[ContentAt<'_>],
+        path: &str,
+    ) -> Result<Vec<Option<Vec<u8>>>, VcsError>;
+
+    /// Those of `of` that name a commit this store holds.
+    fn held(&self, of: &[CommitId]) -> Result<BTreeSet<CommitId>, VcsError>;
 
     /// Every file of `at`'s tree.
     fn files(&self, at: &CommitId) -> Result<Vec<CommittedFile>, VcsError>;
@@ -330,7 +338,38 @@ impl dyn History + '_ {
             .collect())
     }
 
-    /// [`History::file`] as text.
+    /// The bytes of `path` in the tree `at` names; `None` where that tree
+    /// holds no file there.
+    pub fn file(&self, at: ContentAt<'_>, path: &str) -> Result<Option<Vec<u8>>, VcsError> {
+        Ok(self.file_in_each(&[at], path)?.pop().flatten())
+    }
+
+    /// Those of `of` that a commit of `tips` is or has in its history.
+    pub fn contained(
+        &self,
+        of: &[CommitId],
+        tips: &[CommitId],
+    ) -> Result<BTreeSet<CommitId>, VcsError> {
+        if of.is_empty() || tips.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let outside: BTreeSet<CommitId> = self
+            .commits(&Range {
+                to: of.to_vec(),
+                excluding: tips.to_vec(),
+                ..Range::default()
+            })?
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        Ok(of
+            .iter()
+            .filter(|commit| !outside.contains(commit))
+            .cloned()
+            .collect())
+    }
+
+    /// [`Self::file`] as text.
     pub fn text<'a>(
         &self,
         at: impl Into<ContentAt<'a>>,

@@ -2,10 +2,11 @@
 //! [`StoreView`] fills, asked of a store's [`History`](super::History).
 
 use super::{
-    CommitId, CommitInfo, CommitSummary, HeldAlone, HeldKind, Named, OtherKind, Range, RawRefName,
-    RemoteHandle, RemoteTracking, RestorePointMark, SavepointEntry, Store, StoreView, VcsError,
+    CommitId, CommitInfo, CommitSummary, HeldAlone, HeldKind, ListedBackup, Named, OtherKind,
+    Range, RawRefName, RemoteHandle, RemoteTracking, RestorePointMark, SavepointEntry, Store,
+    StoreView, VcsError,
 };
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 impl StoreView {
     /// The tip of every remote's copy of every branch, as last fetched.
@@ -222,6 +223,70 @@ pub fn reached_by_no_branch(
 ) -> Result<Vec<CommitSummary>, VcsError> {
     let range = view.reached_by_no_branch(tip, remote_tracking);
     Ok(summaries(store.history().commits(&range)?))
+}
+
+/// Every restore point of `view`, each with the commits it reaches that no
+/// branch reaches, nor, where they count, any remote's copy of one; read
+/// from `store` in one walk.
+pub fn listed_backups(
+    store: &Store,
+    view: &StoreView,
+    remote_tracking: RemoteTracking,
+) -> Result<Vec<ListedBackup>, VcsError> {
+    let tips: BTreeSet<CommitId> = view
+        .kept
+        .backups
+        .iter()
+        .map(|backup| backup.tip.id().clone())
+        .collect();
+    let Some(first) = tips.first() else {
+        return Ok(Vec::new());
+    };
+    let mut range = view.reached_by_no_branch(first, remote_tracking);
+    range.to = tips.into_iter().collect();
+    let walked = store.history().commits(&range)?;
+    let parents: HashMap<&CommitId, &[CommitId]> = walked
+        .iter()
+        .map(|commit| (&commit.id, commit.parents.as_slice()))
+        .collect();
+    let reached_from = |tip: &CommitId| {
+        let mut reached: HashSet<&CommitId> = HashSet::new();
+        let mut next: Vec<&CommitId> = parents
+            .get_key_value(tip)
+            .map(|(id, _)| *id)
+            .into_iter()
+            .collect();
+        while let Some(commit) = next.pop() {
+            if !reached.insert(commit) {
+                continue;
+            }
+            next.extend(
+                parents[commit]
+                    .iter()
+                    .filter_map(|parent| parents.get_key_value(parent).map(|(id, _)| *id)),
+            );
+        }
+        reached
+    };
+    Ok(view
+        .kept
+        .backups
+        .iter()
+        .map(|backup| {
+            let reached = reached_from(backup.tip.id());
+            ListedBackup {
+                backup: backup.clone(),
+                held: walked
+                    .iter()
+                    .filter(|commit| reached.contains(&commit.id))
+                    .map(|commit| CommitSummary {
+                        id: commit.id.clone(),
+                        subject: commit.summary.clone(),
+                    })
+                    .collect(),
+            }
+        })
+        .collect())
 }
 
 /// Whether a copy of a branch on `remote` reaches `commit`, as last fetched.

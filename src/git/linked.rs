@@ -177,6 +177,7 @@ fn registration(dir: &Path, holds: Option<RawRefName>, at: Option<CommitId>) -> 
         at,
         gone: false,
         home: false,
+        private_dir: super::git_dir_link(dir).map(|link| link.git_dir().to_path_buf()),
     }
 }
 

@@ -690,6 +690,14 @@ pub enum GitDirLink {
     Linked(PathBuf),
 }
 
+impl GitDirLink {
+    pub fn git_dir(&self) -> &Path {
+        match self {
+            GitDirLink::Owned(dir) | GitDirLink::Linked(dir) => dir,
+        }
+    }
+}
+
 /// Resolve the `.git` entry at `dir` to the git directory it names.
 ///
 /// Purely lexical past reading the entry itself — the named directory is not

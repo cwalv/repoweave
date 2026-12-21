@@ -2806,22 +2806,23 @@ fn reached_once_restored(
                     })
                 })
     };
-    let at = ResolvedRevisionId::from(at.clone());
-    let reached = views
+    let others: Vec<CommitId> = views
         .store(vcs, dir)
         .map(|view| view.branch_tips())
         .map_err(|e| format!("{e:#}"))?
         .into_iter()
         .filter(|other| other.label != branch.as_str())
         .filter(|other| !moved(&RawRefName::new(other.label.clone())))
-        .map(|other| other.tip)
-        .chain(restored.to.iter().cloned().map(ResolvedRevisionId::from))
-        .any(|other| {
-            views
-                .store_handle(vcs, dir)
-                .and_then(|store| store.history().is_ancestor(at.id(), other.id()))
-                .unwrap_or(false)
-        });
+        .map(|other| other.tip.id().clone())
+        .chain(restored.to.iter().cloned())
+        .collect();
+    let reached = views
+        .store_handle(vcs, dir)
+        .and_then(|store| {
+            let held: Vec<CommitId> = store.history().held(&others)?.into_iter().collect();
+            store.history().contained(std::slice::from_ref(at), &held)
+        })
+        .is_ok_and(|contained| !contained.is_empty());
     if reached {
         Ok(())
     } else {

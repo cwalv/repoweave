@@ -362,6 +362,7 @@ mod tests {
     use crate::op_state::SavepointKey;
     use crate::vcs::ListedBackup;
     use crate::vcs::{Attribution, Vcs, VerifiedRestoreOutcome};
+    use std::collections::BTreeMap;
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = super::super::git_command()
@@ -544,6 +545,48 @@ mod tests {
             "the one commit no branch reaches"
         );
         assert_eq!(alone[0].held[0].subject, "work");
+    }
+
+    #[test]
+    fn restore_points_listed_together_each_hold_only_what_they_reach() {
+        let p = repo();
+        git(p.path(), &["checkout", "-q", "-b", "feature"]);
+        let shared = commit(p.path(), "shared");
+        let left = commit(p.path(), "left");
+        git(
+            p.path(),
+            &["checkout", "-q", "-b", "other", shared.id().as_str()],
+        );
+        let right = commit(p.path(), "right");
+        GitVcs::write_backup_ref(p.path(), &feature("feature"), &left, None).unwrap();
+        GitVcs::write_backup_ref(p.path(), &feature("other"), &right, None).unwrap();
+        GitVcs::write_backup_ref(p.path(), &feature("again"), &shared, None).unwrap();
+        git(p.path(), &["checkout", "-q", "main"]);
+        git(p.path(), &["branch", "-D", "feature", "other"]);
+
+        let held: BTreeMap<String, Vec<String>> = listed(p.path())
+            .into_iter()
+            .map(|entry| {
+                (
+                    entry.backup.tip.id().short().to_owned(),
+                    entry.held.into_iter().map(|c| c.subject).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            held,
+            BTreeMap::from([
+                (
+                    left.id().short().to_owned(),
+                    vec!["left".to_owned(), "shared".to_owned()]
+                ),
+                (
+                    right.id().short().to_owned(),
+                    vec!["right".to_owned(), "shared".to_owned()]
+                ),
+                (shared.id().short().to_owned(), vec!["shared".to_owned()]),
+            ])
+        );
     }
 
     #[test]

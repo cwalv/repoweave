@@ -550,12 +550,16 @@ impl crate::vcs::History for FakeHistory {
         unsupported("commits")
     }
 
-    fn file(
+    fn file_in_each(
         &self,
-        _at: crate::vcs::ContentAt<'_>,
+        _at: &[crate::vcs::ContentAt<'_>],
         _path: &str,
-    ) -> Result<Option<Vec<u8>>, VcsError> {
-        unsupported("file")
+    ) -> Result<Vec<Option<Vec<u8>>>, VcsError> {
+        unsupported("file_in_each")
+    }
+
+    fn held(&self, _of: &[CommitId]) -> Result<BTreeSet<CommitId>, VcsError> {
+        unsupported("held")
     }
 
     fn files(&self, _at: &CommitId) -> Result<Vec<CommittedFile>, VcsError> {
