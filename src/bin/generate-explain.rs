@@ -5967,7 +5967,7 @@ mod tests {
                        | `pin` | `unmerged` | before anything moves |\n";
         let refused = render_refusals(by_hand, "land").unwrap_err().to_string();
         assert!(refused.contains("by hand"), "{refused}");
-        let unnamed = render_refusals("{{REFUSALS}}\n", "fetch")
+        let unnamed = render_refusals("{{REFUSALS}}\n", "completions")
             .unwrap_err()
             .to_string();
         assert!(unnamed.contains("no state's row names"), "{unnamed}");
