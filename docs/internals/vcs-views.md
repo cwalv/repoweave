@@ -176,8 +176,8 @@ settings, so it is printed and never judged, and never memoized.
 - The git backend reads with `GIT_NO_REPLACE_OBJECTS=1`, and rwv never writes
   replace refs. A shallow store's memo is dropped on every fetch, since a fetch
   can deepen it.
-- `display_names` and `resolve` are not history: display names are read when
-  display code asks and never kept, and a spelling is read where the operator
+- `display_names` and `resolve` are not history: display names are answered
+  from the `StoreView` the verb holds, and a spelling is read where the operator
   stands.
 
 ## Freshness: what core may assume

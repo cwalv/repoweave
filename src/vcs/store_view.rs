@@ -256,6 +256,9 @@ pub enum Effect {
         copies: BTreeMap<RawRefName, Option<CommitId>>,
     },
     RemoteAdded(RemoteFacts),
+    /// Refs [`StoreView::others`] holds, by full name: each now as given,
+    /// or gone.
+    Others(BTreeMap<String, Option<OtherRef>>),
     /// The checkout at `dir` now holds `branch`, or none.
     Holds {
         dir: PathBuf,
@@ -399,6 +402,18 @@ impl StoreView {
             Effect::RemoteAdded(facts) => {
                 self.remotes.retain(|r| r.handle != facts.handle);
                 self.remotes.push(facts.clone());
+            }
+            Effect::Others(moved) => {
+                for (spelled, now) in moved {
+                    match now {
+                        Some(other) => {
+                            self.others.insert(spelled.clone(), other.clone());
+                        }
+                        None => {
+                            self.others.remove(spelled);
+                        }
+                    }
+                }
             }
             Effect::Holds { dir, branch } => {
                 for reg in &mut self.checkouts {

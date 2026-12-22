@@ -71,10 +71,10 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
 
     fn history(&self) -> &dyn History;
 
-    /// The names display text shows for each of `at`, where the store has
-    /// one: a commit with none is absent. Of several names on one commit, a
-    /// name shaped like a release wins. Read when asked, never kept.
-    fn display_names(&self, at: &[CommitId]) -> Result<BTreeMap<CommitId, String>, VcsError>;
+    /// The names display text shows for each of `at`, where `seen`, a view
+    /// of this store, holds one: a commit with none is absent. Of several
+    /// names on one commit, a name shaped like a release wins.
+    fn display_names(&self, seen: &StoreView, at: &[CommitId]) -> BTreeMap<CommitId, String>;
 
     /// The store as it stands now: read afresh on every call.
     fn view(&self) -> Result<StoreView, VcsError>;

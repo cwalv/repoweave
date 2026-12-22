@@ -3,8 +3,9 @@ use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, On, Publish,
-    RawRefName, RestorePointMark, SavepointDrop, SavepointFiling, Spelled, StoreView, Upstream,
+    BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, Named, On,
+    OtherKind, Publish, RawRefName, RestorePointMark, SavepointDrop, SavepointFiling, Spelled,
+    StoreView, Upstream,
 };
 use crate::vcs::{Checkout, CheckoutOps, Store, StoreId, StoreOps, VcsError};
 use std::collections::{BTreeMap, HashMap};
@@ -42,35 +43,19 @@ impl StoreOps for GitStore {
         &self.history
     }
 
-    fn display_names(&self, at: &[CommitId]) -> Result<BTreeMap<CommitId, String>, VcsError> {
-        if at.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let listing = GitVcs::run_trimmed(
-            [
-                "for-each-ref",
-                "--format=%(objectname) %(*objectname) %(refname:strip=2)",
-                "refs/tags",
-            ],
-            &self.run_in(),
-        )?;
+    fn display_names(&self, seen: &StoreView, at: &[CommitId]) -> BTreeMap<CommitId, String> {
         let mut candidates: BTreeMap<CommitId, Vec<&str>> = BTreeMap::new();
-        for line in listing.lines() {
-            let mut fields = line.splitn(3, ' ');
-            let (Some(object), Some(peeled), Some(name)) =
-                (fields.next(), fields.next(), fields.next())
-            else {
-                continue;
-            };
-            let Ok(commit) = CommitId::parse(if peeled.is_empty() { object } else { peeled })
-            else {
-                continue;
-            };
-            if at.contains(&commit) && !super::is_transient_tag(name) {
-                candidates.entry(commit).or_default().push(name);
+        for tag in seen.others.values().filter(|o| o.kind == OtherKind::Tag) {
+            if let Named::Commit(commit) = &tag.names {
+                if at.contains(commit) && !super::is_transient_tag(&tag.name) {
+                    candidates
+                        .entry(commit.clone())
+                        .or_default()
+                        .push(&tag.name);
+                }
             }
         }
-        Ok(candidates
+        candidates
             .into_iter()
             .map(|(commit, names)| {
                 let chosen = names
@@ -79,7 +64,7 @@ impl StoreOps for GitStore {
                     .unwrap_or(&names[0]);
                 (commit, (*chosen).to_owned())
             })
-            .collect())
+            .collect()
     }
 
     fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError> {

@@ -195,7 +195,7 @@ impl GitVcs {
     /// What each of `refs` names, through any tag, read in one batch: an object
     /// the store lacks is named as missing, never refused, so one broken ref
     /// does not hide the store.
-    fn others(
+    pub(super) fn others(
         run_in: &Path,
         refs: Vec<(String, String)>,
     ) -> Result<BTreeMap<String, OtherRef>, VcsError> {
@@ -1619,6 +1619,62 @@ mod tests {
         let absent = crate::vcs::AbsentRemote::new(RemoteHandle::new("second"), url);
         let (_, added) = store(&clone).add_remote(&absent).unwrap();
         view.apply(&added);
+        assert_eq!(view, GitVcs::store_view(&clone).unwrap());
+    }
+
+    #[test]
+    fn a_fetch_says_which_tags_it_wrote_and_pruned_and_not_those_it_left() {
+        let (tmp, upstream, a, b) = store_with(&[]);
+        git(&upstream, &["tag", "kept", a.as_str()]);
+        let clone = tmp.path().join("clone");
+        git(
+            tmp.path(),
+            &[
+                "clone",
+                "-q",
+                upstream.to_str().unwrap(),
+                clone.to_str().unwrap(),
+            ],
+        );
+        git(&clone, &["config", "fetch.pruneTags", "true"]);
+        git(&clone, &["tag", "local-only", a.as_str()]);
+        git(
+            &upstream,
+            &["tag", "-a", "-m", "fresh", "fresh", b.as_str()],
+        );
+        let mut view = GitVcs::store_view(&clone).unwrap();
+        let (_, fetched) = crate::fetch_claim::FetchClaim::hold(
+            &GitVcs,
+            &crate::views::Views::new(),
+            &clone,
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Superseded::Kept)?),
+        )
+        .unwrap();
+        let Effect::Many(effects) = &fetched else {
+            panic!("{fetched:?}");
+        };
+        let tags: Vec<_> = effects
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Others(tags) => Some(tags),
+                _ => None,
+            })
+            .collect();
+        let [tags] = tags[..] else {
+            panic!("one effect names the tags: {effects:?}");
+        };
+        let said: Vec<(&str, Option<&Named>)> = tags
+            .iter()
+            .map(|(refname, now)| (refname.as_str(), now.as_ref().map(|o| &o.names)))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("refs/tags/fresh", Some(&Named::Commit(b.clone()))),
+                ("refs/tags/local-only", None),
+            ]
+        );
+        view.apply(&fetched);
         assert_eq!(view, GitVcs::store_view(&clone).unwrap());
     }
 

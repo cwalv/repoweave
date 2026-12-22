@@ -43,9 +43,11 @@ the caller read, and says what happened.
   branch became. A leased replacement or a deletion is compared at the lease's or
   the proof's tip.
 - **`fetch`** takes a `FetchClaim`, the proof that no other rwv fetches into the
-  store meanwhile. It updates only remote-tracking branches and prunes what a
-  remote no longer has; no local branch and no checkout moves. A copy whose new tip
-  does not descend from its old one keeps the old tip as a backup marked
+  store meanwhile. It updates remote-tracking branches and the store's tags, and
+  prunes what a remote no longer has (a tag only where the store's own settings
+  say to; git: `fetch.pruneTags`); no local branch and no checkout moves. Its
+  effect names each remote copy and each tag it wrote or pruned. A copy whose new
+  tip does not descend from its old one keeps the old tip as a backup marked
   `Superseded`.
 - **`write_commit`** writes one commit and moves no ref. A branch takes it by
   `move_branch` or by a bring. `compose_rewrites` folds core's own rewrite of an

@@ -89,12 +89,13 @@ fn has_uncommitted_changes_untracked_file() {
 
 fn display_name_of_head(p: &std::path::Path) -> Option<String> {
     let vcs = git_vcs();
-    let head = repoweave::views::Views::new().head(&*vcs, p).unwrap();
+    let views = repoweave::views::Views::new();
+    let head = views.head(&*vcs, p).unwrap();
+    let seen = views.store(&*vcs, p).unwrap();
     vcs.open(p)
         .unwrap()
         .store()
-        .display_names(std::slice::from_ref(head.id()))
-        .unwrap()
+        .display_names(&seen, std::slice::from_ref(head.id()))
         .remove(head.id())
 }
 

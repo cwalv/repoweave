@@ -168,10 +168,11 @@ impl Views {
     /// its store has one. For printing only: a name can move, the id cannot.
     pub fn named_head(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
         let head = self.head(vcs, dir)?;
+        let seen = self.store(vcs, dir)?;
         let name = self
             .handle(vcs, dir)?
             .store()
-            .display_names(std::slice::from_ref(head.id()))?
+            .display_names(&seen, std::slice::from_ref(head.id()))
             .remove(head.id());
         Ok(ResolvedRevisionId::from_canonical(head.id().clone(), name))
     }

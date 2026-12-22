@@ -247,7 +247,7 @@ impl crate::vcs::StoreOps for FakeStore {
         &self.history
     }
 
-    fn display_names(&self, _at: &[CommitId]) -> Result<BTreeMap<CommitId, String>, VcsError> {
+    fn display_names(&self, _seen: &StoreView, _at: &[CommitId]) -> BTreeMap<CommitId, String> {
         unsupported("display_names")
     }
 

@@ -1943,31 +1943,58 @@ impl GitVcs {
         }
     }
 
-    /// Every remote-tracking branch of `repo`, remote-qualified, at its tip.
-    /// A remote's `HEAD` is a symbolic ref that follows a branch, not a branch.
-    fn remote_tracking_tips(repo: &Path) -> Result<BTreeMap<String, String>, VcsError> {
+    /// The refs a pruning fetch writes, at their tips: every remote-tracking
+    /// branch, remote-qualified, and every tag, by its full name. A remote's
+    /// `HEAD` is a symbolic ref that follows a branch, not a branch.
+    fn fetched_refs(repo: &Path) -> Result<FetchedRefs, VcsError> {
         let listing = Self::run(
             [
                 "for-each-ref",
                 "--format=%(objectname) %(refname) %(symref)",
                 "refs/remotes/",
+                "refs/tags/",
             ],
             repo,
         )?;
-        Ok(listing
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                let (tip, refname) = (fields.next()?, fields.next()?);
-                if fields.next().is_some() {
-                    return None;
-                }
-                Some((
-                    refname.strip_prefix("refs/remotes/")?.to_owned(),
-                    tip.to_owned(),
-                ))
-            })
-            .collect())
+        let mut fetched = FetchedRefs::default();
+        for line in listing.lines() {
+            let mut fields = line.split_whitespace();
+            let (Some(tip), Some(refname), None) = (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if let Some(copy) = refname.strip_prefix("refs/remotes/") {
+                fetched.copies.insert(copy.to_owned(), tip.to_owned());
+            } else {
+                fetched.tags.insert(refname.to_owned(), tip.to_owned());
+            }
+        }
+        Ok(fetched)
+    }
+
+    /// The tags `after` holds that `before` did not hold at the same tip, as
+    /// they now stand, and those it no longer holds.
+    fn moved_tags(
+        repo: &Path,
+        before: &FetchedRefs,
+        after: &FetchedRefs,
+    ) -> Result<BTreeMap<String, Option<crate::vcs::OtherRef>>, VcsError> {
+        let moved: Vec<(String, String)> = after
+            .tags
+            .iter()
+            .filter(|(refname, tip)| before.tags.get(*refname) != Some(*tip))
+            .map(|(refname, tip)| (refname.clone(), tip.clone()))
+            .collect();
+        let mut tags: BTreeMap<String, Option<crate::vcs::OtherRef>> = before
+            .tags
+            .keys()
+            .filter(|refname| !after.tags.contains_key(*refname))
+            .map(|refname| (refname.clone(), None))
+            .collect();
+        for (refname, now) in Self::others(repo, moved)? {
+            tags.insert(refname, Some(now));
+        }
+        Ok(tags)
     }
 
     /// Whether `to` descends from `from`, both read as commit ids in `repo`.
@@ -2007,7 +2034,7 @@ impl GitVcs {
     ) -> Result<(PruningFetch, crate::vcs::Effect), VcsError> {
         let repo = Self::work_dir_for_store(repo);
         let repo = repo.as_path();
-        let before = Self::remote_tracking_tips(repo)?;
+        let before = Self::fetched_refs(repo)?;
         let mut log = String::new();
         let mut unconfirmed = Vec::new();
         let mut fetched = Vec::new();
@@ -2041,19 +2068,19 @@ impl GitVcs {
                 Err(e) => return Err(e),
             }
         }
-        let after = Self::remote_tracking_tips(repo)?;
+        let after = Self::fetched_refs(repo)?;
         let mut moved: Vec<(&String, Option<&String>)> = Vec::new();
         let mut rewound: Vec<(&String, &String, &String)> = Vec::new();
-        for (branch, to) in &after {
-            match before.get(branch) {
+        for (branch, to) in &after.copies {
+            match before.copies.get(branch) {
                 Some(from) if from == to => continue,
                 Some(from) => rewound.push((branch, from, to)),
                 None => {}
             }
             moved.push((branch, Some(to)));
         }
-        for branch in before.keys() {
-            if !after.contains_key(branch) {
+        for branch in before.copies.keys() {
+            if !after.copies.contains_key(branch) {
                 moved.push((branch, None));
             }
         }
@@ -2082,6 +2109,17 @@ impl GitVcs {
                 copies,
             })
             .collect();
+        match Self::moved_tags(repo, &before, &after) {
+            Ok(tags) if tags.is_empty() => {}
+            Ok(tags) => kept.push(crate::vcs::Effect::Others(tags)),
+            Err(cause) => {
+                return Err(VcsError::after_write(
+                    repo,
+                    crate::vcs::Effect::Many(kept),
+                    cause,
+                ))
+            }
+        }
         if superseded == crate::vcs::Superseded::Kept {
             for (branch, from, to) in rewound {
                 let backup = Self::descends(repo, from, to).and_then(|descends| match descends {
@@ -2454,6 +2492,13 @@ impl Absent {
 
 /// True for the ref-spaces rwv keeps its own bookkeeping in, when they surface
 /// as tag names: they must not be chosen as a lock's symbolic name.
+/// The refs a pruning fetch writes, read before or after it.
+#[derive(Default)]
+struct FetchedRefs {
+    copies: BTreeMap<String, String>,
+    tags: BTreeMap<String, String>,
+}
+
 fn is_transient_tag(tag: &str) -> bool {
     let tag = tag.strip_prefix("refs/").unwrap_or(tag);
     RwvRef::ALL
