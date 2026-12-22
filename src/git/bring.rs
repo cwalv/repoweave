@@ -3877,6 +3877,13 @@ mod tests {
             1,
             "a git step forces the bytes of the marker naming its group and nothing else"
         );
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            let on_disk: super::bracket::Marker =
+                serde_json::from_slice(&std::fs::read(at.private_dir.join("rwv-marker")).unwrap())
+                    .unwrap();
+            assert!(on_disk.group.is_some() && on_disk.group_born.is_some());
+        }
         assert!(
             bracket.marker().unwrap().group.is_none(),
             "cleared after exit"

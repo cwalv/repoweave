@@ -162,6 +162,11 @@ pub(super) struct Marker {
     /// The process group (Unix) or process (Windows) of the VCS process the
     /// write runs, named before that process runs the VCS.
     pub(super) group: Option<u32>,
+    /// What [`process_birth`] read of the group's leader when `group` was
+    /// named: a number alone is reused once its process is gone. Absent where
+    /// the platform reads none, and in a marker written before this field.
+    #[serde(default)]
+    pub(super) group_born: Option<String>,
     pub(super) recovering: Option<RecoverHow>,
     pub(super) failed: Option<StepFailed>,
 }
@@ -183,9 +188,27 @@ impl Marker {
             phase: 0,
             progress: None,
             group: None,
+            group_born: None,
             recovering: None,
             failed: None,
         }
+    }
+
+    fn name_group(&mut self, pgid: u32) {
+        self.group = Some(pgid);
+        self.group_born = process_birth(pgid);
+    }
+
+    fn clear_group(&mut self) {
+        self.group = None;
+        self.group_born = None;
+    }
+
+    /// The group the marker names, if its leader is the process that was
+    /// named and still leads it.
+    fn group_running(&self) -> Option<u32> {
+        self.group
+            .filter(|g| group_leader_runs(*g, self.group_born.as_deref()))
     }
 
     fn holder(&self) -> Holder {
@@ -492,7 +515,7 @@ pub(super) fn observe(private_dir: &Path) -> (Option<Interrupted>, Option<Busy>)
             }),
         );
     }
-    if let Some(group) = marker.group.filter(|g| group_leader_runs(*g)) {
+    if let Some(group) = marker.group_running() {
         return (
             None,
             Some(Busy {
@@ -512,20 +535,68 @@ fn try_hold_shared(file: &liveness::LockedFile, path: &Path) -> liveness::Hold {
     liveness::try_hold_shared(file, path)
 }
 
-/// Whether the process that leads group `pgid` still runs and still leads it.
+/// Whether the process that leads group `pgid` still runs, still leads it,
+/// and is the process `born` was read from. Without `born` the number alone
+/// decides, and a process that leads its own group under a reused number reads
+/// as the group.
 #[cfg(unix)]
-pub(super) fn group_leader_runs(pgid: u32) -> bool {
+pub(super) fn group_leader_runs(pgid: u32, born: Option<&str>) -> bool {
     let Ok(pid) = i32::try_from(pgid) else {
         return false;
     };
     let pid = nix::unistd::Pid::from_raw(pid);
     nix::unistd::getpgid(Some(pid)) == Ok(pid)
+        && born.is_none_or(|born| process_birth(pgid).is_some_and(|now| now == born))
+}
+
+/// What identifies the process `pid` among every process that will hold that
+/// number: on Linux its start time since boot beside the boot's id, on macOS
+/// the second and microsecond it started. Other Unixes read none, so a marker
+/// there names its group by number alone.
+#[cfg(target_os = "linux")]
+pub(super) fn process_birth(pid: u32) -> Option<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_name = &stat[stat.rfind(')')? + 1..];
+    let started = after_name.split_whitespace().nth(19)?;
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(format!("{}:{started}", boot.trim()))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn process_birth(pid: u32) -> Option<String> {
+    let mut info = std::mem::MaybeUninit::<nix::libc::proc_bsdinfo>::zeroed();
+    let size = std::mem::size_of::<nix::libc::proc_bsdinfo>() as i32;
+    // SAFETY: `info` is a writable buffer of `size` bytes, which is all
+    // proc_pidinfo writes.
+    let read = unsafe {
+        nix::libc::proc_pidinfo(
+            i32::try_from(pid).ok()?,
+            nix::libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if read != size {
+        return None;
+    }
+    // SAFETY: proc_pidinfo filled the whole structure.
+    let info = unsafe { info.assume_init() };
+    Some(format!(
+        "{}.{}",
+        info.pbi_start_tvsec, info.pbi_start_tvusec
+    ))
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+pub(super) fn process_birth(_pid: u32) -> Option<String> {
+    None
 }
 
 /// On Windows the VCS process runs in a job that dies with rwv, so nothing it
 /// started outlives a killed rwv: the hold alone decides.
 #[cfg(not(unix))]
-pub(super) fn group_leader_runs(_pgid: u32) -> bool {
+pub(super) fn group_leader_runs(_pgid: u32, _born: Option<&str>) -> bool {
     false
 }
 
@@ -612,7 +683,7 @@ impl Bracket {
         let Some(mut marker) = read_marker(private_dir)? else {
             return Ok(None);
         };
-        if let Some(group) = marker.group.filter(|g| group_leader_runs(*g)) {
+        if let Some(group) = marker.group_running() {
             return Err(refused(
                 dir,
                 Why::Busy(BusyBy::LeftRunning {
@@ -623,7 +694,7 @@ impl Bracket {
         }
         marker.holder = liveness::holder_body();
         marker.recovering = Some(how);
-        marker.group = None;
+        marker.clear_group();
         let mut bracket = Self {
             dir: dir.to_path_buf(),
             private_dir: private_dir.to_path_buf(),
@@ -715,7 +786,7 @@ impl Bracket {
         let kill_marker = super::integrate::test_kill_marker(&dir);
         let out = led::run(command, input, kill_marker, |group| {
             let mut marker = self.marker.clone().expect("a marker is published");
-            marker.group = Some(group);
+            marker.name_group(group);
             self.publish_as(marker, true)
         })
         .map_err(|e| match e {
@@ -725,7 +796,10 @@ impl Bracket {
             ),
             led::Failed::Vcs(e) => e,
         })?;
-        self.marker.as_mut().expect("a marker is published").group = None;
+        self.marker
+            .as_mut()
+            .expect("a marker is published")
+            .clear_group();
         Ok(out)
     }
 
@@ -1120,6 +1194,65 @@ mod led {
 #[cfg(all(test, unix))]
 mod tests {
     use super::led;
+
+    #[cfg(unix)]
+    fn a_group_leader() -> std::process::Child {
+        use std::os::unix::process::CommandExt;
+        std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_group_leader_whose_birth_differs_from_the_one_named_is_gone() {
+        let mut leader = a_group_leader();
+        let pgid = leader.id();
+        let born = super::process_birth(pgid).expect("this platform reads a birth");
+        assert!(super::group_leader_runs(pgid, Some(&born)));
+        assert!(!super::group_leader_runs(pgid, Some("another-birth")));
+        assert!(
+            super::group_leader_runs(pgid, None),
+            "a marker with no birth is judged by the number alone"
+        );
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        assert!(!super::group_leader_runs(pgid, Some(&born)));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_marker_naming_a_reused_group_reads_interrupted_not_busy() {
+        let mut leader = a_group_leader();
+        let dir = crate::tempdir().unwrap();
+        let private = dir.path().to_path_buf();
+        let mut marker = super::Marker::new(
+            crate::vcs::Operation::Advance,
+            None,
+            super::Standpoint {
+                on: None,
+                tip: None,
+            },
+            super::Intent::Detach {
+                at: crate::vcs::CommitId::parse(&"0".repeat(40)).unwrap(),
+            },
+        );
+        marker.holder = "pid 4294967295 host nowhere".to_owned();
+        marker.name_group(leader.id());
+        super::write_marker(&private, &marker, false).unwrap();
+        let (interrupted, busy) = super::observe(&private);
+        assert!(interrupted.is_none(), "the group's own leader runs");
+        assert!(busy.is_some());
+        marker.group_born = Some("another-birth".to_owned());
+        super::write_marker(&private, &marker, false).unwrap();
+        let (interrupted, busy) = super::observe(&private);
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        assert!(busy.is_none(), "a reused number read as a write running");
+        assert!(interrupted.is_some());
+    }
 
     /// A hold let go while a child another thread started sits between its
     /// fork and its exec, holding a copy of the hold's description, is free
