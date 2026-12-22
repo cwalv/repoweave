@@ -1,5 +1,5 @@
-//! `build.rs` pins `cargo:rerun-if-changed` on the repo's HEAD and refs so a
-//! dev build's embedded `git describe` tracks the checkout. In a `git
+//! `build.rs` pins `cargo:rerun-if-changed` on the checkout's own describe
+//! inputs so a dev build's embedded `git describe` tracks the checkout. In a `git
 //! worktree` checkout `.git` is a file, not a directory, so a path assumed
 //! relative to the crate root can name nothing on disk — and cargo treats a
 //! missing `rerun-if-changed` path as permanently dirty, not as "unwatched".
@@ -106,6 +106,40 @@ fn build_script_rerun_survives_a_worktree_checkout() {
         "second build re-ran the build script with no source change — the \
          git rerun-if-changed pin is watching a path that does not exist in \
          this worktree checkout:\n{unchanged_log}"
+    );
+
+    let sibling = root.path().join("sibling");
+    common::git_in(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            sibling.to_str().unwrap(),
+            "-b",
+            "sibling",
+        ],
+    );
+    std::fs::write(sibling.join("sibling-marker"), "").unwrap();
+    common::git_in(&sibling, &["add", "-A"]);
+    common::git_in(
+        &sibling,
+        &["commit", "-q", "-m", "sibling moves its branch"],
+    );
+    common::git_in(&main, &["branch", "elsewhere"]);
+    common::git_in(&main, &["update-ref", "refs/rwv/probe", "HEAD"]);
+    let after_sibling = cargo_build_verbose(&worktree, &target_dir);
+    assert!(
+        after_sibling.status.success(),
+        "post-sibling build failed:\n{}",
+        String::from_utf8_lossy(&after_sibling.stderr)
+    );
+    let after_sibling_log = String::from_utf8_lossy(&after_sibling.stderr);
+    assert!(
+        after_sibling_log.contains("Fresh buildrs-worktree-probe")
+            && !after_sibling_log.contains("build-script-build`"),
+        "a commit, branch or refs/rwv write in a sibling worktree re-ran this \
+         worktree's build script:\n{after_sibling_log}"
     );
 
     std::fs::write(worktree.join("marker"), "").unwrap();
