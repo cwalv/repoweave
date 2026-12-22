@@ -3092,10 +3092,13 @@ impl Drop for Hold {
 }
 
 /// Stamps the name a watcher gives its run only once the held stub `cargo`
-/// has started, so a held run reaches its stage before its lock names it.
+/// has started, and a moment after: a held run reaches its stage before its
+/// lock names it, long enough before that a second run started in between
+/// reads the lock unnamed.
 const STUB_DATE_AFTER_HELD_CARGO: &str = "#!/bin/sh\n\
 if [ -n \"${CI_LOCAL_TEST_HOLD_FILE:-}\" ]; then\n\
     while [ -e \"$CI_LOCAL_TEST_HOLD_FILE\" ] && [ ! -e \"$CI_LOCAL_TEST_HOLD_FILE.started\" ]; do sleep 0.01; done\n\
+    sleep 0.2\n\
 fi\n\
 echo '2000-01-01 00:00:00'\n";
 
