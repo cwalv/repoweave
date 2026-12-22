@@ -23,9 +23,8 @@ rwv setup claude --uninstall
 - `--uninstall` removes rwv's hook entries, and any hook group, event or
   `hooks` object that removing them left empty, and leaves every other setting
   as it was: after `rwv setup claude`, it puts the settings back as they stood.
-  It matches a hook by its command containing `rwv prime` or `rwv workweave
-  --claude-hook`, so a hook you registered by hand with such a command, with
-  further arguments say, is removed too; installing matches the whole command,
-  and adds its own entry beside such a hook. With no settings file it prints
+  It removes exactly the entries installing writes, each matched by its whole
+  command under its own event, so a hook you registered by hand, `rwv prime
+  --no-suppress` say, or `rwv prime` under another event, stays. With no settings file it prints
   `No settings.json found — nothing to do.` and exits 0, where installing
   refuses.
