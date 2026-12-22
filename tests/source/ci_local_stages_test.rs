@@ -2707,6 +2707,27 @@ fn a_niceness_that_is_not_one_from_0_to_19_is_refused() {
     }
 }
 
+#[test]
+fn a_tmpfs_size_that_is_not_a_size_is_refused_before_any_stage() {
+    let stub = stub_bin_dir();
+    let fixture = fixture_repo();
+    for named in ["lots", "0", "8GB", "-1g", "1.5g", "g"] {
+        let out = run_ci_local(
+            fixture.path(),
+            stub.path(),
+            &["--stages=fmt"],
+            &[("RWV_GATE_TMPFS", named)],
+        );
+        assert_eq!(out.status.code(), Some(1), "{named:?}");
+        assert!(
+            stderr_of(&out).contains("RWV_GATE_TMPFS must be a size such as 8G"),
+            "{named:?}: {}",
+            stderr_of(&out)
+        );
+        assert!(!stdout_of(&out).contains("STUB_CARGO"), "{named:?}");
+    }
+}
+
 /// The slot queue's knobs are refused rather than ignored: a gate told to
 /// queue that ran unqueued would be a guess at what its caller meant.
 #[test]

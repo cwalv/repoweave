@@ -188,6 +188,18 @@
 # CARGO_HOME and RUSTUP_HOME, and a fresh HOME in the stage's temp dir holding
 # a fixed git identity.
 #
+# RWV_GATE_TMPFS=<size> (digits and one of k, m or g, as mount's size= takes
+# them) backs each suite stage's temp root with a private tmpfs of that size
+# and 2097152 inodes, mounted in the stage's own mount namespace, so the host's
+# /tmp, its inode cap and other sessions are untouched, and the test fixtures
+# write RAM, not the disk. It is never chosen from free memory: unset, the
+# temp root is on disk. It needs the isolation above; where that is off, or the
+# tmpfs cannot be mounted, the run says so in one NOTICE line and uses the
+# disk. tmpfs has no reflink, so a run with it never exercises reflink mode:
+# each stage prints the filesystem its temp root is on, and the full gate
+# without the option, or the release tier, is the run that does. Test homes
+# the run leaves behind fail the stage as on disk.
+#
 # Exits non-zero on the first failure. The windows and apple stages are the
 # exceptions: ci-checks.yml's windows-check job and its macOS run already own
 # that compile and lint truth authoritatively, so a contributor without the
@@ -218,6 +230,22 @@ if [ -z "${TMPDIR:-}" ]; then
     mkdir -p "$TMPDIR"
 fi
 export TMPDIR
+gate_tmpfs="${RWV_GATE_TMPFS:-}"
+if [ -n "$gate_tmpfs" ]; then
+    case "$gate_tmpfs" in
+        [1-9]*[kKmMgG] | [1-9]*[0-9]) ;;
+        *)
+            printf 'RWV_GATE_TMPFS must be a size such as 8G or 4096m, not %s\n' "$gate_tmpfs" >&2
+            exit 1
+            ;;
+    esac
+    case "${gate_tmpfs%[kKmMgG]}" in
+        *[!0-9]*)
+            printf 'RWV_GATE_TMPFS must be a size such as 8G or 4096m, not %s\n' "$gate_tmpfs" >&2
+            exit 1
+            ;;
+    esac
+fi
 gate_tmp_ancestor="$(cd -P "$TMPDIR" && pwd)"
 while :; do
     if [ -d "$gate_tmp_ancestor/projects" ]; then
@@ -696,6 +724,8 @@ outermost_tmpdir() {
 # bind, since a user namespace cannot remount an inherited read-only mount rw.
 unset RWV_GATE_ISOLATED
 gate_isolation=""
+gate_tmpfs_probed=""
+stage_tmpfs_dir=""
 gate_pidns=()
 isolation_home=""
 isolation_dirs=()
@@ -710,8 +740,14 @@ while [ "$1" != -- ]; do
     shift
 done
 shift
+if [ -n "${RWV_GATE_TMPFS_DIR:-}" ]; then
+    mount -t tmpfs -o "size=$RWV_GATE_TMPFS_SIZE,nr_inodes=2097152,mode=0700" tmpfs "$RWV_GATE_TMPFS_DIR"
+fi
 status=0
 unshare -U --map-user="$uid" --map-group="$gid" -- "$@" || status=$?
+if [ -n "${RWV_GATE_TMPFS_DIR:-}" ]; then
+    leaked_test_homes "$RWV_GATE_TMPFS_DIR" || status=1
+fi
 exit "$status"
 '
 
@@ -790,7 +826,7 @@ isolated() {
                     isolation_dirs+=("$dir")
                 done < <(isolation_under_home "$root" "$target" "${CARGO_HOME:-$HOME/.cargo}")
                 probe_isolation() {
-                    unshare -Ur -m ${gate_pidns[@]+"${gate_pidns[@]}"} -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${isolation_dirs[@]+"${isolation_dirs[@]}"} -- true 2>&1
+                    env ${1:+RWV_GATE_TMPFS_DIR="$1" RWV_GATE_TMPFS_SIZE="$gate_tmpfs"} unshare -Ur -m ${gate_pidns[@]+"${gate_pidns[@]}"} -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${isolation_dirs[@]+"${isolation_dirs[@]}"} -- true 2>&1
                 }
                 gate_pidns=(--pid --fork --kill-child --mount-proc)
                 if failed="$(probe_isolation)"; then
@@ -807,12 +843,28 @@ isolated() {
             fi
         fi
     fi
+    if [ -n "$stage_tmpfs_dir" ] && [ -z "$gate_tmpfs_probed" ]; then
+        gate_tmpfs_probed=1
+        if [ "$gate_isolation" != on ]; then
+            printf 'NOTICE: RWV_GATE_TMPFS=%s is off, so the temp root is on disk: it needs gate isolation, which is off\n' "$gate_tmpfs" >&2
+            gate_tmpfs=off
+        elif ! failed="$(probe_isolation "$stage_tmpfs_dir")"; then
+            printf 'NOTICE: RWV_GATE_TMPFS=%s is off, so the temp root is on disk: a tmpfs could not be mounted here: %s\n' "$gate_tmpfs" "${failed%%$'\n'*}" >&2
+            gate_tmpfs=off
+        fi
+    fi
+    [ "$gate_tmpfs" != off ] || stage_tmpfs_dir=""
+    if [ -n "$stage_tmpfs_dir" ]; then
+        printf 'test temp root: private tmpfs, size=%s (no reflink: reflink mode is not exercised by this stage)\n' "$gate_tmpfs"
+    elif [ -d "$scratch/real" ]; then
+        printf 'test temp root: on disk, filesystem %s\n' "$(stat -f -c %T "$scratch/real" 2>/dev/null || stat -f %T "$scratch/real" 2>/dev/null || echo unknown)"
+    fi
     if [ "$gate_isolation" = on ]; then
         binds=(${isolation_dirs[@]+"${isolation_dirs[@]}"})
         while IFS= read -r dir; do
             binds+=("$dir")
         done < <(isolation_under_home "$scratch")
-        unshare -Ur -m ${gate_pidns[@]+"${gate_pidns[@]}"} -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "${stage_cleared[@]}" RWV_GATE_ISOLATED=1 "$@"
+        env ${stage_tmpfs_dir:+RWV_GATE_TMPFS_DIR="$stage_tmpfs_dir" RWV_GATE_TMPFS_SIZE="$gate_tmpfs"} unshare -Ur -m ${gate_pidns[@]+"${gate_pidns[@]}"} -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "${stage_cleared[@]}" RWV_GATE_ISOLATED=1 "$@"
     else
         "${stage_cleared[@]}" "$@"
     fi
@@ -829,6 +881,7 @@ leaked_test_homes() {
     done
     return "$leaked"
 }
+export -f leaked_test_homes
 
 with_symlinked_tmpdir() {
     local base gate_tmp status=0 wrapped=0 original_wrapper had_wrapper="${RUSTC_WRAPPER+set}"
@@ -846,11 +899,16 @@ with_symlinked_tmpdir() {
             ;;
     esac
     mkdir "$gate_tmp/real"
+    stage_tmpfs_dir=""
+    if [ -n "$gate_tmpfs" ] && [ "$gate_tmpfs" != off ]; then
+        stage_tmpfs_dir="$gate_tmp/real"
+    fi
     if ln -s "$gate_tmp/real" "$gate_tmp/link" 2>/dev/null && [ -L "$gate_tmp/link" ]; then
         printf 'TMPDIR=%s (a symlink to %s), RUST_TEST_THREADS=%s\n' "$gate_tmp/link" "$gate_tmp/real" "$RUST_TEST_THREADS"
         TMPDIR="$gate_tmp/link" isolated "$gate_tmp" "$@" || status=$?
         leaked_test_homes "$gate_tmp/real" || status=1
     else
+        stage_tmpfs_dir=""
         printf 'RUST_TEST_THREADS=%s\n' "$RUST_TEST_THREADS"
         printf 'NOTICE: this host made no symlink, so TMPDIR is not behind one: a test comparing a path rwv resolved with one spelled from the raw temp root is unchecked here\n' >&2
         printf 'NOTICE: leaked test homes are unchecked, because the shared temp root %s holds other runs'"'"' homes too\n' "${TMPDIR:-/tmp}" >&2

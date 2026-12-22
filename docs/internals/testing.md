@@ -438,8 +438,19 @@ started; unset, the run keeps the niceness it started with. A gate that should
 yield to others on the host runs at 19, and one whose result others wait on
 runs unset. A value below the niceness the gate starts at is refused, since
 raising priority takes privilege. `RWV_GATE_SLOTS`, `RWV_GATE_LANE` and
-`RWV_GATE_SLOT_DIR` set are refused, naming `RWV_GATE_NICE`. Named tiers split
-the script:
+`RWV_GATE_SLOT_DIR` set are refused, naming `RWV_GATE_NICE`.
+
+`RWV_GATE_TMPFS=<size>` (`8G`, `4096m`) backs each suite stage's test temp root
+with a private tmpfs of that size and 2097152 inodes, mounted in the stage's
+own mount namespace, so the host's `/tmp`, its inode cap and other sessions are
+untouched and the fixtures write RAM, not the disk. It is never chosen from
+free memory. It needs gate isolation; where that is off or the tmpfs cannot be
+mounted, one `NOTICE` line names why and the temp root is on disk. tmpfs has no
+reflink, so a stage with the option never exercises reflink mode: every stage
+prints `test temp root:` with the filesystem it ran on, and the full gate
+without the option, or the release tier, is the run that covers reflink. Test
+homes left behind fail a tmpfs stage as on disk. Named tiers split the
+script:
 
 - `scripts/ci-local.sh --tier=fixup --reuses=<sha>` runs `fmt`, `clippy`,
   `model-build`, `doc` and `drift` and no suite, for a commit that changes
