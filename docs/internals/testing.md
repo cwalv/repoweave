@@ -149,6 +149,33 @@ also selects a file whose name ends in `sync_to_test`; `-E 'test(=<name>)'`
 takes the whole name. nextest does not run doctests, so those go through
 `cargo test --doc`.
 
+### Test kinds
+
+Every test nextest runs is of exactly one kind, and `.config/nextest.toml`
+says which: one profile per kind, named `kind-<kind>`, whose `default-filter`
+selects its tests.
+
+- `unit`: the library, binary and example targets and the `source` binary,
+  in-process tests and structural pins.
+- `contract`: one verb against a fixture, the other area binaries (`docs`,
+  `doctor`, `integrations`, `process`, `sync`, `test_pause_build`, `vcs`,
+  `weave`) but for their `e2e_` modules.
+- `e2e`: a workflow of several verbs, or the docs' recipes run verbatim, the
+  `scenario`, `kill_matrix` and `tool_matrix` binaries and every module whose
+  name starts `e2e_`.
+
+A kind selects by binary and by module prefix, never by a list of tests: a
+new file in an area binary takes the area's kind, and a file that runs a
+workflow end to end takes the `e2e_` prefix. `cargo nextest run --profile
+kind-contract` runs one kind, and `scripts/test-kinds.sh --filter
+unit,contract` prints the filterset of several, for `-E`. The full gate's
+`test-kinds` stage runs `scripts/test-kinds.sh --check` over the suite's
+build, ignored tests included, and fails on a test in no kind (a new binary
+no filter names), a test in two, a kind that selects nothing, and a
+`default-filter` the script reads otherwise than nextest does; it reads each
+as one single-quoted line. The tiers select by binary and stage, not by kind.
+Doctests run outside nextest and belong to no kind.
+
 ### Every test runs in a process of its own, and still owns nothing process-wide
 
 nextest runs each test in a process of its own, a test of one binary beside a
@@ -429,9 +456,10 @@ Gates, scans, and summaries are tested like the code they guard:
 
 `scripts/ci-local.sh` with no argument is the full gate, and it is what CI,
 the release gate and the pre-push hook run. Its stages run lint-first: `fmt`,
-`clippy`, `model-build`, `doc`, `drift`, the two cross-target checks, then the
-suite stages, so a lint or drift red is reported before any suite pass. Gates
-on one host are not queued: each starts at once, and the host shares itself out
+`clippy`, `model-build`, `doc`, `drift`, the two cross-target checks,
+`test-kinds`, then the suite stages, so a lint, drift or kind red is reported
+before any suite pass. Gates on one host are not queued: each starts at once,
+and the host shares itself out
 by niceness. `RWV_GATE_NICE=<n>` (0 to 19) runs the whole run, every process a
 stage starts included, at niceness `n` itself, not `n` steps above where it
 started; unset, the run keeps the niceness it started with. A gate that should
@@ -499,7 +527,7 @@ expiry the script stops its own process group, prints the stage that was
 running and exits 124, a status no stage produces. It needs no `timeout`
 binary. A test that moves itself into a group of its own is outside the cut.
 
-Every stage that runs test code (`test`, `test-ambient-autocrlf`,
+Every stage that runs test code (`test-kinds`, `test`, `test-ambient-autocrlf`,
 `no-test-pause`, `test-inner`, `kill-matrix`, `tool-matrix`, `scale-matrix`
 and `git-floor`'s suite) runs it in a mount namespace where `$HOME` is
 read-only except the workspace root `cargo metadata` names, its target
