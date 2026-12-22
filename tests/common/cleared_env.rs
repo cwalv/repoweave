@@ -39,7 +39,7 @@ pub const FSYNC_SWITCH: &str = "RWV_TEST_FSYNC";
 pub const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
 
 /// The home the current thread's commands share: a directory under the
-/// suite's temp root whose global git config holds [`TEST_IDENTITY`] and
+/// suite's temp root whose global git config holds [`TEST_IDENTITY`] and `core.fsync = none`,
 /// nothing else. The test that runs on this thread owns it; it is removed when
 /// the thread ends, a panic included.
 pub fn fresh_home() -> PathBuf {
@@ -67,7 +67,7 @@ impl ThreadHome {
         std::fs::write(
             home.join(".gitconfig"),
             format!(
-                "[user]\n\tname = {}\n\temail = {}\n",
+                "[user]\n\tname = {}\n\temail = {}\n[core]\n\tfsync = none\n",
                 TEST_IDENTITY.0, TEST_IDENTITY.1
             ),
         )

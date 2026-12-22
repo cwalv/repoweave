@@ -5,7 +5,7 @@
 # Every `step` line must appear verbatim in its page; a page edit that drifts
 # from this script fails here before anything runs.
 set -uo pipefail
-[ -n "${RECIPES_ENV_CLEARED:-}" ] || exec env -i RECIPES_ENV_CLEARED=1 ${RWV_TEST_FSYNC:+RWV_TEST_FSYNC="$RWV_TEST_FSYNC"} PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" bash "$0" "$@"
+[ -n "${RECIPES_ENV_CLEARED:-}" ] || exec env -i RECIPES_ENV_CLEARED=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsync GIT_CONFIG_VALUE_0=none ${RWV_TEST_FSYNC:+RWV_TEST_FSYNC="$RWV_TEST_FSYNC"} PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" bash "$0" "$@"
 
 BIN=${1:?directory holding rwv}
 shift || true

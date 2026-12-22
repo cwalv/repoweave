@@ -73,7 +73,7 @@ impl ThreadHome {
         std::fs::write(
             home.join(".gitconfig"),
             format!(
-                "[user]\n\tname = {}\n\temail = {}\n",
+                "[user]\n\tname = {}\n\temail = {}\n[core]\n\tfsync = none\n",
                 TEST_IDENTITY.0, TEST_IDENTITY.1
             ),
         )
