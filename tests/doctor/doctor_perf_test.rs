@@ -101,6 +101,21 @@ fn build_large_workspace(parent: &Path, n_repos: usize, n_ww: usize) -> PathBuf 
         std::fs::write(ww_dir.join(".rwv-workweave"), marker).unwrap();
     }
 
+    for r in 0..n_repos {
+        let listed = common::git_in(
+            root.join(format!("github/acme/repo{r}")),
+            &["worktree", "list", "--porcelain"],
+        );
+        assert_eq!(
+            listed
+                .lines()
+                .filter(|line| line.starts_with("worktree "))
+                .count(),
+            n_ww + 1,
+            "repo{r} has a checkout in the primary and in each workweave"
+        );
+    }
+
     root
 }
 
@@ -166,16 +181,15 @@ fn scan_and_count_git_calls(root: &Path, real_git: &Path) -> (usize, std::time::
     (shim.call_count(), elapsed)
 }
 
-/// Assert vacuity (`count1` is at least one `git` call per repo-on-disk
-/// entry — a fixture that silently failed to build would pass a bare ratio
-/// check) and a linear-growth bound (the count does not more than triple
-/// when `axis`'s count doubles, well under the ~4x a quadratic scan in
-/// `axis` would produce) on a pair of measurements from the same sweep.
-fn assert_linear_in_swept_factor(count1: usize, count2: usize, floor: usize, axis: &str) {
+/// Assert a linear-growth bound (the count does not more than triple when
+/// `axis`'s count doubles, well under the ~4x a quadratic scan in `axis`
+/// would produce) on a pair of measurements from the same sweep. The fixture
+/// asserts its own shape as it builds, so a ratio over a fixture that did
+/// not build cannot pass; a scan that ran no git at all is no measurement.
+fn assert_linear_in_swept_factor(count1: usize, count2: usize, axis: &str) {
     assert!(
-        count1 >= floor,
-        "only {count1} git calls at the smaller {axis} scale — fewer than one per \
-         repo-on-disk entry, which means the fixture likely didn't build as intended"
+        count1 > 0,
+        "no git calls at the smaller {axis} scale: the scan did not run"
     );
 
     let ratio = count2 as f64 / count1 as f64;
@@ -211,7 +225,7 @@ fn doctor_scan_git_call_count_stays_linear_in_workspace_size() {
          {n2_ww}x{n_repos} -> {count2} calls in {elapsed2:?}"
     );
 
-    assert_linear_in_swept_factor(count1, count2, n1_ww * n_repos, "workweave");
+    assert_linear_in_swept_factor(count1, count2, "workweave");
 }
 
 /// `rwv doctor --all`'s `git` invocation count grows linearly, not
@@ -239,5 +253,5 @@ fn doctor_scan_git_call_count_stays_linear_in_repo_count() {
          {n_ww}x{n2_repos} -> {count2} calls in {elapsed2:?}"
     );
 
-    assert_linear_in_swept_factor(count1, count2, n_ww * n1_repos, "repo");
+    assert_linear_in_swept_factor(count1, count2, "repo");
 }
