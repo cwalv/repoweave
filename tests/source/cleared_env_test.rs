@@ -393,7 +393,7 @@ fn the_fsync_switch_is_read_in_one_place_behind_the_test_pause_feature() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     walk(&root, &mut files);
-    let readers: Vec<_> = files
+    let mut readers: Vec<_> = files
         .iter()
         .filter(|file| {
             std::fs::read_to_string(file)
@@ -402,6 +402,7 @@ fn the_fsync_switch_is_read_in_one_place_behind_the_test_pause_feature() {
         })
         .map(|file| file.strip_prefix(&root).unwrap().to_owned())
         .collect();
+    readers.sort();
     assert_eq!(
         readers,
         [PathBuf::from("test_env.rs"), PathBuf::from("test_pause.rs")],
