@@ -44,44 +44,44 @@ ALL_WRITES = ("refs_unch", "reflog_unch", "objects_unch", "files_unch", "index_u
 
 NET_COMMANDS = {"fetch", "ls-remote", "push", "clone", "pull", "fetch-pack", "send-pack"}
 
-# (issue, verb, metric, most the count may be today)
+# (verb, metric, most the count may be today)
 EXCEPTIONS = [
-    ("rwv-lw6kz.11", "status", "procs_unch", 174),
-    ("rwv-bvrh", "log --against main", "procs_unch", 145),
-    ("rwv-bvrh", "doctor", "procs_unch", 290),
-    ("rwv-yyfm", "doctor", "procs_other_proj", 16),
-    ("rwv-bvrh", "doctor --all", "procs_unch", 435),
-    ("rwv-bvrh", "doctor (primary)", "procs_unch", 261),
-    ("rwv-yyfm", "doctor (primary)", "procs_other_proj", 44),
-    ("rwv-bvrh", "doctor --all (primary)", "procs_unch", 261),
-    ("rwv-bvrh", "doctor --fix", "procs_unch", 464),
-    ("rwv-yyfm", "doctor --fix", "procs_other_proj", 16),
-    ("rwv-bvrh", "doctor --migrate", "procs_unch", 203),
-    ("rwv-bvrh", "each --shell true", "procs_unch", 261),
-    ("rwv-yyfm", "each --shell true", "procs_other_proj", 4),
-    ("rwv-bvrh", "fetch", "procs_unch", 406),
-    ("rwv-bvrh", "pull", "procs_unch", 493),
-    ("rwv-bvrh", "update", "procs_unch", 145),
-    ("rwv-bvrh", "update --remote", "procs_unch", 522),
-    ("rwv-bvrh", "lock", "procs_unch", 174),
-    ("rwv-bvrh", "lock --commit", "procs_unch", 174),
-    ("rwv-bvrh", "land", "procs_unch", 377),
-    ("rwv-bvrh", "land --retire", "procs_unch", 1247),
-    ("rwv-bvrh", "push --dry-run", "procs_unch", 145),
-    ("rwv-bvrh", "push", "procs_unch", 145),
-    ("rwv-915l", "switch --detach HEAD", "reflog_unch", 29),
-    ("rwv-915l", "switch --detach HEAD", "files_unch", 116),
-    ("rwv-915l", "switch --detach HEAD", "index_unch", 29),
-    ("rwv-bvrh", "switch --detach HEAD", "procs_unch", 435),
-    ("rwv-bvrh", "branch create", "procs_unch", 580),
-    ("rwv-bvrh", "branch rename", "procs_unch", 290),
-    ("rwv-bvrh", "workweave create", "procs_unch", 290),
-    ("rwv-bvrh", "workweave delete", "procs_unch", 493),
-    ("rwv-bvrh", "member pin", "procs_unch", 8),
-    ("rwv-bvrh", "member set-role", "procs_unch", 4),
+    ("status", "procs_unch", 174),
+    ("log --against main", "procs_unch", 145),
+    ("doctor", "procs_unch", 290),
+    ("doctor", "procs_other_proj", 16),
+    ("doctor --all", "procs_unch", 435),
+    ("doctor (primary)", "procs_unch", 261),
+    ("doctor (primary)", "procs_other_proj", 44),
+    ("doctor --all (primary)", "procs_unch", 261),
+    ("doctor --fix", "procs_unch", 464),
+    ("doctor --fix", "procs_other_proj", 16),
+    ("doctor --migrate", "procs_unch", 203),
+    ("each --shell true", "procs_unch", 261),
+    ("each --shell true", "procs_other_proj", 4),
+    ("fetch", "procs_unch", 406),
+    ("pull", "procs_unch", 493),
+    ("update", "procs_unch", 145),
+    ("update --remote", "procs_unch", 522),
+    ("lock", "procs_unch", 174),
+    ("lock --commit", "procs_unch", 174),
+    ("land", "procs_unch", 377),
+    ("land --retire", "procs_unch", 1247),
+    ("push --dry-run", "procs_unch", 145),
+    ("push", "procs_unch", 145),
+    ("switch --detach HEAD", "reflog_unch", 29),
+    ("switch --detach HEAD", "files_unch", 116),
+    ("switch --detach HEAD", "index_unch", 29),
+    ("switch --detach HEAD", "procs_unch", 435),
+    ("branch create", "procs_unch", 580),
+    ("branch rename", "procs_unch", 290),
+    ("workweave create", "procs_unch", 290),
+    ("workweave delete", "procs_unch", 493),
+    ("member pin", "procs_unch", 8),
+    ("member set-role", "procs_unch", 4),
 ]
 
-# (issue, verb, most the grown weave's git processes may exceed the small one's today)
+# (verb, most the grown weave's git processes may exceed the small one's today)
 GROWTH_EXCEPTIONS = []
 
 GROWTH_SIZES = {
@@ -541,21 +541,20 @@ def targets(fx, verb):
 
 def judge(fx, verb, counts, exit_code):
     failures = []
-    excepted = {(issue, m): allowed for issue, v, m, allowed in EXCEPTIONS if v == verb.name}
-    entries = {m: (issue, allowed) for (issue, m), allowed in excepted.items()}
+    entries = {m: allowed for v, m, allowed in EXCEPTIONS if v == verb.name}
     for metric, target in targets(fx, verb).items():
         got = counts[metric]
         entry = entries.get(metric)
         if target is None:
             if entry:
-                failures.append("%s %s: exception %s lists a metric this verb's contract leaves unbounded" % (verb.name, metric, entry[0]))
+                failures.append("%s %s: an exception lists a metric this verb's contract leaves unbounded" % (verb.name, metric))
             continue
         if entry:
-            issue, allowed = entry
+            allowed = entry
             if got <= target:
-                failures.append("%s %s: %d is within the target %d, so the exception for %s is stale; remove it" % (verb.name, metric, got, target, issue))
+                failures.append("%s %s: %d is within the target %d, so its exception is stale; remove it" % (verb.name, metric, got, target))
             elif got > allowed:
-                failures.append("%s %s: %d exceeds the %d that %s allows" % (verb.name, metric, got, allowed, issue))
+                failures.append("%s %s: %d exceeds the %d its exception allows" % (verb.name, metric, got, allowed))
         elif got > target:
             failures.append("%s %s: %d exceeds the target %d and no exception covers it" % (verb.name, metric, got, target))
     return failures
@@ -670,7 +669,7 @@ def growth_pass(out, rwv):
                                                                    counts[(verb, name)]), flush=True)
         shutil.rmtree(fx.root, ignore_errors=True)
     failures = []
-    allowed = {verb: (issue, most) for issue, verb, most in GROWTH_EXCEPTIONS}
+    allowed = dict(GROWTH_EXCEPTIONS)
     for verb, _, _ in GROWTH_VERBS:
         grew = counts[(verb, "grown")] - counts[(verb, "small")]
         entry = allowed.get(verb)
@@ -679,9 +678,9 @@ def growth_pass(out, rwv):
                 failures.append("growth %s: %d git processes in the grown weave against %d in the small one"
                                 % (verb, counts[(verb, "grown")], counts[(verb, "small")]))
         elif grew <= 0:
-            failures.append("growth %s: no longer grows, so the exception for %s is stale; remove it" % (verb, entry[0]))
-        elif grew > entry[1]:
-            failures.append("growth %s: grows by %d, more than the %d that %s allows" % (verb, grew, entry[1], entry[0]))
+            failures.append("growth %s: no longer grows, so its exception is stale; remove it" % verb)
+        elif grew > entry:
+            failures.append("growth %s: grows by %d, more than the %d its exception allows" % (verb, grew, entry))
     return failures
 
 
@@ -723,21 +722,21 @@ def main():
             if args.baseline:
                 for metric, target in targets(fx, verb).items():
                     if target is not None and counts[metric] > target:
-                        baseline.append('    ("rwv-?", "%s", "%s", %d),' % (verb.name, metric, counts[metric]))
+                        baseline.append('    ("%s", "%s", %d),' % (verb.name, metric, counts[metric]))
             else:
                 failures += judge(fx, verb, counts, result.returncode)
         shutil.rmtree(fx.root, ignore_errors=True)
         if args.baseline:
             print("\n".join(baseline))
-        print("\nknown exceptions (issue, verb, metric, allowed today):")
-        for issue, verb, metric, allowed in EXCEPTIONS:
-            print("  %s\t%s\t%s\t<= %d" % (issue, verb, metric, allowed))
+        print("\nknown exceptions (verb, metric, allowed today):")
+        for verb, metric, allowed in EXCEPTIONS:
+            print("  %s\t%s\t<= %d" % (verb, metric, allowed))
     if args.growth != "off":
         print("\nscale-matrix: growth pass, %s against %s" % (GROWTH_SIZES["grown"], GROWTH_SIZES["small"]), flush=True)
         failures += growth_pass(out, os.path.realpath(args.rwv))
-        print("\nknown growth exceptions (issue, verb, most the grown weave may add today):")
-        for issue, verb, most in GROWTH_EXCEPTIONS:
-            print("  %s\t%s\t<= %d" % (issue, verb, most))
+        print("\nknown growth exceptions (verb, most the grown weave may add today):")
+        for verb, most in GROWTH_EXCEPTIONS:
+            print("  %s\t<= %d" % (verb, most))
     if failures:
         print("\nSCALE-MATRIX: %d failure(s); scratch kept at %s" % (len(failures), out), file=sys.stderr)
         for failure in failures:

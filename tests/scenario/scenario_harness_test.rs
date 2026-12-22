@@ -9146,8 +9146,6 @@ fn a_replay_in_flight_is_not_judged_on_its_rwv_toml() {
     }
 }
 
-holding_rwv! {}
-
 #[test]
 fn a_carried_fix_beside_an_edited_lock_is_refused_before_anything_moves() {
     use scenarios::{TakingIn, ThenRun};
@@ -9658,8 +9656,6 @@ fn manifest_stop_inline_table() {
     ))
     .assert_fully_decided_green();
 }
-
-holding_rwv! {}
 
 holding_rwv! {
     /// An in-place landing killed once it leased the primary is finished by

@@ -14,8 +14,12 @@
 //! leaves the tree as it found it; and every `cargo nextest run` and `cargo test`
 //! it runs sees `TMPDIR` behind a symlink made inside the one it was handed, except on a
 //! host that cannot make one, which says so. `--tier=seat` is the lint,
-//! doc and drift stages and the suite without its slowest binaries, and says
-//! which tier ran on the terminal line.
+//! doc and drift stages and the suite without its slowest binaries;
+//! `--tier=fixup` is the lint, doc and drift stages and no suite, and names the
+//! commit whose suite result it reuses; `--tier=docs` is the drift stage, the
+//! `docs` binary and the tests that read docs pages, and refuses when a path
+//! outside `docs/` differs from the merge base. Each says which tier ran on
+//! the terminal line.
 //!
 //! Every test drives the real script as a subprocess with a stub `cargo` and
 //! `rustup` on `PATH` (and, for the wine stage's wiring, a stub
