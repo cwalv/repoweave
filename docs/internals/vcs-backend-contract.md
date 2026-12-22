@@ -79,6 +79,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `advice`.
 
 Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in_from`, `rename_branch`, `file_savepoints`, `plan_restore`, `restore`, `drop_savepoints`, `keep`, `drop_backup`, `guard_backups`, `record`, `release`, `fetch`, `take_from`, `push`, `add_remote`, `drop_unclaimed`, `linked`.
 
+- `take_tags`: the tag half of a fetch: moves the tags core judged no live lock pins.
 - `url_remote`: the remote a url names, read from the view, named by the VCS when absent.
 - `repoint_remote`: a remote pointed at the url its repository moved to, as a moved weave needs.
 - `nested`: checkouts nested in the store's checkouts, a capability as linked ones are.

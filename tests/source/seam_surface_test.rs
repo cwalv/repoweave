@@ -81,6 +81,10 @@ const SEAM: &[Trait] = &[
             ("record", Designed),
             ("release", Designed),
             ("fetch", Designed),
+            (
+                "take_tags",
+                Extra("the tag half of a fetch: moves the tags core judged no live lock pins"),
+            ),
             ("take_from", Designed),
             ("push", Designed),
             ("add_remote", Designed),

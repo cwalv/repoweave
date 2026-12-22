@@ -2055,12 +2055,10 @@ impl GitVcs {
                     detail: stderr,
                     ran: true,
                     ..
-                }) => match Self::only_clobbered_tags(&stderr) {
+                }) => match Self::refused_tags(repo, remote)? {
                     Some(tags) => {
                         log.push_str(&stderr);
-                        for tag in tags {
-                            moved_tags.push(Self::moved_tag(repo, remote, tag)?);
-                        }
+                        moved_tags.extend(tags);
                         fetched.push(RemoteHandle::new(remote));
                     }
                     None => unconfirmed.push(UnconfirmedRemote {
@@ -2153,74 +2151,65 @@ impl GitVcs {
         ))
     }
 
-    /// The tags git refused to move in a fetch that failed for no other
-    /// reason: `None` when any line of `stderr` reports another failure.
-    fn only_clobbered_tags(stderr: &str) -> Option<Vec<&str>> {
-        let mut tags = Vec::new();
-        for line in stderr.lines().map(str::trim) {
-            if line.starts_with("error:") || line.starts_with("fatal:") {
-                return None;
-            }
-            let Some(rejected) = line.strip_prefix("! ") else {
-                continue;
-            };
-            let (move_, why) = rejected.strip_prefix("[rejected]")?.split_once('(')?;
-            if why.trim_end() != "would clobber existing tag)" {
-                return None;
-            }
-            tags.push(move_.split("->").next()?.trim());
-        }
-        (!tags.is_empty()).then_some(tags)
-    }
-
-    /// What a failed fetch reported, bar its `From <url>` header: the lines
-    /// that say what was refused, on one line.
-    fn rejection_lines(stderr: &str) -> String {
-        let lines: Vec<&str> = stderr
+    /// What a failed fetch reported, on one line.
+    fn rejection_lines(reported: &str) -> String {
+        reported
             .lines()
             .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with("From "))
-            .collect();
-        if lines.is_empty() {
-            "fetch failed".to_owned()
-        } else {
-            lines.join("; ")
-        }
+            .filter(|line| line.chars().next().is_some())
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 
-    /// `tag` as `repo` holds it and as `remote` now has it.
-    fn moved_tag(repo: &Path, remote: &str, tag: &str) -> Result<crate::vcs::MovedTag, VcsError> {
-        let local = format!("refs/tags/{tag}");
-        let from = Self::run_trimmed(
-            Argv::from(["rev-parse", "--verify"]).text(format!("{local}^{{}}")),
-            repo,
-        )?;
-        let peeled = format!("{local}^{{}}");
-        let listing = Self::run(
-            Argv::from(["ls-remote", "--tags", remote])
-                .text(&local)
-                .text(&peeled),
-            repo,
-        )?;
-        let id_of = |name: &str| {
-            listing.lines().find_map(|line| {
-                let (id, refname) = line.split_once('\t')?;
-                (refname == name).then(|| id.to_owned())
-            })
-        };
-        let to = id_of(&peeled).or_else(|| id_of(&local)).ok_or_else(|| {
-            VcsError::command_failed(
-                vec!["ls-remote".to_owned(), remote.to_owned(), local.clone()],
-                repo,
-                format!("{remote} no longer has {local}"),
-            )
-        })?;
-        Ok(crate::vcs::MovedTag {
-            remote: RemoteHandle::new(remote),
-            tag: tag.to_owned(),
-            from,
-            to,
-        })
+    /// The tags a repeat of the failed fetch of `remote` leaves refused, when
+    /// that is everything it leaves: each is held at one commit and has the
+    /// remote at another. `None` when the fetch is refused any other ref, or
+    /// fails without a refusal.
+    fn refused_tags(
+        repo: &Path,
+        remote: &str,
+    ) -> Result<Option<Vec<crate::vcs::MovedTag>>, VcsError> {
+        let output = git_command()
+            .args(Argv::from(["fetch", "--porcelain", "--tags", "--prune"]).text(remote))
+            .current_dir(repo)
+            .output()
+            .map_err(|e| VcsError::io("failed to spawn git fetch".to_owned(), e))?;
+        if output.status.success() {
+            return Ok(None);
+        }
+        let refused = String::from_utf8_lossy(&output.stdout);
+        let mut tags = Vec::new();
+        for line in refused.lines() {
+            let mut fields = line.split(' ');
+            let (Some("!"), Some(held), Some(has), Some(refname), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                return Ok(None);
+            };
+            let Some(tag) = refname.strip_prefix("refs/tags/") else {
+                return Ok(None);
+            };
+            if held.bytes().all(|b| b == b'0') {
+                return Ok(None);
+            }
+            let peeled = |id: &str| {
+                Self::run_trimmed(
+                    Argv::from(["rev-parse", "--verify"]).text(format!("{id}^{{}}")),
+                    repo,
+                )
+            };
+            tags.push(crate::vcs::MovedTag {
+                remote: RemoteHandle::new(remote),
+                tag: tag.to_owned(),
+                from: peeled(held)?,
+                to: peeled(has)?,
+            });
+        }
+        Ok((!tags.is_empty()).then_some(tags))
     }
 
     pub(super) fn take_tags(

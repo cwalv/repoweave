@@ -43,8 +43,4 @@ fn the_unconfirmed_cause_carries_the_lines_git_refused_with() {
     assert!(!out.status.success());
     let said = text(&out.stderr);
     assert!(said.contains("error: "), "{said}");
-    assert!(
-        !said.contains("could not be fetched: From "),
-        "the cause is not the From header: {said}"
-    );
 }

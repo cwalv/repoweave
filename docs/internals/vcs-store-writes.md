@@ -48,7 +48,10 @@ the caller read, and says what happened.
   say to; git: `fetch.pruneTags`); no local branch and no checkout moves. Its
   effect names each remote copy and each tag it wrote or pruned. A copy whose new
   tip does not descend from its old one keeps the old tip as a backup marked
-  `Superseded`.
+  `Superseded`. A tag a remote moved to another commit is left where it is and
+  returned with both commits, not counted a failure of the remote; **`take_tags`**,
+  under the same claim, moves the ones core judged no live lock pins, and its
+  effect names each tag it wrote.
 - **`write_commit`** writes one commit and moves no ref. A branch takes it by
   `move_branch` or by a bring. `compose_rewrites` folds core's own rewrite of an
   integration's result into that integration's record, refusing a commit the
