@@ -808,7 +808,7 @@ impl VcsError {
                 ..
             } => VcsErrorKind::NotACheckout,
             Self::Open {
-                failure: OpenFailure::Unreadable { .. },
+                failure: OpenFailure::Unreadable { .. } | OpenFailure::MarkedBare,
                 ..
             } => VcsErrorKind::CheckoutUnreadable,
             Self::NotInStore { .. } => VcsErrorKind::NotInStore,
@@ -894,6 +894,13 @@ impl From<&VcsError> for VcsErrorOutput {
                 repo: crate::path_spelling::WirePath::of(repo),
                 detail: detail.clone(),
             },
+            VcsError::Open {
+                repo,
+                failure: OpenFailure::MarkedBare,
+            } => Self::CheckoutUnreadable {
+                repo: crate::path_spelling::WirePath::of(repo),
+                detail: marked_bare_message(repo),
+            },
             VcsError::NotInStore { repo, id } => Self::NotInStore {
                 repo: crate::path_spelling::WirePath::of(repo),
                 id: id.clone(),
@@ -932,6 +939,19 @@ pub enum OpenFailure {
     /// A checkout is meant to be there and its records do not read: the VCS
     /// answers for an enclosing checkout, or cannot read the one here.
     Unreadable { detail: String },
+    /// The checkout holds a working copy, and the VCS's own record of it says
+    /// the repository has none, so the VCS refuses every command that needs
+    /// one.
+    MarkedBare,
+}
+
+/// What a checkout marked as having no working copy says to an operator.
+pub fn marked_bare_message(repo: &Path) -> String {
+    format!(
+        "{} holds a working copy and its repository is recorded as having none, so no \
+         command that needs one runs there; `rwv doctor --fix` repairs the record",
+        repo.display()
+    )
 }
 
 impl VcsError {
@@ -970,6 +990,24 @@ impl VcsError {
             repo: repo.into(),
             failure: OpenFailure::NotACheckout,
         }
+    }
+
+    pub fn marked_bare(repo: impl Into<PathBuf>) -> Self {
+        Self::Open {
+            repo: repo.into(),
+            failure: OpenFailure::MarkedBare,
+        }
+    }
+
+    /// Whether this is [`OpenFailure::MarkedBare`].
+    pub fn is_marked_bare(&self) -> bool {
+        matches!(
+            self,
+            Self::Open {
+                failure: OpenFailure::MarkedBare,
+                ..
+            }
+        )
     }
 
     pub fn unreadable(repo: impl Into<PathBuf>, detail: impl Into<String>) -> Self {
@@ -1050,6 +1088,10 @@ impl fmt::Display for VcsError {
                 "{} is meant to be a checkout and its records do not read: {detail}",
                 repo.display()
             ),
+            Self::Open {
+                repo,
+                failure: OpenFailure::MarkedBare,
+            } => write!(f, "{}", marked_bare_message(repo)),
             Self::NotInStore { repo, id } => {
                 write!(f, "{} holds no object {id}", repo.display())
             }
@@ -3195,6 +3237,14 @@ pub trait Vcs: Send + Sync {
     /// own, though it sits inside another's; [`OpenFailure::Unreadable`]
     /// where a checkout is meant to be at `dir` and its records do not read.
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError>;
+
+    /// Put right a checkout at `dir` whose open fails as
+    /// [`OpenFailure::MarkedBare`]: the repository's record of having no
+    /// working copy is replaced by one that it has. A checkout that opens, or
+    /// fails otherwise, is left as it is.
+    ///
+    /// For git: `core.bare` in the clone's own config set to `false`.
+    fn mend_marked_bare(&self, dir: &Path) -> Result<(), VcsError>;
 
     /// The store at `at`: a store with no checkout of its own, or the
     /// directory a checkout keeps it in. Every open of one store in a process

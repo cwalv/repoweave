@@ -164,6 +164,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         },
         CheckViolation::LockMergeDriverUnreadable { .. } => "lock-merge-driver-unreadable".into(),
         CheckViolation::HeadUnreadable { .. } => "head-unreadable".into(),
+        CheckViolation::MarkedBare { .. } => "marked-bare".into(),
         CheckViolation::ProjectsDirUnreadable { .. } => "projects-dir-unreadable".into(),
         CheckViolation::ProjectlessDir { .. } => "projectless-dir".into(),
         CheckViolation::AbandonedTrash { .. } => "abandoned-trash".into(),
@@ -499,6 +500,10 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::HeadUnreadable {
             repo: repo(),
             error: "not a git repository".into(),
+        },
+        CheckViolation::MarkedBare {
+            repo: repoweave::manifest::RepoKey::Member(repo()),
+            clone: path("/ws/github/acme/lib"),
         },
         CheckViolation::ProjectsDirUnreadable {
             path: path("/ws/projects"),

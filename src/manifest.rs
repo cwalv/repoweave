@@ -680,12 +680,16 @@ impl VcsType {
     pub const ALL: [Self; 1] = [Self::Git];
 
     /// The backend whose checkout `dir` is, for a directory nothing
-    /// declares: `None` where no backend opens it, and a refusal where more
+    /// declares, a checkout marked bare included: `None` where no backend opens it, and a refusal where more
     /// than one does, since picking one would guess.
     pub fn opening(dir: &std::path::Path) -> anyhow::Result<Option<Self>> {
         let opened: Vec<Self> = Self::ALL
             .into_iter()
-            .filter(|vcs_type| crate::vcs::vcs_for(*vcs_type).open(dir).is_ok())
+            .filter(|vcs_type| {
+                crate::vcs::vcs_for(*vcs_type)
+                    .open(dir)
+                    .map_or_else(|e| e.is_marked_bare(), |_| true)
+            })
             .collect();
         Self::the_one(dir, &opened)
     }
@@ -2924,6 +2928,7 @@ impl LockFile {
                         },
                     );
                 }
+                Err(e) if e.is_marked_bare() => {}
                 Ok(None) | Err(_) => failures.push((repo_path, version, vcs_type)),
             }
         }

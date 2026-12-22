@@ -1791,6 +1791,28 @@
         {
           "type": "object",
           "required": [
+            "absolute_path",
+            "kind",
+            "path"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "marked-bare"
+              ]
+            },
+            "path": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
             "error",
             "kind",
             "path"

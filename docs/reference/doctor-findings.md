@@ -77,6 +77,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`ignored-manifest-key`](#ignored-manifest-key) | Warning | Report-only |
 | [`listed-known-key`](#listed-known-key) | Warning | Report-only |
 | [`head-unreadable`](#head-unreadable) | Error | Report-only |
+| [`marked-bare`](#marked-bare) | Error | Auto-fixable |
 | [`projects-dir-unreadable`](#projects-dir-unreadable) | Error | Report-only |
 | [`projectless-dir`](#projectless-dir) | Warning | Auto-fixable |
 | [`abandoned-trash`](#abandoned-trash) | Warning | Auto-fixable |
@@ -541,6 +542,26 @@ The text lands in `message` there instead of `error`, and land raises it for
 one case a scan cannot see: the source lock pinning a version the source
 workspace itself could not resolve, which leaves land with no HEAD to compare
 against for a reason that is nothing to do with the repo in front of it.
+
+### `marked-bare`
+
+**Error. Auto-fixable.** A member's clone in the primary weave, or the project's
+own repo, holds a working copy while its repository is recorded as having none
+(git: `core.bare = true` in the clone's own config). The VCS refuses every
+command there that needs a working copy, so every verb that opens the clone
+stops, and a workweave cannot be deleted while its clones are in this state.
+Checkouts linked to the clone, as a workweave's are, are unaffected, which is why a
+workweave still shows nothing wrong. `path` is the member's path, or `(project)`
+for the project repo, and `absolute_path` the clone.
+
+A process that inherits a linked checkout's git directory in its environment, as
+a git hook's children do, and runs `git init --bare` with no directory argument,
+writes the record into the clone every checkout shares. So does `git config
+core.bare true` run inside a checkout.
+
+**What to do:** `rwv doctor --fix` records that the clone has a working copy
+(`core.bare = false`) and changes nothing else. Every verb that stops on it
+names the clone and this fix.
 
 ### `projects-dir-unreadable`
 

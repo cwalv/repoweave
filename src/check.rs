@@ -6,7 +6,7 @@
 use crate::git::RWV_MERGE_DRIVER_PREFIX;
 use crate::integration::{IntegrationContextBase, Issue, IssueKind, IssueSource};
 use crate::manifest::{
-    LockFile, Manifest, Project, ProjectName, RepoPath, Role, WorkweaveId, WorkweaveName,
+    LockFile, Manifest, Project, ProjectName, RepoKey, RepoPath, Role, WorkweaveId, WorkweaveName,
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::{CanonicalPath, WirePath};
@@ -147,6 +147,11 @@ pub enum CheckViolation {
     /// Reading a project repo's lock merge driver setup failed, so it is
     /// neither confirmed nor reported missing.
     LockMergeDriverUnreadable { project: ProjectName, error: String },
+
+    /// A member's clone in the primary weave holds a working copy, and its
+    /// repository is recorded as having none, so the VCS refuses every
+    /// command there that needs one. `--fix` records that it has one.
+    MarkedBare { repo: RepoKey, clone: PathBuf },
 
     /// A repo present under a registry directory whose HEAD `rwv doctor` could
     /// not read. Every freshness comparison for that repo is unevaluated, so
@@ -872,6 +877,7 @@ impl CheckViolation {
             | CheckViolation::UnreadableActiveProject { .. }
             | CheckViolation::DeadOpLease { .. }
             | CheckViolation::ClaimOwnerUnreachable { .. }
+            | CheckViolation::MarkedBare { .. }
             | CheckViolation::MemberPermissions { .. } => Auto,
 
             CheckViolation::Unmigrated { site } => match site.sub_kind {
@@ -982,6 +988,7 @@ impl CheckViolation {
             | CheckViolation::UnknownSegmentClone { .. }
             | CheckViolation::DanglingReference { .. }
             | CheckViolation::HeadUnreadable { .. }
+            | CheckViolation::MarkedBare { .. }
             | CheckViolation::ProjectsDirUnreadable { .. }
             | CheckViolation::DanglingActiveProject { .. }
             | CheckViolation::UnreadableActiveProject { .. }
@@ -1070,6 +1077,7 @@ impl CheckViolation {
                 ViolationKind::LockMergeDriverUnreadable
             }
             CheckViolation::HeadUnreadable { .. } => ViolationKind::HeadUnreadable,
+            CheckViolation::MarkedBare { .. } => ViolationKind::MarkedBare,
             CheckViolation::ProjectsDirUnreadable { .. } => ViolationKind::ProjectsDirUnreadable,
             CheckViolation::ProjectlessDir { .. } => ViolationKind::ProjectlessDir,
             CheckViolation::AbandonedTrash { .. } => ViolationKind::AbandonedTrash,
@@ -1147,6 +1155,7 @@ pub enum ViolationKind {
     MissingLockMergeDriver,
     LockMergeDriverUnreadable,
     HeadUnreadable,
+    MarkedBare,
     ProjectsDirUnreadable,
     ProjectlessDir,
     AbandonedTrash,
@@ -1191,7 +1200,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1205,6 +1214,7 @@ impl ViolationKind {
         Self::MissingLockMergeDriver,
         Self::LockMergeDriverUnreadable,
         Self::HeadUnreadable,
+        Self::MarkedBare,
         Self::ProjectsDirUnreadable,
         Self::ProjectlessDir,
         Self::AbandonedTrash,
@@ -2843,6 +2853,10 @@ pub enum ViolationOutput {
         absolute_path: WirePath,
         error: String,
     },
+    MarkedBare {
+        path: String,
+        absolute_path: WirePath,
+    },
     ProjectsDirUnreadable {
         path: WirePath,
         error: String,
@@ -3413,6 +3427,10 @@ impl ViolationOutput {
                 absolute_path: abs(workspace_dir, &repo),
                 path: repo.to_string(),
                 error,
+            },
+            CheckViolation::MarkedBare { repo, clone } => Self::MarkedBare {
+                absolute_path: WirePath::of(&clone),
+                path: repo.to_string(),
             },
             CheckViolation::ProjectsDirUnreadable { path, error } => Self::ProjectsDirUnreadable {
                 path: WirePath::of(&path),
@@ -6230,6 +6248,15 @@ fn scan_workspace_alignment(
         };
         let lines = match aligner.status_lines(views, &member, lock.as_ref(), repo_path) {
             Ok(lines) => lines,
+            Err(e)
+                if e.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<VcsError>()
+                        .is_some_and(VcsError::is_marked_bare)
+                }) =>
+            {
+                continue
+            }
             Err(e) => {
                 unjudged.push(format!(
                     "{}: its alignment could not be read: {e:#}",
@@ -8907,7 +8934,9 @@ impl CheckViolation {
                 places.of_workweave(workweave.as_ref())
             }
             Self::UninitializedSubmodule { workweave, .. } => places.of_workweave(Some(workweave)),
-            Self::MissingCanonicalClone { .. } => places.primary.to_path_buf(),
+            Self::MissingCanonicalClone { .. } | Self::MarkedBare { .. } => {
+                places.primary.to_path_buf()
+            }
             Self::Alignment { repo_path: at, .. }
             | Self::OpStopped {
                 workspace_dir: at, ..
@@ -9288,6 +9317,10 @@ impl CheckViolation {
             CheckViolation::HeadUnreadable { repo, error } => {
                 format!("{repo}: the checkout's commit does not read ({error})")
             }
+            CheckViolation::MarkedBare { repo, .. } => format!(
+                "{repo}: the clone holds a working copy and its repository is recorded as having \
+                 none, so no command that needs one runs there; `{fix}` records that it has one"
+            ),
             CheckViolation::ProjectsDirUnreadable { path, error } => format!(
                 "{}: projects directory unreadable ({error}); every project under it \
                      is invisible to this scan",
@@ -12644,6 +12677,62 @@ fn primary_stores(primary: &Path, reach: &Reach) -> Vec<PathBuf> {
     stores
 }
 
+/// A `marked-bare` finding for each clone in the primary weave of a member or
+/// project repo that `reach` takes in whose repository is recorded as having
+/// no working copy while it holds one.
+fn marked_bare_clones(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &Reach,
+) -> Vec<CheckViolation> {
+    let mut found = Vec::new();
+    for name in reach.projects(primary) {
+        let dir = project_dir(primary, &name);
+        let Ok(project) = crate::manifest::Project::from_dir_skip_lock(&dir, name) else {
+            continue;
+        };
+        let members = project.manifest.iter_entries().map(|(repo, entry)| {
+            (
+                RepoKey::Member(repo.clone()),
+                primary.join(repo.as_path()),
+                crate::vcs::vcs_for(entry.vcs_type),
+            )
+        });
+        let project_repo = (RepoKey::Project, dir, crate::vcs::project_vcs());
+        for (repo, clone, vcs) in members.chain([project_repo]) {
+            if views
+                .handle(vcs.as_ref(), &clone)
+                .is_err_and(|e| e.is_marked_bare())
+            {
+                found.push(CheckViolation::MarkedBare { repo, clone });
+            }
+        }
+    }
+    found
+}
+
+/// `--fix` for `marked-bare`: record that each such clone has a working copy.
+fn repair_marked_bare_clones(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &Reach,
+    fix_errors: &mut FixErrors,
+) {
+    for finding in marked_bare_clones(views, primary, reach) {
+        let CheckViolation::MarkedBare { repo, clone } = finding else {
+            continue;
+        };
+        let vcs = crate::vcs::project_vcs();
+        match vcs.mend_marked_bare(&clone) {
+            Ok(()) => outln!("[fixed] core: {repo}: recorded that the clone has a working copy"),
+            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                format!("marked-bare fix failed for {repo}"),
+                &e,
+            )),
+        }
+    }
+}
+
 /// Finish every create or remove of a checkout linked to a store of the
 /// weave that stopped part way, before any repair makes a checkout: each is
 /// an `interrupted-checkout-write` finding, finished as that finding says.
@@ -14439,6 +14528,14 @@ pub fn run_check(
                 &mut fix_errors,
             );
         }
+        if repairs(ViolationKind::MarkedBare) {
+            repair_marked_bare_clones(
+                views,
+                ctx.primary_path(),
+                &reach_of(scope, ctx.active_project(), ctx),
+                &mut fix_errors,
+            );
+        }
         if repairs(ViolationKind::UnparseableProject) {
             drop_unknown_keys_before_load(views, ctx, project_scope, dropping_unknown_keys);
         }
@@ -14867,6 +14964,7 @@ fn load_doctor_world(
             Ok(rev) => {
                 head_revisions.insert(repo_path.clone(), rev);
             }
+            Err(e) if e.is_marked_bare() => {}
             Err(e) => head_read_failures.push((repo_path.clone(), format!("{e:#}"))),
         }
     }
@@ -15414,6 +15512,7 @@ fn collect_doctor_violations(
         let (index_kinds, working_tree_kinds) = match read_drift(vcs, views, repo_abs) {
             Ok(reading) if reading.left.is_none() && project_repo => continue,
             Err(_) if project_repo => continue,
+            Err(crate::cause::Cause::Vcs(e)) if e.is_marked_bare() => continue,
             Ok(reading) => drift_findings(&reading),
             Err(e) => {
                 let at = |action| {
@@ -15496,6 +15595,7 @@ fn collect_doctor_violations(
         ctx.primary_path(),
         &StaleRegistrationFacts::new(views, ctx),
     ));
+    violations.extend(marked_bare_clones(views, ctx.primary_path(), reach));
     let mut linked_stores: Vec<PathBuf> = hygiene_targets.iter().map(|t| t.abs.clone()).collect();
     linked_stores.extend(primary_stores(ctx.primary_path(), reach));
     let mut linked_seen = std::collections::HashSet::new();

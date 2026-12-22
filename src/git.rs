@@ -2595,6 +2595,17 @@ impl Vcs for GitVcs {
         handle::open(dir)
     }
 
+    fn mend_marked_bare(&self, dir: &Path) -> Result<(), VcsError> {
+        match handle::open(dir) {
+            Err(e) if e.is_marked_bare() => {
+                Self::run(["config", "--local", "core.bare", "false"], dir)?;
+                Ok(())
+            }
+            Err(e) => Err(e),
+            Ok(_) => Ok(()),
+        }
+    }
+
     fn open_store(&self, at: &Path) -> Result<Store, VcsError> {
         handle::open_store(at)
     }

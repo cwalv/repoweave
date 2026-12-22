@@ -1443,6 +1443,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
         ),
         ("abandoned-trash: deleted", Findings(&["abandoned-trash"])),
         (
+            "recorded that the clone has a working copy",
+            Findings(&["marked-bare"]),
+        ),
+        (
             "unrecognized-starting-state-ref for",
             Findings(&["unrecognized-starting-state-ref"]),
         ),

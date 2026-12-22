@@ -611,6 +611,10 @@ impl Vcs for FakeVcs {
         Err(VcsError::not_a_checkout(dir.to_path_buf()))
     }
 
+    fn mend_marked_bare(&self, _dir: &Path) -> Result<(), VcsError> {
+        unsupported("mend_marked_bare")
+    }
+
     /// Every path is a store, holding the branches put under it; its history
     /// knows only the ancestries declared so far.
     fn open_store(&self, at: &Path) -> Result<crate::vcs::Store, VcsError> {
