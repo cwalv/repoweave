@@ -102,9 +102,7 @@ pub fn claude_uninstall_at(settings_path: &Path) -> anyhow::Result<()> {
         for (at, group) in arr.iter_mut().enumerate() {
             if let Some(hook_entries) = group.get_mut("hooks").and_then(|h| h.as_array_mut()) {
                 let before = hook_entries.len();
-                hook_entries.retain(|h| {
-                    h.get("command").and_then(|c| c.as_str()) != Some(command)
-                });
+                hook_entries.retain(|h| h.get("command").and_then(|c| c.as_str()) != Some(command));
                 if hook_entries.len() < before {
                     removed_count += before - hook_entries.len();
                     if hook_entries.is_empty() {
