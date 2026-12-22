@@ -93,7 +93,7 @@
 # vacuous: a test that EXISTS here, is not gated, compiles, and NEVER RUNS.
 # The suite runs under cargo-nextest, at the release .config/nextest.toml pins,
 # with --no-fail-fast, so every test of every binary starts whatever fails
-# first; a run that stops early is a run that was cancelled or timed out, and
+# first; a run that stops early is a run that was canceled or timed out, and
 # nextest's closing `Summary` line says how many tests ran, passed and failed.
 # The doctests, which nextest does not run, are `cargo test --doc` in the suite
 # job. Compare the Summary's count with `cargo nextest list` for the same
