@@ -111,7 +111,11 @@ nothing could be landed into. Then, under an op record:
    disposable stop the retire after the landing, listed, with the workweave
    in place (`unrecognized-root-entries`); so does a submodule store holding
    what no remote is confirmed to have. `rwv land --continue` retires it once
-   nothing refuses, or with the flag the stop names.
+   nothing refuses, or with the flag the stop names. An untracked file in a
+   checkout stops it as `edits` `dirty`, listing each path: generated output a
+   repo should never hold goes in that repo's `.gitignore`, and work to keep
+   is committed, then `rwv land --continue` (or, before the landing, `rwv land
+   --retire` again).
 
 Before anything is judged, `rwv land` reads the checked-out branch's record,
 with the records remotes' as last fetched merged in. A record that differs from
