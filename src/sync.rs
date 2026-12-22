@@ -5341,11 +5341,12 @@ fn guard_and_mark<'a>(
                 cwd_project_name.clone(),
             ) {
                 let moving: std::collections::BTreeSet<&RepoPath> = plan.moving().collect();
-                for (repo_path, entry) in tp
-                    .manifest
-                    .iter_entries()
-                    .filter(|(path, _)| moving.contains(path))
-                {
+                for (repo_path, entry) in moving.into_iter().filter_map(|path| {
+                    tp.manifest
+                        .get_entry(path)
+                        .or_else(|| cwd_project.manifest.get_entry(path))
+                        .map(|entry| (path, entry))
+                }) {
                     let abs = dest_workspace_dir.join(repo_path.as_path());
                     if abs.exists() {
                         let vcs = vcs_for(entry.vcs_type);
@@ -12012,6 +12013,7 @@ fn plan_abort_workspace(
                 RepoOperand::of(&RepoKey::Member(repo_path.clone()), &project.name)
             ));
         }
+        members.take_receiving(record);
     }
     let repos = members
         .0
@@ -13059,6 +13061,17 @@ impl OpMembers {
             .and_then(|at| manifest_at_revision(vcs.as_ref(), views, project_dir, &at).ok())
         {
             self.take_manifest(&before);
+        }
+    }
+
+    fn take_receiving(&mut self, record: &op_state::OwnerRecord) {
+        let Some(take_in) = &record.take_in else {
+            return;
+        };
+        for key in take_in.receiving.keys() {
+            if let (RepoKey::Member(path), Some(vcs_type)) = (key, record.backends.get(key)) {
+                self.0.entry(path.clone()).or_insert(*vcs_type);
+            }
         }
     }
 

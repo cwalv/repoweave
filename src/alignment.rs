@@ -805,6 +805,48 @@ pub(crate) fn declared_nowhere(
         .checkout(dir)
 }
 
+/// The member `m` is detached at `pin`, which neither `branch` nor its
+/// upstream reaches: the commits of `pin` both lack are listed, oldest first,
+/// as the ones a copy onto `branch` takes.
+pub(crate) fn not_on_declared_branch(
+    views: &crate::views::Views,
+    m: &Member<'_>,
+    repo: impl std::fmt::Display,
+    branch: &str,
+    pin: &ResolvedRevisionId,
+) -> anyhow::Result<crate::diagnosis::Judging> {
+    let name = RawRefName::new(branch);
+    let view = views.store(m.vcs, m.dir)?;
+    let excluding = view
+        .resolved_tip(&name)
+        .into_iter()
+        .chain(view.copies_of(&name).into_iter().map(|copy| copy.tip))
+        .map(|tip| tip.id().clone())
+        .collect();
+    let mut commits = views
+        .store_handle(m.vcs, m.dir)?
+        .history()
+        .commits(&crate::vcs::Range {
+            to: vec![pin.id().clone()],
+            excluding,
+            ..crate::vcs::Range::default()
+        })?;
+    commits.reverse();
+    Ok(State::PinNotOnDeclaredBranch
+        .of(&repo)
+        .member()
+        .subject(branch)
+        .checkout(m.dir)
+        .bind("<m>", m.path)
+        .bind("<b>", branch)
+        .bind_list("<ids>", commits.iter().map(|c| c.id.short()))
+        .listing(
+            commits
+                .iter()
+                .map(|c| format!("{} {}", c.id.short(), c.summary)),
+        ))
+}
+
 /// How a member is expected to sit, and why it sits there.
 #[derive(Debug, Clone)]
 pub enum Target {
@@ -1483,7 +1525,7 @@ impl Aligner {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
         };
-        let mut notes = self.notes(m, plan, repo);
+        let mut notes = self.notes(views, m, plan, repo)?;
         notes.extend(Self::pin_note(m, plan, repo));
         if let Target::Branch {
             found: Found::Foreign { upstream },
@@ -1735,32 +1777,31 @@ impl Aligner {
         )
     }
 
-    fn notes(&self, m: &Member<'_>, plan: &Plan, repo: &dyn std::fmt::Display) -> Vec<Judged> {
+    fn notes(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+        repo: &dyn std::fmt::Display,
+    ) -> anyhow::Result<Vec<Judged>> {
         if let Some(branch) = &plan.unfound {
-            return vec![declared_nowhere(repo, m.dir, branch).judge(m.vcs)];
+            return Ok(vec![declared_nowhere(repo, m.dir, branch).judge(m.vcs)]);
         }
         if plan.unaligned {
-            return vec![State::AlignmentUnaligned
+            return Ok(vec![State::AlignmentUnaligned
                 .of(repo)
                 .member()
                 .checkout(m.dir)
                 .bind("<m>", m.path)
-                .judge(m.vcs)];
+                .judge(m.vcs)]);
         }
-        match &plan.target {
+        Ok(match &plan.target {
             Target::Detached {
+                at,
                 why: DetachedBecause::NotOnDeclaredBranch { branch },
-                ..
-            } => vec![State::PinNotOnDeclaredBranch
-                .of(repo)
-                .member()
-                .subject(branch)
-                .checkout(m.dir)
-                .bind("<m>", m.path)
-                .bind("<b>", branch)
-                .judge(m.vcs)],
+            } => vec![not_on_declared_branch(views, m, repo, branch, at)?.judge(m.vcs)],
             _ => Vec::new(),
-        }
+        })
     }
 
     fn finish_in_place(
@@ -2008,7 +2049,7 @@ impl Aligner {
             let off = self.standing_of(views, m, &plan)?;
             lines.push(self.judge_off(views, m, &off, repo, &facts));
         }
-        lines.extend(self.notes(m, &plan, repo));
+        lines.extend(self.notes(views, m, &plan, repo)?);
         Ok(lines)
     }
 

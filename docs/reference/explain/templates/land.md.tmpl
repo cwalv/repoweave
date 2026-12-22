@@ -14,8 +14,9 @@ Every refusal is judged before anything moves, and all of them are reported
 together, the source's own (its edits, its alignment, its lock) included when
 nothing could be landed into. Then, under an op record:
 
-1. **Compose (replay).** Each `owned` or `fork` member the target lists that
-   holds commits its **receiving branch** lacks is moved: composed onto the tip
+1. **Compose (replay).** Each `owned` or `fork` member that holds commits its
+   **receiving branch** lacks is moved, the target listing it or the feature
+   adding it where that branch exists: composed onto the tip
    of that branch, its branch named after
    the target when the target is itself a feature, else the branch the merged
    entries declare, read as the newer of that branch and its upstream. A
@@ -182,7 +183,10 @@ remote holds, are pinned by the landing. A receiving branch that does not reach
 the target's pin refuses as `pin` `not on declared branch`. These, the
 receiving branch's own `push-branch` `diverged` and its checkout where the
 target is checked out are judged for moved members only; a member the landing
-does not move is left as it is. Where the target is checked out, the edits
+does not move is left as it is. A member the feature adds has no pin in the
+target to reach, and its checkout in the target's workspace is no alignment
+of the target's: off the receiving branch there, that branch moves as a ref,
+and aligning the target's workspace checks it out. Where the target is checked out, the edits
 there are judged in each repo the landing moves: the project repo, each
 receiving branch's checkout, and each member whose pin the landing changes,
 whose checkout aligning moves; `--continue` judges them again before it
@@ -220,7 +224,8 @@ names it started with. A change none of them covers refuses as `target`
 
 A `dependency` or `reference` member takes the feature's pin where the feature
 changed it since the merge base, which the branch it sits on in the target must
-reach (`pin` `not on declared branch`); where the target changed it too, one
+reach (`pin` `not on declared branch`), as must the branch the feature declares
+for one it adds; where the target changed it too, one
 of the two pins must contain the other (`pin` `unmerged`).
 
 **Receiving branches.** One that exists nowhere is created at the target's pin

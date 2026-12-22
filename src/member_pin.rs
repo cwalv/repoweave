@@ -25,17 +25,12 @@ pub(crate) fn pin_refusals(
     let mut lines = Vec::new();
     let plan = aligner.plan(views, member, Some(candidate))?;
     if let Target::Detached {
+        at,
         why: DetachedBecause::NotOnDeclaredBranch { branch },
-        ..
     } = &plan.target
     {
         lines.push(
-            State::PinNotOnDeclaredBranch
-                .of(member.path)
-                .member()
-                .subject(branch)
-                .checkout(member.dir)
-                .bind("<m>", member.path.as_str())
+            crate::alignment::not_on_declared_branch(views, member, member.path, branch, at)?
                 .judge(member.vcs),
         );
     }

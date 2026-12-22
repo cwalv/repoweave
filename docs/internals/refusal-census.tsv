@@ -228,7 +228,6 @@ src/member_move.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/member_pin.rs	(untokened:owed)	-	1
 src/member_pin.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
 src/member_pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/member_pin.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/member_pin.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/member_place.rs	(untokened:environment-passthrough)	-	1
 src/member_place.rs	clone-topology	tests/doctor/provenance_test.rs	1

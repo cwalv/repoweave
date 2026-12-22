@@ -1023,8 +1023,9 @@ pub fn judge(
             dir: &mdir,
             vcs: mvcs.as_ref(),
         };
-        if sides.theirs.get_entry(path).is_none() {
-            plan_added_member(views, landing, &sides, &member, as_mode, &mut plan)?;
+        if sides.theirs.get_entry(path).is_none()
+            && plan_added_member(views, landing, &sides, &member, as_mode, &mut plan)?
+        {
             continue;
         }
         if !matches!(entry.role, Role::Owned | Role::Fork) {
@@ -1746,7 +1747,9 @@ fn without_consent(typed: &[String]) -> Vec<&str> {
 }
 
 /// A member only `W` lists enters at `W`'s pin; where its receiving branch
-/// exists nowhere, the landing creates it there.
+/// exists nowhere, the landing creates it there. False for a member `W` added
+/// since the merge base whose receiving branch exists: it is judged as one `T`
+/// lists is, that branch reaching its pin or composed onto.
 fn plan_added_member(
     views: &crate::views::Views,
     landing: &Landing,
@@ -1754,7 +1757,7 @@ fn plan_added_member(
     member: &Member<'_>,
     as_mode: Mode,
     plan: &mut Plan,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let Member {
         path,
         entry,
@@ -1770,10 +1773,10 @@ fn plan_added_member(
         Some(&sides.theirs),
         sides.base.as_ref(),
     ) else {
-        return Ok(());
+        return Ok(true);
     };
     let Some(pin) = sides.our_pin(path) else {
-        return Ok(());
+        return Ok(true);
     };
     let home = home_remote(views, entry, vcs, dir);
     if matches!(
@@ -1794,8 +1797,12 @@ fn plan_added_member(
                 moves: Moves::Enters,
             },
         );
+        return Ok(true);
     }
-    Ok(())
+    Ok(sides
+        .base
+        .as_ref()
+        .is_some_and(|base| base.get_entry(path).is_some()))
 }
 
 fn home_remote(
@@ -2067,9 +2074,7 @@ fn judge_member(
     if views.on(vcs, dir)?.attached().is_none() {
         return Ok(());
     }
-    let Some(their_entry) = sides.theirs.get_entry(path) else {
-        return Ok(());
-    };
+    let their_entry = sides.theirs.get_entry(path);
     let Some(receiving) = crate::feature_sync::receiving_branch(
         path,
         landing.target.as_str(),
@@ -2080,8 +2085,11 @@ fn judge_member(
     ) else {
         return Ok(());
     };
-    let declared_changed = as_mode == Mode::Declared
-        && their_entry.branch.local_counterpart().as_str() != receiving.as_str();
+    let declared_was = their_entry
+        .filter(|_| as_mode == Mode::Declared)
+        .map(|e| e.branch.local_counterpart().as_str().to_owned())
+        .filter(|was| was != receiving.as_str());
+    let declared_changed = declared_was.is_some();
     let head = views.head(vcs, dir)?.id().clone();
     let pin = pin_of(sides.their_lock.as_ref(), path);
     let store = views.store_handle(vcs, dir)?;
@@ -2130,14 +2138,14 @@ fn judge_member(
             return Ok(());
         }
     };
-    if declared_changed {
+    if let Some(was) = declared_was {
         if let Some(pin) = &pin {
             let commits = summaries(vcs, views, dir, &Range::beyond(pin, &tip))?;
             if !commits.is_empty() {
                 plan.left_behind.push(LeftBehind {
                     repo: RepoKey::Member(path.clone()),
                     vcs_type: entry.vcs_type,
-                    was: their_entry.branch.local_counterpart().as_str().to_owned(),
+                    was,
                     now: receiving.as_str().to_owned(),
                     feature_pin: false,
                     commits,
@@ -2246,7 +2254,15 @@ fn judge_member(
             None => return Ok(()),
         }
     } else {
-        judge_receiving_checkout(views, landing, member, &receiving, target_aligner, report)?
+        judge_receiving_checkout(
+            views,
+            landing,
+            member,
+            &receiving,
+            target_aligner,
+            their_entry.is_some(),
+            report,
+        )?
     };
     plan.receiving.insert(
         path.clone(),
@@ -2574,13 +2590,16 @@ fn in_place_workspace(
 /// moves as a ref, or in place where a checkout holds it. Checked out in a third workspace, it fast-forwards
 /// in place there. Where `T`'s upstream declares `U` in place of the branch the
 /// member sits on there, aligned for `T`'s own entries, `U` is checked out
-/// nowhere and moves as a ref, and aligning `T`'s workspace takes it.
+/// nowhere and moves as a ref, and aligning `T`'s workspace takes it. A
+/// member `T` does not list has no alignment of `T`'s there to judge: off
+/// `U`, `U` moves as a ref the same way.
 fn judge_receiving_checkout(
     views: &crate::views::Views,
     landing: &Landing,
     member: &Member<'_>,
     receiving: &RawRefName,
     target_aligner: Option<&crate::alignment::Aligner>,
+    listed: bool,
     report: &mut Report,
 ) -> anyhow::Result<Moves> {
     let Member {
@@ -2623,6 +2642,9 @@ fn judge_receiving_checkout(
     if !elsewhere.is_empty() {
         return Ok(judge_in_place(views, landing, member, &elsewhere, report)?
             .unwrap_or(Moves::InCheckout));
+    }
+    if !listed {
+        return Ok(Moves::AsRef { create: false });
     }
     let checked = crate::alignment::Member {
         path,
