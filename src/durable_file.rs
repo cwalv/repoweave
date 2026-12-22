@@ -16,6 +16,14 @@
 //! fsyncs the loose ref it writes beside it, so a cached index entry leaves a
 //! workweave on disk that no verb can find.
 //!
+//! ## What a refinement gives up
+//!
+//! [`replace_refining`] forces the temp's bytes and not the directory. It is
+//! for a file whose previous content is itself a valid state and whose new
+//! content only refines it: a power loss shows either whole, never a splice.
+//! A caller that cannot read the previous content as a valid state uses
+//! [`replace`].
+//!
 //! ## Why the temp name carries a pid, a process key and a counter and no clock
 //!
 //! The pid keeps concurrent processes apart; a process-local monotonic
