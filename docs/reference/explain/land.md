@@ -430,6 +430,14 @@ rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|te
   and remove them, with no restore point, as `rwv workweave delete
   --discard-unrecognized` does. Anywhere else it is refused
   (`inapplicable-flag`).
+- `--discard-unlanded` — with `--continue`, only at a retire stopped over a
+  checkout whose detached HEAD holds commits no branch reaches: retire it
+  anyway, keeping each such checkout's commits as a restore point first, and
+  back up and delete a branch of the workweave that has not landed, as `rwv
+  workweave delete --discard-unlanded` does. Anywhere else it is refused
+  (`inapplicable-flag`). A clone that is its own store, its commits on a
+  detached HEAD or a branch, is refused whatever the flags: move it out of the
+  workweave.
 - `--discard-unpublished` — with `--continue`, only at a retire stopped over
   what a submodule store of its checkouts holds that no remote is confirmed to
   have: retire it anyway, as `rwv workweave delete --discard-unpublished` does.
