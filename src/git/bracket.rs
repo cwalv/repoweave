@@ -588,7 +588,7 @@ pub(super) fn process_birth(pid: u32) -> Option<String> {
     ))
 }
 
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(super) fn process_birth(_pid: u32) -> Option<String> {
     None
 }
