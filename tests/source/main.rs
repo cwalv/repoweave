@@ -98,6 +98,7 @@ mod symlink_strategy_test;
 mod sync_request_compile_fail_test;
 mod test_binary_layout_test;
 mod test_homes_are_scoped_test;
+mod test_kinds_script_test;
 mod tier_two_names_resolve_test;
 mod token_register_agreement_test;
 mod tool_declaration_compile_fail_test;

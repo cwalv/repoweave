@@ -4,13 +4,15 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI, the release gate and the pre-push hook invoke.
 # model-build checks and lints the model crate in model/ across all targets,
 # the example binary included, which no test stage builds: a model that stops
 # compiling cannot land unseen.
+# test-kinds builds the suite and runs scripts/test-kinds.sh --check over it:
+# every test is in exactly one of the kinds .config/nextest.toml declares.
 # kill-matrix runs only when named, or by --tier=release, which is every default
 # stage, kill-matrix, tool-matrix, scale-matrix, git-floor, model-check, book and dist: kill-matrix runs tests/kill_matrix's cells,
 # each verb killed at each pause point it passes and then continued and
@@ -389,7 +391,7 @@ if [ -z "${RUST_TEST_THREADS:-}" ]; then
 fi
 export RUST_TEST_THREADS
 
-ALL_STAGES=(fmt clippy model-build doc drift windows apple test test-ambient-autocrlf no-test-pause)
+ALL_STAGES=(fmt clippy model-build doc drift windows apple test-kinds test test-ambient-autocrlf no-test-pause)
 OPT_IN_STAGES=(test-inner test-docs kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
@@ -552,6 +554,7 @@ for s in ${requested[@]+"${requested[@]}"}; do
 done
 
 NEXTEST_CONFIG=(--config-file .config/nextest.toml)
+BUILD_ARGS=(--release --features test-pause)
 SUITE_ARGS=(--release --no-fail-fast --features test-pause)
 shard_args=()
 [ -z "$test_shard" ] || shard_args=(--partition "hash:$test_shard")
@@ -565,7 +568,7 @@ header() {
     printf '\n==> %s\n' "$1"
 }
 
-for suite_stage in test test-ambient-autocrlf no-test-pause test-inner test-docs kill-matrix tool-matrix git-floor; do
+for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inner test-docs kill-matrix tool-matrix git-floor; do
     if run_stage "$suite_stage"; then
         nextest_dir="$("$(dirname "$0")/nextest-pinned.sh")" || exit 1
         [ -z "$nextest_dir" ] || PATH="$nextest_dir:$PATH"
@@ -988,6 +991,11 @@ fi
 
 if run_stage apple; then
     cross_check apple aarch64-apple-darwin
+fi
+
+if run_stage test-kinds; then
+    header "every test in exactly one kind (scripts/test-kinds.sh --check ${BUILD_ARGS[*]})"
+    with_symlinked_tmpdir scripts/test-kinds.sh --check "${BUILD_ARGS[@]}"
 fi
 
 if run_stage test; then

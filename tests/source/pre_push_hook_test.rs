@@ -155,7 +155,7 @@ fn write_executable(path: &Path, body: &str) {
 }
 
 /// A fixture carrying its own `scripts/ci-local.sh` (copied from this
-/// checkout), a `Cargo.toml` at version 0.0.1 for the version-tag stanza, and
+/// checkout) with stubs for the scripts it runs, a `Cargo.toml` at version 0.0.1 for the version-tag stanza, and
 /// the three artifact directories the drift stage diffs, so driving the real
 /// hook never touches this checkout's working tree.
 fn fixture_repo() -> tempfile::TempDir {
@@ -171,6 +171,7 @@ fn fixture_repo() -> tempfile::TempDir {
         &root.join("scripts/nextest-pinned.sh"),
         "#!/bin/sh\nexit 0\n",
     );
+    write_executable(&root.join("scripts/test-kinds.sh"), "#!/bin/sh\nexit 0\n");
 
     std::fs::copy(
         repo_root().join(".gitattributes"),

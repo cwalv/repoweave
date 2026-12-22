@@ -154,6 +154,14 @@ const STUB_UNSHARE_REFUSED: &str = "#!/bin/sh\n\
 echo 'unshare: unshare failed: Operation not permitted' >&2\n\
 exit 1\n";
 
+/// Stands in for the checkout's own `scripts/test-kinds.sh`, which the
+/// test-kinds stage runs from the working directory: it logs its argv.
+const STUB_TEST_KINDS: &str = "#!/bin/sh\n\
+printf 'STUB_TEST_KINDS: %s\\n' \"$*\"\n";
+
+const TEST_KINDS_HEADER: &str =
+    "==> every test in exactly one kind (scripts/test-kinds.sh --check --release --features test-pause)";
+
 /// A directory holding stub `cargo`, `rustup` and `systemd-run` binaries
 /// that log their argv, and an `unshare` that refuses, so the suite stages run
 /// without the namespace whatever this host allows. Prepend it to `PATH` so
@@ -201,6 +209,8 @@ fn fixture_repo() -> tempfile::TempDir {
         "generated\n",
     )
     .unwrap();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    common::write_executable(&root.join("scripts/test-kinds.sh"), STUB_TEST_KINDS);
     std::fs::write(root.join(".gitignore"), "/target/\n").unwrap();
     common::git_in(root, &["init", "-q", "--initial-branch=main"]);
     common::git_in(root, &["config", "user.email", "test@test.com"]);
@@ -288,6 +298,7 @@ const HEADERS_IN_ORDER: &[&str] = &[
     "==> cargo clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings",
     "==> cargo check --locked --all-targets --features test-pause --target aarch64-apple-darwin",
     "==> cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings",
+    TEST_KINDS_HEADER,
     "==> cargo nextest run --config-file .config/nextest.toml --release --no-fail-fast --features test-pause",
     "==> cargo test --release --no-fail-fast --features test-pause --doc",
     AMBIENT_AUTOCRLF_HEADER,
@@ -405,8 +416,13 @@ fn default_run_executes_every_default_stage_in_order() {
     );
     assert_eq!(
         stdout.matches("STUB_CARGO:").count(),
-        HEADERS_IN_ORDER.len(),
-        "expected one cargo invocation per header:\n{stdout}"
+        HEADERS_IN_ORDER.len() - 1,
+        "expected one cargo invocation per header but the test-kinds one:\n{stdout}"
+    );
+    assert_eq!(
+        stdout.matches("STUB_TEST_KINDS: --check --release --features test-pause\n").count(),
+        1,
+        "the test-kinds stage runs the checkout's guard once, over the suite's build:\n{stdout}"
     );
     assert_cargo_headers_agree_with_invocations(&stdout);
 }
@@ -492,7 +508,7 @@ fn stages_flag_naming_every_default_stage_explicitly_gets_the_full_run_line() {
     let out = run_ci_local(
         fixture.path(),
         stub.path(),
-        &["--stages=drift,fmt,doc,model-build,clippy,no-test-pause,test-ambient-autocrlf,test,apple,windows"],
+        &["--stages=drift,fmt,doc,model-build,clippy,no-test-pause,test-ambient-autocrlf,test,test-kinds,apple,windows"],
         &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
@@ -503,8 +519,33 @@ fn stages_flag_naming_every_default_stage_explicitly_gets_the_full_run_line() {
     );
     assert_eq!(
         stdout.matches("STUB_CARGO:").count(),
-        HEADERS_IN_ORDER.len()
+        HEADERS_IN_ORDER.len() - 1
     );
+    assert_eq!(stdout.matches("STUB_TEST_KINDS:").count(), 1);
+}
+
+#[test]
+fn a_test_in_no_kind_fails_the_run_before_the_suite_runs() {
+    let fixture = fixture_repo();
+    common::write_executable(
+        &fixture.path().join("scripts/test-kinds.sh"),
+        "#!/bin/sh\necho 'test-kinds: 1 tests are in no kind' >&2\nexit 1\n",
+    );
+    let stub = stub_bin_dir();
+    let out = run_ci_local(fixture.path(), stub.path(), &[], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    assert!(stdout.contains(TEST_KINDS_HEADER), "{stdout}");
+    assert!(
+        stderr_of(&out).contains("test-kinds: 1 tests are in no kind"),
+        "{}",
+        stderr_of(&out)
+    );
+    assert!(
+        !stdout.contains("==> cargo nextest run"),
+        "the suite ran after the kinds guard failed:\n{stdout}"
+    );
+    assert!(!stdout.contains("All checks passed"), "{stdout}");
 }
 
 #[test]
@@ -1834,7 +1875,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,scale-matrix,git-floor,model-check,book,dist,docs-readers).",
+            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,scale-matrix,git-floor,model-check,book,dist,docs-readers).",
         ),
     ] {
         let fixture = fixture_repo();
