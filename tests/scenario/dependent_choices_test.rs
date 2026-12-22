@@ -120,6 +120,33 @@ fn a_one_run_sync_refusing_a_dependent_offers_merging_the_branch_in() {
     .assert_fully_decided_green();
 }
 
+/// The delete refusal of the scenario below also offers opening `w2`; the
+/// line runs as printed and opens it, where a branch of its own sits.
+#[test]
+fn the_open_it_line_a_delete_refusal_prints_opens_the_dependent() {
+    let mut steps = vec![linear(), create("w1")];
+    steps.extend(work("w1", "w1-app"));
+    steps.extend([
+        dependent_of(&ww("w1"), "w2", "proj--w1"),
+        Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+        Step::rwv(&ww("w1"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::rwv(&a(), &["workweave", "delete", "w1"])
+            .expect(Exit::refuses(Repo::Proj, State::TargetDependents))
+            .claim(Claim::OutputContains("rwv workweave create w2 --branch w2")),
+        Step::rwv_printed_exactly(&a(), "rwv workweave create w2 --branch w2")
+            .expect(Exit::Succeeds),
+        Step::git(&ww("w2"), Repo::App, &["symbolic-ref", "--short", "HEAD"])
+            .claim(Claim::OutputLine("w2")),
+    ]);
+    runner::run(scenario(
+        "the open-it line a delete refusal prints opens the dependent",
+        steps,
+    ))
+    .assert_fully_decided_green();
+}
+
 /// `w2`, cut in `w1` and checked out nowhere; `w1` lands. Deleting `w1`'s
 /// workweave refuses `w2`, which lands into it, and prints choices that run
 /// with no workspace of `w2`'s: opening it and recording it as landing into

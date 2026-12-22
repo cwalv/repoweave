@@ -467,8 +467,6 @@ The others follow.
 | `declared` | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
 | `declared`, for `rwv sync` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | `declared`, for `rwv land` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
-| `declared`, for `rwv sync` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
-| `declared`, for `rwv land` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 | `declared mode` | C2: merge yours and the incoming, the incoming first (commits it dropped come back, unless only its rewrite held them) | `rwv pull --merge-upstream` | a workspace with the branch checked out | a merge discards nothing; never across lineages; `rwv abort` undoes it |
 | `declared mode`, for `rwv branch delete` | give the line up unlanded: record it as a feature onto `<T>`, then delete it and its published copy, a restore point keeping what it held, then publish the dropped record | `rwv branch set-mode <W> feature --target <T>`; `rwv branch delete <W> --discard-unlanded --delete-remote-unlanded <repo>`; `rwv push` | any workspace | restore point kept |
 
@@ -948,8 +946,6 @@ there.
 | C12: say how this branch is used: feature work onto `<T>`, or declared | `rwv branch set-mode <W> declared` | any workspace | records only |
 | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) (for `rwv sync`) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) (for `rwv land`) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
-| open it (for `rwv sync`) | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
-| open it (for `rwv land`) | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
 
 ### `protected/declared mode`
 

@@ -2420,8 +2420,6 @@ impl State {
                 verb_offers: &[
                     ("sync", Form::C35),
                     ("land", Form::C35),
-                    ("sync", Form::OpenWorkweave),
-                    ("land", Form::OpenWorkweave),
                 ],
             },
             Self::ProtectedDeclaredMode => &StateRow {

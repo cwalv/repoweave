@@ -44,7 +44,7 @@ A `rwv sync` taking in a branch other than its record's target (`--target <T>`)
 offers `rwv sync --from <T>` beside each dependent refusal it raises: a merge
 rewrites nothing, so no dependent is left behind. A dependent checked out
 nowhere is offered opening it (`rwv workweave create <name> --branch
-<branch>`) by the `target dependents` and `protected declared` refusals, and a
+<branch>`) by the `target dependents` refusal, and a
 branch or workweave delete offers recording it as landing into the deleted
 branch's target. A dependent this clone knows only from another machine's copy
 is offered landing there, not opening or retargeting here.

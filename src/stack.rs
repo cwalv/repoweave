@@ -670,7 +670,7 @@ fn judge_protection(
                         .strip_prefix(&format!("{}--", repos.project))
                         .unwrap_or(dependent.as_str()),
                 )
-                .only(&[ChoiceId::C35, ChoiceId::OpenIt])
+                .only(&[ChoiceId::C35])
                 .by_verb(verb)
                 .judge(repos.vcs(&RepoKey::Project)?.as_ref()),
         );

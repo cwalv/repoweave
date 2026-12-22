@@ -29583,6 +29583,7 @@ pub fn a_carry_refuses_a_dependent_member_branch_another_branch_declares() -> Sc
             .expect(Exit::refuses(Repo::App, State::ProtectedDeclared))
             .claim(Claim::OutputContains("line (projects/proj)"))
             .claim(Claim::OutputLacks("set-mode"))
+            .claim(Claim::OutputLacks("workweave create"))
             .claim(Claim::LocalStateUnchanged(ww("w1"))),
         Step::rwv(&ww("w1"), &["branch", "set-mode", "w2", "declared"])
             .expect(Exit::refuses(Repo::Proj, State::TargetHoldsUnlandedWork))
