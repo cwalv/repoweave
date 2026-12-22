@@ -1243,6 +1243,10 @@ mod doctor_json {
             absolute_path: String,
             error: String,
         },
+        MarkedBare {
+            path: String,
+            absolute_path: String,
+        },
         ProjectsDirUnreadable {
             path: String,
             error: String,

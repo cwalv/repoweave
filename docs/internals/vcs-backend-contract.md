@@ -72,6 +72,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `advice`.
 - `init_repo`: the designed init, for a repository with a checkout of its own.
 - `init_bare_repo`: the designed init, for a repository with no checkout of its own.
 - `clone_repo`: the designed clone, by the name it was built under.
+- `mend_marked_bare`: the repair of a clone `open` refuses as marked bare, which no handle exists to make.
 - `has_commit_identity`: the VCS's settings, read before the repository a verb commits in exists, where no view can hold them.
 
 ### `StoreOps` (`src/vcs/handle.rs`)
