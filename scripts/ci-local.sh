@@ -681,6 +681,7 @@ outermost_tmpdir() {
 # bind, since a user namespace cannot remount an inherited read-only mount rw.
 unset RWV_GATE_ISOLATED
 gate_isolation=""
+gate_pidns=()
 isolation_home=""
 isolation_dirs=()
 ISOLATION_SETUP='
@@ -771,8 +772,17 @@ isolated() {
                 while IFS= read -r dir; do
                     isolation_dirs+=("$dir")
                 done < <(isolation_under_home "$root" "$target" "${CARGO_HOME:-$HOME/.cargo}")
-                if failed="$(unshare -Ur -m -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${isolation_dirs[@]+"${isolation_dirs[@]}"} -- true 2>&1)"; then
+                probe_isolation() {
+                    unshare -Ur -m ${gate_pidns[@]+"${gate_pidns[@]}"} -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${isolation_dirs[@]+"${isolation_dirs[@]}"} -- true 2>&1
+                }
+                gate_pidns=(--pid --fork --kill-child --mount-proc)
+                if failed="$(probe_isolation)"; then
                     gate_isolation=on
+                elif gate_pidns=() && failed="$(probe_isolation)"; then
+                    gate_isolation=on
+                    printf 'NOTICE: gate containment is off: no pid namespace could be made here, so a test child that ignores SIGTERM outlives the run'"'"'s bound\n' >&2
+                fi
+                if [ "$gate_isolation" = on ]; then
                     printf 'gate isolation: the suite runs with %s read-only but for %s and its stage'"'"'s temp dir\n' "$isolation_home" "$(join_by_comma ${isolation_dirs[@]+"${isolation_dirs[@]}"})"
                 else
                     isolation_off "a user and mount namespace could not be set up here: ${failed%%$'\n'*}"
@@ -785,7 +795,7 @@ isolated() {
         while IFS= read -r dir; do
             binds+=("$dir")
         done < <(isolation_under_home "$scratch")
-        unshare -Ur -m -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "${stage_cleared[@]}" RWV_GATE_ISOLATED=1 "$@"
+        unshare -Ur -m ${gate_pidns[@]+"${gate_pidns[@]}"} -- "$BASH" -c "$ISOLATION_SETUP" isolate "$isolation_home" "$(id -u)" "$(id -g)" ${binds[@]+"${binds[@]}"} -- "${stage_cleared[@]}" RWV_GATE_ISOLATED=1 "$@"
     else
         "${stage_cleared[@]}" "$@"
     fi

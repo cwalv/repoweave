@@ -2441,6 +2441,58 @@ fn a_hung_stage_is_cut_off_at_the_bound_and_nothing_survives() {
     }
 }
 
+/// The cut signals the run's process group, and a test runner puts each test
+/// in a group of its own, so a leaked child that ignores SIGTERM and has a
+/// session of its own is outside it. Where the host makes a pid namespace
+/// around the stage, ending the stage ends everything in it.
+#[test]
+fn a_test_child_that_ignores_sigterm_does_not_outlive_the_bound() {
+    if !host_makes_the_gate_pid_namespace() {
+        return;
+    }
+    let nonce = format!("777.{}", std::process::id());
+    let stubs = common::tempdir().expect("tempdir");
+    write_cargo_stub(
+        stubs.path(),
+        format!("#!/bin/sh\nsetsid sh -c 'trap \"\" TERM; exec sleep {nonce}' &\nwait\n"),
+    );
+    let fixture = fixture_repo();
+    let out = script_command(
+        &ci_local_sh(),
+        fixture.path(),
+        stubs.path(),
+        &["--stages=test-ambient-autocrlf"],
+        &[
+            ("RWV_GATE_TIMEOUT_SECS", "20"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ],
+    )
+    .output()
+    .expect("ci-local.sh should run");
+    assert_eq!(out.status.code(), Some(124), "{}", stderr_of(&out));
+    assert!(
+        !stderr_of(&out).contains("gate containment is off"),
+        "{}",
+        stderr_of(&out)
+    );
+    let survivors = || {
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|entry| std::fs::read(entry.ok()?.path().join("cmdline")).ok())
+            .filter(|cmdline| String::from_utf8_lossy(cmdline).contains(&nonce))
+            .count()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while survivors() > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(
+        survivors(),
+        0,
+        "a child that ignores SIGTERM survived the cut-off"
+    );
+}
+
 #[test]
 fn a_bound_that_is_not_a_positive_whole_number_is_refused() {
     let stub = stub_bin_dir();
@@ -3173,6 +3225,18 @@ fn host_makes_the_gate_namespace() -> bool {
         .args([
             "-c",
             "unshare -Ur -m -- unshare -U --map-user=\"$(id -u)\" --map-group=\"$(id -g)\" -- true",
+        ])
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+/// [`host_makes_the_gate_namespace`] with the pid namespace the gate adds
+/// around a stage.
+fn host_makes_the_gate_pid_namespace() -> bool {
+    common::cleared_env::command("sh")
+        .args([
+            "-c",
+            "unshare -Ur -m --pid --fork --kill-child --mount-proc -- true",
         ])
         .output()
         .is_ok_and(|out| out.status.success())
