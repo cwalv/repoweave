@@ -1165,7 +1165,11 @@ mod tests {
     fn a_replace_forces_the_bytes_and_then_the_name() {
         let dir = crate::tempdir().unwrap();
         let path = dir.path().join("state");
-        assert_eq!(syncs_during(|| replace(&path, b"one").unwrap()), 2);
+        let syncs_of_the_name = u32::from(cfg!(unix));
+        assert_eq!(
+            syncs_during(|| replace(&path, b"one").unwrap()),
+            1 + syncs_of_the_name
+        );
     }
 
     #[test]
