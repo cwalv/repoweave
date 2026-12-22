@@ -133,7 +133,7 @@ fn assert_finding_shape(line: &str, on_disk: &str, required: &str) {
 // ===========================================================================
 
 /// Workspace with one on-disk member and a hand-seeded `go.work`, ready for
-/// `rwv doctor`. Mirrors the fixture in `cli_e2e_default_only_test.rs`.
+/// `rwv doctor`. Mirrors the fixture in `e2e_cli_default_only_test.rs`.
 fn make_doctor_workspace(
     parent: &Path,
     project_name: &str,

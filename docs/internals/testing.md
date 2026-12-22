@@ -789,7 +789,7 @@ red does not name the case. A scenario run over several inputs goes through
 `cases!` in `tests/scenario/scenario_harness_test.rs`, which makes one test per
 named case from one body. The six chains that dominated the binary's tail
 (each of them over a minute on a busy host, the longest over three) went that
-way, the way `front_door_recipes_test` already runs each page's recipe as its
+way, the way `e2e_front_door_recipes_test` already runs each page's recipe as its
 own test. Where nextest reports a test SLOW and its body has a `for` over
 independent runs, split it the same way.
 
