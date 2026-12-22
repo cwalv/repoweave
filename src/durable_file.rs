@@ -352,15 +352,39 @@ pub(crate) fn after_release<T>(
 /// `rename(2)` is atomic within a filesystem, so a concurrent reader sees
 /// either the old file or the new one, never a splice of the two.
 pub(crate) fn replace(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    replace_with(Publisher::native_at(path), path, bytes)
+    replace_with(Publisher::native_at(path), path, bytes, Flush::Everything)
 }
 
-fn replace_with(publisher: Publisher, path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+/// [`replace`] for a file whose previous content is itself a valid state, and
+/// whose new content is only a refinement of it: the bytes are fsynced before
+/// the rename, so a power loss shows the old file or the new one whole, but
+/// the rename is not forced to disk, so it can show the old one.
+pub(crate) fn replace_refining(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    replace_with(Publisher::native_at(path), path, bytes, Flush::Contents)
+}
+
+/// What a publish forces to disk.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flush {
+    /// The temp's bytes, then the directory holding the published name.
+    Everything,
+    /// The temp's bytes alone.
+    Contents,
+    /// Nothing: the file is discarded unread.
+    Nothing,
+}
+
+fn replace_with(
+    publisher: Publisher,
+    path: &Path,
+    bytes: &[u8],
+    flush: Flush,
+) -> anyhow::Result<()> {
     let parent = parent_of(path);
     sweep_abandoned_temps(path);
     let mut restage = Restage::new();
     loop {
-        let mut staged = staged_temp(path, bytes, publisher.lock)
+        let mut staged = staged_temp(path, bytes, publisher.lock, flush)
             .with_context(|| format!("failed to stage a write of {}", path.display()))?;
         let tmp = staged.ready_to_publish();
         match rename_over(tmp, path) {
@@ -375,6 +399,9 @@ fn replace_with(publisher: Publisher, path: &Path, bytes: &[u8]) -> anyhow::Resu
                 )));
             }
         }
+    }
+    if flush != Flush::Everything {
+        return Ok(());
     }
     sync_dir(parent).with_context(|| format!("failed to fsync directory {}", parent.display()))
 }
@@ -448,7 +475,7 @@ pub(crate) fn refuse_without_exclusive_publish(dir: &Path) -> anyhow::Result<()>
     let path = dir.join(PROBE);
     let publisher = Publisher::native_at(&path);
     sweep_abandoned_temps(&path);
-    let Ok(mut staged) = staged_temp(&path, b"", publisher.lock) else {
+    let Ok(mut staged) = staged_temp(&path, b"", publisher.lock, Flush::Nothing) else {
         return Ok(());
     };
     let serial = TMP_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -471,7 +498,8 @@ fn create_new_with(publisher: Publisher, path: &Path, bytes: &[u8]) -> Result<()
     let mut restage = Restage::new();
     let held_deadline = std::time::Instant::now() + CLAIM_WAIT;
     let published = loop {
-        let mut staged = staged_temp(path, bytes, publisher.lock).map_err(CreateNewError::Io)?;
+        let mut staged = staged_temp(path, bytes, publisher.lock, Flush::Everything)
+            .map_err(CreateNewError::Io)?;
         let tmp = staged.ready_to_publish();
         let published = loop {
             match publisher.publish(tmp, path) {
@@ -950,6 +978,7 @@ fn staged_temp(
     path: &Path,
     bytes: &[u8],
     lock: fn(&crate::liveness::LockedFile) -> std::io::Result<()>,
+    flush: Flush,
 ) -> std::io::Result<Staged> {
     let file_name = path
         .file_name()
@@ -964,7 +993,7 @@ fn staged_temp(
                 std::thread::sleep(CLAIM_POLL)
             }
             Err(e) => return Err(e),
-            Ok(created) => break stage_into(created, &tmp_path, bytes),
+            Ok(created) => break stage_into(created, &tmp_path, bytes, flush),
         }
     }
 }
@@ -973,12 +1002,12 @@ fn stage_into(
     mut f: crate::liveness::LockedFile,
     tmp_path: &Path,
     bytes: &[u8],
+    flush: Flush,
 ) -> std::io::Result<Staged> {
-    match f
-        .file_mut()
-        .write_all(bytes)
-        .and_then(|()| sync_file(f.file()))
-    {
+    match f.file_mut().write_all(bytes).and_then(|()| match flush {
+        Flush::Nothing => Ok(()),
+        _ => sync_file(f.file()),
+    }) {
         Ok(()) => Ok(Staged {
             path: tmp_path.to_path_buf(),
             held: Some(f),
@@ -1082,8 +1111,17 @@ fn held_to_remove(tmp: &Path) -> std::io::Result<std::fs::File> {
         .open(tmp)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many fsyncs this thread asked for, whether or not a test build
+    /// turned them off.
+    pub(crate) static SYNCS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// fsync `file`, unless a test build has turned rwv's fsyncs off.
 pub(crate) fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(test)]
+    SYNCS.with(|n| n.set(n.get() + 1));
     if crate::test_pause::fsync_skipped() {
         return Ok(());
     }
@@ -1108,6 +1146,37 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn syncs_during(publish: impl FnOnce()) -> u32 {
+        let before = SYNCS.with(|n| n.get());
+        publish();
+        SYNCS.with(|n| n.get()) - before
+    }
+
+    #[test]
+    fn a_replace_forces_the_bytes_and_then_the_name() {
+        let dir = crate::tempdir().unwrap();
+        let path = dir.path().join("state");
+        assert_eq!(syncs_during(|| replace(&path, b"one").unwrap()), 2);
+    }
+
+    #[test]
+    fn a_refinement_forces_the_bytes_alone() {
+        let dir = crate::tempdir().unwrap();
+        let path = dir.path().join("state");
+        replace(&path, b"one").unwrap();
+        assert_eq!(syncs_during(|| replace_refining(&path, b"two").unwrap()), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+    }
+
+    #[test]
+    fn the_publish_probe_forces_nothing() {
+        let dir = crate::tempdir().unwrap();
+        assert_eq!(
+            syncs_during(|| refuse_without_exclusive_publish(dir.path()).unwrap()),
+            0
+        );
+    }
 
     #[test]
     fn a_removal_that_leaves_the_name_standing_is_tried_again_until_it_takes() {
@@ -1378,8 +1447,8 @@ mod tests {
                     .unwrap_or_else(|e| panic!("lock failure {i}, {mode}: {e:?}"));
                 assert_eq!(std::fs::read(&path).unwrap(), b"x");
                 let path = tmp.path().join(format!("replaced-{mode}"));
-                replace_with(publisher, &path, b"one").unwrap();
-                replace_with(publisher, &path, b"two")
+                replace_with(publisher, &path, b"one", Flush::Everything).unwrap();
+                replace_with(publisher, &path, b"two", Flush::Everything)
                     .unwrap_or_else(|e| panic!("lock failure {i}, {mode}: {e:#}"));
                 assert_eq!(std::fs::read(&path).unwrap(), b"two");
             }
@@ -1491,7 +1560,13 @@ mod tests {
     fn a_temp_its_writer_still_holds_is_left() {
         let tmp = crate::tempdir().unwrap();
         let path = tmp.path().join("f");
-        let staged = staged_temp(&path, b"in flight", Publisher::native().lock).unwrap();
+        let staged = staged_temp(
+            &path,
+            b"in flight",
+            Publisher::native().lock,
+            Flush::Everything,
+        )
+        .unwrap();
         replace(&path, b"x").unwrap();
         assert!(staged.path.exists(), "a held temp must not be swept");
         drop(staged);

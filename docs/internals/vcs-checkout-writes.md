@@ -145,6 +145,16 @@ state.
   `BusyBy::LeftRunning`, and `interrupted` only once it has exited. Members
   other than the leader do not count. On Windows each VCS process runs in its
   own job object with kill-on-close, cleared when the process exits normally.
+- **What the group record costs to disk.** The marker's group names a process
+  that no power loss outlives, so the publish that records it is a refinement
+  (`durable_file::replace_refining`): the bytes reach disk before the rename,
+  so a power loss shows the marker whole, and the rename is not forced, so it
+  can show the marker as it stood before the process started. That marker is
+  an interruption with no live group, which is what the reader would have
+  concluded anyway. The group is cleared in memory when the process exits and
+  leaves the disk with the next publish of the marker, the next step's group
+  or a phase or failure record; a rwv killed in between leaves a marker naming
+  a group whose leader has exited, which `group_leader_runs` reads as gone.
 - **A filesystem without advisory locks** (`liveness::Hold::Unavailable`). The
   marker names its holder's pid and host (`liveness::holder_body`); a holder on
   this host is shown gone by `liveness::holder_is_gone`, and one on another host

@@ -3867,10 +3867,16 @@ mod tests {
                 },
             ))
             .unwrap();
+        let before = crate::durable_file::SYNCS.with(|n| n.get());
         let out = bracket
             .git(["update-ref", "refs/heads/probe", f.first.as_str()])
             .unwrap();
         assert!(out.status.success());
+        assert_eq!(
+            crate::durable_file::SYNCS.with(|n| n.get()) - before,
+            1,
+            "a git step forces the bytes of the marker naming its group and nothing else"
+        );
         assert!(
             bracket.marker().unwrap().group.is_none(),
             "cleared after exit"

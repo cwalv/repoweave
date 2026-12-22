@@ -248,10 +248,14 @@ pub(super) fn read_marker(private_dir: &Path) -> Result<Option<Marker>, VcsError
     }
 }
 
-fn write_marker(private_dir: &Path, marker: &Marker) -> Result<(), VcsError> {
+fn write_marker(private_dir: &Path, marker: &Marker, refining: bool) -> Result<(), VcsError> {
     let at = marker_at(private_dir);
     let bytes = serde_json::to_vec(marker).expect("a marker serializes");
-    at.publish(&bytes).map_err(|e| {
+    let published = match refining {
+        true => at.publish_refinement(&bytes),
+        false => at.publish(&bytes),
+    };
+    published.map_err(|e| {
         VcsError::io(
             format!("failed to write {at}"),
             std::io::Error::other(format!("{e:#}")),
@@ -432,7 +436,7 @@ pub(super) fn release_unreachable(private_dir: &Path, holder: &Holder) -> Result
         return Ok(false);
     };
     marker.holder = liveness::holder_body();
-    write_marker(private_dir, &marker)?;
+    write_marker(private_dir, &marker, false)?;
     Ok(true)
 }
 
@@ -657,7 +661,11 @@ impl Bracket {
     }
 
     fn publish(&mut self, marker: Marker) -> Result<(), VcsError> {
-        write_marker(&self.private_dir, &marker)?;
+        self.publish_as(marker, false)
+    }
+
+    fn publish_as(&mut self, marker: Marker, refining: bool) -> Result<(), VcsError> {
+        write_marker(&self.private_dir, &marker, refining)?;
         note_own(&self.private_dir, &marker);
         self.marker = Some(marker);
         Ok(())
@@ -706,7 +714,9 @@ impl Bracket {
         let dir = self.dir.clone();
         let kill_marker = super::integrate::test_kill_marker(&dir);
         let out = led::run(command, input, kill_marker, |group| {
-            self.update(|m| m.group = Some(group))
+            let mut marker = self.marker.clone().expect("a marker is published");
+            marker.group = Some(group);
+            self.publish_as(marker, true)
         })
         .map_err(|e| match e {
             led::Failed::Io(source) => io(
@@ -715,7 +725,7 @@ impl Bracket {
             ),
             led::Failed::Vcs(e) => e,
         })?;
-        self.update(|m| m.group = None)?;
+        self.marker.as_mut().expect("a marker is published").group = None;
         Ok(out)
     }
 

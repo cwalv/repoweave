@@ -165,6 +165,13 @@ impl StatePath {
         crate::durable_file::replace(&self.located(), bytes)
     }
 
+    /// Publish `bytes` over a file whose present content is a valid state and
+    /// which the new bytes only refine: atomically, with the bytes on disk
+    /// before the name changes, but without forcing the name's change to disk.
+    pub(crate) fn publish_refinement(&self, bytes: &[u8]) -> anyhow::Result<()> {
+        crate::durable_file::replace_refining(&self.located(), bytes)
+    }
+
     /// Publish `bytes` only if nothing is there.
     pub(crate) fn create(&self, bytes: &[u8]) -> Result<(), CreateNewError> {
         crate::durable_file::create_new(&self.located(), bytes)
