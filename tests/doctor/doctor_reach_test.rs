@@ -444,39 +444,94 @@ fn a_run_opens_the_clone_that_keeps_the_index_once() {
 
 /// `--fix` repairs only the workspace doctor runs in, and `--all` in a seat
 /// reads the weave from the primary, so the two together in a seat refuse
-/// before anything is written, naming the run for each: the managed file the
-/// primary and a sibling seat lack stays absent from both.
+/// before anything is written, naming the run for each. Each of the three lines
+/// the refusal prints runs as printed from the seat, against a weave where the
+/// primary, the seat and a sibling seat each lack a managed file: `doctor --all`
+/// reports all three and writes none, `doctor --fix` writes the seat's alone,
+/// and the `-C` line writes the primary's alone, so the sibling is left.
 #[test]
-fn doctor_fix_all_in_a_seat_refuses_and_writes_nothing() {
+fn doctor_fix_all_in_a_seat_refuses_and_each_line_it_prints_runs() {
     let w = weave_of(Seed::default().history("linear").integration());
     let managed = |root: &Path| root.join("projects/proj/proj.code-workspace");
     let primary = w.sb.place_root(&a());
     let before = issue_messages(&w.sb, &w.seat, &["--all"]);
-    for root in [&primary, &w.sibling] {
+    for root in [&primary, &w.sibling, &w.seat] {
         let path = managed(root).display().to_string();
         assert!(
             before.iter().any(|m| m.contains(&path)),
             "{path}: {before:?}"
         );
+        assert!(!managed(root).exists());
     }
-    assert!(!managed(&primary).exists());
-    assert!(!managed(&w.sibling).exists());
 
     let out =
         w.sb.rwv_command(&w.seat, &["doctor", "--fix", "--all"])
             .output()
             .unwrap();
     let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::InapplicableFlag);
-    assert!(stderr.contains("`rwv doctor --fix`"), "{stderr}");
-    assert!(stderr.contains("`rwv doctor --all`"), "{stderr}");
+    for root in [&primary, &w.sibling, &w.seat] {
+        assert!(!managed(root).exists(), "{}", common::cli::describe(&out));
+    }
+
+    let printed: Vec<&str> = stderr
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|span| span.starts_with("rwv "))
+        .collect();
+    let primary_line = format!(
+        "rwv -C {} doctor --fix --all",
+        repoweave::path_spelling::command_word(&primary)
+    );
+    assert_eq!(
+        printed,
+        [
+            "rwv doctor --fix",
+            "rwv doctor --all",
+            primary_line.as_str()
+        ],
+        "{stderr}"
+    );
+    let run = |line: &str| {
+        let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+        let out = w.sb.rwv_command(&w.seat, &words).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{line}: {}",
+            common::cli::describe(&out)
+        );
+    };
+
+    run(printed[1]);
+    for root in [&primary, &w.sibling, &w.seat] {
+        assert!(!managed(root).exists(), "`{}` wrote", printed[1]);
+    }
+    run(printed[0]);
     assert!(
-        !managed(&primary).exists(),
-        "{}",
-        common::cli::describe(&out)
+        managed(&w.seat).exists(),
+        "`{}` repaired nothing",
+        printed[0]
+    );
+    assert!(!managed(&primary).exists() && !managed(&w.sibling).exists());
+    run(printed[2]);
+    assert!(
+        managed(&primary).exists(),
+        "`{}` repaired nothing",
+        printed[2]
+    );
+    assert!(!managed(&w.sibling).exists());
+    let after = issue_messages(&w.sb, &w.seat, &["--all"]);
+    assert!(
+        after
+            .iter()
+            .any(|m| m.contains(&managed(&w.sibling).display().to_string())),
+        "{after:?}"
     );
     assert!(
-        !managed(&w.sibling).exists(),
-        "{}",
-        common::cli::describe(&out)
+        !after
+            .iter()
+            .any(|m| m.contains(&managed(&primary).display().to_string())
+                || m.contains(&managed(&w.seat).display().to_string())),
+        "{after:?}"
     );
 }
