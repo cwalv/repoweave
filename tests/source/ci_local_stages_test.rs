@@ -2499,16 +2499,27 @@ fn a_test_child_that_ignores_sigterm_does_not_outlive_the_bound() {
 /// finds, which `rwv each`'s tests read as a process left running.
 #[test]
 fn an_orphan_a_test_leaves_is_reaped_when_it_ends() {
-    if !host_makes_the_gate_pid_namespace() {
+    if !host_makes_the_gate_pid_namespace() || common::skip_without_tool("python3") {
         return;
     }
     let stubs = common::tempdir().expect("tempdir");
     write_cargo_stub(
         stubs.path(),
         "#!/bin/sh\n\
-         pid=$(sh -c 'sleep 1 >/dev/null 2>&1 & echo $!')\n\
-         sleep 3\n\
-         if kill -0 \"$pid\" 2>/dev/null; then echo ORPHAN_STILL_THERE; else echo ORPHAN_GONE; fi\n",
+         exec python3 -c 'import os, time\n\
+         r, w = os.pipe()\n\
+         if os.fork() == 0:\n\
+        \x20   orphan = os.fork()\n\
+        \x20   if orphan == 0:\n\
+        \x20       time.sleep(1)\n\
+        \x20       os._exit(0)\n\
+        \x20   os.write(w, str(orphan).encode())\n\
+        \x20   os._exit(0)\n\
+         os.wait()\n\
+         orphan = int(os.read(r, 20))\n\
+         time.sleep(3)\n\
+         print(\"ORPHAN_STILL_THERE\" if os.path.exists(\"/proc/%d\" % orphan) else \"ORPHAN_GONE\")\n\
+         '\n",
     );
     let fixture = fixture_repo();
     let out = script_command(
