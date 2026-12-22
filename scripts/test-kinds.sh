@@ -67,7 +67,7 @@ if [ "$mode" = --filter ]; then
     union=""
     IFS=',' read -ra wanted <<< "$1"
     for kind in "${wanted[@]}"; do
-        if ! printf '%s\n' "$known" | grep -qx -- "$kind"; then
+        if ! grep -qx -- "$kind" <<< "$known"; then
             printf 'test-kinds: no kind %s (kinds: %s)\n' "$kind" "$(printf '%s\n' "$known" | paste -sd, -)" >&2
             exit 1
         fi
