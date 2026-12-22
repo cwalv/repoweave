@@ -124,6 +124,8 @@ It prints the base it found and how many commits it carries. It is one operation
 
 To bring the whole tree up at once, run `rwv sync --recurse` in the parent: it takes in the parent's target, then syncs each workweave whose branch lands into one that did, a parent before its dependents. A workspace where an operation stands, or a checkout holds uncommitted edits, is reported before anything moves and skipped with everything beneath it; a dependent checked out nowhere that lacks its parent's tip is reported with the `rwv workweave create <name> --branch <branch>` that opens it. Each branch that did not take in its target is listed at the end, and the run exits `3`.
 
+A sync pointed at another branch for one run (`rwv sync --target <T>`) that a dependent refuses prints `rwv sync --from <T>` beside the other choices: it merges `<T>` in, which rewrites nothing, so no dependent is left behind and the branch's record is unchanged.
+
 ### After the parent's `rwv land --retire`
 
 The retire removes the parent's branch, so each branch that landed into it is recorded as landing into the branch the parent landed into, and the landing says so for each. The child then reports `target` `record changed` once: accept the new record there, then sync:
