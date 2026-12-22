@@ -125,7 +125,7 @@ choices.
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/pull.json (`rwv explain pull --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/pull.json (`rwv explain pull --schema` prints it in full)
 
 ## Exit codes
 

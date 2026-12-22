@@ -198,7 +198,7 @@ branch holds, which nothing refuses), and the merges a re-pin by name waived
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/push.json (`rwv explain push --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/push.json (`rwv explain push --schema` prints it in full)
 
 ## Exit codes
 

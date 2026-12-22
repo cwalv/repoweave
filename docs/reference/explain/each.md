@@ -59,7 +59,7 @@ into its record. For a record of each repo as it finishes, use `--joblog` and
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/each.json (`rwv explain each --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/each.json (`rwv explain each --schema` prints it in full)
 
 ## Exit codes
 

@@ -187,7 +187,7 @@ where the landing's target is checked out nowhere). Absent (not `null`) when no 
 
 Schema:
 
-https://raw.githubusercontent.com/cwalv/repoweave/v0.28.0/docs/reference/schemas/status.json (`rwv explain status --schema` prints it in full)
+https://raw.githubusercontent.com/cwalv/repoweave/v0.28.1/docs/reference/schemas/status.json (`rwv explain status --schema` prints it in full)
 
 ## Exit codes
 
