@@ -104,6 +104,13 @@ impl Views {
         Ok(held.checkout(vcs, dir)?.handle.clone())
     }
 
+    /// Whether `dir` is a checkout: known without reading anything where a
+    /// store this verb holds lives in it.
+    pub fn is_checkout(&self, vcs: &dyn Vcs, dir: &Path) -> bool {
+        let homes_a_held_store = self.lock().home_at(&CanonicalPath::of(dir)).is_some();
+        homes_a_held_store || self.handle(vcs, dir).is_ok()
+    }
+
     /// The checkout at `dir` as this verb read it, or as its own last write
     /// there left it.
     pub fn checkout(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Arc<CheckoutView>, VcsError> {
@@ -1135,14 +1142,24 @@ impl Held {
         Ok(self.checkouts.get_mut(&key).expect("inserted above"))
     }
 
+    /// The held store whose view names `dir` as the checkout it lives in.
+    fn home_at(&self, dir: &CanonicalPath) -> Option<&HeldStore> {
+        self.stores.values().find(|held| {
+            held.seen
+                .home()
+                .is_some_and(|home| CanonicalPath::of(home) == *dir)
+        })
+    }
+
     fn store(&mut self, vcs: &dyn Vcs, dir: &Path) -> Result<&mut HeldStore, VcsError> {
         let key = CanonicalPath::of(dir);
         let id = match self.store_of.get(&key) {
             Some(id) => id.clone(),
             None => {
-                let handle = match self.checkouts.get(&key) {
-                    Some(held) => held.handle.store().clone(),
-                    None => vcs.open_store(dir)?,
+                let handle = match (self.checkouts.get(&key), self.home_at(&key)) {
+                    (Some(held), _) => held.handle.store().clone(),
+                    (None, Some(home)) => home.handle.clone(),
+                    (None, None) => vcs.open_store(dir)?,
                 };
                 let id = handle.id().clone();
                 if !self.stores.contains_key(&id) {

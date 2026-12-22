@@ -213,7 +213,7 @@ fn repos_of_project(
                 .map(|info| info.url),
         });
     }
-    repos.retain(|repo| views.handle(&*repo.vcs, &repo.dir).is_ok());
+    repos.retain(|repo| views.is_checkout(&*repo.vcs, &repo.dir));
     Ok((project, repos))
 }
 
