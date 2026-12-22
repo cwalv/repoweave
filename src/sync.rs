@@ -6879,8 +6879,8 @@ pub(crate) fn moved_under_stop(
     let held = State::EditsDriftLeftInPlace
         .of(repo)
         .subject(format!(
-            "its branch moved from {} to {} outside this checkout while the {stopped} here \
-             was in progress, and concluding the {stopped} would record that move's reverse",
+            "its branch moved from {} to {} without its files while the {stopped} here was \
+             in progress, and concluding the {stopped} would record that move's reverse",
             from.short(),
             views.head(vcs, dir)?.id().short()
         ))

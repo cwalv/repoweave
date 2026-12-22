@@ -4,6 +4,24 @@ This changelog starts at 0.23.0. Releases 0.4.0 through 0.22.0 shipped without
 entries, and none are reconstructed here — the gap is a gap in the record, not a
 claim that nothing changed in them.
 
+## Unreleased
+
+### Fixed: a branch moved by `git update-ref` in its own checkout reads as drift
+
+`git update-ref` of a checked-out branch, run in that checkout, moves the branch
+and writes no file, and git records the move in the checkout's own HEAD log
+with no message. rwv read that entry as the checkout's own move, so the files
+left at the old commit counted as edits: `rwv status` showed the move's reverse
+as marked for commit, and committing it would have undone the move. rwv now
+reads an entry with no message that moves from a commit as a move that left the
+files behind, as it reads a move made from another worktree: status, the verbs
+that judge edits, and `rwv doctor --fix` refresh it, and `rwv doctor` reports
+it `record-drift` and `working-tree-drift` `safe-to-fix`, naming the commit the
+files stand at, the branch's tip and the commits between them. A
+`git symbolic-ref HEAD` with no `-m` reads the same way. Refresh and refusal
+lines say the branch moved "without its files" where they said "outside this
+checkout".
+
 ## 0.28.1
 
 ### Fixed: `rwv doctor --fix --all` in a workweave repaired the primary

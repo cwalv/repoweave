@@ -2,6 +2,7 @@
 mod common;
 
 mod alignment_test;
+mod bare_ref_write_drift_test;
 mod benign_staleness_test;
 mod checkout_hold_test;
 mod clone_topology_test;

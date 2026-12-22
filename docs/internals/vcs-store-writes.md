@@ -253,7 +253,8 @@ Every operation and recovery rule reads each record in one form:
 - a carry's phase from its marker only;
 - the branch a set-back left from its checkout record, never a log message;
 - set-aside edits from backups of the set-aside mark only, never the VCS's stash;
-- standing from the newest `HEAD` log entry's commit only.
+- standing from the `HEAD` log's commits, and whether an entry has a message,
+  only.
 
 A ref in rwv's namespace that no key, backup or record names (a key-only savepoint
 name an earlier release wrote, a namespace a later release added) is read as

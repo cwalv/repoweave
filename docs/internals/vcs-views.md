@@ -75,7 +75,7 @@ reads with `--no-optional-locks`, so reading a view never takes `index.lock`.
 ### Standing
 
 `standing` has one source: the VCS's own record of the moves the checkout made
-(git: the newest entry of the checkout's `HEAD` log, `standing` in
+(git: the checkout's `HEAD` log read newest first, `files_last_brought_to` in
 `src/git/view.rs`). Every operation that writes the checkout's files appends to
 that record the commit it brought the files to, inside its kill bracket, after
 the files are written. A move the operator makes in the checkout with the VCS
@@ -105,17 +105,26 @@ appends to it too.
   edit makes the checkout `Unknown`, and the backend refuses the write where a
   tracked edit stands as it is made. `rwv doctor` reports such a checkout as
   `checkout-unrecorded-clean`, and `--fix` records it the same way.
-- **Moves that append without moving files.** An in-checkout ref write, a soft
-  or mixed reset, or a switch to the branch it is on after that branch moved
-  elsewhere appends an entry naming the branch's tip without writing files. The
-  checkout then reads `Current`, and the difference reads as edits, as the
-  VCS's own status shows it.
+- **A bare ref write in the checkout.** Every git command that moves HEAD
+  writes a message with its entry; plumbing run with no `-m` (`git update-ref`
+  of the checked-out branch, `git symbolic-ref HEAD`) writes an entry with none,
+  and writes no file. On a branch, such an entry naming the commit it moved
+  from is passed over, and the files stand at that commit: `Behind`, as for a
+  move made from another checkout. An entry with no message that names no
+  earlier commit (`git worktree add` writes one) is where the files were
+  brought.
+- **Moves that append without moving files.** An in-checkout ref write with a
+  message, a soft or mixed reset, or a switch to the branch it is on after that
+  branch moved elsewhere appends an entry naming the branch's tip without
+  writing files. The checkout then reads `Current`, and the difference reads as
+  edits, as the VCS's own status shows it.
 - A detached checkout reads `Current`: no move made elsewhere moves a detached
-  head.
+  head, and a bare ref write of its HEAD is read as its own move.
 - **rwv's own entries.** Where an operation verifies its own move from the log,
   it reads only the entry it wrote, identified by its message and value, never
   the newest entry, so an operator's commit made after it is not read as a race.
-  No rule reads an entry's message to decide state.
+  No rule reads an entry's message text to decide state; standing reads only
+  whether an entry has a message at all.
 - A backend whose branches cannot move under a working copy answers `Current`. A
   backend that keeps its own record of which branch a working copy is on
   answers `Behind` when that branch moved elsewhere.

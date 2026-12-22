@@ -827,22 +827,52 @@ fn head_log_has_entry(repo: &Path) -> Result<bool, VcsError> {
     .is_some())
 }
 
-fn newest_head_log_entry(repo: &Path) -> Result<Option<CommitId>, VcsError> {
+/// The worktree's `HEAD` log newest first, as `log -g` lists it: the newest
+/// entry alone, unless it has no message and `past_bare` asks for the whole
+/// log. `log -g` names no entry's old id, so each entry's `from` is the entry
+/// before it, and the oldest one's is unknown. The output is trimmed, so a
+/// line with no tab is one with no message.
+fn head_log_newest_first(repo: &Path, past_bare: bool) -> Result<Vec<view::HeadLogged>, VcsError> {
     if !head_log_has_entry(repo)? {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let newest = GitVcs::run_trimmed(
-        [
-            "log",
-            "-g",
-            "-n1",
-            "--no-show-signature",
-            "--format=%H",
-            "HEAD",
-        ],
-        repo,
-    )?;
-    Ok(CommitId::parse(&newest).ok())
+    let listed = |count: &str| {
+        GitVcs::run_trimmed(
+            [
+                "log",
+                "-g",
+                count,
+                "--no-show-signature",
+                "--format=%H%x09%gs",
+                "HEAD",
+            ],
+            repo,
+        )
+    };
+    let bare = |line: &str| {
+        line.split_once('\t')
+            .is_none_or(|(_, said)| said.is_empty())
+    };
+    let mut text = listed("-n1")?;
+    if past_bare && bare(&text) {
+        text = listed("--max-count=-1")?;
+    }
+    let listing: Vec<(Option<CommitId>, bool)> = text
+        .lines()
+        .map(|line| {
+            let id = line.split_once('\t').map_or(line, |(id, _)| id);
+            (CommitId::parse(id).ok(), bare(line))
+        })
+        .collect();
+    Ok(listing
+        .iter()
+        .enumerate()
+        .map(|(n, (to, bare))| view::HeadLogged {
+            from: listing.get(n + 1).and_then(|(before, _)| before.clone()),
+            to: to.clone(),
+            bare: *bare,
+        })
+        .collect())
 }
 
 /// Whether the checkout's index lists any path. Only the first byte of the

@@ -51,8 +51,9 @@ to which page holds it, so the split costs a reader nothing.
 
 **Condition.** A checkout on a branch differs from its HEAD, and the record of
 where the checkout last stood names a commit its branch no longer contains: the
-branch was moved backward or sideways by a move made outside the checkout. For
-git, the checkout's newest HEAD reflog entry is a commit HEAD does not contain.
+branch was moved backward or sideways by a move made outside the checkout, or
+by a ref update run in it with no message. For git, the checkout's newest HEAD
+reflog entry, past any such ref update, is a commit HEAD does not contain.
 Carries that commit as `stood_at` and HEAD as `head`.
 
 **What it means.** The checkout's files may hold the old commit's content,

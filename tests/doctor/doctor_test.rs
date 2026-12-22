@@ -997,6 +997,7 @@ mod doctor_json {
                 workweave: None,
                 repo: RepoPath::new("github/a/b").expect("known-safe literal"),
                 kind,
+                moved: None,
             };
             let json = serde_json::to_value(ViolationOutput::from_violation(
                 v,
@@ -1027,6 +1028,7 @@ mod doctor_json {
                 workweave: Some(ww1()),
                 repo: RepoPath::new("github/a/b").expect("known-safe literal"),
                 kind,
+                moved: None,
             };
             let json = serde_json::to_value(ViolationOutput::from_violation(
                 v,

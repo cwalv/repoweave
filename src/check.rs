@@ -126,6 +126,7 @@ pub enum CheckViolation {
         workweave: Option<WorkweaveId>,
         repo: RepoPath,
         kind: RecordDriftKind,
+        moved: Option<MovedUnder>,
     },
 
     /// A git repo's working-tree files do not match its HEAD tree: stale files
@@ -134,6 +135,7 @@ pub enum CheckViolation {
         workweave: Option<WorkweaveId>,
         repo: RepoPath,
         kind: WorkingTreeDriftKind,
+        moved: Option<MovedUnder>,
     },
 
     /// A project repo's lock merge driver is not set up as this release sets
@@ -3395,6 +3397,7 @@ impl ViolationOutput {
                 workweave,
                 repo,
                 kind,
+                ..
             } => Self::RecordDrift {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
@@ -3405,6 +3408,7 @@ impl ViolationOutput {
                 workweave,
                 repo,
                 kind,
+                ..
             } => Self::WorkingTreeDrift {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
@@ -9284,6 +9288,7 @@ impl CheckViolation {
                 workweave,
                 repo,
                 kind,
+                moved,
             } => {
                 let location = match workweave {
                     Some(ww) => format!("{ww}/{repo}"),
@@ -9291,7 +9296,10 @@ impl CheckViolation {
                 };
                 let detail = match kind {
                     RecordDriftKind::SafeToFix => {
-                        format!("recorded state stale (run `{fix}` to reset)")
+                        format!(
+                            "{}recorded state stale (run `{fix}` to reset)",
+                            moved_prefix(&moved)
+                        )
                     }
                     RecordDriftKind::LiveRecorded => format!(
                         "live changes are marked for commit (once `{fix}` has refreshed what \
@@ -9494,6 +9502,7 @@ impl CheckViolation {
                 workweave,
                 repo,
                 kind,
+                moved,
             } => {
                 let location = match workweave {
                     Some(ww) => format!("{ww}/{repo}"),
@@ -9501,7 +9510,10 @@ impl CheckViolation {
                 };
                 let detail = match kind {
                     WorkingTreeDriftKind::SafeToFix => {
-                        format!("working tree stale (run `{fix}` to restore)")
+                        format!(
+                            "{}working tree stale (run `{fix}` to restore)",
+                            moved_prefix(&moved)
+                        )
                     }
                     WorkingTreeDriftKind::LiveEdits => format!(
                         "working tree has live edits (once `{fix}` has refreshed what beside \
@@ -10383,7 +10395,40 @@ pub struct DriftReading {
     pub left: Option<CommitId>,
     /// Where the branch moved to, when it moved under the checkout.
     pub head: Option<CommitId>,
+    /// The commits the branch moved forward by, when it moved under the
+    /// checkout.
+    pub commits: Option<usize>,
     pub paths: Vec<(PathStanding, PathDrift)>,
+}
+
+/// How a checkout's branch moved without its files: forward from `from`,
+/// which its files still hold, to `to`, by `commits` commits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedUnder {
+    pub from: CommitId,
+    pub to: CommitId,
+    pub commits: usize,
+}
+
+/// `moved` as the head of a finding that says what it left: empty for none.
+fn moved_prefix(moved: &Option<MovedUnder>) -> String {
+    moved
+        .as_ref()
+        .map(|moved| format!("{moved}: "))
+        .unwrap_or_default()
+}
+
+impl std::fmt::Display for MovedUnder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "its branch moved forward {} commit{}, from {} to {}, without its files",
+            self.commits,
+            if self.commits == 1 { "" } else { "s" },
+            self.from.short(),
+            self.to.short()
+        )
+    }
 }
 
 impl DriftReading {
@@ -10430,13 +10475,20 @@ impl DriftReading {
             .collect()
     }
 
+    /// Where the checkout's branch moved, when it moved under it.
+    pub fn moved_under(&self) -> Option<MovedUnder> {
+        Some(MovedUnder {
+            from: self.left.clone()?,
+            to: self.head.clone()?,
+            commits: self.commits?,
+        })
+    }
+
     /// Where the checkout's branch moved, as a refusal's subject says it.
     pub fn moved(&self) -> String {
-        format!(
-            "its branch moved from {} to {} outside this checkout",
-            self.left.as_ref().map(CommitId::short).unwrap_or_default(),
-            self.head.as_ref().map(CommitId::short).unwrap_or_default()
-        )
+        self.moved_under()
+            .map(|moved| moved.to_string())
+            .unwrap_or_default()
     }
 
     pub fn is_refreshable(&self) -> bool {
@@ -10583,6 +10635,16 @@ pub fn read_drift(
         Some(_) => Some(views.head(vcs, repo)?.id().clone()),
         None => None,
     };
+    let commits = match (&left, &head) {
+        (Some(left), Some(head)) => Some(
+            views
+                .store_handle(vcs, repo)?
+                .history()
+                .ahead_behind(left, head)?
+                .0,
+        ),
+        _ => None,
+    };
     let paths = standings
         .into_iter()
         .filter(|standing| (standing.index, standing.file) != (Holds::Head, Holds::Head))
@@ -10601,7 +10663,12 @@ pub fn read_drift(
             (standing, drift)
         })
         .collect();
-    Ok(DriftReading { left, head, paths })
+    Ok(DriftReading {
+        left,
+        head,
+        commits,
+        paths,
+    })
 }
 
 /// What [`refresh_drift`] replaced in one checkout.
@@ -10616,7 +10683,7 @@ impl Refreshed {
     /// The report line, after the checkout's label.
     pub fn describe(&self) -> String {
         let mut said = format!(
-            "refreshed drift: its branch moved from {} to {} outside this checkout",
+            "refreshed drift: its branch moved from {} to {} without its files",
             self.moved_from.short(),
             self.moved_to.short()
         );
@@ -11039,7 +11106,7 @@ impl EditedDriftMerge {
             ));
         }
         said.push_str(&format!(
-            "its branch moved from {} to {} outside this checkout, and the checkout now stands \
+            "its branch moved from {} to {} without its files, and the checkout now stands \
              at {}",
             moved_from.short(),
             moved_to.short(),
@@ -12501,6 +12568,7 @@ fn drift_findings_standing(
                 workweave,
                 repo,
                 kind,
+                ..
             } => match standing(workweave, repo) {
                 (true, _) => false,
                 (_, Some((index, _))) => index.contains(kind),
@@ -12510,6 +12578,7 @@ fn drift_findings_standing(
                 workweave,
                 repo,
                 kind,
+                ..
             } => match standing(workweave, repo) {
                 (true, _) => false,
                 (_, Some((_, files))) => files.contains(kind),
@@ -13139,11 +13208,13 @@ fn apply_finding_repairs(
                 workweave,
                 repo,
                 kind: RecordDriftKind::SafeToFix,
+                ..
             }
             | CheckViolation::WorkingTreeDrift {
                 workweave,
                 repo,
                 kind: WorkingTreeDriftKind::SafeToFix,
+                ..
             } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
                 Some(repo_abs) if held_checkouts.contains(repo_abs) => false,
                 Some(repo_abs) if !refreshed_checkouts.insert(repo_abs.clone()) => true,
@@ -15509,11 +15580,11 @@ fn collect_doctor_violations(
             continue;
         }
         let project_repo = project_repos.contains(repo_abs);
-        let (index_kinds, working_tree_kinds) = match read_drift(vcs, views, repo_abs) {
+        let ((index_kinds, working_tree_kinds), moved) = match read_drift(vcs, views, repo_abs) {
             Ok(reading) if reading.left.is_none() && project_repo => continue,
             Err(_) if project_repo => continue,
             Err(crate::cause::Cause::Vcs(e)) if e.is_marked_bare() => continue,
-            Ok(reading) => drift_findings(&reading),
+            Ok(reading) => (drift_findings(&reading), reading.moved_under()),
             Err(e) => {
                 let at = |action| {
                     crate::vcs::spelled(vcs, action)
@@ -15552,6 +15623,7 @@ fn collect_doctor_violations(
                 workweave: ww_label.clone(),
                 repo: repo_path.clone(),
                 kind,
+                moved: moved.clone(),
             });
         }
         for kind in working_tree_kinds {
@@ -15559,6 +15631,7 @@ fn collect_doctor_violations(
                 workweave: ww_label.clone(),
                 repo: repo_path.clone(),
                 kind,
+                moved: moved.clone(),
             });
         }
     }

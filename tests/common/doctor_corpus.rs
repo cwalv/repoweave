@@ -96,6 +96,14 @@ pub fn commit() -> repoweave::vcs::CommitId {
     repoweave::vcs::CommitId::parse(&sha()).unwrap()
 }
 
+pub fn moved_under() -> repoweave::check::MovedUnder {
+    repoweave::check::MovedUnder {
+        from: repoweave::vcs::CommitId::parse(&"b".repeat(40)).unwrap(),
+        to: commit(),
+        commits: 3,
+    }
+}
+
 pub fn rev() -> ResolvedRevisionId {
     ResolvedRevisionId::from_canonical(commit(), None)
 }
@@ -469,21 +477,25 @@ pub fn corpus() -> Vec<CheckViolation> {
             workweave: Some(workweave()),
             repo: repo(),
             kind: RecordDriftKind::SafeToFix,
+            moved: Some(moved_under()),
         },
         CheckViolation::RecordDrift {
             workweave: None,
             repo: repo(),
             kind: RecordDriftKind::LiveRecorded,
+            moved: None,
         },
         CheckViolation::WorkingTreeDrift {
             workweave: Some(workweave()),
             repo: repo(),
             kind: WorkingTreeDriftKind::SafeToFix,
+            moved: Some(moved_under()),
         },
         CheckViolation::WorkingTreeDrift {
             workweave: None,
             repo: repo(),
             kind: WorkingTreeDriftKind::LiveEdits,
+            moved: None,
         },
         CheckViolation::MissingLockMergeDriver {
             project: project(),

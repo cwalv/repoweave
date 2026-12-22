@@ -28694,7 +28694,7 @@ pub fn continue_refuses_a_stopped_repo_moved(which: StoppedMidMerge) -> Scenario
     steps.extend([
         Step::rwv(&at, resume)
             .expect(Exit::refuses(repo, State::EditsDriftLeftInPlace))
-            .claim(Claim::OutputContains("outside this checkout while the"))
+            .claim(Claim::OutputContains("without its files while the"))
             .claim(Claim::LocalStateUnchanged(at.clone())),
         Step::rwv_printed_exactly(&at, "rwv abort")
             .expect(Exit::Succeeds)

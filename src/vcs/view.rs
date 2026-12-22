@@ -54,7 +54,8 @@ pub enum Standing {
     /// stands, so the files provably equal that commit.
     Current { recorded: bool },
     /// The files were last brought to `files_at`; the branch moved since by a
-    /// move the checkout did not make.
+    /// move that wrote none of them: one made from another checkout, or a
+    /// bare ref write in this one.
     Behind { files_at: CommitId },
     /// No entry, and tracked edits stand: they cannot be told from a past
     /// move's residue.
