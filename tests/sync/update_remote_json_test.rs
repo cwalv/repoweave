@@ -400,3 +400,32 @@ fn update_json_up_to_date_when_already_at_head() {
         "old_sha must equal new_sha for up-to-date: old={old:?} new={new:?}"
     );
 }
+
+// ===========================================================================
+// End-to-end: a tagged tip is reported by commit id
+// ===========================================================================
+
+#[test]
+fn update_json_tagged_member_at_tip_is_up_to_date_with_commit_ids() {
+    let repos = [("local/org/a", "owned")];
+    let ws = build_workspace("delta", &repos);
+    let (_, bare) = &ws.manifest_bares[0];
+    common::git_in(bare, &["tag", "v1.0.0", "main"]);
+    let clone = ws.workspace.join("local/org/a");
+    common::git_in(&clone, &["fetch", "--tags", "origin"]);
+    let head = common::git_in(&clone, &["rev-parse", "HEAD"]);
+
+    let assert = rwv()
+        .args(["update", "--remote", "--dirty", "--json", "-j", "1"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .success();
+
+    let stdout = String::from_utf8_lossy(&assert.get_output().stdout).into_owned();
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("must emit envelope ({e}):\n{stdout}"));
+    let rec = &parsed["repos"][0];
+    assert_eq!(rec["kind"], "up-to-date", "{stdout}");
+    assert_eq!(rec["old_sha"], head.as_str(), "{stdout}");
+    assert_eq!(rec["new_sha"], head.as_str(), "{stdout}");
+}

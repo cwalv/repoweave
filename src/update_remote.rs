@@ -516,7 +516,7 @@ fn update_for_project(
         if selection.branch_only(&item.repo_path, item.entry.role) {
             let head = views
                 .named_head(&*item.vcs, item.checkout.path())
-                .map(|head| head.display_str().to_owned())
+                .map(|head| head.id().as_str().to_owned())
                 .map_err(|e| format!("{}: {e:#}", item.repo_path))?;
             return Ok((head, None));
         }
@@ -525,7 +525,7 @@ fn update_for_project(
             Ok(None) => {
                 return views
                     .named_head(&*item.vcs, item.checkout.path())
-                    .map(|head| (head.display_str().to_owned(), None))
+                    .map(|head| (head.id().as_str().to_owned(), None))
                     .map_err(|e| format!("{}: {e:#}", item.repo_path));
             }
             Err(message) => return Err(message.clone()),
@@ -556,7 +556,7 @@ fn update_for_project(
         let branch = item.entry.branch.to_string();
         let abs_str = crate::path_spelling::WirePath::of(item.checkout.path());
 
-        let old_sha = item.old.as_ref().map(|r| r.display_str().to_owned());
+        let old_sha = item.old.as_ref().map(|r| r.id().as_str().to_owned());
         let mut placed = None;
         let record = match outcome {
             Ok((new_sha, files)) => {
@@ -1085,7 +1085,7 @@ fn follow_detached(
         }
         _ => None,
     };
-    Ok((tip.display_str().to_owned(), files))
+    Ok((tip.id().as_str().to_owned(), files))
 }
 
 /// Advance the checkout onto `resolved`, the tip fetched for it
@@ -1103,8 +1103,8 @@ fn advance_one(
     let new_sha = views
         .named_head(vcs, repo_dir)
         .ok()
-        .map(|r| r.display_str().to_owned())
-        .unwrap_or_else(|| resolved.to_string());
+        .map(|r| r.id().as_str().to_owned())
+        .unwrap_or_else(|| resolved.id().as_str().to_owned());
 
     Ok(new_sha)
 }
