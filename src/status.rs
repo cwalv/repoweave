@@ -421,6 +421,27 @@ fn checkout_branch(vcs: &dyn Vcs, views: &crate::views::Views, repo_abs: &Path) 
     }
 }
 
+/// The commit this repo stands on in the parent's checkout of it at
+/// `parent_repo_abs`: as the store `repo_abs` belongs to registered that
+/// checkout, where this verb already holds that store and it registers the
+/// checkout standing; else read in the checkout.
+fn parent_tip(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo_abs: &Path,
+    parent_repo_abs: &Path,
+) -> Option<CommitId> {
+    views
+        .store_if_held(repo_abs)
+        .and_then(|seen| seen.head_registered_at(parent_repo_abs))
+        .or_else(|| {
+            views
+                .head(vcs, parent_repo_abs)
+                .ok()
+                .map(|head| head.id().clone())
+        })
+}
+
 fn project_names_for_ctx(ctx: &WorkspaceContext) -> Vec<ProjectName> {
     match &ctx.checkout {
         Checkout::Primary { project: Some(p) } => vec![p.clone()],
@@ -645,16 +666,14 @@ pub fn run_status(
                         .judge(vcs.as_ref()),
                 );
 
-                let parent = recorded_parent.as_ref().map(|parent_path| {
-                    let parent_repo_abs = parent_path.join(repo_path.as_path());
-                    let parent_tip = views
-                        .named_head(&*vcs, &parent_repo_abs)
-                        .ok()
-                        .map(|r| r.id().clone());
-                    ParentInfo {
-                        path: WirePath::of(parent_path),
-                        tip: parent_tip,
-                    }
+                let parent = recorded_parent.as_ref().map(|parent_path| ParentInfo {
+                    path: WirePath::of(parent_path),
+                    tip: parent_tip(
+                        &*vcs,
+                        views,
+                        &repo_abs,
+                        &parent_path.join(repo_path.as_path()),
+                    ),
                 });
 
                 entries.push(RepoStatus {
@@ -844,19 +863,14 @@ pub fn run_status(
 
             let mid_op = views.mid_operation(&*vcs, &repo_abs);
 
-            // Per-repo parent tip: resolve THIS repo's HEAD in the parent's
-            // checkout of the same repo path. Read from the recorded parent
-            // path, not a reconstructed branch name.
-            let parent = recorded_parent.as_ref().map(|parent_path| {
-                let parent_repo_abs = parent_path.join(repo_path.as_path());
-                let parent_tip = views
-                    .named_head(&*vcs, &parent_repo_abs)
-                    .ok()
-                    .map(|r| r.id().clone());
-                ParentInfo {
-                    path: WirePath::of(parent_path),
-                    tip: parent_tip,
-                }
+            let parent = recorded_parent.as_ref().map(|parent_path| ParentInfo {
+                path: WirePath::of(parent_path),
+                tip: parent_tip(
+                    &*vcs,
+                    views,
+                    &repo_abs,
+                    &parent_path.join(repo_path.as_path()),
+                ),
             });
 
             entries.push(RepoStatus {

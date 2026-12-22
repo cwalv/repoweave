@@ -688,6 +688,23 @@ impl StoreView {
         }
     }
 
+    /// The commit HEAD stands on in the standing checkout at `dir`, as the
+    /// store registered it: where it stands on no branch, or an operation
+    /// stopped there, that commit; else the tip of the branch it holds.
+    /// Nothing in the checkout is read.
+    pub fn head_registered_at(&self, dir: &Path) -> Option<CommitId> {
+        let at = crate::path_spelling::CanonicalPath::of(dir);
+        let reg = self
+            .checkouts
+            .iter()
+            .find(|reg| !reg.gone && crate::path_spelling::CanonicalPath::of(&reg.dir) == at)?;
+        match (&reg.at, &reg.holds) {
+            (Some(at), _) => Some(at.clone()),
+            (None, Some(branch)) => self.tip(branch).cloned(),
+            (None, None) => None,
+        }
+    }
+
     pub fn gone_checkouts(&self) -> Vec<PathBuf> {
         self.registered(|reg| reg.gone)
     }

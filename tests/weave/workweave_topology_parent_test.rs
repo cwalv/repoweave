@@ -802,6 +802,89 @@ fn status_json_parent_correct_for_stacked_parent() {
     );
 }
 
+fn parent_tip_of_lib(at: &Path) -> String {
+    let out = rwv()
+        .args(["status", "--json"])
+        .current_dir(at)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == MANIFEST_REPO_PATH)
+        .expect("lib repo entry")["parent"]["tip"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// The parent tip is where HEAD stands in the parent's checkout: past this
+/// workweave's own tip, on no branch, and part-way through a rebase that
+/// stopped there, where HEAD and the branch it rebases differ.
+#[test]
+fn status_json_parent_tip_is_where_the_parents_head_stands() {
+    let tmp = common::tempdir().unwrap();
+    let main = make_main_workspace(tmp.path());
+    let wwa = create_workweave(&main, "wwa", None);
+    let wwb = create_workweave(&main, "wwb", Some(&wwa.root));
+    let own = common::git_in(&wwb.manifest_repo, &["rev-parse", "HEAD"]);
+
+    let first = commit_file(&wwa.manifest_repo, "a1.txt", "a1\n", "wwa: first");
+    let second = commit_file(&wwa.manifest_repo, "a2.txt", "a2\n", "wwa: second");
+    assert_ne!(own, second);
+    assert_eq!(parent_tip_of_lib(&wwb.root), second);
+
+    common::git_in(&wwa.manifest_repo, &["checkout", "-q", "--detach", &first]);
+    assert_eq!(parent_tip_of_lib(&wwb.root), first);
+
+    common::git_in(&wwa.manifest_repo, &["checkout", "-q", "-"]);
+    let stopped = common::git()
+        .args(["rebase", "--exec", "false", "HEAD~2"])
+        .current_dir(&wwa.manifest_repo)
+        .output()
+        .unwrap();
+    assert!(!stopped.status.success(), "the rebase stops at its exec");
+    assert_eq!(
+        common::git_in(&wwa.manifest_repo, &["rev-parse", "HEAD"]),
+        first
+    );
+    assert_eq!(parent_tip_of_lib(&wwb.root), first);
+}
+
+/// A parent checkout removed out-of-band stands nowhere, though its store
+/// still counts it and its branch still names a commit.
+#[test]
+fn status_json_parent_tip_of_a_removed_parent_is_null() {
+    let tmp = common::tempdir().unwrap();
+    let main = make_main_workspace(tmp.path());
+    let wwa = create_workweave(&main, "wwa", None);
+    let wwb = create_workweave(&main, "wwb", Some(&wwa.root));
+    std::fs::remove_dir_all(&wwa.root).unwrap();
+
+    let out = rwv()
+        .args(["status", "--json"])
+        .current_dir(&wwb.root)
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
+    let lib = v["repos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == MANIFEST_REPO_PATH)
+        .expect("lib repo entry")
+        .clone();
+    assert!(lib["parent"]["tip"].is_null(), "{lib}");
+}
+
 // ===========================================================================
 // 5. log --against — target advanced after fork (no phantom reversals)
 // ===========================================================================
