@@ -613,6 +613,11 @@ pub enum Commands {
         /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
         #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
         keep: Option<crate::manifest_conflict::Side>,
+        /// With `--continue`, retire the workweave even if a checkout of it is detached
+        /// holding commits no branch reaches, or a branch of it has not landed, as `rwv
+        /// workweave delete --discard-unlanded` does: each is kept as a restore point first
+        #[arg(long)]
+        discard_unlanded: bool,
         /// With `--continue`, retire the workweave even if a store nested in one of its
         /// checkouts holds what no remote is confirmed to have, as `rwv workweave delete
         /// --discard-unpublished` does

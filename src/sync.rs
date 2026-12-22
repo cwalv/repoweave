@@ -6,7 +6,9 @@
 //! starting states.
 
 use crate::check::UnparseableProjectKind;
-use crate::cli::consent::{DiscardUnpublishedConsent, DiscardUnrecognizedConsent};
+use crate::cli::consent::{
+    DiscardUnlandedConsent, DiscardUnpublishedConsent, DiscardUnrecognizedConsent,
+};
 use crate::diagnosis::{Report, State};
 use crate::manifest::{
     LockFile, Manifest, Project, ProjectName, RepoKey, RepoOperand, RepoPath, WorkweaveName,
@@ -3453,6 +3455,7 @@ struct OpContext<'a> {
     /// Set when retire removed the workweave and the deletion rule kept
     /// branches of it.
     retire_left: std::sync::atomic::AtomicBool,
+    discard_unlanded: Option<DiscardUnlandedConsent>,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
     discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     jobs: usize,
@@ -3787,6 +3790,10 @@ pub enum SyncRequest {
         /// The repos `--allow-member-change` names, added to the consent the
         /// op recorded at its start.
         allow_member_change: Vec<RepoOperand>,
+        /// Consent to the retire removing a workweave whose detached HEAD
+        /// holds commits no branch reaches, or a branch that has not landed,
+        /// after a restore point, for this run.
+        discard_unlanded: Option<DiscardUnlandedConsent>,
         /// Consent to the retire removing stores with what no remote is
         /// confirmed to hold, for this run.
         discard_unpublished: Option<DiscardUnpublishedConsent>,
@@ -3818,14 +3825,16 @@ fn run_machine(
     request: SyncRequest,
     handler: &dyn OutputHandler,
 ) -> anyhow::Result<()> {
-    let (discard_unpublished, discard_unrecognized) = match &request {
+    let (discard_unlanded, discard_unpublished, discard_unrecognized) = match &request {
         SyncRequest::Continue {
+            discard_unlanded,
             discard_unpublished,
             discard_unrecognized,
             op,
             ..
         } => {
             for (flag, given) in [
+                ("--discard-unlanded", discard_unlanded.is_some()),
                 ("--discard-unpublished", discard_unpublished.is_some()),
                 ("--discard-unrecognized", discard_unrecognized.is_some()),
             ] {
@@ -3840,9 +3849,13 @@ fn run_machine(
                     );
                 }
             }
-            (*discard_unpublished, *discard_unrecognized)
+            (
+                *discard_unlanded,
+                *discard_unpublished,
+                *discard_unrecognized,
+            )
         }
-        SyncRequest::Fresh { .. } => (None, None),
+        SyncRequest::Fresh { .. } => (None, None, None),
     };
     let mut ctx = match request {
         SyncRequest::Fresh {
@@ -3890,6 +3903,7 @@ fn run_machine(
             handler,
         )?,
     };
+    ctx.discard_unlanded = discard_unlanded;
     ctx.discard_unpublished = discard_unpublished;
     ctx.discard_unrecognized = discard_unrecognized;
 
@@ -5552,6 +5566,7 @@ fn guard_and_mark<'a>(
         retire,
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
+        discard_unlanded: None,
         discard_unpublished: None,
         discard_unrecognized: None,
         jobs,
@@ -5889,6 +5904,7 @@ fn load_continuing_context<'a>(
         retire: record.retire,
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
+        discard_unlanded: None,
         discard_unpublished: None,
         discard_unrecognized: None,
         jobs: 1,
@@ -9789,6 +9805,7 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 project,
                 &ctx.cwd_project_dir,
                 landed_into(ctx, project)?,
+                ctx.discard_unlanded,
                 ctx.discard_unpublished,
                 ctx.discard_unrecognized,
                 || release_records(views, ctx),
@@ -10181,6 +10198,7 @@ fn retire_workweave_after_landing(
     project: &crate::manifest::ProjectName,
     cwd_project_dir: &Path,
     landed_into: crate::records::BranchName,
+    discard_unlanded: Option<DiscardUnlandedConsent>,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
     discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     before_delete: impl FnOnce(),
@@ -10216,6 +10234,7 @@ fn retire_workweave_after_landing(
         workweave_name,
         workweave_dir,
         landed_into,
+        discard_unlanded,
         discard_unpublished,
         discard_unrecognized,
     )

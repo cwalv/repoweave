@@ -3945,7 +3945,15 @@ fn refuse_if_checkouts_host_foreign_worktrees(
             return;
         }
         let held_in = crate::workspace::quoted(checkout);
-        let holding = match views
+        let detached_stray = match views.checkout(vcs, checkout).map(|view| view.on.clone()) {
+            Ok(crate::vcs::On::Detached { at }) => views
+                .reached_by_no_branch(vcs, checkout, &at, crate::vcs::RemoteTracking::Counted)
+                .map(|stray| (at, stray.len()))
+                .ok()
+                .filter(|(_, count)| *count > 0),
+            _ => None,
+        };
+        let mut holding = match views
             .store(vcs, checkout)
             .and_then(|view| Ok((view, views.store_handle(vcs, checkout)?)))
         {
@@ -3972,6 +3980,13 @@ fn refuse_if_checkouts_host_foreign_worktrees(
                 .collect::<Vec<_>>(),
             Err(_) => vec!["its branches could not be listed".to_owned()],
         };
+        if let Some((at, count)) = detached_stray {
+            holding.push(format!(
+                "detached HEAD ({count} commit(s)); keep them with `git -C {held_in} branch \
+                 <name> {}`, then retry",
+                at.short()
+            ));
+        }
         if !holding.is_empty() {
             stranded.push(format!("{label}: {}", holding.join(", ")));
         }
@@ -4003,9 +4018,8 @@ fn refuse_if_checkouts_host_foreign_worktrees(
              stores that other checkouts link into; deleting this workweave would orphan \
              those dependents:\n  {}\n\n\
              Run `rwv doctor` for a full topology audit and remediation guidance. \
-             This refusal is NOT bypassable with --discard-uncommitted or \
-             --discard-unlanded: those consent to losing this workweave's work, \
-             not to corrupting unrelated checkouts whose object store we happen to be \
+             No discard flag waives this refusal: those consent to losing this workweave's \
+             work, not to corrupting unrelated checkouts whose object store we happen to be \
              hosting.",
             workweave_label,
             hazards.join("\n  "),
@@ -4041,7 +4055,7 @@ fn refuse_if_checkouts_host_foreign_worktrees(
              written there would go with them:\n  {}\n\n\
              {repair}{exits}\
              `rwv doctor` reports the clone as `standalone-in-workweave`. \
-             --discard-uncommitted and --discard-unlanded do not waive this refusal.",
+             No discard flag waives this refusal.",
             workweave_label,
             stranded.join("\n  "),
         )
@@ -5112,9 +5126,9 @@ pub fn report_deletion(
 /// relation must still agree on it, as for `workweave delete`, however long
 /// the op was parked.
 ///
-/// `--retire` has no waiver flag, so it holds neither consent: uncommitted
-/// work and a detached HEAD holding unlanded commits refuse, and a branch
-/// that has not landed survives the rule.
+/// `--retire` holds no consent to lose uncommitted work: it refuses over it.
+/// A detached HEAD holding unlanded commits refuses unless `discard_unlanded`
+/// consents, and a branch that has not landed survives the rule unless it does.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn delete_workweave_for_retire(
     views: &crate::views::Views,
@@ -5123,6 +5137,7 @@ pub(crate) fn delete_workweave_for_retire(
     name: &WorkweaveName,
     workweave_dir: &Path,
     landed_into: crate::records::BranchName,
+    discard_unlanded: Option<DiscardUnlandedConsent>,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
     discard_unrecognized: Option<DiscardUnrecognizedConsent>,
 ) -> anyhow::Result<WorkweaveDeletion> {
@@ -5139,7 +5154,7 @@ pub(crate) fn delete_workweave_for_retire(
         name,
         workweave_dir,
         None,
-        None,
+        discard_unlanded,
         discard_unpublished,
         discard_unrecognized,
         &crate::deletion::RemoteDeletes::default(),
@@ -5579,9 +5594,18 @@ fn delete_workweave_inner_at(
             for line in detached.lines() {
                 refusals.add(line.clone());
             }
-            refusals.note(
-                "`--discard-unlanded` keeps these commits as a restore point and removes the workweave",
-            );
+            refusals.note(match &deleter {
+                Deleter::Operator => {
+                    "`--discard-unlanded` keeps these commits as a restore point and removes \
+                     the workweave"
+                        .to_owned()
+                }
+                Deleter::RetiringOp { .. } => format!(
+                    "`{} --discard-unlanded` keeps these commits as a restore point and \
+                     removes the workweave",
+                    crate::op_state::resume_command(crate::op_state::OpVerb::Land)
+                ),
+            });
         }
     }
     refusals.into_result()?;

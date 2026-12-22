@@ -2259,6 +2259,7 @@ pub fn run() -> anyhow::Result<()> {
             json,
             jobs,
             project,
+            discard_unlanded,
             discard_unpublished,
             discard_unrecognized,
             do_continue,
@@ -2266,6 +2267,7 @@ pub fn run() -> anyhow::Result<()> {
             take_as_finished: _,
         }) => {
             for (flag, given) in [
+                ("--discard-unlanded", discard_unlanded),
                 ("--discard-unpublished", discard_unpublished),
                 ("--discard-unrecognized", discard_unrecognized),
             ] {
@@ -2285,6 +2287,7 @@ pub fn run() -> anyhow::Result<()> {
                     op: Box::new(op),
                     project_override,
                     allow_member_change,
+                    discard_unlanded: consent::DiscardUnlandedConsent::from_flag(discard_unlanded),
                     discard_unpublished: consent::DiscardUnpublishedConsent::from_flag(
                         discard_unpublished,
                     ),
