@@ -6346,6 +6346,7 @@ pub(crate) fn judge_retiring_checkouts(
         None,
     )?;
     let project_repo = project_rel_path(project);
+    let mut added = false;
     for line in dirty.lines() {
         let judged = report.lines().iter().any(|l| l.repo() == line.repo())
             || drifted.iter().any(|d| {
@@ -6358,10 +6359,19 @@ pub(crate) fn judge_retiring_checkouts(
         });
         if !judged && !drift_alone && line.repo() != project_repo {
             report.add(line.clone());
+            added = true;
         }
+    }
+    if added {
+        report.note(format!(
+            "--retire: {RETIRE_DIRTY_WAY_OUT}, then run the landing again"
+        ));
     }
     Ok(())
 }
+
+const RETIRE_DIRTY_WAY_OUT: &str = "generated output a repo should never hold goes in that \
+    repo's `.gitignore`, and work to keep is committed";
 
 /// land dirty-target preflight: refuse if a repo of the target workspace that
 /// advance-target fast-forwards, the project repo and each `moving` member,
@@ -10220,8 +10230,8 @@ fn retire_workweave_after_landing(
         None,
     )?;
     dirty.note(format!(
-        "--retire: the landing is done and the workweave was not deleted; once these \
-         are clean, `{resume}` re-runs the retire check; or {abort}",
+        "--retire: the landing is done and the workweave was not deleted; {RETIRE_DIRTY_WAY_OUT}, \
+         then `{resume}` re-runs the retire check; or {abort}",
         abort = op_state::ABORT_ROLLS_BACK,
     ));
     dirty.into_result()?;

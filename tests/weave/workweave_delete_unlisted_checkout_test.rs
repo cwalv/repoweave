@@ -1172,3 +1172,67 @@ fn every_flag_a_retire_refusal_prints_is_one_the_parser_accepts() {
     );
     assert_every_printed_flag_parses(&weave, &stderr);
 }
+
+/// A test run left generated output in a member: the refusal lists the path
+/// and says where generated output goes, and ignoring it in the member lets the
+/// retire through.
+#[test]
+fn retire_over_untracked_generated_output_names_the_path_and_the_gitignore_way_out() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let lib = common::under(&s1, LIB);
+    std::fs::create_dir_all(lib.join("docs/__pycache__")).unwrap();
+    std::fs::write(lib.join("docs/__pycache__/x.pyc"), "bytes\n").unwrap();
+
+    let out = run(&s1, &["land", "--retire"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("local/owner/lib: edits dirty\n    docs/__pycache__/x.pyc\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("goes in that repo's `.gitignore`, and work to keep is committed"),
+        "{stderr}"
+    );
+    assert_every_printed_flag_parses(&weave, &stderr);
+
+    std::fs::write(lib.join(".gitignore"), "__pycache__/\n").unwrap();
+    common::git_in(&lib, &["add", ".gitignore"]);
+    common::git_in(&lib, &["commit", "-qm", "ignore generated output"]);
+    let out = run(&s1, &["land", "--retire"]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
+/// What the landing's own preflight does not judge, the project repo's
+/// untracked files, stops the retire after the landing, and that stop says
+/// the same.
+#[test]
+fn a_retire_stopped_after_the_landing_over_an_untracked_file_says_where_it_goes() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let lib = common::under(&s1, LIB);
+    std::fs::write(lib.join("landed.txt"), "landed\n").unwrap();
+    common::git_in(&lib, &["add", "landed.txt"]);
+    common::git_in(&lib, &["commit", "-qm", "seat work"]);
+    std::fs::write(project_dir(&s1).join("generated.out"), "bytes\n").unwrap();
+
+    let out = run(&s1, &["land", "--retire"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        common::under(&weave.root, LIB).join("landed.txt").exists(),
+        "the landing completed: {stderr}"
+    );
+    assert!(
+        stderr.contains("projects/app: edits dirty\n    generated.out\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("the landing is done and the workweave was not deleted; generated output a repo should never hold goes in that repo's `.gitignore`, and work to keep is committed, then `rwv land --continue` re-runs the retire check"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("once these are clean"), "{stderr}");
+    assert_every_printed_flag_parses(&weave, &stderr);
+}
