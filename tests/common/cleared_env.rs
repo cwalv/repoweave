@@ -31,6 +31,7 @@ pub const PASSED_THROUGH: &[&str] = &[
     "ProgramData",
     "ProgramFiles",
     "RUSTUP_TOOLCHAIN",
+    "LLVM_PROFILE_FILE",
 ];
 
 /// The variable that turns rwv's publish fsyncs off in a test build.

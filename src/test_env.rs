@@ -20,6 +20,7 @@ pub(crate) const PASSED_THROUGH: &[&str] = &[
     "ProgramData",
     "ProgramFiles",
     "RUSTUP_TOOLCHAIN",
+    "LLVM_PROFILE_FILE",
 ];
 
 pub(crate) const TEST_IDENTITY: (&str, &str) = ("rwv test", "test@rwv.invalid");
