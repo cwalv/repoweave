@@ -1009,7 +1009,7 @@ fn seat_with_a_detached_linked_checkout(weave: &Weave) -> PathBuf {
     let s1 = weave.seat("s1");
     let linked = common::under(&s1, "local/owner/linked");
     common::git_in(
-        &common::under(&weave.root, LIB),
+        common::under(&weave.root, LIB),
         &["worktree", "add", "--detach", &linked.to_string_lossy()],
     );
     std::fs::write(linked.join("only-here.txt"), "only here\n").unwrap();
