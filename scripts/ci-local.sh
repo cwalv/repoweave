@@ -818,6 +818,18 @@ isolated() {
     fi
 }
 
+leaked_test_homes() {
+    local home_dir leaked=0
+    for home_dir in "$1/rwv-tests-home" "$1/rwv-unit-tests-home"; do
+        if [ -d "$home_dir" ] && [ -n "$(ls -A "$home_dir")" ]; then
+            printf 'FAIL: the run left test homes under %s:\n' "$home_dir" >&2
+            ls -A "$home_dir" >&2
+            leaked=1
+        fi
+    done
+    return "$leaked"
+}
+
 with_symlinked_tmpdir() {
     local base gate_tmp status=0 wrapped=0 original_wrapper had_wrapper="${RUSTC_WRAPPER+set}"
     local previous_wrapper="${RUSTC_WRAPPER:-}"
@@ -837,6 +849,7 @@ with_symlinked_tmpdir() {
     if ln -s "$gate_tmp/real" "$gate_tmp/link" 2>/dev/null && [ -L "$gate_tmp/link" ]; then
         printf 'TMPDIR=%s (a symlink to %s), RUST_TEST_THREADS=%s\n' "$gate_tmp/link" "$gate_tmp/real" "$RUST_TEST_THREADS"
         TMPDIR="$gate_tmp/link" isolated "$gate_tmp" "$@" || status=$?
+        leaked_test_homes "$gate_tmp/real" || status=1
     else
         printf 'RUST_TEST_THREADS=%s\n' "$RUST_TEST_THREADS"
         printf 'NOTICE: this host made no symlink, so TMPDIR is not behind one: a test comparing a path rwv resolved with one spelled from the raw temp root is unchecked here\n' >&2

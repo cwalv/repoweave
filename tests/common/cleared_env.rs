@@ -46,17 +46,26 @@ pub fn fresh_home() -> PathBuf {
     thread_local! {
         static HOME: ThreadHome = ThreadHome::create();
     }
-    HOME.with(|home| home.0.clone())
+    HOME.with(|home| home.path.clone())
 }
 
 fn homes_dir() -> PathBuf {
     super::temp_root().join("rwv-tests-home")
 }
 
-struct ThreadHome(PathBuf);
+struct ThreadHome {
+    path: PathBuf,
+    owned: bool,
+}
 
 impl ThreadHome {
     fn create() -> Self {
+        if let Some(inherited) = inherited_home() {
+            return ThreadHome {
+                path: inherited,
+                owned: false,
+            };
+        }
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let home = homes_dir().join(format!(
             "{}-{}",
@@ -72,14 +81,28 @@ impl ThreadHome {
             ),
         )
         .expect("write the test home's git config");
-        ThreadHome(home)
+        ThreadHome {
+            path: home,
+            owned: true,
+        }
     }
 }
 
 impl Drop for ThreadHome {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if self.owned {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
     }
+}
+
+/// The home of the test that spawned this process, when it did so through
+/// [`cleared`]. The spawning test removes it; a process that made its own
+/// would leave it behind whenever its one test ran on the main thread, whose
+/// thread-locals are not dropped at exit.
+fn inherited_home() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    (home.parent() == Some(homes_dir().as_path()) && home.is_dir()).then_some(home)
 }
 
 pub fn passes_through(name: &OsStr) -> bool {
