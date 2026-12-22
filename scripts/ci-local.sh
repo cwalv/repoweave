@@ -853,6 +853,7 @@ with_symlinked_tmpdir() {
     else
         printf 'RUST_TEST_THREADS=%s\n' "$RUST_TEST_THREADS"
         printf 'NOTICE: this host made no symlink, so TMPDIR is not behind one: a test comparing a path rwv resolved with one spelled from the raw temp root is unchecked here\n' >&2
+        printf 'NOTICE: leaked test homes are unchecked, because the shared temp root %s holds other runs'"'"' homes too\n' "${TMPDIR:-/tmp}" >&2
         isolated "$gate_tmp" "$@" || status=$?
     fi
     if [ "$wrapped" = 1 ]; then

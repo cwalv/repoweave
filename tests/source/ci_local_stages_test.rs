@@ -1296,6 +1296,32 @@ fn a_red_cargo_test_under_the_link_is_the_runs_status_and_leaves_nothing_behind(
     );
 }
 
+/// A suite run that leaves a home under the suite's temp root fails its stage
+/// and names what it left.
+#[test]
+fn a_suite_run_that_leaves_a_test_home_fails_the_stage_and_names_it() {
+    let leaking_cargo = format!(
+        "#!/bin/sh\n{SOURCES_STUB_SETTINGS}{ANSWERS_METADATA}\
+         mkdir -p \"$TMPDIR/rwv-tests-home/4242-0\"\nexit 0\n"
+    );
+    let fixture = fixture_repo();
+    let handed = common::tempdir().expect("tempdir");
+    let (_, out) = run_recording_tmpdir(
+        fixture.path(),
+        handed.path(),
+        &["--stages=test"],
+        "0",
+        &[("cargo", leaking_cargo.as_str())],
+    );
+    assert!(!out.status.success(), "{}", stdout_of(&out));
+    assert!(
+        stderr_of(&out).contains("FAIL: the run left test homes under")
+            && stderr_of(&out).contains("4242-0"),
+        "{}",
+        stderr_of(&out)
+    );
+}
+
 /// An `ln -s` that copies instead of linking, as Git Bash's does unless MSYS
 /// asks for native symlinks, leaves the suite running under the handed
 /// `TMPDIR` with a notice saying the comparison it would have checked is not.
@@ -1315,6 +1341,11 @@ fn a_host_that_makes_no_symlink_runs_the_suite_under_the_handed_tmpdir_and_says_
     assert!(
         stderr_of(&out).contains("NOTICE: this host made no symlink"),
         "the fallback must announce itself: {}",
+        stderr_of(&out)
+    );
+    assert!(
+        stderr_of(&out).contains("NOTICE: leaked test homes are unchecked"),
+        "a leak check that cannot run must say so: {}",
         stderr_of(&out)
     );
     assert!(
