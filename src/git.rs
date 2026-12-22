@@ -8,9 +8,10 @@ use crate::vcs::{
     ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiscardOutcome, Holds,
     InTheWay, LocalRefName, LockDriverPart, MidOperation, On, PathStanding, PruningFetch,
     RawRefName, RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope,
-    RefreshWrite, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, RestorePointMark, Spelling,
-    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
-    TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
+    RefreshWrite, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, RestorePointMark,
+    ShareableFile, Spelling, StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow,
+    ToolReadiness, TrackedFile, TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError,
+    VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Store};
@@ -1596,13 +1597,36 @@ fn tree_with_paths_from(
     })
 }
 
+/// The paths this thread's placements read conversion attributes for.
+#[cfg(test)]
+mod described {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static DESCRIBED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn note(paths: &[&str]) {
+        DESCRIBED.with(|d| d.borrow_mut().extend(paths.iter().map(|p| (*p).to_owned())));
+    }
+
+    pub(super) fn take() -> Vec<String> {
+        DESCRIBED.with(|d| std::mem::take(&mut *d.borrow_mut()))
+    }
+}
+
 /// The only way to obtain a git backend from outside this module.
 ///
 /// The backend type itself is private, so a caller that wants git behavior
 /// must accept it as a [`Vcs`] handle and can be handed a different one.
 #[cfg(test)]
-pub(crate) fn holding_for_tests(workspace: &Path, paths: &[String]) -> Vec<TrackedFile> {
+pub(crate) fn holding_for_tests(workspace: &Path, paths: &[String]) -> Vec<ShareableFile> {
     GitVcs::holding(workspace, paths).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn shareable_for_tests(workspace: &Path) -> Vec<ShareableFile> {
+    GitVcs::shareable_in(workspace).unwrap()
 }
 
 pub fn git_vcs() -> Box<dyn crate::vcs::Vcs> {
@@ -4566,46 +4590,51 @@ impl GitVcs {
         Ok(config)
     }
 
-    fn describe(workspace: &Path, entries: &[IndexEntry]) -> Result<Vec<TrackedFile>, VcsError> {
-        let files: Vec<&str> = entries
-            .iter()
-            .filter(|e| e.is_regular_file())
-            .map(|e| e.path.as_str())
-            .collect();
-        let (attrs, config) = if files.is_empty() {
-            (HashMap::new(), ConversionConfig::default())
-        } else {
-            (
-                Self::conversion_attributes(workspace, &files)?,
-                Self::conversion_config(workspace)?,
-            )
-        };
+    fn listed(entries: &[IndexEntry]) -> Vec<TrackedFile> {
         entries
             .iter()
-            .map(|entry| {
-                let identity = || {
-                    let attrs = attrs.get(&entry.path)?;
-                    checks_out_verbatim(attrs, &config)
-                        .then(|| content_identity(&entry.blob, attrs, &config))
-                };
-                let kind = match entry.mode {
-                    FileMode::Regular => TrackedFileKind::File {
-                        executable: false,
-                        identity: identity(),
-                    },
-                    FileMode::Executable => TrackedFileKind::File {
-                        executable: true,
-                        identity: identity(),
-                    },
+            .map(|entry| TrackedFile {
+                path: entry.path.clone(),
+                kind: match entry.mode {
+                    FileMode::Regular => TrackedFileKind::File { executable: false },
+                    FileMode::Executable => TrackedFileKind::File { executable: true },
                     FileMode::Symlink => TrackedFileKind::Symlink,
                     FileMode::Gitlink => TrackedFileKind::NestedRepository,
-                };
-                Ok(TrackedFile {
-                    path: entry.path.clone(),
-                    kind,
-                })
+                },
             })
             .collect()
+    }
+
+    /// Of `entries`, each regular file git's checkout writes as its blob's
+    /// bytes, unconverted. Attributes are read for `entries` alone.
+    fn shareable(
+        workspace: &Path,
+        entries: &[&IndexEntry],
+    ) -> Result<Vec<ShareableFile>, VcsError> {
+        let files: Vec<&IndexEntry> = entries
+            .iter()
+            .copied()
+            .filter(|e| e.is_regular_file())
+            .collect();
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let paths: Vec<&str> = files.iter().map(|e| e.path.as_str()).collect();
+        #[cfg(test)]
+        described::note(&paths);
+        let attrs = Self::conversion_attributes(workspace, &paths)?;
+        let config = Self::conversion_config(workspace)?;
+        Ok(files
+            .into_iter()
+            .filter_map(|entry| {
+                let attrs = attrs.get(&entry.path)?;
+                checks_out_verbatim(attrs, &config).then(|| ShareableFile {
+                    path: entry.path.clone(),
+                    executable: entry.mode == FileMode::Executable,
+                    identity: content_identity(&entry.blob, attrs, &config),
+                })
+            })
+            .collect())
     }
 
     /// The object id each file's bytes would have, with no conversion.
@@ -6699,7 +6728,7 @@ mod population_tests {
         fn plan(
             &mut self,
             dest: &Path,
-            wanted: &[&TrackedFile],
+            wanted: &[&ShareableFile],
             _placing: crate::vcs::Placing,
             _holding: &crate::vcs::Holding<'_>,
         ) {
@@ -6755,6 +6784,10 @@ mod population_tests {
     }
 
     fn by_path(files: Vec<TrackedFile>) -> BTreeMap<String, TrackedFile> {
+        files.into_iter().map(|f| (f.path.clone(), f)).collect()
+    }
+
+    fn shareable_by_path(files: Vec<ShareableFile>) -> BTreeMap<String, ShareableFile> {
         files.into_iter().map(|f| (f.path.clone(), f)).collect()
     }
 
@@ -6889,6 +6922,7 @@ mod population_tests {
         let dest = unpopulated(repo, "w");
 
         let tracked = by_path(GitVcs::tracked_in(&dest).unwrap());
+        let shareable = shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
 
         let tree = git(repo, &["ls-tree", "-r", "HEAD"]);
         assert_eq!(tracked.len(), tree.lines().count());
@@ -6898,17 +6932,17 @@ mod population_tests {
             let kind = &tracked[path].kind;
             match mode {
                 "100644" | "100755" => {
-                    let TrackedFileKind::File {
-                        executable,
-                        identity,
-                    } = kind
-                    else {
+                    let TrackedFileKind::File { executable } = kind else {
                         panic!("{path} ({mode}) reported as {kind:?}");
                     };
                     assert_eq!(*executable, mode == "100755", "{path}");
                     let converted = endings == LineEndings::Converted && path != "data.bin";
+                    let shared = shareable.get(path);
+                    if let Some(shared) = shared {
+                        assert_eq!(shared.executable, *executable, "{path}");
+                    }
                     assert_eq!(
-                        identity.is_some(),
+                        shared.is_some(),
                         !converted,
                         "{path}: a file has an identity exactly where its checkout is \
                          not converted"
@@ -6919,6 +6953,40 @@ mod population_tests {
                 other => panic!("unexpected mode {other} for {path}"),
             }
         }
+        assert!(
+            shareable
+                .keys()
+                .all(|path| matches!(tracked[path].kind, TrackedFileKind::File { .. })),
+            "only a regular file is shareable"
+        );
+    }
+
+    /// A placement over the paths a move rewrote, as a reshare is, reads the
+    /// attributes of those paths and of no other file the checkout tracks.
+    #[test]
+    fn a_placement_over_changed_paths_reads_their_attributes_alone() {
+        let (_tmp, repo) = repo_with(
+            &[("a.txt", b"a\n"), ("b.txt", b"b\n"), ("c.txt", b"c\n")],
+            "*.txt text\n",
+            LineEndings::Verbatim,
+        );
+        let dest = unpopulated(&repo, "w");
+        git(&dest, &["checkout-index", "-a", "-u"]);
+        let mut placer = Writing::default();
+        super::described::take();
+
+        GitVcs
+            .open(&dest)
+            .unwrap()
+            .place(&mut placer, &paths(&["b.txt"]))
+            .unwrap();
+
+        assert_eq!(super::described::take(), paths(&["b.txt"]));
+        assert_eq!(
+            placer.offered,
+            paths(&["b.txt"]),
+            "fixture check: the changed path was not offered, so nothing was placed over it"
+        );
     }
 
     #[test]
@@ -6937,14 +7005,15 @@ mod population_tests {
         );
         let repo = repo.as_path();
         let dest = unpopulated(repo, "w");
-        let identity =
-            |files: &BTreeMap<String, TrackedFile>, path: &str| files[path].identity().cloned();
+        let identity = |files: &BTreeMap<String, ShareableFile>, path: &str| {
+            files.get(path).map(|f| f.identity.clone())
+        };
 
-        let verbatim = by_path(GitVcs::tracked_in(&dest).unwrap());
+        let verbatim = shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
         git(repo, &["config", "core.autocrlf", "input"]);
-        let input = by_path(GitVcs::tracked_in(&dest).unwrap());
+        let input = shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
         git(repo, &["config", "core.autocrlf", "true"]);
-        let crlf_everywhere = by_path(GitVcs::tracked_in(&dest).unwrap());
+        let crlf_everywhere = shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
 
         assert!(identity(&verbatim, "plain.txt").is_some());
         assert_eq!(
@@ -7038,11 +7107,12 @@ mod population_tests {
                                     let _ = std::fs::remove_file(dest.join(name));
                                 }
                                 git(&dest, &["checkout-index", "-a", "-f"]);
-                                let tracked = by_path(GitVcs::tracked_in(&dest).unwrap());
+                                let tracked =
+                                    shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
                                 for (name, _) in files {
                                     let written = std::fs::read(dest.join(name)).unwrap();
                                     let unchanged = written == blob_bytes(repo, name);
-                                    let shareable = tracked[*name].identity().is_some();
+                                    let shareable = tracked.contains_key(*name);
                                     assert!(
                                         unchanged || !shareable,
                                         "{name} under {line:?}, core.autocrlf={autocrlf:?}, \

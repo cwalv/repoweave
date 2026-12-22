@@ -6,8 +6,8 @@
 use super::{
     Backup, Checkout, CheckoutView, CommitId, Effect, FileChange, FoundBranch, LockDriverSetup,
     RawRefName, RecordedSubmodule, RecordsAdvance, RecordsPublish, RecordsSite, RecoverHow,
-    RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId, Store, SubmoduleBirth,
-    SubmoduleFollow, TrackedFile, VcsError,
+    RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId, ShareableFile, Store,
+    SubmoduleBirth, SubmoduleFollow, VcsError,
 };
 use std::path::{Path, PathBuf};
 
@@ -146,7 +146,8 @@ pub enum Placing {
 /// Of the files `wanted` records, those the checkout at the directory holds
 /// exactly as `wanted` writes them: bytes and executable bit, compared
 /// without any conversion. The backend's answer, lent to a [`Placer`].
-pub type Holding<'a> = dyn Fn(&Path, &[&TrackedFile]) -> Result<Vec<TrackedFile>, VcsError> + 'a;
+pub type Holding<'a> =
+    dyn Fn(&Path, &[&ShareableFile]) -> Result<Vec<ShareableFile>, VcsError> + 'a;
 
 /// Puts a checkout's files in place from somewhere other than the backend:
 /// told every file the checkout records that may be placed, then asked for
@@ -156,7 +157,7 @@ pub trait Placer {
     fn plan(
         &mut self,
         dest: &Path,
-        wanted: &[&TrackedFile],
+        wanted: &[&ShareableFile],
         placing: Placing,
         holding: &Holding<'_>,
     );

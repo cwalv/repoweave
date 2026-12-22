@@ -13,7 +13,7 @@ use crate::path_spelling::CanonicalPath;
 use crate::vcs::{Birth, CheckoutFiles, Holding, Placed, Placer, Placing};
 use crate::vcs::{
     CommitId, FoundBranch, NestedCheckouts, NestedFrom, RecordedSubmodule, RefOrigin,
-    ResolvedRevisionId, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, TrackedFile, Vcs,
+    ResolvedRevisionId, ShareableFile, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, Vcs,
     VcsError,
 };
 use schemars::JsonSchema;
@@ -259,11 +259,11 @@ impl Placer for SharePlacer<'_> {
     fn plan(
         &mut self,
         dest: &Path,
-        wanted: &[&TrackedFile],
+        wanted: &[&ShareableFile],
         _placing: Placing,
         holding: &Holding<'_>,
     ) {
-        let mut uncovered: BTreeMap<&str, &TrackedFile> =
+        let mut uncovered: BTreeMap<&str, &ShareableFile> =
             wanted.iter().map(|f| (f.path.as_str(), *f)).collect();
         self.modes = vec![Vec::new(); self.sources.len()];
         for (at, source) in self.sources.iter().enumerate() {
@@ -289,7 +289,7 @@ impl Placer for SharePlacer<'_> {
             if modes.is_empty() {
                 continue;
             }
-            let asked: Vec<&TrackedFile> = uncovered.values().copied().collect();
+            let asked: Vec<&ShareableFile> = uncovered.values().copied().collect();
             let Ok(held) = holding(&source.path, &asked) else {
                 continue;
             };
@@ -1178,12 +1178,9 @@ mod tests {
 
     /// Every tracked file holds exactly what a checkout writes.
     fn assert_checked_out(dest: &Path) {
-        let vcs = git_vcs();
-        let tracked = vcs.open(dest).unwrap().tracked().unwrap();
-        let shareable: Vec<String> = tracked
-            .iter()
-            .filter(|f| f.identity().is_some())
-            .map(|f| f.path.clone())
+        let shareable: Vec<String> = crate::git::shareable_for_tests(dest)
+            .into_iter()
+            .map(|f| f.path)
             .collect();
         let holding = crate::git::holding_for_tests(dest, &shareable);
         assert_eq!(
@@ -1448,10 +1445,7 @@ mod tests {
         let tracked = git_vcs().open(&dest).unwrap().tracked().unwrap();
         assert!(matches!(
             tracked.iter().find(|f| f.path == "run.sh").unwrap().kind,
-            TrackedFileKind::File {
-                executable: true,
-                ..
-            }
+            TrackedFileKind::File { executable: true }
         ));
         assert_eq!(placement.reflinked, 1);
         assert_checked_out(&dest);

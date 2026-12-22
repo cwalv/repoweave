@@ -3101,27 +3101,25 @@ pub struct TrackedFile {
     pub kind: TrackedFileKind,
 }
 
-impl TrackedFile {
-    pub fn identity(&self) -> Option<&ContentIdentity> {
-        match &self.kind {
-            TrackedFileKind::File { identity, .. } => identity.as_ref(),
-            TrackedFileKind::Symlink | TrackedFileKind::NestedRepository => None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrackedFileKind {
-    /// `identity` is `None` when no file placed here from elsewhere can be
-    /// verified to hold what the checkout writes, so nothing may be.
     File {
         executable: bool,
-        identity: Option<ContentIdentity>,
     },
     Symlink,
     /// Another repository's checkout, which this one records only a
     /// placeholder for.
     NestedRepository,
+}
+
+/// A tracked regular file a file placed from elsewhere can be verified to
+/// hold: what the checkout writes at `path` is what `identity` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareableFile {
+    /// Relative to the workspace root, `/`-separated.
+    pub path: String,
+    pub executable: bool,
+    pub identity: ContentIdentity,
 }
 
 /// The bytes a checkout writes for a file, opaque outside the backend that

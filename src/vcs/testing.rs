@@ -919,7 +919,7 @@ mod tests {
         fn plan(
             &mut self,
             _dest: &Path,
-            _wanted: &[&TrackedFile],
+            _wanted: &[&ShareableFile],
             _placing: crate::vcs::Placing,
             _holding: &crate::vcs::Holding<'_>,
         ) {
