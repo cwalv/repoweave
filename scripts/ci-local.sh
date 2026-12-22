@@ -387,6 +387,18 @@ is_one_of() {
 
 RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix scale-matrix git-floor model-check book dist docs-readers)
 
+valid_shard() {
+    case "$1" in
+        [1-9]*/[1-9]*) ;;
+        *) return 1 ;;
+    esac
+    local index="${1%/*}" count="${1#*/}"
+    case "$index$count" in
+        *[!0-9]*) return 1 ;;
+    esac
+    [ "$index" -le "$count" ]
+}
+
 usage() {
     printf 'Usage: %s [--tier=%s | --stages=%s] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]\n' "$0" "$(IFS='|'; echo "${TIERS[*]}")" "$(join_by_comma "${ALL_STAGES[@]}")" >&2
     printf '  fixup: %s (reuses the parent'"'"'s suite result: --reuses=<sha>)\n' "$(join_by_comma "${FIXUP_STAGES[@]}")" >&2
@@ -415,7 +427,10 @@ for arg in "$@"; do
             ;;
         --test-shard=*)
             test_shard="${arg#--test-shard=}"
-            "$(dirname "$0")/test-shard.sh" --check "$test_shard" || exit 1
+            valid_shard "$test_shard" || {
+                printf 'a test shard is K/N with whole numbers 1 <= K <= N, not %s\n' "$test_shard" >&2
+                exit 1
+            }
             continue
             ;;
         *)

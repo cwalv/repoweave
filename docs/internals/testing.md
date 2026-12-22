@@ -154,7 +154,7 @@ takes the whole name. nextest does not run doctests, so those go through
 nextest runs each test in a process of its own, a test of one binary beside a
 test of another, all at once, `RUST_TEST_THREADS` of them (see the gate
 section). A test still owns nothing process-wide: `scripts/docs-readers.sh`
-and `windows-tests.yml` run a binary's tests as threads of one process, and a
+and a plain `cargo test` run a binary's tests as threads of one process, and a
 test that passes only when it runs alone is a test that fails on a busier host.
 So a test owns not the environment, not the working directory, not a signal
 handler or panic hook, not a fixed temp path or port. A test that needs any of
@@ -524,9 +524,8 @@ anyone editing a list and the scenario binary (by far the largest) is split
 across shares. nextest does not run doctests; they are run by the first share.
 With no `--tier` or `--stages`, shard 1 of N also runs every stage that is not
 the suite and the others run only the suite stages; an explicit `--tier` or
-`--stages` names what runs in every share. `scripts/test-shard.sh` is what
-`windows-tests.yml` still uses to run the scenario binary as three jobs under
-`cargo test`, without going through `ci-local.sh`. `kill-matrix` is one test and
+`--stages` names what runs in every share. `windows-tests.yml` partitions the
+scenario binary into three jobs the same way, with `cargo nextest run --partition hash:K/3`. `kill-matrix` is one test and
 is not split. `tests/source/ci_local_stages_test.rs` holds that every suite
 stage takes the partition, that the doctests run in exactly one share, and that
 a malformed shard is refused before any stage runs.
@@ -636,11 +635,16 @@ weave root and not this repository, so the gate passes `--config-file
 .config/nextest.toml` (a run without it takes nextest's defaults, which list
 every passing test). The profile runs every test to the end, reports a test over 60
 seconds as SLOW and never stops one: the gate's own `RWV_GATE_TIMEOUT_SECS` is
-the one clock. nextest puts each test in a process group of its own and stops
-the tests itself on SIGTERM, so the timeout's group signal reaches a test's
-descendants only through nextest; a descendant that ignores SIGTERM and
-detaches from the test outlives the cut, as one that starts its own session
-always did. nextest runs no doctests: the `test` stage follows its run with
+the one clock. nextest puts each test in a process group of its own, which the timeout's
+group signal does not reach, so on Linux each suite stage also runs in a pid
+namespace (`unshare --pid --fork --kill-child --mount-proc`, made beside the
+mount namespace): when the stage's process ends, the kernel kills everything in
+the namespace, a test child that ignores SIGTERM included. Where a pid namespace
+cannot be made the run prints one `NOTICE: gate containment is off` line; a log
+with it is a run whose bound reaches only what nextest stops itself. Elsewhere
+the gate has no mount namespace either. `tests/source/ci_local_stages_test.rs`
+holds that a leaked child that ignores SIGTERM does not outlive the bound.
+nextest runs no doctests: the `test` stage follows its run with
 `cargo test --doc`, and `test-ambient-autocrlf` and `git-floor` leave them to
 it. `no-test-pause` passes `--run-ignored all`, which is what `--include-ignored`
 was; `book` and `model-check` still run their own tests under `cargo test`.

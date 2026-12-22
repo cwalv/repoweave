@@ -91,66 +91,19 @@
 #
 # A third category sits beside those two, and it is neither absent nor
 # vacuous: a test that EXISTS here, is not gated, compiles, and NEVER RUNS.
-# `cargo test` builds one binary per target and runs them in sequence, and
-# without --no-fail-fast it stops at the first binary that fails. The lib
-# target goes first. So one failing unit test ends the command before any file
-# in tests/ has started, and what cargo prints as it gives up —
-# `error: test failed, to rerun pass --lib` — names the target it stopped at
-# without saying that it stopped.
+# The suite runs under cargo-nextest, at the release .config/nextest.toml pins,
+# with --no-fail-fast, so every test of every binary starts whatever fails
+# first; a run that stops early is a run that was cancelled or timed out, and
+# nextest's closing `Summary` line says how many tests ran, passed and failed.
+# The doctests, which nextest does not run, are `cargo test --doc` in the suite
+# job. Compare the Summary's count with `cargo nextest list` for the same
+# arguments when a log looks short.
 #
-# What separates a small suite from a truncated one is the number of
-# `test result:` lines cargo prints for its OWN targets: one per binary that
-# ran, plus one for the doctests. DERIVE that total when you read a log, rather
-# than trusting one written here — ask cargo what it built, and add the
-# doctests, which build no executable:
-#
-#     echo $(( $(cargo test --no-run 2>&1 | grep -c '^ *Executable ') + 1 ))
-#
-# That total spans both jobs below: the scenario job's log holds one of those
-# lines, and the other job's log holds the rest.
-#
-# Ask CARGO rather than counting files. A `ls tests/*.rs` plus `ls src/bin/*.rs`
-# undercounts by one, because `src/main.rs` is a bin target that lives in
-# neither, and a `[[bin]]` section could add more that no directory listing
-# shows.
-#
-# It does not move with the platform, because a file gated `#![cfg(unix)]`
-# still builds and still reports zero tests, so it costs a line either way.
-# Fewer than that means the command stopped early. ONE means it never left the
-# lib target.
-#
-# This carried a frozen total until someone measured it and found it ~35 short
-# of the tree. That is worse than untidy, and it is why the number had to go
-# rather than be corrected: the comparison is "fewer than that means it stopped
-# early", so a stale-LOW total lets a run that truncated ~25 binaries short
-# clear the threshold and read as complete. It failed in the safe-looking
-# direction, which is exactly why it sat unnoticed. A derived total cannot.
-#
-# Match on the crate name each line carries, not on a raw count and not on the
-# target name, because three lines in a complete log are not cargo's.
-# tests/integrations/e2e_cargo_test.rs assembles a two-crate fixture workspace and drives
-# `cargo test --workspace` over it as a child process, which writes to the
-# harness's real stdout instead of being captured by it, so that workspace's
-# lib, bin and doctest results interleave with ours. The target name does not
-# tell them apart — the fixture's lib is also `unittests src/lib.rs`, and that
-# string appears twice in a complete log. What separates them is the crate: the
-# binary path in parentheses names it, and the doctest line is `Doc-tests`
-# followed by it. Whether those three lines are there at all depends on that
-# test reaching its last step, which is the other reason a bare total is the
-# wrong thing to compare.
-#
-# The first eight runs of this workflow each printed one. Every failure count
-# quoted from this job before --no-fail-fast was added therefore described the
-# lib target alone while reading as the suite's — the integration tests had
-# never executed on this platform at all, which makes their behavior here
-# unknown rather than passing, and puts them in neither of the two categories
-# above.
-#
-# The flag does not change what the job concludes. cargo still exits non-zero
-# when any test failed, so a red suite is still a red run and every reason
-# above for keeping this workflow outside the release gates' reach is
-# untouched. What it buys is that the red belongs to the whole suite rather
-# than to whichever target happened to run first.
+# Three lines of a complete log are not ours. tests/integrations/e2e_cargo_test.rs
+# assembles a two-crate fixture workspace and drives `cargo test --workspace`
+# over it as a child process, whose output a test's own stdout can interleave
+# with; nextest captures a test's output, so a run shows them only for a
+# failing test.
 #
 # TWO JOBS, SPLIT BY ONE NAME, THE SECOND SPLIT BY TEST
 #
@@ -164,18 +117,16 @@
 # would make `suite` run it as well, a slower run rather than a missing one.
 #
 # The scenario job is three legs, each running the tests of that binary whose
-# names hash to its share (scripts/test-shard.sh, the partition ci-checks.yml's
-# macOS legs use), since the binary does not fit one job's cap. The shares
-# are of the names the binary itself lists, so no list is kept here.
+# names hash to its share (nextest's `--partition hash:K/N`, the partition
+# ci-checks.yml's macOS legs use), since the binary does not fit one job's cap.
+# The shares are of the names the binary itself lists, so no list is kept here.
 #
 # A dispatch may set `tests` to a space-separated list of targets and skip
 # the rest of the suite, to watch one fix without the full wall time. `suite`
 # then runs exactly that selection, `scenario` included if named, and the
-# scenario job is skipped. That run is partial by design, so the counting
-# method above — derive the total from `cargo test --no-run`, compare it to
-# the `test result:` lines — does not apply to it; there is no complete-log
-# total to compare against. The test step's first line of output says which
-# shape it is.
+# scenario job is skipped. That run is partial by design, so a Summary count
+# has no complete-run total to be compared against. The test step's first line
+# of output says which shape it is.
 name: Windows tests (advisory)
 
 on:
@@ -217,6 +168,23 @@ jobs:
       - name: Install uv (required by uv-workspace e2e tests)
         uses: astral-sh/setup-uv@v5
 
+      - name: Cache the pinned cargo-nextest
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rwv-nextest
+          key: nextest-${{ runner.os }}-${{ hashFiles('.config/nextest.toml', 'scripts/nextest-pinned.sh') }}
+
+      - name: Install the pinned cargo-nextest
+        shell: bash
+        env:
+          RWV_NEXTEST_CACHE: ${{ runner.temp }}/rwv-nextest
+        run: |
+          dir="$(scripts/nextest-pinned.sh)"
+          if [ -n "$dir" ]; then
+            if command -v cygpath >/dev/null 2>&1; then dir="$(cygpath -w "$dir")"; fi
+            echo "$dir" >> "$GITHUB_PATH"
+          fi
+
       - name: Run the test suite but the scenario binary
         # Tests only. rustfmt, rustdoc and the explain-artifact drift check ask
         # questions whose answers do not vary by platform, and ci-checks.yml
@@ -240,10 +208,9 @@ jobs:
         # are on here and off there, and timing differs, so a test that fails
         # one way may not fail the other.
         #
-        # --no-fail-fast is what makes the red list a list. Without it cargo
-        # stops at the first target that fails, and since the lib target runs
-        # first and has failed every time, no integration binary had ever
-        # started here. The header above says how to read a log for that.
+        # --no-fail-fast is what makes the red list a list. Without it nextest
+        # stops at the first test that fails and every later test is unrun, not
+        # green. The header above says how to read a log for that.
         #
         # A `tests` entry that names no real target needs no validation here:
         # cargo's own --test/--lib resolution already errors and exits
@@ -270,7 +237,7 @@ jobs:
               args+=(--test "$target")
             done
             status=0
-            cargo test --locked --no-fail-fast --features test-pause "${args[@]}" || status=$?
+            cargo nextest run --config-file .config/nextest.toml --locked --no-fail-fast --features test-pause "${args[@]}" || status=$?
             cargo test --locked --no-fail-fast --features test-pause --doc || status=$?
             exit "$status"
           fi
@@ -282,13 +249,13 @@ jobs:
               args+=(--test "$target")
             fi
           done
-          cargo test --locked --no-fail-fast --features test-pause "${args[@]}"
+          cargo nextest run --config-file .config/nextest.toml --locked --no-fail-fast --features test-pause "${args[@]}"
 
   scenario:
     name: Scenario binary on Windows, shard ${{ matrix.shard }} (advisory, not a gate)
     if: ${{ !github.event.inputs.tests }}
     runs-on: windows-latest
-    # The binary is split by test name across the legs (scripts/test-shard.sh):
+    # The binary is split by test name across the legs (--partition hash:K/N):
     # a third of its 849 tests is about 283 at 32s, two and a half hours, under
     # the 240 minutes below with the setup and a compile on top.
     strategy:
@@ -314,6 +281,23 @@ jobs:
       - name: Install uv (required by uv-workspace e2e tests)
         uses: astral-sh/setup-uv@v5
 
+      - name: Cache the pinned cargo-nextest
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rwv-nextest
+          key: nextest-${{ runner.os }}-${{ hashFiles('.config/nextest.toml', 'scripts/nextest-pinned.sh') }}
+
+      - name: Install the pinned cargo-nextest
+        shell: bash
+        env:
+          RWV_NEXTEST_CACHE: ${{ runner.temp }}/rwv-nextest
+        run: |
+          dir="$(scripts/nextest-pinned.sh)"
+          if [ -n "$dir" ]; then
+            if command -v cygpath >/dev/null 2>&1; then dir="$(cygpath -w "$dir")"; fi
+            echo "$dir" >> "$GITHUB_PATH"
+          fi
+
       - name: Run this shard of the scenario binary
         shell: bash
         env:
@@ -321,4 +305,4 @@ jobs:
         run: |
           export PATH="$PWD/scripts/path-tripwire:$PATH"
           echo "Shard $SHARD of the scenario binary alone; the suite job runs every other target."
-          bash scripts/test-shard.sh --only-test scenario "$SHARD" --locked --no-fail-fast --features test-pause
+          cargo nextest run --config-file .config/nextest.toml --locked --no-fail-fast --features test-pause --test scenario --partition "hash:$SHARD"

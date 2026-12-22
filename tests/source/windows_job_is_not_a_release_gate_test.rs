@@ -93,7 +93,7 @@ fn runs_the_suite_on_windows(job: &Job) -> bool {
         .body
         .lines()
         .any(|l| l.contains("runs-on:") && l.contains("windows"));
-    runs_on_windows && job.body.contains("cargo test")
+    runs_on_windows && (job.body.contains("cargo test") || job.body.contains("cargo nextest"))
 }
 
 /// Every workflow file inside the run `ci.yml` produces: itself, plus the

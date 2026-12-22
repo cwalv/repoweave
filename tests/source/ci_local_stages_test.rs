@@ -2661,133 +2661,25 @@ fn a_run_naming_a_slot_queue_knob_is_refused_naming_the_niceness() {
     }
 }
 
-/// What a stub cargo reports of the suite under `--test-shard`: the targets it
-/// says it built, each executable listing its own tests, and the doctests.
+/// A stub cargo that logs every call to `calls` beside it, for the runs
+/// under `--test-shard`.
 struct ShardedSuite {
     dir: tempfile::TempDir,
 }
 
-const ARTIFACT_MESSAGE_FLAG: &str = "--message-format=json";
-
 fn sharded_suite() -> ShardedSuite {
-    let names = |prefix: &str, n: usize| -> Vec<String> {
-        (0..n).map(|i| format!("{prefix}::case_{i}")).collect()
-    };
-    let targets = vec![
-        ("lib", "repoweave", names("unit", 31)),
-        ("bin", "rwv", names("main", 5)),
-        ("test", "scenario", names("scenario_harness_test", 53)),
-        ("test", "docs", names("docs_test", 22)),
-        ("test", "only_one", names("lonely", 1)),
-        (
-            "test",
-            "big",
-            (0..400)
-                .map(|i| format!("big::a_test_named_at_length_{i:04}_so_that_the_names_are_long"))
-                .collect(),
-        ),
-        ("example", "generate-explain", names("gen", 7)),
-    ];
     let dir = common::tempdir().expect("tempdir");
     let root = dir.path();
-    std::fs::create_dir_all(root.join("exe")).unwrap();
     std::fs::create_dir_all(root.join("bin")).unwrap();
-    let mut messages = String::new();
-    for (kind, name, tests) in &targets {
-        let listing: String = tests.iter().map(|t| format!("{t}: test\n")).collect();
-        let list_file = root.join(format!("{name}.list"));
-        std::fs::write(&list_file, listing).unwrap();
-        let exe = root.join("exe").join(name);
-        common::write_executable(&exe, format!("#!/bin/sh\ncat '{}'\n", list_file.display()));
-        messages.push_str(&format!(
-            "{}\n",
-            serde_json::json!({
-                "reason": "compiler-artifact",
-                "target": {"kind": [kind], "name": name},
-                "profile": {"test": true},
-                "executable": exe,
-            })
-        ));
-    }
-    messages.push_str(&format!(
-        "{}\n{}\n",
-        serde_json::json!({
-            "reason": "compiler-artifact",
-            "target": {"kind": ["bin"], "name": "built-not-tested"},
-            "profile": {"test": false},
-            "executable": root.join("exe/built-not-tested"),
-        }),
-        serde_json::json!({
-            "reason": "compiler-artifact",
-            "target": {"kind": ["lib"], "name": "no-executable"},
-            "profile": {"test": true},
-            "executable": null,
-        }),
-    ));
-    std::fs::write(root.join("messages.json"), messages).unwrap();
-    std::fs::write(
-        root.join("doctests"),
-        "src/a.rs - a (line 1): test\nsrc/b.rs - b (line 9): test\n",
-    )
-    .unwrap();
     write_cargo_stub(
         &root.join("bin"),
         format!(
-            "#!/bin/sh\n\
-             printf 'STUB_CARGO: %s\\n' \"$*\" >> '{0}/calls'\n\
-             case \" $* \" in\n\
-             *\" {ARTIFACT_MESSAGE_FLAG} \"*) cat '{0}/messages.json' ;;\n\
-             *\" --doc \"*\" --list \"*) cat '{0}/doctests' ;;\n\
-             esac\n\
-             exit 0\n",
+            "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\" >> '{}/calls'\nexit 0\n",
             root.display()
         ),
     );
     common::write_executable(&root.join("bin/rustup"), STUB_RUSTUP);
     ShardedSuite { dir }
-}
-
-/// Every `cargo test <target> -- --exact <names>` a shard's run logged, as
-/// (target selector, test name) pairs, and how many whole `--doc` runs.
-fn shard_selections(suite: &ShardedSuite) -> (Vec<(String, String)>, usize) {
-    let calls = std::fs::read_to_string(suite.dir.path().join("calls")).unwrap_or_default();
-    let stdout = calls.as_str();
-    let mut picked = Vec::new();
-    let mut doc_runs = 0;
-    for line in stdout
-        .lines()
-        .filter_map(|l| l.strip_prefix("STUB_CARGO: "))
-    {
-        if line.contains(ARTIFACT_MESSAGE_FLAG) || line.contains(" --list ") {
-            continue;
-        }
-        if line.ends_with(" --doc") {
-            doc_runs += 1;
-            continue;
-        }
-        let Some((before, names)) = line.split_once(" -- --exact ") else {
-            continue;
-        };
-        assert!(
-            !names.trim().is_empty(),
-            "an empty filter runs everything: {line}"
-        );
-        assert!(
-            line.len() < 16_000,
-            "a command line Windows would refuse: {} bytes",
-            line.len()
-        );
-        let tokens: Vec<&str> = before.split_whitespace().collect();
-        let at = tokens
-            .iter()
-            .rposition(|t| ["--lib", "--bin", "--test", "--example"].contains(t))
-            .unwrap();
-        let selector = tokens[at..].join(" ");
-        for name in names.split_whitespace() {
-            picked.push((selector.clone(), name.to_owned()));
-        }
-    }
-    (picked, doc_runs)
 }
 
 fn run_shard(suite: &ShardedSuite, shard: &str, extra: &[&str]) -> Output {
@@ -2875,58 +2767,6 @@ fn the_stages_that_are_not_the_suite_run_in_the_first_shard_only() {
         !stdout_of(&run_shard(&suite, "1/3", &[])).contains("\nAll checks passed.\n"),
         "a shard is never the full gate's terminal line"
     );
-}
-
-#[test]
-fn only_test_shards_one_target_and_leaves_the_rest_and_the_doctests() {
-    if common::skip_without_tool("jq") {
-        return;
-    }
-    let suite = sharded_suite();
-    let helper = repo_root().join("scripts/test-shard.sh");
-    let path = format!(
-        "{}:{}",
-        suite.dir.path().join("bin").display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let mut seen = Vec::new();
-    for index in 1..=3 {
-        let _ = std::fs::remove_file(suite.dir.path().join("calls"));
-        let out = crate::common::cleared_env::command(&helper)
-            .args([
-                "--only-test",
-                "scenario",
-                &format!("{index}/3"),
-                "--no-fail-fast",
-            ])
-            .env("PATH", &path)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", stderr_of(&out));
-        let (picked, doc_runs) = shard_selections(&suite);
-        assert_eq!(doc_runs, 0);
-        assert!(
-            picked
-                .iter()
-                .all(|(selector, _)| selector == "--test scenario"),
-            "{picked:?}"
-        );
-        seen.extend(picked);
-    }
-    seen.sort();
-    seen.dedup();
-    assert_eq!(
-        seen.len(),
-        53,
-        "every scenario test, once across the shards"
-    );
-    let out = crate::common::cleared_env::command(&helper)
-        .args(["--only-test", "no_such_target", "1/3"])
-        .env("PATH", &path)
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(stderr_of(&out).contains("lists no test target named no_such_target"));
 }
 
 /// A red fmt, clippy, doc or drift is reported before the suite runs: the
