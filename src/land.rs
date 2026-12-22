@@ -978,6 +978,17 @@ pub fn judge(
                 .last(&[Form::C22, Form::C11SetBranch])
                 .judge(vcs),
         );
+    } else if let Some(judged) = judge_one_run(
+        views,
+        landing,
+        vcs,
+        &dir,
+        &RepoKey::Project,
+        &head,
+        &landing.target_tip,
+        |state| state.of(&label).project_repo().bind("<m>", &label),
+    )? {
+        report.add(judged);
     }
     let relocks = sides.relocks(
         views,
@@ -2369,6 +2380,19 @@ fn judge_moved(
         );
         return Ok(());
     }
+    if let Some(judged) = judge_one_run(
+        views,
+        landing,
+        vcs,
+        dir,
+        &RepoKey::Member(path.clone()),
+        head,
+        tip,
+        |state| state.of(path).member().bind("<m>", path),
+    )? {
+        report.add(judged);
+        return Ok(());
+    }
     let judged = crate::lineage::judge_by_history(
         crate::vcs::project_vcs().as_ref(),
         &sides.history,
@@ -2453,6 +2477,95 @@ fn rewritten_since_taken_in(
         return Ok(None);
     }
     Ok(Some(took_in))
+}
+
+/// The refusal the source's one-run takes owe `repo`, whose work at `head`
+/// the landing would move onto `tip`, when the landing goes into the source's
+/// recorded target: a take of a branch that landed there rewritten bounds the
+/// work's own commits, which only a sync carries; one of a branch that has not
+/// holds work the target lacks.
+#[allow(clippy::too_many_arguments)]
+fn judge_one_run(
+    views: &crate::views::Views,
+    landing: &Landing,
+    vcs: &dyn Vcs,
+    dir: &Path,
+    repo: &RepoKey,
+    head: &CommitId,
+    tip: &CommitId,
+    scoped: impl Fn(State) -> crate::diagnosis::Judging,
+) -> anyhow::Result<Option<crate::diagnosis::Judged>> {
+    let project_vcs = project_vcs();
+    let project_dir = project_dir(&landing.source, &landing.project);
+    if crate::alignment::recorded_target(
+        project_vcs.as_ref(),
+        views,
+        &project_dir,
+        landing.feature.as_str(),
+    )?
+    .as_deref()
+        != Some(landing.target.as_str())
+    {
+        return Ok(None);
+    }
+    let takes = crate::one_run_take::held_by(
+        project_vcs.as_ref(),
+        views,
+        &project_dir,
+        landing.feature.as_str(),
+    )?;
+    if takes.is_empty() {
+        return Ok(None);
+    }
+    let landed = crate::one_run_take::landed_into(
+        &takes,
+        landing.target.as_str(),
+        project_vcs.as_ref(),
+        views,
+        &project_dir,
+        &landing.target_tip,
+    )?;
+    let key = crate::alignment::took_in_key(repo, &landing.project);
+    Ok(
+        match crate::one_run_take::standing(&takes, &landed, &key, vcs, views, dir, head, tip)? {
+            crate::one_run_take::Standing::Clear => None,
+            crate::one_run_take::Standing::Landed { base } => Some(
+                scoped(State::PinOffLineage)
+                    .checkout(dir)
+                    .bind("<T>", &landing.target)
+                    .subject(format!(
+                        "what it took in for one run, up to {}, is not on '{}' ({}): the branch \
+                         it took that from landed there rewritten, and `rwv sync` carries only \
+                         its own commits onto it",
+                        base.short(),
+                        landing.target,
+                        tip.short()
+                    ))
+                    .by_verb("land")
+                    .last(&[Form::C22, Form::C11SetBranch])
+                    .judge(vcs),
+            ),
+            crate::one_run_take::Standing::Unlanded {
+                taken,
+                tip: taken_tip,
+                commits,
+            } => Some(
+                scoped(State::PinTakenForOneRun)
+                    .checkout(dir)
+                    .bind("<b>", &taken)
+                    .bind("<T>", &landing.target)
+                    .subject(crate::one_run_take::unlanded_subject(
+                        &taken,
+                        &taken_tip,
+                        landing.target.as_str(),
+                        &commits,
+                    ))
+                    .listing(crate::one_run_take::listed(&commits))
+                    .by_verb("land")
+                    .judge(vcs),
+            ),
+        },
+    )
 }
 
 fn took_in_off(took_in: &CommitId, receiving: &str, tip: &CommitId) -> String {

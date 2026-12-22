@@ -1438,6 +1438,7 @@ pub fn run_rename(
             label(&project)
         );
     }
+    crate::one_run_take::rename(vcs.as_ref(), views, &dir, old.as_str(), new.as_str())?;
     if let Some(project_repo) = repos.iter().find(|repo| repo.member.is_none()) {
         rename_in(views, project_repo, &old_raw, &new_raw)?;
     }

@@ -8686,6 +8686,14 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         report_landing(ctx, taken_in)?;
     }
     report_target_ahead(ctx)?;
+    crate::one_run_take::landed(
+        ctx.project_vcs.as_ref(),
+        views,
+        &ctx.cwd_project_dir,
+        landing_feature(ctx)?.as_str(),
+        target_branch,
+        cwd_project_tip.id(),
+    )?;
 
     if let (Some((dest_workspace_dir, target_ctx)), Some(dest_project_dir)) =
         (in_checkouts, &ctx.dest_project_dir)

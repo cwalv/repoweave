@@ -594,6 +594,7 @@ pub enum State {
     PinUnpinned,
     PinDiverged,
     PinOffLineage,
+    PinTakenForOneRun,
     PinOffRemote,
     PinBackwards,
     PinUnmerged,
@@ -882,7 +883,7 @@ pub fn refusals_table(verb: &str) -> Option<String> {
 }
 
 impl State {
-    pub const ALL: [State; 90] = [
+    pub const ALL: [State; 91] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -910,6 +911,7 @@ impl State {
         Self::PinNone,
         Self::PinDiverged,
         Self::PinOffLineage,
+        Self::PinTakenForOneRun,
         Self::PinNotOnDeclaredBranch,
         Self::PinUnreachable,
         Self::PinOffRemote,
@@ -2341,6 +2343,36 @@ impl State {
                     ("pull", Form::C27),
                 ],
             },
+            Self::PinTakenForOneRun => &StateRow {
+                axis: Axis::Pin,
+                name: "taken for one run",
+                means: "the repo's branch holds commits it took in for one run from another \
+                        weave branch, `<b>`, by `rwv sync --target <b>`, which the branch it \
+                        would move into lacks, and `<b>` has not landed there: moved onto that \
+                        branch, they would become this branch's own, and once `<b>` lands they \
+                        would be old copies of its work. The commits are listed. Once `<b>` \
+                        has landed, `rwv sync` carries only this branch's own commits, those \
+                        beyond what it took in, onto the branch it lands into",
+                refused_by: &[
+                    When(
+                        "sync",
+                        "for a repo it would replay onto its record's target, where the take's \
+                         branch has not landed into it",
+                    ),
+                    When(
+                        "land",
+                        "for a repo it would move into its record's target, where the take's \
+                         branch has not landed into it",
+                    ),
+                ],
+                offers: &[
+                    Form::LandTakenFirst,
+                    Form::TakeInAgain,
+                    Form::MergeTargetIn,
+                    Form::C22,
+                ],
+                verb_offers: &[],
+            },
             Self::PinOffRemote => &StateRow {
                 axis: Axis::Pin,
                 name: "off remote",
@@ -2957,6 +2989,8 @@ pub enum ChoiceId {
     WorkInFeature,
     MergeTargetIn,
     RetargetDependent,
+    LandTakenFirst,
+    TakeInAgain,
 }
 
 /// A choice's id, as `--json` and the page print it (none for a choice the
@@ -3398,6 +3432,18 @@ impl ChoiceId {
                 phrase: "record `<dep>` as landing into `<T>` instead",
                 keeps_work: "records only, and refuses where `<dep>` holds work `<T>` lacks",
             },
+            Self::LandTakenFirst => &ChoiceRow {
+                id: None,
+                phrase: "land `<b>` into `<T>` first, then rerun: what this branch took in \
+                         of it is then on `<T>`, and only its own commits are carried",
+                keeps_work: "nothing changes",
+            },
+            Self::TakeInAgain => &ChoiceRow {
+                id: None,
+                phrase: "keep building on `<b>` until it lands: take its new work in again for \
+                         one run",
+                keeps_work: "by the target's setting; `rwv abort` undoes it",
+            },
             Self::FollowSubmodule => &ChoiceRow {
                 id: None,
                 phrase: "move each listed submodule to the commit its member records",
@@ -3711,6 +3757,8 @@ pub enum Form {
     WorkInFeature,
     MergeTargetIn,
     RetargetDependent,
+    LandTakenFirst,
+    TakeInAgain,
 }
 
 /// A form's choice, steps and Where, and whether its verb has shipped.
@@ -3738,7 +3786,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 139] = [
+    pub const ALL: [Form; 141] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3872,6 +3920,8 @@ impl Form {
         Self::WorkInFeature,
         Self::MergeTargetIn,
         Self::RetargetDependent,
+        Self::LandTakenFirst,
+        Self::TakeInAgain,
         Self::StashUnreadDrift,
         Self::UnmarkThenStashUnreadDrift,
         Self::TakeFilesAsEdits,
@@ -4632,6 +4682,18 @@ impl Form {
             Self::MergeTargetIn => &FormRow {
                 choice: C::MergeTargetIn,
                 steps: &[Rwv("rwv sync --from <T>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::LandTakenFirst => &FormRow {
+                choice: C::LandTakenFirst,
+                steps: &[],
+                at: W::Nowhere,
+                shipped: true,
+            },
+            Self::TakeInAgain => &FormRow {
+                choice: C::TakeInAgain,
+                steps: &[Rwv("rwv sync --target <b>")],
                 at: W::Here,
                 shipped: true,
             },
