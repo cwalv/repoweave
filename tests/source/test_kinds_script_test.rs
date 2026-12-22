@@ -112,7 +112,11 @@ fn every_test_in_one_kind_passes_and_counts_each_kind() {
         "test-kinds: each of 2 tests is in exactly one kind: a 1, b 1\n"
     );
     let calls = fixture.calls();
-    assert_eq!(calls.len(), 4, "the suite, each kind, and the union: {calls:?}");
+    assert_eq!(
+        calls.len(),
+        4,
+        "the suite, each kind, and the union: {calls:?}"
+    );
     for call in &calls {
         assert!(
             call.starts_with("nextest list --config-file .config/nextest.toml --run-ignored all")
@@ -147,7 +151,10 @@ fn a_test_in_two_kinds_is_named_with_both() {
     let out = fixture.run(&["--check"]);
     assert_eq!(out.status.code(), Some(1));
     let stderr = stderr_of(&out);
-    assert!(stderr.contains("1 tests are in more than one kind"), "{stderr}");
+    assert!(
+        stderr.contains("1 tests are in more than one kind"),
+        "{stderr}"
+    );
     assert!(stderr.contains("  x t1 (a, b)\n"), "{stderr}");
     assert!(!stderr.contains("x t2"), "{stderr}");
 }
@@ -200,7 +207,8 @@ fn a_kind_filter_not_on_one_single_quoted_line_is_refused() {
         let out = fixture.run(args);
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(
-            stderr_of(&out).contains("[profile.kind-b] in .config/nextest.toml has no single default-filter"),
+            stderr_of(&out)
+                .contains("[profile.kind-b] in .config/nextest.toml has no single default-filter"),
             "{args:?}: {}",
             stderr_of(&out)
         );
@@ -209,8 +217,7 @@ fn a_kind_filter_not_on_one_single_quoted_line_is_refused() {
 
 #[test]
 fn a_config_with_no_kind_is_refused() {
-    let fixture = Fixture::new("[profile.default]\nfail-fast = false\n")
-        .listing("all", &["t1"]);
+    let fixture = Fixture::new("[profile.default]\nfail-fast = false\n").listing("all", &["t1"]);
     let out = fixture.run(&["--check"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(

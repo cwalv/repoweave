@@ -420,7 +420,9 @@ fn default_run_executes_every_default_stage_in_order() {
         "expected one cargo invocation per header but the test-kinds one:\n{stdout}"
     );
     assert_eq!(
-        stdout.matches("STUB_TEST_KINDS: --check --release --features test-pause\n").count(),
+        stdout
+            .matches("STUB_TEST_KINDS: --check --release --features test-pause\n")
+            .count(),
         1,
         "the test-kinds stage runs the checkout's guard once, over the suite's build:\n{stdout}"
     );
