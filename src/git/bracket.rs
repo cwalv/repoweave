@@ -1254,6 +1254,47 @@ mod tests {
         assert!(interrupted.is_some());
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_marker_written_without_a_birth_is_read_and_judged_by_the_number_alone() {
+        let mut leader = a_group_leader();
+        let dir = crate::tempdir().unwrap();
+        let private = dir.path().to_path_buf();
+        let mut marker = super::Marker::new(
+            crate::vcs::Operation::Advance,
+            None,
+            super::Standpoint {
+                on: None,
+                tip: None,
+            },
+            super::Intent::Detach {
+                at: crate::vcs::CommitId::parse(&"0".repeat(40)).unwrap(),
+            },
+        );
+        marker.holder = "pid 4294967295 host nowhere".to_owned();
+        marker.name_group(leader.id());
+        let mut as_0_28_0_wrote_it = serde_json::to_value(&marker).unwrap();
+        assert!(as_0_28_0_wrote_it
+            .as_object_mut()
+            .unwrap()
+            .remove("group_born")
+            .is_some());
+        super::marker_at(&private)
+            .publish(&serde_json::to_vec(&as_0_28_0_wrote_it).unwrap())
+            .unwrap();
+        let read = super::read_marker(&private).unwrap().unwrap();
+        assert_eq!(read.group, Some(leader.id()));
+        assert_eq!(read.group_born, None);
+        let (interrupted, busy) = super::observe(&private);
+        assert!(interrupted.is_none(), "a running leader read as gone");
+        assert!(busy.is_some());
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        let (interrupted, busy) = super::observe(&private);
+        assert!(busy.is_none(), "a gone leader read as running");
+        assert!(interrupted.is_some());
+    }
+
     /// A hold let go while a child another thread started sits between its
     /// fork and its exec, holding a copy of the hold's description, is free
     /// once the drop returns: no reader reads it busy.

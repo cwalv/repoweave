@@ -16,6 +16,63 @@ writing anything, naming `rwv doctor --fix` for the workweave, `rwv doctor
 --all` for the whole weave's report, and the `rwv -C <primary> doctor --fix
 --all` line for the primary.
 
+### Changed: a checkout's interrupted-write marker records when its process group's leader started
+
+The marker an interrupted rwv leaves in a checkout's private directory
+(`rwv-marker`) now carries `group_born`, so a process-group number the system
+has reused is no longer read as a write still running, and it keeps naming its
+group until the call's next marker write. This release reads a marker 0.28.0
+left, which has no `group_born`, and judges its group by the number alone, as
+0.28.0 did. There is no `--migrate` step: the marker lives for one call.
+
+### Fixed: a weave move carried a project's paths by the wrong root
+
+The workspace state a project keeps remembers the weave's root, and for a
+project repo that holds a `projects/` directory of its own it recorded the
+project itself, so `rwv doctor --fix` after a move carried paths from the wrong
+root. The root is now searched from above the project.
+
+### Fixed: `rwv status` in a moved weave prints the primary's record
+
+The existing-branch check no longer opens a workweave whose links the move
+broke when every branch it is asked about is a ref, so `rwv status` in the moved
+weave prints the primary's record where it printed a records failure.
+
+### Changed: a dependent refusal offers a way out that runs where you are
+
+A `rwv sync` taking in a branch other than its record's target (`--target <T>`)
+offers `rwv sync --from <T>` beside each dependent refusal it raises: a merge
+rewrites nothing, so no dependent is left behind. A dependent checked out
+nowhere is offered opening it (`rwv workweave create <name> --branch
+<branch>`) by the `target dependents` and `protected declared` refusals, and a
+branch or workweave delete offers recording it as landing into the deleted
+branch's target. A dependent this clone knows only from another machine's copy
+is offered landing there, not opening or retargeting here.
+
+### Changed: wording
+
+`rwv land` names "the target's lock" where it keeps a member the target does not
+pin (it said "the source's"). A lock or manifest that is not UTF-8 is reported
+as `rwv.lock at <id> is not UTF-8` or `rwv.toml at <id> is not UTF-8`, and a
+project whose branches' locks cannot be read as `projects/<p>: could not read
+its branches' locks`. `rwv cherry-pick` stops naming a Rust expression in its
+text-merge line and says `the VCS's text merge`. The tables `rwv prime` prints
+name `land`, `log` and `abort`, the rule a `sync` lands into, `sync --recurse`,
+`cherry-pick REV`, the `doctor` flags and `land --retire`.
+
+### Changed: `rwv status`, `lock`, `doctor` and `update --remote` read tag names from the view they hold
+
+A name shown for a commit comes from the tags the verb already listed, which
+spares one `git for-each-ref` per member. A fetch that prunes tags names each
+tag it wrote or pruned, so the names stay current through it.
+
+### Upgrade: from 0.28.0 to this release
+
+[Upgrade to a new rwv](docs/how-to/upgrade-rwv.md) holds the steps that hold for every release; these are the two things this release writes differently.
+
+- `rwv-marker`: this release writes `group_born` into the marker an interrupted call leaves in a checkout's private directory; 0.28.0 refuses a marker that carries it, as unreadable. Finish or abort an interrupted call with the release that began it (`--continue` or `rwv abort`) before installing the other. A marker 0.28.0 wrote is read by this release unchanged.
+- The workspace state's remembered weave root: for a project repo holding a `projects/` directory it was the project itself, and is now the weave. The state is rewritten by the next verb that stores it, `rwv update` among them. Until then a move still carries paths by the old root, so run `rwv update` before moving a weave that holds such a project.
+
 ## 0.28.0
 
 ### Breaking: `rwv doctor --all` reports every workspace's integration findings
@@ -443,8 +500,9 @@ project must run a release that reads the list before one lists a key.
 successor: `--discard-unrecognized` on `rwv workweave delete` or `rwv land
 --continue` removes what nothing declares disposable, for that run, and `rwv
 workweave set-disposable` declares paths every delete removes. A `rwv.toml`
-still holding `discard-unrecognized` does not load, and `rwv doctor --fix`
-removes the key, committing only that.
+still holding `discard-unrecognized` does not load, and `rwv doctor --migrate`
+removes the key, committing only that; `rwv doctor --fix` reports it as
+`unmigrated` and leaves it.
 
 ### Breaking: `rwv doctor --fix` no longer removes a ref it did not file
 
