@@ -710,7 +710,9 @@ while [ "$1" != -- ]; do
     shift
 done
 shift
-exec unshare -U --map-user="$uid" --map-group="$gid" -- "$@"
+status=0
+unshare -U --map-user="$uid" --map-group="$gid" -- "$@" || status=$?
+exit "$status"
 '
 
 isolation_off() {

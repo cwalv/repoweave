@@ -2493,6 +2493,39 @@ fn a_test_child_that_ignores_sigterm_does_not_outlive_the_bound() {
     );
 }
 
+/// The first process of a pid namespace adopts every orphan in it, so the
+/// stage's command must not be that process: nextest never reaps what it did
+/// not start, and a finished orphan stays a zombie that `kill -0` still
+/// finds, which `rwv each`'s tests read as a process left running.
+#[test]
+fn an_orphan_a_test_leaves_is_reaped_when_it_ends() {
+    if !host_makes_the_gate_pid_namespace() {
+        return;
+    }
+    let stubs = common::tempdir().expect("tempdir");
+    write_cargo_stub(
+        stubs.path(),
+        "#!/bin/sh\n\
+         pid=$(sh -c 'sleep 1 >/dev/null 2>&1 & echo $!')\n\
+         sleep 3\n\
+         if kill -0 \"$pid\" 2>/dev/null; then echo ORPHAN_STILL_THERE; else echo ORPHAN_GONE; fi\n",
+    );
+    let fixture = fixture_repo();
+    let out = script_command(
+        &ci_local_sh(),
+        fixture.path(),
+        stubs.path(),
+        &["--stages=test-ambient-autocrlf"],
+        &[("GIT_CONFIG_GLOBAL", "/dev/null")],
+    )
+    .output()
+    .expect("ci-local.sh should run");
+    assert!(out.status.success(), "{}", stderr_of(&out));
+    let stdout = stdout_of(&out);
+    assert!(stdout.contains("ORPHAN_GONE"), "{stdout}");
+    assert!(!stdout.contains("ORPHAN_STILL_THERE"), "{stdout}");
+}
+
 #[test]
 fn a_bound_that_is_not_a_positive_whole_number_is_refused() {
     let stub = stub_bin_dir();
