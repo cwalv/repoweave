@@ -159,7 +159,7 @@ fn a_moved_tag_stops_no_other_member_and_pull_completes() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         common::git_in(
-            &weave.root().join(OTHER),
+            weave.root().join(OTHER),
             &["rev-parse", "refs/remotes/origin/main"]
         ),
         news
