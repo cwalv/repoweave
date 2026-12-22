@@ -111,7 +111,11 @@ nothing could be landed into. Then, under an op record:
    disposable stop the retire after the landing, listed, with the workweave
    in place (`unrecognized-root-entries`); so does a submodule store holding
    what no remote is confirmed to have. `rwv land --continue` retires it once
-   nothing refuses, or with the flag the stop names.
+   nothing refuses, or with the flag the stop names. An untracked file in a
+   checkout stops it as `edits` `dirty`, listing each path: generated output a
+   repo should never hold goes in that repo's `.gitignore`, and work to keep
+   is committed, then `rwv land --continue` (or, before the landing, `rwv land
+   --retire` again).
 
 Before anything is judged, `rwv land` reads the checked-out branch's record,
 with the records remotes' as last fetched merged in. A record that differs from
@@ -382,6 +386,14 @@ rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|te
   and remove them, with no restore point, as `rwv workweave delete
   --discard-unrecognized` does. Anywhere else it is refused
   (`inapplicable-flag`).
+- `--discard-unlanded` — with `--continue`, only at a retire stopped over a
+  checkout whose detached HEAD holds commits no branch reaches: retire it
+  anyway, keeping each such checkout's commits as a restore point first, and
+  back up and delete a branch of the workweave that has not landed, as `rwv
+  workweave delete --discard-unlanded` does. Anywhere else it is refused
+  (`inapplicable-flag`). A clone that is its own store, its commits on a
+  detached HEAD or a branch, is refused whatever the flags: move it out of the
+  workweave.
 - `--discard-unpublished` — with `--continue`, only at a retire stopped over
   what a submodule store of its checkouts holds that no remote is confirmed to
   have: retire it anyway, as `rwv workweave delete --discard-unpublished` does.
