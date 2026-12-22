@@ -144,7 +144,8 @@ src/feature_sync.rs	name no-such-branch	tests/scenario/scenario_harness_test/sce
 src/feature_sync.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	1
 src/feature_sync.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	3
 src/feature_sync.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/feature_sync.rs	pin off lineage	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/feature_sync.rs	pin off lineage	tests/scenario/one_run_take_test.rs	2
+src/feature_sync.rs	pin taken for one run	tests/scenario/one_run_take_test.rs	2
 src/feature_sync.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
 src/feature_sync.rs	pin would be unreachable	tests/sync/push_test.rs	1
 src/feature_sync.rs	push-branch behind	-	1
@@ -177,8 +178,9 @@ src/land.rs	(untokened:internal-invariant)	-	1
 src/land.rs	alignment unaligned	-	1
 src/land.rs	history not fast-forward	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
-src/land.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	4
-src/land.rs	pin off lineage	tests/scenario/scenario_harness_test/scenarios.rs	3
+src/land.rs	pin not on declared branch	tests/scenario/scenario_harness_test/scenarios.rs	3
+src/land.rs	pin off lineage	tests/scenario/one_run_take_test.rs	4
+src/land.rs	pin taken for one run	tests/scenario/one_run_take_test.rs	1
 src/land.rs	pin unmerged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	3
 src/land.rs	target member changes	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -248,6 +250,7 @@ src/migrate/locate.rs	(untokened:environment-passthrough)	-	1
 src/migrate/locate.rs	no-weave-root	tests/weave/cwd_flag_test.rs	2
 src/names.rs	name declared	tests/sync/protection_test.rs	1
 src/names.rs	name feature	tests/weave/refusal_repair_test.rs	1
+src/one_run_take.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/op_own_writes.rs	interrupted-write-moved	tests/kill_matrix/kill_matrix_test.rs	1
 src/op_state.rs	(untokened:internal-invariant)	-	10
 src/op_state.rs	dead-op-lease	-	2

@@ -89,6 +89,24 @@ files stand at, the branch's tip and how far ahead the tip is. A
 lines say the branch moved "without its files" where they said "outside this
 checkout".
 
+### Fixed: a plain sync after a one-run `--target` replayed the taken branch's commits as its own
+
+A seat that took in another, unlanded weave branch for one run, with `rwv sync
+--target <b>`, recorded nothing of it, so once `<b>` landed into the seat's
+target rewritten, by a rebase that resolved conflicts, the seat's next plain
+`rwv sync` replayed `<b>`'s old commits as the seat's own and stopped on
+conflicts in `<b>`'s files. A one-run `--target` now records each repo's commit
+it took in of `<b>`, apart from the record of what the seat took in from its
+target, which stays a record of that target alone. The record is kept with the
+project clone, and a landing of `<b>` records there where it landed. Once `<b>`
+has landed into the target, and the target still holds what that landing left,
+the plain sync carries only the seat's own commits, those beyond what it took
+in. While `<b>` has not landed there, the plain sync and `rwv land` refuse as
+`pin` `taken for one run`, listing `<b>`'s commits and the choices: land `<b>`
+first, take it in again with `rwv sync --target <b>`, merge the target in with
+`rwv sync --from <T>`, or `--reset-to-target`. A plain sync that before replayed
+`<b>`'s unlanded commits onto the target refuses instead.
+
 ## 0.28.1
 
 ### Fixed: `rwv doctor --fix --all` in a workweave repaired the primary

@@ -11531,6 +11531,7 @@ fn unreachable_claim_findings(
         if reported.insert((store.clone(), "short-claims".to_owned())) {
             files.push(StateFile::FetchClaim.in_dir(&store).reported());
             files.push(StateFile::IndexClaim.in_dir(&store).reported());
+            files.push(StateFile::OneRunTakesClaim.in_dir(&store).reported());
         }
     }
     files

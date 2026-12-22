@@ -841,6 +841,21 @@ there.
 | C3: take the incoming; yours is kept in a restore point (for `rwv pull`) | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | restore point first |
 | C27: publish this commit under a branch name you choose (for `rwv pull`) | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 
+### `pin/taken for one run`
+
+**Means.** the repo's branch holds commits it took in for one run from another weave branch, `<b>`, by `rwv sync --target <b>`, which the branch it would move into lacks, and `<b>` has not landed there: moved onto that branch, they would become this branch's own, and once `<b>` lands they would be old copies of its work. The commits are listed. Once `<b>` has landed, `rwv sync` carries only this branch's own commits, those beyond what it took in, onto the branch it lands into
+
+**Refused by.** `rwv sync`, for a repo it would replay onto its record's target, where the take's branch has not landed into it; `rwv land`, for a repo it would move into its record's target, where the take's branch has not landed into it
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| land `<b>` into `<T>` first, then rerun: what this branch took in of it is then on `<T>`, and only its own commits are carried | — | nowhere | nothing changes |
+| keep building on `<b>` until it lands: take its new work in again for one run | `rwv sync --target <b>` | here | by the target's setting; `rwv abort` undoes it |
+| merge `<T>` in for this run instead: a merge commit rewrites nothing, so every dependent stays as it stands | `rwv sync --from <T>` | here | merges only; `rwv abort` undoes it |
+| C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
+
 ### `pin/not on declared branch`
 
 **Means.** the lock pins a commit that neither the member's declared branch nor its upstream reaches, so the checkout sits detached at the pin

@@ -130,7 +130,29 @@ branch it takes in checked out stands in an operation, naming that operation's
 `--continue` and `rwv abort` there: a landing moves the project branch before
 its members, so until it ends that branch is part rewritten. What a workspace
 records it took in is only what it took from the branch its record lands it
-into; a `--target` or `--from` for one run records nothing.
+into; a `--from` for one run records nothing.
+
+**A `--target <b>` for one run** records, apart from that record, each repo's
+commit it took in of `<b>`. It is kept with the project clone, so it outlives
+the workspaces of both branches, and a landing of `<b>` records on it the
+branch it landed into and the project tip it left there. A later plain `rwv
+sync` judges each repo whose branch holds such a commit that the target lacks:
+
+- where `<b>` has landed into the target, and the target still holds the tip
+  that landing left, that commit is the base, and the sync carries only the
+  repo's own commits, those beyond it, onto the target's tip, as onto a target
+  rewritten under it: what it holds below the base is an old copy of what
+  `<b>` landed.
+- otherwise a sync that would replay the repo refuses as `pin` `taken for one
+  run`, listing `<b>`'s commits it holds. A landing of `<b>` that `rwv abort`
+  undid has not landed. The choices are to land `<b>` first, to take its new
+  work in again with `rwv sync --target <b>`, to merge the target in with
+  `rwv sync --from <T>`, which rewrites nothing, or to reset the repo to the
+  target with `--reset-to-target`.
+
+A commit the repo no longer holds, or that the target holds, bounds nothing
+and is let go by the next plain sync. A later `--target <b>` records the
+commits it took in afresh.
 
 Sync runs no install hooks. Where the take-in changed an input of the project
 the weave root presents — the project's `rwv.toml` or `rwv.lock`, or a member's
@@ -171,6 +193,7 @@ regenerating from their source of record.
 | `unparseable-project` | `mid-operation` | when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse |
 | `pin` | `none` | for a member of the workspace it runs in |
 | `pin` | `off lineage` | for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead) |
+| `pin` | `taken for one run` | for a repo it would replay onto its record's target, where the take's branch has not landed into it |
 | `pin` | `not on declared branch` | with `--from` on a declared branch, for a member the named branch declares on another branch |
 | `pin` | `unreachable` | for a pin of the target's lock as last fetched, naming `rwv fetch` |
 | `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
