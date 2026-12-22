@@ -1198,7 +1198,7 @@ mod tests {
     #[cfg(unix)]
     fn a_group_leader() -> std::process::Child {
         use std::os::unix::process::CommandExt;
-        std::process::Command::new("sleep")
+        crate::test_env::command("sleep")
             .arg("30")
             .process_group(0)
             .spawn()
