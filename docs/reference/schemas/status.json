@@ -619,6 +619,13 @@
           "enum": [
             "unreachable"
           ]
+        },
+        {
+          "description": "The clone holds a working copy and its repository is recorded as having none, so it cannot be read. Repair: `rwv doctor --fix`.",
+          "type": "string",
+          "enum": [
+            "no-working-copy"
+          ]
         }
       ]
     },

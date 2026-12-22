@@ -172,3 +172,42 @@ fn a_seat_whose_clone_was_marked_is_deleted_once_the_clone_is_mended() {
         .success();
     assert!(!weave.seat.exists());
 }
+
+#[test]
+fn status_names_the_marked_member_by_its_state_in_text_and_json() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_a_seat(tmp.path());
+    mark_bare(&weave);
+
+    let text = common::rwv()
+        .args(["status"])
+        .current_dir(&weave.primary)
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&text.stdout),
+        String::from_utf8_lossy(&text.stderr)
+    );
+    let row = said
+        .lines()
+        .find(|line| line.starts_with(MEMBER))
+        .unwrap_or_else(|| panic!("no row for {MEMBER}:\n{said}"));
+    assert!(row.contains("[no-working-copy]"), "{row}");
+    assert!(
+        !row.contains("[no-lock]") && !row.contains("[unreachable]"),
+        "{row}"
+    );
+    assert!(said.contains("rwv doctor --fix"), "{said}");
+
+    let json = common::rwv()
+        .args(["status", "--json"])
+        .current_dir(&weave.primary)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let repo = &json["repos"][0];
+    assert_eq!(repo["path"], MEMBER);
+    assert_eq!(repo["relation"], "no-working-copy");
+    assert!(repo["lock_sha"].is_string(), "{repo}");
+}

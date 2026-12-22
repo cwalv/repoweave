@@ -236,7 +236,7 @@ Show per-repo state for the CWD workspace: each repo's branch, tip and lock rela
 | branch | Current branch name, `-` if detached |
 | tip | Current HEAD SHA (first 12 chars) |
 | lock SHA | SHA from `rwv.lock` (first 12 chars), `-` if no lock |
-| relation | `ok` / `ahead` / `behind` / `diverged` / `no-lock` / `unknown` / `missing` / `unreachable` |
+| relation | `ok` / `ahead` / `behind` / `diverged` / `no-lock` / `unknown` / `missing` / `unreachable` / `no-working-copy` |
 | mid-op | `mid-rebase` / `mid-merge` / `mid-cherry-pick` / `mid-revert` / `mid-bisect` when the repo is stopped in that operation; absent otherwise |
 | edits | `[edits: <n> changed, <n> marked for commit, <n> unresolved, <n> untracked]`, each part only when nonzero: the checkout's uncommitted files, ignored files not counted; absent for a clean checkout. `--json` carries the counts as `edits` on every repo. `rwv doctor`'s `working-tree-drift` judges whether such edits stand in the way of the lock |
 
@@ -257,6 +257,8 @@ Below the table, `status` prints:
 The lines about a member follow the selector. The lines about the project (`aligned for`, `project moved`, `project unaligned`, `project detached`, `record changed`) print only when no `--role` or `--repo` is given. It reads refs as last fetched, so `rwv fetch` first. `--json` carries the same as `aligned`, `judged` (each line with its `axis`, `state`, `facts` and `choices`; empty when none stands apart), `operator_branches` (with the unpushed `commits`) and `restore_points`.
 
 A `missing` relation names a clone directory that has vanished; the repair is [`rwv update`](#rwv-update-), which clones the member again, run from the weave root (see `rwv doctor` for the paired detection: `missing-canonical-clone`, `dangling-reference`). An `unreachable` relation names a clone that is present but whose object store lacks the locked SHA; `rwv update` does not repair it (with the directory present it performs a local checkout without a network fetch). If the remote still has the revision, [`rwv fetch`](#rwv-fetch-) or the VCS's fetch (for git, `git fetch`) in the affected repo re-pulls it; if the remote's history was rewritten, re-lock to a reachable state — see [reconcile repos](../how-to/reconcile-repos.md).
+
+A `no-working-copy` relation names a clone that holds a working copy while its repository is recorded as having none; the lock is not at fault. `rwv doctor --fix` repairs it, as the [`marked-bare`](./doctor-findings.md#marked-bare) finding says.
 
 ### `rwv log [<range>] [--against <W>] [--diff] [--json] [--project <name>]`
 

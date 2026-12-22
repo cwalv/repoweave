@@ -257,6 +257,9 @@ pub enum LockRelation {
     /// Repair: `git fetch` in that clone to materialize the missing object;
     /// `rwv update` does not fetch into a clone that is present.
     Unreachable,
+    /// The clone holds a working copy and its repository is recorded as having
+    /// none, so it cannot be read. Repair: `rwv doctor --fix`.
+    NoWorkingCopy,
 }
 
 impl std::fmt::Display for LockRelation {
@@ -623,6 +626,34 @@ pub fn run_status(
                     tip: None,
                     lock_sha: raw_lock_sha,
                     relation: LockRelation::Missing,
+                    mid_op: None,
+                    edits: EditCounts::default(),
+                    role: entry.role,
+                    url: entry.url.to_string(),
+                    project: pname.clone(),
+                    absolute_path: WirePath::of(&repo_abs),
+                    parent: recorded_parent.as_ref().map(|parent_path| ParentInfo {
+                        path: WirePath::of(parent_path),
+                        tip: None,
+                    }),
+                });
+                continue;
+            }
+
+            if views
+                .handle(vcs.as_ref(), &repo_abs)
+                .is_err_and(|e| e.is_marked_bare())
+            {
+                let raw_lock_sha = lock
+                    .as_ref()
+                    .and_then(|(raw, _)| raw.get_entry(repo_path))
+                    .map(|e| e.version.as_str().to_owned());
+                entries.push(RepoStatus {
+                    path: repo_path.to_string(),
+                    branch: None,
+                    tip: None,
+                    lock_sha: raw_lock_sha,
+                    relation: LockRelation::NoWorkingCopy,
                     mid_op: None,
                     edits: EditCounts::default(),
                     role: entry.role,
@@ -1067,6 +1098,14 @@ pub fn run_status(
             .any(|entry| entry.relation == LockRelation::Missing)
         {
             next.push("next: bring up the checkouts marked [missing]: rwv update");
+        }
+        if entries
+            .iter()
+            .any(|entry| entry.relation == LockRelation::NoWorkingCopy)
+        {
+            next.push(
+                "next: record that the clones marked [no-working-copy] have one: rwv doctor --fix",
+            );
         }
         if unsurfaced {
             next.push("next: put back the weave-root links the project declares: rwv doctor --fix");

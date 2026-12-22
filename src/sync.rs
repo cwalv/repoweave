@@ -4353,7 +4353,10 @@ fn judge_source_relations(
         };
         let vcs = vcs_for(entry.vcs_type);
         let state = match r.relation {
-            LockRelation::Ok | LockRelation::Ahead | LockRelation::Missing => continue,
+            LockRelation::Ok
+            | LockRelation::Ahead
+            | LockRelation::Missing
+            | LockRelation::NoWorkingCopy => continue,
             LockRelation::Behind | LockRelation::Diverged => State::PinBackwards,
             LockRelation::NoLock | LockRelation::Unknown => State::PinNone,
             LockRelation::Unreachable => State::PinUnreachable,
