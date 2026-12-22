@@ -87,8 +87,8 @@ use repoweave::diagnosis::{
     Axis, ChoiceOutput, FactKind, FactOutput, JudgedOutput, RefusalJsonOutput, REFUSAL_SCHEMA_URL,
 };
 use repoweave::fetch::{
-    BranchMoveKind, BranchMoveOutput, FetchJsonOutput, FetchStatus, FetchedRepoOutput,
-    FETCH_SCHEMA_URL,
+    BranchMoveKind, BranchMoveOutput, FetchJsonOutput, FetchStatus, FetchedRepoOutput, TagMoveKind,
+    TagMoveOutput, FETCH_SCHEMA_URL,
 };
 use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
 use repoweave::integration::{MemberIncompatibility, MissingTool, Observed};
@@ -1079,6 +1079,22 @@ fn fetched_repos() -> Vec<FetchedRepoOutput> {
             absolute_path: wire(ABS),
             status,
             moved,
+            moved_tags: match status {
+                FetchStatus::Fetched => [TagMoveKind::Taken, TagMoveKind::Held]
+                    .into_iter()
+                    .map(|outcome| TagMoveOutput {
+                        tag: "v1".to_owned(),
+                        from: sha('a'),
+                        to: sha('b'),
+                        outcome,
+                        held_by: match outcome {
+                            TagMoveKind::Taken => Vec::new(),
+                            TagMoveKind::Held => vec!["project main".to_owned()],
+                        },
+                    })
+                    .collect(),
+                FetchStatus::Unconfirmed | FetchStatus::Skipped => Vec::new(),
+            },
             message,
             refusal,
             pins_off_remote: match status {

@@ -4,7 +4,7 @@
 
 use super::{
     AbsentRemote, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History,
-    PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark, SavepointDrop,
+    MovedTag, PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark, SavepointDrop,
     SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Unclaimed, Upstream, VcsError,
 };
 use super::{
@@ -162,6 +162,15 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         only: Option<&[RemoteHandle]>,
         superseded: Superseded,
     ) -> Result<(PruningFetch, Effect), VcsError>;
+
+    /// Move each of `tags` to the commit its remote has, which a fetch left
+    /// where it was. `claim` is the proof that no other rwv fetches into this
+    /// store meanwhile.
+    fn take_tags(
+        &self,
+        claim: &crate::fetch_claim::FetchClaim,
+        tags: &[MovedTag],
+    ) -> Result<Effect, VcsError>;
 
     /// Copy into this store what `from` holds of `tips` and everything they
     /// reach, so their ids read here. No ref moves, and nothing is copied

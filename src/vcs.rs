@@ -2054,6 +2054,19 @@ pub struct PruningFetch {
     /// The remotes the fetch could not complete. The others are fetched and
     /// pruned all the same.
     pub unconfirmed: Vec<UnconfirmedRemote>,
+    /// The tags a remote moved to a different commit than the repo holds,
+    /// which the fetch left where they were.
+    pub moved_tags: Vec<MovedTag>,
+}
+
+/// A tag a remote moved, as the repo still holds it and as the remote now
+/// has it; `from` and `to` are the commits each reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedTag {
+    pub remote: RemoteHandle,
+    pub tag: String,
+    pub from: String,
+    pub to: String,
 }
 
 /// Whether a pruning fetch keeps the tip a remote rewrote a branch off.

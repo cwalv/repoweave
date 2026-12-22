@@ -375,6 +375,14 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("fetch")
     }
 
+    fn take_tags(
+        &self,
+        _claim: &crate::fetch_claim::FetchClaim,
+        _tags: &[crate::vcs::MovedTag],
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("take_tags")
+    }
+
     fn drop_unclaimed(
         &self,
         _unclaimed: &crate::vcs::Unclaimed,

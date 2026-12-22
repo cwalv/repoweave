@@ -2038,6 +2038,7 @@ impl GitVcs {
         let mut log = String::new();
         let mut unconfirmed = Vec::new();
         let mut fetched = Vec::new();
+        let mut moved_tags = Vec::new();
         let remotes = Self::run_trimmed(["remote"], repo)?;
         let wanted = |remote: &str| only.is_none_or(|only| only.iter().any(|r| r.name() == remote));
         for remote in remotes
@@ -2054,8 +2055,15 @@ impl GitVcs {
                     detail: stderr,
                     ran: true,
                     ..
-                }) => {
-                    unconfirmed.push(UnconfirmedRemote {
+                }) => match Self::only_clobbered_tags(&stderr) {
+                    Some(tags) => {
+                        log.push_str(&stderr);
+                        for tag in tags {
+                            moved_tags.push(Self::moved_tag(repo, remote, tag)?);
+                        }
+                        fetched.push(RemoteHandle::new(remote));
+                    }
+                    None => unconfirmed.push(UnconfirmedRemote {
                         remote: remote.to_owned(),
                         cause: stderr
                             .trim()
@@ -2063,8 +2071,8 @@ impl GitVcs {
                             .next()
                             .map_or("fetch failed", str::trim_end)
                             .to_owned(),
-                    });
-                }
+                    }),
+                },
                 Err(e) => return Err(e),
             }
         }
@@ -2144,9 +2152,91 @@ impl GitVcs {
                 fetched,
                 log,
                 unconfirmed,
+                moved_tags,
             },
             crate::vcs::Effect::Many(kept),
         ))
+    }
+
+    /// The tags git refused to move in a fetch that failed for no other
+    /// reason: `None` when any line of `stderr` reports another failure.
+    fn only_clobbered_tags(stderr: &str) -> Option<Vec<&str>> {
+        let mut tags = Vec::new();
+        for line in stderr.lines().map(str::trim) {
+            if line.starts_with("error:") || line.starts_with("fatal:") {
+                return None;
+            }
+            let Some(rejected) = line.strip_prefix("! ") else {
+                continue;
+            };
+            let (move_, why) = rejected.strip_prefix("[rejected]")?.split_once('(')?;
+            if why.trim_end() != "would clobber existing tag)" {
+                return None;
+            }
+            tags.push(move_.split("->").next()?.trim());
+        }
+        (!tags.is_empty()).then_some(tags)
+    }
+
+    /// `tag` as `repo` holds it and as `remote` now has it.
+    fn moved_tag(repo: &Path, remote: &str, tag: &str) -> Result<crate::vcs::MovedTag, VcsError> {
+        let local = format!("refs/tags/{tag}");
+        let from = Self::run_trimmed(
+            Argv::from(["rev-parse", "--verify"]).text(format!("{local}^{{}}")),
+            repo,
+        )?;
+        let peeled = format!("{local}^{{}}");
+        let listing = Self::run(
+            Argv::from(["ls-remote", "--tags", remote])
+                .text(&local)
+                .text(&peeled),
+            repo,
+        )?;
+        let id_of = |name: &str| {
+            listing.lines().find_map(|line| {
+                let (id, refname) = line.split_once('\t')?;
+                (refname == name).then(|| id.to_owned())
+            })
+        };
+        let to = id_of(&peeled).or_else(|| id_of(&local)).ok_or_else(|| {
+            VcsError::command_failed(
+                vec!["ls-remote".to_owned(), remote.to_owned(), local.clone()],
+                repo,
+                format!("{remote} no longer has {local}"),
+            )
+        })?;
+        Ok(crate::vcs::MovedTag {
+            remote: RemoteHandle::new(remote),
+            tag: tag.to_owned(),
+            from,
+            to,
+        })
+    }
+
+    pub(super) fn take_tags(
+        repo: &Path,
+        tags: &[crate::vcs::MovedTag],
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        let repo = Self::work_dir_for_store(repo);
+        let repo = repo.as_path();
+        let before = Self::fetched_refs(repo)?;
+        let mut remotes: Vec<&crate::vcs::MovedTag> = tags.iter().collect();
+        remotes.sort_by(|a, b| a.remote.name().cmp(b.remote.name()));
+        for group in remotes.chunk_by(|a, b| a.remote == b.remote) {
+            let mut argv = Argv::from(["fetch", "--no-tags", "--no-write-fetch-head"])
+                .text(group[0].remote.name());
+            for moved in group {
+                argv = argv.text(format!("+refs/tags/{0}:refs/tags/{0}", moved.tag));
+            }
+            Self::run(argv, repo)?;
+        }
+        let after = Self::fetched_refs(repo)?;
+        let moved = Self::moved_tags(repo, &before, &after)?;
+        Ok(if moved.is_empty() {
+            crate::vcs::Effect::Many(Vec::new())
+        } else {
+            crate::vcs::Effect::Others(moved)
+        })
     }
 
     /// Keep `tip`, which `branch` no longer reaches, as a restore point marked

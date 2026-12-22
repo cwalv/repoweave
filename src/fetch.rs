@@ -16,6 +16,7 @@ use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Schema URL embedded in `rwv fetch --json` output. Pins to the committed
@@ -142,6 +143,9 @@ pub struct FetchedRepoOutput {
     pub status: FetchStatus,
     /// Each remote-tracking branch that moved, by branch.
     pub moved: Vec<BranchMoveOutput>,
+    /// Each tag the remote moved to another commit, and whether the fetch
+    /// took it.
+    pub moved_tags: Vec<TagMoveOutput>,
     /// The cause of an `unconfirmed` fetch, or the reason for a `skipped` one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -196,6 +200,74 @@ pub(crate) fn pruning_fetch(
     })
 }
 
+/// The commits the live locks of the weave enclosing `dir` pin, each with
+/// the locks that hold it. A repo no weave encloses is pinned by nothing.
+fn pinned_commits(
+    views: &crate::views::Views,
+    dir: &Path,
+) -> anyhow::Result<BTreeMap<crate::vcs::CommitId, Vec<String>>> {
+    let mut held: BTreeMap<crate::vcs::CommitId, Vec<String>> = BTreeMap::new();
+    let Some(weave) =
+        crate::workspace::enclosing_weaves(dir, crate::workspace::WeaveSearch::AbovePath).next()
+    else {
+        return Ok(held);
+    };
+    for pin in crate::pins::live_pins(views, weave)?
+        .into_values()
+        .flatten()
+    {
+        let by = held.entry(pin.commit).or_default();
+        if !by.contains(&pin.held_by) {
+            by.push(pin.held_by);
+        }
+    }
+    Ok(held)
+}
+
+/// Take each tag a remote moved that no live lock pins at the commit the
+/// repo holds it at; the others stay where they are.
+fn settle_moved_tags(
+    claim: &FetchClaim,
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    moved: Vec<crate::vcs::MovedTag>,
+) -> anyhow::Result<Vec<TagMoveOutput>> {
+    if moved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pinned = pinned_commits(views, dir)?;
+    let mut reports = Vec::new();
+    let mut taking = Vec::new();
+    for tag in moved {
+        let held_by = crate::vcs::CommitId::parse(&tag.from)
+            .ok()
+            .and_then(|from| pinned.get(&from).cloned())
+            .unwrap_or_default();
+        if held_by.is_empty() {
+            taking.push(tag.clone());
+        }
+        reports.push(TagMoveOutput {
+            tag: tag.tag,
+            from: tag.from,
+            to: tag.to,
+            outcome: if held_by.is_empty() {
+                TagMoveKind::Taken
+            } else {
+                TagMoveKind::Held
+            },
+            held_by,
+        });
+    }
+    if !taking.is_empty() {
+        views.store_write(vcs, dir, |store, _| {
+            let effect = store.take_tags(claim, &taking)?;
+            Ok(((), effect))
+        })?;
+    }
+    Ok(reports)
+}
+
 fn fetch_under(
     claim: &FetchClaim,
     vcs: &dyn Vcs,
@@ -205,19 +277,77 @@ fn fetch_under(
     superseded: crate::vcs::Superseded,
 ) -> anyhow::Result<Fetched> {
     let before = views.store(vcs, dir)?;
-    let (fetch, effect) = views.store_write(vcs, dir, |store, _| {
+    let (mut fetch, effect) = views.store_write(vcs, dir, |store, _| {
         let (fetch, effect) = store.fetch(claim, only, superseded)?;
         Ok(((fetch, effect.clone()), effect))
     })?;
+    let tags = settle_moved_tags(
+        claim,
+        vcs,
+        views,
+        dir,
+        std::mem::take(&mut fetch.moved_tags),
+    )?;
     let history = views.store_handle(vcs, dir)?;
     let moved = BranchMoveOutput::of(&before, &effect, history.history());
-    Ok(Fetched { fetch, moved })
+    Ok(Fetched { fetch, moved, tags })
 }
 
-/// A pruning fetch, and each remote copy it moved.
+/// A pruning fetch, each remote copy it moved, and what became of each tag
+/// its remote moved.
 pub(crate) struct Fetched {
     pub(crate) fetch: PruningFetch,
     moved: Vec<BranchMoveOutput>,
+    pub(crate) tags: Vec<TagMoveOutput>,
+}
+
+/// What a fetch did with a tag its remote moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TagMoveKind {
+    /// No live lock pins the commit the repo held the tag at, so the tag now
+    /// reads what the remote has.
+    Taken,
+    /// A live lock pins the commit the repo holds the tag at, so the tag
+    /// stays; `rwv member pin` moves the pin.
+    Held,
+}
+
+/// One tag its remote moved to another commit, in `rwv fetch --json`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct TagMoveOutput {
+    pub tag: String,
+    /// The commit the repo held the tag at.
+    pub from: String,
+    /// The commit the remote has the tag at.
+    pub to: String,
+    #[serde(rename = "move")]
+    pub outcome: TagMoveKind,
+    /// The live locks that pin `from`, for a `held` tag.
+    pub held_by: Vec<String>,
+}
+
+impl TagMoveOutput {
+    pub(crate) fn line(&self, repo: &str) -> String {
+        let short = |id: &str| crate::vcs::short_revision(id).to_owned();
+        match self.outcome {
+            TagMoveKind::Taken => format!(
+                "tag {} moved upstream, taken {}..{}",
+                self.tag,
+                short(&self.from),
+                short(&self.to)
+            ),
+            TagMoveKind::Held => format!(
+                "tag {} moved upstream {}..{} and is not taken: {} pins {}; `rwv member pin \
+                 {repo} <rev>` moves the pin",
+                self.tag,
+                short(&self.from),
+                short(&self.to),
+                self.held_by.join(", "),
+                short(&self.from),
+            ),
+        }
+    }
 }
 
 /// A pruning fetch of every remote of the repo at `dir` that writes nothing
@@ -433,6 +563,7 @@ pub(crate) fn fetch_repos(
                 absolute_path,
                 status: FetchStatus::Skipped,
                 moved: Vec::new(),
+                moved_tags: Vec::new(),
                 message: Some(
                     "not on disk; `rwv update` clones the members that are missing".to_owned(),
                 ),
@@ -455,6 +586,7 @@ pub(crate) fn fetch_repos(
                         FetchStatus::Fetched
                     },
                     moved: fetched.moved,
+                    moved_tags: fetched.tags,
                     message: unreached,
                     refusal: None,
                     pins_off_remote: pins_off.iter().map(Judged::output).collect(),
@@ -467,6 +599,7 @@ pub(crate) fn fetch_repos(
                     absolute_path,
                     status: FetchStatus::Unconfirmed,
                     moved: Vec::new(),
+                    moved_tags: Vec::new(),
                     message: Some(format!("{error:#}")),
                     refusal: crate::refusal::kind_of(&error).map(RefusalKind::token),
                     pins_off_remote: Vec::new(),
@@ -596,12 +729,15 @@ fn unreached_remotes(unconfirmed: &[crate::vcs::UnconfirmedRemote]) -> Option<St
 
 fn print_record(record: &FetchedRepoOutput) {
     match record.status {
-        FetchStatus::Fetched if record.moved.is_empty() => {
+        FetchStatus::Fetched if record.moved.is_empty() && record.moved_tags.is_empty() => {
             outln!("rwv fetch: {}: nothing moved", record.path);
         }
         FetchStatus::Fetched => {
             for moved in &record.moved {
                 outln!("rwv fetch: {}: {}", record.path, moved.line());
+            }
+            for moved in &record.moved_tags {
+                outln!("rwv fetch: {}: {}", record.path, moved.line(&record.path));
             }
         }
         FetchStatus::Skipped => {

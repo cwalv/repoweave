@@ -151,6 +151,14 @@ impl StoreOps for GitStore {
         GitVcs::fetch_pruning(&self.run_in(), only, superseded)
     }
 
+    fn take_tags(
+        &self,
+        _claim: &crate::fetch_claim::FetchClaim,
+        tags: &[crate::vcs::MovedTag],
+    ) -> Result<Effect, VcsError> {
+        GitVcs::take_tags(&self.run_in(), tags)
+    }
+
     fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError> {
         if from.id() == &self.id || tips.is_empty() {
             return Ok(());
