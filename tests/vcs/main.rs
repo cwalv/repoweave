@@ -6,6 +6,7 @@ mod branch_model_test;
 mod clone_default_remote_name_test;
 mod disk_scan_names_test;
 mod fetch_moved_tag_test;
+mod fetch_unconfirmed_cause_test;
 mod git_stdout_fidelity_test;
 mod porcelain_columns_test;
 mod remote_roles_test;

@@ -2065,12 +2065,7 @@ impl GitVcs {
                     }
                     None => unconfirmed.push(UnconfirmedRemote {
                         remote: remote.to_owned(),
-                        cause: stderr
-                            .trim()
-                            .lines()
-                            .next()
-                            .map_or("fetch failed", str::trim_end)
-                            .to_owned(),
+                        cause: Self::rejection_lines(&stderr),
                     }),
                 },
                 Err(e) => return Err(e),
@@ -2176,6 +2171,21 @@ impl GitVcs {
             tags.push(move_.split("->").next()?.trim());
         }
         (!tags.is_empty()).then_some(tags)
+    }
+
+    /// What a failed fetch reported, bar its `From <url>` header: the lines
+    /// that say what was refused, on one line.
+    fn rejection_lines(stderr: &str) -> String {
+        let lines: Vec<&str> = stderr
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("From "))
+            .collect();
+        if lines.is_empty() {
+            "fetch failed".to_owned()
+        } else {
+            lines.join("; ")
+        }
     }
 
     /// `tag` as `repo` holds it and as `remote` now has it.
