@@ -3879,7 +3879,7 @@ mod tests {
         );
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
-            let on_disk: super::bracket::Marker =
+            let on_disk: Marker =
                 serde_json::from_slice(&std::fs::read(at.private_dir.join("rwv-marker")).unwrap())
                     .unwrap();
             assert!(on_disk.group.is_some() && on_disk.group_born.is_some());
