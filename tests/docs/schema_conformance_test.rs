@@ -87,8 +87,8 @@ use repoweave::diagnosis::{
     Axis, ChoiceOutput, FactKind, FactOutput, JudgedOutput, RefusalJsonOutput, REFUSAL_SCHEMA_URL,
 };
 use repoweave::fetch::{
-    BranchMoveKind, BranchMoveOutput, FetchJsonOutput, FetchStatus, FetchedRepoOutput,
-    FETCH_SCHEMA_URL,
+    BranchMoveKind, BranchMoveOutput, FetchJsonOutput, FetchStatus, FetchedRepoOutput, TagMoveKind,
+    TagMoveOutput, FETCH_SCHEMA_URL,
 };
 use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
 use repoweave::integration::{MemberIncompatibility, MissingTool, Observed};
@@ -1079,6 +1079,22 @@ fn fetched_repos() -> Vec<FetchedRepoOutput> {
             absolute_path: wire(ABS),
             status,
             moved,
+            moved_tags: match status {
+                FetchStatus::Fetched => [TagMoveKind::Taken, TagMoveKind::Held]
+                    .into_iter()
+                    .map(|outcome| TagMoveOutput {
+                        tag: "v1".to_owned(),
+                        from: sha('a'),
+                        to: sha('b'),
+                        outcome,
+                        held_by: match outcome {
+                            TagMoveKind::Taken => Vec::new(),
+                            TagMoveKind::Held => vec!["project main".to_owned()],
+                        },
+                    })
+                    .collect(),
+                FetchStatus::Unconfirmed | FetchStatus::Skipped => Vec::new(),
+            },
             message,
             refusal,
             pins_off_remote: match status {
@@ -1401,6 +1417,7 @@ fn every_relation() -> Vec<LockRelation> {
         LockRelation::Unknown,
         LockRelation::Missing,
         LockRelation::Unreachable,
+        LockRelation::NoWorkingCopy,
     ]
 }
 
@@ -1691,6 +1708,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                         repoweave::status::Reading::WorkspaceAlignment,
                         repoweave::status::Reading::RecordChange,
                         repoweave::status::Reading::MemberAlignment,
+                        repoweave::status::Reading::MemberEdits,
                         repoweave::status::Reading::MemberBranches,
                         repoweave::status::Reading::MemberPin,
                     ]
@@ -2659,6 +2677,12 @@ fn landing_reports() -> Vec<LandingReportOutput> {
             path: "local/remotes/app".to_owned(),
             was: id('f'),
             backup: "proj--feat/rebased-ffffffffffff".to_owned(),
+        },
+        LandingReportOutput::TakenKept {
+            path: "local/remotes/app".to_owned(),
+            taken: "proj--other".to_owned(),
+            was: id('f'),
+            backup: "proj--feat/ffffffffffff".to_owned(),
         },
         LandingReportOutput::Carried {
             path: "local/remotes/app".to_owned(),

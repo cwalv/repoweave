@@ -4,7 +4,7 @@
 
 use super::{
     AbsentRemote, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History,
-    PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark, SavepointDrop,
+    MovedTag, PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark, SavepointDrop,
     SavepointFiling, Spelled, StoreView, Superseded, ToolReadiness, Unclaimed, Upstream, VcsError,
 };
 use super::{
@@ -169,6 +169,15 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         only: Option<&[RemoteHandle]>,
         superseded: Superseded,
     ) -> Result<(PruningFetch, Effect), VcsError>;
+
+    /// Move each of `tags` to the commit its remote has, which a fetch left
+    /// where it was. `claim` is the proof that no other rwv fetches into this
+    /// store meanwhile.
+    fn take_tags(
+        &self,
+        claim: &crate::fetch_claim::FetchClaim,
+        tags: &[MovedTag],
+    ) -> Result<Effect, VcsError>;
 
     /// Copy into this store what `from` holds of `tips` and everything they
     /// reach, so their ids read here. No ref moves, and nothing is copied
@@ -399,8 +408,10 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// files as they stand, and read the checkout after.
     fn stage(&self, staging: Staging<'_>) -> Result<CheckoutView, VcsError>;
 
-    /// Every tracked file the checkout records, with what a checkout writes
-    /// for it. A path mid-merge records no single content and is omitted.
+    /// Every tracked file the checkout records, with its kind, read from the
+    /// record alone: no file's attributes or content are read, so the cost
+    /// is the size of the record. A path mid-merge records no single content
+    /// and is omitted.
     fn tracked(&self) -> Result<Vec<crate::vcs::TrackedFile>, VcsError>;
 
     /// The next-commit version of `path`, as text; `None` where the checkout

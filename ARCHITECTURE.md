@@ -167,6 +167,7 @@ machinery with the others through the modules below.
 | `share` (`src/share.rs`) | Placing a member's tracked files from the repository's other workspaces by reflink or hardlink, with byte-exact verification and repair. [`docs/internals/member-population.md`](docs/internals/member-population.md). |
 | `settle` (`src/settle.rs`) | The permissions a member's tracked files hold for its role, and re-sharing after a member moves. Same document. |
 | `diagnosis` (`src/diagnosis.rs`) | The state-to-choices table — axes, their states, every choice and each spelling of it with its Where and whether its verb has shipped — and `Report`, the refusal of the repos a verb judged, rendered from that table to the terminal, to `--json` and to the refusals page. [`docs/internals/refusal-kinds.md`](docs/internals/refusal-kinds.md). |
+| `uncommitted` (`src/uncommitted.rs`) | What a checkout holds beyond the commit it stands on — the operator's edits, the drift a move of its branch left there, an operation stopped in it — and whether that holds back a verb about to move it: the reading and refresh of drift, the carry of edits over a moved branch, and the judgment, stated as a state of `diagnosis`'s table. |
 | `refusal` (`src/refusal.rs`) | `RefusalKind`, the token a refusal naming a condition carries, and the funnel that prints every refusal. Same document. |
 
 ## 3. Process model

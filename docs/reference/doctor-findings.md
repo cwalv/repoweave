@@ -77,6 +77,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`ignored-manifest-key`](#ignored-manifest-key) | Warning | Report-only |
 | [`listed-known-key`](#listed-known-key) | Warning | Report-only |
 | [`head-unreadable`](#head-unreadable) | Error | Report-only |
+| [`marked-bare`](#marked-bare) | Error | Auto-fixable |
 | [`projects-dir-unreadable`](#projects-dir-unreadable) | Error | Report-only |
 | [`projectless-dir`](#projectless-dir) | Warning | Auto-fixable |
 | [`abandoned-trash`](#abandoned-trash) | Warning | Auto-fixable |
@@ -343,8 +344,9 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `unpinned` | the checkout holds the commits listed beyond the commit the lock pins, which no remote-tracking branch and no live lock reaches | `rwv push`; `rwv cherry-pick`, for a member it would copy onto; `rwv land`, in the target's workspace, or for a branch the target declares and nothing has checked out; `rwv status` reports it |
 | `none` | the lock has no entry for the member, or there is no lock file; the checkout is on the declared branch at the tip of the remote's branch, or where it was found | `rwv push`; `rwv land` and `rwv sync`, for a member of the workspace it runs in; `rwv cherry-pick`, for a member it would copy onto that this branch's lock has no pin for; `rwv clone` does not refuse: it completes, lists the member and exits with status 3; `rwv lock`, `rwv update` and `rwv status` report it |
 | `diverged` | neither the checkout's commit nor the commit the lock pins is an ancestor of the other | `rwv push`; `rwv status` reports it |
-| `off lineage` | the repo's work is built on a commit the branch it would move into lacks: its base, the newest commit of its first-parent chain that a lock in the target's history pins or built on, or the commit its workspace recorded taking in from the target where the target was rewritten since, listed with the receiving branch | `rwv sync`, for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead); `rwv land`, for a repo it would move, and for one whose recorded take-in the target no longer holds; `rwv update --remote --merge-upstream` and `rwv pull --merge-upstream`, for a feature's member |
-| `not on declared branch` | the lock pins a commit that neither the member's declared branch nor its upstream reaches, so the checkout sits detached at the pin | `rwv member pin`, for a commit that neither reaches; `rwv cherry-pick`, for a `dependency` or `reference` member's pin it would carry; `rwv sync`, with `--from` on a declared branch, for a member the named branch declares on another branch; `rwv land`, for a receiving branch that does not reach the target's pin, or a `dependency` or `reference` member's branch that does not reach the feature's pin; `rwv update` and `rwv status` report it |
+| `off lineage` | the repo's work is built on a commit the branch it would move into lacks: its base, the newest commit of its first-parent chain that a lock in the target's history pins or built on, or the commit its workspace recorded taking in from the target where the target was rewritten since, or one its branch took in of another branch, or landed into it, for one run, where that branch has landed in the target rewritten since, listed with the receiving branch | `rwv sync`, for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead); `rwv land`, for a repo it would move, and for one whose recorded take-in the target no longer holds; `rwv update --remote --merge-upstream` and `rwv pull --merge-upstream`, for a feature's member |
+| `taken for one run` | the repo's branch holds commits it took in for one run from another weave branch, `<b>`, by `rwv sync --target <b>`, which the branch it would move into lacks, and `<b>` has not landed there: moved onto that branch, they would become this branch's own, and once `<b>` lands they would be old copies of its work. The commits are listed. Once `<b>` has landed, `rwv sync` carries only this branch's own commits, those beyond what it took in, onto the branch it lands into. rwv knows a landing of `<b>` that `rwv land` made in this weave, and no other: where `<b>` was squashed or rebase-merged on a host, or landed from another machine, or was abandoned, say which is true. `rwv sync --taken-landed <b>` states that it landed there, and `--taken-own <b>`, on `rwv sync` or `rwv land`, that what this branch took in of it is this branch's own | `rwv sync`, for a repo it would replay onto the branch it takes in, which holds no landing of the take's branch; `rwv land`, for a repo it would move into its target, which holds no landing of the take's branch |
+| `not on declared branch` | the lock pins a commit that neither the member's declared branch nor its upstream reaches, so the checkout sits detached at the pin | `rwv member pin`, for a commit that neither reaches; `rwv cherry-pick`, for a `dependency` or `reference` member's pin it would carry; `rwv sync`, with `--from` on a declared branch, for a member the named branch declares on another branch; `rwv land`, for a receiving branch that does not reach the target's pin, a `dependency` or `reference` member's branch that does not reach the feature's pin, or a receiving branch that does not fast-forward to the pin of a member the feature adds and put back behind its checkout; `rwv update` and `rwv status` report it |
 | `unreachable` | the lock pins a commit that no ref in the clone reaches; the checkout is on the declared branch at the tip of the remote's branch | `rwv push`; `rwv sync`, for a pin of the target's lock as last fetched, naming `rwv fetch`; `rwv land`, for a pin of the target's lock, or its upstream's as last fetched, naming `rwv fetch`; `rwv clone` does not refuse: it completes, lists the member and exits with status 3; `rwv cherry-pick`, for a pin the ported commit or its parent holds; `rwv status` reports it |
 | `off remote` | a live lock pins a commit that no remote-tracking branch of the member reaches after the pruning fetch, listed with the locks that pin it. Choices print only in a workspace whose checked-out branch's lock holds the pin: a feature's offers publishing it, a declared branch's offers publishing it where the member's checkout holds the pin, else pinning another commit; elsewhere the state is a fact and offers waiting | nothing refuses; `rwv fetch` and `rwv pull` report it |
 | `backwards` | recording the commit the checkout is at would move the pin to one that does not descend from the pinned commit: it is behind the pin or has diverged from it, or the pinned commit is in no ref here | `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace it runs in, before anything moves; a pin moves backward only by name: `rwv member pin` moves it, as does a setter or a hand edit of the member's entry that `rwv lock --commit` commits |
@@ -378,6 +380,13 @@ A commit a lock pins is not there to be at: the lock has no entry for a member, 
 | `off lineage`, for `rwv update` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 | `off lineage`, for `rwv pull` | C3: take the incoming; yours is kept in a restore point | `rwv pull --reset-to-upstream` | a workspace with the branch checked out | restore point first |
 | `off lineage`, for `rwv pull` | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
+| `taken for one run` | land `<b>` into `<T>` first, then rerun: what this branch took in of it is then on `<T>`, and only its own commits are carried | — | nowhere | nothing changes |
+| `taken for one run` | `<b>` has landed in `<T>` by a way rwv did not see (squashed or rebase-merged on a host, or landed from another machine): carry only this branch's own commits onto `<T>` | `rwv sync --taken-landed <b>` | here | what this branch held of `<b>` is kept in a restore point, which the output names; `rwv abort` undoes it |
+| `taken for one run` | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
+| `taken for one run`, for `rwv sync` | what this branch took in of `<b>` is its own now: let the take go, and move those commits as this branch's own | `rwv sync --taken-own <b>` | here | every commit moves with the branch; `rwv abort` puts the take back |
+| `taken for one run`, for `rwv land` | what this branch took in of `<b>` is its own now: let the take go, and move those commits as this branch's own | `rwv land` with the flags it was run with, and `--taken-own <b>` | here | every commit moves with the branch; `rwv abort` puts the take back |
+| `taken for one run`, for `rwv sync` | keep building on `<b>` until it lands: take its new work in again for one run | `rwv sync --target <b>` | here | by the target's setting; `rwv abort` undoes it |
+| `taken for one run`, for `rwv sync` | merge `<T>` in for this run instead: a merge commit rewrites nothing, so every dependent stays as it stands | `rwv sync --from <T>` | here | merges only; `rwv abort` undoes it |
 | `not on declared branch` | C19: wait until the PR lands or its branch is deleted, then rerun | — | nowhere | nothing changes |
 | `not on declared branch` | C15: copy these commits onto `<b>` | VCS action (git: `git -C <checkout> cherry-pick -x <ids>`); then `rwv lock --commit` | where `<b>` is checked out | a copy adds only |
 | `not on declared branch` | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
@@ -542,6 +551,26 @@ The text lands in `message` there instead of `error`, and land raises it for
 one case a scan cannot see: the source lock pinning a version the source
 workspace itself could not resolve, which leaves land with no HEAD to compare
 against for a reason that is nothing to do with the repo in front of it.
+
+### `marked-bare`
+
+**Error. Auto-fixable.** A member's clone in the primary weave, or the project's
+own repo, holds a working copy while its repository is recorded as having none
+(git: `core.bare = true` in the clone's own config). The VCS refuses every
+command there that needs a working copy, so every verb that opens the clone
+stops, and a workweave cannot be deleted while its clones are in this state.
+Checkouts linked to the clone, as a workweave's are, are unaffected, which is why a
+workweave still shows nothing wrong. `path` is the member's path, or `(project)`
+for the project repo, and `absolute_path` the clone.
+
+A process that inherits a linked checkout's git directory in its environment, as
+a git hook's children do, and runs `git init --bare` with no directory argument,
+writes the record into the clone every checkout shares. So does `git config
+core.bare true` run inside a checkout.
+
+**What to do:** `rwv doctor --fix` records that the clone has a working copy
+(`core.bare = false`) and changes nothing else. Every verb that stops on it
+names the clone and this fix.
 
 ### `projects-dir-unreadable`
 

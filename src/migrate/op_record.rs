@@ -132,3 +132,20 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_schema_below_this_releases_is_listed_as_an_earlier_releases() {
+        let below: Vec<u64> =
+            (RELEASED_EARLIER[0]..u64::from(crate::op_state::OP_RECORD_SCHEMA)).collect();
+        assert_eq!(
+            RELEASED_EARLIER.to_vec(),
+            below,
+            "list the schema the last release wrote, and name it and that release in the \
+             op-record-schema arm of src/migrate.rs"
+        );
+    }
+}

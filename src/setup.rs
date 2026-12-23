@@ -50,8 +50,13 @@ fn claude_settings_path() -> anyhow::Result<PathBuf> {
     Ok(home.join(".claude").join("settings.json"))
 }
 
-/// Command substrings that identify rwv-registered hooks.
-const RWV_HOOK_COMMANDS: &[&str] = &["rwv prime", "rwv workweave --claude-hook"];
+fn installed_hooks() -> impl Iterator<Item = (HookEvent, &'static str)> {
+    let prime = HookEvent::PRIME.into_iter().map(|e| (e, HOOK_COMMAND));
+    let workweave = HookEvent::WORKWEAVE
+        .into_iter()
+        .map(|e| (e, WORKWEAVE_HOOK_COMMAND));
+    prime.chain(workweave)
+}
 
 /// Run `rwv setup claude`.
 pub fn claude() -> anyhow::Result<()> {
@@ -88,19 +93,16 @@ pub fn claude_uninstall_at(settings_path: &Path) -> anyhow::Result<()> {
     };
 
     let mut removed_count = 0usize;
-    let event_keys: Vec<String> = hooks_obj.keys().cloned().collect();
-    for event in &event_keys {
-        let Some(arr) = hooks_obj.get_mut(event).and_then(|v| v.as_array_mut()) else {
+    for (hook_event, command) in installed_hooks() {
+        let event = hook_event.to_string();
+        let Some(arr) = hooks_obj.get_mut(&event).and_then(|v| v.as_array_mut()) else {
             continue;
         };
         let mut emptied_groups = Vec::new();
         for (at, group) in arr.iter_mut().enumerate() {
             if let Some(hook_entries) = group.get_mut("hooks").and_then(|h| h.as_array_mut()) {
                 let before = hook_entries.len();
-                hook_entries.retain(|h| {
-                    let cmd = h.get("command").and_then(|c| c.as_str()).unwrap_or("");
-                    !RWV_HOOK_COMMANDS.iter().any(|pat| cmd.contains(pat))
-                });
+                hook_entries.retain(|h| h.get("command").and_then(|c| c.as_str()) != Some(command));
                 if hook_entries.len() < before {
                     removed_count += before - hook_entries.len();
                     if hook_entries.is_empty() {
@@ -113,7 +115,7 @@ pub fn claude_uninstall_at(settings_path: &Path) -> anyhow::Result<()> {
             arr.remove(*at);
         }
         if !emptied_groups.is_empty() && arr.is_empty() {
-            hooks_obj.remove(event);
+            hooks_obj.remove(&event);
         }
     }
     if removed_count > 0 && hooks_obj.is_empty() {
@@ -561,6 +563,38 @@ mod tests {
 
         // PreCompact had only rwv hooks — event key should be gone
         assert!(content["hooks"]["PreCompact"].is_null());
+    }
+
+    #[test]
+    fn claude_uninstall_keeps_hooks_install_did_not_write() {
+        let tmp = crate::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        let kept = serde_json::json!({
+            "hooks": {
+                "SessionStart": [
+                    { "matcher": "", "hooks": [
+                        { "type": "command", "command": "rwv prime --no-suppress" },
+                        { "type": "command", "command": "rwv prime" }
+                    ] }
+                ],
+                "Stop": [
+                    { "matcher": "", "hooks": [
+                        { "type": "command", "command": "rwv prime" }
+                    ] }
+                ]
+            }
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&kept).unwrap()).unwrap();
+
+        uninstall_at_tmp(&path).unwrap();
+
+        let content: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            content["hooks"]["SessionStart"][0]["hooks"],
+            serde_json::json!([{ "type": "command", "command": "rwv prime --no-suppress" }])
+        );
+        assert_eq!(content["hooks"]["Stop"], kept["hooks"]["Stop"]);
     }
 
     #[test]

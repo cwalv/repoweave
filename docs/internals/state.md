@@ -27,13 +27,14 @@ Each is a variant of `StateFile` (`src/state_file.rs`) and is written through
 | `.rwv-active` | primary weave root | the workspace | nothing: published whole |
 | `.rwv-workweave` | each workweave root | the workweave | nothing; restored from the index when missing or disagreeing |
 | `rwv-workweave-index` | store of the project clone | the project clone | nothing: published whole under its claim |
+| `rwv-one-run-takes` | store of the project clone | while a branch holds a take of another for one run: what it took in of it (`rwv sync --target`) or landed into it (`rwv land --target`). Written by that run, stamped by the other branch's landing, added to by each run that replays what the branch landed, let go by the holding branch's next plain sync once spent, or by the run `--taken-own` or `--taken-landed` states it to, but for what is stated own, kept until the target holds it; `rwv abort` puts back what the op record holds of it | nothing: published whole under its claim |
 | `rwv-workspace-state` | private dir of the project checkout | the workspace | nothing; a file a newer rwv wrote refuses every reader as `newer-workspace-state`, and an unreadable one reads as absent and is rewritten by the next `update` or `switch` |
 | `rwv.lock` | project, tracked | history | nothing |
 | `.rwv-owned-digests` | project, machine-local | the workspace | nothing: published whole under its claim |
 | `.rwv-op` | the workspace that owns an operation | one operation | the record, by design; `rwv abort` or `--continue` ends it |
 | `.rwv-op-lease` | each other workspace an operation mutates | one operation | the lease; `rwv abort` removes it, and `rwv doctor --fix` removes a dead one |
 | `.rwv-landing.lock` | `rwv-landings/<digest>/` in the store of the project clone | one operation (a landing carries it) | the claim; the next landing takes over a dead one |
-| `.rwv-fetch.lock`, `rwv-workweave-index.lock`, `.rwv-owned-digests.lock` | store, store, project | one critical section | a file whose holder died, which the next claimant takes over |
+| `.rwv-fetch.lock`, `rwv-workweave-index.lock`, `rwv-one-run-takes.lock`, `.rwv-owned-digests.lock` | store, store, store, project | one critical section | a file whose holder died, which the next claimant takes over |
 | `<name>.tmp.<pid>.<key>.<n>` | beside each file above | one write | a temp, swept by the next publish of its name |
 
 `rwv-landings/` is removed with its last claim. A short claim is a lock on its

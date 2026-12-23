@@ -359,9 +359,9 @@ fn a_verb_that_only_reads_names_where_jj_moved_a_checkout_on_no_branch_and_write
 
     assert!(before == state(&at), "a read wrote something");
     assert_eq!(view.on.commit().map(|c| c.as_str()), Some(old.as_str()));
-    let said = crate::check::what_waits(&at.side, &view).unwrap();
+    let said = crate::uncommitted::what_waits(&at.side, &view).unwrap();
     let moved = format!(
-        "what it stands on moved from {} to {}",
+        "what it stands on moved without its files from {}, where they stand, to {}",
         &old[..12],
         &new[..12]
     );

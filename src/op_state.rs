@@ -494,6 +494,11 @@ pub struct TakeInRecord {
     /// lineage.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub carried_from: BTreeMap<RepoKey, CommitId>,
+    /// What the operator stated of the branches the op's branch took in for
+    /// one run, and the takes it held as the op began, which an abort puts
+    /// back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_run: Option<crate::one_run_take::Recorded>,
     /// Members the source's entries lack, whose checkouts a prune may remove
     /// while the record stands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -669,6 +674,9 @@ pub struct LinkedWrite {
     pub kind: LinkedKind,
     #[serde(default)]
     pub done: bool,
+    /// The restore points a remove kept of what the checkout held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -933,6 +941,15 @@ pub enum LandingReport {
         was: CommitId,
         backup: String,
     },
+    /// What `repo`'s branch held of `taken`, which the operator stated
+    /// landed, was left behind: the tip `was` it left is kept in the restore
+    /// point `backup`, which stays once the op ends.
+    TakenKept {
+        repo: RepoKey,
+        taken: String,
+        was: CommitId,
+        backup: String,
+    },
     /// A dependent's branch carried along the rebase, from `was` to `now`,
     /// the tip it left kept in the `rebased` restore point `restore_point`, which stays once
     /// the op ends where `outlives_op`.
@@ -1085,6 +1102,7 @@ impl LandingReport {
             Self::Created { .. }
                 | Self::Followed { .. }
                 | Self::Rebased { .. }
+                | Self::TakenKept { .. }
                 | Self::Carried { .. }
                 | Self::Remapped { .. }
                 | Self::Repinned { .. }
@@ -1195,6 +1213,10 @@ pub struct Receiving {
     pub branch: String,
     pub tip: CommitId,
     pub moves: Moves,
+    /// The feature's pin, which the branch fast-forwards to with nothing
+    /// composed, where the member's checkout in the source is beyond it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<CommitId>,
 }
 
 /// How a landing moves a receiving branch.
@@ -2393,8 +2415,12 @@ pub fn journal_linked(
 }
 
 /// Record in the op `workspace_dir` holds or leases to that its linked
-/// write `key` is done.
-pub fn linked_done(workspace_dir: &Path, key: &crate::vcs::RecordKey) -> anyhow::Result<()> {
+/// write `key` is done, keeping what it held in the restore points `kept`.
+pub fn linked_done(
+    workspace_dir: &Path,
+    key: &crate::vcs::RecordKey,
+    kept: &[String],
+) -> anyhow::Result<()> {
     let crate::vcs::RecordKey::Op { op, n } = key else {
         return Ok(());
     };
@@ -2412,6 +2438,7 @@ pub fn linked_done(workspace_dir: &Path, key: &crate::vcs::RecordKey) -> anyhow:
     for step in &mut take_in.steps {
         if let (true, Intent::Linked(write)) = (step.n == *n, &mut step.intent) {
             write.done = true;
+            write.kept.extend_from_slice(kept);
         }
     }
     write_owner(&at, &record)
@@ -3595,7 +3622,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (11, "b1dc7375466f0b9a");
+    const PINNED_SHAPE: (u32, &str) = (11, "a2e98dafebf56069");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 
@@ -3880,6 +3907,99 @@ mod tests {
         );
     }
 
+    /// A record holding a branch taken in for one run, a removal's kept restore
+    /// points, a pin put back by name and a take left behind.
+    fn a_record_of_one_run_takes(dir: &Path) -> serde_json::Value {
+        let tip = CommitId::parse(&"a".repeat(40)).unwrap();
+        let take_in = TakeInRecord {
+            one_run: Some(
+                serde_json::from_value(serde_json::json!({"branch": "feat", "held": {}})).unwrap(),
+            ),
+            steps: vec![Step {
+                n: 1,
+                intent: Intent::Linked(LinkedWrite {
+                    repo: RepoKey::Project,
+                    store: dir.join("store"),
+                    dir: dir.join("seat"),
+                    kind: LinkedKind::Remove,
+                    done: true,
+                    kept: vec!["main/aaaaaaaaaaaa".into()],
+                }),
+            }],
+            receiving: BTreeMap::from([(
+                RepoKey::Project,
+                Receiving {
+                    branch: "main".into(),
+                    tip: tip.clone(),
+                    moves: Moves::Follows { create: false },
+                    pinned: Some(tip.clone()),
+                },
+            )]),
+            planned_reports: vec![LandingReport::TakenKept {
+                repo: RepoKey::Project,
+                taken: "other".into(),
+                was: tip,
+                backup: "feat/aaaaaaaaaaaa".into(),
+            }],
+            ..TakeInRecord::default()
+        };
+        let id = "1".parse().unwrap();
+        let record = OwnerRecord::new_take_in(&id, OpVerb::Land, test_project(), dir, take_in);
+        write_owner(dir, &record).unwrap();
+        assert_eq!(read_owner(dir).unwrap().unwrap().take_in, record.take_in);
+        serde_json::from_str(&OwnerRecord::path_in(dir).read_to_string().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_record_of_one_run_takes_naming_no_engine_is_refused_naming_its_writer() {
+        let tmp = crate::tempdir().unwrap();
+        let mut json = a_record_of_one_run_takes(tmp.path());
+        assert_eq!(json["schema"], OP_RECORD_SCHEMA);
+        json["release"] = "0.28.9".into();
+        json.as_object_mut().unwrap().remove("engine").unwrap();
+        OwnerRecord::path_in(tmp.path())
+            .publish(json.to_string().as_bytes())
+            .unwrap();
+
+        let refused = read_owner(tmp.path()).unwrap_err();
+
+        assert_eq!(
+            crate::refusal::kind_of(&refused),
+            Some(RefusalKind::UnreadableOpRecord)
+        );
+        let message = format!("{refused:#}");
+        assert!(
+            message.contains("from before engines were recorded (rwv 0.28.9)"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_record_holding_nothing_of_one_run_takes_reads_as_none() {
+        let tmp = crate::tempdir().unwrap();
+        let mut json = a_record_of_one_run_takes(tmp.path());
+        let take_in = json["take_in"].as_object_mut().unwrap();
+        take_in.remove("one_run").unwrap();
+        take_in.remove("planned_reports").unwrap();
+        let receiving = take_in["receiving"]["(project)"].as_object_mut();
+        receiving.unwrap().remove("pinned").unwrap();
+        let removal = take_in["steps"][0]["intent"]["linked"].as_object_mut();
+        removal.unwrap().remove("kept").unwrap();
+        OwnerRecord::path_in(tmp.path())
+            .publish(json.to_string().as_bytes())
+            .unwrap();
+
+        let read = read_owner(tmp.path()).unwrap().unwrap().take_in.unwrap();
+
+        assert_eq!(read.one_run, None);
+        assert_eq!(read.planned_reports, Vec::new());
+        assert_eq!(read.receiving[&RepoKey::Project].pinned, None);
+        let Intent::Linked(write) = &read.steps[0].intent else {
+            panic!("{:?}", read.steps);
+        };
+        assert!(write.kept.is_empty());
+    }
+
     #[test]
     fn a_report_is_journaled_once_and_a_repeat_says_it_was_reported_before() {
         let tmp = crate::tempdir().unwrap();
@@ -3923,6 +4043,7 @@ mod tests {
                     branch: "main".into(),
                     tip: tip.clone(),
                     moves: Moves::Follows { create: false },
+                    pinned: None,
                 },
             )]),
             planned_reports: vec![LandingReport::BeyondPin {
@@ -5260,6 +5381,7 @@ mod tests {
                 moves: Moves::InPlace {
                     workspace: workspace.clone(),
                 },
+                pinned: None,
             },
         );
         take_in.journal(Intent::AdvanceInTarget {

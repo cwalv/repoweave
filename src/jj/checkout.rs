@@ -5,7 +5,7 @@ use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
 use super::present::names::{self, Names};
-use super::present::{head, hooks, index, sparse, status, stops, unsupported};
+use super::present::{config, head, hooks, index, sparse, status, stops, unsupported};
 use super::{gix_at, moved_elsewhere, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
@@ -44,7 +44,10 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }
     let repo = gix_at(dir)?;
     if repo.workdir().is_none() {
-        return Err(super::not_opened(dir));
+        return Err(match config::marked_bare(&repo) {
+            Some(_) => VcsError::marked_bare(dir),
+            None => super::not_opened(dir),
+        });
     }
     unsupported::at_open(&repo, dir)?;
     let private_dir = repo.git_dir().to_path_buf();
@@ -1117,7 +1120,6 @@ impl CheckoutOps for JjCheckout {
                     Mode::COMMIT => TrackedFileKind::NestedRepository,
                     mode => TrackedFileKind::File {
                         executable: mode == Mode::FILE_EXECUTABLE,
-                        identity: None,
                     },
                 },
             })

@@ -6,13 +6,17 @@
 use crate::git::RWV_MERGE_DRIVER_PREFIX;
 use crate::integration::{IntegrationContextBase, Issue, IssueKind, IssueSource};
 use crate::manifest::{
-    LockFile, Manifest, Project, ProjectName, RepoPath, Role, WorkweaveId, WorkweaveName,
+    LockFile, Manifest, Project, ProjectName, RepoKey, RepoPath, Role, WorkweaveId, WorkweaveName,
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::{CanonicalPath, WirePath};
 use crate::reach::Reach;
 use crate::refusal::{refusal, RefusalKind};
-use crate::vcs::{CommitId, Holds, LeftBehind, PathStanding, ResolvedRevisionId, VcsError};
+use crate::uncommitted::{
+    carry_outcome, carry_set_back, finish_an_interrupted_set_aside, read_drift, refresh_drift,
+    DriftReading, EditedDriftMerge, MovedUnder,
+};
+use crate::vcs::{CommitId, Holds, ResolvedRevisionId, VcsError};
 use crate::workspace::{project_dir, project_rel_path, projects_dir, PointerContent, Resolution};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -126,6 +130,7 @@ pub enum CheckViolation {
         workweave: Option<WorkweaveId>,
         repo: RepoPath,
         kind: RecordDriftKind,
+        moved: Option<MovedUnder>,
     },
 
     /// A git repo's working-tree files do not match its HEAD tree: stale files
@@ -134,6 +139,7 @@ pub enum CheckViolation {
         workweave: Option<WorkweaveId>,
         repo: RepoPath,
         kind: WorkingTreeDriftKind,
+        moved: Option<MovedUnder>,
     },
 
     /// A project repo's lock merge driver is not set up as this release sets
@@ -147,6 +153,11 @@ pub enum CheckViolation {
     /// Reading a project repo's lock merge driver setup failed, so it is
     /// neither confirmed nor reported missing.
     LockMergeDriverUnreadable { project: ProjectName, error: String },
+
+    /// A member's clone in the primary weave holds a working copy, and its
+    /// repository is recorded as having none, so the VCS refuses every
+    /// command there that needs one. `--fix` records that it has one.
+    MarkedBare { repo: RepoKey, clone: PathBuf },
 
     /// A repo present under a registry directory whose HEAD `rwv doctor` could
     /// not read. Every freshness comparison for that repo is unevaluated, so
@@ -872,6 +883,7 @@ impl CheckViolation {
             | CheckViolation::UnreadableActiveProject { .. }
             | CheckViolation::DeadOpLease { .. }
             | CheckViolation::ClaimOwnerUnreachable { .. }
+            | CheckViolation::MarkedBare { .. }
             | CheckViolation::MemberPermissions { .. } => Auto,
 
             CheckViolation::Unmigrated { site } => match site.sub_kind {
@@ -982,6 +994,7 @@ impl CheckViolation {
             | CheckViolation::UnknownSegmentClone { .. }
             | CheckViolation::DanglingReference { .. }
             | CheckViolation::HeadUnreadable { .. }
+            | CheckViolation::MarkedBare { .. }
             | CheckViolation::ProjectsDirUnreadable { .. }
             | CheckViolation::DanglingActiveProject { .. }
             | CheckViolation::UnreadableActiveProject { .. }
@@ -1070,6 +1083,7 @@ impl CheckViolation {
                 ViolationKind::LockMergeDriverUnreadable
             }
             CheckViolation::HeadUnreadable { .. } => ViolationKind::HeadUnreadable,
+            CheckViolation::MarkedBare { .. } => ViolationKind::MarkedBare,
             CheckViolation::ProjectsDirUnreadable { .. } => ViolationKind::ProjectsDirUnreadable,
             CheckViolation::ProjectlessDir { .. } => ViolationKind::ProjectlessDir,
             CheckViolation::AbandonedTrash { .. } => ViolationKind::AbandonedTrash,
@@ -1147,6 +1161,7 @@ pub enum ViolationKind {
     MissingLockMergeDriver,
     LockMergeDriverUnreadable,
     HeadUnreadable,
+    MarkedBare,
     ProjectsDirUnreadable,
     ProjectlessDir,
     AbandonedTrash,
@@ -1191,7 +1206,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 55] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1205,6 +1220,7 @@ impl ViolationKind {
         Self::MissingLockMergeDriver,
         Self::LockMergeDriverUnreadable,
         Self::HeadUnreadable,
+        Self::MarkedBare,
         Self::ProjectsDirUnreadable,
         Self::ProjectlessDir,
         Self::AbandonedTrash,
@@ -2821,6 +2837,8 @@ pub enum ViolationOutput {
         workweave: Option<WorkweaveId>,
         #[serde(rename = "sub_kind")]
         sub_kind: RecordDriftKind,
+        /// Where the checkout's branch moved without its files; `null` when it did not.
+        moved: Option<MovedUnder>,
     },
     WorkingTreeDrift {
         path: String,
@@ -2829,6 +2847,8 @@ pub enum ViolationOutput {
         workweave: Option<WorkweaveId>,
         #[serde(rename = "sub_kind")]
         sub_kind: WorkingTreeDriftKind,
+        /// Where the checkout's branch moved without its files; `null` when it did not.
+        moved: Option<MovedUnder>,
     },
     MissingLockMergeDriver {
         project: ProjectName,
@@ -2843,6 +2863,10 @@ pub enum ViolationOutput {
         path: String,
         absolute_path: WirePath,
         error: String,
+    },
+    MarkedBare {
+        path: String,
+        absolute_path: WirePath,
     },
     ProjectsDirUnreadable {
         path: WirePath,
@@ -3382,21 +3406,25 @@ impl ViolationOutput {
                 workweave,
                 repo,
                 kind,
+                moved,
             } => Self::RecordDrift {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
                 workweave: workweave.clone(),
                 sub_kind: kind,
+                moved,
             },
             CheckViolation::WorkingTreeDrift {
                 workweave,
                 repo,
                 kind,
+                moved,
             } => Self::WorkingTreeDrift {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
                 workweave: workweave.clone(),
                 sub_kind: kind,
+                moved,
             },
             CheckViolation::MissingLockMergeDriver { project, sub_kind } => {
                 Self::MissingLockMergeDriver {
@@ -3414,6 +3442,10 @@ impl ViolationOutput {
                 absolute_path: abs(workspace_dir, &repo),
                 path: repo.to_string(),
                 error,
+            },
+            CheckViolation::MarkedBare { repo, clone } => Self::MarkedBare {
+                absolute_path: WirePath::of(&clone),
+                path: repo.to_string(),
             },
             CheckViolation::ProjectsDirUnreadable { path, error } => Self::ProjectsDirUnreadable {
                 path: WirePath::of(&path),
@@ -4135,7 +4167,7 @@ pub(crate) fn fix_manifest(
         return Ok(ManifestFix::Withheld(nothing.to_owned()));
     }
     if committed_rewritten.is_some() {
-        if let Some(op) = views.mid_operation(vcs, project_dir) {
+        if let Some(op) = views.checkout(vcs, project_dir)?.mid_operation() {
             return Ok(ManifestFix::Withheld(format!(
                 "a {} is in progress in the project repo; finish or abort it first",
                 op.operation()
@@ -4604,6 +4636,12 @@ pub(crate) fn settle_duplicate_name(
                         paths.len(),
                         paths.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
                     ),
+                    CopyState::Unread(why) => format!(
+                        "{} is a copy: its project checkout is the one at {}, and what it holds \
+                         could not be read ({why}), so it is not removed",
+                        dir.display(),
+                        original.display(),
+                    ),
                 };
             }
             let parent = crate::workspace::WorkweaveMarker::read(dir)
@@ -4642,6 +4680,7 @@ fn claimant_kept(
 enum CopyState {
     Clean,
     Holds(Vec<String>),
+    Unread(VcsError),
 }
 
 /// Where the copy at `dir`, whose project checkout is `checkout`, was copied
@@ -4662,6 +4701,7 @@ fn copy_of_another(
         return None;
     }
     let mut held: Vec<String> = Vec::new();
+    let mut unread = None;
     let mut pending = vec![dir.to_path_buf()];
     while let Some(here) = pending.pop() {
         if views.handle(&*vcs, &here).is_ok() {
@@ -4670,10 +4710,7 @@ fn copy_of_another(
                 .map(|view| view.reported_paths())
             {
                 Ok(paths) => held.extend(paths),
-                Err(e) => held.push(format!(
-                    "{} (its status could not be read: {e:#})",
-                    here.display()
-                )),
+                Err(e) => unread = unread.or(Some(e)),
             }
         }
         let Ok(entries) = std::fs::read_dir(&here) else {
@@ -4688,10 +4725,10 @@ fn copy_of_another(
     }
     held.sort();
     held.dedup();
-    let state = if held.is_empty() {
-        CopyState::Clean
-    } else {
-        CopyState::Holds(held)
+    let state = match unread {
+        Some(e) => CopyState::Unread(e),
+        None if held.is_empty() => CopyState::Clean,
+        None => CopyState::Holds(held),
     };
     Some((original, state))
 }
@@ -6177,7 +6214,10 @@ fn scan_workspace_alignment(
     };
     if aligner.standing == crate::alignment::ProjectStanding::Detached {
         let vcs = crate::vcs::project_vcs();
-        if crate::vcs::carry_holds(&*vcs, views, &project_dir) {
+        if views
+            .checkout(&*vcs, &project_dir)
+            .is_ok_and(|seen| seen.carry_holds())
+        {
             return;
         }
         let listed = views
@@ -6214,7 +6254,10 @@ fn scan_workspace_alignment(
             continue;
         }
         let member_vcs = crate::vcs::vcs_for(entry.vcs_type);
-        if views.mid_operation(&*member_vcs, &dir).is_some() {
+        if views
+            .checkout(&*member_vcs, &dir)
+            .is_ok_and(|seen| seen.mid_operation().is_some())
+        {
             continue;
         }
         let standalone = workspace != ws_root
@@ -6234,6 +6277,15 @@ fn scan_workspace_alignment(
         };
         let lines = match aligner.status_lines(views, &member, lock.as_ref(), repo_path) {
             Ok(lines) => lines,
+            Err(e)
+                if e.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<VcsError>()
+                        .is_some_and(VcsError::is_marked_bare)
+                }) =>
+            {
+                continue
+            }
             Err(e) => {
                 unjudged.push(format!(
                     "{}: its alignment could not be read: {e:#}",
@@ -6597,8 +6649,9 @@ fn scan_pins(
             }
             let dir = world.workspace_dir.join(repo.as_path());
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
-            if crate::vcs::carry_holds(&*vcs, views, &dir)
-                || views.mid_operation(&*vcs, &dir).is_some()
+            if views
+                .checkout(&*vcs, &dir)
+                .is_ok_and(|seen| seen.carry_holds() || seen.mid_operation().is_some())
             {
                 continue;
             }
@@ -8911,7 +8964,9 @@ impl CheckViolation {
                 places.of_workweave(workweave.as_ref())
             }
             Self::UninitializedSubmodule { workweave, .. } => places.of_workweave(Some(workweave)),
-            Self::MissingCanonicalClone { .. } => places.primary.to_path_buf(),
+            Self::MissingCanonicalClone { .. } | Self::MarkedBare { .. } => {
+                places.primary.to_path_buf()
+            }
             Self::Alignment { repo_path: at, .. }
             | Self::OpStopped {
                 workspace_dir: at, ..
@@ -9259,6 +9314,7 @@ impl CheckViolation {
                 workweave,
                 repo,
                 kind,
+                moved,
             } => {
                 let location = match workweave {
                     Some(ww) => format!("{ww}/{repo}"),
@@ -9266,7 +9322,10 @@ impl CheckViolation {
                 };
                 let detail = match kind {
                     RecordDriftKind::SafeToFix => {
-                        format!("recorded state stale (run `{fix}` to reset)")
+                        format!(
+                            "{}recorded state stale (run `{fix}` to reset)",
+                            moved_prefix(&moved)
+                        )
                     }
                     RecordDriftKind::LiveRecorded => format!(
                         "live changes are marked for commit (once `{fix}` has refreshed what \
@@ -9292,6 +9351,10 @@ impl CheckViolation {
             CheckViolation::HeadUnreadable { repo, error } => {
                 format!("{repo}: the checkout's commit does not read ({error})")
             }
+            CheckViolation::MarkedBare { repo, .. } => format!(
+                "{repo}: the clone holds a working copy and its repository is recorded as having \
+                 none, so no command that needs one runs there; `{fix}` records that it has one"
+            ),
             CheckViolation::ProjectsDirUnreadable { path, error } => format!(
                 "{}: projects directory unreadable ({error}); every project under it \
                      is invisible to this scan",
@@ -9465,6 +9528,7 @@ impl CheckViolation {
                 workweave,
                 repo,
                 kind,
+                moved,
             } => {
                 let location = match workweave {
                     Some(ww) => format!("{ww}/{repo}"),
@@ -9472,7 +9536,10 @@ impl CheckViolation {
                 };
                 let detail = match kind {
                     WorkingTreeDriftKind::SafeToFix => {
-                        format!("working tree stale (run `{fix}` to restore)")
+                        format!(
+                            "{}working tree stale (run `{fix}` to restore)",
+                            moved_prefix(&moved)
+                        )
                     }
                     WorkingTreeDriftKind::LiveEdits => format!(
                         "working tree has live edits (once `{fix}` has refreshed what beside \
@@ -10329,598 +10396,12 @@ impl CheckViolation {
 // Drift: a checkout whose branch moved under it, read path by path
 // ---------------------------------------------------------------------------
 
-/// What may be done with one path of a checkout that differs from its HEAD.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PathDrift {
-    /// The branch moved under the checkout changed this path, and its index
-    /// entry and file both still hold the moved-from tip's content: both take
-    /// HEAD's, and nothing is lost that a commit does not hold.
-    Stale,
-    /// As [`PathDrift::Stale`], but the file already holds HEAD's content:
-    /// only the index entry takes HEAD's.
-    StaleRecord,
-    /// The move changed this path and so did something else. Left as it
-    /// stands.
-    MovedAndEdited,
-    /// A change to a path the move did not touch, or any change in a checkout
-    /// no move under it is evidenced for: an uncommitted edit.
-    Edited,
-}
-
-/// One checkout's differences from its HEAD, each path classified.
-#[derive(Debug, Clone, Default)]
-pub struct DriftReading {
-    /// Where the checkout's branch moved from, when it moved under it.
-    pub left: Option<CommitId>,
-    /// Where the branch moved to, when it moved under the checkout.
-    pub head: Option<CommitId>,
-    pub paths: Vec<(PathStanding, PathDrift)>,
-    /// Where the next write there first brings the checkout, its edits along,
-    /// as [`crate::vcs::CheckoutView::waits`] reads.
-    pub waits: Option<crate::vcs::On>,
-}
-
-impl DriftReading {
-    fn named(&self, drift: PathDrift) -> Vec<String> {
-        self.paths
-            .iter()
-            .filter(|(_, d)| *d == drift)
-            .map(|(p, _)| p.path.clone())
-            .collect()
-    }
-
-    /// The paths whose index entry and file a refresh replaces.
-    pub fn stale_files(&self) -> Vec<String> {
-        self.named(PathDrift::Stale)
-    }
-
-    /// The paths whose index entry alone a refresh replaces.
-    pub fn stale_records(&self) -> Vec<String> {
-        self.named(PathDrift::StaleRecord)
-    }
-
-    /// The paths both the move and an edit here changed, of those the VCS
-    /// compares with their recorded entries.
-    pub fn moved_and_edited(&self) -> Vec<String> {
-        self.paths
-            .iter()
-            .filter(|(_, d)| *d == PathDrift::MovedAndEdited)
-            .map(|(p, _)| p.path.clone())
-            .collect()
-    }
-
-    /// Of the paths both moved and edited, those where something stands in
-    /// the way of what the moved tip puts there: a directory or an untracked
-    /// file at its name, or a link or file in place of one of its leading
-    /// directories.
-    pub fn in_the_way(&self, repo: &Path) -> Vec<String> {
-        self.paths
-            .iter()
-            .filter(|(p, d)| {
-                *d == PathDrift::MovedAndEdited
-                    && (!p.compared || behind_non_directory(repo, &p.path))
-            })
-            .map(|(p, _)| p.path.clone())
-            .collect()
-    }
-
-    /// Where the checkout's branch moved, as a refusal's subject says it.
-    pub fn moved(&self) -> String {
-        let what = match &self.waits {
-            Some(crate::vcs::On::Detached { .. }) => "what it stands on",
-            Some(crate::vcs::On::Branch { .. }) | None => "its branch",
-        };
-        format!(
-            "{what} moved from {} to {} outside this checkout",
-            self.left.as_ref().map(CommitId::short).unwrap_or_default(),
-            self.head.as_ref().map(CommitId::short).unwrap_or_default()
-        )
-    }
-
-    /// What a verb that writes nothing says of drift a refresh would replace.
-    pub fn waits_in(&self, checkout: &Path) -> String {
-        format!(
-            "{}: {}; its files still stand on the old one, which counts as no edit; `{}` brings \
-             them along, as does the next verb that writes there",
-            checkout.display(),
-            self.moved(),
-            crate::workspace::rwv_line_for(checkout, "doctor --fix"),
-        )
-    }
-
-    pub fn is_refreshable(&self) -> bool {
-        self.waits.is_some()
-            || self
-                .paths
-                .iter()
-                .any(|(_, d)| matches!(d, PathDrift::Stale | PathDrift::StaleRecord))
-    }
-
-    /// Whether what is recorded for the next commit at `path`, which an edit
-    /// also changed, is only what the move left there.
-    pub fn left_recorded(&self, path: &str) -> bool {
-        self.paths
-            .iter()
-            .any(|(p, _)| p.path == path && p.moved && p.index == Holds::Head)
-    }
-
-    /// The paths a refresh leaves differing from HEAD.
-    pub fn kept(&self) -> impl Iterator<Item = &PathStanding> {
-        self.paths
-            .iter()
-            .filter(|(_, d)| matches!(d, PathDrift::MovedAndEdited | PathDrift::Edited))
-            .map(|(p, _)| p)
-    }
-
-    /// Whether a refresh replaces `path` in index or working tree.
-    pub fn refreshes(&self, path: &str) -> bool {
-        self.paths
-            .iter()
-            .any(|(p, d)| p.path == path && matches!(d, PathDrift::Stale | PathDrift::StaleRecord))
-    }
-}
-
-/// Where `view`'s branch moved from, when it moved under the checkout:
-/// forward, or to a commit that does not contain where the files stood. A
-/// checkout on no branch is not behind.
-pub(crate) fn left_behind(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-    view: &crate::vcs::CheckoutView,
-) -> Result<LeftBehind, VcsError> {
-    let (
-        crate::vcs::On::Branch {
-            tip: Some(head), ..
-        },
-        crate::vcs::Standing::Behind { files_at },
-    ) = (&view.on, &view.standing)
-    else {
-        return Ok(LeftBehind::No);
-    };
-    Ok(
-        match views
-            .store_handle(vcs, repo)?
-            .history()
-            .is_ancestor(files_at, head)?
-        {
-            true => LeftBehind::At(files_at.clone()),
-            false => LeftBehind::Rewritten(files_at.clone()),
-        },
-    )
-}
-
-/// A checkout the next write there first brings to `to`: what still holds the
-/// old commit's content comes along with it, and all else is an edit, read as
-/// it will stand then.
-fn waiting(view: &crate::vcs::CheckoutView, to: &crate::vcs::On) -> Result<DriftReading, VcsError> {
-    let left = match &view.standing {
-        crate::vcs::Standing::Behind { files_at } => Some(files_at.clone()),
-        _ => view.on.commit().cloned(),
-    };
-    let paths = view
-        .path_standings(true)?
-        .into_iter()
-        .filter(|path| (path.index, path.file) != (Holds::Head, Holds::Head))
-        .map(|mut path| {
-            if path.moved && path.index == Holds::LeftTip {
-                if path.file == Holds::LeftTip {
-                    return (path, PathDrift::Stale);
-                }
-                path.index = Holds::Head;
-            }
-            (path, PathDrift::Edited)
-        })
-        .collect();
-    Ok(DriftReading {
-        left,
-        head: to.commit().cloned(),
-        paths,
-        waits: Some(to.clone()),
-    })
-}
-
-/// What the checkout at `dir` waits on, for a verb that writes nothing there
-/// and shows no more of it.
-pub(crate) fn what_waits(dir: &Path, view: &crate::vcs::CheckoutView) -> Option<String> {
-    let to = view.waits.as_ref()?;
-    Some(match &view.interrupted {
-        Some(_) => format!(
-            "{}: an rwv write was cut short there; the next verb that writes there finishes it first",
-            dir.display()
-        ),
-        None => waiting(view, to).unwrap_or_default().waits_in(dir),
-    })
-}
-
-/// Read `repo`'s checkout: where its branch moved from, when it moved under
-/// it, and each differing path classified against that.
-///
-/// A path is drift only where both are shown: the branch moved under the
-/// checkout, and the path still holds what the moved-from tip held. Without
-/// that every difference is an edit, as it is in a checkout stopped in an
-/// operation. A checkout that differs from HEAD and holds no record of where
-/// it stood, or whose branch was moved to a commit that does not contain
-/// where it stood, cannot be read, since its differences may be the move's
-/// reverse. In a checkout whose index already holds HEAD's entry for a path
-/// the move changed, a checkout left behind holds the old tip at every such
-/// path it has not edited, so one that took part of the move has had it
-/// taken by something its history does not show: there a path whose index
-/// entry is the old tip's and whose file is HEAD's is all a refresh stopped
-/// between its two writes leaves, a path still holding the old tip in both
-/// cannot be told from a return to it, so the checkout cannot be read, and
-/// every other difference is an edit.
-pub fn read_drift(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-) -> Result<DriftReading, crate::cause::Cause> {
-    // Refreshing an index entry ends a merge, cherry-pick or revert in
-    // progress, so a checkout stopped in one has no drift to refresh.
-    let view = views.checkout(vcs, repo)?;
-    if let Some(to) = &view.waits {
-        return waiting(&view, to).map_err(crate::cause::Cause::from);
-    }
-    let behind = match view.stopped {
-        Some(_) => LeftBehind::No,
-        None => left_behind(vcs, views, repo, &view)?,
-    };
-    let left = match &behind {
-        LeftBehind::At(left) => Some(left.clone()),
-        LeftBehind::No | LeftBehind::Rewritten(_) => None,
-    };
-    let standings = view.path_standings(left.is_some())?;
-    let differs = standings
-        .iter()
-        .any(|standing| (standing.index, standing.file) != (Holds::Head, Holds::Head));
-    if differs {
-        if let LeftBehind::Rewritten(stood_at) = behind {
-            return Err(crate::cause::Cause::Rewritten {
-                repo: repo.to_path_buf(),
-                stood_at,
-                head: views.head(vcs, repo)?.id().clone(),
-            });
-        }
-    }
-    let attached = matches!(view.on, crate::vcs::On::Branch { tip: Some(_), .. });
-    if left.is_none() && view.stopped.is_none() && differs && attached {
-        let why = match view.standing {
-            crate::vcs::Standing::Unknown(why) => Some(why),
-            crate::vcs::Standing::Current { recorded: false } => {
-                Some(crate::vcs::Unknown::RecordLost)
-            }
-            _ => None,
-        };
-        if let Some(why) = why {
-            return Err(crate::cause::Cause::Unrecorded {
-                repo: repo.to_path_buf(),
-                turn_on: (why == crate::vcs::Unknown::RecordingOff).then(|| {
-                    format!(
-                        "VCS action ({}: `{}`)",
-                        vcs.identity().name,
-                        crate::vcs::spelled(vcs, crate::vcs::Action::TurnOnRecording)
-                            .replace("<checkout>", &crate::workspace::quoted(repo))
-                    )
-                }),
-            });
-        }
-    }
-    let partial_take = standings
-        .iter()
-        .any(|standing| standing.moved && standing.index == Holds::Head);
-    if left.is_some() && partial_take {
-        let returned: Vec<String> = standings
-            .iter()
-            .filter(|standing| {
-                standing.moved
-                    && (standing.index, standing.file) == (Holds::LeftTip, Holds::LeftTip)
-            })
-            .map(|standing| standing.path.clone())
-            .collect();
-        if !returned.is_empty() {
-            return Err(crate::cause::Cause::TakenInPart {
-                repo: repo.to_path_buf(),
-                paths: returned,
-            });
-        }
-    }
-    let head = match left {
-        Some(_) => Some(views.head(vcs, repo)?.id().clone()),
-        None => None,
-    };
-    let paths = standings
-        .into_iter()
-        .filter(|standing| (standing.index, standing.file) != (Holds::Head, Holds::Head))
-        .map(|standing| {
-            let drift = match (
-                left.is_some() && standing.moved,
-                standing.index,
-                standing.file,
-            ) {
-                (false, _, _) => PathDrift::Edited,
-                (true, Holds::LeftTip, Holds::Head) => PathDrift::StaleRecord,
-                (true, _, _) if partial_take => PathDrift::Edited,
-                (true, Holds::LeftTip, Holds::LeftTip) => PathDrift::Stale,
-                (true, _, _) => PathDrift::MovedAndEdited,
-            };
-            (standing, drift)
-        })
-        .collect();
-    Ok(DriftReading {
-        left,
-        head,
-        paths,
-        waits: None,
-    })
-}
-
-/// What [`refresh_drift`] replaced in one checkout.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refreshed {
-    pub moved_from: CommitId,
-    pub moved_to: CommitId,
-    pub wrote: Vec<String>,
-}
-
-impl Refreshed {
-    /// The report line, after the checkout's label.
-    pub fn describe(&self) -> String {
-        let mut said = format!(
-            "refreshed drift: its branch moved from {} to {} outside this checkout",
-            self.moved_from.short(),
-            self.moved_to.short()
-        );
-        if !self.wrote.is_empty() {
-            said.push_str(&format!(
-                "; these paths held {}'s content and now hold {}'s: {}",
-                self.moved_from.short(),
-                self.moved_to.short(),
-                self.wrote.join(", ")
-            ));
-        }
-        said
-    }
-
-    /// Whether `path`'s index entry or file was replaced.
-    pub fn replaced(&self, path: &str) -> bool {
-        self.wrote.iter().any(|p| p == path)
-    }
-}
-
-/// Why [`refresh_drift`] left stale paths as they stand.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LeftWhy {
-    /// A path no longer held what it was read holding, or something on disk
-    /// stood in the way of the write.
-    Changed,
-    /// The branch moved again after the checkout was read.
-    MovedAgain,
-    /// The index holds unresolved conflicts.
-    Unresolved,
-    /// The VCS could not write; its own account.
-    Failed(String),
-    /// A refresh a kill cut short there can no longer be finished: the
-    /// checkout or its branch moved since.
-    Unfinishable,
-    /// A set-aside a kill cut short stands there.
-    SetAsideInterrupted,
-}
-
-impl LeftWhy {
-    fn describe(&self, checkout: &Path) -> String {
-        match self {
-            Self::Changed => "a path changed after it was read, or something on disk is \
-                              in the way of the write"
-                .to_owned(),
-            Self::MovedAgain => "the branch moved again after the checkout was read".to_owned(),
-            Self::Unresolved => "the checkout holds unresolved conflicts".to_owned(),
-            Self::SetAsideInterrupted => format!(
-                "a set-aside a kill cut short stands there; `{}` finishes it, keeping the \
-                 edits in its restore point",
-                crate::consent_lines::set_aside_edited_drift(checkout)
-            ),
-            Self::Unfinishable => "a refresh a kill cut short there can no longer be finished, \
-                                   since the checkout or its branch moved after it; \
-                                   `rwv doctor --fix --abandon-interrupted` ends it, keeping \
-                                   everything the checkout holds as a restore point"
-                .to_owned(),
-            Self::Failed(said) => format!(
-                "the write failed: {}",
-                said.lines()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .unwrap_or("")
-            ),
-        }
-    }
-}
-
-/// The stale paths a refresh did not write, and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LeftInPlace {
-    pub paths: Vec<String>,
-    pub why: LeftWhy,
-}
-
-impl LeftInPlace {
-    /// What the paths still hold, and why: the subject of the line naming them.
-    pub fn describe(&self, checkout: &Path) -> String {
-        self.why.describe(checkout)
-    }
-}
-
-/// What [`refresh_drift`] did in one checkout: what it replaced, the stale
-/// paths it left as they stand, and a record of the refresh that could not be
-/// written.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DriftRefresh {
-    pub refreshed: Option<Refreshed>,
-    pub left_in_place: Option<LeftInPlace>,
-    pub unrecorded: Option<String>,
-    /// Files both moved and edited, for which nothing in the checkout was
-    /// written.
-    pub held: Vec<String>,
-}
-
-impl DriftRefresh {
-    /// The line naming what was left in place in the checkout at `dir`, after
-    /// its label, with the route that clears it: `again`, the command that
-    /// reads the checkout afresh, once nothing else is changing it.
-    pub fn describe_left_in_place(
-        &self,
-        vcs: &dyn crate::vcs::Vcs,
-        dir: &Path,
-        again: &str,
-    ) -> Option<String> {
-        let left = self.left_in_place.as_ref()?;
-        let route = match left.why {
-            LeftWhy::Unresolved => format!(
-                "resolve the conflicted paths `{}` lists, then run `{again}`",
-                crate::vcs::spelled(vcs, crate::vcs::Action::ShowEdits)
-                    .replace("<checkout>", &crate::workspace::quoted(dir))
-            ),
-            _ => format!("run `{again}`, which reads them afresh"),
-        };
-        Some(format!(
-            "drift left in place ({}): these paths still hold the old tip's content, and \
-             committing them would record the move's reverse; {route}: {}",
-            left.describe(dir),
-            left.paths.join(", ")
-        ))
-    }
-
-    /// The line naming the files both moved and edited that held the whole
-    /// checkout back, after its label, with the choices that clear it.
-    pub fn describe_held(&self, checkout: &Path) -> Option<String> {
-        if self.held.is_empty() {
-            return None;
-        }
-        Some(format!(
-            "drift held: these files were changed both by the branch's move and by an edit \
-             here, so nothing in this checkout is refreshed; merge each edit onto the moved \
-             tip with `{}`, or set the edits aside in a restore point with `{}`: {}",
-            crate::consent_lines::merge_edited_drift(checkout),
-            crate::consent_lines::set_aside_edited_drift(checkout),
-            self.held.join(", ")
-        ))
-    }
-
-    /// The line saying the refresh went unrecorded, after the checkout's label.
-    pub fn describe_unrecorded(&self) -> Option<String> {
-        self.unrecorded.as_ref().map(|said| {
-            format!("the refresh was written but could not be recorded in the checkout: {said}")
-        })
-    }
-}
-
-/// Replace what `reading` found stale, writing only what a second reading,
-/// taken immediately before, agrees on, each write made only where every path
-/// in it still holds the moved-from tip's content; and, once nothing stale is
-/// left, record that the checkout stands at its HEAD. The files are written
-/// first and every index entry after them in one write, so a run stopped or
-/// declined between the two leaves each path's index entry at the moved-from
-/// tip, absent where that tip lacks the path, beside what HEAD puts on disk
-/// there, which reads as drift again.
-pub fn refresh_drift(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-    reading: &DriftReading,
-) -> Result<DriftRefresh, VcsError> {
-    if let Some(finished) = finish_an_interrupted_bring_up(vcs, views, repo, reading)? {
-        return Ok(finished);
-    }
-    let (Some(moved_from), Some(moved_to)) = (&reading.left, &reading.head) else {
-        return Ok(DriftRefresh::default());
-    };
-    let held = reading.moved_and_edited();
-    if !held.is_empty() {
-        return Ok(DriftRefresh {
-            held,
-            ..DriftRefresh::default()
-        });
-    }
-    if !reading.is_refreshable() {
-        return Ok(DriftRefresh::default());
-    }
-    let stale: Vec<String> = reading
-        .stale_files()
-        .into_iter()
-        .chain(reading.stale_records())
-        .collect::<BTreeSet<String>>()
-        .into_iter()
-        .collect();
-    let left_in_place = |why: LeftWhy| DriftRefresh {
-        left_in_place: Some(LeftInPlace {
-            paths: stale.clone(),
-            why,
-        }),
-        ..DriftRefresh::default()
-    };
-    crate::test_pause::point("drift-read");
-    let brought = views.bring_to(
-        vcs,
-        repo,
-        crate::vcs::BringTo::BranchTip {
-            edits: crate::vcs::EditsPolicy::Refuse,
-        },
-        None,
-    );
-    match brought {
-        Ok(brought) => Ok(DriftRefresh {
-            refreshed: Some(Refreshed {
-                moved_from: moved_from.clone(),
-                moved_to: moved_to.clone(),
-                wrote: brought.wrote,
-            }),
-            ..DriftRefresh::default()
-        }),
-        Err(VcsError::Refused { refusal, .. }) => Ok(match refusal.why {
-            crate::vcs::Why::EditsHeld(held)
-                if held
-                    .iter()
-                    .all(|h| h.why == crate::vcs::HeldWhy::Unresolved) =>
-            {
-                left_in_place(LeftWhy::Unresolved)
-            }
-            crate::vcs::Why::EditsHeld(held)
-                if held
-                    .iter()
-                    .any(|h| h.why == crate::vcs::HeldWhy::TakenInPart) =>
-            {
-                left_in_place(LeftWhy::Changed)
-            }
-            crate::vcs::Why::EditsHeld(held) => DriftRefresh {
-                held: held.into_iter().map(|h| h.path).collect(),
-                ..DriftRefresh::default()
-            },
-            crate::vcs::Why::Interrupted => {
-                let interrupted = views
-                    .checkout(vcs, repo)
-                    .ok()
-                    .and_then(|v| v.interrupted.clone());
-                match interrupted {
-                    Some(i) if i.operation == crate::vcs::Operation::SetAside => {
-                        left_in_place(LeftWhy::SetAsideInterrupted)
-                    }
-                    i => left_in_place(LeftWhy::Failed(
-                        i.and_then(|i| i.failed)
-                            .map(|f| f.vcs_said)
-                            .unwrap_or_default(),
-                    )),
-                }
-            }
-            _ => match views.head(vcs, repo)?.id() == moved_to {
-                true => left_in_place(LeftWhy::Changed),
-                false => left_in_place(LeftWhy::MovedAgain),
-            },
-        }),
-        Err(e) if e.in_the_way().is_some() => Ok(left_in_place(LeftWhy::Changed)),
-        Err(VcsError::Failed {
-            detail, ran: true, ..
-        }) => Ok(left_in_place(LeftWhy::Failed(detail))),
-        Err(e) => Err(e),
-    }
+/// `moved` as the head of a finding that says what it left: empty for none.
+fn moved_prefix(moved: &Option<MovedUnder>) -> String {
+    moved
+        .as_ref()
+        .map(|moved| format!("{moved}: "))
+        .unwrap_or_default()
 }
 
 /// End the keyless write of rwv's own interrupted in `repo`, leaving the
@@ -10944,561 +10425,6 @@ fn abandon_interrupted(
         )),
         crate::vcs::Recovered::NothingWritten { .. } => Ok(None),
         _ => Ok(Some(Vec::new())),
-    }
-}
-
-/// A keyless bring-up a kill or a failed step cut short in `repo` is
-/// finished by the next refresh there, as its own: every path still at the
-/// moved-from tip is written, and one holding anything else is left and
-/// kept in a reported restore point.
-fn finish_an_interrupted_bring_up(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-    reading: &DriftReading,
-) -> Result<Option<DriftRefresh>, VcsError> {
-    let now = views.checkout(vcs, repo)?;
-    let Some(interrupted) = &now.interrupted else {
-        return Ok(None);
-    };
-    if interrupted.key.is_some() || interrupted.operation != crate::vcs::Operation::BringUp {
-        return Ok(None);
-    }
-    let recovered = match views.recover(vcs, repo, crate::vcs::RecoverHow::Resolve) {
-        Ok(recovered) => recovered,
-        Err(VcsError::Refused { .. }) => {
-            return Ok(Some(DriftRefresh {
-                left_in_place: Some(LeftInPlace {
-                    paths: reading.stale_files(),
-                    why: LeftWhy::Unfinishable,
-                }),
-                ..DriftRefresh::default()
-            }))
-        }
-        Err(e) => return Err(e),
-    };
-    let crate::vcs::Recovered::Finished { view, kept, .. } = recovered else {
-        return Ok(Some(DriftRefresh::default()));
-    };
-    for backup in &kept {
-        eprintln!(
-            "rwv: {}: a refresh cut short there is finished; what it found changed is kept as \
-             restore point {} (`rwv restore-point list`)",
-            repo.display(),
-            backup.backup().name
-        );
-    }
-    let moved_to = view.on.commit().cloned();
-    let moved_from = reading.left.clone();
-    Ok(Some(DriftRefresh {
-        refreshed: moved_from
-            .zip(moved_to)
-            .map(|(moved_from, moved_to)| Refreshed {
-                moved_from,
-                moved_to,
-                wrote: reading
-                    .stale_files()
-                    .into_iter()
-                    .chain(reading.stale_records())
-                    .collect::<BTreeSet<String>>()
-                    .into_iter()
-                    .collect(),
-            }),
-        ..DriftRefresh::default()
-    }))
-}
-
-/// Whether something other than a directory stands in place of one of
-/// `path`'s leading directories under `repo`.
-fn behind_non_directory(repo: &Path, path: &str) -> bool {
-    let mut at = repo.to_path_buf();
-    let components: Vec<&str> = path.split('/').collect();
-    for component in &components[..components.len().saturating_sub(1)] {
-        at.push(component);
-        match std::fs::symlink_metadata(&at) {
-            Err(_) => return false,
-            Ok(meta) if !meta.is_dir() => return true,
-            Ok(_) => {}
-        }
-    }
-    false
-}
-
-/// What [`merge_edited_drift`] or [`carry_set_back`] did in one checkout.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum EditedDriftMerge {
-    /// No move of the checkout's branch under it is shown, so there is no
-    /// tip it was at to merge from.
-    NoMove,
-    /// The checkout holds no file both moved and edited.
-    NothingHeld,
-    /// The edits were carried onto the branch, each carry with its restore point,
-    /// or the chain stopped where `held` says.
-    Carry {
-        carries: Vec<crate::vcs::Carried>,
-        held: Option<crate::vcs::Hold>,
-        record: Option<crate::vcs::RecordKey>,
-    },
-    Carried {
-        backup: Option<String>,
-        moved_from: CommitId,
-        moved_to: CommitId,
-        clean: Vec<String>,
-        took_incoming: Vec<String>,
-        conflicted: Vec<String>,
-        /// The set-aside restore point's name.
-        set_aside: Option<String>,
-        held: Vec<String>,
-    },
-}
-
-/// The words naming `restore_point`, or that none was needed.
-pub fn backup_named(backup: Option<&str>) -> String {
-    match backup {
-        Some(backup) => format!("restore point {backup} (`rwv restore-point list`)"),
-        None => "no restore point, the checkout holding no edit to keep".to_owned(),
-    }
-}
-
-impl EditedDriftMerge {
-    /// The report line of a carried merge or set-aside, after the checkout's
-    /// label.
-    pub fn describe_carried(
-        &self,
-        vcs: &dyn crate::vcs::Vcs,
-        dir: &Path,
-        repo: &str,
-    ) -> Option<String> {
-        let Self::Carried {
-            backup,
-            moved_from,
-            moved_to,
-            clean,
-            took_incoming,
-            conflicted,
-            set_aside,
-            ..
-        } = self
-        else {
-            return self.describe_carry(repo);
-        };
-        let mut said = String::new();
-        if let Some(backup) = backup {
-            said.push_str(&format!(
-                "its working copy and the VCS's record of it are kept as restore point {backup} (`rwv restore-point list`); "
-            ));
-        }
-        said.push_str(&format!(
-            "its branch moved from {} to {} outside this checkout, and the checkout now stands \
-             at {}",
-            moved_from.short(),
-            moved_to.short(),
-            moved_to.short()
-        ));
-        if !clean.is_empty() {
-            said.push_str(&format!(
-                "; these edits were merged onto {}'s content and stand as edits: {}",
-                moved_to.short(),
-                clean.join(", ")
-            ));
-        }
-        let mut shown = Vec::new();
-        if let Some(name) = set_aside {
-            said.push_str(&format!(
-                "; these files' edits were set aside as restore point {name}, so each holds {}'s \
-                 content: {}",
-                moved_to.short(),
-                took_incoming.join(", ")
-            ));
-            shown.push((
-                "\nthe set-aside edits merge back onto the checkout with:",
-                format!("rwv restore-point restore {repo} {name} --merge"),
-            ));
-        }
-        if set_aside.is_none() && !took_incoming.is_empty() {
-            said.push_str(&format!(
-                "; these files now hold {}'s content, a declared derived file's or one whose \
-                 edit the move already made, and the version edited here is kept only in {}: {}",
-                moved_to.short(),
-                backup_named(backup.as_deref()),
-                took_incoming.join(", ")
-            ));
-        }
-        if !conflicted.is_empty() {
-            said.push_str(&format!(
-                "; these did not merge and are left conflicted, holding both versions: \
-                 resolve each, then `{}`: {}",
-                crate::vcs::spelled(vcs, crate::vcs::Action::MarkResolved(&["<paths>"]))
-                    .replace("<checkout>", &crate::workspace::quoted(dir))
-                    .replace("<paths>", &conflicted.join(" ")),
-                conflicted.join(", ")
-            ));
-        }
-        let mut headed = None;
-        for (heading, line) in shown {
-            if headed != Some(heading) {
-                said.push_str(heading);
-                headed = Some(heading);
-            }
-            said.push_str(&format!("\n    {line}"));
-        }
-        Some(said)
-    }
-}
-
-impl EditedDriftMerge {
-    /// The report of a carry: each carry with its restore point, its conflicts by
-    /// kind, the versions kept only in a restore point, and the hold it stopped on.
-    fn describe_carry(&self, repo: &str) -> Option<String> {
-        let Self::Carry { carries, held, .. } = self else {
-            return None;
-        };
-        let mut said = Vec::new();
-        for carry in carries {
-            let k = carry.backup.as_str();
-            said.push(format!(
-                "the edits were carried onto {} at {}; the files and next-commit versions as \
-                 they stood are kept as restore point {k} (`rwv restore-point show {repo} {k}`; everything \
-                 back with `rwv restore-point restore {repo} {k} --whole`)",
-                carry.branch,
-                carry.stands_on.short()
-            ));
-            for conflict in &carry.conflicts {
-                let p = &conflict.path;
-                let line = match &conflict.kind {
-                    crate::vcs::ConflictKind::Nested => format!("choose the commit for {p}"),
-                    crate::vcs::ConflictKind::DeletedByYou => format!(
-                        "you deleted {p}; the incoming side changed it (to keep the deletion, \
-                         remove it)"
-                    ),
-                    crate::vcs::ConflictKind::DeletedByIncoming => format!(
-                        "the incoming side deleted {p}; you changed it; your version is the \
-                         file, and it is also in restore point {k}"
-                    ),
-                    crate::vcs::ConflictKind::NextCommitOnly => format!(
-                        "{p}: the next-commit version is in the conflict; taking the file drops \
-                         it (it is also in restore point {k})"
-                    ),
-                    crate::vcs::ConflictKind::ChangedAfterStop => format!(
-                        "{p} changed after the carry stopped, or was left part-written by the \
-                         stop; left as a conflict between the carried version and the file as \
-                         it stands, both kept{}",
-                        carry
-                            .finish_backup
-                            .as_ref()
-                            .map(|k2| format!(" (and in restore point {})", k2.as_str()))
-                            .unwrap_or_default()
-                    ),
-                    crate::vcs::ConflictKind::Binary => {
-                        format!("{p}: both sides changed it, and its content does not merge line by line")
-                    }
-                    crate::vcs::ConflictKind::DeletedBoth => {
-                        format!("{p}: both sides removed it, one of them by renaming it")
-                    }
-                    crate::vcs::ConflictKind::AddedByYou => format!(
-                        "{p}: this side added it where the incoming side renamed or removed what \
-                         stood there"
-                    ),
-                    crate::vcs::ConflictKind::AddedByIncoming => format!(
-                        "{p}: the incoming side added it where this side renamed or removed what \
-                         stood there"
-                    ),
-                    crate::vcs::ConflictKind::Renamed => format!(
-                        "{p}: one side renamed it and the other changed, renamed or removed it"
-                    ),
-                    crate::vcs::ConflictKind::KindChanged => {
-                        format!("{p}: the two sides hold different kinds of thing there")
-                    }
-                    crate::vcs::ConflictKind::Content | crate::vcs::ConflictKind::AddedBoth => {
-                        format!("{p} did not merge")
-                    }
-                };
-                said.push(format!("{line}; resolve it, then mark it resolved"));
-            }
-            if let Some(words) =
-                crate::vcs::said_beside(&carry.vcs_said).filter(|_| !carry.conflicts.is_empty())
-            {
-                said.push(format!(
-                    "what the merge said: {}",
-                    words.replace('\n', "\n    ")
-                ));
-            }
-            for kept in &carry.kept_in_backup {
-                let (version, flag) = match kept.version {
-                    crate::vcs::Version::Working => ("working", ""),
-                    crate::vcs::Version::NextCommit => ("next-commit", " --next-commit"),
-                };
-                let p = &kept.path;
-                let conflicted = carry.conflicts.iter().any(|c| &c.path == p);
-                said.push(format!(
-                    "the {version} version of {p} is kept only in restore point {k}{}; it is shown \
-                     by:\n    rwv restore-point show {repo} {k}{flag} -- {p}\nand brought back onto \
-                     what stands{} by:\n    rwv restore-point restore {repo} {k} --merge{flag} -- {p}",
-                    match kept.derived {
-                        true =>
-                            ", the branch regenerating this derived file; restoring brings \
-                                 back the edited version as an edit",
-                        false => "",
-                    },
-                    match conflicted {
-                        true => ", once resolved,",
-                        false => "",
-                    },
-                ));
-            }
-        }
-        if let Some(hold) = held {
-            let branch = carries
-                .last()
-                .map(|c| c.branch.to_string())
-                .unwrap_or_default();
-            said.push(match hold {
-                crate::vcs::Hold::ConflictsBeforeMovingOn { to } => format!(
-                    "{branch} moved again, to {}; resolve the conflicts, then run the same \
-                     command to carry on",
-                    to.short()
-                ),
-                crate::vcs::Hold::BranchGone => format!(
-                    "{branch} no longer exists; create it at {}, then run the same command",
-                    carries
-                        .last()
-                        .map(|c| c.stands_on.short())
-                        .unwrap_or_default()
-                ),
-                crate::vcs::Hold::BranchElsewhere(other) => format!(
-                    "{branch} is checked out in {}; take it out of there, then run the same \
-                     command",
-                    other.display()
-                ),
-                crate::vcs::Hold::SetBack => format!(
-                    "the checkout stands set back, off {branch}; run the same command to carry \
-                     its edits"
-                ),
-            });
-        }
-        Some(said.join("\n"))
-    }
-}
-
-/// The edits standing over a moved branch, carried onto its tip under
-/// `--merge-edited-drift`.
-fn carry_drift(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-) -> Result<EditedDriftMerge, VcsError> {
-    abandon_an_unfinishable_refresh(vcs, views, repo)?;
-    let brought = views.bring_to(
-        vcs,
-        repo,
-        crate::vcs::BringTo::BranchTip {
-            edits: crate::vcs::EditsPolicy::Carry,
-        },
-        None,
-    )?;
-    Ok(carry_outcome(brought.edits, &brought.effect))
-}
-
-/// A keyless refresh cut short in `repo` whose branch has since moved
-/// again can no longer finish; a carry or set-aside, which takes the whole
-/// state along, abandons it first, printing the restore point that keeps what it
-/// left. One that can still finish is finished.
-fn abandon_an_unfinishable_refresh(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-) -> Result<(), VcsError> {
-    let now = views.checkout(vcs, repo)?;
-    let refresh = now
-        .interrupted
-        .as_ref()
-        .is_some_and(|i| i.key.is_none() && i.operation == crate::vcs::Operation::BringUp);
-    if !refresh {
-        return Ok(());
-    }
-    let kept = match views.recover(vcs, repo, crate::vcs::RecoverHow::Resolve) {
-        Ok(crate::vcs::Recovered::Finished { kept, .. }) => {
-            for backup in &kept {
-                eprintln!(
-                    "rwv: {}: a refresh cut short there is finished; what it found changed is \
-                     kept as restore point {} (`rwv restore-point list`)",
-                    repo.display(),
-                    backup.backup().name
-                );
-            }
-            return Ok(());
-        }
-        Ok(_) => return Ok(()),
-        Err(VcsError::Refused { refusal, .. }) if refusal.why == crate::vcs::Why::Moved => {
-            match views.recover(vcs, repo, crate::vcs::RecoverHow::Abandon)? {
-                crate::vcs::Recovered::Abandoned { kept, .. } => kept,
-                _ => Vec::new(),
-            }
-        }
-        Err(e) => return Err(e),
-    };
-    eprintln!(
-        "rwv: {}: a refresh cut short there can no longer finish, its branch having moved \
-         again, so it is abandoned; the whole state it left is kept as {}",
-        repo.display(),
-        match kept.is_empty() {
-            true => "it stands".to_owned(),
-            false => kept
-                .iter()
-                .map(|w| format!("restore point {}", w.backup().name))
-                .collect::<Vec<_>>()
-                .join(", "),
-        }
-    );
-    Ok(())
-}
-
-fn carry_outcome(edits: crate::vcs::EditsOutcome, effect: &crate::vcs::Effect) -> EditedDriftMerge {
-    let record = effect.record_kept().cloned();
-    match edits {
-        crate::vcs::EditsOutcome::Carried { carries, held } => EditedDriftMerge::Carry {
-            carries,
-            held,
-            record,
-        },
-        crate::vcs::EditsOutcome::None | crate::vcs::EditsOutcome::SetAside { .. } => {
-            EditedDriftMerge::NothingHeld
-        }
-    }
-}
-
-/// Carry each edit in a checkout whose branch moved under it onto the tip
-/// it moved to: with `Merge`, the working copy and index are kept as a
-/// restore point first, and the VCS merges the edits; with `SetAside`, the VCS sets
-/// the edits to the files `reading` found both moved and edited aside. Both
-/// first point the checkout at the tip its files hold, so the VCS sees the
-/// edits alone; where it then refuses, the checkout stays there, set back.
-pub fn merge_edited_drift(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-    reading: &DriftReading,
-    resolution: crate::vcs::EditResolution,
-) -> Result<EditedDriftMerge, VcsError> {
-    let Some(moved_from) = &reading.left else {
-        return Ok(EditedDriftMerge::NoMove);
-    };
-    let held = reading.moved_and_edited();
-    if held.is_empty() {
-        return Ok(EditedDriftMerge::NothingHeld);
-    }
-    match resolution {
-        crate::vcs::EditResolution::Merge => carry_drift(vcs, views, repo),
-        crate::vcs::EditResolution::SetAside => {
-            set_aside_drift(vcs, views, repo, moved_from, &held)
-        }
-    }
-}
-
-/// Set the edits on `held` aside in a restore point and bring the checkout to its
-/// branch's tip.
-fn set_aside_drift(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-    moved_from: &CommitId,
-    held: &[String],
-) -> Result<EditedDriftMerge, VcsError> {
-    abandon_an_unfinishable_refresh(vcs, views, repo)?;
-    let brought = views.bring_to(
-        vcs,
-        repo,
-        crate::vcs::BringTo::BranchTip {
-            edits: crate::vcs::EditsPolicy::SetAside,
-        },
-        None,
-    )?;
-    let set_aside = match &brought.edits {
-        crate::vcs::EditsOutcome::SetAside { backup } => Some(backup.as_str().to_owned()),
-        _ => None,
-    };
-    Ok(EditedDriftMerge::Carried {
-        backup: None,
-        moved_from: moved_from.clone(),
-        moved_to: brought
-            .view
-            .on
-            .commit()
-            .cloned()
-            .unwrap_or_else(|| moved_from.clone()),
-        clean: Vec::new(),
-        took_incoming: held.to_vec(),
-        conflicted: Vec::new(),
-        set_aside,
-        held: held.to_vec(),
-    })
-}
-
-/// A keyless set-aside a kill cut short in `repo`, finished by the flag that
-/// starts one: `None` where none stands there.
-fn finish_an_interrupted_set_aside(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-) -> Option<Result<EditedDriftMerge, VcsError>> {
-    let now = views.checkout(vcs, repo).ok()?;
-    let interrupted = now.interrupted.as_ref()?;
-    if interrupted.key.is_some() || interrupted.operation != crate::vcs::Operation::SetAside {
-        return None;
-    }
-    let from = match &now.standing {
-        crate::vcs::Standing::Behind { files_at } => files_at.clone(),
-        _ => now.on.commit().cloned()?,
-    };
-    Some(
-        views
-            .recover(vcs, repo, crate::vcs::RecoverHow::Resolve)
-            .and_then(|recovered| {
-                let crate::vcs::Recovered::Finished { view, outcome, .. } = recovered else {
-                    return Err(VcsError::Refused {
-                        repo: repo.to_path_buf(),
-                        refusal: Box::new(crate::vcs::Refusal {
-                            why: crate::vcs::Why::Moved,
-                            now: None,
-                            effect: None,
-                        }),
-                    });
-                };
-                let set_aside = match outcome {
-                    Some(crate::vcs::EditsOutcome::SetAside { backup }) => {
-                        Some(backup.as_str().to_owned())
-                    }
-                    _ => None,
-                };
-                Ok(EditedDriftMerge::Carried {
-                    backup: None,
-                    moved_from: from.clone(),
-                    moved_to: view.on.commit().cloned().unwrap_or(from),
-                    clean: Vec::new(),
-                    took_incoming: Vec::new(),
-                    conflicted: Vec::new(),
-                    set_aside,
-                    held: Vec::new(),
-                })
-            }),
-    )
-}
-
-/// [`merge_edited_drift`] resumed in a checkout left set back: every edit
-/// standing there is carried, or set aside, onto wherever the branch is now.
-pub fn carry_set_back(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-    back: &crate::vcs::SetBack,
-    resolution: crate::vcs::EditResolution,
-) -> Result<EditedDriftMerge, VcsError> {
-    match resolution {
-        crate::vcs::EditResolution::Merge => carry_drift(vcs, views, repo),
-        crate::vcs::EditResolution::SetAside => {
-            let edits = views.checkout(vcs, repo)?.tracked_paths();
-            set_aside_drift(vcs, views, repo, &back.at, &edits)
-        }
     }
 }
 
@@ -12135,7 +11061,17 @@ fn settle_held_drift(
                 engaged.insert(crate::path_spelling::CanonicalPath::of(repo_abs));
             }
         }
-        if crate::vcs::carry_held(vcs, views, repo_abs)
+        let seen = match views.checkout(vcs, repo_abs) {
+            Ok(seen) => seen,
+            Err(e) => {
+                refuse_held(location, vcs, Err(e), held, fix_errors);
+                held_checkouts.insert(repo_abs.clone());
+                continue;
+            }
+        };
+        let in_its_home = crate::uncommitted::JudgedCheckout::here(location, repo_abs)
+            .elsewhere(held.homes.elsewhere(workweave));
+        if seen.carry_resumes()
             && held.resolution_at(repo_abs) == Some(crate::vcs::EditResolution::Merge)
             && held.homes.elsewhere(workweave).is_none()
         {
@@ -12160,15 +11096,17 @@ fn settle_held_drift(
             }
             continue;
         }
-        if crate::vcs::carry_interrupted(vcs, views, repo_abs) {
+        if seen.carry_cut_short() {
             held_checkouts.insert(repo_abs.clone());
             if held.resolution_at(repo_abs) != Some(crate::vcs::EditResolution::Merge)
                 || held.homes.elsewhere(workweave).is_some()
             {
-                held.refused.add(
-                    crate::diagnosis::interrupted_carry(vcs, views, location, repo_abs)
-                        .checkout(repo_abs)
-                        .judge(vcs),
+                refuse_held(
+                    location,
+                    vcs,
+                    in_its_home.held_by_operation(vcs, views),
+                    held,
+                    fix_errors,
                 );
                 continue;
             }
@@ -12181,7 +11119,7 @@ fn settle_held_drift(
                 }) => Ok(carry_outcome(edits, &effect)),
                 Ok(crate::vcs::Recovered::NothingWritten { .. }) => {
                     match read_drift(vcs, views, repo_abs) {
-                        Ok(reading) => self::merge_edited_drift(
+                        Ok(reading) => crate::uncommitted::merge_edited_drift(
                             vcs,
                             views,
                             repo_abs,
@@ -12193,7 +11131,10 @@ fn settle_held_drift(
                     }
                 }
                 Ok(crate::vcs::Recovered::LeftStopped { .. }) => {
-                    match crate::vcs::set_back_in(vcs, views, repo_abs) {
+                    match views
+                        .checkout(vcs, repo_abs)
+                        .map(|seen| crate::vcs::SetBack::of(&seen))
+                    {
                         Ok(Some(back)) => carry_set_back(
                             vcs,
                             views,
@@ -12214,54 +11155,37 @@ fn settle_held_drift(
             }
             continue;
         }
-        let back = match crate::vcs::set_back_in(vcs, views, repo_abs) {
-            Ok(Some(back)) => back,
-            Ok(None) => continue,
-            Err(e) => {
-                fix_errors.push(crate::integration::IssueMessage::failed(
-                    format!("{location}: its checkout's commit could not be read"),
-                    &e,
-                ));
-                held_checkouts.insert(repo_abs.clone());
-                continue;
-            }
+        let Some(back) = crate::vcs::SetBack::of(&seen) else {
+            continue;
         };
         held_checkouts.insert(repo_abs.clone());
-        let elsewhere = held
-            .homes
-            .elsewhere(workweave)
-            .map(std::path::Path::to_path_buf);
-        let judged = || {
-            let judging =
-                crate::diagnosis::set_back(vcs, views, location, repo_abs, &back, None, None)
-                    .checkout(repo_abs);
-            match &elsewhere {
-                Some(home) => judging.elsewhere(home),
-                None => judging,
-            }
-        };
         if held.resolution_at(repo_abs).is_some() {
             engaged.insert(crate::path_spelling::CanonicalPath::of(repo_abs));
         }
-        let edits = views
-            .checkout(vcs, repo_abs)
-            .map(|view| view.tracked_paths())
-            .unwrap_or_default();
-        let carries = !crate::diagnosis::carried_over(vcs, views, repo_abs, &back, &edits)
-            .is_ok_and(|uncompared| uncompared.is_empty());
+        let carries =
+            !crate::uncommitted::carried_over(vcs, views, repo_abs, &back, &seen.tracked_paths())
+                .is_ok_and(|uncompared| uncompared.is_empty());
         let Some(resolution) = held
             .resolution_at(repo_abs)
-            .filter(|_| elsewhere.is_none() && !carries)
+            .filter(|_| in_its_home.elsewhere.is_none() && !carries)
         else {
-            held.refused.add(judged().judge(vcs));
+            refuse_held(
+                location,
+                vcs,
+                in_its_home.held_by_operation(vcs, views),
+                held,
+                fix_errors,
+            );
             continue;
         };
         let outcome = carry_set_back(vcs, views, repo_abs, &back, resolution);
         if cut_short(&outcome) {
-            held.refused.add(
-                crate::diagnosis::interrupted_carry(vcs, views, location, repo_abs)
-                    .checkout(repo_abs)
-                    .judge(vcs),
+            refuse_held(
+                location,
+                vcs,
+                in_its_home.held_by_operation(vcs, views),
+                held,
+                fix_errors,
             );
             continue;
         }
@@ -12276,8 +11200,15 @@ fn settle_held_drift(
             Err(e) if e.in_the_way().is_some() => true,
             _ => false,
         };
-        if judged_instead {
-            held.refused.add(judged().judge(vcs));
+        if judged_instead
+            && refuse_held(
+                location,
+                vcs,
+                in_its_home.held_by_operation(vcs, views),
+                held,
+                fix_errors,
+            )
+        {
             continue;
         }
         if carried(
@@ -12325,30 +11256,18 @@ fn settle_held_drift(
             }
         };
         held_checkouts.insert(repo_abs.clone());
-        let elsewhere = held
-            .homes
-            .elsewhere(workweave)
-            .map(std::path::Path::to_path_buf);
-        let place = |judging: crate::diagnosis::Judging| match &elsewhere {
-            Some(home) => judging.elsewhere(home),
-            None => judging,
-        };
+        let in_its_home = crate::uncommitted::JudgedCheckout::here(location, repo_abs)
+            .elsewhere(held.homes.elsewhere(workweave));
+        let judged = in_its_home
+            .read(vcs, views, crate::uncommitted::Counting::Tracked)
+            .and_then(|found| found.held(vcs, views));
         if views
             .checkout(vcs, repo_abs)
-            .map(|view| view.unresolved_paths())
-            .is_ok_and(|u| !u.is_empty())
+            .is_ok_and(|seen| !seen.unresolved_paths().is_empty())
         {
-            held.refused.add(crate::diagnosis::judge_unresolved(
-                vcs,
-                views,
-                location,
-                repo_abs,
-                elsewhere.as_deref(),
-            ));
+            refuse_held(location, vcs, judged, held, fix_errors);
             continue;
         }
-        let judging =
-            crate::diagnosis::held(vcs, views, location, repo_abs, &reading).checkout(repo_abs);
         let carries = !reading.in_the_way(repo_abs).is_empty()
             || !views
                 .uncompared(vcs, repo_abs, &reading.moved_and_edited())
@@ -12358,17 +11277,20 @@ fn settle_held_drift(
         }
         let Some(resolution) = held
             .resolution_at(repo_abs)
-            .filter(|_| elsewhere.is_none() && !carries)
+            .filter(|_| in_its_home.elsewhere.is_none() && !carries)
         else {
-            held.refused.add(place(judging).judge(vcs));
+            refuse_held(location, vcs, judged, held, fix_errors);
             continue;
         };
-        let outcome = self::merge_edited_drift(vcs, views, repo_abs, &reading, resolution);
+        let outcome =
+            crate::uncommitted::merge_edited_drift(vcs, views, repo_abs, &reading, resolution);
         if cut_short(&outcome) {
-            held.refused.add(
-                crate::diagnosis::interrupted_carry(vcs, views, location, repo_abs)
-                    .checkout(repo_abs)
-                    .judge(vcs),
+            refuse_held(
+                location,
+                vcs,
+                in_its_home.held_by_operation(vcs, views),
+                held,
+                fix_errors,
             );
             continue;
         }
@@ -12387,6 +11309,26 @@ fn settle_held_drift(
         held: held_checkouts,
         merged: merged_checkouts,
     }
+}
+
+/// Add what holds the checkout at `location` to the pass's refusals, or the
+/// read that failed to `fix_errors`; whether either said anything.
+fn refuse_held(
+    location: &str,
+    vcs: &dyn crate::vcs::Vcs,
+    judged: Result<Option<crate::diagnosis::Judging>, VcsError>,
+    held: &mut HeldDrift,
+    fix_errors: &mut FixErrors,
+) -> bool {
+    match judged {
+        Ok(Some(judging)) => held.refused.add(judging.judge(vcs)),
+        Ok(None) => return false,
+        Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+            format!("{location}: what its checkout holds could not be read"),
+            &e,
+        )),
+    }
+    true
 }
 
 /// Record that the files of each unrecorded checkout in this workspace stand
@@ -12551,6 +11493,7 @@ fn drift_findings_standing(
                 workweave,
                 repo,
                 kind,
+                ..
             } => match standing(workweave, repo) {
                 (true, _) => false,
                 (_, Some((index, _))) => index.contains(kind),
@@ -12560,6 +11503,7 @@ fn drift_findings_standing(
                 workweave,
                 repo,
                 kind,
+                ..
             } => match standing(workweave, repo) {
                 (true, _) => false,
                 (_, Some((_, files))) => files.contains(kind),
@@ -12588,6 +11532,7 @@ fn unreachable_claim_findings(
         if reported.insert((store.clone(), "short-claims".to_owned())) {
             files.push(StateFile::FetchClaim.in_dir(&store).reported());
             files.push(StateFile::IndexClaim.in_dir(&store).reported());
+            files.push(StateFile::OneRunTakesClaim.in_dir(&store).reported());
         }
     }
     files
@@ -12727,6 +11672,62 @@ fn primary_stores(primary: &Path, reach: &Reach) -> Vec<PathBuf> {
     stores
 }
 
+/// A `marked-bare` finding for each clone in the primary weave of a member or
+/// project repo that `reach` takes in whose repository is recorded as having
+/// no working copy while it holds one.
+fn marked_bare_clones(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &Reach,
+) -> Vec<CheckViolation> {
+    let mut found = Vec::new();
+    for name in reach.projects(primary) {
+        let dir = project_dir(primary, &name);
+        let Ok(project) = crate::manifest::Project::from_dir_skip_lock(&dir, name) else {
+            continue;
+        };
+        let members = project.manifest.iter_entries().map(|(repo, entry)| {
+            (
+                RepoKey::Member(repo.clone()),
+                primary.join(repo.as_path()),
+                crate::vcs::vcs_for(entry.vcs_type),
+            )
+        });
+        let project_repo = (RepoKey::Project, dir, crate::vcs::project_vcs());
+        for (repo, clone, vcs) in members.chain([project_repo]) {
+            if views
+                .handle(vcs.as_ref(), &clone)
+                .is_err_and(|e| e.is_marked_bare())
+            {
+                found.push(CheckViolation::MarkedBare { repo, clone });
+            }
+        }
+    }
+    found
+}
+
+/// `--fix` for `marked-bare`: record that each such clone has a working copy.
+fn repair_marked_bare_clones(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &Reach,
+    fix_errors: &mut FixErrors,
+) {
+    for finding in marked_bare_clones(views, primary, reach) {
+        let CheckViolation::MarkedBare { repo, clone } = finding else {
+            continue;
+        };
+        let vcs = crate::vcs::project_vcs();
+        match vcs.mend_marked_bare(&clone) {
+            Ok(()) => outln!("[fixed] core: {repo}: recorded that the clone has a working copy"),
+            Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+                format!("marked-bare fix failed for {repo}"),
+                &e,
+            )),
+        }
+    }
+}
+
 /// Finish every create or remove of a checkout linked to a store of the
 /// weave that stopped part way, before any repair makes a checkout: each is
 /// an `interrupted-checkout-write` finding, finished as that finding says.
@@ -12770,7 +11771,7 @@ fn finish_checkout_write(
 ) -> bool {
     let token = crate::wire_token::wire_token(&sub_kind);
     match views.recover_linked(vcs, store, checkout, crate::vcs::RecoverHow::Resolve) {
-        Ok(crate::vcs::LinkedRecovered::Finished { kept }) => {
+        Ok(crate::vcs::LinkedRecovered::Finished { kept, .. }) => {
             outln!(
                 "[fixed] core: interrupted-checkout-write {token} at {}: finished it",
                 checkout.display()
@@ -13133,11 +12134,13 @@ fn apply_finding_repairs(
                 workweave,
                 repo,
                 kind: RecordDriftKind::SafeToFix,
+                ..
             }
             | CheckViolation::WorkingTreeDrift {
                 workweave,
                 repo,
                 kind: WorkingTreeDriftKind::SafeToFix,
+                ..
             } => match repo_locations.get(&(workweave.clone(), repo.clone())) {
                 Some(repo_abs) if held_checkouts.contains(repo_abs) => false,
                 Some(repo_abs) if !refreshed_checkouts.insert(repo_abs.clone()) => true,
@@ -13941,37 +12944,33 @@ fn collect_doctor_issues(
                 let before: Vec<Option<Vec<u8>>> = owned.iter().map(bytes_of).collect();
                 let project_vcs = crate::vcs::project_vcs();
                 let dirty_before =
-                    crate::activate::changed_tracked(project_vcs.as_ref(), views, &project_dir)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default();
-                match crate::activate::activate_intent_at(&project.name, workspace_dir).and_then(
-                    |_| {
-                        let written: Vec<String> = owned
-                            .iter()
-                            .zip(&before)
-                            .filter(|(path, was)| bytes_of(path) != **was)
-                            .map(|(path, _)| path.clone())
-                            .collect();
-                        let repaired: Vec<String> = fixable_issues
-                            .iter()
-                            .map(|issue| format!("{}: {}", issue.kind.tag(), issue.source))
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .into_iter()
-                            .collect();
-                        crate::activate::commit_rwv_writes(
-                            project_vcs.as_ref(),
-                            views,
-                            &project_dir,
-                            &written,
-                            &dirty_before,
-                            &format!(
-                                "doctor --fix: regenerate integration content\n\nRepaired {}",
-                                repaired.join(", ")
-                            ),
-                        )
-                    },
-                ) {
+                    crate::activate::changed_tracked(project_vcs.as_ref(), views, &project_dir);
+                match dirty_before.and_then(|dirty_before| {
+                    crate::activate::activate_intent_at(&project.name, workspace_dir)?;
+                    let written: Vec<String> = owned
+                        .iter()
+                        .zip(&before)
+                        .filter(|(path, was)| bytes_of(path) != **was)
+                        .map(|(path, _)| path.clone())
+                        .collect();
+                    let repaired: Vec<String> = fixable_issues
+                        .iter()
+                        .map(|issue| format!("{}: {}", issue.kind.tag(), issue.source))
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    crate::activate::commit_rwv_writes(
+                        project_vcs.as_ref(),
+                        views,
+                        &project_dir,
+                        &written,
+                        &dirty_before.unwrap_or_default(),
+                        &format!(
+                            "doctor --fix: regenerate integration content\n\nRepaired {}",
+                            repaired.join(", ")
+                        ),
+                    )
+                }) {
                     Ok(writes) => {
                         outln!(
                         "[fixed] core: regenerated integration content for project `{}` (drift detected){}",
@@ -14522,6 +13521,14 @@ pub fn run_check(
                 &mut fix_errors,
             );
         }
+        if repairs(ViolationKind::MarkedBare) {
+            repair_marked_bare_clones(
+                views,
+                ctx.primary_path(),
+                &reach_of(scope, ctx.active_project(), ctx),
+                &mut fix_errors,
+            );
+        }
         if repairs(ViolationKind::UnparseableProject) {
             drop_unknown_keys_before_load(views, ctx, project_scope, dropping_unknown_keys);
         }
@@ -14950,6 +13957,7 @@ fn load_doctor_world(
             Ok(rev) => {
                 head_revisions.insert(repo_path.clone(), rev);
             }
+            Err(e) if e.is_marked_bare() => {}
             Err(e) => head_read_failures.push((repo_path.clone(), format!("{e:#}"))),
         }
     }
@@ -15232,7 +14240,9 @@ fn stopped_in_recorded_operation(
     views: &crate::views::Views,
     dir: &Path,
 ) -> bool {
-    views.mid_operation(vcs, dir).is_some()
+    views
+        .checkout(vcs, dir)
+        .is_ok_and(|seen| seen.mid_operation().is_some())
         && crate::workspace::WorkspaceContext::resolve_unbound(dir)
             .ok()
             .is_some_and(|ctx| {
@@ -15486,27 +14496,39 @@ fn collect_doctor_violations(
             continue;
         }
 
-        if views
-            .checkout(vcs, repo_abs)
-            .is_ok_and(|view| match &view.waits {
-                Some(_) => view.interrupted.is_some(),
-                None => !view.reports_edits(),
-            })
-            || stopped_in_recorded_operation(vcs, views, repo_abs)
-        {
+        let seen = match views.checkout(vcs, repo_abs) {
+            Ok(seen) => seen,
+            Err(e) if e.is_marked_bare() => continue,
+            Err(VcsError::Open {
+                failure: crate::vcs::OpenFailure::NotACheckout,
+                ..
+            }) if project_repos.contains(repo_abs) => continue,
+            Err(e) => {
+                unjudged.push(format!(
+                    "{repo_path}: what its checkout at {} holds could not be read: {e:#}",
+                    repo_abs.display()
+                ));
+                continue;
+            }
+        };
+        let nothing_to_find = match &seen.waits {
+            Some(_) => seen.interrupted.is_some(),
+            None => !seen.reports_edits(),
+        };
+        if nothing_to_find || stopped_in_recorded_operation(vcs, views, repo_abs) {
             continue;
         }
         let project_repo = project_repos.contains(repo_abs);
-        let (index_kinds, working_tree_kinds) = match read_drift(vcs, views, repo_abs) {
+        let ((index_kinds, working_tree_kinds), moved) = match read_drift(vcs, views, repo_abs) {
             Ok(reading) if reading.left.is_none() && project_repo => continue,
             Err(_) if project_repo => continue,
-            Ok(reading) => drift_findings(&reading),
+            Ok(reading) => (drift_findings(&reading), reading.moved_under()),
             Err(e) => {
                 let at = |action| {
                     crate::vcs::spelled(vcs, action)
                         .replace("<checkout>", &crate::workspace::quoted(repo_abs))
                 };
-                let marked = crate::diagnosis::marked_to_add(vcs, views, repo_abs);
+                let marked = seen.marked_to_add();
                 let unmark = match marked.is_empty() {
                     true => String::new(),
                     false => format!(
@@ -15539,6 +14561,7 @@ fn collect_doctor_violations(
                 workweave: ww_label.clone(),
                 repo: repo_path.clone(),
                 kind,
+                moved: moved.clone(),
             });
         }
         for kind in working_tree_kinds {
@@ -15546,6 +14569,7 @@ fn collect_doctor_violations(
                 workweave: ww_label.clone(),
                 repo: repo_path.clone(),
                 kind,
+                moved: moved.clone(),
             });
         }
     }
@@ -15582,6 +14606,7 @@ fn collect_doctor_violations(
         ctx.primary_path(),
         &StaleRegistrationFacts::new(views, ctx),
     ));
+    violations.extend(marked_bare_clones(views, ctx.primary_path(), reach));
     let mut linked_stores: Vec<PathBuf> = hygiene_targets.iter().map(|t| t.abs.clone()).collect();
     linked_stores.extend(primary_stores(ctx.primary_path(), reach));
     let mut linked_seen = std::collections::HashSet::new();
@@ -15820,6 +14845,71 @@ mod shell_word_tests {
         assert_eq!(shell_word("/my weave/lib"), "'/my weave/lib'");
         assert_eq!(shell_word("/it's"), "'/it'\\''s'");
         assert_eq!(shell_word(r"C:\w\lib"), r"'C:\w\lib'");
+    }
+}
+
+#[cfg(test)]
+mod fix_manifest_tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = crate::test_env::command("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// The status fails under this setting while staging still runs, so only
+    /// the read stands between the rewrite and the operator's file. A write
+    /// that fails puts the old text back in a file of its own, so the file is
+    /// watched through a second link to it.
+    #[test]
+    fn a_project_repo_that_does_not_read_has_no_manifest_written() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        let manifest = dir.join(Manifest::FILE_NAME);
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(&manifest, "old\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "old"]);
+        let head = git(dir, &["rev-parse", "HEAD"]);
+        git(
+            dir,
+            &["config", "status.showUntrackedFiles", "no-such-setting"],
+        );
+
+        let link = tmp.path().join(".git/the-same-file");
+        std::fs::hard_link(&manifest, &link).unwrap();
+
+        let fixed = fix_manifest(
+            crate::vcs::project_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &manifest,
+            &|_| Ok(Some("new\n".to_owned())),
+            "nothing to rewrite",
+            "rewrite",
+            false,
+        );
+
+        let Err(e) = fixed else {
+            panic!("a failed read was taken for a checkout in no operation");
+        };
+        assert!(
+            format!("{e:#}").contains("status.showuntrackedfiles"),
+            "{e:#}"
+        );
+        std::fs::write(&link, "written through the link\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&manifest).unwrap(),
+            "written through the link\n",
+            "the manifest was replaced: {e:#}"
+        );
+        assert_eq!(git(dir, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(dir, &["diff", "--cached", "--name-only"]), "");
     }
 }
 

@@ -116,6 +116,15 @@ impl Vcs for JjVcs {
         Ok(checkout)
     }
 
+    fn mend_marked_bare(&self, dir: &Path) -> Result<(), VcsError> {
+        match checkout::open(dir) {
+            Err(e) if e.is_marked_bare() => {
+                present::config::mark_not_bare(gix_at(dir)?.common_dir())
+            }
+            opened => opened.map(drop),
+        }
+    }
+
     fn open_store(&self, at: &Path) -> Result<Store, VcsError> {
         store::open(at)
     }

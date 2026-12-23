@@ -7,7 +7,7 @@
 //! lock the pulled commit brought.
 
 use crate::activate::ActivateOptions;
-use crate::diagnosis::{judge_edits, Report, State};
+use crate::diagnosis::{Report, State};
 use crate::fetch::{fetch_repos, FetchedRepoOutput};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath};
 use crate::member_selection::MemberSelection;
@@ -19,6 +19,7 @@ use crate::project_merge::{ProjectMerge, Sides};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::update::{update_members, MemberOutcomeOutput};
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs,
@@ -225,7 +226,7 @@ pub fn run_pull(
         )?;
     }
     if resumed.is_none() {
-        crate::diagnosis::settle_project_drift(
+        crate::uncommitted::settle_project_drift(
             views,
             &project_name,
             &crate::workspace::project_dir(ctx.active_path(), &project_name),
@@ -644,9 +645,8 @@ fn reset_project(
     let vcs = project_vcs();
     let path = project_rel_path(project);
     let branch = attached.clone();
-    let tracked = views
-        .checkout(&*vcs, dir)
-        .map(|view| view.tracked_paths())?;
+    let edits =
+        JudgedCheckout::here(&path, dir).held_by_edits(vcs.as_ref(), views, Counting::Tracked)?;
     let mut report = Report::default();
     crate::merge_upstream::judge_dependents(
         vcs.as_ref(),
@@ -658,7 +658,7 @@ fn reset_project(
     crate::merge_upstream::judge_reset(
         &path,
         Some(upstream),
-        judge_edits(vcs.as_ref(), views, &path, dir, tracked, None),
+        edits.map(|edits| edits.judge(vcs.as_ref())),
         &mut report,
     );
     report.into_result()?;
@@ -728,11 +728,13 @@ fn merge_project(
     let op = match &how.resumed {
         Some((op, _)) => op,
         None => {
-            let tracked = views
-                .checkout(&*vcs, dir)
-                .map(|view| view.tracked_paths())?;
+            let edits = JudgedCheckout::here(&path, dir).held_by_edits(
+                vcs.as_ref(),
+                views,
+                Counting::Tracked,
+            )?;
             let mut report = Report::default();
-            report.extend(judge_edits(vcs.as_ref(), views, &path, dir, tracked, None));
+            report.extend(edits.map(|edits| edits.judge(vcs.as_ref())));
             let held = |commit: &CommitId| crate::unmerged::held_at(vcs.as_ref(), dir, commit);
             crate::project_merge::PinsToMerge {
                 root: ctx.active_path(),

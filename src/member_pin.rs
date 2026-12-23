@@ -25,17 +25,12 @@ pub(crate) fn pin_refusals(
     let mut lines = Vec::new();
     let plan = aligner.plan(views, member, Some(candidate))?;
     if let Target::Detached {
+        at,
         why: DetachedBecause::NotOnDeclaredBranch { branch },
-        ..
     } = &plan.target
     {
         lines.push(
-            State::PinNotOnDeclaredBranch
-                .of(member.path)
-                .member()
-                .subject(branch)
-                .checkout(member.dir)
-                .bind("<m>", member.path.as_str())
+            crate::alignment::not_on_declared_branch(views, member, member.path, branch, at)?
                 .judge(member.vcs),
         );
     }
@@ -44,7 +39,10 @@ pub(crate) fn pin_refusals(
         for line in aligner.blocked(views, member, &plan, member.path)? {
             let held_for_backup = moving_detached_head
                 && line.state() == State::AlignmentDetachedUnpushed
-                && views.mid_operation(member.vcs, member.dir).is_none();
+                && views
+                    .checkout(member.vcs, member.dir)?
+                    .mid_operation()
+                    .is_none();
             if !held_for_backup {
                 lines.push(line);
             }
@@ -74,7 +72,7 @@ pub fn run_pin(
     let views = &crate::views::Views::new();
     let (project_name, workweave_dir) = lock::scope(ctx)?;
     let dir_of_project = project_dir(ctx.active_path(), &project_name);
-    crate::diagnosis::settle_project_drift(views, &project_name, &dir_of_project)?;
+    crate::uncommitted::settle_project_drift(views, &project_name, &dir_of_project)?;
     let project = Project::from_dir_skip_lock(&dir_of_project, project_name.clone())
         .with_context(|| format!("failed to load project '{project_name}'"))?;
     let path = RepoPath::new(repo)?;
@@ -186,7 +184,7 @@ pub fn run_pin(
 
     if let Some(message) = commit {
         let pending = lock::PendingLockCommit::new(project_name, dir_of_project, new, message)
-            .by_name("member pin", [path]);
+            .by_name(crate::repin::MEMBER_PIN, [path]);
         lock::commit_project_lock(views, &pending, &BTreeSet::new())?;
     }
     Ok(())

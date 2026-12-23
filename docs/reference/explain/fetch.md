@@ -41,6 +41,19 @@ them stays reachable; `rwv restore-point list` shows the restore point and `rwv 
 drops it. A branch the remote deleted is `pruned`, and a prune supersedes
 nothing.
 
+### A tag the remote moved
+
+When a remote has moved a tag to another commit than the repo holds it at,
+`fetch` still fetches the repo's branches and its other tags, and every other
+repo is unaffected: a moved tag is a report, not a failure. The tag is taken,
+so it reads what the remote has, unless some project's live lock pins the
+commit the repo holds it at, and the report says `tag <name> moved upstream,
+taken <old>..<new>`. A tag a live lock pins stays where it is: the report
+names the tag, both commits and the locks that pin the old one, and `rwv
+member pin` moves the pin. Nothing but the tag changes either way, and the
+exit status stays 0. `--json` carries each as an entry of `moved_tags` on the
+repo's record, `taken` or `held`.
+
 ### A pin no remote-tracking branch reaches
 
 After the fetch, a member that has a remote reports each commit that some

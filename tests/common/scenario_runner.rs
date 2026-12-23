@@ -2824,6 +2824,7 @@ impl Run<'_> {
                 }
             }
         }
+        exact.push_str(&one_run_takes(sb, at));
         let holds = self.held_state(at);
         Tips {
             exact,
@@ -3669,6 +3670,67 @@ impl Run<'_> {
     }
 }
 
+/// The record of takes for one run the project clone of a primary holds. Of
+/// what a replay made of landed work, only a commit a branch reaches counts:
+/// an aborted replay's stays recorded and says nothing.
+fn one_run_takes(sb: &Sandbox, at: &Place) -> String {
+    if !matches!(at, Place::Primary(_)) {
+        return String::new();
+    }
+    let file = sb
+        .checkout(at, Repo::Proj)
+        .join(".git")
+        .join("rwv-one-run-takes");
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return String::new();
+    };
+    let mut takes: serde_json::Value =
+        serde_json::from_str(&text).expect("the record of one-run takes parses");
+    let held = takes["held"].as_object_mut().into_iter();
+    for take in held
+        .flat_map(|held| held.values_mut())
+        .filter_map(serde_json::Value::as_object_mut)
+        .flat_map(|takes| takes.values_mut())
+    {
+        for kind in ["given", "own"] {
+            let Some(repos) = take.get_mut(kind).and_then(|works| works.as_object_mut()) else {
+                continue;
+            };
+            for (key, works) in repos {
+                let repo = [Repo::Proj, Repo::App, Repo::Lib, Repo::Docs]
+                    .into_iter()
+                    .find(|repo| key.rsplit('/').next() == Some(repo.name()))
+                    .expect("a take names a repo of the project");
+                let dir = sb.checkout(at, repo);
+                for work in works.as_array_mut().expect("a repo's works are a list") {
+                    let copies = work["copies"]
+                        .as_array_mut()
+                        .expect("a work lists its copies");
+                    copies.retain(|copy| {
+                        let sha = copy.as_str().expect("a commit is a string");
+                        let holding = sb.git(
+                            &dir,
+                            &["for-each-ref", "--count=1", "--contains", sha, "refs/heads"],
+                        );
+                        holding.status.success() && !holding.stdout.is_empty()
+                    });
+                    for set in ["copies", "onto"] {
+                        let Some(commits) = work.get_mut(set).and_then(|set| set.as_array_mut())
+                        else {
+                            continue;
+                        };
+                        commits.sort_by_cached_key(|commit| {
+                            let sha = commit.as_str().expect("a commit is a string");
+                            sb.git_ok(&dir, &["log", "--format=%s", sha])
+                        });
+                    }
+                }
+            }
+        }
+    }
+    format!("one-run takes: {takes:#}\n")
+}
+
 /// What a finished operation left in every live place, with each commit
 /// named by its subject and depth rather than its id, so two sandboxes that
 /// ran the same steps at different times read alike when they ended alike.
@@ -3736,6 +3798,7 @@ pub fn end_state(sb: &Sandbox) -> String {
             out
         };
         text.push_str(&format!("#### {place:?}\n"));
+        text.push_str(&renamed(&one_run_takes(sb, &place)));
         for repo in [Repo::Proj, Repo::App, Repo::Lib, Repo::Docs] {
             let dir = sb.checkout(&place, repo);
             if !dir.is_dir() {

@@ -170,6 +170,9 @@ pub(crate) mod liveness;
 pub(crate) mod oplog;
 #[cfg(test)]
 pub(crate) mod test_env;
+#[cfg(test)]
+#[path = "../tests/common/test_home.rs"]
+pub(crate) mod test_home;
 #[cfg(feature = "test-pause")]
 pub use liveness::pid_reads_gone;
 pub mod lock;
@@ -192,6 +195,7 @@ pub mod merge_upstream;
 pub mod migrate;
 pub(crate) mod names;
 pub mod naming;
+pub mod one_run_take;
 pub(crate) mod op_own_writes;
 pub mod op_state;
 pub mod owned_state;
@@ -232,6 +236,7 @@ pub(crate) mod take_in;
 pub(crate) mod test_pause;
 pub(crate) mod tool_program;
 pub mod trash;
+pub mod uncommitted;
 pub mod unmerged;
 pub(crate) mod unrecorded;
 pub mod update;

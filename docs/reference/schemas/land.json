@@ -727,6 +727,37 @@
           }
         },
         {
+          "description": "What `path`'s branch held of `taken`, a branch it took in for one run and `--taken-landed` stated landed, is not carried; the tip `was` it left is kept in the restore point `restore_point`, which stays.",
+          "type": "object",
+          "required": [
+            "kind",
+            "path",
+            "restore_point",
+            "taken",
+            "was"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "taken-kept"
+              ]
+            },
+            "path": {
+              "type": "string"
+            },
+            "restore_point": {
+              "type": "string"
+            },
+            "taken": {
+              "type": "string"
+            },
+            "was": {
+              "$ref": "#/definitions/CommitId"
+            }
+          }
+        },
+        {
           "description": "A dependent's branch `branch` carried along the landing's rebase, from `was`, kept in the `rebased` restore point `restore_point`, to `now`.",
           "type": "object",
           "required": [

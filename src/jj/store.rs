@@ -58,7 +58,11 @@ pub(super) fn open(at: &Path) -> Result<Store, VcsError> {
     if !at.exists() {
         return Err(VcsError::not_a_checkout(at));
     }
-    of(&gix_at(at)?)
+    let repo = gix_at(at)?;
+    match config::marked_bare(&repo).is_some() && repo.git_dir() == repo.common_dir() {
+        true => Err(VcsError::marked_bare(at)),
+        false => of(&repo),
+    }
 }
 
 fn start_of<'a>(on: &'a crate::vcs::Birth<'_>) -> &'a crate::vcs::ResolvedRevisionId {
@@ -768,6 +772,14 @@ impl StoreOps for JjStore {
         superseded: crate::vcs::Superseded,
     ) -> Result<(crate::vcs::PruningFetch, Effect), VcsError> {
         by_git::fetch(&self.run_in()?, claim, only, superseded)
+    }
+
+    fn take_tags(
+        &self,
+        claim: &crate::fetch_claim::FetchClaim,
+        tags: &[crate::vcs::MovedTag],
+    ) -> Result<Effect, VcsError> {
+        by_git::take_tags(&self.run_in()?, claim, tags)
     }
 
     fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError> {

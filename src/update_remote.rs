@@ -17,6 +17,7 @@ use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::placement::PlacementOutput;
 use crate::project_merge::{conflict_stop, merge_member, MemberStop, Order};
 use crate::selector::RepoFilter;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
     vcs_for, LocalRefName, On, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
@@ -369,7 +370,7 @@ fn update_for_project(
     let active_root = ctx.active_path();
     let primary_root = ctx.primary_path();
     let project_dir = crate::workspace::project_dir(active_root, project_name);
-    crate::diagnosis::settle_project_drift(views, project_name, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, project_name, &project_dir)?;
     crate::lock::read_old_lock(&project_dir)?;
     let project = Project::from_dir(&project_dir, project_name.clone())
         .with_context(|| format!("failed to load project '{}'", project_name))?;
@@ -516,7 +517,7 @@ fn update_for_project(
         if selection.branch_only(&item.repo_path, item.entry.role) {
             let head = views
                 .named_head(&*item.vcs, item.checkout.path())
-                .map(|head| head.display_str().to_owned())
+                .map(|head| head.id().as_str().to_owned())
                 .map_err(|e| format!("{}: {e:#}", item.repo_path))?;
             return Ok((head, None));
         }
@@ -525,7 +526,7 @@ fn update_for_project(
             Ok(None) => {
                 return views
                     .named_head(&*item.vcs, item.checkout.path())
-                    .map(|head| (head.display_str().to_owned(), None))
+                    .map(|head| (head.id().as_str().to_owned(), None))
                     .map_err(|e| format!("{}: {e:#}", item.repo_path));
             }
             Err(message) => return Err(message.clone()),
@@ -556,7 +557,7 @@ fn update_for_project(
         let branch = item.entry.branch.to_string();
         let abs_str = crate::path_spelling::WirePath::of(item.checkout.path());
 
-        let old_sha = item.old.as_ref().map(|r| r.display_str().to_owned());
+        let old_sha = item.old.as_ref().map(|r| r.id().as_str().to_owned());
         let mut placed = None;
         let record = match outcome {
             Ok((new_sha, files)) => {
@@ -1085,7 +1086,7 @@ fn follow_detached(
         }
         _ => None,
     };
-    Ok((tip.display_str().to_owned(), files))
+    Ok((tip.id().as_str().to_owned(), files))
 }
 
 /// Advance the checkout onto `resolved`, the tip fetched for it
@@ -1103,8 +1104,8 @@ fn advance_one(
     let new_sha = views
         .named_head(vcs, repo_dir)
         .ok()
-        .map(|r| r.display_str().to_owned())
-        .unwrap_or_else(|| resolved.to_string());
+        .map(|r| r.id().as_str().to_owned())
+        .unwrap_or_else(|| resolved.id().as_str().to_owned());
 
     Ok(new_sha)
 }
@@ -1762,12 +1763,10 @@ fn settle_diverged(
                 Site::Checkout(attached) => attached.clone(),
                 Site::Refs(branch) => branch.clone(),
             };
-            let tracked = match d.site {
-                Site::Checkout(_) => views
-                    .checkout(vcs, dir)
-                    .map(|view| view.tracked_paths())
-                    .unwrap_or_default(),
-                Site::Refs(_) => Vec::new(),
+            let member = JudgedCheckout::here(&item.repo_path, dir);
+            let held = match d.site {
+                Site::Checkout(_) => member.held_by_edits(vcs, views, Counting::Tracked)?,
+                Site::Refs(_) => member.held_by_operation(vcs, views)?,
             };
             crate::merge_upstream::judge_dependents(
                 project_vcs.as_ref(),
@@ -1779,7 +1778,7 @@ fn settle_diverged(
             crate::merge_upstream::judge_reset(
                 item.repo_path.as_str(),
                 Some(tip),
-                crate::diagnosis::judge_edits(vcs, views, &item.repo_path, dir, tracked, None),
+                held.map(|held| held.judge(vcs)),
                 &mut report,
             );
         } else {
@@ -1807,18 +1806,12 @@ fn settle_diverged(
             match &d.site {
                 Site::Checkout(_) if merging_its_tip => {}
                 Site::Checkout(_) => {
-                    let tracked = views
-                        .checkout(vcs, dir)
-                        .map(|view| view.tracked_paths())
-                        .unwrap_or_default();
-                    report.extend(crate::diagnosis::judge_edits(
+                    let held = JudgedCheckout::here(&item.repo_path, dir).held_by_edits(
                         vcs,
                         views,
-                        &item.repo_path,
-                        dir,
-                        tracked,
-                        None,
-                    ));
+                        Counting::Tracked,
+                    )?;
+                    report.extend(held.map(|held| held.judge(vcs)));
                 }
                 Site::Refs(_) => {
                     let paths = views

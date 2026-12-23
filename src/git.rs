@@ -8,9 +8,10 @@ use crate::vcs::{
     ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiscardOutcome, Holds,
     InTheWay, LocalRefName, LockDriverPart, MidOperation, On, PathStanding, PruningFetch,
     RawRefName, RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope,
-    RefreshWrite, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, RestorePointMark, Spelling,
-    StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, ToolReadiness, TrackedFile,
-    TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError, VerifiedRestoreOutcome,
+    RefreshWrite, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, RestorePointMark,
+    ShareableFile, Spelling, StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow,
+    ToolReadiness, TrackedFile, TrackedFileKind, UnconfirmedRemote, UrlRemote, Vcs, VcsError,
+    VerifiedRestoreOutcome,
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Store};
@@ -95,7 +96,7 @@ pub(crate) mod shared {
     pub(crate) use super::conflict_markers::{halves, DEFAULT_SIZE};
     pub(crate) use super::rwv_ref::{RwvRef, EARLIER_PRE_ABORT_PREFIX, ROOT as RWV_REF_ROOT};
     pub(crate) use super::store_view::{savepoint_entry, split_remote};
-    pub(crate) use super::view::{recorded_stop, Layout};
+    pub(crate) use super::view::{brought_to_by, logged_newest_first, recorded_stop, Layout};
     pub(crate) use super::{
         declare_lock_driver_in, is_transient_tag, url_remote, with_trailers,
         with_trailers_replaced, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,
@@ -146,6 +147,13 @@ pub(crate) mod shared {
             superseded: crate::vcs::Superseded,
         ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), crate::vcs::VcsError> {
             GitVcs::fetch_pruning(run_in, only, superseded)
+        }
+
+        pub(crate) fn take_tags(
+            run_in: &std::path::Path,
+            tags: &[crate::vcs::MovedTag],
+        ) -> Result<crate::vcs::Effect, crate::vcs::VcsError> {
+            GitVcs::take_tags(run_in, tags)
         }
 
         pub(crate) fn add_worktree_without_files(
@@ -958,22 +966,52 @@ fn head_log_has_entry(repo: &Path) -> Result<bool, VcsError> {
     .is_some())
 }
 
-fn newest_head_log_entry(repo: &Path) -> Result<Option<CommitId>, VcsError> {
+/// The worktree's `HEAD` log newest first, as `log -g` lists it: the newest
+/// entry alone, unless it has no message and `past_bare` asks for the whole
+/// log. `log -g` names no entry's old id, so each entry's `from` is the entry
+/// before it, and the oldest one's is unknown. The output is trimmed, so a
+/// line with no tab is one with no message.
+fn head_log_newest_first(repo: &Path, past_bare: bool) -> Result<Vec<view::HeadLogged>, VcsError> {
     if !head_log_has_entry(repo)? {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let newest = GitVcs::run_trimmed(
-        [
-            "log",
-            "-g",
-            "-n1",
-            "--no-show-signature",
-            "--format=%H",
-            "HEAD",
-        ],
-        repo,
-    )?;
-    Ok(CommitId::parse(&newest).ok())
+    let listed = |count: &str| {
+        GitVcs::run_trimmed(
+            [
+                "log",
+                "-g",
+                count,
+                "--no-show-signature",
+                "--format=%H%x09%gs",
+                "HEAD",
+            ],
+            repo,
+        )
+    };
+    let bare = |line: &str| {
+        line.split_once('\t')
+            .is_none_or(|(_, subject)| subject.is_empty())
+    };
+    let mut text = listed("-n1")?;
+    if past_bare && bare(&text) {
+        text = listed("--max-count=-1")?;
+    }
+    let listing: Vec<(Option<CommitId>, bool)> = text
+        .lines()
+        .map(|line| {
+            let id = line.split_once('\t').map_or(line, |(id, _)| id);
+            (CommitId::parse(id).ok(), bare(line))
+        })
+        .collect();
+    Ok(listing
+        .iter()
+        .enumerate()
+        .map(|(n, (to, bare))| view::HeadLogged {
+            from: listing.get(n + 1).and_then(|(before, _)| before.clone()),
+            to: to.clone(),
+            bare: *bare,
+        })
+        .collect())
 }
 
 /// Whether the checkout's index lists any path. Only the first byte of the
@@ -1697,13 +1735,34 @@ fn tree_with_paths_from(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The paths this thread's placements read conversion attributes for.
+    static DESCRIBED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn note_described(paths: &[&str]) {
+    DESCRIBED.with(|d| d.borrow_mut().extend(paths.iter().map(|p| (*p).to_owned())));
+}
+
+#[cfg(test)]
+fn take_described() -> Vec<String> {
+    DESCRIBED.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
 /// The only way to obtain a git backend from outside this module.
 ///
 /// The backend type itself is private, so a caller that wants git behavior
 /// must accept it as a [`Vcs`] handle and can be handed a different one.
 #[cfg(test)]
-pub(crate) fn holding_for_tests(workspace: &Path, paths: &[String]) -> Vec<TrackedFile> {
+pub(crate) fn holding_for_tests(workspace: &Path, paths: &[String]) -> Vec<ShareableFile> {
     GitVcs::holding(workspace, paths).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn shareable_for_tests(workspace: &Path) -> Vec<ShareableFile> {
+    GitVcs::shareable_in(workspace).unwrap()
 }
 
 pub fn git_vcs() -> Box<dyn crate::vcs::Vcs> {
@@ -2169,6 +2228,7 @@ impl GitVcs {
         let mut log = String::new();
         let mut unconfirmed = Vec::new();
         let mut fetched = Vec::new();
+        let mut moved_tags = Vec::new();
         let remotes = Self::run_trimmed(["remote"], repo)?;
         let wanted = |remote: &str| only.is_none_or(|only| only.iter().any(|r| r.name() == remote));
         for remote in remotes
@@ -2185,17 +2245,17 @@ impl GitVcs {
                     detail: stderr,
                     ran: true,
                     ..
-                }) => {
-                    unconfirmed.push(UnconfirmedRemote {
+                }) => match Self::refused_tags(repo, remote)? {
+                    Some(tags) => {
+                        log.push_str(&stderr);
+                        moved_tags.extend(tags);
+                        fetched.push(RemoteHandle::new(remote));
+                    }
+                    None => unconfirmed.push(UnconfirmedRemote {
                         remote: remote.to_owned(),
-                        cause: stderr
-                            .trim()
-                            .lines()
-                            .next()
-                            .map_or("fetch failed", str::trim_end)
-                            .to_owned(),
-                    });
-                }
+                        cause: Self::rejection_lines(&stderr),
+                    }),
+                },
                 Err(e) => return Err(e),
             }
         }
@@ -2275,9 +2335,97 @@ impl GitVcs {
                 fetched,
                 log,
                 unconfirmed,
+                moved_tags,
             },
             crate::vcs::Effect::Many(kept),
         ))
+    }
+
+    /// What a failed fetch reported, on one line.
+    fn rejection_lines(reported: &str) -> String {
+        reported
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.chars().next().is_some())
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    /// The tags a repeat of the failed fetch of `remote` leaves refused, when
+    /// that is everything it leaves: each is held at one commit and has the
+    /// remote at another. `None` when the fetch is refused any other ref, or
+    /// fails without a refusal.
+    fn refused_tags(
+        repo: &Path,
+        remote: &str,
+    ) -> Result<Option<Vec<crate::vcs::MovedTag>>, VcsError> {
+        let output = git_command()
+            .args(Argv::from(["fetch", "--porcelain", "--tags", "--prune"]).text(remote))
+            .current_dir(repo)
+            .output()
+            .map_err(|e| VcsError::io("failed to spawn git fetch".to_owned(), e))?;
+        if output.status.success() {
+            return Ok(None);
+        }
+        let refused = String::from_utf8_lossy(&output.stdout);
+        let mut tags = Vec::new();
+        for line in refused.lines() {
+            let mut fields = line.split(' ');
+            let (Some("!"), Some(held), Some(has), Some(refname), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                return Ok(None);
+            };
+            let Some(tag) = refname.strip_prefix("refs/tags/") else {
+                return Ok(None);
+            };
+            if held.bytes().all(|b| b == b'0') {
+                return Ok(None);
+            }
+            let peeled = |id: &str| {
+                Self::run_trimmed(
+                    Argv::from(["rev-parse", "--verify"]).text(format!("{id}^{{}}")),
+                    repo,
+                )
+            };
+            tags.push(crate::vcs::MovedTag {
+                remote: RemoteHandle::new(remote),
+                tag: tag.to_owned(),
+                from: peeled(held)?,
+                to: peeled(has)?,
+            });
+        }
+        Ok((!tags.is_empty()).then_some(tags))
+    }
+
+    pub(super) fn take_tags(
+        repo: &Path,
+        tags: &[crate::vcs::MovedTag],
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        let repo = Self::work_dir_for_store(repo);
+        let repo = repo.as_path();
+        let before = Self::fetched_refs(repo)?;
+        let mut remotes: Vec<&crate::vcs::MovedTag> = tags.iter().collect();
+        remotes.sort_by(|a, b| a.remote.name().cmp(b.remote.name()));
+        for group in remotes.chunk_by(|a, b| a.remote == b.remote) {
+            let mut argv = Argv::from(["fetch", "--no-tags", "--no-write-fetch-head"])
+                .text(group[0].remote.name());
+            for moved in group {
+                argv = argv.text(format!("+refs/tags/{0}:refs/tags/{0}", moved.tag));
+            }
+            Self::run(argv, repo)?;
+        }
+        let after = Self::fetched_refs(repo)?;
+        let moved = Self::moved_tags(repo, &before, &after)?;
+        Ok(if moved.is_empty() {
+            crate::vcs::Effect::Many(Vec::new())
+        } else {
+            crate::vcs::Effect::Others(moved)
+        })
     }
 
     /// Keep `tip`, which `branch` no longer reaches, as a restore point marked
@@ -2725,6 +2873,17 @@ impl Vcs for GitVcs {
 
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
         handle::open(dir)
+    }
+
+    fn mend_marked_bare(&self, dir: &Path) -> Result<(), VcsError> {
+        match handle::open(dir) {
+            Err(e) if e.is_marked_bare() => {
+                Self::run(["config", "--local", "core.bare", "false"], dir)?;
+                Ok(())
+            }
+            Err(e) => Err(e),
+            Ok(_) => Ok(()),
+        }
     }
 
     fn open_store(&self, at: &Path) -> Result<Store, VcsError> {
@@ -4568,46 +4727,51 @@ impl GitVcs {
         Ok(config)
     }
 
-    fn describe(workspace: &Path, entries: &[IndexEntry]) -> Result<Vec<TrackedFile>, VcsError> {
-        let files: Vec<&str> = entries
-            .iter()
-            .filter(|e| e.is_regular_file())
-            .map(|e| e.path.as_str())
-            .collect();
-        let (attrs, config) = if files.is_empty() {
-            (HashMap::new(), ConversionConfig::default())
-        } else {
-            (
-                Self::conversion_attributes(workspace, &files)?,
-                Self::conversion_config(workspace)?,
-            )
-        };
+    fn listed(entries: &[IndexEntry]) -> Vec<TrackedFile> {
         entries
             .iter()
-            .map(|entry| {
-                let identity = || {
-                    let attrs = attrs.get(&entry.path)?;
-                    checks_out_verbatim(attrs, &config)
-                        .then(|| content_identity(&entry.blob, attrs, &config))
-                };
-                let kind = match entry.mode {
-                    FileMode::Regular => TrackedFileKind::File {
-                        executable: false,
-                        identity: identity(),
-                    },
-                    FileMode::Executable => TrackedFileKind::File {
-                        executable: true,
-                        identity: identity(),
-                    },
+            .map(|entry| TrackedFile {
+                path: entry.path.clone(),
+                kind: match entry.mode {
+                    FileMode::Regular => TrackedFileKind::File { executable: false },
+                    FileMode::Executable => TrackedFileKind::File { executable: true },
                     FileMode::Symlink => TrackedFileKind::Symlink,
                     FileMode::Gitlink => TrackedFileKind::NestedRepository,
-                };
-                Ok(TrackedFile {
-                    path: entry.path.clone(),
-                    kind,
-                })
+                },
             })
             .collect()
+    }
+
+    /// Of `entries`, each regular file git's checkout writes as its blob's
+    /// bytes, unconverted. Attributes are read for `entries` alone.
+    fn shareable(
+        workspace: &Path,
+        entries: &[&IndexEntry],
+    ) -> Result<Vec<ShareableFile>, VcsError> {
+        let files: Vec<&IndexEntry> = entries
+            .iter()
+            .copied()
+            .filter(|e| e.is_regular_file())
+            .collect();
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let paths: Vec<&str> = files.iter().map(|e| e.path.as_str()).collect();
+        #[cfg(test)]
+        note_described(&paths);
+        let attrs = Self::conversion_attributes(workspace, &paths)?;
+        let config = Self::conversion_config(workspace)?;
+        Ok(files
+            .into_iter()
+            .filter_map(|entry| {
+                let attrs = attrs.get(&entry.path)?;
+                checks_out_verbatim(attrs, &config).then(|| ShareableFile {
+                    path: entry.path.clone(),
+                    executable: entry.mode == FileMode::Executable,
+                    identity: content_identity(&entry.blob, attrs, &config),
+                })
+            })
+            .collect())
     }
 
     /// The object id each file's bytes would have, with no conversion.
@@ -5321,7 +5485,10 @@ mod branch_model_tests {
         assert!(
             matches!(
                 recovered,
-                crate::vcs::LinkedRecovered::Finished { kept: None }
+                crate::vcs::LinkedRecovered::Finished {
+                    kept: None,
+                    held: None,
+                }
             ),
             "{recovered:?}"
         );
@@ -6701,7 +6868,7 @@ mod population_tests {
         fn plan(
             &mut self,
             dest: &Path,
-            wanted: &[&TrackedFile],
+            wanted: &[&ShareableFile],
             _placing: crate::vcs::Placing,
             _holding: &crate::vcs::Holding<'_>,
         ) {
@@ -6757,6 +6924,10 @@ mod population_tests {
     }
 
     fn by_path(files: Vec<TrackedFile>) -> BTreeMap<String, TrackedFile> {
+        files.into_iter().map(|f| (f.path.clone(), f)).collect()
+    }
+
+    fn shareable_by_path(files: Vec<ShareableFile>) -> BTreeMap<String, ShareableFile> {
         files.into_iter().map(|f| (f.path.clone(), f)).collect()
     }
 
@@ -6891,6 +7062,7 @@ mod population_tests {
         let dest = unpopulated(repo, "w");
 
         let tracked = by_path(GitVcs::tracked_in(&dest).unwrap());
+        let shareable = shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
 
         let tree = git(repo, &["ls-tree", "-r", "HEAD"]);
         assert_eq!(tracked.len(), tree.lines().count());
@@ -6900,17 +7072,17 @@ mod population_tests {
             let kind = &tracked[path].kind;
             match mode {
                 "100644" | "100755" => {
-                    let TrackedFileKind::File {
-                        executable,
-                        identity,
-                    } = kind
-                    else {
+                    let TrackedFileKind::File { executable } = kind else {
                         panic!("{path} ({mode}) reported as {kind:?}");
                     };
                     assert_eq!(*executable, mode == "100755", "{path}");
                     let converted = endings == LineEndings::Converted && path != "data.bin";
+                    let shared = shareable.get(path);
+                    if let Some(shared) = shared {
+                        assert_eq!(shared.executable, *executable, "{path}");
+                    }
                     assert_eq!(
-                        identity.is_some(),
+                        shared.is_some(),
                         !converted,
                         "{path}: a file has an identity exactly where its checkout is \
                          not converted"
@@ -6921,6 +7093,40 @@ mod population_tests {
                 other => panic!("unexpected mode {other} for {path}"),
             }
         }
+        assert!(
+            shareable
+                .keys()
+                .all(|path| matches!(tracked[path].kind, TrackedFileKind::File { .. })),
+            "only a regular file is shareable"
+        );
+    }
+
+    /// A placement over the paths a move rewrote, as a reshare is, reads the
+    /// attributes of those paths and of no other file the checkout tracks.
+    #[test]
+    fn a_placement_over_changed_paths_reads_their_attributes_alone() {
+        let (_tmp, repo) = repo_with(
+            &[("a.txt", b"a\n"), ("b.txt", b"b\n"), ("c.txt", b"c\n")],
+            "*.txt text\n",
+            LineEndings::Verbatim,
+        );
+        let dest = unpopulated(&repo, "w");
+        git(&dest, &["checkout-index", "-a", "-u"]);
+        let mut placer = Writing::default();
+        super::take_described();
+
+        GitVcs
+            .open(&dest)
+            .unwrap()
+            .place(&mut placer, &paths(&["b.txt"]))
+            .unwrap();
+
+        assert_eq!(super::take_described(), paths(&["b.txt"]));
+        assert_eq!(
+            placer.offered,
+            paths(&["b.txt"]),
+            "fixture check: the changed path was not offered, so nothing was placed over it"
+        );
     }
 
     #[test]
@@ -6939,14 +7145,15 @@ mod population_tests {
         );
         let repo = repo.as_path();
         let dest = unpopulated(repo, "w");
-        let identity =
-            |files: &BTreeMap<String, TrackedFile>, path: &str| files[path].identity().cloned();
+        let identity = |files: &BTreeMap<String, ShareableFile>, path: &str| {
+            files.get(path).map(|f| f.identity.clone())
+        };
 
-        let verbatim = by_path(GitVcs::tracked_in(&dest).unwrap());
+        let verbatim = shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
         git(repo, &["config", "core.autocrlf", "input"]);
-        let input = by_path(GitVcs::tracked_in(&dest).unwrap());
+        let input = shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
         git(repo, &["config", "core.autocrlf", "true"]);
-        let crlf_everywhere = by_path(GitVcs::tracked_in(&dest).unwrap());
+        let crlf_everywhere = shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
 
         assert!(identity(&verbatim, "plain.txt").is_some());
         assert_eq!(
@@ -7040,11 +7247,12 @@ mod population_tests {
                                     let _ = std::fs::remove_file(dest.join(name));
                                 }
                                 git(&dest, &["checkout-index", "-a", "-f"]);
-                                let tracked = by_path(GitVcs::tracked_in(&dest).unwrap());
+                                let tracked =
+                                    shareable_by_path(GitVcs::shareable_in(&dest).unwrap());
                                 for (name, _) in files {
                                     let written = std::fs::read(dest.join(name)).unwrap();
                                     let unchanged = written == blob_bytes(repo, name);
-                                    let shareable = tracked[*name].identity().is_some();
+                                    let shareable = tracked.contains_key(*name);
                                     assert!(
                                         unchanged || !shareable,
                                         "{name} under {line:?}, core.autocrlf={autocrlf:?}, \

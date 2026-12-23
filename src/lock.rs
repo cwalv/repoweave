@@ -7,6 +7,7 @@ use crate::manifest::{
 };
 use crate::repin::Naming;
 use crate::selector::RepoFilter;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{project_vcs, vcs_for, CommitId, On, Relation, ResolvedRevisionId, Spelled, Vcs};
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
@@ -97,23 +98,12 @@ pub fn generate_lock(
             let checkout =
                 crate::workspace::member_checkout_dir(repo_path, workspace_root, workweave_dir);
             let vcs = vcs_for(entry.vcs_type);
-            let tracked = views
-                .checkout(&*vcs, checkout.path())
-                .map(|view| view.tracked_paths())?;
-            if let Some(judging) = (!tracked.is_empty())
-                .then(|| {
-                    crate::diagnosis::dirty_beside_drift(
-                        vcs.as_ref(),
-                        views,
-                        repo_path,
-                        checkout.path(),
-                        tracked,
-                    )
-                })
-                .flatten()
-            {
-                report.add(judging.checkout(checkout.path()).judge(vcs.as_ref()));
-            }
+            let held = JudgedCheckout::here(repo_path, checkout.path()).held_by_edits_alone(
+                &*vcs,
+                views,
+                Counting::Tracked,
+            )?;
+            report.extend(held.map(|held| held.judge(&*vcs)));
         }
         report.into_result()?;
     }
@@ -488,7 +478,7 @@ pub fn lock(
     crate::branch::require_record(views, ctx)?;
     let (project, _) = scope(ctx)?;
     let project_dir = crate::workspace::project_dir(ctx.active_path(), &project);
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     if commit.is_some() {
         let vcs = crate::vcs::project_vcs();
         let seen =
@@ -671,21 +661,9 @@ fn judge_member(
     let mut lines: Vec<Judged> = Vec::new();
 
     if !relocking.dirty {
-        let tracked = views
-            .checkout(&*vcs, dir)
-            .map(|view| view.tracked_paths())?;
-        if let Some(judging) = (!tracked.is_empty())
-            .then(|| crate::diagnosis::dirty_beside_drift(vcs.as_ref(), views, path, dir, tracked))
-            .flatten()
-        {
-            refusals.add(
-                judging
-                    .member()
-                    .checkout(dir)
-                    .by_verb(relocking.verb)
-                    .judge(vcs.as_ref()),
-            );
-        }
+        let held =
+            JudgedCheckout::here(path, dir).held_by_edits_alone(&*vcs, views, Counting::Tracked)?;
+        refusals.extend(held.map(|held| held.member().by_verb(relocking.verb).judge(&*vcs)));
     }
 
     let branch_tip = relocking.moved_as_refs.and_then(|moved| moved.get(path));

@@ -1192,8 +1192,39 @@ pub(crate) fn replays_reported(
         if !reported.contains(&report) {
             reported.push(report);
         }
+        reported.extend(taken_kept(views, record, take_in, r, &dir, vcs.as_ref()));
     }
     reported
+}
+
+/// What the replay `r` left behind of each branch stated landed, whose
+/// commits its restore point alone holds.
+fn taken_kept(
+    views: &crate::views::Views,
+    record: &crate::op_state::OwnerRecord,
+    take_in: &crate::op_state::TakeInRecord,
+    r: &crate::op_state::Rebasing,
+    dir: &std::path::Path,
+    vcs: &dyn crate::vcs::Vcs,
+) -> Vec<crate::op_state::LandingReport> {
+    let Some(recorded) = &take_in.one_run else {
+        return Vec::new();
+    };
+    let Some(backup) = kept_at(vcs, views, dir, &r.branch, &r.from, None) else {
+        return Vec::new();
+    };
+    let key = crate::alignment::took_in_key(&r.repo, &record.project);
+    recorded
+        .left_behind_as_landed(&key, vcs, views, dir, &r.from, &r.onto)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|taken| crate::op_state::LandingReport::TakenKept {
+            repo: r.repo.clone(),
+            taken,
+            was: r.from.clone(),
+            backup: backup.clone(),
+        })
+        .collect()
 }
 
 /// The `rebased` restore points `record`'s op kept, one of each branch a step of

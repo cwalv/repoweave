@@ -1,5 +1,5 @@
 //! Took-in records and dependents, as a review of them probed: a one-run
-//! target records nothing, land and sync judge a dependent alike, a dependent
+//! target records no took-in record, land and sync judge a dependent alike, a dependent
 //! takes nothing in from a branch an operation is rewriting, declaring a
 //! parent is judged, and a reopened seat keeps what it took in.
 
@@ -88,11 +88,12 @@ fn a_one_run_land_target_then_more_work_keeps_all_of_it() {
 }
 
 /// w1 takes in a sibling w0 for one run with `sync --target`, w0 having
-/// changed an entry of `rwv.toml`; main moves; a plain sync. The project
-/// commits w1 took from w0 stay, as git's `rebase main` keeps them: the
-/// one-run take-in recorded nothing that would make them read as taken in.
+/// changed an entry of `rwv.toml`; main moves. The plain sync refuses while
+/// w0 has not landed into main, having recorded nothing that would make w0's
+/// project commit read as taken in from main; the merge of main it offers
+/// keeps the entry w1 took from w0, and w1's own commit.
 #[test]
-fn a_one_run_sync_target_records_nothing_and_the_next_sync_keeps_what_it_took() {
+fn a_one_run_sync_target_records_nothing_and_the_next_sync_waits_for_what_it_took() {
     let mut steps = vec![linear(), create("w0")];
     steps.push(
         Step::rwv(
@@ -111,15 +112,23 @@ fn a_one_run_sync_target_records_nothing_and_the_next_sync_keeps_what_it_took() 
     steps.extend(main_moves_app("main-app"));
     steps.extend([
         Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::refuses(Repo::Proj, State::PinTakenForOneRun))
+            .claim(Claim::OutputLacks("carrying its own commits beyond it"))
+            .claim(Claim::LocalStateUnchanged(ww("w1"))),
+        Step::rwv_printed_exactly(&ww("w1"), "rwv sync --from main")
             .expect(Exit::Succeeds)
-            .may_rewrite(&[Repo::App, Repo::Proj])
-            .claim(Claim::OutputLacks("carrying its own commits beyond it")),
+            .may_rewrite(&[Repo::Proj]),
         Step::git(&ww("w1"), Repo::Proj, &["show", "HEAD:rwv.toml"])
             .claim(Claim::OutputContains("recurse-submodules = false")),
         Step::git(&ww("w1"), Repo::App, &["log", "--format=%s"])
-            .claim(Claim::OutputContains("w1-app")),
+            .claim(Claim::OutputContains("w1-app"))
+            .claim(Claim::OutputContains("main-app")),
     ]);
-    runner::run(scenario("a one-run sync --target, then sync", steps)).assert_fully_decided_green();
+    runner::run(scenario(
+        "a one-run sync --target, then sync, then the merge it offers",
+        steps,
+    ))
+    .assert_fully_decided_green();
 }
 
 fn left_child() -> Vec<Step> {
@@ -376,9 +385,9 @@ fn declaring_a_parent_its_child_holds_unlanded_work_of_refuses() {
 
 /// `sync --target <X>` for one run takes `X` into every repo it moves, as
 /// `land --target` lands into `X`'s receiving branches: w1's `app` takes in
-/// w0's commit with the project repo, and its lock pins what `app` holds; a
-/// later plain sync from the recorded target keeps both, as git's `rebase
-/// main` would.
+/// w0's commit with the project repo, and its lock pins what `app` holds. A
+/// later plain sync from the recorded target refuses until w0 lands there,
+/// naming w0's commit, and then keeps w1's own commit on what w0 landed.
 #[test]
 fn a_one_run_sync_target_takes_its_members_in_too() {
     let mut steps = vec![linear(), create("w0")];
@@ -398,6 +407,13 @@ fn a_one_run_sync_target_takes_its_members_in_too() {
     ]);
     steps.extend(main_moves_app("main-app"));
     steps.extend([
+        Step::rwv(&ww("w1"), &["sync"])
+            .expect(Exit::refuses(Repo::App, State::PinTakenForOneRun))
+            .claim(Claim::OutputContains("w0-app"))
+            .claim(Claim::LocalStateUnchanged(ww("w1"))),
+        Step::rwv(&ww("w0"), &["land"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
         Step::rwv(&ww("w1"), &["sync"])
             .expect(Exit::Succeeds)
             .may_rewrite(&[Repo::App, Repo::Proj]),

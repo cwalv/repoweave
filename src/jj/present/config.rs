@@ -189,6 +189,23 @@ pub(in crate::jj) fn set_local(common_dir: &Path, key: &str, value: &str) -> Res
     })
 }
 
+/// The clone `repo` is of, where its own settings say it has no working copy
+/// and it keeps its repository where one with a working copy does.
+pub(in crate::jj) fn marked_bare(repo: &gix::Repository) -> Option<PathBuf> {
+    let home = match repo.common_dir().file_name()? == crate::git::GIT_DIR_ENTRY_NAME {
+        true => repo.common_dir().parent()?,
+        false => return None,
+    };
+    let marked = repo.config_snapshot().boolean("core.bare") == Some(true);
+    (marked && is_set_locally(repo, "core.bare")).then(|| home.to_path_buf())
+}
+
+/// Record that the clone keeping its repository in `common_dir` has a working
+/// copy.
+pub(in crate::jj) fn mark_not_bare(common_dir: &Path) -> Result<(), VcsError> {
+    set_local(common_dir, "core.bare", "false")
+}
+
 /// The file git's settings for `dir` are read from that does not parse: the
 /// error gix gives names none.
 pub(in crate::jj) fn unreadable_file(dir: &Path) -> Option<PathBuf> {

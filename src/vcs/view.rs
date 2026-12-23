@@ -60,7 +60,8 @@ pub enum Standing {
     /// stands, so the files provably equal that commit.
     Current { recorded: bool },
     /// The files were last brought to `files_at`; the branch moved since by a
-    /// move the checkout did not make.
+    /// move that wrote none of them: one made from another checkout, or a
+    /// bare ref write in this one.
     Behind { files_at: CommitId },
     /// No entry, and tracked edits stand: they cannot be told from a past
     /// move's residue.
@@ -105,6 +106,10 @@ impl Edit {
     /// of it yet.
     pub fn intended_only(&self) -> bool {
         self.kind == EditKind::Added && !self.next_commit
+    }
+
+    pub fn is_tracked(&self) -> bool {
+        self.kind != EditKind::Untracked
     }
 }
 
@@ -373,6 +378,38 @@ impl CheckoutView {
         self.on.head(dir)
     }
 
+    /// The VCS operation the checkout is stopped in.
+    pub fn mid_operation(&self) -> Option<MidOperation> {
+        self.stopped.as_ref()?.kind.mid_operation()
+    }
+
+    /// [`CheckoutView::mid_operation`] where it has a conflict-resume path.
+    pub fn stopped_in_conflict(&self) -> Option<ConflictOp> {
+        self.mid_operation().and_then(MidOperation::conflict)
+    }
+
+    /// Whether a write of a carry was cut short here.
+    pub fn carry_cut_short(&self) -> bool {
+        self.interrupted
+            .as_ref()
+            .is_some_and(|i| i.operation == Operation::Carry)
+    }
+
+    /// Whether a carry holds the checkout off its branch: set back, or cut
+    /// short part-way.
+    pub fn carry_holds(&self) -> bool {
+        super::SetBack::of(self).is_some() || self.carry_cut_short()
+    }
+
+    /// Whether a carry stopped on a hold its `resume` carries on from: the
+    /// branch moved again with conflicts standing, gone, or checked out
+    /// elsewhere.
+    pub fn carry_resumes(&self) -> bool {
+        self.stopped.as_ref().is_some_and(|s| {
+            s.kind == StoppedKind::Carry && !matches!(s.hold, None | Some(Hold::SetBack))
+        })
+    }
+
     /// Every edit the VCS compares and reports: a path it is told not to
     /// compare is left out, since nothing says whether it differs.
     pub fn reported(&self) -> impl Iterator<Item = &Edit> {
@@ -419,7 +456,7 @@ impl CheckoutView {
         }
         Ok(self
             .reported()
-            .filter(|edit| edit.kind != EditKind::Untracked)
+            .filter(|edit| edit.is_tracked())
             .map(|edit| {
                 let index = match edit.next_commit || edit.intended_only() {
                     true => Holds::Other,
@@ -450,7 +487,7 @@ impl CheckoutView {
     /// [`CheckoutView::reported_paths`] less untracked files.
     pub fn tracked_paths(&self) -> Vec<String> {
         self.reported()
-            .filter(|edit| edit.kind != EditKind::Untracked)
+            .filter(|edit| edit.is_tracked())
             .map(|edit| edit.path.clone())
             .collect()
     }

@@ -382,6 +382,14 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("fetch")
     }
 
+    fn take_tags(
+        &self,
+        _claim: &crate::fetch_claim::FetchClaim,
+        _tags: &[crate::vcs::MovedTag],
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("take_tags")
+    }
+
     fn drop_unclaimed(
         &self,
         _unclaimed: &crate::vcs::Unclaimed,
@@ -617,6 +625,10 @@ impl Vcs for FakeVcs {
     fn open(&self, dir: &Path) -> Result<crate::vcs::Checkout, VcsError> {
         self.enter(VcsCall::Open)?;
         Err(VcsError::not_a_checkout(dir.to_path_buf()))
+    }
+
+    fn mend_marked_bare(&self, _dir: &Path) -> Result<(), VcsError> {
+        unsupported("mend_marked_bare")
     }
 
     /// Every path is a store, holding the branches put under it; its history
@@ -915,7 +927,7 @@ mod tests {
         fn plan(
             &mut self,
             _dest: &Path,
-            _wanted: &[&TrackedFile],
+            _wanted: &[&ShareableFile],
             _placing: crate::vcs::Placing,
             _holding: &crate::vcs::Holding<'_>,
         ) {

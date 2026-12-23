@@ -521,7 +521,7 @@ fn finish_create(
         GitVcs::run(Argv::from(["worktree", "unlock"]).path(&dir_arg), run_in)?;
     }
     bracket.unmark()?;
-    Ok(LinkedRecovered::Finished { kept })
+    Ok(LinkedRecovered::Finished { kept, held: None })
 }
 
 fn finish_remove(
@@ -532,8 +532,9 @@ fn finish_remove(
     k: Option<&CommitId>,
 ) -> Result<LinkedRecovered, VcsError> {
     let Some(record) = registered(run_in, dir)? else {
+        let held = held_by_remove(run_in, marker, k)?;
         bracket.unmark()?;
-        return Ok(LinkedRecovered::Finished { kept: None });
+        return Ok(LinkedRecovered::Finished { kept: None, held });
     };
     let linked = store_path_in(dir).exists();
     let mut kept: Option<Backup> = None;
@@ -585,8 +586,27 @@ fn finish_remove(
             run_in,
         )?;
     }
+    let held = held_by_remove(run_in, marker, k)?;
     bracket.unmark()?;
-    Ok(LinkedRecovered::Finished { kept })
+    Ok(LinkedRecovered::Finished { kept, held })
+}
+
+/// The restore point the remove `marker` records had made at `k`.
+fn held_by_remove(
+    run_in: &Path,
+    marker: &Marker,
+    k: Option<&CommitId>,
+) -> Result<Option<Box<Backup>>, VcsError> {
+    k.map(|k| {
+        GitVcs::write_backup_ref(
+            run_in,
+            &source_of(marker.start.on.as_ref()),
+            &ResolvedRevisionId::from(k.clone()),
+            None,
+        )
+        .map(Box::new)
+    })
+    .transpose()
 }
 
 pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Repaired, VcsError> {

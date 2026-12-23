@@ -20,7 +20,10 @@ pub(in crate::jj) fn open(repo: &gix::Repository) -> Result<File, VcsError> {
             repo.index_path(),
         ));
     }
-    let mut index = repo.open_index().or_failed("read the index")?;
+    let mut index = repo.open_index().or_failed(&format!(
+        "read the index of {}",
+        repo.workdir().unwrap_or(repo.git_dir()).display()
+    ))?;
     open_out(repo, &mut index)?;
     if crate::engine::only_reads() {
         super::sparse::mark_in(repo, &mut index)?;

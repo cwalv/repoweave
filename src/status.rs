@@ -1,12 +1,12 @@
 //! `rwv status` — per-repo state of the CWD workspace.
 
 use crate::alignment::{Accounting, Aligner, Member, ProjectStanding};
-use crate::diagnosis::DriftAsFound;
 use crate::manifest::{Project, ProjectName, Role};
 use crate::op_state;
 use crate::parallel::OutputMode;
 use crate::path_spelling::WirePath;
 use crate::selector::RepoFilter;
+use crate::uncommitted::{DriftAsFound, DriftReading, JudgedCheckout};
 use crate::vcs::{vcs_for, CommitId, MidOperation, ResolvedRevisionId, Vcs};
 use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
@@ -108,6 +108,8 @@ pub enum Reading {
     RecordChange,
     /// Where a member stands against what its project expects.
     MemberAlignment,
+    /// What a member's checkout holds uncommitted.
+    MemberEdits,
     /// A member's local branches.
     MemberBranches,
     /// A member's pin against its checkout.
@@ -122,6 +124,12 @@ impl UnreadReading {
             error: format!("{e:#}"),
         }
     }
+}
+
+fn edits_unread(repo: &crate::manifest::RepoPath, e: crate::vcs::VcsError) -> UnreadReading {
+    let e = e.into();
+    eprintln!("rwv status: {repo}: could not read what it holds uncommitted: {e:#}");
+    UnreadReading::new(repo, Reading::MemberEdits, &e)
 }
 
 /// A checkout another process is writing (`busy`), an rwv write was cut
@@ -261,6 +269,9 @@ pub enum LockRelation {
     /// Repair: `git fetch` in that clone to materialize the missing object;
     /// `rwv update` does not fetch into a clone that is present.
     Unreachable,
+    /// The clone holds a working copy and its repository is recorded as having
+    /// none, so it cannot be read. Repair: `rwv doctor --fix`.
+    NoWorkingCopy,
 }
 
 impl std::fmt::Display for LockRelation {
@@ -334,7 +345,7 @@ impl EditCounts {
         vcs: &dyn Vcs,
         views: &crate::views::Views,
         repo_abs: &Path,
-        moved: Option<&crate::check::DriftReading>,
+        moved: Option<&DriftReading>,
     ) -> Self {
         let Ok(view) = views.checkout(vcs, repo_abs) else {
             return Self::default();
@@ -510,7 +521,7 @@ pub fn run_status(
     let mut operator_branches: Vec<OperatorBranch> = Vec::new();
     let mut unsurfaced = false;
     let mut unread: Vec<UnreadReading> = Vec::new();
-    let mut moved: BTreeMap<PathBuf, crate::check::DriftReading> = BTreeMap::new();
+    let mut moved: BTreeMap<PathBuf, DriftReading> = BTreeMap::new();
 
     for pname in project_names_for_ctx(ctx) {
         let project_dir = project_dir(&workspace_dir, &pname);
@@ -655,29 +666,24 @@ pub fn run_status(
                 continue;
             }
 
-            if let Err(e) = views
-                .checkout(&*vcs, &repo_abs)
-                .map_err(anyhow::Error::from)
-            {
-                eprintln!("rwv status: {repo_path}: could not judge its alignment: {e:#}");
-                unread.push(UnreadReading::new(repo_path, Reading::MemberAlignment, &e));
-                let tip = views.named_head(&*vcs, &repo_abs).ok();
-                let pin = lock
+            if let Err(e) = views.handle(vcs.as_ref(), &repo_abs) {
+                let relation = match e.is_marked_bare() {
+                    true => LockRelation::NoWorkingCopy,
+                    false => {
+                        unread.push(edits_unread(repo_path, e));
+                        LockRelation::Unknown
+                    }
+                };
+                let raw_lock_sha = lock
                     .as_ref()
-                    .and_then(|(_, resolved)| resolved.get_entry(repo_path))
-                    .map(|e| e.version.clone());
+                    .and_then(|(raw, _)| raw.get_entry(repo_path))
+                    .map(|e| e.version.as_str().to_owned());
                 entries.push(RepoStatus {
                     path: repo_path.to_string(),
-                    branch: checkout_branch(vcs.as_ref(), views, &repo_abs),
-                    relation: match &tip {
-                        Some(_) => compute_relation(vcs.as_ref(), views, &repo_abs, &tip, &pin),
-                        None => LockRelation::Unknown,
-                    },
-                    tip: tip.map(|r| r.display_str().to_owned()),
-                    lock_sha: pin.map(|r| r.display_str().to_owned()).or_else(|| {
-                        let (raw, _) = lock.as_ref()?;
-                        Some(raw.get_entry(repo_path)?.version.as_str().to_owned())
-                    }),
+                    branch: None,
+                    tip: None,
+                    lock_sha: raw_lock_sha,
+                    relation,
                     mid_op: None,
                     edits: EditCounts::default(),
                     role: entry.role,
@@ -686,31 +692,40 @@ pub fn run_status(
                     absolute_path: WirePath::of(&repo_abs),
                     parent: recorded_parent.as_ref().map(|parent_path| ParentInfo {
                         path: WirePath::of(parent_path),
-                        tip: parent_tip(
-                            &*vcs,
-                            views,
-                            &repo_abs,
-                            &parent_path.join(repo_path.as_path()),
-                        ),
+                        tip: None,
                     }),
                 });
                 continue;
             }
-            let set_back = crate::vcs::carry_holds(&*vcs, views, &repo_abs);
-            let mid_operation = views.mid_operation(&*vcs, &repo_abs).is_some();
-            let drift = (!mid_operation && !set_back)
-                .then(|| {
-                    crate::diagnosis::drift_as_found(vcs.as_ref(), views, repo_path, &repo_abs)
-                })
-                .flatten();
-            let held = match drift {
-                Some(DriftAsFound::Held(held)) => Some(held),
-                Some(DriftAsFound::Refreshable(reading)) => {
-                    moved.insert(repo_abs.clone(), reading);
+
+            let seen = match views.checkout(&*vcs, &repo_abs) {
+                Ok(seen) => Some(seen),
+                Err(e) => {
+                    unread.push(edits_unread(repo_path, e));
                     None
                 }
-                None => None,
             };
+            let mid_op = seen.as_ref().and_then(|seen| seen.mid_operation());
+            let at = JudgedCheckout::here(repo_path, &repo_abs);
+            let held = seen.and_then(|_| {
+                let stopped = at.held_by_operation(&*vcs, views);
+                let found = stopped.and_then(|stopped| match stopped {
+                    Some(stopped) => Ok(Some(DriftAsFound::Held(stopped))),
+                    None => at.drift_as_found(&*vcs, views),
+                });
+                match found {
+                    Ok(Some(DriftAsFound::Held(held))) => Some(Some(held)),
+                    Ok(Some(DriftAsFound::Refreshable(reading))) => {
+                        moved.insert(repo_abs.clone(), reading);
+                        Some(None)
+                    }
+                    Ok(None) => Some(None),
+                    Err(e) => {
+                        unread.push(edits_unread(repo_path, e));
+                        None
+                    }
+                }
+            });
 
             // Clone dir exists — check whether the locked SHA is unreachable
             // in the local object store.  `resolve_versions` puts such entries
@@ -724,8 +739,6 @@ pub fn run_status(
                 let branch = checkout_branch(vcs.as_ref(), views, &repo_abs);
 
                 let tip = views.named_head(&*vcs, &repo_abs).ok();
-
-                let mid_op = views.mid_operation(&*vcs, &repo_abs);
 
                 judged.add(
                     crate::diagnosis::State::PinUnreachable
@@ -773,30 +786,10 @@ pub fn run_status(
             {
                 judged.add(line);
             }
-            let drift_holds = held.is_some();
-            if let Some(held) = held {
-                judged.add(held.member().checkout(&repo_abs).judge(vcs.as_ref()));
-            } else if mid_operation {
-                judged.extend(crate::diagnosis::judge_edits(
-                    vcs.as_ref(),
-                    views,
-                    repo_path,
-                    &repo_abs,
-                    Vec::new(),
-                    None,
-                ));
-            } else if set_back {
-                if let Some(line) = crate::diagnosis::judge_edits(
-                    vcs.as_ref(),
-                    views,
-                    repo_path,
-                    &repo_abs,
-                    Vec::new(),
-                    None,
-                ) {
-                    judged.add(line);
-                }
-            } else if let Some(aligner) = &aligner {
+            let free = matches!(held, Some(None));
+            if let Some(held) = held.flatten() {
+                judged.add(held.member().judge(vcs.as_ref()));
+            } else if let Some(aligner) = aligner.as_ref().filter(|_| free) {
                 let member = Member {
                     path: repo_path,
                     entry,
@@ -829,10 +822,7 @@ pub fn run_status(
                 .map(|e| e.version.clone());
 
             let relation = compute_relation(vcs.as_ref(), views, &repo_abs, &tip, &lock_sha);
-            if let Some(head) = tip
-                .as_ref()
-                .filter(|_| !set_back && !mid_operation && !drift_holds)
-            {
+            if let Some(head) = tip.as_ref().filter(|_| free) {
                 let judging = match &lock_sha {
                     None => Some(
                         crate::diagnosis::State::PinNone
@@ -931,8 +921,6 @@ pub fn run_status(
                 judged.extend(judging);
             }
 
-            let mid_op = views.mid_operation(&*vcs, &repo_abs);
-
             let parent = recorded_parent.as_ref().map(|parent_path| ParentInfo {
                 path: WirePath::of(parent_path),
                 tip: parent_tip(
@@ -985,12 +973,10 @@ pub fn run_status(
     for pname in project_names_for_ctx(ctx) {
         let dir = project_dir(&workspace_dir, &pname);
         let vcs = crate::vcs::project_vcs();
-        if let Some(DriftAsFound::Refreshable(reading)) = crate::diagnosis::drift_as_found(
-            vcs.as_ref(),
-            views,
-            crate::workspace::project_rel_path(&pname),
-            &dir,
-        ) {
+        let project = JudgedCheckout::here(crate::workspace::project_rel_path(&pname), &dir);
+        if let Ok(Some(DriftAsFound::Refreshable(reading))) =
+            project.drift_as_found(vcs.as_ref(), views)
+        {
             moved.insert(dir.clone(), reading);
         }
         held_dirs.push(dir);
@@ -1062,7 +1048,7 @@ pub fn run_status(
     {
         if let Some(project) = ctx.active_project() {
             let dir = project_dir(owner.owner_workspace.as_path(), project);
-            judged.add(crate::diagnosis::judge_settle_stop(
+            judged.add(crate::uncommitted::judge_settle_stop(
                 crate::vcs::project_vcs().as_ref(),
                 crate::workspace::project_rel_path(project),
                 &dir,
@@ -1156,6 +1142,14 @@ pub fn run_status(
             .any(|entry| entry.relation == LockRelation::Missing)
         {
             next.push("next: bring up the checkouts marked [missing]: rwv update");
+        }
+        if entries
+            .iter()
+            .any(|entry| entry.relation == LockRelation::NoWorkingCopy)
+        {
+            next.push(
+                "next: record that the clones marked [no-working-copy] have one: rwv doctor --fix",
+            );
         }
         if unsurfaced {
             next.push("next: put back the weave-root links the project declares: rwv doctor --fix");

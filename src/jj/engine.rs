@@ -130,8 +130,10 @@ fn import_options() -> GitImportOptions {
 
 /// The checkout the store of `repo` lives in, which holds jj's own store.
 pub(super) fn home_of(repo: &gix::Repository) -> Result<PathBuf, VcsError> {
-    home_unless_bare(repo)?
-        .ok_or_else(|| failed("open the store's own checkout", "the store is bare"))
+    home_unless_bare(repo)?.ok_or_else(|| match config::marked_bare(repo) {
+        Some(home) => VcsError::marked_bare(home),
+        None => failed("open the store's own checkout", "the store is bare"),
+    })
 }
 
 /// [`home_of`]. A store that sits apart from its checkout does not name it:

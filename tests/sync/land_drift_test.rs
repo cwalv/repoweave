@@ -3901,9 +3901,9 @@ fn has_nb(repo: &Path) -> bool {
 
 /// `rwv branch rename` and `rwv branch create` over a member whose branch
 /// moved under it: the drift is refreshed before any branch is renamed or
-/// switched, so the checkout stands at the moved tip, renamed where the
-/// rename goes ahead. (The create refuses this fixture's member for its
-/// alignment, after the refresh.)
+/// switched, and with it gone the member holds nothing back: a rename leaves
+/// the checkout at the moved tip, and a create leaves that tip on the branch
+/// it switches the member from.
 #[test]
 fn renaming_or_creating_a_branch_refreshes_a_member_left_behind_first() {
     for verb in [RENAME, CREATE] {
@@ -3915,14 +3915,21 @@ fn renaming_or_creating_a_branch_refreshes_a_member_left_behind_first() {
         let out = common::cli::run(&verb, &f.ww);
 
         let said = common::cli::describe(&out);
-        assert_eq!(out.status.success(), verb == RENAME, "{verb:?}:\n{said}");
+        assert!(out.status.success(), "{verb:?}:\n{said}");
         assert!(said.contains("refreshed drift"), "{verb:?}:\n{said}");
-        assert_eq!(common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]), moved);
         assert_eq!(
             common::git_in(&f.ww_lib, &["status", "--porcelain"]),
             "",
             "{verb:?}:\n{said}"
         );
+        if verb == CREATE {
+            assert_eq!(
+                common::git_in(&f.ww_lib, &["rev-parse", "ww/project"]),
+                moved
+            );
+            continue;
+        }
+        assert_eq!(common::git_in(&f.ww_lib, &["rev-parse", "HEAD"]), moved);
         assert_eq!(
             read(&f.ww_lib.join("notes.txt")).as_deref(),
             Some("three\n")

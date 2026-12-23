@@ -123,11 +123,13 @@ fn corpus() -> Vec<CheckViolation> {
             workweave: Some(workweave()),
             repo: repo(),
             kind: RecordDriftKind::SafeToFix,
+            moved: Some(common::doctor_corpus::moved_under()),
         },
         CheckViolation::WorkingTreeDrift {
             workweave: None,
             repo: repo(),
             kind: WorkingTreeDriftKind::LiveEdits,
+            moved: None,
         },
         CheckViolation::WeaveRootIdentityConflict {
             root: PathBuf::from("/ws"),

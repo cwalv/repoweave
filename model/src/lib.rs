@@ -18,6 +18,7 @@ pub mod integrate;
 pub mod linked;
 pub mod member_move;
 pub mod migrate;
+pub mod one_run;
 pub mod partial_abort;
 pub mod recovers;
 pub mod restore;

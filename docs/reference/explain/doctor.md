@@ -24,6 +24,25 @@ a closed enum (`CheckViolation`) is reduced to violations. Each variant has
 a stable kebab-case `kind` tag — agents key off `kind` to dispatch
 follow-up actions.
 
+## What a run reads of a checkout
+
+Of each member checkout it reads, doctor reads what the VCS records of the
+checkout and the metadata of its tracked files: the size and timestamps the
+VCS recorded for each file, the walk over them its own status makes, and each
+tracked file's permissions. It reads no tracked file's bytes or attributes, so
+a run costs what the VCS's status in each checkout would.
+
+Edits are read as the VCS's status reads them, from the size and timestamps
+it recorded for each file. A file whose bytes changed while its size and
+timestamps did not reads as unchanged to doctor, as it does to the VCS: on a
+filesystem with coarse or unreliable timestamps, with the VCS told not to
+trust a file's change time (git: `core.trustctime=false`), or after a tool
+that restores timestamps (`rsync -t`, `cp -p`, `touch -r`). The recovery is
+the VCS's own: have it forget what it recorded of each file while keeping
+what the next commit records, so it compares every file's bytes again, then
+run doctor. It touches no file in the working tree (git:
+`git ls-files -s -z | git update-index -z --index-info` in the member).
+
 ## Invocation
 
 ```
@@ -309,7 +328,7 @@ run with no finding to show says so on stderr: `doctor: no findings`. Under `--j
 ```
 
 The `$schema` URL points to the committed schema artifact. Variants are
-discriminated by the `kind` tag — `abandoned-trash`, `alignment`, `cargo-patch-shadowing`, `cargo-version-skew`, `checkout-busy`, `checkout-interrupted`, `checkout-unrecorded-clean`, `claim-holder-unreachable`, `claim-owner-unreachable`, `claim-unopenable`, `claim-unreadable`, `clone-topology`, `confusable-siblings`, `dangling-active-project`, `dangling-reference`, `dead-op-lease`, `ended-outside-record`, `head-unreadable`, `history-disagreement`, `ignored-manifest-key`, `interrupted-checkout-write`, `listed-known-key`, `lock-merge-driver-unreadable`, `member-permissions`, `missing-canonical-clone`, `missing-lock-merge-driver`, `op-stopped`, `orphaned-clone`, `orphaned-record`, `orphaned-starting-state`, `phantom-merge-driver`, `pin`, `projectless-dir`, `projects-dir-unreadable`, `provenance`, `record-drift`, `role-disagreement`, `stale-checkout-registration`, `unanchored-restore-point`, `uninitialized-submodule`, `unknown-segment-clone`, `unmigrated`, `unnameable-project`, `unparseable-project`, `unreadable-active-project`, `unreadable-holder`, `unreadable-op-record`, `unreadable-owned-state`, `unreadable-workweave-index`, `unrecognized-starting-state-ref`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`.
+discriminated by the `kind` tag — `abandoned-trash`, `alignment`, `cargo-patch-shadowing`, `cargo-version-skew`, `checkout-busy`, `checkout-interrupted`, `checkout-unrecorded-clean`, `claim-holder-unreachable`, `claim-owner-unreachable`, `claim-unopenable`, `claim-unreadable`, `clone-topology`, `confusable-siblings`, `dangling-active-project`, `dangling-reference`, `dead-op-lease`, `ended-outside-record`, `head-unreadable`, `history-disagreement`, `ignored-manifest-key`, `interrupted-checkout-write`, `listed-known-key`, `lock-merge-driver-unreadable`, `marked-bare`, `member-permissions`, `missing-canonical-clone`, `missing-lock-merge-driver`, `op-stopped`, `orphaned-clone`, `orphaned-record`, `orphaned-starting-state`, `phantom-merge-driver`, `pin`, `projectless-dir`, `projects-dir-unreadable`, `provenance`, `record-drift`, `role-disagreement`, `stale-checkout-registration`, `unanchored-restore-point`, `uninitialized-submodule`, `unknown-segment-clone`, `unmigrated`, `unnameable-project`, `unparseable-project`, `unreadable-active-project`, `unreadable-holder`, `unreadable-op-record`, `unreadable-owned-state`, `unreadable-workweave-index`, `unrecognized-starting-state-ref`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`.
 Every per-repo variant carries `path` (manifest-relative) and
 `absolute_path` (fully resolved). Variants with subkinds
 (`alignment`, `checkout-busy`, `checkout-interrupted`, `clone-topology`, `dead-op-lease`, `interrupted-checkout-write`, `member-permissions`, `missing-lock-merge-driver`, `orphaned-starting-state`, `pin`, `provenance`, `record-drift`, `stale-checkout-registration`, `uninitialized-submodule`, `unmigrated`, `unparseable-project`, `unreadable-workweave-index`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`) carry an additional `sub_kind` field.

@@ -482,6 +482,8 @@ fn refuse_flags_on_continue(command: Option<&Commands>) -> anyhow::Result<()> {
             from,
             target,
             reset_to_target,
+            taken_own,
+            taken_landed,
             history,
             json,
             jobs,
@@ -503,6 +505,8 @@ fn refuse_flags_on_continue(command: Option<&Commands>) -> anyhow::Result<()> {
                     (from.is_some(), "--from"),
                     (target.is_some(), "--target"),
                     (!reset_to_target.is_empty(), "--reset-to-target"),
+                    (!taken_own.is_empty(), "--taken-own"),
+                    (!taken_landed.is_empty(), "--taken-landed"),
                     (history.is_some(), "--history"),
                     (jobs.is_some(), "-j"),
                 ],
@@ -510,6 +514,7 @@ fn refuse_flags_on_continue(command: Option<&Commands>) -> anyhow::Result<()> {
         }
         Some(Commands::Land {
             target,
+            taken_own,
             history,
             retire,
             jobs,
@@ -520,6 +525,7 @@ fn refuse_flags_on_continue(command: Option<&Commands>) -> anyhow::Result<()> {
             "landing",
             vec![
                 (target.is_some(), "--target"),
+                (!taken_own.is_empty(), "--taken-own"),
                 (history.is_some(), "--history"),
                 (*retire, "--retire"),
                 (jobs.is_some(), "-j"),
@@ -2298,6 +2304,8 @@ pub fn run() -> anyhow::Result<()> {
             from,
             target,
             reset_to_target,
+            taken_own,
+            taken_landed,
             history,
             json,
             jobs,
@@ -2322,6 +2330,10 @@ pub fn run() -> anyhow::Result<()> {
                     from,
                     target,
                     reset_to_target,
+                    stated: crate::one_run_take::Stated {
+                        own: taken_own,
+                        landed: taken_landed,
+                    },
                     history,
                     jobs: jobs.map_or(1, |n| crate::parallel::resolve_jobs(Some(n))),
                 })
@@ -2354,11 +2366,13 @@ pub fn run() -> anyhow::Result<()> {
             keep: _,
             target,
             allow_member_change,
+            taken_own,
             history,
             retire,
             json,
             jobs,
             project,
+            discard_unlanded,
             discard_unpublished,
             discard_unrecognized,
             do_continue,
@@ -2366,6 +2380,7 @@ pub fn run() -> anyhow::Result<()> {
             take_as_finished: _,
         }) => {
             for (flag, given) in [
+                ("--discard-unlanded", discard_unlanded),
                 ("--discard-unpublished", discard_unpublished),
                 ("--discard-unrecognized", discard_unrecognized),
             ] {
@@ -2385,6 +2400,7 @@ pub fn run() -> anyhow::Result<()> {
                     op: Box::new(op),
                     project_override,
                     allow_member_change,
+                    discard_unlanded: consent::DiscardUnlandedConsent::from_flag(discard_unlanded),
                     discard_unpublished: consent::DiscardUnpublishedConsent::from_flag(
                         discard_unpublished,
                     ),
@@ -2399,6 +2415,10 @@ pub fn run() -> anyhow::Result<()> {
                         &ctx,
                         target.as_deref(),
                         allow_member_change,
+                        crate::one_run_take::Stated {
+                            own: taken_own,
+                            landed: Vec::new(),
+                        },
                         retire,
                     )?),
                     history,

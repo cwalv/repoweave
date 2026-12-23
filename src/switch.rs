@@ -15,9 +15,10 @@ use crate::manifest::{LockFile, Manifest, ProjectName, RepoKey};
 use crate::names::{judge_feature_names, NameScan};
 use crate::records::{BranchName, Entry, Lookup, NameError, Record, Store, View, Write};
 use crate::refusal::{refusal, RefusalKind};
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
-    project_vcs, short_revision, vcs_for, On, RawRefName, RemoteTip, ResolvedRevisionId, Upstream,
-    Vcs, VcsError,
+    project_vcs, short_revision, vcs_for, Edit, On, RawRefName, RemoteTip, ResolvedRevisionId,
+    Upstream, Vcs, VcsError,
 };
 use crate::workspace::WorkspaceContext;
 
@@ -208,57 +209,42 @@ impl ProjectMove<'_> {
             )?,
             None => Vec::new(),
         };
-        let uncommitted = uncommitted_names(vcs, views, self.dir)?;
-        let files: Vec<String> = uncommitted
-            .iter()
-            .filter(|name| self.refused_files.contains(&name.as_str()))
-            .cloned()
-            .collect();
-        let mut dirty: Vec<String> = uncommitted
-            .into_iter()
-            .filter(|name| !files.contains(name))
-            .collect();
-        if let Some(to) = self.destination {
-            let from = views.head(vcs, self.dir)?;
-            let changed = views
-                .store_handle(vcs, self.dir)?
-                .history()
-                .changed_paths(from.id(), to.id())?;
-            let regenerable_path = |name: &String| regenerable.iter().any(|(p, _)| p == name);
-            dirty.retain(|name| changed.contains(name) && !regenerable_path(name));
-            let tracked = views
-                .checkout(vcs, self.dir)
-                .map(|view| view.tracked_paths())?;
-            let untracked: Vec<String> = views
-                .checkout(vcs, self.dir)
-                .map(|view| view.reported_paths())?
-                .into_iter()
-                .filter(|name| !tracked.contains(name))
-                .collect();
-            for path in &changed {
-                let overwritten = untracked.iter().any(|name| {
-                    name == path || (name.ends_with('/') && path.starts_with(name.as_str()))
-                });
-                if overwritten
-                    && !dirty.contains(path)
-                    && !files.contains(path)
-                    && !regenerable_path(path)
-                {
-                    dirty.push(path.clone());
-                }
+        let written = match self.destination {
+            Some(to) => {
+                let from = views.head(vcs, self.dir)?;
+                views
+                    .store_handle(vcs, self.dir)?
+                    .history()
+                    .changed_paths(from.id(), to.id())?
+                    .into_iter()
+                    .filter(|path| !regenerable.iter().any(|(kept, _)| kept == path))
+                    .collect()
             }
-        } else {
-            dirty.clear();
-        }
-        report.extend(crate::diagnosis::judge_edits(
+            None => Vec::new(),
+        };
+        let seen = views.checkout(vcs, self.dir)?;
+        let ignored = |name: &String| !seen.reported().any(|edit| edit.path == *name);
+        let files: Vec<String> = uncommitted_names(vcs, views, self.dir)?
+            .into_iter()
+            .filter(|name| {
+                self.refused_files.contains(&name.as_str())
+                    || (ignored(name) && written.contains(name))
+            })
+            .collect();
+        let overwritten = |edit: &Edit| {
+            !files.contains(&edit.path)
+                && written.iter().any(|path| {
+                    *path == edit.path
+                        || (edit.path.ends_with('/') && path.starts_with(edit.path.as_str()))
+                })
+        };
+        let held = JudgedCheckout::here(label(self.project), self.dir).held_by_edits(
             vcs,
             views,
-            label(self.project),
-            self.dir,
-            dirty,
-            None,
-        ));
-        if !files.is_empty() && !crate::vcs::carry_holds(vcs, views, self.dir) {
+            Counting::Where(&overwritten),
+        )?;
+        report.extend(held.map(|held| held.judge(vcs)));
+        if !files.is_empty() && !seen.carry_holds() {
             let choice = if self.detached {
                 ChoiceId::C30
             } else {
@@ -396,13 +382,11 @@ fn refused_move(
     dir: &Path,
     error: VcsError,
 ) -> anyhow::Error {
-    let dirty = views
-        .checkout(vcs, dir)
-        .map(|view| view.reported_paths())
-        .unwrap_or_default();
-    match crate::diagnosis::judge_edits(vcs, views, label(project), dir, dirty, None) {
-        Some(judged) => judged.refused(),
-        None => anyhow::Error::new(error),
+    let held =
+        JudgedCheckout::here(label(project), dir).held_by_edits(vcs, views, Counting::Reported);
+    match held {
+        Ok(Some(held)) => held.judge(vcs).refused(),
+        Ok(None) | Err(_) => anyhow::Error::new(error),
     }
 }
 
@@ -678,7 +662,7 @@ pub fn run_create(
     let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let views = &crate::views::Views::new();
     let (project, dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(views, &project, &dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     let mut report = Report::default();
@@ -1063,7 +1047,7 @@ pub(crate) fn localize_opened(
 pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
     let (project, dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(views, &project, &dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     views.finish_own_in(vcs, &dir, crate::vcs::Operation::Switch)?;

@@ -131,7 +131,8 @@ is the operator's, and is not stored).
 | `moving` | For `member-move`: the destination project and the repos it carries. Absent for every other verb |
 | `adopt` | For `adopt`: the plan, an `AdoptPlan` (in `src/adopt.rs`): the source weave, the projects, each member clone it moves with its backend, the members whose clone in this weave stands in for the incoming one, the workweaves it re-points, and the project each weave selected before it. Omitted for every other verb |
 | `merged` | The repos the op integrates by a merge commit (first parent the feature's, or the receiving tip's for a landing) rather than a rebase, as the target's `history` setting or a range holding a merge decided at plan time. Every other repo that still needs more than a fast-forward when the op acts, a `--continue` included, is judged again from the repository as it then stands: the setting recorded at the tip taken in, else the run's `--history`; a range now holding a merge is merged; a rebase refuses a declared branch and a dependent it cannot carry along, before anything is rewritten |
-| `carried_from` | For `sync`: the members whose own commits it carries across a branch rewritten under them, each with the base they begin after (the workspace's recorded `took_in`, else the lineage base), so a `--continue` replays the same range. Omitted while empty; absent reads as nothing carried |
+| `carried_from` | For `sync`: the repos whose own commits it carries across a branch rewritten under them, each with the base they begin after (the workspace's recorded `took_in`, or the commit a one-run take of a landed branch recorded where that is newer, else the lineage base), so a `--continue` replays the same range. Omitted while empty; absent reads as nothing carried |
+| `one_run` | For a `sync` of a branch that holds takes of others for one run or makes one, a `land` into a branch other than the record's target, and a `land --taken-own`: a `Recorded` (in `src/one_run_take.rs`): the op's branch, what `--taken-own` and `--taken-landed` stated, and the takes the branch held as the op began, which `rwv abort` puts back with every landing stamped on them, and every commit a replay made of what they landed, since. Omitted for every other op |
 | `dropping` | For `sync`: the members the source's entries lack, whose checkouts a prune may remove while the record stands, so each has a starting state filed and `--continue` and `rwv abort` read the same set. With the members that hold an `upstream_tips` entry, the only members a sync files one in. Omitted while empty; absent reads as nothing dropped |
 | `abort_begun` | Set by `rwv abort` before it moves anything. `--continue` refuses a record that holds it, so a refused or interrupted abort leaves an op only `rwv abort` takes up |
 | `retire_stopped` | The retire was judged and refused and the process that ran it ended, which lets `rwv abort` typed in the target's workspace take up a landing that released it there. A retire killed leaves it unset |
@@ -248,6 +249,7 @@ commit no branch reaches.
 | `dir` | The checkout's directory |
 | `kind` | `create` or `remove` |
 | `done` | Set once the write is seen through |
+| `kept` | For a `remove`: the restore points it kept of what the checkout held. Omitted while empty; absent reads as none |
 
 #### `ManifestStop`
 
@@ -266,7 +268,8 @@ the stops in [the phase machine](./sync-phase-machine.md#the-rwvtoml-stops).
 |---|---|
 | `branch` | The receiving branch in the target's workspace |
 | `tip` | That branch's tip as the landing read it |
-| `moves` | How the landing moves it: `"in-checkout"` (composed onto the tip, then fast-forwarded in the target workspace's checkout, which must be on that branch), `{"as-ref": {"create": ...}}` (composed, then moved as a ref no checkout holds, created at the tip first when `create`), `{"in-place": {"workspace": ...}}` (composed, then fast-forwarded in place in the clean checkout that workspace, neither the source nor the target's, has of the member, the landing holding a lease on that workspace until it releases the target and a savepoint of that checkout and of its receiving branch under `<id>-in-place`, from which abort restores the branch as a ref where the checkout has since gone or left it), `"enters"` (a member the target lacks: its branch created at the tip, its pin in the feature, nothing composed) or `{"follows": {"create": ...}}` (takes the tip, merging nothing, the branch not moved, and created at the tip first when `create`). Advance-target and `--continue` check and move each of these by its name, to the repo's relocked tip |
+| `moves` | How the landing moves it: `"in-checkout"` (composed onto the tip, then fast-forwarded in the target workspace's checkout, which must be on that branch), `{"as-ref": {"create": ...}}` (composed, then moved as a ref no checkout holds, created at the tip first when `create`), `{"in-place": {"workspace": ...}}` (composed, then fast-forwarded in place in the clean checkout that workspace, neither the source nor the target's, has of the member, the landing holding a lease on that workspace until it releases the target and a savepoint of that checkout and of its receiving branch under `<id>-in-place`, from which abort restores the branch as a ref where the checkout has since gone or left it), `"enters"` (a member the target lacks: its branch created at the tip, its pin in the feature, nothing composed) or `{"follows": {"create": ...}}` (takes the tip, merging nothing, the branch not moved, and created at the tip first when `create`). Advance-target and `--continue` check and move each of these by its name, to the repo's relocked tip, or to `pinned` |
+| `pinned` | The feature's pin of a member the target does not list, where the member's checkout is beyond it and the pin was put back by name: nothing is composed, and the branch fast-forwards to this commit. Omitted where there is none |
 
 #### `LeftBehind`
 
@@ -459,7 +462,8 @@ is what turns one that holds the last reference to its commits into a backup.
 
 A `linked` step is each create or remove of a linked checkout the op makes
 while its record stands (`LinkedWrite`: repo, store, checkout dir, `kind`
-create or remove, and `done`, set once the write is seen through),
+create or remove, `done`, set once the write is seen through, and `kept`,
+the restore points a remove kept),
 journaled before the write; the write's marker in the store's shared state
 carries the step's `RecordKey::Op`. The op's `--continue` and `rwv abort`
 first take up every marker keyed to the op (`finish_own_linked_writes`):
@@ -467,12 +471,17 @@ each is finished by the per-path rule and its step marked done. An abort
 then makes again every checkout a done removal took, the seat's project
 checkout first, then each member, on the workweave's branch where it
 stands; a member the restored manifest lists only once the abort has run
-is made after it (`remake_removed`). Abort removes a checkout the op made
+is made after it (`remake_removed`). A removed checkout abort cannot make
+again, such as one no manifest names, is named with the restore points in
+`kept`. Abort removes a checkout the op made
 in the target only where a done create of the op names it, never by the
-journaled `MakeInTarget` alone. A removal under the op's key refuses a
-checkout the op filed no savepoint of under `SavepointKey::Op` on the
-branch it stands on (`require_saved`), so abort's restore always has the
-checkout's pre-op state to put back. A marker with no key, or another op's, is
+journaled `MakeInTarget` alone. A removal under the op's key of the project
+checkout, or of a member the manifest names, refuses a checkout the op filed
+no savepoint of under `SavepointKey::Op` on the branch it stands on
+(`require_saved`), so abort's restore has that checkout's pre-op state to put
+back. A retire's removal of a linked checkout the manifest does not name files
+none: abort does not make it again, and what only it held is in the restore
+points its removal kept. A marker with no key, or another op's, is
 left for the write that meets it to refuse and for `rwv doctor` to report
 as `interrupted-checkout-write`.
 

@@ -124,7 +124,7 @@ pub fn run_set_enabled(
     )?;
     let (project, project_dir) = find_project(ctx)?;
     let views = &crate::views::Views::new();
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let mut manifest = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
@@ -201,7 +201,7 @@ pub fn run_swap(
     }
     let (project, project_dir) = find_project(ctx)?;
     let views = &crate::views::Views::new();
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let mut manifest = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
@@ -310,7 +310,7 @@ pub fn run_set(
         .map_or_else(|| "unset".to_owned(), |value| format!("= {value}"));
     let (project, project_dir) = find_project(ctx)?;
     let views = &crate::views::Views::new();
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let mut manifest = Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;

@@ -26,6 +26,7 @@ mod doc_claims_prime_test;
 mod doc_claims_push_test;
 mod doc_claims_remedy_arrival_test;
 mod doc_claims_run_across_repos;
+mod doc_claims_stat_recovery_test;
 mod doc_claims_status_test;
 mod doc_claims_unreadable_manifest_test;
 mod doc_claims_update_realignment_test;
