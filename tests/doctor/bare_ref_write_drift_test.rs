@@ -153,7 +153,10 @@ fn doctor_json_carries_where_the_files_stand_and_how_far_the_branch_moved() {
         ]
     );
 
-    rwv(&weave.root).args(["doctor", "--fix"]).assert();
+    rwv(&weave.root)
+        .args(["doctor", "--fix"])
+        .assert()
+        .success();
     caught_up(&weave);
     std::fs::write(weave.server.join("a.txt"), "edited\n").unwrap();
     common::git_in(&weave.server, &["add", "a.txt"]);
