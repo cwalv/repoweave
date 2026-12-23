@@ -1,6 +1,7 @@
 //! What `git status` would say, read in-process: staged against HEAD, files
 //! against staged, untracked files, unmerged paths and why.
 
+use super::filters::Converter;
 use super::index;
 use crate::jj::{failed, OrFailed};
 use crate::vcs::{CommitId, ConflictKind, Edit, EditKind, NotCompared, UncomparedPaths, VcsError};
@@ -55,7 +56,7 @@ pub(in crate::jj) fn edits(
         }
     }
     let mut untracked = Vec::new();
-    for (path, way) in files_against_index(repo)? {
+    for (path, way) in files_against_index(repo, &state)? {
         match way {
             None => untracked.push(path),
             Some(way) if !unmerged.contains_key(&path) => {
@@ -109,17 +110,48 @@ pub(in crate::jj) fn edits(
 
 /// Each path whose file differs from its entry, and each untracked file
 /// (`None`).
-fn files_against_index(repo: &gix::Repository) -> Result<Vec<(String, Option<Way>)>, VcsError> {
+fn files_against_index(
+    repo: &gix::Repository,
+    state: &gix::index::File,
+) -> Result<Vec<(String, Option<Way>)>, VcsError> {
     use gix::status::index_worktree::Item;
     use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
+    let mut converter = Converter::beside(repo, state)?;
+    let mut misread = Vec::new();
+    for entry in state.entries() {
+        let path = entry.path(state).to_string();
+        if matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE)
+            && converter.gix_misreads(&path)?
+        {
+            misread.push((path, entry));
+        }
+    }
+    let others = misread
+        .iter()
+        .map(|(path, _)| format!(":(top,exclude,literal){path}").into())
+        .collect::<Vec<_>>();
     let walk = repo
         .status(gix::progress::Discard)
         .or_failed("read the checkout")?
         .untracked_files(gix::status::UntrackedFiles::Files)
         .index_worktree_rewrites(None)
-        .into_index_worktree_iter(Vec::new())
+        .into_index_worktree_iter(others)
         .or_failed("read the checkout")?;
     let mut found = Vec::new();
+    for (path, entry) in misread {
+        let unread = Flags::SKIP_WORKTREE | Flags::ASSUME_VALID | Flags::INTENT_TO_ADD;
+        if entry.stage() == Stage::Unconflicted && !entry.flags.intersects(unread) {
+            found.extend(
+                converter
+                    .edited(&path, entry)?
+                    .map(|gone| match gone {
+                        true => Way::Removed,
+                        false => Way::Changed,
+                    })
+                    .map(|way| (path, Some(way))),
+            );
+        }
+    }
     for item in walk {
         match item.or_failed("read the checkout")? {
             Item::Modification {

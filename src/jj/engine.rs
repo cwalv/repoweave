@@ -1,7 +1,7 @@
 //! One jj session on a checkout: jj's state brought up to what git did since,
 //! one transaction, and the checkout brought to what the transaction made.
 
-use super::present::{config, dotjj, head, index, sparse};
+use super::present::{config, converting, dotjj, head, index, sparse};
 use super::records::Stored;
 use super::{failed, gix_at, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
@@ -89,9 +89,9 @@ fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError> {
     for (key, value) in [
         ("user.name", who.name.as_str()),
         ("user.email", who.email.as_str()),
-        ("operation.username", "rwv"),
+        ("operation.username", converting::OPERATOR),
         ("ui.conflict-marker-style", "git"),
-        ("working-copy.eol-conversion", config::eol_conversion(repo)),
+        ("working-copy.eol-conversion", "none"),
     ] {
         layer
             .set_value(key, value)
@@ -189,6 +189,7 @@ impl Session {
         refit::record_place(ws.repo_loader(), &name, dir)?;
         let repo = ws.load_at_head().block_on().or_failed("open jj's store")?;
         refit::renew_unheld_record(&mut ws, &repo, &git)?;
+        let healed = converting::heal(&mut ws, dir)?;
         let mut session = Self {
             git,
             repo,
@@ -196,7 +197,28 @@ impl Session {
             dir: dir.to_path_buf(),
         };
         session.take_in()?;
+        if healed {
+            session.sign_off()?;
+        }
         Ok(session)
+    }
+
+    /// Bring the checkout to an operation of rwv's, so that the next session
+    /// knows it as left by one.
+    fn sign_off(&mut self) -> Result<(), VcsError> {
+        const WHAT: &str = "take in what jj did";
+        self.repo = self
+            .transaction()
+            .commit(format!("rwv: {WHAT}"))
+            .block_on()
+            .or_failed(WHAT)?;
+        self.ws
+            .start_working_copy_mutation()
+            .block_on()
+            .or_failed(WHAT)?
+            .finish(self.repo.op_id().clone())
+            .block_on()
+            .or_failed(WHAT)
     }
 
     pub(super) fn dir(&self) -> &Path {
@@ -434,6 +456,7 @@ impl Session {
         if !in_the_way.is_empty() {
             return Err(VcsError::refused(&self.dir, Why::EditsHeld(in_the_way)));
         }
+        converting::prepare(&self.ws, &before.tree(), &carried)?;
         let index_from = index_entries(&self.git, files_at.as_ref())?;
         let outside = sparse::absent(&self.git)?;
 
@@ -643,6 +666,7 @@ impl Session {
             Some(at) => self.commit(at)?,
             None => self.repo.store().root_commit().block_on(),
         };
+        converting::prepare(&self.ws, &wc.tree(), &onto.tree())?;
         let mut tx = self.transaction();
         tx.repo_mut().record_abandoned_commit(&wc);
         let clean = tx
@@ -821,14 +845,12 @@ fn forget_gone(
 }
 
 fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, VcsError> {
+    let mut working_copies = default_working_copy_factories();
+    working_copies.insert("local".to_owned(), Box::new(converting::Factory));
     DefaultWorkspaceLoaderFactory
         .create(dir)
         .or_failed("open jj's workspace")?
-        .load(
-            settings,
-            &default_backend_factories(),
-            &default_working_copy_factories(),
-        )
+        .load(settings, &default_backend_factories(), &working_copies)
         .or_failed("open jj's workspace")
 }
 
