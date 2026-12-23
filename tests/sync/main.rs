@@ -24,6 +24,8 @@ mod e2e_two_workweaves_test;
 mod engine_choice_test;
 mod fetch_test;
 mod generated_file_tracked_by_target_test;
+#[cfg(feature = "jj-engine")]
+mod jj_commit_on_no_branch_test;
 mod keyless_recovery_test;
 mod land_abort_abandon_test;
 mod land_continue_moved_test;

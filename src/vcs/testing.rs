@@ -270,6 +270,13 @@ impl crate::vcs::StoreOps for FakeStore {
         Ok(view)
     }
 
+    fn listed_beyond(
+        &self,
+        _held: &[crate::vcs::CommitId],
+    ) -> Result<Vec<crate::vcs::ListedCommit>, VcsError> {
+        unsupported("listed_beyond")
+    }
+
     fn move_branch(&self, m: crate::vcs::BranchMove) -> Result<crate::vcs::Effect, VcsError> {
         let crate::vcs::BranchMove::Gone(proof) = m else {
             unsupported("move_branch to a tip")

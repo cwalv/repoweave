@@ -52,8 +52,8 @@ pub use integrate::{
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
 pub use reach::{
-    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote,
-    refs_unreachable_from, stray_commits, summaries, unpushed_on, unpushed_on_each,
+    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote, stray_commits,
+    summaries, unpushed_on, unpushed_on_each, unreachable_from,
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{
@@ -1449,7 +1449,18 @@ pub enum HeldKind {
     CheckedOut,
     /// A ref in rwv's namespace that no key or restore point names.
     Unclaimed,
+    /// A commit no ref holds, which the VCS lists to its user all the same.
+    Listed,
     Other,
+}
+
+/// A commit the VCS lists to its user though no ref holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedCommit {
+    pub id: CommitId,
+    /// The name the VCS lists it by, beside its id.
+    pub listed_as: String,
+    pub subject: String,
 }
 
 impl fmt::Display for HeldAlone {
@@ -1463,6 +1474,7 @@ impl fmt::Display for HeldAlone {
             HeldKind::SetAsideEdits => f.write_str("edits set aside"),
             HeldKind::Savepoint => write!(f, "an operation's starting state {name}"),
             HeldKind::CheckedOut => write!(f, "the checked-out commit {name}"),
+            HeldKind::Listed => write!(f, "commit {name}"),
             HeldKind::Unclaimed | HeldKind::Other => f.write_str(name),
         }
     }

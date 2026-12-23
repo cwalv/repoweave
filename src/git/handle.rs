@@ -43,6 +43,10 @@ impl StoreOps for GitStore {
         &self.history
     }
 
+    fn listed_beyond(&self, _held: &[CommitId]) -> Result<Vec<crate::vcs::ListedCommit>, VcsError> {
+        Ok(Vec::new())
+    }
+
     fn display_names(&self, seen: &StoreView, at: &[CommitId]) -> BTreeMap<CommitId, String> {
         let mut candidates: BTreeMap<CommitId, Vec<&str>> = BTreeMap::new();
         for tag in seen.others.values().filter(|o| o.kind == OtherKind::Tag) {

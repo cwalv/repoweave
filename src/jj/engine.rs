@@ -297,6 +297,7 @@ impl Session {
         if let Some(copy) = &left_stop {
             hide(tx.repo_mut(), copy);
         }
+        self.hide_let_go(tx.repo_mut(), wc.as_ref().filter(|_| moved))?;
         if tx.repo().has_changes() {
             self.repo = tx
                 .commit(TAKE_IN)

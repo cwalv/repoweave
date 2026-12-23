@@ -1,6 +1,7 @@
 //! A store: its refs, remotes, checkouts and settings read from git's files,
 //! its branches moved as jj operations.
 
+use super::capture::LOG_REF_ROOT;
 use super::engine::{home_of, home_unless_bare, linked_workspace_name, workspace_name, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
@@ -13,9 +14,9 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     BackupSource, BackupWitness, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect,
-    History, Kept, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName, Registered,
-    RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark, SavepointDrop, SavepointFiling, Site,
-    Store, StoreId, StoreOps, StoreView, Unclaimed, Upstream, VcsError, Why,
+    History, Kept, ListedCommit, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName,
+    Registered, RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark, SavepointDrop,
+    SavepointFiling, Site, Store, StoreId, StoreOps, StoreView, Unclaimed, Upstream, VcsError, Why,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -310,6 +311,8 @@ impl JjStore {
                 remotes[at]
                     .copies
                     .insert(RawRefName::new(branch), commit_id(id));
+            } else if name.starts_with(&format!("{LOG_REF_ROOT}/")) {
+                continue;
             } else if name.starts_with(&format!("{RWV_REF_ROOT}/")) {
                 self.keep_ref(&repo, &mut kept, &name, id);
             } else if name.starts_with("refs/jj/") {
@@ -600,6 +603,10 @@ impl StoreOps for JjStore {
 
     fn view(&self) -> Result<StoreView, VcsError> {
         self.read()
+    }
+
+    fn listed_beyond(&self, held: &[CommitId]) -> Result<Vec<ListedCommit>, VcsError> {
+        super::listed::beyond(&self.common_dir, &self.history, held)
     }
 
     fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError> {

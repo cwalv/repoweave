@@ -2896,7 +2896,19 @@ fn judge_stores(
          {object} removes them. {}; or remove it with them: `{}`",
         cause.preface(),
         cause.then_rerun(
-            &publish_or_drop(repo, &held, &publishing(vcs, views, dest, cause, &held)),
+            &publish_or_drop(
+                repo,
+                &held,
+                &publishing(vcs, views, dest, cause, &held),
+                &crate::vcs::spelled_in(
+                    vcs,
+                    crate::vcs::Action::CreateBranch {
+                        name: "<name>",
+                        at: "<commit>",
+                    },
+                    dest,
+                ),
+            ),
             workspace,
             repo
         ),
@@ -3082,7 +3094,12 @@ fn publishing(
 
 /// The ways to keep or let go of what a store holds that no remote has:
 /// publish it, commit what was set aside, and drop the restore points, named.
-fn publish_or_drop(repo_path: &str, held: &[Held], publishing: &Publishing) -> String {
+fn publish_or_drop(
+    repo_path: &str,
+    held: &[Held],
+    publishing: &Publishing,
+    onto_a_branch: &str,
+) -> String {
     let own = || held.iter().filter(|h| h.nested.is_none()).map(|h| &h.held);
     let backups: Vec<&str> = own()
         .filter(|h| h.kind == crate::vcs::HeldKind::Backup)
@@ -3115,6 +3132,11 @@ fn publish_or_drop(repo_path: &str, held: &[Held], publishing: &Publishing) -> S
         .any(|h| h.held.kind == crate::vcs::HeldKind::SetAsideEdits)
     {
         ways.push("take back the edits set aside and commit them".to_owned());
+    }
+    if own().any(|h| h.kind == crate::vcs::HeldKind::Listed) {
+        ways.push(format!(
+            "put a commit on no branch that you keep on one (`{onto_a_branch}`)"
+        ));
     }
     if !backups.is_empty() {
         ways.push(format!(

@@ -61,6 +61,13 @@ const SEAM: &[Trait] = &[
             ("view", Designed),
             ("history", Designed),
             ("display_names", Designed),
+            (
+                "listed_beyond",
+                Extra(
+                    "the commits the VCS lists to its user that no ref holds, read only where \
+                     a store is judged for removal, so no view pays for it",
+                ),
+            ),
             ("move_branch", Designed),
             ("set_takes_in_from", Designed),
             ("rename_branch", Designed),
