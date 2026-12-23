@@ -665,6 +665,28 @@ fn a_repair_whose_filter_or_write_fails_changes_nothing_and_is_made_by_the_next_
 
 #[cfg(feature = "test-pause")]
 #[test]
+fn an_edit_made_before_a_file_is_repaired_is_not_written_over() {
+    if Opening::is_this_process() {
+        return;
+    }
+    let repo = Repo::new(&[], ATTRIBUTES);
+    repo.go(&repo.one);
+    repo.users_jj().new_on(&repo.two);
+
+    let name = "an_edit_made_before_a_file_is_repaired_is_not_written_over";
+    let repairing = Opening::held_at("repair-file-converted", &repo, name);
+    assert_eq!(repo.read("f.crlf"), b"first\ntwo\n");
+    std::fs::write(repo.dir.join("f.crlf"), "first\r\nTWO\r\n").unwrap();
+    // git reads a file again that is dated in the second its index is.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    repairing.go_on();
+
+    assert_eq!(repo.read("f.crlf"), b"first\r\nTWO\r\n");
+    assert_eq!(repo.git_status(), " M f.crlf");
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
 fn an_edit_made_as_a_file_is_repaired_stays_one_to_git() {
     if Opening::is_this_process() {
         return;

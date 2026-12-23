@@ -939,6 +939,7 @@ impl Repairs {
         let mut rewritten = Vec::new();
         for repair in &self.files {
             let at = self.dir.join(&repair.path);
+            step("repair-file-converted")?;
             if !unwritten_since(repair.seen, filters::stat_of(&at)) {
                 continue;
             }
@@ -948,7 +949,6 @@ impl Repairs {
             };
             let what = format!("write {} as git does", repair.path);
             let wrote = filters::stat_of(whole);
-            step("repair-file-converted")?;
             std::fs::rename(whole, &at).or_failed(&what)?;
             step("repair-file-replaced")?;
             let stands = filters::stat_of(&at).filter(|now| unwritten_since(wrote, Some(*now)));
