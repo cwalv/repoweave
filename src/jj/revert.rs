@@ -53,6 +53,9 @@ pub(super) struct Changes {
     pub(super) brought: Vec<PathBuf>,
     /// Where files no commit holds are put back.
     pub(super) put_back: Vec<PathBuf>,
+    /// Paths that do not go back, which is no refusal: a file the entry made
+    /// and the user has changed since, and where an ignored file stood.
+    pub(super) left: Vec<LeftIn>,
     /// The branches whose records go back.
     pub(super) records: Vec<String>,
     /// The caller's to make. Its files are put back by undoing again then.
@@ -80,6 +83,12 @@ pub(super) struct Moved {
 pub(super) struct CheckoutGone {
     pub(super) name: String,
     pub(super) on: On,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct LeftIn {
+    pub(super) dir: PathBuf,
+    pub(super) left: capture::Left,
 }
 
 /// Undone commits that the checkout at `dir` holds and will bring with it when
@@ -593,14 +602,14 @@ fn checkouts(
     Ok(all)
 }
 
-/// The captures to put back, with what each checkout brought must clear for
-/// its new files first.
+/// The captures to put back and what will not be, with what each checkout
+/// brought must clear for its new files first.
 fn put_backs(
     undo: Undo<'_>,
     recorded: &Recorded,
     checkouts: &mut Checkouts,
-) -> Result<Vec<PutBack>, NotReverted> {
-    let mut found = Vec::new();
+) -> Result<(Vec<PutBack>, Vec<LeftIn>), NotReverted> {
+    let (mut found, mut left) = (Vec::new(), Vec::new());
     for (checkout, name) in &recorded.captures {
         let Some(dir) = checkouts.dirs.get(checkout) else {
             continue;
@@ -616,16 +625,25 @@ fn put_backs(
         let due = |moved_to| {
             capture::is_due(dir, name, undo.of, moved_to).map_err(|e| not_put_back(dir, e))
         };
+        let mut stays = |from: Option<&CommitId>, to: Option<&str>| {
+            let from = from.map(CommitId::as_str);
+            let named = capture::left(dir, name, undo.of, from, to)?;
+            let dir = || dir.clone();
+            left.extend(named.into_iter().map(|left| LeftIn { dir: dir(), left }));
+            Ok::<_, VcsError>(())
+        };
         let (at, to) = match checkouts.going.iter_mut().find(|b| b.name == *checkout) {
             Some(b) => {
                 due(None)?;
                 let (at, to) = (b.was.commit().cloned(), git_tree(&b.onto)?.to_string());
                 let from = at.as_ref().map(CommitId::as_str);
                 b.clears = capture::left_in_the_way(dir, name, undo.of, from, Some(&to))?;
+                stays(at.as_ref(), Some(&to))?;
                 (at, Some(to))
             }
             None => {
                 let at = head::on(&gix_at(dir)?)?.commit().cloned();
+                stays(at.as_ref(), at.as_ref().map(CommitId::as_str))?;
                 if !due(at.as_ref().map(CommitId::as_str))? {
                     continue;
                 }
@@ -635,7 +653,7 @@ fn put_backs(
         let (dir, name) = (dir.clone(), name.clone());
         found.push(PutBack { dir, name, at, to });
     }
-    Ok(found)
+    Ok((found, left))
 }
 
 /// Judge all of `undo` before any of it is written.
@@ -647,7 +665,7 @@ fn survey<'a>(store: &dyn StoreOps, undo: Undo<'a>) -> Result<Survey<'a>, NotRev
     let moves = moves(&git, &home, &recorded, undo.unfinished)?;
     let mut checkouts = checkouts(&git, &home, &recorded, &moves, undo.unfinished)?;
     reload(&mut home)?;
-    let put_back = put_backs(undo, &recorded, &mut checkouts)?;
+    let (put_back, left) = put_backs(undo, &recorded, &mut checkouts)?;
     let mut bring = checkouts.going;
     for b in &mut bring {
         b.files = files_brought(&home, b)?;
@@ -660,13 +678,16 @@ fn survey<'a>(store: &dyn StoreOps, undo: Undo<'a>) -> Result<Survey<'a>, NotRev
         moved: moves.iter().map(|m| m.moved.clone()).collect(),
         brought: bring.iter().map(|b| b.dir.clone()).collect(),
         put_back: put_back.iter().map(|p| p.dir.clone()).collect(),
+        left,
         records: records.keys().cloned().collect(),
         checkouts_gone: checkouts.gone,
         workweaves: undo.changes.iter().filter(is_workweave).cloned().collect(),
     };
     let moved = !(moves.is_empty() && bring.is_empty() && put_back.is_empty());
-    let left = !(changes.checkouts_gone.is_empty() && changes.workweaves.is_empty());
-    if !moved && !left && records.is_empty() {
+    let callers = !(changes.checkouts_gone.is_empty() && changes.workweaves.is_empty());
+    let changed_since = |l: &LeftIn| l.left.why == capture::WhyLeft::ChangedSince;
+    let stands_in_part = changes.left.iter().any(changed_since);
+    if !moved && !callers && !stands_in_part && records.is_empty() {
         return Err(Refused::AlreadyUndone.into());
     }
     Ok(Survey {
@@ -689,6 +710,8 @@ fn top_of(home: &Session) -> &Path {
 struct Made {
     tx: Transaction,
     refs: Vec<RefMove>,
+    /// The commits carried along, with the copies made of them.
+    replays: capture::Replays,
     /// Each brought checkout's new working-copy commit, in `bring`'s order.
     files: Vec<Commit>,
 }
@@ -735,6 +758,8 @@ impl Survey<'_> {
             }
         }
         capture::hold(&self.common_dir, self.undo.by, &hold)?;
+        let replays = capture::replays_of(&self.common_dir, self.undo.of)?;
+        capture::replayed(&self.common_dir, self.undo.by, &replays)?;
         for p in &self.put_back {
             if capture::holds(&self.common_dir, &p.name, self.undo.by)? == Some(true) {
                 continue;
@@ -755,6 +780,7 @@ impl Survey<'_> {
             reload(&mut self.home)?;
         }
         let made = self.made()?;
+        capture::replayed(&self.common_dir, self.undo.by, &made.replays)?;
         for b in &self.bring {
             capture::clear(&b.dir, &b.clears)?;
         }
@@ -797,8 +823,11 @@ impl Survey<'_> {
         const WHAT: &str = "undo in jj's view";
         let home = &self.home;
         let mut refs = Vec::new();
-        for Move { moved, trees } in &self.moves {
+        let mut replays = capture::Replays::default();
+        for m in &self.moves {
+            let Move { moved, trees } = m;
             let mut to = moved.to.clone();
+            let mut copies = Vec::new();
             for (id, tree) in moved.carries.iter().zip(trees) {
                 let commit = home.commit(id)?;
                 to = Some(integrate::write(
@@ -811,6 +840,11 @@ impl Survey<'_> {
                         author: Some(id.clone()),
                     },
                 )?);
+                copies.push((id.clone(), to.clone()));
+            }
+            if !copies.is_empty() {
+                let branch = m.branch().map(RawRefName::new);
+                replays.add(branch.as_ref().zip(moved.from.as_ref()), &copies);
             }
             refs.push(RefMove {
                 name: moved.name.clone(),
@@ -875,7 +909,12 @@ impl Survey<'_> {
         }
         repo.rebase_descendants().block_on().or_failed(WHAT)?;
         refuse_strays(home.repo.view(), repo.view(), &refs, &self.bring)?;
-        Ok(Made { tx, refs, files })
+        Ok(Made {
+            tx,
+            refs,
+            replays,
+            files,
+        })
     }
 }
 
@@ -1226,6 +1265,11 @@ mod tests {
                 original: two.to_string(),
                 copy: to.to_string(),
             };
+            let mut replays = capture::Replays::default();
+            replays.add(
+                Some((&RawRefName::new(&branch), two)),
+                &[(two.clone(), Some(to.clone()))],
+            );
             let entry = self.entry(vec![
                 Change::Rewritten {
                     repo: "r".to_owned(),
@@ -1239,6 +1283,7 @@ mod tests {
                     Some(&to),
                 ),
             ]);
+            capture::replayed(&self.home, &entry.id, &replays).unwrap();
             settle(dir, &branch, two, &to);
             entry
         }
@@ -1850,7 +1895,7 @@ mod tests {
                 ("added".to_owned(), blob("added\n")),
                 ("own".to_owned(), blob("after\n")),
             ],
-            index: Vec::new(),
+            ..capture::Expected::default()
         };
         capture::capture(seat, "seat", Some(&f.base), &entry.id, &leaves).unwrap();
         std::fs::remove_file(seat.join("added")).unwrap();
@@ -1995,7 +2040,7 @@ mod tests {
         write(&f.home, "own", "the user's\n");
         let leaves = capture::Expected {
             files: vec![("own".to_owned(), capture::Leave::Nothing)],
-            index: Vec::new(),
+            ..capture::Expected::default()
         };
         capture::capture(&f.home, "default", Some(&f.base), &ids[2], &leaves).unwrap();
         let held = |id: &String| git(&f.home, &["rev-parse", &format!("refs/rwv/log/{id}")]);
@@ -2003,7 +2048,7 @@ mod tests {
         let store = f.store();
         let let_go = || {
             let in_log = || log.ids().or_failed("read the log");
-            capture::let_go(store.id(), store.shared_dir(), &in_log).unwrap()
+            capture::let_go(&*store, &in_log).unwrap()
         };
         assert!(let_go().is_empty(), "every entry is in the log yet");
         ids.iter()
@@ -2021,6 +2066,320 @@ mod tests {
         let own = format!("{}:capture/default/files/own", last_copies[1]);
         assert_eq!(git(&f.home, &["show", &own]), "the user's");
         assert!(let_go().is_empty());
+    }
+
+    /// Take `gone` out of a log that holds every entry else, and give what
+    /// that leaves: each restore point's name, and the commits it holds that
+    /// no branch does.
+    fn expire(f: &Fixture, gone: &[&Entry]) -> Vec<(String, String)> {
+        let store = f.store();
+        let refs = "refs/rwv/log/";
+        let in_log = || {
+            let names = git(&f.home, &["for-each-ref", "--format=%(refname)", refs]);
+            let ids = names.lines().map(|name| name[refs.len()..].to_owned());
+            Ok(ids.filter(|id| gone.iter().all(|e| e.id != *id)).collect())
+        };
+        let kept = capture::let_go(&*store, &in_log).unwrap();
+        for entry in gone {
+            let held = format!("{refs}{}", entry.id);
+            assert_eq!(git(&f.home, &["for-each-ref", &held]), "");
+        }
+        let restore_points = "refs/rwv/backup/";
+        let shown = |b: &crate::vcs::Backup| {
+            let name = b.name.as_str().to_owned();
+            let at = id(&f.home, &format!("{restore_points}{name}"));
+            assert_eq!(at, *b.tip.id());
+            let format = "--format=%s";
+            let holds = git(
+                &f.home,
+                &["log", format, at.as_str(), "--not", "--branches"],
+            );
+            (name, holds)
+        };
+        kept.iter().map(shown).collect()
+    }
+
+    #[test]
+    fn a_rebase_whose_copies_a_branch_reaches_leaves_no_restore_point() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let two = commit(&seat, "two");
+        let entry = f.rebase(&seat, &two);
+        commit(&seat, "later");
+        assert_eq!(expire(&f, &[&entry]), []);
+        assert_eq!(git(&f.home, &["for-each-ref", "refs/rwv/"]), "");
+    }
+
+    /// Replay the tip of the checkout `dir` as an amend by a verb does.
+    fn amended(f: &Fixture, dir: &Path, branch: &str, dropped: bool) -> Entry {
+        let was = id(dir, "HEAD");
+        git(dir, &["commit", "-q", "--amend", "-m", "copy"]);
+        let now = id(dir, "HEAD");
+        let entry = f.entry(vec![ref_change(branch, Some(&was), Some(&now))]);
+        let mut replays = capture::Replays::default();
+        let map = [(was.clone(), (!dropped).then_some(now))];
+        replays.add(Some((&RawRefName::new(branch), &was)), &map);
+        capture::replayed(&f.home, &entry.id, &replays).unwrap();
+        entry
+    }
+
+    #[test]
+    fn a_rebase_whose_copy_is_gone_or_never_was_leaves_one_restore_point() {
+        for dropped in [false, true] {
+            let f = Fixture::new();
+            let seat = f.checkout("seat");
+            commit(&seat, "two");
+            let entry = amended(&f, &seat, "seat", dropped);
+            if !dropped {
+                git(&seat, &["reset", "-q", "--hard", f.base.as_str()]);
+            }
+            let kept = expire(&f, &[&entry]);
+            let [(name, holds)] = kept.as_slice() else {
+                panic!("one is kept, dropped {dropped}: {kept:?}");
+            };
+            assert!(name.starts_with("HEAD/"), "{name}");
+            assert!(holds.ends_with("\ntwo"), "{holds}");
+        }
+    }
+
+    #[test]
+    fn a_copy_that_was_copied_in_turn_is_followed_to_the_last() {
+        for newest_first in [false, true] {
+            let f = Fixture::new();
+            let seat = f.checkout("seat");
+            commit(&seat, "two");
+            let first = amended(&f, &seat, "seat", false);
+            write(&seat, "more", "more\n");
+            git(&seat, &["add", "more"]);
+            let second = amended(&f, &seat, "seat", false);
+            let order = match newest_first {
+                true => [&second, &first],
+                false => [&first, &second],
+            };
+            if newest_first {
+                assert_eq!(expire(&f, &order[..1]), []);
+                assert_eq!(expire(&f, &order[1..]).len(), 1, "its copy is gone");
+            } else {
+                assert_eq!(expire(&f, &order[..1]), []);
+                assert_eq!(expire(&f, &order[1..]), []);
+            }
+        }
+    }
+
+    #[test]
+    fn an_undone_rebase_leaves_only_the_copy_it_discarded() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let two = commit(&seat, "two");
+        let entry = f.rebase(&seat, &two);
+        commit(&seat, "three");
+        let (by, _) = f.undo(&entry);
+        let copy_only = |kept: &[(String, String)]| {
+            let [(_, holds)] = kept else {
+                panic!("one is kept: {kept:?}");
+            };
+            assert_eq!(holds.lines().skip(1).collect::<Vec<_>>(), ["three", "two"]);
+        };
+        assert_eq!(expire(&f, &[&entry]), []);
+        copy_only(&expire(&f, &[&by]));
+
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let two = commit(&seat, "two");
+        let entry = f.rebase(&seat, &two);
+        let (undone, _) = f.undo(&entry);
+        let (again, _) = f.undo(&undone);
+        assert_eq!(expire(&f, &[&entry, &undone]), []);
+        assert_eq!(
+            expire(&f, &[&again]),
+            [],
+            "it knows what the first replayed"
+        );
+    }
+
+    /// A remote that has the branch `seat` of the checkout `seat`.
+    fn publish(f: &Fixture, seat: &Path) {
+        let remote = f.home.with_file_name("remote.git");
+        if !remote.exists() {
+            let at = remote.to_str().unwrap();
+            git(&f.home, &["init", "-q", "--bare", at]);
+            git(&f.home, &["remote", "add", "origin", at]);
+        }
+        git(seat, &["push", "-q", "--force", "-u", "origin", "seat"]);
+    }
+
+    #[test]
+    fn a_published_branchs_old_tip_stays_its_rebased_restore_point_until_republished() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let two = commit(&seat, "two");
+        publish(&f, &seat);
+        let entry = f.rebase(&seat, &two);
+        let name = format!("seat/rebased-{}", &two.as_str()[..12]);
+        assert_eq!(expire(&f, &[&entry]), [(name, "two".to_owned())]);
+
+        let vcs = crate::jj::JjVcs;
+        let views = || crate::views::Views::new();
+        let branch = RawRefName::new("seat");
+        let leased = || crate::backup::rebased_holding(&vcs, &views(), &f.home, &branch, &two);
+        assert!(leased(), "push --overwrite is leased to it");
+        publish(&f, &seat);
+        crate::backup::drop_republished(&vcs, &views(), &f.home, &branch, &two);
+        assert!(!leased());
+        assert_eq!(git(&f.home, &["for-each-ref", "refs/rwv/"]), "");
+    }
+
+    #[test]
+    fn a_published_branch_whose_later_commits_an_undo_carried_waits_too() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let two = commit(&seat, "two");
+        let entry = f.rebase(&seat, &two);
+        let three = commit(&seat, "three");
+        publish(&f, &seat);
+        let (by, _) = f.undo(&entry);
+        let name = format!("seat/rebased-{}", &three.as_str()[..12]);
+        assert_eq!(expire(&f, &[&by]), [(name, "three\ntwo".to_owned())]);
+    }
+
+    #[test]
+    fn a_published_branch_leaves_none_once_republished_or_where_only_unpublished_work_moved() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let two = commit(&seat, "two");
+        publish(&f, &seat);
+        let entry = f.rebase(&seat, &two);
+        publish(&f, &seat);
+        assert_eq!(expire(&f, &[&entry]), []);
+
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        publish(&f, &seat);
+        let two = commit(&seat, "two");
+        let entry = f.rebase(&seat, &two);
+        assert_eq!(expire(&f, &[&entry]), []);
+    }
+
+    #[test]
+    fn a_published_branch_partly_published_waits_and_keeps_a_dropped_commit_apart() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        commit(&seat, "one");
+        publish(&f, &seat);
+        commit(&seat, "two");
+        let (one, two) = (id(&seat, "HEAD~"), id(&seat, "HEAD"));
+        git(&seat, &["reset", "-q", "--hard", f.base.as_str()]);
+        let copy = commit(&seat, "copy");
+        let entry = f.entry(vec![ref_change("seat", Some(&two), Some(&copy))]);
+        let mut replays = capture::Replays::default();
+        let map = [(one, Some(copy)), (two.clone(), None)];
+        replays.add(Some((&RawRefName::new("seat"), &two)), &map);
+        capture::replayed(&f.home, &entry.id, &replays).unwrap();
+        let kept = expire(&f, &[&entry]);
+        let names: Vec<_> = kept.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names[0], format!("seat/rebased-{}", &two.as_str()[..12]));
+        assert!(
+            names.len() == 2 && names[1].starts_with("HEAD/"),
+            "{names:?}"
+        );
+    }
+
+    /// `made/new` and the ignored `out.log`, made in `seat` where nothing
+    /// stood, and `mine.log` written over an ignored file.
+    fn files_made(f: &Fixture, seat: &Path) -> Entry {
+        write(&f.home, ".git/info/exclude", "*.log\n");
+        write(seat, "mine.log", "the user's\n");
+        let entry = f.entry(vec![
+            capture_change("seat"),
+            ref_change("seat", Some(&f.base), Some(&f.next)),
+            checkout_change("seat", Some("seat"), Some(&f.base), Some(&f.next)),
+        ]);
+        let blob = git(&f.home, &["hash-object", "-w", "added"]);
+        let leave = capture::Leave::Blob {
+            mode: capture::Mode::Regular,
+            id: blob,
+        };
+        let paths = ["added", "made/new", "mine.log", "out.log"];
+        let leaves = capture::Expected {
+            files: paths.map(|p| (p.to_owned(), leave.clone())).to_vec(),
+            ..capture::Expected::default()
+        };
+        capture::capture(seat, "seat", Some(&f.base), &entry.id, &leaves).unwrap();
+        settle(seat, "seat", &f.base, &f.next);
+        std::fs::create_dir(seat.join("made")).unwrap();
+        for path in &paths[1..] {
+            write(seat, path, "added\n");
+        }
+        entry
+    }
+
+    fn left_in(seat: &Path, path: &str, why: capture::WhyLeft) -> LeftIn {
+        let path = path.to_owned();
+        let left = capture::Left { path, why };
+        let dir = seat.to_path_buf();
+        LeftIn { dir, left }
+    }
+
+    #[test]
+    fn a_file_the_verb_made_goes_and_comes_back_and_an_ignored_one_it_replaced_stays() {
+        let f = Fixture::new();
+        write(&f.home, "added", "added\n");
+        let seat = f.checkout("seat");
+        let entry = files_made(&f, &seat);
+        std::fs::remove_file(f.home.join("added")).unwrap();
+        let not_kept = left_in(&seat, "mine.log", capture::WhyLeft::NotKept);
+        let mut last = entry.clone();
+        for undone in [true, false, true, false] {
+            let (by, done) = f.undo(&last);
+            for path in ["made/new", "out.log", "added"] {
+                assert_eq!(seat.join(path).exists(), !undone, "{path}");
+            }
+            assert_eq!(seat.join("made").exists(), !undone);
+            if !undone {
+                assert_eq!(read(&seat, "made/new"), "added\n");
+                assert_eq!(read(&seat, "out.log"), "added\n");
+            }
+            assert_eq!(read(&seat, "mine.log"), "added\n");
+            let first = last.id == entry.id;
+            let named: &[LeftIn] = if first {
+                std::slice::from_ref(&not_kept)
+            } else {
+                &[]
+            };
+            assert_eq!(done.changes.left, named);
+            agrees(&[&f.home, &seat], &done);
+            last = by;
+        }
+        f.undo(&last);
+        assert_eq!(f.refusal(&last), Refused::AlreadyUndone);
+    }
+
+    #[test]
+    fn a_file_the_verb_made_and_the_user_edited_stays_and_is_named() {
+        let f = Fixture::new();
+        write(&f.home, "added", "added\n");
+        let seat = f.checkout("seat");
+        let entry = files_made(&f, &seat);
+        write(&seat, "made/new", "edited\n");
+        let by = f.undoing(&entry);
+        let named = [
+            left_in(&seat, "made/new", capture::WhyLeft::ChangedSince),
+            left_in(&seat, "mine.log", capture::WhyLeft::NotKept),
+        ];
+        let checked = check(&*f.store(), undo(&by, &entry)).unwrap();
+        assert_eq!(checked.left, named);
+        let done = revert(&*f.store(), undo(&by, &entry)).unwrap();
+        assert_eq!(done.changes.left, named);
+        stands(&seat, "seat", &f.base, "?? made/");
+        assert_eq!(read(&seat, "made/new"), "edited\n");
+        assert!(!seat.join("out.log").exists());
+
+        write(&seat, "made/new", "edited again\n");
+        let (_, done) = f.undo(&by);
+        assert_eq!(done.changes.left, []);
+        assert_eq!(id(&seat, "HEAD"), f.next);
+        assert_eq!(read(&seat, "made/new"), "edited again\n");
+        assert_eq!(read(&seat, "out.log"), "added\n");
     }
 
     fn die(common_dir: &Path) {

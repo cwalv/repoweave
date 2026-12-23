@@ -200,6 +200,20 @@ pub(super) fn none_reaches(
     Ok(left.next().is_some())
 }
 
+/// The commits `tips` reach and none of `holders` does.
+pub(super) fn beyond(
+    repo: &gix::Repository,
+    tips: &[gix::ObjectId],
+    holders: Vec<gix::ObjectId>,
+) -> Result<std::collections::BTreeSet<CommitId>, VcsError> {
+    repo.rev_walk(tips.iter().copied())
+        .with_hidden(holders)
+        .all()
+        .or_failed("walk history")?
+        .map(|info| Ok(super::commit_id(info.or_failed("walk history")?.id)))
+        .collect()
+}
+
 /// What every branch, remote's copy of one and restore point is at.
 pub(super) fn reached_from(repo: &gix::Repository) -> Result<Vec<gix::ObjectId>, VcsError> {
     let mut found = Vec::new();
