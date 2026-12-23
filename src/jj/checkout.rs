@@ -4,7 +4,7 @@ use super::engine::{self, Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
-use super::present::{head, hooks, index, status, stops, unsupported};
+use super::present::{head, hooks, index, sparse, status, stops, unsupported};
 use super::{gix_at, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
@@ -48,6 +48,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     unsupported::at_open(&repo, dir)?;
     let private_dir = repo.git_dir().to_path_buf();
     super::pending::recover(dir, &private_dir, repo.common_dir())?;
+    sparse::mark_left_out(&repo)?;
     let is_home = private_dir == repo.common_dir();
     Ok(std::sync::Arc::new(JjCheckout {
         dir: dir.to_path_buf(),

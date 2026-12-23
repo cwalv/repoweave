@@ -10,6 +10,7 @@ use crate::vcs::{
     RegistrationRepair, RemoteHandle, Repaired, ResolvedRevisionId, Spelling, Store, StoreOps,
     Superseded, Vcs as _, VcsError,
 };
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 pub(super) fn make_a_repo(dest: &Path) -> Result<(), VcsError> {
@@ -94,4 +95,24 @@ pub(super) fn repair_a_registration(
 /// The store as git's backend opens it, for the submodules of its checkouts.
 pub(super) fn submodules_of(common_dir: &Path) -> Option<Store> {
     GitVcs.open_store(common_dir).ok()
+}
+
+/// Those of `paths` the sparse rules of the checkout at `top` leave out.
+pub(super) fn left_out_by_sparse_rules(
+    top: &Path,
+    paths: &[&str],
+) -> Result<BTreeSet<String>, VcsError> {
+    if paths.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut asked = paths.join("\0");
+    asked.push('\0');
+    let args = ["sparse-checkout", "check-rules", "-z"];
+    let kept = running_git::run_bytes(&args, top, asked.as_bytes(), &[])?;
+    let kept: HashSet<&[u8]> = kept.split(|b| *b == 0).collect();
+    Ok(paths
+        .iter()
+        .filter(|path| !kept.contains(path.as_bytes()))
+        .map(|path| (*path).to_owned())
+        .collect())
 }

@@ -22,7 +22,36 @@ pub(in crate::jj) fn open(repo: &gix::Repository) -> Result<File, VcsError> {
     }
     let mut index = repo.open_index().or_failed("read the index")?;
     forget_racy_stats(&mut index);
+    open_out(repo, &mut index)?;
     Ok(index)
+}
+
+/// Put the files of each directory a sparse index holds as one entry in its
+/// place, as git does before it changes one.
+fn open_out(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
+    let collapsed: Vec<(String, gix::ObjectId)> = index
+        .entries()
+        .iter()
+        .filter(|e| e.mode == Mode::DIR)
+        .map(|e| (e.path(index).to_string(), e.id))
+        .collect();
+    if collapsed.is_empty() {
+        return Ok(());
+    }
+    index.remove_entries(|_, _, e| e.mode == Mode::DIR);
+    for (dir, tree) in collapsed {
+        for (path, entry) in entries_of_tree(repo, tree)? {
+            put_flagged(
+                index,
+                &format!("{dir}{path}"),
+                OUTSIDE,
+                entry,
+                Stat::default(),
+            );
+        }
+    }
+    index.sort_entries();
+    Ok(())
 }
 
 /// git reads a file as old as the index again, since an edit in the same
@@ -37,7 +66,7 @@ fn forget_racy_stats(index: &mut File) {
     }
 }
 
-fn write(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
+pub(super) fn write(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
     write_to(index, &repo.index_path())
 }
 
@@ -140,7 +169,7 @@ pub(in crate::jj) fn bring(
 ) -> Result<(), VcsError> {
     let changed = differing(from, to);
     let mut index = open(repo)?;
-    let outside = skipped(&index);
+    let outside = super::sparse::outside(repo, &index, to.keys())?;
     drop_paths(&mut index, &changed);
     for path in &changed {
         if let Some(entry) = to.get(path) {
@@ -169,7 +198,7 @@ pub(in crate::jj) fn reset_unmerged(
     conflicts: &BTreeMap<String, Stages>,
 ) -> Result<(), VcsError> {
     let mut index = open(repo)?;
-    let outside = skipped(&index);
+    let outside = super::sparse::outside(repo, &index, to.keys())?;
     index.remove_entries(|_, _, _| true);
     for (path, entry) in to.iter().filter(|(path, _)| !conflicts.contains_key(*path)) {
         put_flagged(
@@ -186,7 +215,7 @@ pub(in crate::jj) fn reset_unmerged(
     write(repo, &mut index)
 }
 
-/// The paths the checkout's sparse set leaves out: no file stands for them.
+/// The paths marked as left out of the checkout's sparse set.
 pub(in crate::jj) fn skipped(index: &File) -> std::collections::BTreeSet<String> {
     index
         .entries()
@@ -196,9 +225,12 @@ pub(in crate::jj) fn skipped(index: &File) -> std::collections::BTreeSet<String>
         .collect()
 }
 
+/// Of the entry of a path no file is written for.
+const OUTSIDE: Flags = Flags::EXTENDED.union(Flags::SKIP_WORKTREE);
+
 fn outside_flags(outside: &std::collections::BTreeSet<String>, path: &str) -> Flags {
     match outside.contains(path) {
-        true => Flags::from_stage(Stage::Unconflicted) | Flags::EXTENDED | Flags::SKIP_WORKTREE,
+        true => OUTSIDE,
         false => Flags::from_stage(Stage::Unconflicted),
     }
 }
@@ -276,6 +308,9 @@ pub(in crate::jj) fn put_versions(
         return Ok(());
     }
     let mut index = open(repo)?;
+    let top = repo.workdir().expect("a checkout has files");
+    let mut outside = super::sparse::outside(repo, &index, paths.iter().map(|(path, ..)| path))?;
+    outside.retain(|path| !super::sparse::stands(top, path));
     drop_paths(&mut index, paths.iter().map(|(path, ..)| path));
     for (path, versions, as_the_file) in paths {
         let stat = match as_the_file {
@@ -284,7 +319,13 @@ pub(in crate::jj) fn put_versions(
         };
         match versions {
             Versions::None => {}
-            Versions::Merged(entry) => put(&mut index, path, Stage::Unconflicted, *entry, stat),
+            Versions::Merged(entry) => put_flagged(
+                &mut index,
+                path,
+                outside_flags(&outside, path),
+                *entry,
+                stat,
+            ),
             Versions::Intended(entry) => index.dangerously_push_entry(
                 stat,
                 entry.1,

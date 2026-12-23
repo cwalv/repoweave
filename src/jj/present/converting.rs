@@ -3,7 +3,7 @@
 //! of the converted file, and `.jj` stays one the `jj` command reads.
 
 use super::filters::{self, Converter};
-use super::{index, sparse};
+use super::index;
 use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
 use futures::stream::BoxStream;
@@ -17,7 +17,7 @@ use jj_lib::backend::{
 };
 use jj_lib::commit::Commit;
 use jj_lib::conflicts;
-use jj_lib::matchers::EverythingMatcher;
+use jj_lib::matchers::PrefixMatcher;
 use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::merged_tree_builder::MergedTreeBuilder;
@@ -78,7 +78,7 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Conversion {
     converter: Converter<'static>,
     /// Paths jj is to have as git stores them: conflicts, which it merges and
-    /// reads back itself, and files outside the sparse set.
+    /// reads back itself.
     as_stored: BTreeSet<String>,
 }
 
@@ -399,10 +399,7 @@ impl Below {
         let git = self.git()?;
         *lock(&self.now) = Some(Conversion {
             converter: Converter::of_tree(&git, from, to)?,
-            as_stored: files_in_conflict(to)
-                .into_iter()
-                .chain(sparse::absent(&git)?)
-                .collect(),
+            as_stored: files_in_conflict(to),
         });
         Ok(())
     }
@@ -780,13 +777,14 @@ pub(in crate::jj) fn prepare(
         std::fs::remove_dir_all(&dir).or_failed("drop what a killed move left")?;
     }
     let mut converter = Converter::of_tree(&git, from, to)?;
-    let outside = sparse::absent(&git)?;
-    let mut moved = from.diff(to, &EverythingMatcher);
+    let held = ws.working_copy().sparse_patterns();
+    let held = PrefixMatcher::new(held.or_failed("convert the files")?);
+    let mut moved = from.diff(to, &held);
     while let Some(entry) = moved.next().block_on() {
         let path = entry.path.as_internal_file_string().to_owned();
         let after = entry.values.or_failed("compare two trees")?.after;
         let is_file = after.is_present() && after.to_file_id_merge().is_some();
-        if !is_file || outside.contains(&path) || !converter.rewrites(&path)? {
+        if !is_file || !converter.rewrites(&path)? {
             continue;
         }
         let Some(TreeValue::File { id, .. }) = after.as_normal() else {

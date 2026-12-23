@@ -2,7 +2,7 @@
 //! against staged, untracked files, unmerged paths and why.
 
 use super::filters::Converter;
-use super::index;
+use super::{index, sparse};
 use crate::jj::{failed, OrFailed};
 use crate::vcs::{CommitId, ConflictKind, Edit, EditKind, NotCompared, UncomparedPaths, VcsError};
 use gix::bstr::ByteSlice;
@@ -133,6 +133,7 @@ fn files_against_index(
     let walk = repo
         .status(gix::progress::Discard)
         .or_failed("read the checkout")?
+        .index(state.clone().into())
         .untracked_files(gix::status::UntrackedFiles::Files)
         .index_worktree_rewrites(None)
         .into_index_worktree_iter(others)
@@ -269,7 +270,7 @@ pub(in crate::jj) fn marker_lines(
 /// The files the ignore rules hide.
 pub(in crate::jj) fn ignored(repo: &gix::Repository) -> Result<Vec<String>, VcsError> {
     use gix::dir::walk::EmissionMode;
-    let index = repo.index_or_empty().or_failed("read the index")?;
+    let index = index::open(repo)?;
     let options = repo
         .dirwalk_options()
         .or_failed("read the checkout")?
@@ -296,6 +297,7 @@ pub(in crate::jj) fn uncompared(
     paths: &[String],
 ) -> Result<UncomparedPaths, VcsError> {
     let state = index::open(repo)?;
+    let top = repo.workdir().expect("a checkout has files");
     let mut stack = repo
         .excludes(
             &state,
@@ -307,7 +309,11 @@ pub(in crate::jj) fn uncompared(
     for path in paths {
         let entry = state.entry_by_path_and_stage(path.as_str().into(), Stage::Unconflicted);
         match entry {
-            Some(e) if e.flags.contains(Flags::SKIP_WORKTREE) => out.skipped.push(path.clone()),
+            Some(e) if e.flags.contains(Flags::SKIP_WORKTREE) => {
+                if sparse::stands(top, path) {
+                    out.skipped.push(path.clone());
+                }
+            }
             Some(e) if e.flags.contains(Flags::ASSUME_VALID) => out.assumed.push(path.clone()),
             Some(_) => {}
             None => {

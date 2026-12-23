@@ -889,9 +889,6 @@ fn a_carry_over_a_path_git_does_not_compare_is_held_before_it_writes() {
         let f = Fixture::new();
         put_file(&f.seat, "c", "c edited\n");
         git(&f.seat, &["update-index", flag, "a"]);
-        if flag == "--skip-worktree" {
-            std::fs::remove_file(f.seat.join("a")).unwrap();
-        }
         f.move_with(|other| put_file(other, "a", "a moved\n"));
         let checkout = f.open();
         let edits = EditsPolicy::Carry;

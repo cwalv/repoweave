@@ -9,7 +9,7 @@ use crate::git::shared::whole_state::{
 use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
 use crate::jj::present::filters::Converter;
 use crate::jj::present::merges::Left;
-use crate::jj::present::{config, index, status};
+use crate::jj::present::{config, index, sparse, status};
 use crate::jj::{commit_id, failed, gix_at, oid, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BackupWitness, CommitId, EditKind, Effect, Held, HeldWhy, LeftWhy,
@@ -370,7 +370,7 @@ pub(super) fn write(
     let read = status::uncompared(&repo, &every)?;
     let uncompared: BTreeSet<String> = read.assumed.into_iter().chain(read.skipped).collect();
     let stands = now(&repo)?;
-    let files = classify(
+    let mut files = classify(
         &files,
         &uncompared,
         &stands.files,
@@ -378,6 +378,15 @@ pub(super) fn write(
         &to.files,
         out,
     );
+    // Outside the sparse set, a file no more than its entry says is not written.
+    let outside = sparse::outside(&repo, &index::open(&repo)?, &files)?;
+    files.retain(|path| {
+        let only_recorded = match (to.files.get(path), to.recs.get(path)) {
+            (Some(file), Some(Rec::Entry(entry))) => file == entry,
+            (file, rec) => file.is_none() && rec.is_none(),
+        };
+        !(only_recorded && outside.contains(path) && !sparse::stands(dir, path))
+    });
     write_files(&repo, dir, &files, to, out)?;
     between();
     let stands = now(&repo)?;

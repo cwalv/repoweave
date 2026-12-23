@@ -26,6 +26,8 @@ mod refit_tests;
 mod restore;
 #[cfg_attr(not(test), expect(dead_code, reason = "no verb reverts yet"))]
 mod revert;
+#[cfg(test)]
+mod sparse_tests;
 mod store;
 #[cfg(test)]
 mod store_tests;

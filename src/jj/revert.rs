@@ -970,6 +970,8 @@ impl Bring {
         if self.was.branch() != self.to.branch() || self.to.branch().is_none() {
             head::attach(&git, &self.was, &self.to, None)?;
         }
+        self.session
+            .hold_file_set(&engine::Settle::at(self.to.clone()))?;
         let wc = self.session.commit(&rwv_id(wc.id()))?;
         let stats = self
             .session

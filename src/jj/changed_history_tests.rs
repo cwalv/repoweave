@@ -55,8 +55,9 @@ fn merged(dir: &Path) -> Vec<String> {
     let session = Session::open(dir).unwrap();
     let tip = |name: &str| CommitId::parse(&git(dir, &["rev-parse", name])).unwrap();
     let derived = DerivedContentPolicy::keep_target_side();
-    let tree = merged_tree(&session, &tip("main"), &tip("other"), &derived).unwrap();
-    let tree = engine::tree_id(&tree).expect("the merge has no conflict");
+    let made = merged_tree(&session, &tip("main"), &tip("other"), &derived).unwrap();
+    assert!(made.stop.is_none(), "{:?}", made.stop);
+    let tree = engine::tree_id(&made.tree).expect("the merge has no conflict");
     index::entries_of_tree(&session.git, tree)
         .unwrap()
         .into_keys()

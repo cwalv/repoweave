@@ -16,7 +16,7 @@ use crate::git::shared::{seam_conflict_kind, BackupRef, DERIVED_CONTENT_DRIVER_N
 use crate::jj::engine::{self, Session};
 use crate::jj::integrate::{paths_with_driver, resolve_derived, AsGit, At, Side};
 use crate::jj::present::merges::Left;
-use crate::jj::present::{head, index, status};
+use crate::jj::present::{head, index, sparse, status};
 use crate::jj::{failed, gix_at, oid, pending, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BringPlan, BringTo, Brought, Carried, CheckoutView, CommitId,
@@ -276,15 +276,18 @@ fn plan(
         .filter(|(_, driver)| driver == DERIVED_CONTENT_DRIVER_NAME)
         .map(|(path, _)| path)
         .collect();
+    let named: Vec<String> = paths.iter().map(|p| p.path.clone()).collect();
+    let outside = sparse::outside(git, &index::open(git)?, &named)?;
     for path in &mut paths {
         path.derived = derived.contains(&path.path);
-        path.has_file = ![&path.before_file, &path.file_target]
-            .into_iter()
-            .flatten()
-            .any(|entry| entry.mode == format!("{:06o}", Mode::COMMIT.bits()));
+        let left_out = outside.contains(&path.path) && !sparse::stands(at.dir, &path.path);
+        path.has_file = !(left_out && path.conflict.is_none())
+            && ![&path.before_file, &path.file_target]
+                .into_iter()
+                .flatten()
+                .any(|entry| entry.mode == format!("{:06o}", Mode::COMMIT.bits()));
         path.kept_only_in_backup = kept_only_in_backup(path, &trees);
     }
-    let named: Vec<String> = paths.iter().map(|p| p.path.clone()).collect();
     let read = status::uncompared(git, &named)?;
     let uncompared: Vec<String> = read.assumed.into_iter().chain(read.skipped).collect();
     let mut held = held(at.dir, &uncompared, &paths, &trees);
