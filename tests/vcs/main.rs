@@ -13,6 +13,8 @@ mod jj_moved_checkout_test;
 #[cfg(feature = "jj-engine")]
 mod jj_other_versions_test;
 #[cfg(feature = "jj-engine")]
+mod jj_stop_ended_by_git_test;
+#[cfg(feature = "jj-engine")]
 mod jj_unopened_checkout_test;
 mod porcelain_columns_test;
 mod remote_roles_test;
