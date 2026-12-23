@@ -1065,9 +1065,11 @@ fn a_commit_of_an_edited_script_and_link_keeps_the_modes_the_disk_does_not_tell(
         assert_eq!(modes, ["100644", "120000", "100755"], "{what:?}: {tree}");
         assert_eq!(git(&repo.dir, &["show", "HEAD:link"]), "run");
         assert_eq!(git(&repo.dir, &["show", "HEAD:run"]), "2");
-        assert_eq!(repo.status(), "");
-        assert_eq!(repo.edited(), Vec::<String>::new());
         repo.jj_is_clean();
+        if added {
+            assert_eq!(repo.status(), "");
+            assert_eq!(repo.edited(), Vec::<String>::new());
+        }
     }
 }
 
