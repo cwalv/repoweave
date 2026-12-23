@@ -79,11 +79,11 @@ left anywhere in the weave.
 
 ### `lock-driver`
 
-**Written by** rwv 0.13.0 to 0.25.0. **Waits on** nothing.
+**Written by** rwv 0.13.0 to 0.28.1. **Waits on** nothing.
 
-**State.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's config defines `merge.rwv-ours` for it.
+**State.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's config defines `merge.rwv-ours` for it, or defines `merge.rwv-lock.driver` as another command than this release's.
 
-**Why it changed.** That driver kept one side of every lock merge, so the lock lost the other side's pins. The `rwv-lock` driver merges pins three-way.
+**Why it changed.** The `rwv-ours` driver kept one side of every lock merge, so the lock lost the other side's pins. The `rwv-lock` driver merges pins three-way, and a command for it that is `rwv lock --merge-driver` alone leaves one side in `rwv.lock`, unmarked, where git finds no `rwv` to run.
 
 **What `--migrate` does.** Replaces the lock's line in HEAD's `.gitattributes` with `rwv.lock merge=rwv-lock`, last in the file, committing only that, and in the working file with its other edits in place; installs the `rwv-lock` definition in the clone's config, then unsets the superseded keys. A missing line or definition is not this state: `rwv doctor --fix` sets it up. It withholds the commit while a rebase, merge or cherry-pick is in progress in the project repo.
 

@@ -23,6 +23,7 @@ use crate::vcs::{
     project_vcs, vcs_for, BackupSource, CommitId, CommitSummary, ConflictOp, DerivedContentPolicy,
     Range, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
+use crate::verbs::meaning::Why;
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1088,6 +1089,36 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             true,
             &mut report,
         )?;
+    }
+    if matches!(
+        project_act,
+        Act::Rebase(_) | Act::Carry { .. } | Act::Merge(_)
+    ) {
+        let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit);
+        let merges = |path: &RepoPath| {
+            members
+                .iter()
+                .any(|member| member.path == *path && member.act != Act::Nothing)
+        };
+        crate::project_merge::PinsToMerge {
+            root: sync.ctx.active_path(),
+            manifest: &ours,
+            base: base_commit.as_ref().map(held).transpose()?,
+            ours: held(&head)?,
+            theirs: held(&source)?,
+            other: sync.source_name(),
+            verb: "sync",
+        }
+        .judge(
+            views,
+            &|path, entry, why| match why {
+                Why::TakenBack | Why::Apart | Why::Unseen => !merges(path),
+                // The pruning judges what a removed member's own branch holds.
+                Why::Removed => !matches!(entry.role, Role::Owned | Role::Fork),
+                Why::Elsewhere | Why::BranchUnknown | Why::Key => false,
+            },
+            &mut report,
+        );
     }
     let carried_along =
         |act: &Act| matches!(act, Act::Follow(_) | Act::Rebase(_) | Act::Carry { .. });
@@ -3137,6 +3168,7 @@ fn relock(
             },
             &reach,
         );
+        crate::project_merge::report_unsettled("sync", &merged);
         merged.pins
     };
     let resolved: Vec<(RepoPath, ResolvedRevisionId)> =

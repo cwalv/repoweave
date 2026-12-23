@@ -20,7 +20,10 @@ use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
 use crate::update::{update_members, MemberOutcomeOutput};
-use crate::vcs::{project_vcs, vcs_for, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs};
+use crate::vcs::{
+    project_vcs, vcs_for, CommitId, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs,
+};
+use crate::verbs::meaning::Why;
 use crate::workspace::{project_dir, project_rel_path, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
@@ -730,6 +733,23 @@ fn merge_project(
                 .map(|view| view.tracked_paths())?;
             let mut report = Report::default();
             report.extend(judge_edits(vcs.as_ref(), views, &path, dir, tracked, None));
+            let held = |commit: &CommitId| crate::unmerged::held_at(vcs.as_ref(), dir, commit);
+            crate::project_merge::PinsToMerge {
+                root: ctx.active_path(),
+                manifest: &Manifest::from_path(&dir.join(Manifest::FILE_NAME))?,
+                base: views
+                    .store_handle(&*vcs, dir)?
+                    .history()
+                    .merge_bases(&sides.first, &sides.second)?
+                    .first()
+                    .map(held)
+                    .transpose()?,
+                ours: held(&sides.second)?,
+                theirs: held(&sides.first)?,
+                other: "the upstream",
+                verb: "pull",
+            }
+            .judge(views, &|_, _, why| why == Why::TakenBack, &mut report);
             if let (Some(lineage), Some((merged, merging))) = (
                 &lineage,
                 crate::project_merge::member_merges_planned(
