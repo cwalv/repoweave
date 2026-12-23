@@ -22,6 +22,9 @@ mod moved_elsewhere;
 mod moved_elsewhere_tests;
 #[cfg(test)]
 mod names_tests;
+mod other_versions;
+#[cfg(test)]
+mod other_versions_tests;
 mod pending;
 #[cfg(test)]
 mod pointer_tests;

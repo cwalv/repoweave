@@ -1,0 +1,212 @@
+//! A store that a jj of another release wrote to. What a newer one put there
+//! that ours does not know, our next write would drop; and one before 0.45
+//! drops git's HEAD of every checkout but the primary's, after which a newer
+//! one starts a new commit in each and leaves its work on the old one.
+
+mod fields;
+
+use super::engine::{self, JjId};
+use super::present::head;
+use super::{failed, OrFailed};
+use crate::tool_program::ToolProgram;
+use crate::vcs::VcsError;
+use jj_lib::backend::CommitId;
+use jj_lib::object_id::ObjectId as _;
+use jj_lib::op_heads_store::OpHeadsStore as _;
+use jj_lib::op_store::{OpStore as _, OperationId, RefTarget, RootOperationData, ViewId};
+use jj_lib::ref_name::{WorkspaceName, WorkspaceNameBuf};
+use jj_lib::repo::{ReadonlyRepo, Repo as _, RepoLoader};
+use jj_lib::simple_op_heads_store::SimpleOpHeadsStore;
+use jj_lib::simple_op_store::SimpleOpStore;
+use jj_lib::store::Store;
+use jj_lib::view::View;
+use pollster::FutureExt as _;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const OURS: &str = "0.48.0";
+const OLDEST: (u32, u32) = (0, 45);
+const OPEN: &str = "open jj's store";
+
+fn version_in(said: &str) -> Option<&str> {
+    said.trim().strip_prefix("jj ")
+}
+
+fn version_of(jj: &ToolProgram) -> Option<String> {
+    let out = jj.command().arg("--version").output().ok()?;
+    version_in(&String::from_utf8_lossy(&out.stdout)).map(str::to_owned)
+}
+
+/// Refuse the operation `id` of the store in `home`, whose view is `view`,
+/// where it or its view holds a field our jj does not know. What cannot be
+/// read here is left for jj-lib to refuse.
+fn refuse_unknown(home: &Path, id: &OperationId, view: &ViewId) -> Result<(), VcsError> {
+    let store = home.join(".jj").join("repo").join("op_store");
+    let read = |kind: &str, name: String| std::fs::read(store.join(kind).join(name));
+    let in_operation = read("operations", id.hex())
+        .ok()
+        .and_then(|file| fields::unknown_in_operation(&file))
+        .map(|field| format!("operation field {field}"));
+    let in_view = || {
+        let file = read("views", view.hex()).ok()?;
+        fields::unknown_in_view(&file).map(|field| format!("view field {field}"))
+    };
+    let Some(field) = in_operation.or_else(in_view) else {
+        return Ok(());
+    };
+    let on_path = ToolProgram::find("jj")
+        .and_then(|jj| version_of(&jj))
+        .map(|version| format!("; the `jj` on PATH is {version}"))
+        .unwrap_or_default();
+    Err(failed(
+        format!("open jj's store in {}", home.display()),
+        format!(
+            "a newer jj wrote to it: operation {} holds {field}, which jj {OURS}, the one in \
+             this rwv, does not know and would drop from the store{on_path}. Use an rwv with a \
+             jj as new as the one that wrote it",
+            &id.hex()[..12],
+        ),
+    ))
+}
+
+/// Refuse the store in `home` where a newer jj wrote its latest operations,
+/// before rwv writes anything beside it. Where there is none yet, or half of one,
+/// nothing is refused.
+pub(super) fn refuse_a_newer(home: &Path) -> Result<(), VcsError> {
+    let store = home.join(".jj").join("repo");
+    let operations = SimpleOpStore::load(
+        &store.join("op_store"),
+        RootOperationData {
+            root_commit_id: CommitId::from_bytes(&[0; 20]),
+        },
+    );
+    let heads = SimpleOpHeadsStore::load(&store.join("op_heads"));
+    for id in heads.get_op_heads().block_on().unwrap_or_default() {
+        if let Ok(operation) = operations.read_operation(&id).block_on() {
+            refuse_unknown(home, &id, &operation.view_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// The store in `home` at its latest operation: the one read here, which is
+/// judged and then loaded, with no lock taken. Of several each is judged, and
+/// jj then joins them for the workspace `name`. An operation a newer jj writes
+/// after this read is not seen before the next opening.
+pub(super) fn load_at_head(
+    loader: &RepoLoader,
+    name: Option<&WorkspaceName>,
+    home: &Path,
+) -> Result<Arc<ReadonlyRepo>, VcsError> {
+    let heads = loader.op_heads_store().get_op_heads().block_on();
+    let mut latest = Vec::new();
+    for id in heads.or_failed(OPEN)? {
+        let operation = loader.load_operation(&id).block_on().or_failed(OPEN)?;
+        refuse_unknown(home, &id, operation.view_id())?;
+        latest.push(operation);
+    }
+    match latest.as_slice() {
+        [one] => loader.load_at(one).block_on(),
+        _ => loader.load_at_head(name).block_on(),
+    }
+    .or_failed(OPEN)
+}
+
+struct Dropped {
+    name: WorkspaceNameBuf,
+    head: JjId,
+    dir: PathBuf,
+}
+
+/// The checkouts whose HEAD `view` does not hold and whose files jj has on the
+/// commit git's HEAD names. One that git moved since is for its own opening to
+/// bring along.
+fn dropped(
+    view: &View,
+    store: &Arc<Store>,
+    git: &gix::Repository,
+) -> Result<Vec<Dropped>, VcsError> {
+    const WHAT: &str = "list the checkouts";
+    let held = |name: &WorkspaceName| view.git_head(name).is_present();
+    if view.wc_commit_ids().keys().all(|name| held(name)) {
+        return Ok(Vec::new());
+    }
+    let main = git.main_repo().or_failed(WHAT)?;
+    let linked = main.worktrees().or_failed(WHAT)?;
+    let checkouts = linked
+        .into_iter()
+        .filter_map(|proxy| proxy.into_repo_with_possibly_inaccessible_worktree().ok())
+        .chain([main.clone()]);
+    Ok(checkouts
+        .filter_map(|checkout| {
+            let name = engine::workspace_name(&checkout);
+            let files = view.get_wc_commit_id(&name).filter(|_| !held(&name))?;
+            let head = engine::jj_id(head::on(&checkout).ok()?.commit()?);
+            let files = store.get_commit(files).ok()?;
+            (files.parent_ids().first() == Some(&head)).then_some(Dropped {
+                name,
+                head,
+                dir: checkout.workdir()?.to_path_buf(),
+            })
+        })
+        .collect())
+}
+
+/// `repo` with the HEADs an old jj dropped from it.
+pub(super) fn put_heads_back(
+    repo: Arc<ReadonlyRepo>,
+    git: &gix::Repository,
+) -> Result<Arc<ReadonlyRepo>, VcsError> {
+    let dropped = dropped(repo.view(), repo.store(), git)?;
+    if dropped.is_empty() {
+        return Ok(repo);
+    }
+    let mut tx = repo.start_transaction();
+    for Dropped { name, head, .. } in dropped {
+        tx.repo_mut()
+            .set_git_head_target(&name, RefTarget::normal(head));
+    }
+    tx.commit("rwv: put back the HEADs an older jj dropped")
+        .block_on()
+        .or_failed("put back the HEADs an older jj dropped")
+}
+
+/// What [`put_heads_back`] would do in the store in `home`, for a verb that
+/// only reads.
+pub(super) fn heads_to_put_back(
+    loader: &RepoLoader,
+    git: &gix::Repository,
+    home: &Path,
+) -> Result<Option<String>, VcsError> {
+    let mut dirs = BTreeSet::new();
+    let latest = loader.op_heads_store().get_op_heads().block_on();
+    for id in latest.or_failed(OPEN)? {
+        let operation = loader.load_operation(&id).block_on().or_failed(OPEN)?;
+        let view = operation.view().block_on().or_failed(OPEN)?;
+        let dropped = dropped(&view, loader.store(), git)?;
+        dirs.extend(dropped.into_iter().map(|d| d.dir.display().to_string()));
+    }
+    let (major, minor) = OLDEST;
+    Ok((!dirs.is_empty()).then(|| {
+        format!(
+            "jj's store in {} no longer holds where HEAD stands in {}, as after a jj older than \
+             {major}.{minor} wrote to it: a newer `jj` run there would start a new commit and \
+             leave the work on the old one. The next rwv verb that writes there puts it back",
+            home.display(),
+            dirs.into_iter().collect::<Vec<_>>().join(", "),
+        )
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn our_version_is_the_one_the_manifest_pins() {
+        let manifest: toml::Table = include_str!("../../Cargo.toml").parse().unwrap();
+        let pinned = manifest["dependencies"]["jj-lib"]["version"].as_str();
+        assert_eq!(pinned, Some(format!("={OURS}").as_str()));
+    }
+}

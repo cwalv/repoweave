@@ -17,7 +17,7 @@ use crate::vcs::{
     RemoteTracking, ResolvedRevisionId, RestoreConsent, RestorePlan, RestoreWhat, Restored,
     Resumed, Store, StoreId, StoreView, Vcs, VcsError,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -27,6 +27,8 @@ pub struct Views {
     /// The operation these views run a step of, once it has begun or been
     /// taken up again; a verb outside any operation has none.
     op: Mutex<Option<crate::op_state::OpId>>,
+    /// What was said of a store, which each of its checkouts would say again.
+    said: Mutex<HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -121,6 +123,12 @@ impl Views {
             if crate::engine::names_what_waits_beside_its_output() {
                 if let Some(waiting) = crate::uncommitted::what_waits(dir, &view) {
                     eprintln!("rwv: {waiting}");
+                }
+            }
+            if let Some(of_the_store) = &view.puts_back {
+                let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+                if said.insert(of_the_store.clone()) {
+                    eprintln!("rwv: {of_the_store}");
                 }
             }
             checkout.seen = Seen::Read(Arc::new(view));

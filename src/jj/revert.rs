@@ -489,11 +489,7 @@ fn files_of(home: &Session, session: &Session) -> Result<Commit, VcsError> {
 }
 
 fn reload(home: &mut Session) -> Result<(), VcsError> {
-    home.repo = home
-        .repo
-        .reload_at_head(None)
-        .block_on()
-        .or_failed("open jj's store")?;
+    home.repo = super::other_versions::load_at_head(home.repo.loader(), None, home.dir())?;
     Ok(())
 }
 

@@ -7,7 +7,7 @@ use super::present::{
     config, converting, dotjj, head, index, modes, sparse, status, stops, unsupported,
 };
 use super::records::Stored;
-use super::{changed_history, commit_id, failed, gix_at, oid, refit, OrFailed};
+use super::{changed_history, commit_id, failed, gix_at, oid, other_versions, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
 use jj_lib::backend::{
     CopyId, FileId, MillisSinceEpoch, Signature, SymlinkId, Timestamp, TreeValue,
@@ -173,6 +173,7 @@ impl Session {
         unsupported::at_open(&git, dir)?;
         let settings = settings(&git)?;
         let home = home_of(&git)?;
+        other_versions::refuse_a_newer(&home)?;
         let name = workspace_name(&git);
         super::pending::unmake_half_made(&home, git.common_dir())?;
         super::pending::unmake_half_made(dir, git.git_dir())?;
@@ -211,6 +212,7 @@ impl Session {
         let mut ws = load(&settings, dir)?;
         refit::record_place(ws.repo_loader(), &name, dir)?;
         let repo = latest(&ws, &git, &home)?;
+        let repo = other_versions::put_heads_back(repo, &git)?;
         refit::renew_unheld_record(&mut ws, &repo, &git)?;
         let healed = converting::heal(&mut ws, dir)?;
         let mut session = Self {
@@ -1102,16 +1104,17 @@ pub(super) fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, Vcs
 }
 
 /// Refuse what [`Session::open`] refuses of jj's store, for a verb that only
-/// reads. Where jj has no store yet, or a half-made one, the next write makes
-/// it.
-pub(super) fn refuse_a_store_ahead_of_git(git: &gix::Repository) -> Result<(), VcsError> {
+/// reads, and say what it would first put back there. Where jj has no store
+/// yet, or a half-made one, the next write makes it.
+pub(super) fn read_store(git: &gix::Repository) -> Result<Option<String>, VcsError> {
     let Some(home) = home_unless_bare(git)?.filter(|home| home.join(".jj").exists()) else {
-        return Ok(());
+        return Ok(None);
     };
-    match load(&settings(git)?, &home) {
-        Ok(ws) => changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, &home),
-        Err(_) => Ok(()),
-    }
+    let Ok(ws) = load(&settings(git)?, &home) else {
+        return Ok(None);
+    };
+    changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, &home)?;
+    other_versions::heads_to_put_back(ws.repo_loader(), git, &home)
 }
 
 /// The store of `ws`, whose checkout is `home`, at jj's latest operation.
@@ -1121,7 +1124,7 @@ fn latest(
     home: &Path,
 ) -> Result<Arc<ReadonlyRepo>, VcsError> {
     changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, home)?;
-    ws.load_at_head().block_on().or_failed("open jj's store")
+    other_versions::load_at_head(ws.repo_loader(), Some(ws.workspace_name()), home)
 }
 
 /// The edits between `from` and `files`, on `to`; `None` where they overlap

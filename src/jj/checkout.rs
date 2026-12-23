@@ -6,7 +6,7 @@ use super::present::filters::Converter;
 use super::present::head::RefMove;
 use super::present::names::{self, Names};
 use super::present::{config, head, hooks, index, sparse, status, stops, unsupported};
-use super::{gix_at, moved_elsewhere, records, OrFailed};
+use super::{gix_at, moved_elsewhere, other_versions, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
@@ -32,6 +32,7 @@ struct JjCheckout {
     pointer: Option<String>,
     store: Store,
     is_home: bool,
+    puts_back: Option<String>,
 }
 
 fn pointer(dir: &Path) -> Option<String> {
@@ -51,8 +52,12 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }
     unsupported::at_open(&repo, dir)?;
     let private_dir = repo.git_dir().to_path_buf();
+    if let Some(home) = engine::home_unless_bare(&repo)? {
+        other_versions::refuse_a_newer(&home)?;
+    }
+    let mut puts_back = None;
     if crate::engine::only_reads() {
-        engine::refuse_a_store_ahead_of_git(&repo)?;
+        puts_back = engine::read_store(&repo)?;
     } else {
         super::pending::recover(dir, &private_dir, repo.common_dir())?;
         sparse::mark_left_out(&repo)?;
@@ -64,6 +69,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
         pointer: pointer(dir),
         store: super::store::of(&repo)?,
         is_home,
+        puts_back,
     }))
 }
 
@@ -219,6 +225,7 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
         stopped,
         interrupted,
         waits,
+        puts_back: None,
         busy: busy(git_dir),
         behind,
         left: head::left(git_dir),
@@ -723,12 +730,16 @@ impl CheckoutOps for JjCheckout {
 
     fn view(&self) -> Result<CheckoutView, VcsError> {
         self.private_dir()?;
-        read(&self.dir)
+        Ok(CheckoutView {
+            puts_back: self.puts_back.clone(),
+            ..read(&self.dir)?
+        })
     }
 
     fn at_rest(&self) -> Result<Option<On>, VcsError> {
         let git_dir = self.private_dir()?;
-        if stops::kind(git_dir).is_some()
+        if self.puts_back.is_some()
+            || stops::kind(git_dir).is_some()
             || busy(git_dir).is_some()
             || checkout_record::read(git_dir)?.is_some()
         {
