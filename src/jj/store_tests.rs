@@ -334,6 +334,16 @@ fn commits_are_taken_from_another_store() {
     store.take_from(store.as_ref(), &[theirs]).unwrap();
 }
 
+fn store_jj_links(checkout: &Path) -> PathBuf {
+    let workspace = checkout.join(".jj");
+    let link = std::fs::read_to_string(workspace.join("repo")).unwrap();
+    std::fs::canonicalize(workspace.join(link)).unwrap()
+}
+
+fn jj_store_of(home: &Path) -> PathBuf {
+    std::fs::canonicalize(home.join(".jj").join("repo")).unwrap()
+}
+
 #[test]
 fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
     let tmp = crate::tempdir().unwrap();
@@ -355,7 +365,6 @@ fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
     let moved = tmp.path().join("deeper").join("moved");
     std::fs::create_dir(moved.parent().unwrap()).unwrap();
     std::fs::rename(&linked, &moved).unwrap();
-    assert!(Session::open(&moved).is_err());
     let repaired = store_at(&home)
         .linked()
         .unwrap()
@@ -363,6 +372,7 @@ fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
         .unwrap()
         .0;
     assert_eq!(repaired, Repaired::Done);
+    assert_eq!(store_jj_links(&moved), jj_store_of(&home));
     Session::open(&moved).unwrap();
 
     let new_home = tmp.path().join("deeper").join("new-home");
@@ -375,6 +385,7 @@ fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
         .unwrap()
         .0;
     assert_eq!(repaired, Repaired::Done);
+    assert_eq!(store_jj_links(&moved), jj_store_of(&new_home));
     Session::open(&moved).unwrap();
 }
 

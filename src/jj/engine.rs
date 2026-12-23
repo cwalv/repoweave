@@ -3,7 +3,7 @@
 
 use super::present::{config, dotjj, head, index};
 use super::records::Stored;
-use super::{failed, gix_at, OrFailed};
+use super::{failed, gix_at, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
 use jj_lib::backend::{MillisSinceEpoch, Signature, Timestamp, TreeValue};
 use jj_lib::commit::Commit;
@@ -179,9 +179,13 @@ impl Session {
             .block_on()
             .or_failed("make the checkout a jj workspace")?;
             dotjj::hide(dir)?;
+        } else {
+            refit::link_to_store(dir, &home)?;
         }
-        let ws = load(&settings, dir)?;
+        let mut ws = load(&settings, dir)?;
+        refit::record_place(ws.repo_loader(), &name, dir)?;
         let repo = ws.load_at_head().block_on().or_failed("open jj's store")?;
+        refit::renew_unheld_record(&mut ws, &repo, &git)?;
         let mut session = Self {
             git,
             repo,

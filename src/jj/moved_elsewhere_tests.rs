@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 #[path = "../../tests/common/jj_command.rs"]
 pub(super) mod jj_command;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = crate::test_env::command("git")
         .args(args)
         .current_dir(dir)
@@ -25,26 +25,26 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
 }
 
-struct Two {
+pub(super) struct Two {
     _tmp: tempfile::TempDir,
-    home: PathBuf,
-    side: PathBuf,
+    pub(super) home: PathBuf,
+    pub(super) side: PathBuf,
 }
 
-fn numbered(first: &str, last: &str) -> String {
+pub(super) fn numbered(first: &str, last: &str) -> String {
     format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n")
 }
 
 /// The home checkout on `main`, one commit ahead, and `side` on a branch `b`
 /// holding the commit "two", each a jj workspace rwv has opened.
-fn two_checkouts() -> Two {
+pub(super) fn two_checkouts() -> Two {
     two_checkouts_of(|home, side| {
         drop(Session::open(home).unwrap());
         drop(Session::open(side).unwrap());
     })
 }
 
-fn two_checkouts_of(then: impl FnOnce(&Path, &Path)) -> Two {
+pub(super) fn two_checkouts_of(then: impl FnOnce(&Path, &Path)) -> Two {
     let tmp = crate::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let (home, side) = (root.join("home"), root.join("side"));
@@ -76,21 +76,21 @@ fn rebase_b_onto_main(at: &Two) {
     rebase(&at.home, &tip(at, "b"), &tip(at, "main"));
 }
 
-fn tip(at: &Two, name: &str) -> String {
+pub(super) fn tip(at: &Two, name: &str) -> String {
     git(&at.side, &["rev-parse", name])
 }
 
-fn read(dir: &Path, file: &str) -> String {
+pub(super) fn read(dir: &Path, file: &str) -> String {
     std::fs::read_to_string(dir.join(file)).unwrap()
 }
 
-fn write(dir: &Path, file: &str, text: &str) {
+pub(super) fn write(dir: &Path, file: &str, text: &str) {
     std::fs::write(dir.join(file), text).unwrap();
 }
 
 /// `side` stands on `b` at `tip`, `edits` are all git sees changed there, and
 /// jj holds one version of each change and nothing but the two checkouts'.
-fn assert_stands_on_b(at: &Two, tip: &str, edits: &str) {
+pub(super) fn assert_stands_on_b(at: &Two, tip: &str, edits: &str) {
     assert_eq!(git(&at.side, &["rev-parse", "refs/heads/b"]), tip);
     assert_eq!(git(&at.side, &["symbolic-ref", "HEAD"]), "refs/heads/b");
     assert_eq!(git(&at.side, &["status", "--porcelain"]), edits);

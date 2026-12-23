@@ -1,11 +1,11 @@
 //! A store: its refs, remotes, checkouts and settings read from git's files,
 //! its branches moved as jj operations.
 
-use super::engine::{home_of, Session};
+use super::engine::{home_of, workspace_name, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{config, stops};
-use super::{commit_id, failed, gix_at, integrate, records, OrFailed};
+use super::{commit_id, failed, gix_at, integrate, records, refit, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
 };
@@ -488,44 +488,22 @@ impl JjStore {
     /// Point each checkout's jj workspace at the store's `.jj/repo`, and the
     /// store's record of the workspace at the checkout.
     fn relink_jj(&self, checkouts: &[PathBuf]) -> Result<(), VcsError> {
-        use jj_lib::file_util::{canonicalize, path_to_bytes, relative_path, slash_path};
-        let Ok(target) = canonicalize(self.run_in()?.join(".jj").join("repo")) else {
+        let home = self.run_in()?;
+        if !home.join(".jj").join("repo").exists() {
             return Ok(());
-        };
+        }
         let mut session = None;
         for checkout in checkouts {
-            let link = checkout.join(".jj").join("repo");
-            if !link.is_file() {
+            if !checkout.join(".jj").join("repo").is_file() {
                 continue;
             }
-            let linked = gix_at(checkout)?;
-            let name = linked
-                .git_dir()
-                .file_name()
-                .expect("a linked checkout's private directory is named")
-                .to_string_lossy()
-                .into_owned();
-            let workspace =
-                canonicalize(checkout.join(".jj")).or_failed("relink jj's workspace")?;
-            let toward = relative_path(&workspace, &target);
-            let toward = slash_path(&toward);
-            let bytes = path_to_bytes(&toward).or_failed("relink jj's workspace")?;
-            if std::fs::read(&link).ok().as_deref() != Some(bytes) {
-                crate::durable_file::replace(&link, bytes).or_failed("relink jj's workspace")?;
-            }
+            refit::link_to_store(checkout, &home)?;
             let session = match &mut session {
                 Some(session) => session,
                 none => none.insert(self.session()?),
             };
-            session
-                .repo
-                .loader()
-                .workspace_store()
-                .add(
-                    jj_lib::ref_name::WorkspaceName::new(&name),
-                    &canonicalize(checkout).or_failed("relink jj's workspace")?,
-                )
-                .or_failed("relink jj's workspace")?;
+            let name = workspace_name(&gix_at(checkout)?);
+            refit::record_place(session.repo.loader(), &name, checkout)?;
         }
         Ok(())
     }
