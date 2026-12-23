@@ -3,11 +3,12 @@
 
 use super::engine::{self, author_of, jj_id, rwv_id, signature, Session, Settle};
 use super::present::head::RefMove;
-use super::present::stops::{self, Pick, ReplayStop};
+use super::present::stops::{self, CopySequence, CopyStop, Pick, ReplayStop};
 use super::present::{config, index};
 use super::{oid, records, OrFailed};
 use crate::git::shared::{
-    with_trailers, with_trailers_replaced, DERIVED_CONTENT_DRIVER_NAME, RWV_MERGE_DRIVER_NAME,
+    with_trailers, with_trailers_replaced, COPIED_FROM, DERIVED_CONTENT_DRIVER_NAME,
+    RWV_MERGE_DRIVER_NAME,
 };
 use crate::vcs::{
     Annotation, Authorship, CheckoutView, CommitId, Committed, Conclude, Conflict,
@@ -52,6 +53,13 @@ enum What {
         message: String,
         conclude: Conclude,
     },
+    Copy {
+        commits: Vec<CommitId>,
+        mainline: Option<usize>,
+        conclude: Conclude,
+        /// The copies the branch had taken when the copy stopped.
+        made: Vec<CommitId>,
+    },
 }
 
 pub(super) fn read_state(private_dir: &Path) -> Option<State> {
@@ -74,8 +82,19 @@ impl State {
             What::Merge {
                 conclude: Conclude::ByCore,
                 ..
+            } | What::Copy {
+                conclude: Conclude::ByCore,
+                ..
             }
         )
+    }
+
+    /// The commits a stopped copy put on its branch before it stopped.
+    pub(super) fn made(&self) -> &[CommitId] {
+        match &self.what {
+            What::Copy { made, .. } => made,
+            What::Replay { .. } | What::Merge { .. } => &[],
+        }
     }
 
     /// Whether the stop git's files tell of is this one.
@@ -86,6 +105,12 @@ impl State {
             }
             What::Merge { with, .. } => {
                 stop.kind == StoppedKind::Merge && stop.at.as_ref() == Some(with)
+            }
+            What::Copy { commits, .. } => {
+                stop.kind == StoppedKind::Copy
+                    && stop.at.as_ref().is_none_or(|at| commits.contains(at))
+                    && stop.onto.as_ref().is_none_or(|start| *start == self.start)
+                    && (stop.at.is_some() || stop.onto.is_some())
             }
         }
     }
@@ -167,7 +192,7 @@ fn write_in(session: &Session, repo: &mut MutableRepo, fresh: Fresh) -> Result<C
         .or_failed("write a commit")
 }
 
-fn paths_with_driver(
+pub(super) fn paths_with_driver(
     session: &Session,
     declared_in: &CommitId,
     paths: Vec<String>,
@@ -221,20 +246,19 @@ fn kept_side(derived: &DerivedContentPolicy, theirs: &CommitId, driver: &str) ->
 }
 
 #[derive(Clone, Copy)]
-enum Side {
+pub(super) enum Side {
     Ours,
     Theirs,
 }
 
 /// `merged` with each path both sides changed, and that names one of rwv's
 /// drivers, resolved to one side: jj runs no merge driver.
-fn resolve_derived(
+pub(super) fn resolve_derived(
     session: &Session,
     merged: MergedTree,
     (base, ours, theirs): (&MergedTree, &MergedTree, &MergedTree),
     declared_in: &CommitId,
-    theirs_commit: &CommitId,
-    derived: &DerivedContentPolicy,
+    side_kept: impl Fn(&str) -> Option<Side>,
 ) -> Result<MergedTree, VcsError> {
     let git = &session.git;
     let ids = (
@@ -254,7 +278,7 @@ fn resolve_derived(
         .collect();
     let settled: Vec<(String, Side)> = paths_with_driver(session, declared_in, both)?
         .into_iter()
-        .filter_map(|(path, driver)| Some((path, kept_side(derived, theirs_commit, &driver)?)))
+        .filter_map(|(path, driver)| Some((path, side_kept(&driver)?)))
         .collect();
     let merged = match merged.has_conflict() {
         false => merged,
@@ -323,16 +347,19 @@ pub(super) fn merged_tree(
         merged,
         (&base, &a.tree(), &b.tree()),
         ours,
-        theirs,
-        derived,
+        |driver| kept_side(derived, theirs, driver),
     )
 }
 
 fn effect(state: &State, tip: &CommitId) -> Effect {
+    moved(state, &state.start, tip)
+}
+
+fn moved(state: &State, from: &CommitId, tip: &CommitId) -> Effect {
     match &state.branch {
-        Some(name) if *tip != state.start => Effect::Branch {
+        Some(name) if tip != from => Effect::Branch {
             name: name.clone(),
-            from: Some(state.start.clone()),
+            from: Some(from.clone()),
             to: Some(tip.clone()),
         },
         _ => Effect::none(),
@@ -351,10 +378,14 @@ fn standing(state: &State, tip: &CommitId) -> On {
 }
 
 fn branch_move(state: &State, tip: &CommitId) -> Vec<RefMove> {
+    branch_move_from(state, &state.start, tip)
+}
+
+fn branch_move_from(state: &State, from: &CommitId, tip: &CommitId) -> Vec<RefMove> {
     state
         .branch
         .iter()
-        .map(|name| RefMove::branch(name, Some(&state.start), Some(tip)))
+        .map(|name| RefMove::branch(name, Some(from), Some(tip)))
         .collect()
 }
 
@@ -436,7 +467,28 @@ pub(super) fn integrate(
             };
             merge(at, session, state, &start, &with, &derived)
         }
-        Integration::Copy { .. } => Err(super::not_built("CheckoutOps::integrate of a copy")),
+        Integration::Copy {
+            commits,
+            mainline,
+            conclude,
+            ..
+        } => {
+            if conclude == Conclude::ByCore && commits.len() != 1 {
+                return Err(at.refused(Why::Unsupported, seen));
+            }
+            let state = State {
+                key,
+                branch,
+                start: start.clone(),
+                what: What::Copy {
+                    commits: commits.clone(),
+                    mainline,
+                    conclude,
+                    made: Vec::new(),
+                },
+            };
+            copy(at, session, state, start, commits)
+        }
     }
 }
 
@@ -516,8 +568,7 @@ fn replay(
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),
             &tip,
-            id,
-            derived,
+            |driver| kept_side(derived, id, driver),
         )?;
         if tree.has_conflict() {
             let (done, onto, map) = (todo[..n].to_vec(), onto.clone(), map.clone());
@@ -623,12 +674,15 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
         return Ok(None);
     };
     let session = Session::open(dir)?;
+    if let What::Copy { .. } = &state.what {
+        return copied(&session, &state, &tip).map(Some);
+    }
     let What::Replay {
         onto, from, map, ..
     } = &state.what
     else {
         let What::Merge { with, order, .. } = &state.what else {
-            unreachable!("a stop is a replay or a merge");
+            unreachable!("a stop is a replay, a merge or a copy");
         };
         let parents: Vec<CommitId> = session
             .commit(&tip)?
@@ -793,10 +847,10 @@ fn stop_replay(
     write_state(at.private_dir, &state)?;
     records::write_stop(at.common_dir, &state.key, StoppedKind::Replay, at.dir)?;
     super::pending::end(at.private_dir);
-    stopped_now(at, &state)
+    stopped_now(at, Effect::none())
 }
 
-fn stopped_now(at: At<'_>, _state: &State) -> Result<Integrated, VcsError> {
+fn stopped_now(at: At<'_>, effect: Effect) -> Result<Integrated, VcsError> {
     let view = at.view()?;
     let conflicts = conflicts(at.dir, &view)?;
     let vcs_said = conflicts
@@ -805,7 +859,7 @@ fn stopped_now(at: At<'_>, _state: &State) -> Result<Integrated, VcsError> {
         .collect();
     Ok(Integrated::Stopped {
         view,
-        effect: Effect::none(),
+        effect,
         conflicts,
         vcs_said,
     })
@@ -887,8 +941,370 @@ fn merge(
             view: at.view()?,
             effect: Effect::none(),
         }),
-        false => stopped_now(at, &state),
+        false => stopped_now(at, Effect::none()),
     }
+}
+
+/// The parent of `old` a copy of it is taken against.
+fn copied_against(old: &Commit, mainline: Option<usize>) -> Result<Commit, VcsError> {
+    let mut parents = old
+        .parents()
+        .block_on()
+        .or_failed("read a commit's parents")?;
+    let id = rwv_id(old.id());
+    let n = match mainline {
+        Some(n) => n,
+        None if parents.len() == 1 => 1,
+        None => {
+            return Err(super::failed(
+                format!("copy {}", id.short()),
+                "it is a merge, and no parent to copy it against was named",
+            ))
+        }
+    };
+    match n.checked_sub(1).filter(|at| *at < parents.len()) {
+        Some(at) => Ok(parents.swap_remove(at)),
+        None => Err(super::failed(
+            format!("copy {}", id.short()),
+            format!("it has no parent {n}"),
+        )),
+    }
+}
+
+/// `message` naming `source` as `git cherry-pick -x` does: in the trailer
+/// block that ends it, or in one of its own.
+fn copied_message(message: &str, source: &CommitId) -> String {
+    let text = message.trim_end();
+    let last = text.rsplit("\n\n").next().unwrap_or_default();
+    let trailer = |line: &str| {
+        line.starts_with(COPIED_FROM)
+            || line.split_once(": ").is_some_and(|(token, _)| {
+                !token.is_empty()
+                    && token
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+    };
+    let ends_in_trailers = last.len() < text.len() && last.lines().all(trailer);
+    let gap = match text.is_empty() {
+        true => "",
+        false if ends_in_trailers => "\n",
+        false => "\n\n",
+    };
+    format!("{text}{gap}{COPIED_FROM}{source})\n")
+}
+
+/// Copy each of `todo` onto `stood`, where the branch stands, and settle the
+/// checkout on the last copy, or on the last before the first that conflicts.
+fn copy(
+    at: At<'_>,
+    mut session: Session,
+    mut state: State,
+    stood: CommitId,
+    todo: Vec<CommitId>,
+) -> Result<Integrated, VcsError> {
+    let What::Copy {
+        mainline,
+        conclude,
+        made,
+        ..
+    } = &mut state.what
+    else {
+        unreachable!("a copy's state is one");
+    };
+    let mut tip = stood.clone();
+    for (n, id) in todo.iter().enumerate() {
+        let old = session.commit(id)?;
+        let below = copied_against(&old, *mainline)?;
+        let dest = session.commit(&tip)?;
+        let tree = MergedTree::merge(Merge::from_vec(vec![
+            (dest.tree(), dest.conflict_label()),
+            (below.tree(), below.conflict_label()),
+            (old.tree(), old.conflict_label()),
+        ]))
+        .block_on()
+        .or_failed("copy a commit")?;
+        let held = *conclude == Conclude::ByCore;
+        let tree = resolve_derived(
+            &session,
+            tree,
+            (&below.tree(), &dest.tree(), &old.tree()),
+            &tip,
+            |driver| (held && driver == RWV_MERGE_DRIVER_NAME).then_some(Side::Ours),
+        )?;
+        if tree.has_conflict() || held {
+            return stop_copy(at, session, state, (&stood, &tip), &todo[n..], tree);
+        }
+        if tree.tree_ids() == dest.tree_ids() {
+            continue;
+        }
+        tip = write(
+            &session,
+            Fresh {
+                tree,
+                parents: vec![tip],
+                message: copied_message(old.description(), id),
+                like: None,
+                author: Some(id.clone()),
+            },
+        )?;
+        made.push(tip.clone());
+    }
+    finish_copy(at, &mut session, &state, &stood, &tip)
+}
+
+/// Stand with the branch at `tip` and the copy of the first of `todo` left in
+/// the files and the index, as `git cherry-pick` leaves one: conflicted, or
+/// for core to conclude.
+fn stop_copy(
+    at: At<'_>,
+    mut session: Session,
+    state: State,
+    (stood, tip): (&CommitId, &CommitId),
+    todo: &[CommitId],
+    tree: MergedTree,
+) -> Result<Integrated, VcsError> {
+    let What::Copy {
+        commits, mainline, ..
+    } = &state.what
+    else {
+        unreachable!("a copy's state is one");
+    };
+    let old = session.commit(&todo[0])?;
+    let message = copied_message(old.description(), &todo[0]);
+    let conflicted = tree.has_conflict();
+    let mut tx = session.transaction();
+    let standing_copy = tx
+        .repo_mut()
+        .new_commit(vec![jj_id(tip)], tree.clone())
+        .set_description(message.clone())
+        .set_author(old.author().clone())
+        .write()
+        .block_on()
+        .or_failed("record the copy")?;
+    let (_, unmerged) = engine::split(&session.git, &tree, tx.repo())?;
+    session.settle(
+        tx,
+        "rwv: copy, stopped before its commit",
+        Settle {
+            moves: branch_move_from(&state, stood, tip),
+            message: (stood != tip)
+                .then(|| logged_copy(&session, tip))
+                .transpose()?,
+            files: Some(standing_copy),
+            ..Settle::at(standing(&state, tip))
+        },
+        None,
+    )?;
+    let picks = todo
+        .iter()
+        .map(|id| pick(&session, id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let conflicts: Vec<String> = unmerged.into_keys().collect();
+    stops::write_copy(
+        at.private_dir,
+        &CopyStop {
+            at: &todo[0],
+            message: &message,
+            conflicts: &conflicts,
+            sequence: (commits.len() > 1).then_some(CopySequence {
+                start: &state.start,
+                tip,
+                todo: &picks,
+                mainline: *mainline,
+            }),
+        },
+    )?;
+    write_state(at.private_dir, &state)?;
+    records::write_stop(at.common_dir, &state.key, StoppedKind::Copy, at.dir)?;
+    super::pending::end(at.private_dir);
+    let effect = moved(&state, stood, tip);
+    match conflicted {
+        true => stopped_now(at, effect),
+        false => Ok(Integrated::Composed {
+            view: at.view()?,
+            effect,
+        }),
+    }
+}
+
+/// What the log says of a branch moved to the copy `tip`.
+fn logged_copy(session: &Session, tip: &CommitId) -> Result<String, VcsError> {
+    Ok(format!("cherry-pick: {}", pick(session, tip)?.summary))
+}
+
+/// Move the branch from `stood` to the last copy, `tip`, and end the copy.
+fn finish_copy(
+    at: At<'_>,
+    session: &mut Session,
+    state: &State,
+    stood: &CommitId,
+    tip: &CommitId,
+) -> Result<Integrated, VcsError> {
+    let outcome = copied(session, state, tip)?;
+    settle_copy(session, state, (stood, tip), Some(&outcome))?;
+    end_stop(&at, state, &outcome)?;
+    Ok(Integrated::Done {
+        view: at.view()?,
+        effect: moved(state, stood, tip),
+    })
+}
+
+fn settle_copy(
+    session: &mut Session,
+    state: &State,
+    (stood, tip): (&CommitId, &CommitId),
+    outcome: Option<&Outcome>,
+) -> Result<(), VcsError> {
+    let tx = session.transaction();
+    let message = (stood != tip)
+        .then(|| logged_copy(session, tip))
+        .transpose()?;
+    session.settle(
+        tx,
+        "rwv: copy",
+        Settle {
+            moves: branch_move_from(state, stood, tip),
+            message,
+            ..Settle::at(standing(state, tip))
+        },
+        outcome.map(|outcome| (state.key.clone(), records::stored(outcome))),
+    )
+}
+
+fn end_stop(at: &At<'_>, state: &State, outcome: &Outcome) -> Result<(), VcsError> {
+    stops::clear(at.private_dir)?;
+    forget_state(at.private_dir);
+    records::write_record(at.common_dir, &state.key, outcome)?;
+    super::pending::end(at.private_dir);
+    Ok(())
+}
+
+/// What each commit of the copy `state` is of became on the branch now at
+/// `tip`, by the line `git cherry-pick -x` leaves in a copy's message, so that
+/// one the operator's own git finished reads the same.
+fn copied(session: &Session, state: &State, tip: &CommitId) -> Result<Outcome, VcsError> {
+    let What::Copy { commits, .. } = &state.what else {
+        unreachable!("a copy's state is one");
+    };
+    let written = commits_between(session, &state.start, tip)?;
+    let mut sources = Vec::new();
+    for made in &written {
+        let text = session.commit(made)?.description().to_owned();
+        let source = text.lines().rev().find_map(|line| {
+            CommitId::parse(line.trim().strip_prefix(COPIED_FROM)?.strip_suffix(')')?).ok()
+        });
+        sources.push((source, made.clone()));
+    }
+    let map: Vec<(CommitId, Option<CommitId>)> = commits
+        .iter()
+        .map(|was| {
+            let now = sources
+                .iter()
+                .find(|(source, _)| source.as_ref() == Some(was))
+                .map(|(_, now)| now.clone());
+            (was.clone(), now)
+        })
+        .collect();
+    let complete = map.iter().filter(|(_, now)| now.is_some()).count() == written.len();
+    Ok(copied_outcome(tip, map, written, complete))
+}
+
+fn copied_outcome(
+    tip: &CommitId,
+    map: Vec<(CommitId, Option<CommitId>)>,
+    written: Vec<CommitId>,
+    complete: bool,
+) -> Outcome {
+    Outcome::Integrated {
+        tip: tip.clone(),
+        rewrites: Rewrites {
+            map,
+            written,
+            superseded: Vec::new(),
+            complete,
+        },
+        derived_resolved: Vec::new(),
+    }
+}
+
+/// Commit the resolution standing where a copy stopped, unless the operator
+/// committed it or it holds no change, and copy the commits left.
+fn resume_copy(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<Integrated, VcsError> {
+    let stood = seen
+        .on
+        .commit()
+        .cloned()
+        .expect("a stopped copy stands on a commit");
+    let mut session = Session::open(at.dir)?;
+    let mut tip = stood.clone();
+    if let Some(id) = seen.stopped.as_ref().and_then(|s| s.at.clone()) {
+        let tree = staged_tree(&session)?;
+        if tree.tree_ids() != session.commit(&stood)?.tree_ids() {
+            let message = match stops::message(at.private_dir) {
+                Some(message) => message,
+                None => copied_message(session.commit(&id)?.description(), &id),
+            };
+            tip = write(
+                &session,
+                Fresh {
+                    tree,
+                    parents: vec![stood.clone()],
+                    message,
+                    like: None,
+                    author: Some(id),
+                },
+            )?;
+        }
+    }
+    let left: Vec<CommitId> = stops::left_to_copy(at.private_dir)
+        .into_iter()
+        .skip(1)
+        .collect();
+    if left.is_empty() {
+        return finish_copy(at, &mut session, &state, &stood, &tip);
+    }
+    settle_copy(&mut session, &state, (&stood, &tip), None)?;
+    stops::copied_one(at.private_dir, &tip)?;
+    if let What::Copy { made, .. } = &mut state.what {
+        made.extend((tip != stood).then(|| tip.clone()));
+    }
+    write_state(at.private_dir, &state)?;
+    super::pending::end(at.private_dir);
+    copy(at, session, state, tip, left)
+}
+
+/// Commit what stands staged as the copy core concludes; `None` where it
+/// holds no change.
+fn conclude_copy(
+    at: &At<'_>,
+    session: &mut Session,
+    state: &State,
+    message: String,
+) -> Result<Option<CommitId>, VcsError> {
+    let What::Copy { commits, .. } = &state.what else {
+        unreachable!("a copy's state is one");
+    };
+    let tree = staged_tree(session)?;
+    let made = match tree.tree_ids() == session.commit(&state.start)?.tree_ids() {
+        true => None,
+        false => Some(write(
+            session,
+            Fresh {
+                tree,
+                parents: vec![state.start.clone()],
+                message,
+                like: None,
+                author: None,
+            },
+        )?),
+    };
+    let tip = made.as_ref().unwrap_or(&state.start);
+    let map = commits.iter().map(|was| (was.clone(), made.clone()));
+    let outcome = copied_outcome(tip, map.collect(), made.iter().cloned().collect(), true);
+    settle_copy(session, state, (&state.start, tip), Some(&outcome))?;
+    end_stop(at, state, &outcome)?;
+    Ok(made)
 }
 
 fn merged_outcome(tip: &CommitId, written: Vec<CommitId>, complete: bool) -> Outcome {
@@ -942,10 +1358,7 @@ fn conclude_merge(
         },
         record,
     )?;
-    stops::clear(at.private_dir)?;
-    forget_state(at.private_dir);
-    records::write_record(at.common_dir, &state.key, &outcome)?;
-    super::pending::end(at.private_dir);
+    end_stop(at, state, &outcome)?;
     Ok(tip)
 }
 
@@ -970,13 +1383,16 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
         return Err(at.refused(Why::Unsupported, seen));
     };
     if !seen.unresolved_paths().is_empty() {
-        return stopped_now(at, &state).map(Resumed::Integration);
+        return stopped_now(at, Effect::none()).map(Resumed::Integration);
     }
     if state.composed() {
         return Ok(Resumed::Integration(Integrated::Composed {
             view: seen.clone(),
             effect: Effect::none(),
         }));
+    }
+    if let What::Copy { .. } = &state.what {
+        return resume_copy(at, seen, state).map(Resumed::Integration);
     }
     let head = seen.on.commit().cloned();
     let mut session = Session::open(at.dir)?;
@@ -1073,14 +1489,17 @@ pub(super) fn conclude(
         return Err(at.refused(Why::Stopped, seen));
     };
     let mut session = Session::open(at.dir)?;
+    let message = with_trailers(message, notes);
+    if let What::Copy { .. } = &state.what {
+        let id = conclude_copy(&at, &mut session, &state, message)?;
+        return Ok(Committed {
+            effect: effect(&state, id.as_ref().unwrap_or(&state.start)),
+            view: at.view()?,
+            id,
+        });
+    }
     let tree = staged_tree(&session)?;
-    let tip = conclude_merge(
-        &at,
-        &mut session,
-        &state,
-        tree,
-        with_trailers(message, notes),
-    )?;
+    let tip = conclude_merge(&at, &mut session, &state, tree, message)?;
     Ok(Committed {
         id: Some(tip.clone()),
         view: at.view()?,
@@ -1177,3 +1596,6 @@ pub(super) fn changed_tree(
     }
     index::write_tree(git, &entries)
 }
+
+#[cfg(test)]
+mod tests;

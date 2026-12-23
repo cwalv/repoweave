@@ -14,6 +14,7 @@ pub(in crate::jj) struct GitStop {
     pub(in crate::jj) label: &'static str,
     pub(in crate::jj) moves: Option<RawRefName>,
     pub(in crate::jj) at: Option<CommitId>,
+    /// What a replay goes onto, or where a copy of several commits began.
     pub(in crate::jj) onto: Option<CommitId>,
 }
 
@@ -58,12 +59,12 @@ pub(in crate::jj) fn read(git_dir: &Path) -> Result<Option<GitStop>, VcsError> {
         return Ok(None);
     };
     let on = || head::head_text(git_dir).map(|text| head::symbolic(&text));
-    let at = |name: &str| commit_in(&git_dir.join(name));
+    let at_file = |name: &str| commit_in(&git_dir.join(name));
     let (label, moves, at) = match kind {
-        StoppedKind::Replay => ("rebase", rebasing(git_dir), at("rebase-merge/stopped-sha")),
-        StoppedKind::Merge => ("merge", on()?, at("MERGE_HEAD")),
-        StoppedKind::Copy => ("cherry-pick", on()?, at("CHERRY_PICK_HEAD")),
-        StoppedKind::Undo => ("revert", on()?, at("REVERT_HEAD")),
+        StoppedKind::Replay => ("rebase", rebasing(git_dir), at_file("rebase-merge/stopped-sha")),
+        StoppedKind::Merge => ("merge", on()?, at_file("MERGE_HEAD")),
+        StoppedKind::Copy => ("cherry-pick", on()?, at_file("CHERRY_PICK_HEAD")),
+        StoppedKind::Undo => ("revert", on()?, at_file("REVERT_HEAD")),
         StoppedKind::Search => {
             let start = std::fs::read_to_string(git_dir.join("BISECT_START")).unwrap_or_default();
             let start = start.trim();
@@ -72,12 +73,16 @@ pub(in crate::jj) fn read(git_dir: &Path) -> Result<Option<GitStop>, VcsError> {
         }
         StoppedKind::Carry | StoppedKind::Other => return Ok(None),
     };
+    let onto = match kind {
+        StoppedKind::Copy => at_file("sequencer/head"),
+        _ => at_file("rebase-merge/onto"),
+    };
     Ok(Some(GitStop {
         kind,
         label,
         moves,
         at,
-        onto: commit_in(&git_dir.join("rebase-merge/onto")),
+        onto,
     }))
 }
 
@@ -198,6 +203,93 @@ pub(in crate::jj) fn rewritten(git_dir: &Path) -> Vec<(CommitId, CommitId)> {
         .collect()
 }
 
+/// A copy standing uncommitted, as `git cherry-pick -x` leaves one.
+#[derive(Debug)]
+pub(in crate::jj) struct CopyStop<'a> {
+    pub(in crate::jj) at: &'a CommitId,
+    pub(in crate::jj) message: &'a str,
+    pub(in crate::jj) conflicts: &'a [String],
+    /// `None` for a copy of one commit, which git keeps no list for.
+    pub(in crate::jj) sequence: Option<CopySequence<'a>>,
+}
+
+#[derive(Debug)]
+pub(in crate::jj) struct CopySequence<'a> {
+    pub(in crate::jj) start: &'a CommitId,
+    pub(in crate::jj) tip: &'a CommitId,
+    /// The commit stopped at, then those after it.
+    pub(in crate::jj) todo: &'a [Pick],
+    pub(in crate::jj) mainline: Option<usize>,
+}
+
+pub(in crate::jj) fn write_copy(git_dir: &Path, stop: &CopyStop<'_>) -> Result<(), VcsError> {
+    let dir = git_dir.join("sequencer");
+    gone(std::fs::remove_dir_all(&dir))?;
+    if let Some(sequence) = &stop.sequence {
+        std::fs::create_dir_all(&dir).or_failed("write the stop")?;
+        let mut options =
+            "[options]\n\trecord-origin = true\n\tallow-empty-message = true\n".to_owned();
+        if let Some(n) = sequence.mainline {
+            options.push_str(&format!("\tmainline = {n}\n"));
+        }
+        for (name, text) in [
+            ("head", format!("{}\n", sequence.start)),
+            ("todo", lines(sequence.todo)),
+            ("opts", options),
+            ("abort-safety", format!("{}\n", sequence.tip)),
+        ] {
+            std::fs::write(dir.join(name), text).or_failed("write the stop")?;
+        }
+    }
+    for (name, text) in [
+        ("MERGE_MSG", with_conflicts(stop.message, stop.conflicts)),
+        ("CHERRY_PICK_HEAD", format!("{}\n", stop.at)),
+    ] {
+        std::fs::write(git_dir.join(name), text).or_failed("write the stop")?;
+    }
+    Ok(())
+}
+
+/// The commits a copy of several has left, the one it stopped at first.
+pub(in crate::jj) fn left_to_copy(git_dir: &Path) -> Vec<CommitId> {
+    picks(&git_dir.join("sequencer").join("todo"))
+}
+
+/// Say the commit a copy of several stopped at is copied, as a `git commit`
+/// of the resolution does: its line in the list stays until the next pick.
+pub(in crate::jj) fn copied_one(git_dir: &Path, tip: &CommitId) -> Result<(), VcsError> {
+    std::fs::write(
+        git_dir.join("sequencer").join("abort-safety"),
+        format!("{tip}\n"),
+    )
+    .or_failed("write the stop")?;
+    for name in ["CHERRY_PICK_HEAD", "MERGE_MSG"] {
+        gone(std::fs::remove_file(git_dir.join(name)))?;
+    }
+    Ok(())
+}
+
+const CONFLICTS: &str = "\n# Conflicts:\n";
+
+fn with_conflicts(message: &str, conflicts: &[String]) -> String {
+    let mut text = format!("{}\n", message.trim_end());
+    if !conflicts.is_empty() {
+        text.push_str(CONFLICTS);
+        for path in conflicts {
+            text.push_str(&format!("#\t{path}\n"));
+        }
+    }
+    text
+}
+
+/// The message prepared for the commit that ends a merge or a copy, without
+/// the list of conflicts git's own commit strips.
+pub(in crate::jj) fn message(git_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(git_dir.join("MERGE_MSG")).ok()?;
+    let kept = text.rfind(CONFLICTS).map_or(text.as_str(), |at| &text[..at]);
+    Some(format!("{}\n", kept.trim_end()))
+}
+
 /// A merge of `with` standing uncommitted, as `git merge` leaves one.
 pub(in crate::jj) fn write_merge(
     git_dir: &Path,
@@ -206,13 +298,7 @@ pub(in crate::jj) fn write_merge(
     message: &str,
     conflicts: &[String],
 ) -> Result<(), VcsError> {
-    let mut text = format!("{}\n", message.trim_end());
-    if !conflicts.is_empty() {
-        text.push_str("\n# Conflicts:\n");
-        for path in conflicts {
-            text.push_str(&format!("#\t{path}\n"));
-        }
-    }
+    let text = with_conflicts(message, conflicts);
     for (name, text) in [
         ("MERGE_HEAD", format!("{with}\n")),
         ("MERGE_MODE", "no-ff".to_owned()),

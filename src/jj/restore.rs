@@ -129,7 +129,17 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
     let (checkouts, branches): (Vec<_>, Vec<_>) = targets
         .into_iter()
         .partition(|t| matches!(t.what, RestoreWhat::Checkout { .. }));
-    for target in checkouts.into_iter().chain(branches) {
+    for mut target in checkouts.into_iter().chain(branches) {
+        if let (RestoreWhat::Checkout { checkout, .. }, Some(_)) = (&target.what, &target.own_stop)
+        {
+            let state = checkout.private_dir().ok().and_then(integrate::read_state);
+            target.wrote.extend(
+                state
+                    .iter()
+                    .filter(|state| Some(&state.key) == target.own_stop.as_ref())
+                    .flat_map(|state| state.made().to_vec()),
+            );
+        }
         let (line, step) = match &target.what {
             RestoreWhat::Checkout {
                 checkout,

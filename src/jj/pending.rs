@@ -6,10 +6,10 @@
 
 use super::engine::{Session, Settle};
 use super::present::head::{self, RefMove};
-use super::present::stops;
+use super::present::{index, stops};
 use super::records::{self, Stored};
 use super::{gix_at, integrate, OrFailed};
-use crate::vcs::{CommitId, On, RawRefName, RecordKey, VcsError};
+use crate::vcs::{CommitId, On, RawRefName, RecordKey, RestorePointMark, StoreId, VcsError};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -165,13 +165,26 @@ fn finish(dir: &Path, writing: &Writing, from: &Stand, onto: &Stand) -> Result<b
         return Ok(false);
     }
     let mut left = Vec::new();
-    for m in writing.moves.iter().filter(|_| !writing.stops) {
+    for m in &writing.moves {
+        let (from, to) = match writing.stops {
+            true => (&m.to, &m.from),
+            false => (&m.from, &m.to),
+        };
         let tip = head::tip(&git, &m.name)?;
-        if tip == m.from {
-            left.push(m.clone());
-        } else if tip != m.to {
+        if tip == *from {
+            left.push(RefMove {
+                name: m.name.clone(),
+                from: from.clone(),
+                to: to.clone(),
+            });
+        } else if tip != *to {
             return Ok(false);
         }
+    }
+    if writing.stops {
+        let store = StoreId::of(git.common_dir())?;
+        let mark = Some(RestorePointMark::AbortedWorkingCopy);
+        records::keep_files(&store, dir, &super::checkout::read(dir)?, mark, &[])?;
     }
     head::move_refs(dir, &left, "rwv: finished after a kill")?;
     let Some(to) = onto.on() else {
@@ -193,6 +206,9 @@ fn finish(dir: &Path, writing: &Writing, from: &Stand, onto: &Stand) -> Result<b
         integrate::forget_state(git.git_dir());
     }
     let mut session = Session::open(dir)?;
+    if writing.stops {
+        session.discard_edits()?;
+    }
     let tx = session.transaction();
     session.write_files(
         tx,
@@ -202,6 +218,10 @@ fn finish(dir: &Path, writing: &Writing, from: &Stand, onto: &Stand) -> Result<b
             ..Settle::at(to)
         },
     )?;
+    if let (true, Some(at)) = (writing.stops, &onto.at) {
+        let git = gix_at(dir)?;
+        index::reset(&git, &index::entries_of(&git, at)?)?;
+    }
     Ok(true)
 }
 
