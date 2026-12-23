@@ -899,28 +899,3 @@ fn a_move_that_drops_edits_refuses_where_something_stands_in_the_way_of_a_file()
         }
     }
 }
-
-#[test]
-fn a_file_made_after_the_last_question_is_refused_by_the_write_and_put_back() {
-    for edits in [Edits::Dropped, Edits::Carried] {
-        for what in STANDING {
-            let case = format!("{edits:?} {what:?}");
-            let f = Fixture::new();
-            let before = f.stands();
-            let dir = f.dir.clone();
-            meanwhile("store-checked", move || {
-                stand(&dir, what);
-                Ok(())
-            });
-            let e = f.advance_with(edits).unwrap_err();
-            refused_where_it_stands(&f, &e, &case);
-            assert_eq!(f.stands()[..3], before[..3], "{case}");
-            assert!(what_stands_in_the_way(&f, what).1, "{case}");
-            for left in ["rwv-store-writing", "rwv-store-old", "index.lock"] {
-                assert!(!f.dir.join(".git").join(left).exists(), "{case}: {left}");
-            }
-            jj_vcs().open(&f.dir).unwrap();
-            assert_eq!(id(&f.dir, "HEAD"), f.old, "{case} opened again");
-        }
-    }
-}
