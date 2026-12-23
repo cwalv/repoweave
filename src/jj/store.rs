@@ -33,6 +33,7 @@ pub(super) struct JjStore {
 pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
     let common_dir = repo.common_dir().to_path_buf();
     let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
+    super::pending::recover(&common_dir, &common_dir.join("rwv-jj-refs"), &common_dir)?;
     Ok(std::sync::Arc::new(JjStore {
         id: StoreId::of(&common_dir)?,
         history: JjHistory {
@@ -101,7 +102,11 @@ impl Settings<'_> {
             takes_in_from_local: upstream.filter(|_| local),
             publishes_to: self
                 .one("branch", name, "pushRemote")
-                .or_else(|| self.file.string("remote.pushDefault").map(|v| v.to_string()))
+                .or_else(|| {
+                    self.file
+                        .string("remote.pushDefault")
+                        .map(|v| v.to_string())
+                })
                 .or_else(|| remote.filter(|_| merge.is_none()))
                 .filter(|name| name != ".")
                 .map(RemoteHandle::new),
@@ -142,7 +147,9 @@ pub(super) fn registered(repo: &gix::Repository) -> Result<Vec<Registered>, VcsE
             dir,
         }
     };
-    let main = repo.main_repo().or_failed("open the store's own checkout")?;
+    let main = repo
+        .main_repo()
+        .or_failed("open the store's own checkout")?;
     let mut found = Vec::new();
     if let Some(top) = main.workdir() {
         found.push(one(top.to_path_buf(), main.git_dir().to_path_buf(), true));
@@ -154,11 +161,18 @@ pub(super) fn registered(repo: &gix::Repository) -> Result<Vec<Registered>, VcsE
         .filter_map(|proxy| Some((proxy.base().ok()?, proxy.git_dir().to_path_buf())))
         .collect();
     linked.sort();
-    found.extend(linked.into_iter().map(|(dir, private)| one(dir, private, false)));
+    found.extend(
+        linked
+            .into_iter()
+            .map(|(dir, private)| one(dir, private, false)),
+    );
     Ok(found)
 }
 
-pub(super) fn holders(repo: &gix::Repository, branch: &RawRefName) -> Result<Vec<PathBuf>, VcsError> {
+pub(super) fn holders(
+    repo: &gix::Repository,
+    branch: &RawRefName,
+) -> Result<Vec<PathBuf>, VcsError> {
     Ok(registered(repo)?
         .into_iter()
         .filter(|reg| !reg.gone && reg.holds.as_ref() == Some(branch))
@@ -299,9 +313,8 @@ impl JjStore {
             spelled: name.to_owned(),
             earlier: tip.is_some()
                 && (name.starts_with(EARLIER_PRE_ABORT_PREFIX)
-                    || below.is_some_and(|b| {
-                        !b.contains('/') && b.parse::<SavepointKey>().is_ok()
-                    })),
+                    || below
+                        .is_some_and(|b| !b.contains('/') && b.parse::<SavepointKey>().is_ok())),
             tip,
         });
     }
@@ -325,7 +338,10 @@ impl JjStore {
             return Err(failed("delete a branch", proof.describe()));
         };
         if open(proof.store())?.id() != &self.id {
-            return Err(failed("delete a branch", "the proof is about another store"));
+            return Err(failed(
+                "delete a branch",
+                "the proof is about another store",
+            ));
         }
         let (branch, tip) = (subject.branch.clone(), subject.tip.id().clone());
         self.refuse_held(&branch)?;
@@ -635,7 +651,13 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             ));
         }
         let (to, moves, origin) = match on {
-            Birth::Detached(at) => (On::Detached { at: at.id().clone() }, Vec::new(), None),
+            Birth::Detached(at) => (
+                On::Detached {
+                    at: at.id().clone(),
+                },
+                Vec::new(),
+                None,
+            ),
             Birth::OnBranch(found) => {
                 let name = found.name().clone();
                 let repo = gix_at(&self.common_dir)?;
@@ -651,11 +673,14 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 (On::Branch { name, tip }, moves, Some(origin))
             }
         };
-        let effect = moves.first().zip(to.branch()).map(|(m, name)| Effect::Branch {
-            name: name.clone(),
-            from: None,
-            to: m.to.clone(),
-        });
+        let effect = moves
+            .first()
+            .zip(to.branch())
+            .map(|(m, name)| Effect::Branch {
+                name: name.clone(),
+                from: None,
+                to: m.to.clone(),
+            });
         session.move_refs("rwv: make a branch", &moves, &[])?;
         Session::born(dir, &to)?;
         let mut effects = vec![Effect::Checkouts(registered(&gix_at(&self.common_dir)?)?)];
@@ -681,7 +706,12 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         if private == self.common_dir {
             return Err(failed("remove a checkout", "the store lives in it"));
         }
-        let detached = seen.on.branch().is_none().then(|| seen.on.commit()).flatten();
+        let detached = seen
+            .on
+            .branch()
+            .is_none()
+            .then(|| seen.on.commit())
+            .flatten();
         let kept = match records::keep_files(&self.id, &dir, seen, None, &[])? {
             Some((kept, _)) => Some(kept),
             None => match detached {
@@ -725,7 +755,9 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             None => Repaired::Left(RegistrationPrune::NotRegistered),
             Some(_) if checkout.exists() => Repaired::Left(RegistrationPrune::DirectoryPresent),
             Some(reg) => {
-                let private = reg.private_dir.expect("a linked checkout is registered in one");
+                let private = reg
+                    .private_dir
+                    .expect("a linked checkout is registered in one");
                 match private.join("locked").exists() {
                     true => Repaired::Left(RegistrationPrune::Locked),
                     false => {

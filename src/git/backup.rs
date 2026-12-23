@@ -61,7 +61,11 @@ pub(crate) fn name_for(
     width: usize,
 ) -> BackupName {
     let hex = &tip.as_str()[..width.min(tip.as_str().len())];
-    BackupName::new(format!("{}/{}", source_component(source), id_text(mark, hex)))
+    BackupName::new(format!(
+        "{}/{}",
+        source_component(source),
+        id_text(mark, hex)
+    ))
 }
 
 /// The mark a restore point's name carries.

@@ -16,10 +16,7 @@ use crate::vcs::{
 };
 use std::path::{Path, PathBuf};
 
-fn saved_checkout(
-    repo: &gix::Repository,
-    key: &SavepointKey,
-) -> Result<Option<On>, VcsError> {
+fn saved_checkout(repo: &gix::Repository, key: &SavepointKey) -> Result<Option<On>, VcsError> {
     Ok(records::savepoints(repo, key)?
         .into_iter()
         .find_map(|(_, entry)| match entry {
@@ -140,8 +137,11 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
                 left,
             } => {
                 let dir = checkout.dir();
-                let in_the_way =
-                    || seen.on.commit().is_some_and(|tip| target.wrote.contains(tip));
+                let in_the_way = || {
+                    seen.on
+                        .commit()
+                        .is_some_and(|tip| target.wrote.contains(tip))
+                };
                 let nothing = |line| (line, RestoreStep::Nothing);
                 if !dir.exists() {
                     nothing(RestoreLine::CheckoutGone)
@@ -184,12 +184,12 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
                 }
             }
             RestoreWhat::Branch(branch) => {
-                let saved = records::savepoints(&repo, &target.key)?.into_iter().find_map(
-                    |(_, entry)| match entry {
+                let saved = records::savepoints(&repo, &target.key)?
+                    .into_iter()
+                    .find_map(|(_, entry)| match entry {
                         SavepointEntry::Branch { name, tip } if name == *branch => Some(tip),
                         _ => None,
-                    },
-                );
+                    });
                 let now = head::tip(&repo, &format!("{}{branch}", head::HEADS))?;
                 let held_at: Vec<PathBuf> = holders(&repo, branch)?
                     .into_iter()
@@ -296,7 +296,8 @@ fn put_back(
     }
     let to = saved.commit().cloned().expect("it names a commit");
     let in_the_way = in_the_way(&git, now.on.commit(), &to)?;
-    if now.edits.iter().any(|e| e.kind != EditKind::Untracked) || now.stopped.is_some()
+    if now.edits.iter().any(|e| e.kind != EditKind::Untracked)
+        || now.stopped.is_some()
         || !in_the_way.is_empty()
     {
         let mark = Some(RestorePointMark::AbortedWorkingCopy);
@@ -346,9 +347,11 @@ fn put_back(
             message: Some(format!("reset: moving to {to}")),
             ..Settle::at(saved)
         },
+        None,
     )?;
     let git = gix_at(dir)?;
     index::reset(&git, &index::entries_of(&git, &to)?)?;
+    super::pending::end(git.git_dir());
     records::drop_picked(&store.common_dir, key, |e| {
         matches!(e, SavepointEntry::Checkout { .. })
     })?;
@@ -414,9 +417,11 @@ pub(super) fn restore(store: &JjStore, plan: RestorePlan) -> Result<Restored, Vc
                             from: Some(from),
                             to: Some(saved.at.clone()),
                         });
-                        effects.push(records::drop_picked(&store.common_dir, &key, |e| {
-                            matches!(e, SavepointEntry::Branch { name: n, .. } if n == name)
-                        })?);
+                        effects.push(records::drop_picked(
+                            &store.common_dir,
+                            &key,
+                            |e| matches!(e, SavepointEntry::Branch { name: n, .. } if n == name),
+                        )?);
                         LineOutcome::Done(line)
                     }
                     Err(e) if e.why() == Some(&crate::vcs::Why::Moved) => LineOutcome::Changed {

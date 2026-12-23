@@ -7,6 +7,7 @@ mod checkout;
 mod engine;
 mod history;
 mod integrate;
+mod pending;
 mod present;
 mod project;
 mod records;

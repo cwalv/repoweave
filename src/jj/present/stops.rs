@@ -3,7 +3,7 @@
 //! as one git's commands continue and cancel.
 
 use super::head::{self, HEADS};
-use crate::jj::{OrFailed};
+use crate::jj::OrFailed;
 use crate::vcs::{CommitId, RawRefName, StoppedKind, VcsError};
 use std::path::Path;
 

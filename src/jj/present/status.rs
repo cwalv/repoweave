@@ -38,12 +38,13 @@ pub(in crate::jj) fn edits(
         if unmerged.contains_key(&path) {
             continue;
         }
-        found.entry(path.clone()).or_default().next_commit =
-            Some(match (committed.contains_key(&path), staged.contains_key(&path)) {
+        found.entry(path.clone()).or_default().next_commit = Some(
+            match (committed.contains_key(&path), staged.contains_key(&path)) {
                 (false, _) => Way::Added,
                 (_, false) => Way::Removed,
                 _ => Way::Changed,
-            });
+            },
+        );
     }
     for entry in state.entries() {
         if entry.flags.contains(Flags::INTENT_TO_ADD) {
@@ -145,7 +146,11 @@ fn files_against_index(repo: &gix::Repository) -> Result<Vec<(String, Option<Way
 }
 
 pub(in crate::jj) fn conflict(stages: &index::Stages, replaying: bool) -> ConflictKind {
-    if stages.iter().flatten().any(|(mode, _)| *mode == Mode::COMMIT) {
+    if stages
+        .iter()
+        .flatten()
+        .any(|(mode, _)| *mode == Mode::COMMIT)
+    {
         return ConflictKind::Nested;
     }
     let turned = |head: ConflictKind, other: ConflictKind| if replaying { other } else { head };
@@ -210,9 +215,10 @@ pub(in crate::jj) fn marker_lines(
             .enumerate()
             .filter(|(_, line)| {
                 let run = |mark: &u8| line.iter().take_while(|b| *b == mark).count();
-                b"<=>|".iter().any(|mark| {
-                    run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' '))
-                }) && !had.contains(line)
+                b"<=>|"
+                    .iter()
+                    .any(|mark| run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' ')))
+                    && !had.contains(line)
             })
             .map(|(n, _)| n as u32 + 1)
             .collect();

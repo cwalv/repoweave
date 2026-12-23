@@ -6,10 +6,10 @@ use super::present::head::RefMove;
 use super::present::{config, head, hooks, index, status, stops};
 use super::{gix_at, not_built, records, OrFailed};
 use crate::vcs::{
-    Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness,
-    BringPlan, BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId,
-    CommitWhat, Committed, Conflict, DiscardOutcome, EditKind, EditsOutcome, EditsPolicy, Effect,
-    Held, HeldWhy, Holder, Holds, Integrated, Integration, MoveWarrant, On, Outcome, PathStanding,
+    Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
+    BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId, CommitWhat,
+    Committed, Conflict, DiscardOutcome, EditKind, EditsOutcome, EditsPolicy, Effect, Held,
+    HeldWhy, Holder, Holds, Integrated, Integration, MoveWarrant, On, Outcome, PathStanding,
     Placed, Placer, RawRefName, RecordKey, RecoverHow, Recovered, RestoredBackup, Resumed, Spelled,
     Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths, Unknown,
     VcsError, Why,
@@ -38,6 +38,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
         return Err(super::not_opened(dir));
     }
     let private_dir = repo.git_dir().to_path_buf();
+    super::pending::recover(dir, &private_dir, repo.common_dir())?;
     let is_home = private_dir == repo.common_dir();
     Ok(std::sync::Arc::new(JjCheckout {
         dir: dir.to_path_buf(),
@@ -179,8 +180,7 @@ fn path_standings(
                 moved: moved.contains(&path),
                 index: holds(staged.get(&path)),
                 file: holds(file.as_ref()),
-                compared: staged.contains_key(&path)
-                    || top.join(&path).symlink_metadata().is_err(),
+                compared: staged.contains_key(&path) || top.join(&path).symlink_metadata().is_err(),
                 path,
             })
         })
@@ -234,7 +234,9 @@ impl JjCheckout {
                 match self.dir.join(&at).symlink_metadata() {
                     Err(_) => false,
                     Ok(_) if n == parts.len() => true,
-                    Ok(meta) => !meta.is_dir() && !(start.contains_key(&at) && writes.contains(&at)),
+                    Ok(meta) => {
+                        !meta.is_dir() && !(start.contains_key(&at) && writes.contains(&at))
+                    }
                 }
             });
             if occupied {
@@ -384,20 +386,21 @@ impl JjCheckout {
             BringTo::Rewritten { .. } => "rwv: rewritten",
             BringTo::TakeFilesAsEdits => "rwv: take the files as edits",
         };
-        session.settle(tx, what, settle)?;
-        hooks::after_move(&repo, &self.dir, &plan.to, plan.seen.on.commit(), &target);
         let rewrites = matches!(plan.to, BringTo::Rewritten { .. });
-        if let Some(key) = key.filter(|_| !rewrites) {
-            records::write_record(
-                self.store.shared_dir(),
-                key,
-                &Outcome::Brought {
-                    stands_on: target,
-                    wrote: plan.writes.clone(),
-                    edits: EditsOutcome::None,
-                },
-            )?;
+        let outcome = Outcome::Brought {
+            stands_on: target.clone(),
+            wrote: plan.writes.clone(),
+            edits: EditsOutcome::None,
+        };
+        let record = key
+            .filter(|_| !rewrites)
+            .map(|key| (key.clone(), records::stored(&outcome)));
+        session.settle(tx, what, settle, record.clone())?;
+        hooks::after_move(&repo, &self.dir, &plan.to, plan.seen.on.commit(), &target);
+        if let Some((key, stored)) = &record {
+            records::write_stored(self.store.shared_dir(), key, stored)?;
         }
+        super::pending::end(&self.private_dir);
         let view = self.view()?;
         let mut effects = vec![self.effect(&plan.seen.on, &view.on)];
         effects.extend(born);
@@ -480,17 +483,20 @@ impl JjCheckout {
                 author: None,
             },
         )?;
+        let outcome = Outcome::Committed { id: id.clone() };
+        let record = key.map(|key| (key.clone(), records::stored(&outcome)));
         session.committed(
             &id,
             &RefMove::branch(name, parent.as_ref(), Some(&id)),
             &format!("commit: {}", message.lines().next().unwrap_or_default()),
+            record.clone(),
         )?;
         hooks::after_commit(&repo, &self.dir, &scratch);
         let _ = std::fs::remove_file(&scratch);
-        if let Some(key) = key {
-            let outcome = Outcome::Committed { id: id.clone() };
-            records::write_record(self.store.shared_dir(), key, &outcome)?;
+        if let Some((key, stored)) = &record {
+            records::write_stored(self.store.shared_dir(), key, stored)?;
         }
+        super::pending::end(&self.private_dir);
         let view = self.view()?;
         let effect = self.effect(&seen.on, &view.on);
         Ok(Committed {
@@ -547,7 +553,11 @@ impl CheckoutOps for JjCheckout {
                 format!("refs/remotes/{text}/HEAD"),
             ] {
                 let named = gix::refs::FullName::try_from(spelling.as_str()).is_ok();
-                if let Some(commit) = named.then(|| head::tip(&repo, &spelling)).transpose()?.flatten() {
+                if let Some(commit) = named
+                    .then(|| head::tip(&repo, &spelling))
+                    .transpose()?
+                    .flatten()
+                {
                     meanings.push(crate::vcs::Meaning { spelling, commit });
                 }
             }

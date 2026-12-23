@@ -1,0 +1,244 @@
+//! What a killed write left half done. A jj operation is atomic, and the git
+//! side of a move is not part of it: refs, HEAD, the files and the index are
+//! written one after another, by this process and not by a git that outlives
+//! it. So each move is written down before it starts, and whoever next opens
+//! the checkout finishes it.
+
+use super::engine::{Session, Settle};
+use super::present::head::{self, RefMove};
+use super::present::stops;
+use super::records::{self, Stored};
+use super::{gix_at, integrate, OrFailed};
+use crate::vcs::{CommitId, On, RawRefName, RecordKey, VcsError};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+const FILE: &str = "rwv-jj-writing";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Writing {
+    pid: u32,
+    /// Where the checkout stood, and where it is going; `None` for a move of
+    /// refs alone.
+    checkout: Option<(Stand, Stand)>,
+    moves: Vec<RefMove>,
+    /// The conflict the checkout is to stop on is recorded only once all of it
+    /// is written, so a stop cut short is put back.
+    stops: bool,
+    /// What the write's key records once it is done.
+    record: Option<(RecordKey, Stored)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stand {
+    branch: Option<RawRefName>,
+    at: Option<CommitId>,
+}
+
+impl Stand {
+    fn of(on: &On) -> Self {
+        Self {
+            branch: on.branch().cloned(),
+            at: on.commit().cloned(),
+        }
+    }
+
+    fn on(&self) -> Option<On> {
+        Some(match (&self.branch, &self.at) {
+            (Some(name), tip) => On::Branch {
+                name: name.clone(),
+                tip: tip.clone(),
+            },
+            (None, Some(at)) => On::Detached { at: at.clone() },
+            (None, None) => return None,
+        })
+    }
+}
+
+fn file_in(git_dir: &Path) -> PathBuf {
+    git_dir.join(FILE)
+}
+
+/// Write down a move about to start. [`end`] once it, and all that records
+/// it, is written.
+pub(super) fn begin(
+    git_dir: &Path,
+    checkout: Option<(&On, &On)>,
+    moves: &[RefMove],
+    stops: bool,
+    record: Option<(RecordKey, Stored)>,
+) -> Result<(), VcsError> {
+    let writing = Writing {
+        pid: std::process::id(),
+        checkout: checkout.map(|(was, to)| (Stand::of(was), Stand::of(to))),
+        moves: moves.to_vec(),
+        stops,
+        record,
+    };
+    let bytes = serde_json::to_vec(&writing).expect("a move serializes");
+    crate::durable_file::replace(&file_in(git_dir), &bytes).or_failed("write a move down")
+}
+
+pub(super) fn end(git_dir: &Path) {
+    let _ = std::fs::remove_file(file_in(git_dir));
+}
+
+#[cfg(unix)]
+fn runs(pid: u32) -> bool {
+    pid == std::process::id()
+        || (pid != 0
+            && nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), None).is_ok())
+}
+
+#[cfg(not(unix))]
+fn runs(pid: u32) -> bool {
+    pid == std::process::id()
+}
+
+/// Finish, or put back, what a killed call left half written in the checkout
+/// or store whose git directory is `git_dir`.
+pub(super) fn recover(dir: &Path, git_dir: &Path, common_dir: &Path) -> Result<(), VcsError> {
+    let Ok(bytes) = std::fs::read(file_in(git_dir)) else {
+        return Ok(());
+    };
+    let Ok(writing) = serde_json::from_slice::<Writing>(&bytes) else {
+        end(git_dir);
+        return Ok(());
+    };
+    if runs(writing.pid) {
+        return Ok(());
+    }
+    drop_locks(&writing, git_dir, common_dir);
+    match &writing.checkout {
+        None => {}
+        Some((was, to)) => {
+            let (from, onto) = match writing.stops {
+                true => (to, was),
+                false => (was, to),
+            };
+            if !finish(dir, &writing, from, onto)? {
+                end(git_dir);
+                return Ok(());
+            }
+        }
+    }
+    if let Some((key, stored)) = writing.record.as_ref().filter(|_| !writing.stops) {
+        records::write_stored(common_dir, key, stored)?;
+        stops::clear(git_dir)?;
+        integrate::forget_state(git_dir);
+    }
+    end(git_dir);
+    Ok(())
+}
+
+/// The locks the dead call held: in-process, nothing outlives it to let go of
+/// them.
+fn drop_locks(writing: &Writing, git_dir: &Path, common_dir: &Path) {
+    let mut held = vec![
+        git_dir.join("HEAD.lock"),
+        git_dir.join("index.lock"),
+        common_dir.join("packed-refs.lock"),
+    ];
+    held.extend(
+        writing
+            .moves
+            .iter()
+            .map(|m| common_dir.join(format!("{}.lock", m.name))),
+    );
+    for lock in held {
+        let _ = std::fs::remove_file(lock);
+    }
+}
+
+/// Bring refs, HEAD, the files and the index to `onto`; whether they were
+/// still where the dead call left them.
+fn finish(dir: &Path, writing: &Writing, from: &Stand, onto: &Stand) -> Result<bool, VcsError> {
+    let git = gix_at(dir)?;
+    let stands = Stand::of(&head::on(&git)?);
+    let known = |s: &Stand| {
+        s.branch == stands.branch
+            && (s.branch.is_some() || s.at == stands.at || Some(&s.at) == Some(&stands.at))
+    };
+    if !known(from) && !known(onto) {
+        return Ok(false);
+    }
+    let mut left = Vec::new();
+    for m in writing.moves.iter().filter(|_| !writing.stops) {
+        let tip = head::tip(&git, &m.name)?;
+        if tip == m.from {
+            left.push(m.clone());
+        } else if tip != m.to {
+            return Ok(false);
+        }
+    }
+    head::move_refs(dir, &left, "rwv: finished after a kill")?;
+    let Some(to) = onto.on() else {
+        return Ok(true);
+    };
+    let now = head::on(&gix_at(dir)?)?;
+    if now != to {
+        head::attach(&gix_at(dir)?, &now, &to, Some("rwv: finished after a kill"))?;
+    } else if head::last_brought_to(git.git_dir()).as_ref() != to.commit() {
+        head::log_head(
+            &git,
+            from.at.as_ref(),
+            to.commit(),
+            "rwv: finished after a kill",
+        )?;
+    }
+    if writing.stops {
+        stops::clear(git.git_dir())?;
+        integrate::forget_state(git.git_dir());
+    }
+    let mut session = Session::open(dir)?;
+    let tx = session.transaction();
+    session.write_files(
+        tx,
+        "rwv: finish a killed write",
+        Settle {
+            files_at: from.at.clone(),
+            ..Settle::at(to)
+        },
+    )?;
+    Ok(true)
+}
+
+const MAKING: &str = "rwv-jj-making";
+
+/// Held while a checkout's `.jj` is made, which jj-lib does file by file.
+pub(super) struct Making(PathBuf);
+
+impl Making {
+    pub(super) fn begin(git_dir: &Path) -> Result<Self, VcsError> {
+        let mark = git_dir.join(MAKING);
+        std::fs::write(&mark, std::process::id().to_string()).or_failed("write a move down")?;
+        Ok(Self(mark))
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Remove the `.jj` a call killed while it made one left in `checkout`.
+pub(super) fn unmake_half_made(checkout: &Path, git_dir: &Path) -> Result<(), VcsError> {
+    let mark = git_dir.join(MAKING);
+    let Some(pid) = std::fs::read_to_string(&mark)
+        .ok()
+        .map(|text| text.parse::<u32>().unwrap_or(0))
+    else {
+        return Ok(());
+    };
+    if runs(pid) {
+        return Ok(());
+    }
+    let made = checkout.join(".jj");
+    if made.exists() {
+        std::fs::remove_dir_all(&made).or_failed("remove a half-made .jj")?;
+    }
+    std::fs::remove_file(&mark).or_failed("remove a half-made .jj")
+}

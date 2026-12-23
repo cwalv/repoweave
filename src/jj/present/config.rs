@@ -77,7 +77,8 @@ pub(in crate::jj) fn refuse_unhonoured_attributes(
             gix::worktree::stack::state::attributes::Source::IdMappingThenWorktree,
         )
         .map_err(|e| failed("read attributes", anyhow::Error::from(e)))?;
-    let mut found = stack.selected_attribute_matches(["filter", "text", "eol", "working-tree-encoding"]);
+    let mut found =
+        stack.selected_attribute_matches(["filter", "text", "eol", "working-tree-encoding"]);
     for path in paths {
         let at = stack
             .at_entry(path.as_str(), None)
@@ -120,10 +121,7 @@ pub(in crate::jj) fn drop_branch_section(
     branch: &str,
 ) -> Result<(), VcsError> {
     change_local(common_dir, |file| {
-        while file
-            .remove_section("branch", Some(branch.into()))
-            .is_some()
-        {}
+        while file.remove_section("branch", Some(branch.into())).is_some() {}
         Ok(())
     })
 }
@@ -185,6 +183,5 @@ fn change_local(
     if *after == *before {
         return Ok(());
     }
-    crate::durable_file::replace(&at, &after)
-        .map_err(|e| failed("write config", format!("{e:#}")))
+    crate::durable_file::replace(&at, &after).map_err(|e| failed("write config", format!("{e:#}")))
 }

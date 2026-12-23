@@ -11,17 +11,14 @@ use crate::git::shared::{
 };
 use crate::op_state::SavepointKey;
 use crate::vcs::{
-    Backup, BackupSource, BackupWitness, CheckoutView, CommitId, EditsOutcome, Effect,
-    On, OpRecord, Outcome, RecordKey, RecordRelease, RestorePointMark, Rewrites,
-    SavepointDrop, SavepointEntry, SavepointFiling, StoreId, StoppedKind, VcsError, VcsStop, Why,
+    Backup, BackupSource, BackupWitness, CheckoutView, CommitId, EditsOutcome, Effect, On,
+    OpRecord, Outcome, RecordKey, RecordRelease, RestorePointMark, Rewrites, SavepointDrop,
+    SavepointEntry, SavepointFiling, StoppedKind, StoreId, VcsError, VcsStop, Why,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-fn own_refs(
-    repo: &gix::Repository,
-    prefix: &str,
-) -> Result<Vec<(String, CommitId)>, VcsError> {
+fn own_refs(repo: &gix::Repository, prefix: &str) -> Result<Vec<(String, CommitId)>, VcsError> {
     let mut found = Vec::new();
     for r in repo
         .references()
@@ -131,8 +128,11 @@ pub(super) fn file_savepoints(
             }
         }
     }
-    head::move_refs(common_dir, &moves, "rwv: starting state")?;
-    let entries = savepoints(&repo, key)?.into_iter().map(|(_, e)| e).collect();
+    head::move_refs_marked(common_dir, &moves, "rwv: starting state")?;
+    let entries = savepoints(&repo, key)?
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect();
     Ok(Effect::Savepoints {
         key: key.clone(),
         filed: Some(entries),
@@ -155,7 +155,7 @@ pub(super) fn drop_picked(
             to: None,
         })
         .collect();
-    head::move_refs(common_dir, &moves, "rwv: starting state dropped")?;
+    head::move_refs_marked(common_dir, &moves, "rwv: starting state dropped")?;
     filed(&gix_at(common_dir)?, key)
 }
 
@@ -243,7 +243,7 @@ pub(super) fn keep(
             .open(&log)
             .or_failed("log a restore point")?;
     }
-    head::move_refs(
+    head::move_refs_marked(
         common_dir,
         &[RefMove {
             name: at,
@@ -267,7 +267,7 @@ pub(super) fn keep(
 
 pub(super) fn drop_backup(common_dir: &Path, w: &BackupWitness) -> Result<Effect, VcsError> {
     let entry = w.backup().clone();
-    head::move_refs(
+    head::move_refs_marked(
         common_dir,
         &[RefMove {
             name: format!("{}{}", RwvRef::Backup.prefix(), entry.name),
@@ -295,7 +295,11 @@ pub(super) fn keep_files(
     let repo = gix_at(dir)?;
     let state = index::open(&repo)?;
     let mut entries = index::staged(&state);
-    for path in seen.reported_paths().into_iter().chain(ignored.iter().cloned()) {
+    for path in seen
+        .reported_paths()
+        .into_iter()
+        .chain(ignored.iter().cloned())
+    {
         match index::stored(&repo, &state, &path)? {
             Some(entry) => entries.insert(path, entry),
             None => entries.remove(&path),
@@ -313,19 +317,12 @@ pub(super) fn keep_files(
             author: None,
         },
     )?;
-    keep(
-        id,
-        repo.common_dir(),
-        &seen.backup_source(),
-        &kept,
-        mark,
-    )
-    .map(Some)
+    keep(id, repo.common_dir(), &seen.backup_source(), &kept, mark).map(Some)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-enum Stored {
+pub(super) enum Stored {
     Brought {
         stands_on: CommitId,
         wrote: Vec<String>,
@@ -347,9 +344,9 @@ enum Stored {
     },
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy)]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy)]
 #[serde(rename_all = "kebab-case")]
-enum StoredKind {
+pub(super) enum StoredKind {
     Replay,
     Merge,
     Copy,
@@ -366,7 +363,11 @@ fn record_file(common_dir: &Path, key: &RecordKey) -> Option<PathBuf> {
     }
 }
 
-fn write_stored(common_dir: &Path, key: &RecordKey, stored: &Stored) -> Result<(), VcsError> {
+pub(super) fn write_stored(
+    common_dir: &Path,
+    key: &RecordKey,
+    stored: &Stored,
+) -> Result<(), VcsError> {
     let Some(at) = record_file(common_dir, key) else {
         return Ok(());
     };
@@ -380,7 +381,11 @@ pub(super) fn write_record(
     key: &RecordKey,
     outcome: &Outcome,
 ) -> Result<(), VcsError> {
-    let stored = match outcome.clone() {
+    write_stored(common_dir, key, &stored(outcome))
+}
+
+pub(super) fn stored(outcome: &Outcome) -> Stored {
+    match outcome.clone() {
         Outcome::Brought {
             stands_on, wrote, ..
         } => Stored::Brought { stands_on, wrote },
@@ -397,8 +402,7 @@ pub(super) fn write_record(
             complete: rewrites.complete,
             derived_resolved,
         },
-    };
-    write_stored(common_dir, key, &stored)
+    }
 }
 
 pub(super) fn write_stop(
@@ -471,7 +475,7 @@ pub(super) fn record(common_dir: &Path, key: &RecordKey) -> Result<Option<OpReco
                     },
                     cut_short: false,
                 }),
-            }))
+            }));
         }
     };
     Ok(Some(OpRecord {

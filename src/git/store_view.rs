@@ -955,7 +955,10 @@ fn op_record_key(below: &str) -> Option<crate::vcs::RecordKey> {
     })
 }
 
-pub(crate) fn savepoint_entry(below: &str, tip: CommitId) -> Option<(SavepointKey, SavepointEntry)> {
+pub(crate) fn savepoint_entry(
+    below: &str,
+    tip: CommitId,
+) -> Option<(SavepointKey, SavepointEntry)> {
     let (key, rest) = below.split_once('/')?;
     let saved = Saved::parse(rest)?;
     let entry = match saved {

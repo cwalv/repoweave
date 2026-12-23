@@ -14,7 +14,7 @@ pub(in crate::jj) const HEADS: &str = "refs/heads/";
 
 /// One ref moved from where it was read: `from` `None` where it must not
 /// exist, `to` `None` where it goes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(in crate::jj) struct RefMove {
     pub(in crate::jj) name: String,
     pub(in crate::jj) from: Option<CommitId>,
@@ -96,6 +96,25 @@ pub(in crate::jj) fn move_refs(
     })
 }
 
+/// [`move_refs`] on a store with no checkout to settle, written down first so
+/// that the locks a kill leaves are known to be nobody's.
+pub(in crate::jj) fn move_refs_marked(
+    dir: &Path,
+    moves: &[RefMove],
+    message: &str,
+) -> Result<(), VcsError> {
+    if moves.iter().all(|m| m.from == m.to) {
+        return Ok(());
+    }
+    let common_dir = gix_at(dir)?.common_dir().to_path_buf();
+    let mark = common_dir.join("rwv-jj-refs");
+    std::fs::create_dir_all(&mark).or_failed("write a move down")?;
+    crate::jj::pending::begin(&mark, None, moves, false, None)?;
+    let moved = move_refs(dir, moves, message);
+    crate::jj::pending::end(&mark);
+    moved
+}
+
 fn with_committer(mut repo: gix::Repository) -> gix::Repository {
     let _ = repo.committer_or_set_generic_fallback();
     repo
@@ -166,16 +185,9 @@ pub(in crate::jj) fn attach(
     )
     .or_failed("lock HEAD")?;
     lock.write_all(text.as_bytes()).or_failed("write HEAD")?;
-    lock.commit()
-        .map_err(|e| failed("write HEAD", e.error))?;
+    lock.commit().map_err(|e| failed("write HEAD", e.error))?;
     let message = message.map_or_else(
-        || {
-            format!(
-                "checkout: moving from {} to {}",
-                spelled(was),
-                spelled(to)
-            )
-        },
+        || format!("checkout: moving from {} to {}", spelled(was), spelled(to)),
         str::to_owned,
     );
     log_head(repo, was.commit(), to.commit(), &message)

@@ -125,7 +125,13 @@ pub(in crate::jj) fn bring(
     drop_paths(&mut index, &changed);
     for path in &changed {
         if let Some(entry) = to.get(path) {
-            put(&mut index, path, Stage::Unconflicted, *entry, stat_of(repo, path));
+            put(
+                &mut index,
+                path,
+                Stage::Unconflicted,
+                *entry,
+                stat_of(repo, path),
+            );
         }
     }
     write(repo, &mut index)
@@ -136,7 +142,13 @@ pub(in crate::jj) fn reset(repo: &gix::Repository, to: &Entries) -> Result<(), V
     let mut index = open(repo)?;
     index.remove_entries(|_, _, _| true);
     for (path, entry) in to {
-        put(&mut index, path, Stage::Unconflicted, *entry, stat_of(repo, path));
+        put(
+            &mut index,
+            path,
+            Stage::Unconflicted,
+            *entry,
+            stat_of(repo, path),
+        );
     }
     write(repo, &mut index)
 }
@@ -153,7 +165,10 @@ pub(in crate::jj) fn mark_unmerged(
     let mut index = open(repo)?;
     drop_paths(&mut index, conflicts.keys());
     for (path, stages) in conflicts {
-        for (stage, entry) in [Stage::Base, Stage::Ours, Stage::Theirs].into_iter().zip(stages) {
+        for (stage, entry) in [Stage::Base, Stage::Ours, Stage::Theirs]
+            .into_iter()
+            .zip(stages)
+        {
             if let Some(entry) = entry {
                 put(&mut index, path, stage, *entry, Stat::default());
             }
@@ -209,7 +224,11 @@ pub(in crate::jj) fn write_tree(
 
 /// The blob git would store for the file at `path`, line endings converted
 /// and filters run as git's settings say.
-pub(in crate::jj) fn stored(repo: &gix::Repository, index: &File, path: &str) -> Result<Option<(Mode, gix::ObjectId)>, VcsError> {
+pub(in crate::jj) fn stored(
+    repo: &gix::Repository,
+    index: &File,
+    path: &str,
+) -> Result<Option<(Mode, gix::ObjectId)>, VcsError> {
     let top = repo.workdir().expect("a checkout has files");
     let at = top.join(path);
     let Ok(meta) = at.symlink_metadata() else {
@@ -223,7 +242,9 @@ pub(in crate::jj) fn stored(repo: &gix::Repository, index: &File, path: &str) ->
         return Ok(Some((Mode::SYMLINK, id.detach())));
     }
     if meta.is_dir() {
-        let nested = gix::open(&at).ok().and_then(|r| r.head_id().ok().map(|id| id.detach()));
+        let nested = gix::open(&at)
+            .ok()
+            .and_then(|r| r.head_id().ok().map(|id| id.detach()));
         return Ok(nested.map(|id| (Mode::COMMIT, id)));
     }
     let (mut pipeline, _) = repo.filter_pipeline(None).or_failed("open the filters")?;
@@ -280,16 +301,30 @@ pub(in crate::jj) fn stage(
             drop_paths(&mut index, &owned(paths));
             for (path, entry) in found {
                 if let Some(entry) = entry {
-                    put(&mut index, &path, Stage::Unconflicted, entry, stat_of(repo, &path));
+                    put(
+                        &mut index,
+                        &path,
+                        Stage::Unconflicted,
+                        entry,
+                        stat_of(repo, &path),
+                    );
                 }
             }
         }
         Staging::Content { path, bytes } => {
             let path = path.to_string_lossy().replace('\\', "/");
-            let mode = staged(&index).get(&path).map_or(Mode::FILE, |(mode, _)| *mode);
+            let mode = staged(&index)
+                .get(&path)
+                .map_or(Mode::FILE, |(mode, _)| *mode);
             let id = repo.write_blob(bytes).or_failed("store a file")?.detach();
             drop_paths(&mut index, [&path]);
-            put(&mut index, &path, Stage::Unconflicted, (mode, id), Stat::default());
+            put(
+                &mut index,
+                &path,
+                Stage::Unconflicted,
+                (mode, id),
+                Stat::default(),
+            );
         }
         Staging::Unstage(paths) => {
             let committed = match head {
@@ -299,7 +334,13 @@ pub(in crate::jj) fn stage(
             drop_paths(&mut index, &owned(paths));
             for path in paths {
                 if let Some(entry) = committed.get(*path) {
-                    put(&mut index, path, Stage::Unconflicted, *entry, Stat::default());
+                    put(
+                        &mut index,
+                        path,
+                        Stage::Unconflicted,
+                        *entry,
+                        Stat::default(),
+                    );
                 }
             }
         }
@@ -308,7 +349,13 @@ pub(in crate::jj) fn stage(
             for (path, (mode, id)) in staged(&index) {
                 if stored(repo, &index, &path)? == Some((mode, id)) {
                     drop_paths(&mut index, [&path]);
-                    put(&mut index, &path, Stage::Unconflicted, (mode, id), stat_of(repo, &path));
+                    put(
+                        &mut index,
+                        &path,
+                        Stage::Unconflicted,
+                        (mode, id),
+                        stat_of(repo, &path),
+                    );
                 }
             }
         }

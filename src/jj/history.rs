@@ -225,8 +225,14 @@ fn patch(
         let diff = gix::diff::blob::Diff::compute(gix::diff::blob::Algorithm::Myers, &input);
         for hunk in diff.hunks() {
             for (sign, tokens) in [
-                ('-', &input.before[hunk.before.start as usize..hunk.before.end as usize]),
-                ('+', &input.after[hunk.after.start as usize..hunk.after.end as usize]),
+                (
+                    '-',
+                    &input.before[hunk.before.start as usize..hunk.before.end as usize],
+                ),
+                (
+                    '+',
+                    &input.after[hunk.after.start as usize..hunk.after.end as usize],
+                ),
             ] {
                 for token in tokens {
                     let line: String = input.interner[*token]
@@ -365,9 +371,7 @@ impl History for JjHistory {
                     .lookup_entry_by_path(path)
                     .or_failed("read a tree")?
                     .filter(|e| e.mode().is_blob_or_symlink());
-                found
-                    .map(|e| index::text(&repo, e.object_id()))
-                    .transpose()
+                found.map(|e| index::text(&repo, e.object_id())).transpose()
             })
             .collect()
     }

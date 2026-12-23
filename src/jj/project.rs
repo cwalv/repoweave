@@ -37,9 +37,8 @@ impl ProjectStore for JjVcs {
         changes: &[FileChange],
         message: &str,
     ) -> Result<CommitId, VcsError> {
-        let session = super::engine::Session::open(&super::engine::home_of(&gix_at(
-            s.shared_dir(),
-        )?)?)?;
+        let session =
+            super::engine::Session::open(&super::engine::home_of(&gix_at(s.shared_dir())?)?)?;
         let tree = integrate::changed_tree(&session.git, parents.first(), changes)?;
         integrate::write(
             &session,
@@ -60,9 +59,8 @@ impl ProjectStore for JjVcs {
         to: &CommitId,
     ) -> Result<(RecordsAdvance, Effect), VcsError> {
         let name = RawRefName::new(RECORDS_BRANCH);
-        let mut session = super::engine::Session::open(&super::engine::home_of(&gix_at(
-            s.shared_dir(),
-        )?)?)?;
+        let mut session =
+            super::engine::Session::open(&super::engine::home_of(&gix_at(s.shared_dir())?)?)?;
         let moved = session.move_refs(
             "rwv: records",
             &[head::RefMove::branch(&name, expected, Some(to))],
@@ -113,7 +111,9 @@ impl MergeDriver for JjVcs {
         let driver = declared.unwrap_or_default().lines().rev().find_map(|line| {
             let mut words = line.split_whitespace();
             (words.next()? == lock).then_some(())?;
-            words.find_map(|w| w.strip_prefix("merge=")).map(str::to_owned)
+            words
+                .find_map(|w| w.strip_prefix("merge="))
+                .map(str::to_owned)
         });
         let defined = repo
             .config_snapshot()

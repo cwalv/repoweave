@@ -295,7 +295,11 @@ pub(crate) fn with_trailers(message: &str, annotations: &[Annotation]) -> String
 /// its trailer block, the key matched without regard to case as git reads
 /// trailers. The annotations close the trailer block, or open one where the
 /// message has none; every other line is kept as it was.
-pub(crate) fn with_trailers_replaced(message: &[u8], key: &str, annotations: &[Annotation]) -> Vec<u8> {
+pub(crate) fn with_trailers_replaced(
+    message: &[u8],
+    key: &str,
+    annotations: &[Annotation],
+) -> Vec<u8> {
     let blank = |line: &[u8]| line.iter().all(u8::is_ascii_whitespace);
     let continues = |line: &[u8]| line.first().is_some_and(|b| *b == b' ' || *b == b'\t');
     let token = |line: &[u8]| -> Option<Vec<u8>> {
