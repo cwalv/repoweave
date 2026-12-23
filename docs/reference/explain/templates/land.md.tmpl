@@ -158,8 +158,8 @@ source took in a commit of a repo from another branch `<b>` for one run (`rwv
 sync --target <b>`) that the target lacks, and the target holds a landing of
 `<b>`: `rwv sync` first carries only the source's own commits. Where the target
 holds no landing of `<b>`, it refuses as `pin` `taken for one run`, listing
-`<b>`'s commits the source holds. A landing of `<b>` records where it landed for each workspace
-that took it in so. A pin
+`<b>`'s commits the source holds. A landing of `<b>` records where it landed
+for each workspace that took it in so. A pin
 this clone lacks does not decide the base, and the landing contacts no remote
 for it. Where a lock commit of the target's history that the source's project
 branch does not reach holds it (a lock written since the two branches parted),
