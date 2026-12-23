@@ -1364,8 +1364,10 @@ mod tests {
         assert_eq!(f.refusal(&[&op]), Refused::BuiltOn { commit, by });
     }
 
-    /// Rewrite `two`, the tip of the checkout `dir`, onto `next`.
-    fn rebase(f: &Fixture, dir: &Path, two: &CommitId) -> String {
+    /// Rewrite `two`, the tip of the checkout `dir`, onto `next`. `message`
+    /// keeps two rewrites made in one second apart: jj refuses a commit that
+    /// exists.
+    fn rebase(f: &Fixture, dir: &Path, two: &CommitId, message: &str) -> String {
         let trees = f.home.with_file_name("trees");
         let at = trees.to_str().unwrap();
         git(
@@ -1387,7 +1389,7 @@ mod tests {
             )
             .set_change_id(old.change_id().clone())
             .set_predecessors(vec![old.id().clone()])
-            .set_description(old.description())
+            .set_description(message)
             .write()
             .block_on()
             .unwrap();
@@ -1412,13 +1414,13 @@ mod tests {
         let seat = f.checkout("seat");
         let stacked = f.checkout("stacked");
         let two = commit(&seat, "two");
-        let op = rebase(&f, &seat, &two);
+        let op = rebase(&f, &seat, &two, "once");
         let done = f.undo(&op);
         stands(&seat, "seat", &two, "");
         assert!(!seat.join("added").exists());
         agrees(&[&f.home, &seat, &stacked], &done.op);
 
-        let op = rebase(&f, &seat, &two);
+        let op = rebase(&f, &seat, &two, "again");
         git(&stacked, &["merge", "-q", "--ff-only", "seat"]);
         let four = commit(&stacked, "four");
         head_op(&stacked);
@@ -1431,7 +1433,7 @@ mod tests {
         let f = Fixture::new();
         let seat = f.checkout("seat");
         let two = commit(&seat, "two");
-        let rebased = rebase(&f, &seat, &two);
+        let rebased = rebase(&f, &seat, &two, "once");
         let landed = id(&seat, "HEAD");
         let land = advance(&f.home, "main", &landed);
         write(&f.home, "kept", "edited\n");
