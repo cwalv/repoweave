@@ -668,7 +668,7 @@ pub(crate) fn refuse_unready_tools() -> anyhow::Result<()> {
 fn refuse_unready(vcs: &dyn Vcs) -> anyhow::Result<()> {
     use crate::refusal::RefusalKind;
     let Identity {
-        name: tool,
+        tool,
         minimum_release: minimum,
         readiness,
         ..

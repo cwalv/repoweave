@@ -38,7 +38,7 @@ mod unsupported_tests;
 
 use crate::vcs::{
     Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
-    ToolReadiness, Vcs, VcsError,
+    Vcs, VcsError,
 };
 use std::path::Path;
 use std::sync::OnceLock;
@@ -94,9 +94,7 @@ impl Vcs for JjVcs {
         static IDENTITY: OnceLock<Identity> = OnceLock::new();
         IDENTITY.get_or_init(|| Identity {
             name: "jj",
-            minimum_release: String::new(),
-            readiness: ToolReadiness::Ready,
-            updates_replace_files: cfg!(target_os = "linux"),
+            ..by_git::git_itself().clone()
         })
     }
 

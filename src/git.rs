@@ -2706,6 +2706,7 @@ impl Vcs for GitVcs {
             let (major, minor) = MINIMUM_RELEASE;
             Identity {
                 name: "git",
+                tool: "git",
                 minimum_release: format!("{major}.{minor}"),
                 readiness: readiness_of(git_reading()),
                 updates_replace_files: cfg!(target_os = "linux"),

@@ -6,9 +6,9 @@ use crate::fetch_claim::FetchClaim;
 use crate::git::shared::running_git::{self, GitVcs};
 use crate::registry::CloneUrl;
 use crate::vcs::{
-    Action, CloneCheckout, CommitId, CommitIn, Effect, PruningFetch, Publish, RecordsPublish,
-    RegistrationRepair, RemoteHandle, Repaired, ResolvedRevisionId, Spelling, Store, StoreOps,
-    Superseded, Vcs as _, VcsError,
+    Action, CloneCheckout, CommitId, CommitIn, Effect, Identity, PruningFetch, Publish,
+    RecordsPublish, RegistrationRepair, RemoteHandle, Repaired, ResolvedRevisionId, Spelling,
+    Store, StoreOps, Superseded, Vcs as _, VcsError,
 };
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
@@ -27,6 +27,11 @@ pub(super) fn clone(
     checkout: CloneCheckout,
 ) -> Result<RemoteHandle, VcsError> {
     GitVcs.clone_repo(url, dest, checkout)
+}
+
+/// The git started for what is by name here.
+pub(super) fn git_itself() -> &'static Identity {
+    GitVcs.identity()
 }
 
 /// Whether git has an identity to commit under in a repository not yet made.
