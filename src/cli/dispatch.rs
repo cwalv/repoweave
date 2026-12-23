@@ -1034,7 +1034,6 @@ pub fn run() -> anyhow::Result<()> {
         cli.command,
         Some(Commands::Status { .. })
             | Some(Commands::Land { .. })
-            | Some(Commands::Abort { .. })
             | Some(Commands::Lock {
                 merge_driver: None,
                 ..
@@ -1108,6 +1107,12 @@ pub fn run() -> anyhow::Result<()> {
         None => cwd,
         Some(operand) => resolve_cwd_override(operand, &cwd)?,
     };
+    #[cfg(feature = "jj-engine")]
+    if matches!(cli.command, Some(Commands::Abort { .. }))
+        && !crate::jj::stopped_by_a_git_verb(workspace_origin.as_path())
+    {
+        crate::jj::choose();
+    }
 
     // `doctor --migrate` finds the weave by the VCS's own registration, since
     // the marker and the index it would otherwise read are what it migrates.

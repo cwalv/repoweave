@@ -35,18 +35,28 @@ fn run(
     name: &str,
     args: &[&Path],
     index: &Path,
+    input: &[u8],
 ) -> Result<(), VcsError> {
     let hook = hooks_dir(repo).join(name);
     if !runs(&hook) {
         return Ok(());
     }
-    let out = std::process::Command::new(&hook)
+    let mut child = std::process::Command::new(&hook)
         .args(args)
         .current_dir(dir)
         .env("GIT_DIR", repo.git_dir())
         .env("GIT_INDEX_FILE", index)
         .env("GIT_EDITOR", ":")
-        .output()
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .or_failed(&format!("run the {name} hook"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = std::io::Write::write_all(&mut stdin, input);
+    }
+    let out = child
+        .wait_with_output()
         .or_failed(&format!("run the {name} hook"))?;
     match out.status.success() {
         true => Ok(()),
@@ -71,7 +81,7 @@ pub(in crate::jj) fn before_commit(
     index: &Path,
     message: &str,
 ) -> Result<String, VcsError> {
-    run(repo, dir, "pre-commit", &[], index)?;
+    run(repo, dir, "pre-commit", &[], index, &[])?;
     let file = repo.git_dir().join("COMMIT_EDITMSG");
     std::fs::write(&file, message).or_failed("write the commit message")?;
     run(
@@ -80,12 +90,57 @@ pub(in crate::jj) fn before_commit(
         "prepare-commit-msg",
         &[&file, Path::new("message")],
         index,
+        &[],
     )?;
-    run(repo, dir, "commit-msg", &[&file], index)?;
+    run(repo, dir, "commit-msg", &[&file], index, &[])?;
     std::fs::read_to_string(&file).or_failed("read the commit message")
+}
+
+/// What git's own command for the move would have run after it; a hook that
+/// fails changes nothing.
+pub(in crate::jj) fn after_move(
+    repo: &gix::Repository,
+    dir: &Path,
+    to: &crate::vcs::BringTo,
+    from: Option<&crate::vcs::CommitId>,
+    at: &crate::vcs::CommitId,
+) {
+    use crate::vcs::BringTo;
+    let index = repo.index_path();
+    let (name, args) = match to {
+        BringTo::Advance { .. } => ("post-merge", vec!["0".to_owned()]),
+        BringTo::Switch { .. } | BringTo::Detach { .. } => {
+            let from = from.map_or_else(|| "0".repeat(at.as_str().len()), ToString::to_string);
+            ("post-checkout", vec![from, at.to_string(), "1".to_owned()])
+        }
+        _ => return,
+    };
+    let args: Vec<&Path> = args.iter().map(Path::new).collect();
+    let _ = run(repo, dir, name, &args, &index, &[]);
+}
+
+/// `post-rewrite rebase`, told each commit and what it became.
+pub(in crate::jj) fn after_replay(
+    repo: &gix::Repository,
+    dir: &Path,
+    map: &[(crate::vcs::CommitId, Option<crate::vcs::CommitId>)],
+) {
+    let told: String = map
+        .iter()
+        .filter_map(|(was, now)| Some(format!("{was} {}\n", now.as_ref()?)))
+        .collect();
+    let index = repo.index_path();
+    let _ = run(
+        repo,
+        dir,
+        "post-rewrite",
+        &[Path::new("rebase")],
+        &index,
+        told.as_bytes(),
+    );
 }
 
 /// A failing `post-commit` changes nothing, as for git.
 pub(in crate::jj) fn after_commit(repo: &gix::Repository, dir: &Path, index: &Path) {
-    let _ = run(repo, dir, "post-commit", &[], index);
+    let _ = run(repo, dir, "post-commit", &[], index, &[]);
 }

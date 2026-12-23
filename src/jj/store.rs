@@ -11,6 +11,7 @@ use crate::git::shared::{
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
+use crate::vcs::Vcs as _;
 use crate::vcs::{
     BackupSource, BackupWitness, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect,
     History, Kept, MoveWarrant, Named, OtherKind, OtherRef, Publish, RawRefName, Registered,
@@ -25,6 +26,8 @@ pub(super) struct JjStore {
     pub(super) id: StoreId,
     pub(super) common_dir: PathBuf,
     history: JjHistory,
+    /// Submodules stay git's: jj has none.
+    nested: Store,
 }
 
 pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
@@ -35,6 +38,7 @@ pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
         history: JjHistory {
             common_dir: common_dir.clone(),
         },
+        nested: shared::GitVcs.open_store(&common_dir)?,
         common_dir,
     }))
 }
@@ -44,6 +48,13 @@ pub(super) fn open(at: &Path) -> Result<Store, VcsError> {
         return Err(VcsError::not_a_checkout(at));
     }
     of(&gix_at(at)?)
+}
+
+fn on_commit(on: &crate::vcs::Birth<'_>) -> CommitId {
+    match on {
+        crate::vcs::Birth::Detached(at) => at.id().clone(),
+        crate::vcs::Birth::OnBranch(found) => found.start().id().clone(),
+    }
 }
 
 struct Settings<'a> {
@@ -527,7 +538,7 @@ impl StoreOps for JjStore {
     }
 
     fn nested(&self) -> Option<&dyn crate::vcs::NestedCheckouts> {
-        None
+        self.nested.nested()
     }
 
     fn url_remote(
@@ -600,12 +611,60 @@ impl StoreOps for JjStore {
 impl crate::vcs::LinkedCheckouts for JjStore {
     fn create_checkout(
         &self,
-        _dir: &Path,
-        _on: crate::vcs::Birth<'_>,
-        _files: crate::vcs::CheckoutFiles,
+        dir: &Path,
+        on: crate::vcs::Birth<'_>,
+        files: crate::vcs::CheckoutFiles,
         _key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Born, VcsError> {
-        Err(not_built("LinkedCheckouts::create_checkout"))
+        use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
+        let mut session = self.session()?;
+        let made = std::process::Command::new("git")
+            .args(["worktree", "add", "--quiet", "--no-checkout", "--detach"])
+            .arg(dir)
+            .arg(on_commit(&on).as_str())
+            .current_dir(&self.common_dir)
+            .output()
+            .or_failed("make a git worktree")?;
+        if !made.status.success() {
+            return Err(failed(
+                "make a git worktree",
+                String::from_utf8_lossy(&made.stderr),
+            ));
+        }
+        let (to, moves, origin) = match on {
+            Birth::Detached(at) => (On::Detached { at: at.id().clone() }, Vec::new(), None),
+            Birth::OnBranch(found) => {
+                let name = found.name().clone();
+                let repo = gix_at(&self.common_dir)?;
+                let tip = head::tip(&repo, &format!("{HEADS}{name}"))?;
+                let (origin, moves) = match &tip {
+                    Some(_) => (RefOrigin::Adopted, Vec::new()),
+                    None => (
+                        RefOrigin::Authored,
+                        vec![RefMove::branch(&name, None, Some(found.start().id()))],
+                    ),
+                };
+                let tip = Some(tip.unwrap_or_else(|| found.start().id().clone()));
+                (On::Branch { name, tip }, moves, Some(origin))
+            }
+        };
+        let effect = moves.first().zip(to.branch()).map(|(m, name)| Effect::Branch {
+            name: name.clone(),
+            from: None,
+            to: m.to.clone(),
+        });
+        session.move_refs("rwv: make a branch", &moves, &[])?;
+        Session::born(dir, &to)?;
+        let mut effects = vec![Effect::Checkouts(registered(&gix_at(&self.common_dir)?)?)];
+        effects.extend(effect);
+        Ok(crate::vcs::Born {
+            ref_origin: origin,
+            effect: Effect::Many(effects),
+            placed: match files {
+                CheckoutFiles::Placed(_) => Some(Placed::default()),
+                CheckoutFiles::Written => None,
+            },
+        })
     }
 
     fn remove_checkout(
@@ -620,7 +679,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             return Err(failed("remove a checkout", "the store lives in it"));
         }
         let detached = seen.on.branch().is_none().then(|| seen.on.commit()).flatten();
-        let kept = match records::keep_files(&self.id, &dir, seen, None)? {
+        let kept = match records::keep_files(&self.id, &dir, seen, None, &[])? {
             Some((kept, _)) => Some(kept),
             None => match detached {
                 Some(at) if records::unreached(&gix_at(&dir)?, at)? => {

@@ -108,6 +108,7 @@ fn honoured_by_jj(set: gix::attrs::AssignmentRef<'_>) -> Option<()> {
         ("text", StateRef::Unset | StateRef::Value(_)) => Some(()),
         ("text", StateRef::Set) => Some(()),
         ("filter", StateRef::Unset) => Some(()),
+        ("eol", StateRef::Value(v)) if v.as_bstr() == "lf" => Some(()),
         _ => None,
     }
 }

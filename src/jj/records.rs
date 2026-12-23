@@ -161,9 +161,24 @@ pub(super) fn drop_picked(
 
 /// Whether no branch and no remote's copy of one reaches `tip`.
 pub(super) fn unreached(repo: &gix::Repository, tip: &CommitId) -> Result<bool, VcsError> {
-    let mut holders = Vec::new();
+    unreached_beside(repo, tip, None, Vec::new())
+}
+
+/// [`unreached`], `but` not counted and each of `holders` counted as a branch
+/// is.
+pub(super) fn unreached_beside(
+    repo: &gix::Repository,
+    tip: &CommitId,
+    but: Option<&str>,
+    mut holders: Vec<gix::ObjectId>,
+) -> Result<bool, VcsError> {
     for prefix in [head::HEADS, "refs/remotes/"] {
-        holders.extend(own_refs(repo, prefix)?.into_iter().map(|(_, id)| super::oid(&id)));
+        holders.extend(
+            own_refs(repo, prefix)?
+                .into_iter()
+                .filter(|(name, _)| Some(name.as_str()) != but)
+                .map(|(_, id)| super::oid(&id)),
+        );
     }
     let mut left = repo
         .rev_walk([super::oid(tip)])
@@ -271,15 +286,16 @@ pub(super) fn keep_files(
     dir: &Path,
     seen: &CheckoutView,
     mark: Option<RestorePointMark>,
+    ignored: &[String],
 ) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
     let at = seen.on.commit().cloned();
-    if !seen.reports_edits() {
+    if !seen.reports_edits() && ignored.is_empty() {
         return Ok(None);
     }
     let repo = gix_at(dir)?;
     let state = index::open(&repo)?;
     let mut entries = index::staged(&state);
-    for path in seen.reported_paths() {
+    for path in seen.reported_paths().into_iter().chain(ignored.iter().cloned()) {
         match index::stored(&repo, &state, &path)? {
             Some(entry) => entries.insert(path, entry),
             None => entries.remove(&path),
@@ -434,7 +450,15 @@ pub(super) fn record(common_dir: &Path, key: &RecordKey) -> Result<Option<OpReco
             },
             derived_resolved,
         },
-        Stored::Stopped { kind, .. } => {
+        Stored::Stopped { kind, dir } => {
+            if let Some(done) = super::integrate::finished_outside(&dir)? {
+                return Ok(Some(OpRecord {
+                    key: key.clone(),
+                    done: Some(done),
+                    stop: None,
+                    vcs_stop: None,
+                }));
+            }
             return Ok(Some(OpRecord {
                 key: key.clone(),
                 done: None,

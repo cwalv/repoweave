@@ -231,6 +231,38 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
     Ok(RestorePlan { lines, steps })
 }
 
+/// The files `to` has and `from` lacks that something untracked stands in
+/// place of, ignored or not.
+fn in_the_way(
+    git: &gix::Repository,
+    from: Option<&CommitId>,
+    to: &CommitId,
+) -> Result<Vec<String>, VcsError> {
+    let have = match from {
+        Some(from) => index::entries_of(git, from)?,
+        None => index::Entries::new(),
+    };
+    let top = git.workdir().expect("a checkout has files");
+    let mut found = Vec::new();
+    for path in index::entries_of(git, to)?.into_keys() {
+        if have.contains_key(&path) {
+            continue;
+        }
+        let parts: Vec<&str> = path.split('/').collect();
+        for n in 1..=parts.len() {
+            let at = parts[..n].join("/");
+            let occupied = match top.join(&at).symlink_metadata() {
+                Err(_) => false,
+                Ok(meta) => n == parts.len() || !meta.is_dir(),
+            };
+            if occupied && !have.contains_key(&at) && !found.contains(&at) {
+                found.push(at);
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Put one checkout back in one jj operation, keeping first the edits and the
 /// tip that discards.
 fn put_back(
@@ -238,6 +270,7 @@ fn put_back(
     dir: &Path,
     seen: &CheckoutView,
     key: &SavepointKey,
+    wrote: &[CommitId],
     kept: &mut Vec<BackupWitness>,
 ) -> Result<LineOutcome, VcsError> {
     let now = super::checkout::read(dir)?;
@@ -248,13 +281,26 @@ fn put_back(
         });
     }
     let git = gix_at(dir)?;
-    let Some(saved) = saved_checkout(&git, key)? else {
+    let Some(mut saved) = saved_checkout(&git, key)? else {
         return Ok(LineOutcome::Changed { now: None });
     };
+    if let On::Branch {
+        name,
+        tip: Some(tip),
+    } = &mut saved
+    {
+        let stands = head::tip(&git, &format!("{}{name}", head::HEADS))?;
+        if let Some(stands) = stands.filter(|at| !wrote.contains(at)) {
+            *tip = stands;
+        }
+    }
     let to = saved.commit().cloned().expect("it names a commit");
-    if now.edits.iter().any(|e| e.kind != EditKind::Untracked) || now.stopped.is_some() {
+    let in_the_way = in_the_way(&git, now.on.commit(), &to)?;
+    if now.edits.iter().any(|e| e.kind != EditKind::Untracked) || now.stopped.is_some()
+        || !in_the_way.is_empty()
+    {
         let mark = Some(RestorePointMark::AbortedWorkingCopy);
-        if let Some((witness, _)) = records::keep_files(&store.id, dir, &now, mark)? {
+        if let Some((witness, _)) = records::keep_files(&store.id, dir, &now, mark, &in_the_way)? {
             kept.push(witness);
         }
     }
@@ -271,7 +317,14 @@ fn put_back(
     if let (Some((_, tip)), Some(name)) = (&moved, saved.branch()) {
         let mark = Some(RestorePointMark::Aborted);
         let source = BackupSource::Branch(name.clone());
-        kept.push(store.keep(&source, tip, mark)?.0);
+        let own = format!("{}{name}", head::HEADS);
+        if records::unreached_beside(&git, tip, Some(&own), vec![super::oid(&to)])? {
+            kept.push(store.keep(&source, tip, mark)?.0);
+        }
+    }
+    for path in &in_the_way {
+        let at = dir.join(path);
+        let _ = std::fs::remove_file(&at).or_else(|_| std::fs::remove_dir_all(&at));
     }
     let mut session = Session::open(dir)?;
     session.discard_edits()?;
@@ -304,9 +357,12 @@ pub(super) fn restore(store: &JjStore, plan: RestorePlan) -> Result<Restored, Vc
     for ((what, line), step) in plan.lines.into_iter().zip(plan.steps) {
         let outcome = match (&what, step) {
             (_, RestoreStep::Nothing) => LineOutcome::Done(line),
-            (RestoreWhat::Checkout { checkout, seen, .. }, RestoreStep::Checkout { key, .. }) => {
+            (
+                RestoreWhat::Checkout { checkout, seen, .. },
+                RestoreStep::Checkout { key, wrote, .. },
+            ) => {
                 let dir = checkout.dir();
-                let done = put_back(store, dir, seen, &key, &mut kept)?;
+                let done = put_back(store, dir, seen, &key, &wrote, &mut kept)?;
                 let after = super::checkout::read(dir)?;
                 if let On::Branch { name, tip } = &after.on {
                     effects.push(Effect::Branch {
@@ -332,7 +388,13 @@ pub(super) fn restore(store: &JjStore, plan: RestorePlan) -> Result<Restored, Vc
                 };
                 let mark = Some(RestorePointMark::Aborted);
                 let source = BackupSource::Branch(name.clone());
-                let (witness, _) = store.keep(&source, &from, mark)?;
+                let own = format!("{}{name}", head::HEADS);
+                let git = gix_at(&store.common_dir)?;
+                let beside = vec![super::oid(&saved.at)];
+                let witness = match records::unreached_beside(&git, &from, Some(&own), beside)? {
+                    true => Some(store.keep(&source, &from, mark)?.0),
+                    false => None,
+                };
                 let moved = store.session()?.move_refs(
                     "rwv: abort",
                     &[RefMove::branch(name, Some(&from), Some(&saved.at))],
@@ -340,7 +402,7 @@ pub(super) fn restore(store: &JjStore, plan: RestorePlan) -> Result<Restored, Vc
                 );
                 match moved {
                     Ok(()) => {
-                        kept.push(witness);
+                        kept.extend(witness);
                         effects.push(Effect::Branch {
                             name: name.clone(),
                             from: Some(from),

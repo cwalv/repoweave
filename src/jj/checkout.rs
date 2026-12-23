@@ -385,6 +385,7 @@ impl JjCheckout {
             BringTo::TakeFilesAsEdits => "rwv: take the files as edits",
         };
         session.settle(tx, what, settle)?;
+        hooks::after_move(&repo, &self.dir, &plan.to, plan.seen.on.commit(), &target);
         if let Some(key) = key {
             records::write_record(
                 self.store.shared_dir(),
@@ -660,7 +661,22 @@ impl CheckoutOps for JjCheckout {
                     return Err(self.refused(Why::Moved, seen));
                 }
                 let target = target.clone();
-                self.planned(seen, to, Some(tip), &target)
+                let mut plan = self.planned(seen, to, Some(tip), &target)?;
+                let repo = gix_at(&self.dir)?;
+                let state = index::open(&repo)?;
+                let staged = index::staged(&state);
+                let wanted = index::entries_of(&repo, &target)?;
+                let mut stands = Vec::new();
+                for h in &plan.held {
+                    let file = index::stored(&repo, &state, &h.path)?;
+                    let at = wanted.get(&h.path);
+                    if staged.get(&h.path) == at && file.as_ref() == at {
+                        stands.push(h.path.clone());
+                    }
+                }
+                plan.held.retain(|h| !stands.contains(&h.path));
+                plan.writes.retain(|w| !stands.contains(w));
+                Ok(plan)
             }
             BringTo::Switch { branch, .. } => {
                 let repo = gix_at(&self.dir)?;
@@ -801,7 +817,7 @@ impl CheckoutOps for JjCheckout {
     }
 
     fn keep_edits(&self, seen: &CheckoutView) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
-        records::keep_files(self.store.id(), &self.dir, seen, None)
+        records::keep_files(self.store.id(), &self.dir, seen, None, &[])
     }
 
     fn uncompared(
@@ -821,7 +837,8 @@ impl CheckoutOps for JjCheckout {
     }
 
     fn picks(&self, _path: &str, text: &str) -> Result<Option<[String; 2]>, VcsError> {
-        let halves = crate::git::shared::halves(text, crate::git::shared::DEFAULT_SIZE, true);
+        use crate::git::shared::{halves, DEFAULT_SIZE};
+        let halves = halves(text, DEFAULT_SIZE, true).or_else(|| halves(text, DEFAULT_SIZE, false));
         let replaying = stops::kind(&self.private_dir) == Some(StoppedKind::Replay);
         Ok(halves.map(|[head, other]| match replaying {
             true => [other, head],

@@ -31,6 +31,15 @@ pub(crate) fn chosen() -> bool {
     CHOSEN.get().is_some()
 }
 
+/// Whether the operation standing at `origin` was started by a verb that
+/// runs on the git backend, which alone reads what it recorded.
+pub(crate) fn stopped_by_a_git_verb(origin: &Path) -> bool {
+    origin
+        .ancestors()
+        .find_map(crate::op_state::read_owner_header_of_any_schema)
+        .is_some_and(|op| op.verb != crate::op_state::OpVerb::Land)
+}
+
 #[derive(Debug)]
 pub(crate) struct JjVcs;
 
@@ -113,11 +122,11 @@ impl Vcs for JjVcs {
 
     fn clone_repo(
         &self,
-        _url: &crate::registry::CloneUrl,
-        _dest: &Path,
-        _checkout: crate::vcs::CloneCheckout,
+        url: &crate::registry::CloneUrl,
+        dest: &Path,
+        checkout: crate::vcs::CloneCheckout,
     ) -> Result<crate::vcs::RemoteHandle, VcsError> {
-        Err(not_built("Vcs::clone_repo"))
+        crate::git::shared::GitVcs.clone_repo(url, dest, checkout)
     }
 
     fn has_commit_identity(&self, at: CommitIn<'_>) -> Result<bool, VcsError> {

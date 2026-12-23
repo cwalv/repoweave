@@ -524,6 +524,7 @@ fn replay(
         },
     )?;
     stops::clear(at.private_dir)?;
+    super::present::hooks::after_replay(&session.git, at.dir, &map);
     finish_replay(at, &session, state, tip, map)
 }
 
@@ -556,6 +557,84 @@ fn finish_replay(
         view: at.view()?,
         effect: effect(&state, &tip),
     })
+}
+
+/// What a stop came to that the operator ended with git's own command: its
+/// branch moved and none of git's stop files left. git keeps no word of which
+/// commit became which once its rebase is done, and drops jj's change ids, so
+/// a copy is known by its author, their date and its subject.
+pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> {
+    let git = super::gix_at(dir)?;
+    let private_dir = git.git_dir().to_path_buf();
+    let Some(state) = read_state(&private_dir).filter(|_| stops::kind(&private_dir).is_none())
+    else {
+        return Ok(None);
+    };
+    let tip = match &state.branch {
+        Some(name) => super::present::head::tip(
+            &git,
+            &format!("{}{name}", super::present::head::HEADS),
+        )?,
+        None => super::present::head::on(&git)?.commit().cloned(),
+    };
+    let Some(tip) = tip.filter(|tip| *tip != state.start) else {
+        return Ok(None);
+    };
+    let session = Session::open(dir)?;
+    let What::Replay {
+        onto, from, map, ..
+    } = &state.what
+    else {
+        let What::Merge { with, order, .. } = &state.what else {
+            unreachable!("a stop is a replay or a merge");
+        };
+        let parents: Vec<CommitId> = session.commit(&tip)?.parent_ids().iter().map(rwv_id).collect();
+        let expected = match order {
+            MergeOrder::HeadFirst => [state.start.clone(), with.clone()],
+            MergeOrder::IncomingFirst => [with.clone(), state.start.clone()],
+        };
+        return Ok(Some(merged_outcome(
+            &tip,
+            vec![tip.clone()],
+            parents == expected,
+        )));
+    };
+    let mut map = map.clone();
+    let written = commits_between(&session, onto, &tip)?;
+    let known = |c: &CommitId| -> Result<([String; 3], String), VcsError> {
+        let commit = session.commit(c)?;
+        let subject = commit.description().lines().next().unwrap_or_default();
+        Ok((author_of(&commit), subject.to_owned()))
+    };
+    let mut left: Vec<CommitId> = written
+        .iter()
+        .filter(|w| !map.iter().any(|(_, now)| now.as_ref() == Some(w)))
+        .cloned()
+        .collect();
+    for was in commits_between(&session, from, &state.start)? {
+        if map.iter().any(|(w, _)| *w == was) {
+            continue;
+        }
+        let same = known(&was)?;
+        let mut copy = None;
+        for (n, now) in left.iter().enumerate() {
+            if known(now)? == same {
+                copy = Some(n);
+                break;
+            }
+        }
+        map.push((was, copy.map(|n| left.remove(n))));
+    }
+    Ok(Some(Outcome::Integrated {
+        tip: tip.clone(),
+        rewrites: Rewrites {
+            map,
+            complete: left.is_empty(),
+            written,
+            superseded: Vec::new(),
+        },
+        derived_resolved: dropped_derived(&session, from, &state.start, &tip)?,
+    }))
 }
 
 /// The derived paths `from..start` changed whose version `tip` does not hold.

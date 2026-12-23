@@ -511,6 +511,19 @@ impl Session {
         Ok(())
     }
 
+    /// Fill the empty checkout just made at `dir`, standing `on`.
+    pub(super) fn born(dir: &Path, on: &On) -> Result<(), VcsError> {
+        let git = gix_at(dir)?;
+        let was = head::on(&git)?;
+        if was != *on {
+            head::attach(&git, &was, on, None)?;
+        }
+        let mut session = Self::open(dir)?;
+        session.discard_edits()?;
+        let entries = index_entries(&git, on.commit())?;
+        index::reset(&gix_at(dir)?, &entries)
+    }
+
     /// Forget this checkout as a jj workspace; its directory goes next.
     pub(super) fn forget_workspace(mut self) -> Result<(), VcsError> {
         let name = self.name();
