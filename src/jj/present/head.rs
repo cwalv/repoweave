@@ -139,7 +139,7 @@ pub(in crate::jj) fn refuse_reftable(repo: &gix::Repository, dir: &Path) -> Resu
     match stores_refs_as_reftable {
         true => Err(VcsError::unreadable(
             dir.to_path_buf(),
-            "this repository keeps its refs in the reftable format, which the jj engine cannot read"
+            "this repository keeps its refs in the reftable format, which the jj engine cannot read; the git engine handles it"
                 .to_owned(),
         )),
         false => Ok(()),

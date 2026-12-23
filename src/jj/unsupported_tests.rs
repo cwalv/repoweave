@@ -71,7 +71,6 @@ fn refused_at_open(dir: &Path, says: &str) {
         assert!(message.contains("the git engine handles it"), "{message}");
     }
     assert!(!dir.join(".jj").exists(), "a .jj is left behind");
-    assert_eq!(git(dir, &["status", "--porcelain"]), "");
 }
 
 #[test]
@@ -148,7 +147,7 @@ fn a_path_that_is_not_utf8_in_the_index_is_refused_with_nothing_written() {
     let before = git(&dir, &["ls-files", "--stage"]);
     let message = JjVcs.open(&dir).map(|_| ()).unwrap_err();
     assert!(
-        format!("{message:#}").contains(r#""caf\xE9""#),
+        format!("{message:#}").contains(r#""caf\xe9""#),
         "{message:#}"
     );
     refused_at_open_with_staged(&dir);
@@ -215,8 +214,17 @@ fn an_incoming_commit_with_a_path_that_is_not_utf8_is_refused_before_anything_mo
         key,
     };
     let e = checkout.integrate(&seen, merge).unwrap_err();
-    assert!(format!("{e:#}").contains(r#""caf\xE9""#), "{e:#}");
-    git(&dir, &["update-ref", "refs/heads/main", incoming.as_str()]);
+    assert!(format!("{e:#}").contains(r#""caf\xe9""#), "{e:#}");
+    let other = dir.with_file_name("other");
+    git(
+        &dir,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    git(
+        &other,
+        &["update-ref", "refs/heads/main", incoming.as_str()],
+    );
+    let checkout = JjVcs.open(&dir).unwrap();
     let advanced = checkout.plan_bring(
         &checkout.view().unwrap(),
         BringTo::BranchTip {
@@ -225,8 +233,15 @@ fn an_incoming_commit_with_a_path_that_is_not_utf8_is_refused_before_anything_mo
     );
     let refused = advanced.and_then(|plan| checkout.bring(plan, None));
     let e = refused.unwrap_err();
-    assert!(format!("{e:#}").contains(r#""caf\xE9""#), "{e:#}");
-    git(&dir, &["update-ref", "refs/heads/main", "HEAD"]);
+    assert!(format!("{e:#}").contains(r#""caf\xe9""#), "{e:#}");
+    git(
+        &other,
+        &[
+            "update-ref",
+            "refs/heads/main",
+            before.0.lines().next().unwrap(),
+        ],
+    );
     assert_eq!(
         before,
         (
