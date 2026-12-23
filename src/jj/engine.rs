@@ -766,7 +766,8 @@ impl Session {
             None => self.repo.store().root_commit().block_on(),
         };
         let gains = index_entries(&self.git, at.commit())?;
-        let mut unresolved = index::unmerged(&index::open(&self.git)?);
+        let state = index::open(&self.git)?;
+        let mut unresolved = index::unmerged(&state);
         sparse::clear_left_out(&self.git, unresolved.keys())?;
         unresolved.retain(|_, stages| sparse::is_pointer(stages));
         self.hold_files(&gains, &unresolved)?;
