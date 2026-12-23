@@ -691,11 +691,28 @@ fn a_dependency_the_feature_adds_off_its_declared_branch_refuses_before_anything
     let side = added.commit_on(&canonical, "SIDE");
     common::git_in(&canonical, &["checkout", "main"]);
     common::git_in(added.member(), &["checkout", "--detach", &side]);
-    let lock_path = added.seat.join("projects").join(PROJECT).join("rwv.lock");
-    let lock = std::fs::read_to_string(&lock_path).unwrap();
-    let main = common::git_in(&canonical, &["rev-parse", "main"]);
-    std::fs::write(&lock_path, lock.replace(&main, &side)).unwrap();
     let seat_project = added.seat.join("projects").join(PROJECT);
+    let lock: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(seat_project.join("rwv.lock")).unwrap())
+            .unwrap();
+    let rows: Vec<(String, String, String)> = lock["repositories"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(p, e)| {
+            let version = if *p == added.path {
+                side.clone()
+            } else {
+                e["version"].as_str().unwrap().to_owned()
+            };
+            (p.clone(), e["url"].as_str().unwrap().to_owned(), version)
+        })
+        .collect();
+    let rows: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|(p, u, v)| (p.as_str(), u.as_str(), v.as_str()))
+        .collect();
+    common::fixture_lock(&seat_project, &rows);
     common::git_in(&seat_project, &["add", "rwv.lock"]);
     common::commit_staged(&seat_project, "pin the dependency off main");
     let before = common::git_in(added.weave.project_dir(), &["rev-parse", "HEAD"]);
