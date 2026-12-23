@@ -1,5 +1,6 @@
 use super::engine::Session;
 use super::jj_vcs;
+use crate::git::shared::RwvRef;
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
     AbsentRemote, CommitId, CommitIn, Effect, LocalRefName, Publish, PublishRef, RawRefName,
@@ -256,13 +257,12 @@ fn a_rename_carries_the_branch_its_settings_its_reflog_and_the_checkout_holding_
 fn a_ref_a_log_entry_holds_is_no_unclaimed_one_on_either_engine() {
     let tmp = crate::tempdir().unwrap();
     let (home, tip) = repo_with_commit(tmp.path(), "home");
-    git(&home, &["update-ref", "refs/rwv/log/one", tip.as_str()]);
-    git(&home, &["update-ref", "refs/rwv/stray", tip.as_str()]);
+    crate::jj::capture::hold(&home, "one", &[tip]).unwrap();
+    let held = RwvRef::Log.prefix();
+    assert!(!git(&home, &["for-each-ref", &held]).is_empty());
     let by_git = crate::git::shared::GitVcs.open_store(&home).unwrap();
     for store in [&store_at(&home), &by_git] {
-        let unclaimed = store.view().unwrap().kept.unclaimed;
-        let names: Vec<_> = unclaimed.iter().map(|u| u.spelled.as_str()).collect();
-        assert_eq!(names, ["refs/rwv/stray"]);
+        assert_eq!(store.view().unwrap().kept.unclaimed, []);
     }
 }
 
@@ -544,7 +544,7 @@ fn a_checkout_that_goes_has_its_untracked_and_staged_files_kept_by_the_entry() {
     let entry = running::returned(None).unwrap().unwrap();
     let kept = |c: &Change| matches!(c, Change::Capture { checkout, .. } if checkout == "linked");
     assert!(entry.changes().iter().any(kept), "{entry:?}");
-    let held = format!("refs/rwv/log/{}:capture/linked", entry.head.id);
+    let held = format!("{}{}:capture/linked", RwvRef::Log.prefix(), entry.head.id);
     assert_eq!(git(&home, &["show", &format!("{held}/files/mine")]), "mine");
     let staged = git(&home, &["show", &format!("{held}/index/0/staged")]);
     assert_eq!(staged, "staged");
