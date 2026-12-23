@@ -17,7 +17,7 @@ use jj_lib::working_copy::SnapshotOptions;
 use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory as _};
 use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = crate::git::git_command_in_test()
@@ -35,11 +35,33 @@ fn commit_all(dir: &Path, message: &str) -> CommitId {
     CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
 }
 
+/// `text` as git writes it where the attribute is `UTF-16`, which names no byte
+/// order: git takes the one its iconv does, and that is not the same everywhere.
 fn utf16(text: &str) -> Vec<u8> {
-    [0xFE, 0xFF]
-        .into_iter()
-        .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
-        .collect()
+    static BIG_ENDIAN: OnceLock<bool> = OnceLock::new();
+    let big_endian = *BIG_ENDIAN.get_or_init(|| {
+        let tmp = crate::tempdir().unwrap();
+        git(tmp.path(), &["init", "-q"]);
+        let attributes = "a text working-tree-encoding=UTF-16\n";
+        std::fs::write(tmp.path().join(".gitattributes"), attributes).unwrap();
+        std::fs::write(tmp.path().join("plain"), "a").unwrap();
+        let blob = git(tmp.path(), &["hash-object", "-w", "plain"]);
+        let entry = format!("100644,{blob},a");
+        git(
+            tmp.path(),
+            &["update-index", "--add", "--cacheinfo", &entry],
+        );
+        git(tmp.path(), &["checkout-index", "a"]);
+        let written = std::fs::read(tmp.path().join("a")).unwrap();
+        assert!(matches!(written[..2], [0xFE, 0xFF] | [0xFF, 0xFE]));
+        written[0] == 0xFE
+    });
+    let order = match big_endian {
+        true => u16::to_be_bytes,
+        false => u16::to_le_bytes,
+    };
+    let marked = format!("\u{feff}{text}");
+    marked.encode_utf16().flat_map(order).collect()
 }
 
 /// Git LFS in small: `clean` keeps the content aside and gives a pointer to
