@@ -691,16 +691,15 @@ impl Session {
         // No file that stands there holds what a stop leaves.
         let written = (gix::index::entry::Mode::FILE, self.git.object_hash().null());
         gains.extend(conflicts.into_keys().map(|path| (path, written)));
-        self.in_the_way_of(from, gains)
+        self.in_the_way_of(&index_entries(&self.git, from.as_ref())?, gains)
     }
 
-    /// [`Session::in_the_way`], of a move to the files `gains`.
+    /// [`Session::in_the_way`], of a move from the files `have` to `gains`.
     pub(super) fn in_the_way_of(
         &self,
-        from: &Option<CommitId>,
+        have: &index::Entries,
         gains: index::Entries,
     ) -> Result<Vec<Held>, VcsError> {
-        let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
         let staged = index::staged(&state);
         let added = |path: &&String| {

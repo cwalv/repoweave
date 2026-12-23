@@ -237,6 +237,13 @@ pub(in crate::jj) fn reset(repo: &gix::Repository, to: &Entries) -> Result<(), V
     reset_unmerged(repo, to, &BTreeMap::new())
 }
 
+/// The files of `head` that `index` has too. A merge that stopped took what it
+/// deletes out of the index and the checkout, and HEAD still has it.
+pub(in crate::jj) fn still_indexed(mut head: Entries, index: &File) -> Entries {
+    head.retain(|path, _| index.entry_range(path.as_str().into()).is_some());
+    head
+}
+
 /// Rebuild the index as `to`, each of `conflicts` unmerged.
 pub(in crate::jj) fn reset_unmerged(
     repo: &gix::Repository,

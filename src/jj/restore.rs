@@ -243,19 +243,17 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
 }
 
 /// The files `to` has, and `from` or the index lacks, that something
-/// untracked stands in place of, ignored or not. A merge that stopped took
-/// what it deletes out of the index and leaves HEAD at `from`.
+/// untracked stands in place of, ignored or not.
 fn in_the_way(
     git: &gix::Repository,
     from: Option<&CommitId>,
     to: &CommitId,
 ) -> Result<Vec<String>, VcsError> {
-    let mut have = match from {
+    let head = match from {
         Some(from) => index::entries_of(git, from)?,
         None => index::Entries::new(),
     };
-    let state = index::open(git)?;
-    have.retain(|path, _| state.entry_range(path.as_str().into()).is_some());
+    let have = index::still_indexed(head, &index::open(git)?);
     let top = git.workdir().expect("a checkout has files");
     let names = Names::new(top, have.keys());
     let mut found = Vec::new();
