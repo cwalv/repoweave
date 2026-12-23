@@ -112,13 +112,17 @@ fn stat_of(repo: &gix::Repository, path: &str) -> Stat {
 }
 
 fn put(index: &mut File, path: &str, stage: Stage, entry: (Mode, gix::ObjectId), stat: Stat) {
-    index.dangerously_push_entry(
-        stat,
-        entry.1,
-        Flags::from_stage(stage),
-        entry.0,
-        BStr::new(path),
-    );
+    put_flagged(index, path, Flags::from_stage(stage), entry, stat);
+}
+
+fn put_flagged(
+    index: &mut File,
+    path: &str,
+    flags: Flags,
+    entry: (Mode, gix::ObjectId),
+    stat: Stat,
+) {
+    index.dangerously_push_entry(stat, entry.1, flags, entry.0, BStr::new(path));
 }
 
 fn drop_paths<'a>(index: &mut File, paths: impl IntoIterator<Item = &'a String>) {
@@ -136,6 +140,7 @@ pub(in crate::jj) fn bring(
 ) -> Result<(), VcsError> {
     let changed = differing(from, to);
     let mut index = open(repo)?;
+    let outside = skipped(&index);
     drop_paths(&mut index, &changed);
     for path in &changed {
         if let Some(entry) = to.get(path) {
@@ -143,7 +148,8 @@ pub(in crate::jj) fn bring(
                 true => stat_of(repo, path),
                 false => Stat::default(),
             };
-            put(&mut index, path, Stage::Unconflicted, *entry, stat);
+            let flags = outside_flags(&outside, path);
+            put_flagged(&mut index, path, flags, *entry, stat);
         }
     }
     write(repo, &mut index)
@@ -152,17 +158,35 @@ pub(in crate::jj) fn bring(
 /// Rebuild the index as `to`, dropping whatever was staged.
 pub(in crate::jj) fn reset(repo: &gix::Repository, to: &Entries) -> Result<(), VcsError> {
     let mut index = open(repo)?;
+    let outside = skipped(&index);
     index.remove_entries(|_, _, _| true);
     for (path, entry) in to {
-        put(
+        put_flagged(
             &mut index,
             path,
-            Stage::Unconflicted,
+            outside_flags(&outside, path),
             *entry,
             stat_of(repo, path),
         );
     }
     write(repo, &mut index)
+}
+
+/// The paths the checkout's sparse set leaves out: no file stands for them.
+pub(in crate::jj) fn skipped(index: &File) -> std::collections::BTreeSet<String> {
+    index
+        .entries()
+        .iter()
+        .filter(|e| e.flags.contains(Flags::SKIP_WORKTREE))
+        .map(|e| e.path(index).to_string())
+        .collect()
+}
+
+fn outside_flags(outside: &std::collections::BTreeSet<String>, path: &str) -> Flags {
+    match outside.contains(path) {
+        true => Flags::from_stage(Stage::Unconflicted) | Flags::SKIP_WORKTREE,
+        false => Flags::from_stage(Stage::Unconflicted),
+    }
 }
 
 /// The three versions of a conflicted path, as git numbers its stages: the
@@ -310,7 +334,12 @@ pub(in crate::jj) fn stored(
     let at = top.join(path);
     let meta = match at.symlink_metadata() {
         Ok(meta) if cut_off_by(top, path).is_none() => meta,
-        _ => return Ok(None),
+        _ => {
+            return Ok(index
+                .entry_by_path_and_stage(path.into(), Stage::Unconflicted)
+                .filter(|e| e.flags.contains(Flags::SKIP_WORKTREE))
+                .map(|e| (e.mode, e.id)))
+        }
     };
     if meta.is_symlink() {
         let target = std::fs::read_link(&at).or_failed("read a link")?;

@@ -1,7 +1,7 @@
 //! One jj session on a checkout: jj's state brought up to what git did since,
 //! one transaction, and the checkout brought to what the transaction made.
 
-use super::present::{config, dotjj, head, index};
+use super::present::{config, dotjj, head, index, sparse};
 use super::records::Stored;
 use super::{failed, gix_at, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
@@ -16,6 +16,7 @@ use jj_lib::gitignore::GitIgnoreFile;
 use jj_lib::matchers::{FilesMatcher, NothingMatcher};
 use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
+use jj_lib::merged_tree_builder::MergedTreeBuilder;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::RefTarget;
 use jj_lib::ref_name::{RefName, WorkspaceName, WorkspaceNameBuf};
@@ -308,7 +309,8 @@ impl Session {
             .reset(from)
             .block_on()
             .or_failed("snapshot the files")?;
-        let tree = read_files(&self.git, &mut locked)?;
+        let tree =
+            outside_the_sparse_set_as_was(&self.git, read_files(&self.git, &mut locked)?, from)?;
         if keep {
             let op = locked.locked_wc().old_operation_id().clone();
             locked
@@ -328,7 +330,8 @@ impl Session {
             .start_working_copy_mutation()
             .block_on()
             .or_failed("lock jj's working copy")?;
-        let tree = read_files(&self.git, &mut locked)?;
+        let tree =
+            outside_the_sparse_set_as_was(&self.git, read_files(&self.git, &mut locked)?, &wc)?;
         if tree.tree_ids_and_labels() != wc.tree().tree_ids_and_labels() {
             let mut tx = self.repo.start_transaction();
             tx.set_is_snapshot(true);
@@ -431,6 +434,7 @@ impl Session {
             return Err(VcsError::refused(&self.dir, Why::EditsHeld(in_the_way)));
         }
         let index_from = index_entries(&self.git, files_at.as_ref())?;
+        let outside = sparse::absent(&self.git)?;
 
         let repo = tx.repo_mut();
         let wc = match carried.tree_ids() == stands_on.tree_ids() {
@@ -502,6 +506,7 @@ impl Session {
                 format!("{} files stand in the way", stats.skipped_files),
             ));
         }
+        sparse::take_back(self.git.workdir().expect("a checkout has files"), &outside)?;
         self.git = gix_at(&self.dir)?;
         match &settle.files {
             None => index::bring(
@@ -967,6 +972,37 @@ pub(super) fn tree_id(tree: &MergedTree) -> Option<gix::ObjectId> {
     tree.tree_ids()
         .as_resolved()
         .map(|id| gix::ObjectId::from_bytes_or_panic(id.as_bytes()))
+}
+
+/// `tree` with each path the sparse set leaves out as `wc` has it: no file
+/// stands there, which a snapshot reads as a deletion.
+fn outside_the_sparse_set_as_was(
+    git: &gix::Repository,
+    tree: MergedTree,
+    wc: &Commit,
+) -> Result<MergedTree, VcsError> {
+    let outside = sparse::absent(git)?;
+    if outside.is_empty() {
+        return Ok(tree);
+    }
+    let mut builder = MergedTreeBuilder::new(tree.clone());
+    for path in outside {
+        let Ok(path) = RepoPathBuf::from_internal_string(path.as_str()) else {
+            continue;
+        };
+        let was = wc
+            .tree()
+            .path_value(&path)
+            .block_on()
+            .or_failed("read a tree")?;
+        if builder.set_or_remove_merge(path, was).is_err() {
+            return Ok(tree);
+        }
+    }
+    builder
+        .write_tree()
+        .block_on()
+        .or_failed("snapshot the files")
 }
 
 #[cfg(test)]
