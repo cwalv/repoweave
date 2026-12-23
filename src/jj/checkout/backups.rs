@@ -20,6 +20,7 @@ use crate::vcs::{
     BackupReading, BackupRestore, BackupSource, BackupVersion, CheckoutView, CommitId, Differs,
     Effect, HeldState, RestorePointMark, RestoredBackup, VcsError, Version, Why,
 };
+use gix::index::entry::Mode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -366,7 +367,10 @@ impl JjCheckout {
         let tip = whole::backup_tip(&repo, name)?;
         let held = whole::read(&repo, &tip)?;
         let now = whole::now(&repo)?;
-        let to = self.restored_state(&view, what, &held, &now)?;
+        let mut to = self.restored_state(&view, what, &held, &now)?;
+        let link = format!("{:06o}", Mode::SYMLINK.bits());
+        make_way(&mut to.files, &now.files, |(mode, _)| *mode != link);
+        make_way(&mut to.recs, &now.recs, |_| true);
         let mut held_off = conflicted_refused(what, &now, &to);
         whole::refuse_unhonoured(&repo, &now, &to)?;
         held_off.extend(whole::in_the_way(&self.dir, &now, &to));
@@ -440,6 +444,37 @@ impl JjCheckout {
             kept,
             taken_back,
         })
+    }
+}
+
+/// Drop from `held` each path of `now` where one restored needs a directory,
+/// or below where one goes, if it `gives_way`: the restore keeps what stands
+/// first.
+fn make_way<V: PartialEq>(
+    held: &mut BTreeMap<String, V>,
+    now: &BTreeMap<String, V>,
+    gives_way: impl Fn(&V) -> bool,
+) {
+    let restored: Vec<String> = held
+        .iter()
+        .filter(|(path, version)| now.get(*path) != Some(*version))
+        .map(|(path, _)| path.clone())
+        .collect();
+    for path in restored {
+        for (at, _) in path.match_indices('/') {
+            if held.get(&path[..at]).is_some_and(&gives_way) {
+                held.remove(&path[..at]);
+            }
+        }
+        let below = format!("{path}/");
+        let within: Vec<String> = held
+            .range(below.clone()..)
+            .map(|(other, _)| other.clone())
+            .take_while(|other| other.starts_with(&below))
+            .collect();
+        for other in within {
+            held.remove(&other);
+        }
     }
 }
 
