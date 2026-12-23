@@ -272,7 +272,7 @@ fn plan(
     };
     let mut paths = plan_paths(&trees, &work_merge, &index_merge);
     let named = paths.iter().map(|p| p.path.clone()).collect();
-    let derived: Vec<String> = paths_with_driver(&session, &onto, named)?
+    let derived: Vec<String> = paths_with_driver(&session.git, &onto, named)?
         .into_iter()
         .filter(|(_, driver)| driver == DERIVED_CONTENT_DRIVER_NAME)
         .map(|(path, _)| path)

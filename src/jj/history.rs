@@ -158,7 +158,7 @@ fn annotations(body: &str) -> Vec<Annotation> {
     found
 }
 
-fn info(repo: &gix::Repository, id: &CommitId) -> Result<CommitInfo, VcsError> {
+pub(super) fn info(repo: &gix::Repository, id: &CommitId) -> Result<CommitInfo, VcsError> {
     let commit = repo.find_commit(oid(id)).or_failed("read a commit")?;
     let body = commit
         .message_raw()

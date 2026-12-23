@@ -1,5 +1,6 @@
 use super::tests::{commit, git, git_out, id, key, Fixture};
 use crate::git::GitVcs;
+use crate::jj::write_tests::everything;
 use crate::jj::JjVcs;
 use crate::remap::{recorded, HeldBy, MemberReplay};
 use crate::vcs::{
@@ -404,6 +405,31 @@ fn a_replay_aborted_with_git_has_no_outcome_and_its_release_leaves_no_record() {
             .release(&replaying.key, RecordRelease::KeepUnreached)
             .unwrap();
         assert_eq!(replaying.records(), Vec::<PathBuf>::new());
+    }
+}
+
+#[test]
+fn a_verb_that_only_reads_names_what_git_made_of_a_replay_and_writes_nothing() {
+    for finished in [true, false] {
+        let replaying = Replaying::stopped(&JjVcs);
+        match finished {
+            true => replaying.finish(),
+            false => {
+                replaying.git(&["rebase", "--abort"]);
+            }
+        }
+        let before = everything(replaying.f.dir());
+        crate::engine::set_access(crate::engine::Access::Reads);
+        let record = replaying.record();
+        crate::engine::set_access(crate::engine::Access::Writes);
+        assert_eq!(record.done.is_some(), finished, "{record:?}");
+        let after = everything(replaying.f.dir());
+        let changed: Vec<_> = before
+            .keys()
+            .chain(after.keys())
+            .filter(|path| before.get(*path) != after.get(*path))
+            .collect();
+        assert!(changed.is_empty(), "{changed:?}");
     }
 }
 

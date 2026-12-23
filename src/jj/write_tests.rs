@@ -9,6 +9,7 @@ use super::write::Said;
 use super::{gix_at, jj_vcs, pending};
 use crate::vcs::{CommitId, On, RawRefName, VcsError, Why};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -50,6 +51,25 @@ pub(super) fn at_step(name: &str) -> Result<(), VcsError> {
         Some(all.remove(n).1)
     });
     due.map_or(Ok(()), |run| run())
+}
+
+/// Every file under `dir`, the store's among them, by its content.
+pub(super) fn everything(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(at) = dirs.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => dirs.push(path),
+                false => {
+                    let content = std::fs::read(&path).unwrap();
+                    found.insert(path, content);
+                }
+            }
+        }
+    }
+    found
 }
 
 #[cfg(unix)]
