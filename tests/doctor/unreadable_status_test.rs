@@ -283,6 +283,7 @@ fn sync_reset_to_target_over_a_checkout_that_does_not_read_moves_nothing() {
     }
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn workweave_create_says_a_parent_checkout_did_not_read() {
     let tmp = common::tempdir().unwrap();
@@ -295,6 +296,46 @@ fn workweave_create_says_a_parent_checkout_did_not_read() {
         said.contains(&format!("{MEMBER} (what it holds could not be read")),
         "{said}"
     );
+}
+
+/// The jj engine makes no checkout from a clone whose index does not read.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn workweave_create_refuses_over_a_parent_checkout_that_does_not_read_and_leaves_nothing() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_a_seat(tmp.path());
+    let index = weave.clone.join(".git/index");
+    let good = std::fs::read(&index).unwrap();
+    edit_readme(&weave.clone);
+    corrupt_index(&weave.clone);
+    let stands = || {
+        (
+            tip(&weave.clone),
+            common::git_in(&weave.clone, &["for-each-ref", "refs/heads"]),
+            readme(&weave.clone),
+            std::fs::read(&index).unwrap(),
+        )
+    };
+    let before = stands();
+    let listed = || all_said(&weave.primary, &["workweave", "list"]).1;
+    let second = weave.seat.with_file_name("app--second");
+
+    let said = refusal(&weave.primary, &["workweave", "create", "second"]);
+
+    assert!(
+        said.contains(&format!("read the index of {}", weave.clone.display())),
+        "{said}"
+    );
+    assert_eq!(stands(), before, "{said}");
+    assert!(!second.exists(), "{said}");
+    assert!(!listed().contains("second"), "{}", listed());
+
+    std::fs::write(&index, good).unwrap();
+    let (code, said) = all_said(&weave.primary, &["workweave", "create", "second"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(second.join(MEMBER).join("README.md").exists(), "{said}");
+    assert!(listed().contains("second"), "{}", listed());
+    assert_eq!(readme(&weave.clone), EDITED);
 }
 
 /// `rwv doctor --fix` refreshes only what a manifest lists, so a checkout no

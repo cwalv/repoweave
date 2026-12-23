@@ -96,13 +96,13 @@ impl Op {
         views.enter_operation(id.clone());
         let key = SavepointKey::Op(id.clone());
         for (filed, (dir, vcs)) in repos.iter().enumerate() {
-            let filing = [crate::vcs::SavepointFiling::checkout(
-                dir,
-                &*views.checkout(&**vcs, dir)?,
-            )];
-            if let Err(e) = views.store_write(&**vcs, dir, |store, _| {
-                Ok(((), store.file_savepoints(&key, &filing)?))
-            }) {
+            let filed_here = views.checkout(&**vcs, dir).and_then(|seen| {
+                let filing = [crate::vcs::SavepointFiling::checkout(dir, &*seen)];
+                views.store_write(&**vcs, dir, |store, _| {
+                    Ok(((), store.file_savepoints(&key, &filing)?))
+                })
+            });
+            if let Err(e) = filed_here {
                 for (dir, vcs) in &repos[..filed] {
                     let _ = views.store_write(&**vcs, dir, |store, _| {
                         Ok(((), store.drop_savepoints(&key, SavepointDrop::All)?))
