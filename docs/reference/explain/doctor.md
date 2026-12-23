@@ -111,7 +111,10 @@ rwv doctor --migrate
   moved after it. It abandons only the interruption: the checkout is left as
   it stands, everything it holds is kept as a restore point first (`rwv restore-point
   list`), and the next reading takes it from there. Nothing is lost. Without
-  it, `--fix` finishes what it can and names the rest with this flag.
+  it, `--fix` finishes what it can and names the rest with this flag. On the
+  jj engine it ends a write that can be neither finished nor put back, which
+  every command that writes in that repository refuses at, and moves what the
+  write had set aside to a directory it names.
 - `--drop-unknown-keys` (refused without `--fix`) removes each key the
   project's `rwv.toml` holds that this rwv does not take, keeping the checkout
   as a restore point first and committing only that removal. A key it does not
