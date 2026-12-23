@@ -10,7 +10,8 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
-    member_move, migrate, one_run, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
+    member_move, migrate, one_run, partial_abort, restore, seats, threaded, trash, update,
+    workweave_delete,
 };
 
 const USAGE: &str = "usage:
