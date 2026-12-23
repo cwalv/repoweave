@@ -1,8 +1,15 @@
 //! Git's settings where a jj-lib caller has to carry them over itself: who
 //! commits, line endings, and what jj cannot honour and so must refuse.
 
+use super::index;
 use crate::jj::failed;
 use crate::vcs::VcsError;
+use gix::bstr::BStr;
+use gix::index::entry::Mode;
+use gix::worktree::stack::state::attributes::Source;
+use std::path::Path;
+
+const NO_EOL_CONVERSION: &str = "none";
 
 /// Who a commit or a log entry is made by, and when.
 #[derive(Debug, Clone)]
@@ -59,8 +66,8 @@ pub(in crate::jj) fn eol_conversion(repo: &gix::Repository) -> &'static str {
     let config = repo.config_snapshot();
     match config.string("core.autocrlf").as_deref() {
         Some(v) if v.eq_ignore_ascii_case(b"input") => "input",
-        Some(_) if config.boolean("core.autocrlf") == Some(true) => "input-output",
-        _ => "none",
+        _ if config.boolean("core.autocrlf") == Some(true) => "input-output",
+        _ => NO_EOL_CONVERSION,
     }
 }
 
@@ -93,6 +100,40 @@ pub(in crate::jj) fn signing(repo: &gix::Repository) -> Vec<(&'static str, Strin
     set
 }
 
+/// Refuse to open a checkout holding a file jj would store otherwise than git
+/// does.
+pub(in crate::jj) fn refuse_files_jj_stores_otherwise(
+    repo: &gix::Repository,
+    checkout: &Path,
+) -> Result<(), VcsError> {
+    let index = index::open(repo)?;
+    let files = || {
+        index
+            .entries()
+            .iter()
+            .filter(|entry| matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE))
+            .map(|entry| entry.path(&index))
+    };
+    let refused = |why: String| {
+        failed(
+            format!("open {} on the jj engine", checkout.display()),
+            format!("{why}; the git engine handles it"),
+        )
+    };
+    let conversion = eol_conversion(repo);
+    if let Some(path) = files().next().filter(|_| conversion != NO_EOL_CONVERSION) {
+        return Err(refused(format!(
+            "core.autocrlf is set, and jj would not convert {path} as git does"
+        )));
+    }
+    match first_unhonoured(repo, &index, Source::WorktreeThenIdMapping, files())? {
+        Some((path, set)) => Err(refused(format!(
+            "{path} has the attribute {set}, which jj does not apply"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// Refuse a write of files jj would write otherwise than git does: a path a
 /// filter converts, or one an attribute gives line endings of its own.
 pub(in crate::jj) fn refuse_unhonoured_attributes(
@@ -100,17 +141,37 @@ pub(in crate::jj) fn refuse_unhonoured_attributes(
     index: &gix::index::State,
     paths: &[String],
 ) -> Result<(), VcsError> {
+    let paths = paths.iter().map(|path| path.as_str().into());
+    match first_unhonoured(repo, index, Source::IdMappingThenWorktree, paths)? {
+        Some((path, set)) => Err(failed(
+            format!("write {path}"),
+            format!("its attribute {set} is one jj does not apply"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The first of `paths` an attribute has git convert as jj does not, and that
+/// attribute.
+fn first_unhonoured<'a>(
+    repo: &gix::Repository,
+    index: &gix::index::State,
+    source: Source,
+    paths: impl Iterator<Item = &'a BStr>,
+) -> Result<Option<(String, String)>, VcsError> {
     let mut stack = repo
-        .attributes_only(
-            index,
-            gix::worktree::stack::state::attributes::Source::IdMappingThenWorktree,
-        )
+        .attributes_only(index, source)
         .map_err(|e| failed("read attributes", anyhow::Error::from(e)))?;
-    let mut found =
-        stack.selected_attribute_matches(["filter", "text", "eol", "working-tree-encoding"]);
+    let mut found = stack.selected_attribute_matches([
+        "filter",
+        "text",
+        "eol",
+        "working-tree-encoding",
+        "ident",
+    ]);
     for path in paths {
         let at = stack
-            .at_entry(path.as_str(), None)
+            .at_entry(path, None)
             .map_err(|e| failed("read attributes", e))?;
         if !at.matching_attributes(&mut found) {
             continue;
@@ -119,16 +180,10 @@ pub(in crate::jj) fn refuse_unhonoured_attributes(
             .iter_selected()
             .find(|m| honoured_by_jj(m.assignment).is_none())
         {
-            return Err(failed(
-                format!("write {path}"),
-                format!(
-                    "its attribute {} is one jj does not apply",
-                    set.assignment.name.as_str()
-                ),
-            ));
+            return Ok(Some((path.to_string(), set.assignment.to_string())));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn honoured_by_jj(set: gix::attrs::AssignmentRef<'_>) -> Option<()> {
@@ -137,7 +192,7 @@ fn honoured_by_jj(set: gix::attrs::AssignmentRef<'_>) -> Option<()> {
         (_, StateRef::Unspecified) => Some(()),
         ("text", StateRef::Unset | StateRef::Value(_)) => Some(()),
         ("text", StateRef::Set) => Some(()),
-        ("filter", StateRef::Unset) => Some(()),
+        ("filter" | "ident", StateRef::Unset) => Some(()),
         ("eol", StateRef::Value(v)) if v.as_bstr() == "lf" => Some(()),
         _ => None,
     }
@@ -145,10 +200,7 @@ fn honoured_by_jj(set: gix::attrs::AssignmentRef<'_>) -> Option<()> {
 
 /// Drop the settings git keeps for a branch that is gone, from the store's
 /// own configuration file.
-pub(in crate::jj) fn drop_branch_section(
-    common_dir: &std::path::Path,
-    branch: &str,
-) -> Result<(), VcsError> {
+pub(in crate::jj) fn drop_branch_section(common_dir: &Path, branch: &str) -> Result<(), VcsError> {
     change_local(common_dir, |file| {
         while file.remove_section("branch", Some(branch.into())).is_some() {}
         Ok(())
@@ -157,7 +209,7 @@ pub(in crate::jj) fn drop_branch_section(
 
 /// Set or drop the remote branch `branch` takes in from.
 pub(in crate::jj) fn set_upstream(
-    common_dir: &std::path::Path,
+    common_dir: &Path,
     branch: &str,
     to: Option<(&str, String)>,
 ) -> Result<(), VcsError> {
@@ -183,11 +235,7 @@ pub(in crate::jj) fn set_upstream(
 }
 
 /// Add the remote `name` as `git remote add` does.
-pub(in crate::jj) fn add_remote(
-    common_dir: &std::path::Path,
-    name: &str,
-    url: &str,
-) -> Result<(), VcsError> {
+pub(in crate::jj) fn add_remote(common_dir: &Path, name: &str, url: &str) -> Result<(), VcsError> {
     change_local(common_dir, |file| {
         if file.string_by("remote", Some(name.into()), "url").is_some() {
             return Err(failed(
@@ -208,7 +256,7 @@ pub(in crate::jj) fn add_remote(
 
 /// Point the remote `name` at `url`, as `git remote set-url` does.
 pub(in crate::jj) fn repoint_remote(
-    common_dir: &std::path::Path,
+    common_dir: &Path,
     name: &str,
     url: &str,
 ) -> Result<(), VcsError> {
@@ -225,7 +273,7 @@ pub(in crate::jj) fn repoint_remote(
 /// Carry the settings of the branch `from` to the branch `to`, which takes in
 /// from nothing.
 pub(in crate::jj) fn rename_branch_section(
-    common_dir: &std::path::Path,
+    common_dir: &Path,
     from: &str,
     to: &str,
 ) -> Result<(), VcsError> {
@@ -247,11 +295,7 @@ pub(in crate::jj) fn rename_branch_section(
 }
 
 /// Set `key` in the store's own configuration file.
-pub(in crate::jj) fn set_local(
-    common_dir: &std::path::Path,
-    key: &str,
-    value: &str,
-) -> Result<(), VcsError> {
+pub(in crate::jj) fn set_local(common_dir: &Path, key: &str, value: &str) -> Result<(), VcsError> {
     change_local(common_dir, |file| {
         file.set_raw_value(key, value)
             .map(drop)
@@ -260,7 +304,7 @@ pub(in crate::jj) fn set_local(
 }
 
 fn change_local(
-    common_dir: &std::path::Path,
+    common_dir: &Path,
     change: impl FnOnce(&mut gix::config::File) -> Result<(), VcsError>,
 ) -> Result<(), VcsError> {
     let at = common_dir.join("config");

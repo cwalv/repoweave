@@ -5,6 +5,8 @@
 
 mod capture;
 mod checkout;
+#[cfg(test)]
+mod convert_tests;
 mod engine;
 mod history;
 mod integrate;
