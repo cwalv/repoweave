@@ -62,7 +62,7 @@ impl Held {
 impl Drop for Held {
     fn drop(&mut self) {
         self.lock = None;
-        let _ = std::fs::remove_file(beside(&self.path));
+        let _ = durable_file::remove_named(&beside(&self.path));
     }
 }
 
@@ -427,7 +427,7 @@ impl Log {
             let file = self.file_of(id);
             durable_file::remove_named(&file)
                 .with_context(|| format!("removing {}", file.display()))?;
-            let _ = std::fs::remove_file(beside(&file));
+            let _ = durable_file::remove_named(&beside(&file));
             removed.push(id.to_owned());
         }
         Ok(removed)

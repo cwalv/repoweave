@@ -364,13 +364,12 @@ fn a_landing_killed_in_a_write_has_that_write_in_its_open_entry() {
 #[cfg(unix)]
 #[test]
 fn a_write_put_back_in_the_same_run_is_said_to_be() {
-    use std::os::unix::fs::PermissionsExt as _;
     let run = Run::new();
     let refused = run.held_in(&run.l.app, "store-index");
     let head = run.l.app.join(".git/refs/heads");
-    std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o555)).unwrap();
+    super::jj_write_race_test::set_mode(&head, 0o555);
     let out = refused.release();
-    std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o755)).unwrap();
+    super::jj_write_race_test::set_mode(&head, 0o755);
     assert!(!out.status.success(), "{}", common::cli::describe(&out));
     let left = run.assert_said("after the write that failed");
     let main = |c: &&Value| c["name"] == "refs/heads/main" && c["repo"] == APP;

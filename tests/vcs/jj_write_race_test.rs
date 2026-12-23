@@ -398,7 +398,7 @@ fn a_landing_killed_at_any_step_and_aborted_leaves_the_parent_as_it_was() {
 }
 
 #[cfg(unix)]
-fn set_mode(at: &Path, mode: u32) {
+pub(super) fn set_mode(at: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
 }

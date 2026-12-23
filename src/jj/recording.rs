@@ -8,6 +8,7 @@ use super::present::head::{self, RefMove, HEADS};
 use super::revert::{self, checkout_name, NotReverted, Refused, Undo};
 use super::store::registered;
 use super::{failed, gix_at, oid, pending, JjVcs, OrFailed};
+use crate::git::shared::RWV_REF_ROOT;
 use crate::oplog::entry::{inverse, Bytes, Ends, Entry, OpenEntry, Rewrite, Seen, Who};
 use crate::oplog::running::{self, Goes, Verb};
 use crate::oplog::{Change, Log, New, Writing};
@@ -74,7 +75,7 @@ fn records_at(
 }
 
 fn moved(repo: &str, git: &gix::Repository, m: &RefMove) -> Result<Vec<Change>, VcsError> {
-    if m.from == m.to || m.name.starts_with("refs/rwv/") {
+    if m.from == m.to || m.name.starts_with(&format!("{RWV_REF_ROOT}/")) {
         return Ok(Vec::new());
     }
     if m.name != records_ref() {
