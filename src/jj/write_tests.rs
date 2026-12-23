@@ -853,7 +853,12 @@ fn stand(dir: &Path, what: Standing) {
         #[cfg(unix)]
         Standing::Link => {
             std::fs::create_dir_all(dir.join("new")).unwrap();
-            std::os::unix::fs::symlink("elsewhere", dir.join("new/c")).unwrap();
+            crate::symlink::create(
+                Path::new("elsewhere"),
+                &dir.join("new/c"),
+                crate::symlink::LinkTarget::File,
+            )
+            .unwrap();
         }
     }
 }
