@@ -174,14 +174,14 @@ fn after_the_taken_branch_lands_rewritten_the_landing_waits_for_the_sync() {
 fn while_the_taken_branch_is_unlanded_the_sync_and_the_landing_refuse() {
     let mut steps = ws_on_unlanded_wx("m.txt");
     steps.extend([
+        Step::rwv(&ww("ws"), &["land"])
+            .expect(Exit::refuses(Repo::App, State::PinTakenForOneRun))
+            .claim(Claim::LocalStateUnchanged(ww("ws"))),
         Step::rwv(&ww("ws"), &["sync"])
             .expect(Exit::refuses(Repo::App, State::PinTakenForOneRun))
             .claim(Claim::OutputContains("took in for one run from 'proj--wx'"))
             .claim(Claim::OutputContains("rwv sync --target proj--wx"))
             .claim(Claim::OutputContains("rwv sync --from main"))
-            .claim(Claim::LocalStateUnchanged(ww("ws"))),
-        Step::rwv(&ww("ws"), &["land"])
-            .expect(Exit::refuses(Repo::App, State::PinTakenForOneRun))
             .claim(Claim::LocalStateUnchanged(ww("ws"))),
         Step::commit(&ww("wx"), Repo::App, "wx-later"),
         Step::rwv_printed_exactly(&ww("ws"), "rwv sync --target proj--wx")
@@ -500,13 +500,13 @@ fn a_standing_branch_is_offered_only_where_the_choice_settles_the_run() {
     steps.extend(main_adds("other.txt", "main\n"));
     steps.extend([
         refused(&["sync"])
-            .claim(Claim::OutputContains("land proj--wx into main first"))
+            .claim(Claim::OutputContains("land `proj--wx` into `main` first"))
             .claim(Claim::OutputContains("rwv sync --target proj--wx"))
             .claim(Claim::OutputContains("rwv sync --from main"))
             .claim(Claim::OutputContains(SYNC_OWN))
             .claim(Claim::OutputContains(SYNC_LANDED)),
         refused(&["land"])
-            .claim(Claim::OutputContains("land proj--wx into main first"))
+            .claim(Claim::OutputContains("land `proj--wx` into `main` first"))
             .claim(Claim::OutputContains(LAND_OWN))
             .claim(Claim::OutputContains(SYNC_LANDED))
             .claim(Claim::OutputLacks("rwv sync --target"))

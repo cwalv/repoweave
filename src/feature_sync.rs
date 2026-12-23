@@ -545,7 +545,10 @@ fn fresh(
             .iter()
             .map(ToString::to_string)
             .collect(),
-        one_run: sync.one_run.clone(),
+        one_run: sync
+            .one_run
+            .clone()
+            .filter(|recorded| !recorded.held.is_empty() || !sync.takes_in_its_target()),
         ..TakeInRecord::default()
     };
     take_in

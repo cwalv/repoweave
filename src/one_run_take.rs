@@ -325,7 +325,9 @@ pub(crate) fn settle(
         }
         takes.retain(|_, take| !take.tips.is_empty());
         Ok(())
-    })
+    })?;
+    crate::test_pause::point("takes-settled");
+    Ok(())
 }
 
 /// Put back the takes `recorded`'s branch held as the operation began, each
@@ -336,17 +338,26 @@ pub(crate) fn put_back(
     project_dir: &Path,
     recorded: &Recorded,
 ) -> anyhow::Result<()> {
-    edit(vcs, views, project_dir, |held| {
-        let now = held.held.remove(&recorded.branch).unwrap_or_default();
+    let back = |now: &BTreeMap<String, Take>| {
         let mut back = recorded.held.clone();
         for (taken, take) in &mut back {
             if let Some(since) = now.get(taken) {
                 take.landed.extend(since.landed.clone());
             }
         }
-        held.held.insert(recorded.branch.clone(), back);
+        back
+    };
+    let now = held_by(vcs, views, project_dir, &recorded.branch)?;
+    if back(&now) == now {
+        return Ok(());
+    }
+    edit(vcs, views, project_dir, |held| {
+        let now = held.held.remove(&recorded.branch).unwrap_or_default();
+        held.held.insert(recorded.branch.clone(), back(&now));
         Ok(())
-    })
+    })?;
+    crate::test_pause::point("abort-takes-back");
+    Ok(())
 }
 
 /// Stamp every take of `landed` as landed into `into`, whose project repo the

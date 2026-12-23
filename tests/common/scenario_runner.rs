@@ -2824,6 +2824,7 @@ impl Run<'_> {
                 }
             }
         }
+        exact.push_str(&one_run_takes(sb, at));
         let holds = self.held_state(at);
         Tips {
             exact,
@@ -3669,6 +3670,21 @@ impl Run<'_> {
     }
 }
 
+/// The record of takes for one run the project clone of a primary holds.
+fn one_run_takes(sb: &Sandbox, at: &Place) -> String {
+    if !matches!(at, Place::Primary(_)) {
+        return String::new();
+    }
+    let file = sb
+        .checkout(at, Repo::Proj)
+        .join(".git")
+        .join("rwv-one-run-takes");
+    match std::fs::read_to_string(file) {
+        Ok(text) => format!("one-run takes: {text}\n"),
+        Err(_) => String::new(),
+    }
+}
+
 /// What a finished operation left in every live place, with each commit
 /// named by its subject and depth rather than its id, so two sandboxes that
 /// ran the same steps at different times read alike when they ended alike.
@@ -3736,6 +3752,7 @@ pub fn end_state(sb: &Sandbox) -> String {
             out
         };
         text.push_str(&format!("#### {place:?}\n"));
+        text.push_str(&renamed(&one_run_takes(sb, &place)));
         for repo in [Repo::Proj, Repo::App, Repo::Lib, Repo::Docs] {
             let dir = sb.checkout(&place, repo);
             if !dir.is_dir() {
