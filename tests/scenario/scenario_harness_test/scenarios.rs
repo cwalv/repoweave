@@ -34420,11 +34420,14 @@ pub enum MadeMeanwhile {
     ABranch,
     ACommitInAWorkweave,
     AnEditInAWorkweave,
+    /// An edit, and a setting under which the clone's status no longer reads.
+    AnEditThatNoLongerReads,
 }
 
 /// An edit, a branch or a commit made in a clone or a workweave's member
 /// checkout a removal judged, before it reaches it, refuses the removal:
-/// nothing of it is removed and the change stays.
+/// nothing of it is removed and the change stays. So does an edit the second
+/// reading cannot see because the status no longer reads.
 pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scenario {
     use MadeMeanwhile as M;
     let in_a_workweave = matches!(what, M::ACommitInAWorkweave | M::AnEditInAWorkweave);
@@ -34433,27 +34436,43 @@ pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scen
     if in_a_workweave {
         steps.push(create("w"));
     }
-    steps.extend([
-        Step::rwv_paused(
-            &at,
-            &["member", "remove", DOCS, "--delete"],
-            "commit-made",
-            "held",
+    let (refuses, says) = match what {
+        M::AnEditThatNoLongerReads => (RefusalKind::UnreadableStatus, "could not be read again"),
+        _ => (
+            RefusalKind::ChangedSinceJudged,
+            "changed after it was judged",
         ),
+    };
+    steps.push(Step::rwv_paused(
+        &at,
+        &["member", "remove", DOCS, "--delete"],
+        "commit-made",
+        "held",
+    ));
+    if matches!(what, M::AnEditThatNoLongerReads) {
+        steps.push(Step::git(
+            &at,
+            Repo::Docs,
+            &["config", "status.showUntrackedFiles", "no-such-setting"],
+        ));
+    }
+    steps.extend([
         match what {
-            M::AnEdit | M::AnEditInAWorkweave => {
+            M::AnEdit | M::AnEditInAWorkweave | M::AnEditThatNoLongerReads => {
                 Step::hand_edit(&at, Repo::Docs, "README", "docs", "edited meanwhile")
             }
             M::ABranch => Step::git(&at, Repo::Docs, &["branch", "meanwhile"]),
             M::ACommitInAWorkweave => Step::commit(&at, Repo::Docs, "made-meanwhile"),
         },
         Step::release("held")
-            .expect(Exit::refuses_kind(RefusalKind::ChangedSinceJudged))
-            .claim(Claim::OutputContains("changed after it was judged")),
+            .expect(Exit::refuses_kind(refuses))
+            .claim(Claim::OutputContains(says)),
         match what {
-            M::AnEdit | M::AnEditInAWorkweave => Step::git(&at, Repo::Docs, &["diff", "--stat"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("README")),
+            M::AnEdit | M::AnEditInAWorkweave | M::AnEditThatNoLongerReads => {
+                Step::git(&at, Repo::Docs, &["diff", "--stat"])
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputContains("README"))
+            }
             M::ABranch => Step::git(&at, Repo::Docs, &["branch", "--list", "meanwhile"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("meanwhile")),
@@ -34471,6 +34490,9 @@ pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scen
             }
             M::AnEditInAWorkweave => {
                 "an edit made after a delete judged a workweave's checkout keeps it"
+            }
+            M::AnEditThatNoLongerReads => {
+                "an edit whose status no longer reads after a delete judged the clone keeps it"
             }
         },
         steps,

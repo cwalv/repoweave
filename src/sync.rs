@@ -2292,31 +2292,32 @@ pub(crate) struct CheckoutRemoval(Removal, PathBuf);
 pub(crate) struct JudgedTree {
     head: Option<CommitId>,
     tips: Vec<(String, CommitId)>,
-    alone: Vec<crate::vcs::HeldAlone>,
+    /// `None` where it did not read, which only `--discard-unpublished`
+    /// removes past.
+    alone: Option<Vec<crate::vcs::HeldAlone>>,
     edits: Vec<String>,
 }
 
 impl JudgedTree {
     /// `dir` as it stands, read afresh.
-    pub(crate) fn read(vcs: &dyn Vcs, dir: &Path) -> Option<Self> {
+    pub(crate) fn read(vcs: &dyn Vcs, dir: &Path) -> Result<Self, VcsError> {
         let views = crate::views::Views::new();
         let mut tips: Vec<(String, CommitId)> = views
-            .store(vcs, dir)
-            .ok()?
+            .store(vcs, dir)?
             .branch_tips()
             .into_iter()
             .map(|tip| (tip.label, tip.tip.id().clone()))
             .collect();
         tips.sort();
-        let mut alone = views.held_by_no_remote(vcs, dir).unwrap_or_default();
-        alone.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut edits = views
-            .checkout(vcs, dir)
-            .map(|view| view.reported_paths())
-            .unwrap_or_default();
+        let mut alone = views.held_by_no_remote(vcs, dir).ok();
+        if let Some(alone) = &mut alone {
+            alone.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        let seen = views.checkout(vcs, dir)?;
+        let mut edits = seen.reported_paths();
         edits.sort();
-        Some(Self {
-            head: views.head(vcs, dir).ok().map(|head| head.id().clone()),
+        Ok(Self {
+            head: seen.on.commit().cloned(),
             tips,
             alone,
             edits,
@@ -2332,13 +2333,19 @@ const CHANGED_AFTER_JUDGED: &str =
 pub(crate) fn refuse_changed_since_judged(
     vcs: &dyn Vcs,
     dir: &Path,
-    judged: Option<&JudgedTree>,
+    judged: &JudgedTree,
     rerun: &str,
 ) -> anyhow::Result<()> {
-    let Some(judged) = judged else {
-        return Ok(());
-    };
-    if JudgedTree::read(vcs, dir).as_ref() == Some(judged) {
+    let now = JudgedTree::read(vcs, dir)
+        .with_context(|| {
+            format!(
+                "{} could not be read again just before it was removed, so nothing of it was \
+                 removed; {rerun} judges it as it stands",
+                dir.display()
+            )
+        })
+        .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
+    if now == *judged {
         return Ok(());
     }
     crate::refuse!(
@@ -2359,12 +2366,12 @@ enum Removal {
     /// A workspace linked into a store elsewhere; only its working tree goes.
     LinkedWorkspace {
         dest: PathBuf,
-        judged: Option<JudgedTree>,
+        judged: JudgedTree,
     },
     /// The canonical store itself.
     Store {
         dest: PathBuf,
-        judged: Option<JudgedTree>,
+        judged: JudgedTree,
     },
 }
 
@@ -2431,12 +2438,7 @@ impl CheckoutRemoval {
                 }
             }
             Removal::LinkedWorkspace { dest, judged } | Removal::Store { dest, judged } => {
-                refuse_changed_since_judged(
-                    vcs,
-                    &dest,
-                    judged.as_ref(),
-                    "running the removal again",
-                )?;
+                refuse_changed_since_judged(vcs, &dest, &judged, "running the removal again")?;
                 let removed = crate::trash::move_out_and_delete(&dest)
                     .with_context(|| format!("failed to remove {}", dest.display()));
                 views.deleted(&dest);
@@ -2583,7 +2585,7 @@ pub(crate) fn plan_checkout_removal(
                 if removes_store {
                     return Ok(CheckoutRemoval(
                         Removal::Store {
-                            judged: JudgedTree::read(vcs, &dest),
+                            judged: JudgedTree::read(vcs, &dest)?,
                             dest: dest.clone(),
                         },
                         dest,
@@ -2614,7 +2616,7 @@ pub(crate) fn plan_checkout_removal(
                 // directory removes a working tree only.
                 Ok(CheckoutRemoval(
                     Removal::LinkedWorkspace {
-                        judged: JudgedTree::read(vcs, &dest),
+                        judged: JudgedTree::read(vcs, &dest)?,
                         dest: dest.clone(),
                     },
                     dest,
@@ -2627,7 +2629,7 @@ pub(crate) fn plan_checkout_removal(
             // of this repo is registered in. Its checkouts were judged above.
             Ok(CheckoutRemoval(
                 Removal::Store {
-                    judged: JudgedTree::read(vcs, &dest),
+                    judged: JudgedTree::read(vcs, &dest)?,
                     dest: dest.clone(),
                 },
                 dest,
