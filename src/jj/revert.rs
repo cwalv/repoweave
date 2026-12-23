@@ -23,7 +23,7 @@ use jj_lib::repo::{ReadonlyRepo, Repo as _};
 use jj_lib::transaction::Transaction;
 use jj_lib::view::View;
 use pollster::FutureExt as _;
-pub(super) use recorded::commits_of;
+pub(super) use recorded::{commits_of, ways_of};
 use recorded::{put_record_back, records_to_put_back, Recorded, Recordings, States};
 pub(super) use refused::{NotReverted, Refused};
 use std::collections::{BTreeMap, BTreeSet};
@@ -995,7 +995,9 @@ impl Bring {
 mod tests {
     use super::*;
     use crate::jj::engine::Settle;
-    use crate::oplog::entry::{inverse, Ends, OpenEntry, Rewrite, State, Who};
+    use crate::oplog::entry::{
+        inverse, Ends, Head, How, OpenEntry, Rewrite, Round, Stands, State, Who, VERSION,
+    };
     use crate::records as branch_records;
     use recorded::{branch_name, from_to};
     use std::cell::Cell;
@@ -1021,6 +1023,34 @@ mod tests {
             let changes = [self.changes.clone(), later.changes.clone()].concat();
             let id = later.id.clone();
             Entry { id, changes }
+        }
+    }
+
+    impl Entry {
+        /// This, ended, as the log has it.
+        fn logged(&self) -> crate::oplog::Entry {
+            crate::oplog::Entry {
+                head: Head {
+                    version: VERSION,
+                    release: "1.2.3".to_owned(),
+                    id: self.id.clone(),
+                    created_ms: 1,
+                    workspaces: vec!["w".to_owned()],
+                    takes_back: None,
+                    stands: Stands::Ended,
+                },
+                verb: "land".to_owned(),
+                args: Vec::new(),
+                who: Who::this_process("w"),
+                seen: Vec::new(),
+                rounds: vec![Round {
+                    how: How::Recorded,
+                    changes: self.changes.clone(),
+                    ends: Some(Ends::Whole),
+                }],
+                written: 1,
+                notes: Vec::new(),
+            }
         }
     }
 
@@ -1156,8 +1186,9 @@ mod tests {
         fn entry(&self, changes: Vec<Change>) -> Entry {
             self.entries.set(self.entries.get() + 1);
             let id = format!("e{}", self.entries.get());
-            capture::hold(&self.home, &id, &commits_of(&changes).unwrap()).unwrap();
-            Entry { id, changes }
+            let entry = Entry { id, changes };
+            capture::hold_part(&self.home, &entry.logged(), "r").unwrap();
+            entry
         }
 
         fn undoing(&self, entry: &Entry) -> Entry {
@@ -1170,6 +1201,7 @@ mod tests {
 
         fn undo(&self, entry: &Entry) -> (Entry, Reverted) {
             let by = self.undoing(entry);
+            capture::hold_part(&self.home, &by.logged(), "r").unwrap();
             let done = revert(&*self.store(), undo(&by, entry)).unwrap_or_else(|e| panic!("{e:#}"));
             (by, done)
         }
@@ -1893,24 +1925,24 @@ mod tests {
         land.end_round(Ends::AtAStop { waits_on }).unwrap();
         let land = land.entry().clone();
 
-        let mut abort = begun(&log, Some(&land.id));
+        let mut abort = begun(&log, Some(&land.head.id));
         abort.record(land.inverse()).unwrap();
         let state = |id: &str| log.states().unwrap()[id].clone();
-        let by = abort.entry().id.clone();
-        assert_eq!(state(&land.id), State::GoingBack { by: by.clone() });
+        let by = abort.entry().head.id.clone();
+        assert_eq!(state(&land.head.id), State::GoingBack { by: by.clone() });
         let open = log.open_entries().unwrap();
-        assert!(matches!(open.as_slice(), [OpenEntry::Entry(e)] if e.id == by));
+        assert!(matches!(open.as_slice(), [OpenEntry::Entry(e)] if e.head.id == by));
         capture::hold_part(&f.home, abort.entry(), "r").unwrap();
         let undo = Undo {
             by: &by,
-            of: &land.id,
+            of: &land.head.id,
             changes: &land.inverse(),
             unfinished: true,
         };
         revert(&*f.store(), undo).unwrap_or_else(|e| panic!("{e:#}"));
         abort.end_round(Ends::Whole).unwrap();
         stands(&seat, "seat", &mine, "");
-        assert_eq!(state(&land.id), State::TakenBack { by });
+        assert_eq!(state(&land.head.id), State::TakenBack { by });
         assert!(log.open_entries().unwrap().is_empty());
         let parts = capture::parts(&f.home).unwrap();
         assert_eq!(parts.len(), 2, "the undo keeps what the entries' refs say");
@@ -2066,14 +2098,14 @@ mod tests {
     fn finished(log: &crate::oplog::Log) -> String {
         let mut writing = begun(log, None);
         writing.end_round(Ends::Whole).unwrap();
-        writing.entry().id.clone()
+        writing.entry().head.id.clone()
     }
 
     /// Make an entry older than the log keeps one.
     fn age(file: &Path) {
         let bytes = std::fs::read(file).unwrap();
         let mut entry: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        entry["created_ms"] = 1.into();
+        entry["head"]["created_ms"] = 1.into();
         std::fs::write(file, entry.to_string()).unwrap();
     }
 
@@ -2226,14 +2258,10 @@ mod tests {
             let [(_, holds)] = kept else {
                 panic!("one is kept: {kept:?}");
             };
-            assert_eq!(holds.lines().skip(1).collect::<Vec<_>>(), ["two"]);
+            assert_eq!(holds.lines().skip(1).collect::<Vec<_>>(), ["three", "two"]);
         };
-        copy_only(&expire(&f, &[&entry]));
-        assert_eq!(
-            expire(&f, &[&by]),
-            [],
-            "the first one's restore point holds it"
-        );
+        assert_eq!(expire(&f, &[&entry]), []);
+        copy_only(&expire(&f, &[&by]));
 
         let f = Fixture::new();
         let seat = f.checkout("seat");
@@ -2250,19 +2278,91 @@ mod tests {
     }
 
     #[test]
-    fn what_a_landing_made_leaves_no_restore_point_until_it_is_undone() {
-        for undone in [false, true] {
+    fn what_a_landing_made_leaves_a_restore_point_only_where_an_undo_took_it_away() {
+        for since in ["nothing", "an amend", "an undo"] {
             let f = Fixture::new();
             let entry = f.advance(&f.home, "main", &f.unseen);
-            if undone {
-                f.undo(&entry);
+            let mut gone = vec![entry.clone()];
+            match since {
+                "an amend" => {
+                    git(&f.home, &["commit", "-q", "--amend", "-m", "amended"]);
+                }
+                "an undo" => gone.push(f.undo(&entry).0),
+                _ => {}
             }
-            let kept = expire(&f, &[&entry]);
+            let kept = expire(&f, &gone.iter().collect::<Vec<_>>());
             match kept.as_slice() {
-                [] => assert!(!undone, "the landing's commit is on no branch"),
-                [(_, holds)] => assert!(undone && holds.ends_with("\nmade"), "{holds}"),
+                [] => assert_ne!(since, "an undo", "the landing's commit is on no branch"),
+                [(_, holds)] => {
+                    assert_eq!(since, "an undo", "{holds}");
+                    assert!(holds.ends_with("\nmade"), "{holds}");
+                }
                 more => panic!("one at most: {more:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn a_landing_that_retires_its_branch_took_its_commit_only_once_undone() {
+        let f = Fixture::new();
+        let made = &f.unseen;
+        git(&f.home, &["branch", "seat", made.as_str()]);
+        let mut landing = f.advance(&f.home, "main", made);
+        landing.changes.push(ref_change("seat", Some(made), None));
+        capture::hold_part(&f.home, &landing.logged(), "r").unwrap();
+        git(&f.home, &["branch", "-q", "-D", "seat"]);
+        git(&f.home, &["commit", "-q", "--amend", "-m", "amended"]);
+        assert_eq!(expire(&f, &[&landing]), []);
+
+        let f = Fixture::new();
+        let made = &f.unseen;
+        let tree = format!("{made}^{{tree}}");
+        let base = f.base.as_str();
+        let own = git(&f.home, &["commit-tree", &tree, "-p", base, "-m", "own"]);
+        let own = CommitId::parse(&own).unwrap();
+        let mut landing = f.advance(&f.home, "main", made);
+        let pair = Rewrite {
+            original: Some(own.to_string()),
+            copy: Some(made.to_string()),
+        };
+        let rebased = [
+            Change::Rewritten {
+                repo: "r".to_owned(),
+                commits: vec![pair],
+            },
+            ref_change("seat", Some(&own), Some(made)),
+        ];
+        landing.changes.splice(0..0, rebased);
+        landing.changes.push(ref_change("seat", Some(made), None));
+        capture::hold_part(&f.home, &landing.logged(), "r").unwrap();
+        let (by, _) = f.undo(&landing);
+        assert_eq!(id(&f.home, "seat"), own);
+        assert_eq!(expire(&f, &[&landing]), []);
+        let kept = expire(&f, &[&by]);
+        assert!(
+            matches!(kept.as_slice(), [(_, holds)] if holds.ends_with("\nmade")),
+            "{kept:?}"
+        );
+    }
+
+    #[test]
+    fn an_entry_whose_part_cannot_be_read_counts_all_it_holds() {
+        let f = Fixture::new();
+        for part in ["", "\n{\"head\": 1}"] {
+            let entry = f.advance(&f.home, "main", &f.unseen);
+            let held = format!("refs/rwv/log/{}", entry.id);
+            let tree = format!("{held}^{{tree}}");
+            let message = format!("rwv log entry {}\n{part}", entry.id);
+            let args = ["commit-tree", &tree, "-p", &held, "-m", &message];
+            let commit = git(&f.home, &args);
+            git(&f.home, &["update-ref", &held, &commit]);
+            git(&f.home, &["reset", "-q", "--hard", f.base.as_str()]);
+            assert_eq!(expire(&f, &[&entry]).len(), 1);
+            let kept = git(
+                &f.home,
+                &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+            );
+            git(&f.home, &["update-ref", "-d", &kept]);
         }
     }
 

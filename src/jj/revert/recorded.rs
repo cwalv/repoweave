@@ -195,26 +195,52 @@ pub(super) fn put_record_back(
     }
 }
 
-/// The commits `changes` go from and to, for their entry to hold.
-pub(in crate::jj) fn commits_of(changes: &[Change]) -> Result<Vec<CommitId>, VcsError> {
-    let mut found = BTreeSet::new();
+/// The commits some changes go from, those they go to, and of the latter
+/// those a branch or a checkout is left at after the last change.
+pub(in crate::jj) struct Ways {
+    pub(in crate::jj) from: BTreeSet<CommitId>,
+    pub(in crate::jj) to: BTreeSet<CommitId>,
+    pub(in crate::jj) left: BTreeSet<CommitId>,
+}
+
+pub(in crate::jj) fn ways_of(changes: &[Change]) -> Result<Ways, VcsError> {
+    let (mut from, mut to) = (BTreeSet::new(), BTreeSet::new());
+    let mut places = BTreeMap::new();
     for change in changes {
         match change {
-            Change::Ref { old, new, .. } | Change::Checkout { old, new, .. } => {
-                found.extend([old, new].into_iter().flatten());
+            Change::Ref { old, new, name, .. } => {
+                from.extend(old);
+                to.extend(new);
+                places.insert((None, name), new);
+            }
+            Change::Checkout {
+                old, new, checkout, ..
+            } => {
+                from.extend(old);
+                to.extend(new);
+                places.insert((Some(checkout), checkout), new);
             }
             Change::Rewritten { commits, .. } => {
-                found.extend(
-                    commits
-                        .iter()
-                        .flat_map(|r| [&r.original, &r.copy])
-                        .flatten(),
-                );
+                from.extend(commits.iter().flat_map(|r| &r.original));
+                to.extend(commits.iter().flat_map(|r| &r.copy));
             }
             _ => {}
         }
     }
-    found.into_iter().map(|id| parsed(id)).collect()
+    let parse = |ids: BTreeSet<&String>| -> Result<BTreeSet<CommitId>, VcsError> {
+        ids.into_iter().map(|id| parsed(id)).collect()
+    };
+    Ok(Ways {
+        from: parse(from)?,
+        to: parse(to)?,
+        left: parse(places.into_values().flatten().collect())?,
+    })
+}
+
+/// The commits `changes` go from and to, for their entry to hold.
+pub(in crate::jj) fn commits_of(changes: &[Change]) -> Result<Vec<CommitId>, VcsError> {
+    let ways = ways_of(changes)?;
+    Ok(ways.from.union(&ways.to).cloned().collect())
 }
 
 #[cfg(test)]

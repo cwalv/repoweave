@@ -8,18 +8,10 @@ pub(crate) const VERSION: u32 = 3;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {
-    pub(crate) version: u32,
-    /// The rwv release that wrote it.
-    pub(crate) release: String,
-    pub(crate) id: String,
-    pub(crate) created_ms: u64,
+    pub(crate) head: Head,
     pub(crate) verb: String,
     pub(crate) args: Vec<String>,
     pub(crate) who: Who,
-    /// Every workspace it touches. Each has at most one open entry.
-    pub(crate) workspaces: Vec<String>,
-    /// The entry this one takes back, when it is an undo or an abort.
-    pub(crate) takes_back: Option<String>,
     pub(crate) seen: Vec<Seen>,
     /// Each is one run of the verb, up to its return, or one that was planned
     /// whole. A verb that goes on after a stop adds one.
@@ -27,6 +19,25 @@ pub(crate) struct Entry {
     /// How many of `rounds` are written whole: all that is kept of progress.
     pub(crate) written: usize,
     pub(crate) notes: Vec<Note>,
+}
+
+/// What an entry's file begins with, and each repo's part of it. Its shape is
+/// the one thing no version may change: by it a release judges the entries of
+/// every other.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Head {
+    pub(crate) version: u32,
+    /// The rwv release that wrote it.
+    pub(crate) release: String,
+    pub(crate) id: String,
+    pub(crate) created_ms: u64,
+    /// Every workspace it touches. Each has at most one open entry.
+    pub(crate) workspaces: Vec<String>,
+    /// The entry this one takes back, when it is an undo or an abort.
+    pub(crate) takes_back: Option<String>,
+    /// What the rounds say, for a release that cannot read them.
+    pub(crate) stands: Stands,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,8 +179,9 @@ impl From<Bytes> for Spelled {
 }
 
 /// How far an entry has come, by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reads {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Stands {
     /// To be finished or taken back.
     Open,
     Stopped,
@@ -307,17 +319,17 @@ impl Entry {
         changes.cloned().collect()
     }
 
-    pub(crate) fn reads(&self) -> Reads {
+    pub(crate) fn reads(&self) -> Stands {
         match self.rounds.last() {
             Some(last) if self.written == self.rounds.len() => match last.ends {
-                Some(Ends::AtAStop { .. }) => Reads::Stopped,
-                _ => Reads::Ended,
+                Some(Ends::AtAStop { .. }) => Stands::Stopped,
+                _ => Stands::Ended,
             },
-            _ => Reads::Open,
+            _ => Stands::Open,
         }
     }
 
-    /// Whether the rounds and their count can be of one entry.
+    /// Whether the rounds, their count and the head can be of one entry.
     fn holds_together(&self) -> bool {
         let written_end = self
             .rounds
@@ -328,7 +340,8 @@ impl Entry {
             .rounds
             .iter()
             .all(|r| r.how == How::Recorded || r.ends.is_some());
-        self.written <= self.rounds.len() && written_end && planned_end
+        let counted = self.written <= self.rounds.len() && written_end && planned_end;
+        counted && self.head.stands == self.reads()
     }
 
     /// The rounds still to be written, for a run that goes on from the entry
@@ -338,7 +351,7 @@ impl Entry {
             Some(last) if last.how == How::Recorded => anyhow::bail!(
                 "log entry {} lists what `rwv {verb}` did, not what is left to do: `rwv {verb} \
                  --continue` goes on with it",
-                self.id,
+                self.head.id,
                 verb = self.verb
             ),
             _ => Ok(&self.rounds[self.written..]),
@@ -360,15 +373,17 @@ pub(crate) enum Read {
 impl Read {
     /// This, as read from `file`, which is named by the entry's id.
     pub(crate) fn named(self, file: &Path) -> Read {
-        match self {
-            Read::Entry(entry) if file.file_stem() != Some(OsStr::new(&entry.id)) => {
-                Read::Unreadable(Why {
-                    release: Some(entry.release),
-                    version: None,
-                    detail: format!("it holds entry {}", entry.id),
-                })
-            }
-            read => read,
+        let head = match &self {
+            Read::Entry(entry) => Some(&entry.head),
+            Read::Unreadable(why) => why.head.as_ref(),
+        };
+        match head.filter(|head| file.file_stem() != Some(OsStr::new(&head.id))) {
+            Some(head) => Read::Unreadable(Why {
+                head: None,
+                release: Some(head.release.clone()),
+                detail: format!("it holds entry {}", head.id),
+            }),
+            None => self,
         }
     }
 }
@@ -376,10 +391,10 @@ impl Read {
 /// Why a file is no entry this release can read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Why {
+    /// The head, where that can be read and believed.
+    pub(crate) head: Option<Head>,
     /// The release that wrote it, where it says so.
     pub(crate) release: Option<String>,
-    /// The version it gives, where it is not this one.
-    pub(crate) version: Option<String>,
     pub(crate) detail: String,
 }
 
@@ -402,82 +417,103 @@ pub(crate) struct Unreadable {
     pub(crate) why: Why,
 }
 
+impl Unreadable {
+    /// Whether it counts as open in `workspace`, going by `states`: in every
+    /// one where not even its head can be read.
+    pub(crate) fn open_in(&self, workspace: &str, states: &BTreeMap<String, State>) -> bool {
+        match &self.why.head {
+            Some(head) => {
+                is_open(&states[&head.id]) && head.workspaces.iter().any(|w| w == workspace)
+            }
+            None => true,
+        }
+    }
+}
+
+pub(crate) fn is_open(state: &State) -> bool {
+    matches!(state, State::Open | State::Stopped)
+}
+
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let writer = match &self.release {
-            Some(release) => format!("rwv {release}"),
-            None => "an rwv release that records no version in it".to_owned(),
-        };
-        match &self.version {
-            Some(version) => write!(
+        match &self.release {
+            Some(release) => write!(f, "rwv {release} wrote it, ")?,
+            None => f.write_str("an rwv release that records no version in it wrote it, ")?,
+        }
+        match &self.head {
+            Some(head) if head.version != VERSION => write!(
                 f,
-                "{writer} wrote it, in version {version}, and this release cannot read that"
+                "in version {}, and this release cannot read that",
+                head.version
             ),
-            None => write!(f, "{writer} wrote it, and it is not whole: {}", self.detail),
+            _ => write!(f, "and it is not whole: {}", self.detail),
         }
     }
 }
 
 impl std::fmt::Display for Unreadable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}: {}. It counts as open. The rwv that wrote it finishes or aborts it; `rwv abort \
-             --discard-unreadable-record` ends it",
-            self.file.display(),
-            self.why
-        )
-    }
-}
-
-fn unreadable(value: Option<&serde_json::Value>, detail: impl std::fmt::Display) -> Why {
-    let version = value.and_then(|v| v.get("version"));
-    Why {
-        release: value
-            .and_then(|v| v.get("release")?.as_str())
-            .map(str::to_owned),
-        version: version
-            .filter(|v| v.as_u64() != Some(u64::from(VERSION)))
-            .map(ToString::to_string),
-        detail: detail.to_string(),
+        write!(f, "{}: {}. ", self.file.display(), self.why)?;
+        match &self.why.head {
+            Some(head) if head.stands == Stands::Ended => {
+                f.write_str("Only a release that reads it can take it back")
+            }
+            _ => f.write_str(
+                "It counts as open. The rwv that wrote it finishes or aborts it; `rwv abort \
+                 --discard-unreadable-record` ends it",
+            ),
+        }
     }
 }
 
 /// One of this version, or why it is not.
 fn versioned<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Why> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|e| unreadable(None, e))?;
-    if value.get("version").and_then(serde_json::Value::as_u64) != Some(u64::from(VERSION)) {
-        return Err(unreadable(
-            Some(&value),
-            "it gives no version of this release's",
-        ));
+    let torn = |e: serde_json::Error| Why {
+        head: None,
+        release: None,
+        detail: e.to_string(),
+    };
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(torn)?;
+    let head = value.get("head").cloned().unwrap_or_default();
+    let release = head
+        .get("release")
+        .and_then(|r| r.as_str())
+        .map(str::to_owned);
+    let why = |head, detail| Why {
+        head,
+        release: release.clone(),
+        detail,
+    };
+    let head: Head =
+        serde_json::from_value(head).map_err(|e| why(None, format!("its head: {e}")))?;
+    if head.version != VERSION {
+        return Err(why(Some(head), "another version's".to_owned()));
     }
-    serde_json::from_value(value.clone()).map_err(|e| unreadable(Some(&value), e))
+    serde_json::from_value(value).map_err(|e| why(Some(head), e.to_string()))
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Read {
     match versioned::<Entry>(bytes) {
         Ok(entry) if entry.holds_together() => Read::Entry(Box::new(entry)),
         Ok(entry) => Read::Unreadable(Why {
-            release: Some(entry.release),
-            version: None,
-            detail: "its rounds and their count disagree".to_owned(),
+            head: None,
+            release: Some(entry.head.release),
+            detail: DISAGREE.to_owned(),
         }),
         Err(why) => Read::Unreadable(why),
     }
 }
 
+const DISAGREE: &str = "its head, its rounds and their count disagree";
+
 /// What one repo keeps of an entry: the changes made in it and those made in
 /// no repo, and the repo of every change, so that all repos' parts make the
 /// entry again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Part {
-    version: u32,
-    release: String,
-    repo: String,
+    #[serde(flatten)]
     entry: Entry,
+    repo: String,
     /// For each round, the repo of each change of it, in order.
     order: Vec<Vec<Option<String>>>,
 }
@@ -491,8 +527,9 @@ impl Part {
         versioned(text.as_bytes())
     }
 
-    pub(crate) fn id(&self) -> &str {
-        &self.entry.id
+    /// The changes made in this repo, and those made in none.
+    pub(crate) fn changes(&self) -> Vec<Change> {
+        self.entry.changes()
     }
 
     /// A part written later says more: a change more, or a round more ended.
@@ -533,7 +570,7 @@ pub(crate) fn whole(parts: &[Part]) -> Result<Entry, String> {
     }
     match entry.holds_together() {
         true => Ok(entry),
-        false => Err("its rounds and their count disagree".to_owned()),
+        false => Err(DISAGREE.to_owned()),
     }
 }
 
@@ -550,8 +587,6 @@ impl Entry {
                 .retain(|c| c.repo().is_none_or(|of| of == repo));
         }
         Part {
-            version: VERSION,
-            release: self.release.clone(),
             repo: repo.to_owned(),
             order: order.collect(),
             entry,
@@ -560,11 +595,11 @@ impl Entry {
 }
 
 /// The entries that take each one back.
-fn takers(entries: &[Entry]) -> BTreeMap<&str, Vec<&Entry>> {
-    let mut found: BTreeMap<&str, Vec<&Entry>> = BTreeMap::new();
-    for e in entries {
-        if let Some(target) = &e.takes_back {
-            found.entry(target.as_str()).or_default().push(e);
+fn takers<'a>(heads: &[&'a Head]) -> BTreeMap<&'a str, Vec<&'a Head>> {
+    let mut found: BTreeMap<&str, Vec<&Head>> = BTreeMap::new();
+    for head in heads {
+        if let Some(target) = &head.takes_back {
+            found.entry(target.as_str()).or_default().push(head);
         }
     }
     found
@@ -572,36 +607,37 @@ fn takers(entries: &[Entry]) -> BTreeMap<&str, Vec<&Entry>> {
 
 /// What each entry reads as. One that takes another back stands when it has
 /// ended and none that stands takes it back in turn.
-pub(crate) fn states(entries: &[Entry]) -> BTreeMap<String, State> {
-    let takers = takers(entries);
+pub(crate) fn states(heads: &[&Head]) -> BTreeMap<String, State> {
+    let takers = takers(heads);
     fn taker<'a>(
-        e: &'a Entry,
-        takers: &BTreeMap<&str, Vec<&'a Entry>>,
+        of: &'a Head,
+        takers: &BTreeMap<&str, Vec<&'a Head>>,
         visiting: &mut BTreeSet<&'a str>,
         ended: bool,
-    ) -> Option<&'a Entry> {
-        visiting.insert(e.id.as_str());
-        let of = takers.get(e.id.as_str()).into_iter().flatten().copied();
-        let found = of
-            .filter(|u| (u.reads() == Reads::Ended) == ended)
-            .filter(|u| !visiting.contains(u.id.as_str()))
+    ) -> Option<&'a Head> {
+        visiting.insert(of.id.as_str());
+        let by = takers.get(of.id.as_str()).into_iter().flatten().copied();
+        let found = by
+            .filter(|by| (by.stands == Stands::Ended) == ended)
+            .filter(|by| !visiting.contains(by.id.as_str()))
             .collect::<Vec<_>>()
             .into_iter()
-            .find(|u| taker(u, takers, visiting, true).is_none());
-        visiting.remove(e.id.as_str());
+            .find(|by| taker(by, takers, visiting, true).is_none());
+        visiting.remove(of.id.as_str());
         found
     }
-    let state = |e: &Entry| {
-        let by = |ended| taker(e, &takers, &mut BTreeSet::new(), ended).map(|u| u.id.clone());
-        match (by(true), e.reads()) {
+    let state = |head: &Head| {
+        let by = |ended| taker(head, &takers, &mut BTreeSet::new(), ended).map(|by| by.id.clone());
+        match (by(true), head.stands) {
             (Some(by), _) => State::TakenBack { by },
-            (None, Reads::Ended) => State::Ended,
+            (None, Stands::Ended) => State::Ended,
             (None, unfinished) => match (by(false), unfinished) {
                 (Some(by), _) => State::GoingBack { by },
-                (None, Reads::Stopped) => State::Stopped,
+                (None, Stands::Stopped) => State::Stopped,
                 (None, _) => State::Open,
             },
         }
     };
-    entries.iter().map(|e| (e.id.clone(), state(e))).collect()
+    let states = heads.iter().map(|head| (head.id.clone(), state(head)));
+    states.collect()
 }

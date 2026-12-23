@@ -28,7 +28,7 @@ fn undo_of(verb: &str, target: &str) -> New {
     }
 }
 
-fn keep_all(_: &Entry) -> bool {
+fn keep_all(_: &Head) -> bool {
     true
 }
 
@@ -38,7 +38,7 @@ fn begin(log: &Log, new: New) -> Writing {
 
 fn ended(mut writing: Writing) -> String {
     writing.end_round(Ends::Whole).unwrap();
-    writing.entry().id.clone()
+    writing.entry().head.id.clone()
 }
 
 fn finished(log: &Log, new: New) -> String {
@@ -60,7 +60,7 @@ fn entries(log: &Log) -> Vec<Entry> {
 
 fn open_ids(log: &Log) -> Vec<String> {
     let id = |open| match open {
-        OpenEntry::Entry(entry) => entry.id,
+        OpenEntry::Entry(entry) => entry.head.id,
         OpenEntry::Unreadable(unreadable) => panic!("{unreadable}"),
     };
     log.open_entries().unwrap().into_iter().map(id).collect()
@@ -168,7 +168,7 @@ fn every_kind_of_change_round_trips_through_the_file_in_its_rounds() {
     let log = log_in(tmp.path());
     let kinds = every_kind();
     let mut writing = begin(&log, new("land"));
-    let id = writing.entry().id.clone();
+    let id = writing.entry().head.id.clone();
     assert!(log.entry(&id).unwrap().rounds.is_empty());
     let changes = |entry: &Entry| -> Vec<Vec<Change>> {
         entry.rounds.iter().map(|r| r.changes.clone()).collect()
@@ -191,7 +191,7 @@ fn every_kind_of_change_round_trips_through_the_file_in_its_rounds() {
         }]
     );
     assert_eq!(read.notes.len(), 1);
-    assert_eq!((read.written, read.reads()), (1, Reads::Open));
+    assert_eq!((read.written, read.reads()), (1, Stands::Open));
 }
 
 #[test]
@@ -284,23 +284,23 @@ fn an_entry_reads_open_stopped_or_ended_by_its_rounds_and_how_many_are_written()
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
     let mut land = begin(&log, new("land"));
-    let id = land.entry().id.clone();
+    let id = land.entry().head.id.clone();
     let reads = || log.entry(&id).unwrap().reads();
-    assert_eq!(reads(), Reads::Open, "no round yet");
+    assert_eq!(reads(), Stands::Open, "no round yet");
     land.record(every_kind()).unwrap();
-    assert_eq!(reads(), Reads::Open, "a round begun and not ended");
+    assert_eq!(reads(), Stands::Open, "a round begun and not ended");
     assert_eq!(log.states().unwrap()[&id], State::Open);
     land.end_round(at_a_stop()).unwrap();
-    assert_eq!(reads(), Reads::Stopped);
+    assert_eq!(reads(), Stands::Stopped);
     assert_eq!(log.states().unwrap()[&id], State::Stopped);
     assert_eq!(open_ids(&log), [id.clone()]);
 
     let mut again = log.resume(&id).unwrap();
     again.record(every_kind()).unwrap();
-    assert_eq!(reads(), Reads::Open, "the second round is begun");
+    assert_eq!(reads(), Stands::Open, "the second round is begun");
     assert_eq!(open_ids(&log), [id.clone()]);
     again.end_round(Ends::Whole).unwrap();
-    assert_eq!(reads(), Reads::Ended);
+    assert_eq!(reads(), Stands::Ended);
     assert_eq!(log.entry(&id).unwrap().rounds.len(), 2);
     assert!(open_ids(&log).is_empty());
 }
@@ -310,9 +310,9 @@ fn an_ended_entry_is_never_changed() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
     let mut writing = begin(&log, new("sync"));
-    let stale = log.resume(&writing.entry().id).unwrap();
+    let stale = log.resume(&writing.entry().head.id).unwrap();
     writing.end_round(Ends::Whole).unwrap();
-    let id = writing.entry().id.clone();
+    let id = writing.entry().head.id.clone();
     let file = log.file_of(&id);
     let was = std::fs::read(&file).unwrap();
     for mut writing in [writing, stale] {
@@ -336,19 +336,19 @@ fn a_planned_round_cut_short_says_what_is_left_and_a_recorded_one_refuses() {
     planned.plan(kinds[..2].to_vec(), Ends::Whole).unwrap();
     planned.plan(kinds[2..].to_vec(), Ends::Whole).unwrap();
     planned.wrote_round().unwrap();
-    assert_eq!(planned.entry().reads(), Reads::Open);
-    let left = log.entry(&planned.entry().id).unwrap();
+    assert_eq!(planned.entry().reads(), Stands::Open);
+    let left = log.entry(&planned.entry().head.id).unwrap();
     let left: Vec<_> = left.to_do().unwrap().iter().map(|r| &r.changes).collect();
     assert_eq!(left, [&kinds[2..]]);
     assert!(planned.record(kinds.clone()).is_err());
     planned.wrote_round().unwrap();
-    assert_eq!(planned.entry().reads(), Reads::Ended);
+    assert_eq!(planned.entry().reads(), Stands::Ended);
 
     let mut recorded = begin(&log, new("land"));
     recorded.record(kinds.clone()).unwrap();
     assert!(recorded.wrote_round().is_err());
     assert!(recorded.plan(kinds.clone(), Ends::Whole).is_err());
-    let cut_short = log.entry(&recorded.entry().id).unwrap();
+    let cut_short = log.entry(&recorded.entry().head.id).unwrap();
     let why = cut_short.to_do().unwrap_err().to_string();
     assert!(why.contains("`rwv land --continue`"), "{why}");
     assert_eq!(cut_short.inverse(), inverse(&kinds));
@@ -362,7 +362,7 @@ fn a_workspace_has_one_open_entry() {
         workspaces: vec!["ww".to_owned(), "main".to_owned()],
         ..new("land")
     };
-    let land = begin(&log, both).entry().id.clone();
+    let land = begin(&log, both).entry().head.id.clone();
     let in_main = |verb, takes_back: Option<&String>| New {
         workspaces: vec!["main".to_owned()],
         takes_back: takes_back.cloned(),
@@ -418,7 +418,7 @@ fn processes_writing_at_once_each_keep_every_entry() {
     verbs.sort();
     verbs.dedup();
     assert_eq!(verbs.len(), WRITERS * EACH);
-    assert!(entries.iter().all(|e| e.reads() == Reads::Ended));
+    assert!(entries.iter().all(|e| e.reads() == Stands::Ended));
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn undoes_written_at_once_by_two_processes_both_stand_and_the_target_reads_taken
     assert_eq!(
         entries
             .iter()
-            .filter(|e| e.takes_back.as_deref() == Some(&target))
+            .filter(|e| e.head.takes_back.as_deref() == Some(&target))
             .count(),
         2
     );
@@ -478,7 +478,7 @@ fn an_open_entry_whose_process_is_dead_reads_as_open() {
     let [id] = open_ids(&log).try_into().unwrap();
     let open = log.entry(&id).unwrap();
     assert_eq!(open.who.pid, pid);
-    assert_eq!(open.reads(), Reads::Open);
+    assert_eq!(open.reads(), Stands::Open);
     assert!(open.holder_gone());
     assert_eq!(open.changes(), every_kind());
     let mine = begin(&log, new("live"));
@@ -524,11 +524,11 @@ fn an_open_or_stopped_entry_goes_back_by_an_abort_which_is_an_entry_too() {
         if stopped {
             land.end_round(at_a_stop()).unwrap();
         }
-        let land = land.entry().id.clone();
+        let land = land.entry().head.id.clone();
         let was = log.states().unwrap()[&land].clone();
         let mut abort = begin(&log, undo_of("abort", &land));
         abort.record(log.entry(&land).unwrap().inverse()).unwrap();
-        let by = abort.entry().id.clone();
+        let by = abort.entry().head.id.clone();
         let state = |id: &str| log.states().unwrap()[id].clone();
         assert_eq!(state(&land), State::GoingBack { by: by.clone() });
         assert_eq!(
@@ -550,39 +550,60 @@ fn an_open_or_stopped_entry_goes_back_by_an_abort_which_is_an_entry_too() {
     }
 }
 
-fn unreadable_files(log: &Log) {
+/// Files no release can judge.
+fn torn_files(log: &Log) {
     std::fs::create_dir_all(&log.dir).unwrap();
-    let whole = "{\"version\": 3, \"release\": \"0.30.0\", \"id\": 7}";
     let files = [
-        ("0000000000001-torn0000", "{\"version\": 3, \"id\": \"x"),
         (
-            "0000000000002-future00",
-            "{\"version\": 99, \"release\": \"9.9.9\"}",
+            "0000000000001-torn0000",
+            "{\"head\": {\"version\": 3, \"id\": \"x",
         ),
-        ("0000000000003-shape000", whole),
+        (
+            "0000000000002-damaged0",
+            "{\"head\": {\"release\": \"9.9.9\"}}",
+        ),
+        ("0000000000003-nohead00", "{\"version\": 2}"),
     ];
     for (id, text) in files {
         std::fs::write(log.file_of(id), text).unwrap();
     }
 }
 
+/// An entry of version 4 in `workspace`, whose rest this release cannot read.
+fn of_version_4(log: &Log, at: u64, workspace: &str, stands: Stands, back: Option<&str>) -> String {
+    std::fs::create_dir_all(&log.dir).unwrap();
+    let id = format!("{at:013}-later");
+    let head = Head {
+        version: 4,
+        release: "9.9.9".to_owned(),
+        id: id.clone(),
+        created_ms: at,
+        workspaces: vec![workspace.to_owned(), "beside".to_owned()],
+        takes_back: back.map(str::to_owned),
+        stands,
+    };
+    let text = serde_json::json!({ "head": head, "anything": [1] });
+    std::fs::write(log.file_of(&id), text.to_string()).unwrap();
+    id
+}
+
 #[test]
-fn an_entry_that_cannot_be_read_is_among_the_open_ones_and_nothing_begins_beside_it() {
+fn a_file_with_no_head_to_read_is_open_everywhere_and_nothing_begins_beside_it() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
-    let land = begin(&log, new("land")).entry().id.clone();
-    unreadable_files(&log);
+    let land = begin(&log, new("land")).entry().head.id.clone();
+    torn_files(&log);
     let open = log.open_entries().unwrap();
     let shown = |open: &OpenEntry| match open {
-        OpenEntry::Entry(entry) => entry.id.clone(),
+        OpenEntry::Entry(entry) => entry.head.id.clone(),
         OpenEntry::Unreadable(unreadable) => unreadable.to_string(),
     };
     let shown: Vec<String> = open.iter().map(shown).collect();
     assert_eq!((shown.len(), &shown[0]), (4, &land));
     let says = [
         ("torn0000", "it is not whole"),
-        ("future00", "rwv 9.9.9 wrote it, in version 99"),
-        ("shape000", "rwv 0.30.0 wrote it, and it is not whole"),
+        ("damaged0", "rwv 9.9.9 wrote it, and it is not whole"),
+        ("nohead00", "it is not whole"),
     ];
     for (shown, (id, why)) in shown[1..].iter().zip(says) {
         assert!(shown.contains(id) && shown.contains(why), "{shown}");
@@ -595,9 +616,138 @@ fn an_entry_that_cannot_be_read_is_among_the_open_ones_and_nothing_begins_beside
         let why = log.begin(new, &keep_all).map(drop).unwrap_err();
         assert!(why.to_string().contains("torn0000"), "{why:#}");
     }
-    assert_eq!(log.discard_unreadable().unwrap().len(), 3);
+    assert_eq!(log.discard_unreadable("elsewhere").unwrap().len(), 3);
     assert_eq!(open_ids(&log), [land.clone()]);
     finished(&log, undo_of("abort", &land));
+}
+
+/// This text is what every release, older and newer, judges an entry by. A
+/// change to it is no change of version: it must not be made.
+#[test]
+fn the_head_of_a_file_and_of_a_part_has_the_shape_no_version_may_change() {
+    let head = r#"{
+  "head": {
+    "version": 3,
+    "release": "1.2.3",
+    "id": "0000000000001-a",
+    "created_ms": 1,
+    "workspaces": [
+      "ww"
+    ],
+    "takes_back": null,
+    "stands": "open"
+  },
+"#;
+    let tmp = crate::tempdir().unwrap();
+    let mut entry = begin(&log_in(tmp.path()), new("land")).entry().clone();
+    entry.head = Head {
+        version: 3,
+        release: "1.2.3".to_owned(),
+        id: "0000000000001-a".to_owned(),
+        created_ms: 1,
+        workspaces: vec!["ww".to_owned()],
+        takes_back: None,
+        stands: Stands::Open,
+    };
+    let file = String::from_utf8(to_bytes(&entry).unwrap()).unwrap();
+    assert!(file.starts_with(head), "{file}");
+    let part = entry.part("a").render();
+    assert!(part.starts_with(head), "{part}");
+    for (stands, text) in [
+        (Stands::Stopped, "\"stopped\""),
+        (Stands::Ended, "\"ended\""),
+    ] {
+        assert_eq!(serde_json::to_string(&stands).unwrap(), text);
+    }
+}
+
+#[test]
+fn an_ended_entry_of_another_version_blocks_nothing_and_goes_with_age() {
+    let tmp = crate::tempdir().unwrap();
+    let log = log_in(tmp.path());
+    let undone = ended(log.begin_at(DAY, new("land")).unwrap());
+    let undo = of_version_4(&log, 2 * DAY, "land", Stands::Ended, Some(&undone));
+    assert!(open_ids(&log).is_empty());
+    let state = |id: &str| log.states().unwrap()[id].clone();
+    assert_eq!(state(&undone), State::TakenBack { by: undo.clone() });
+    assert_eq!(state(&undo), State::Ended);
+    ended(log.begin_at(50 * DAY, new("land")).unwrap());
+
+    let refusals = [
+        log.begin(undo_of("undo", &undo), &keep_all).map(drop),
+        log.resume(&undo).map(drop),
+        log.entry(&undo).map(drop),
+    ];
+    for why in refusals {
+        let why = why.unwrap_err().to_string();
+        assert!(why.contains("rwv 9.9.9 wrote it, in version 4"), "{why}");
+        assert!(!why.contains("counts as open"), "{why}");
+    }
+    assert!(log.discard_unreadable("land").unwrap().is_empty());
+    let stays = log.prune_at(60 * DAY, &|head| head.id != undone).unwrap();
+    assert!(stays.is_empty(), "its target would read as not taken back");
+    assert_eq!(log.prune_at(60 * DAY, &keep_all).unwrap(), [undone, undo]);
+}
+
+#[test]
+fn an_open_entry_of_another_version_blocks_its_own_workspaces_only() {
+    for stands in [Stands::Open, Stands::Stopped] {
+        let tmp = crate::tempdir().unwrap();
+        let log = log_in(tmp.path());
+        let other = of_version_4(&log, 1, "ww", stands, None);
+        let elsewhere = of_version_4(&log, 2, "third", stands, None);
+        finished(&log, new("another"));
+        for new in [new("ww"), new("beside"), undo_of("abort", &other)] {
+            let why = log.begin(new, &keep_all).map(drop).unwrap_err().to_string();
+            assert!(why.contains("rwv 9.9.9 wrote it, in version 4"), "{why}");
+            assert!(why.contains("abort --discard-unreadable-record"), "{why}");
+        }
+        assert_eq!(log.open_entries().unwrap().len(), 2);
+        assert!(log
+            .prune_at(u64::MAX, &|head| head.id == other)
+            .unwrap()
+            .is_empty());
+
+        assert!(log.discard_unreadable("another").unwrap().is_empty());
+        assert_eq!(log.discard_unreadable("ww").unwrap(), [log.file_of(&other)]);
+        assert!(log.file_of(&elsewhere).exists());
+        finished(&log, new("ww"));
+    }
+}
+
+#[test]
+fn an_abort_of_another_version_is_the_open_one_and_discarding_it_leaves_what_it_took_back() {
+    let tmp = crate::tempdir().unwrap();
+    let log = log_in(tmp.path());
+    let land = begin(&log, new("land")).entry().head.id.clone();
+    let abort = of_version_4(&log, 1, "land", Stands::Open, Some(&land));
+    let state = |id: &str| log.states().unwrap()[id].clone();
+    assert_eq!(state(&land), State::GoingBack { by: abort.clone() });
+    assert_eq!(log.open_entries().unwrap().len(), 1);
+    assert_eq!(
+        log.discard_unreadable("land").unwrap(),
+        [log.file_of(&abort)]
+    );
+    assert_eq!(state(&land), State::Open);
+    finished(&log, undo_of("abort", &land));
+
+    let land = of_version_4(&log, 2, "both", Stands::Stopped, None);
+    let abort = of_version_4(&log, 3, "both", Stands::Open, Some(&land));
+    let files = [log.file_of(&abort), log.file_of(&land)];
+    assert_eq!(log.discard_unreadable("both").unwrap(), files);
+}
+
+#[test]
+fn a_part_of_another_version_is_named_with_its_release_and_not_written() {
+    let tmp = crate::tempdir().unwrap();
+    let log = log_in(tmp.path());
+    let id = of_version_4(&log, 1, "ww", Stands::Ended, None);
+    let text = std::fs::read_to_string(log.file_of(&id)).unwrap();
+    std::fs::remove_file(log.file_of(&id)).unwrap();
+    let again = log.write_again(&[(id.clone(), text)]).unwrap();
+    assert!(again.ids.is_empty());
+    let why = &again.not[&id];
+    assert!(why.contains("rwv 9.9.9 wrote it, in version 4"), "{why}");
 }
 
 #[test]
@@ -606,15 +756,25 @@ fn a_file_whose_count_and_rounds_or_name_and_id_disagree_is_no_entry() {
     let log = log_in(tmp.path());
     let mut writing = begin(&log, new("land"));
     writing.record(every_kind()).unwrap();
-    let file = log.file_of(&writing.entry().id);
+    let file = log.file_of(&writing.entry().head.id);
     let mut entry: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    for written in [1, 2] {
+    let disagree = [
+        (1, "open"),
+        (1, "ended"),
+        (2, "ended"),
+        (0, "ended"),
+        (0, "stopped"),
+    ];
+    for (written, stands) in disagree {
         entry["written"] = written.into();
+        entry["head"]["stands"] = stands.into();
         std::fs::write(&file, entry.to_string()).unwrap();
-        assert!(matches!(log.list().unwrap()[0].read, Read::Unreadable(_)));
+        let unreadable = log.entries().unwrap().1;
+        assert_eq!(unreadable[0].why.head, None, "such a head is not believed");
     }
     entry["written"] = 0.into();
+    entry["head"]["stands"] = "open".into();
     std::fs::write(&file, entry.to_string()).unwrap();
     assert_eq!(entries(&log).len(), 1);
     std::fs::rename(&file, log.file_of("another")).unwrap();
@@ -622,12 +782,12 @@ fn a_file_whose_count_and_rounds_or_name_and_id_disagree_is_no_entry() {
 }
 
 #[test]
-fn a_file_that_cannot_be_read_is_reported_and_never_pruned() {
+fn a_file_with_no_head_to_read_is_never_pruned() {
     let tmp = crate::tempdir().unwrap();
     let log = log_in(tmp.path());
     ended(log.begin_at(5 * DAY, new("old")).unwrap());
     ended(log.begin_at(100 * DAY, new("new")).unwrap());
-    unreadable_files(&log);
+    torn_files(&log);
     let unreadable = log.entries().unwrap().1;
     assert_eq!(unreadable.len(), 3);
     assert!(log.entry("0000000000001-torn0000").is_err());
@@ -635,20 +795,6 @@ fn a_file_that_cannot_be_read_is_reported_and_never_pruned() {
     assert_eq!(removed.len(), 1);
     assert!(unreadable.iter().all(|u| u.file.exists()));
     assert_eq!(std::fs::read_dir(&log.dir).unwrap().count(), 4);
-}
-
-#[test]
-fn a_file_of_an_earlier_format_is_reported_not_read() {
-    let tmp = crate::tempdir().unwrap();
-    let log = log_in(tmp.path());
-    std::fs::create_dir_all(&log.dir).unwrap();
-    for version in [1, 2] {
-        let text = format!("{{\"version\": {version}}}");
-        std::fs::write(log.file_of("0000000000003-first000"), text).unwrap();
-        let (entries, unreadable) = log.entries().unwrap();
-        assert!(entries.is_empty());
-        assert_eq!(unreadable[0].why.version, Some(version.to_string()));
-    }
 }
 
 #[test]
@@ -690,8 +836,8 @@ fn an_entry_the_caller_refuses_to_let_go_is_kept() {
     let asked = std::cell::RefCell::new(Vec::new());
     let removed = log
         .prune_at(200 * DAY, &|e| {
-            asked.borrow_mut().push(e.verb.clone());
-            e.verb != "reached"
+            asked.borrow_mut().push(e.id.clone());
+            e.workspaces != ["reached"]
         })
         .unwrap();
     assert_eq!(removed.len(), 2);
@@ -718,7 +864,7 @@ fn an_undo_goes_only_with_or_after_the_entry_it_takes_back() {
     let e = ended(log.begin_at(DAY, new("land")).unwrap());
     ended(log.begin_at(2 * DAY, undo_of("undo", &e)).unwrap());
     let removed = log
-        .prune_at(200 * DAY, &|entry| entry.verb != "land")
+        .prune_at(200 * DAY, &|head| head.workspaces != ["land"])
         .unwrap();
     assert!(
         removed.is_empty(),

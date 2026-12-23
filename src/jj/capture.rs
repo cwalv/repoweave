@@ -19,6 +19,7 @@
 use super::present::head::{self, RefMove};
 use super::{failed, gix_at, records, OrFailed};
 use crate::git::shared::{run_bytes, snapshot, Scratch};
+use crate::oplog::entry::Part;
 use crate::oplog::{Change, Entry};
 use crate::vcs::{
     Backup, BackupSource, CommitId, RawRefName, RestorePointMark, StoreOps, StoreView, VcsError,
@@ -738,7 +739,12 @@ pub(crate) fn hold_part(dir: &Path, entry: &Entry, repo: &str) -> Result<(), Vcs
     let mut own = entry.changes();
     own.retain(|change: &Change| change.repo() == Some(repo));
     let commits = super::revert::commits_of(&own)?;
-    hold_saying(dir, &entry.id, &commits, Some(entry.part(repo).render()))
+    hold_saying(
+        dir,
+        &entry.head.id,
+        &commits,
+        Some(entry.part(repo).render()),
+    )
 }
 
 fn hold_saying(
@@ -772,11 +778,16 @@ pub(crate) fn parts(common_dir: &Path) -> Result<Vec<(String, String)>, VcsError
     let refs = records::own_refs(&gix_at(common_dir)?, &root)?;
     refs.into_iter()
         .map(|(name, held)| {
-            let message = message_of(common_dir, held.as_str())?;
-            let part = message.split_once("\n\n").map(|(_, part)| part.to_owned());
-            Ok((name[root.len()..].to_owned(), part.unwrap_or_default()))
+            let part = part_in(common_dir, &held)?;
+            Ok((name[root.len()..].to_owned(), part))
         })
         .collect()
+}
+
+fn part_in(dir: &Path, held: &CommitId) -> Result<String, VcsError> {
+    let message = message_of(dir, held.as_str())?;
+    let part = message.split_once("\n\n").map(|(_, part)| part.to_owned());
+    Ok(part.unwrap_or_default())
 }
 
 /// The commits a verb made copies of, and the branches it replayed.
@@ -895,7 +906,8 @@ pub(crate) fn replayed(dir: &Path, entry: &str, replays: &Replays) -> Result<(),
 
 /// Let go of what each entry no longer in the log held. Where its ref is the
 /// last thing that reaches a commit or a capture it becomes a restore point,
-/// which only the user drops. A commit is no last copy while a copy a verb
+/// which only the user drops. A commit the verb made is no reason for one: what
+/// took it away since was not this verb. A commit is no last copy while a copy a verb
 /// made of it is reached. The tip of a published branch that was replayed
 /// stays as that branch's `rebased` restore point until it is published again.
 /// An entry's file may go before this runs, and need not ask first: the ref
@@ -968,6 +980,25 @@ fn awaits_republish(
     Ok(!left(published)?.is_disjoint(&left(was)?))
 }
 
+/// The commits to look for a last copy among, of the entry `held` keeps with
+/// `parents`: what its changes go from and do not leave a branch or a checkout
+/// at, and what is held beside its changes. All of `parents` where its part
+/// cannot be read.
+fn taken_away(
+    common_dir: &Path,
+    held: &CommitId,
+    parents: Vec<CommitId>,
+) -> Result<Vec<CommitId>, VcsError> {
+    let Ok(part) = Part::parse(&part_in(common_dir, held)?) else {
+        return Ok(parents);
+    };
+    let ways = super::revert::ways_of(&part.changes())?;
+    let beside = parents.into_iter().filter(|p| !ways.to.contains(p));
+    let taken = ways.from.difference(&ways.left).cloned();
+    let all: BTreeSet<CommitId> = taken.chain(beside).collect();
+    Ok(all.into_iter().collect())
+}
+
 fn last_to_reach(common_dir: &Path, held: &CommitId, replays: &Replays) -> Result<bool, VcsError> {
     let holds_files = tree_map(common_dir, held.as_str())?.keys().any(|path| {
         let mut parts = path.splitn(4, '/').skip(2);
@@ -981,7 +1012,9 @@ fn last_to_reach(common_dir: &Path, held: &CommitId, replays: &Replays) -> Resul
     let commit = repo
         .find_commit(super::oid(held))
         .or_failed("read a log entry's commit")?;
-    let parents: Vec<_> = commit.parent_ids().map(|id| id.detach()).collect();
+    let parents = commit.parent_ids().map(|id| super::commit_id(id.detach()));
+    let parents: Vec<_> = taken_away(common_dir, held, parents.collect())?;
+    let parents: Vec<_> = parents.iter().map(super::oid).collect();
     for unreached in records::beyond(&repo, &parents, holders.clone())? {
         let mut held_on = false;
         for copy in replays.copies_of(&unreached) {
@@ -2235,7 +2268,7 @@ mod tests {
             b.path(),
             "main",
             None,
-            &writing.entry().id,
+            &writing.entry().head.id,
             &will_remove(&[]),
         )
         .unwrap();
@@ -2251,7 +2284,7 @@ mod tests {
             std::fs::remove_dir_all(tmp.path().join("log")).unwrap();
             log.write_again(kept).unwrap()
         };
-        let id = writing.entry().id.clone();
+        let id = writing.entry().head.id.clone();
         assert!(
             log.write_again(&kept()).unwrap().ids.is_empty(),
             "it is there"

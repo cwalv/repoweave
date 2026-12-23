@@ -8,8 +8,8 @@ pub(crate) mod entry;
 use crate::durable_file::{self, CreateNewError};
 use anyhow::{bail, Context};
 use entry::{
-    parse, whole, Ends, How, Listed, Note, OpenEntry, Part, Read, Reads, Round, Seen, State,
-    Unreadable, Who, Why,
+    is_open, parse, whole, Ends, Head, How, Listed, Note, OpenEntry, Part, Read, Round, Seen,
+    Stands, State, Unreadable, Who, Why,
 };
 pub(crate) use entry::{Change, Entry};
 use sha2::{Digest, Sha256};
@@ -37,6 +37,14 @@ pub(crate) struct New {
 pub(crate) struct Writing {
     path: PathBuf,
     entry: Entry,
+}
+
+/// The log as it stands.
+struct Seeing {
+    entries: Vec<Entry>,
+    unreadable: Vec<Unreadable>,
+    /// By id, of every entry whose head can be read.
+    states: BTreeMap<String, State>,
 }
 
 /// What [`Log::write_again`] made of the parts it was given.
@@ -102,45 +110,67 @@ impl Log {
         Ok((entries, unreadable))
     }
 
+    fn see(&self) -> anyhow::Result<Seeing> {
+        let (entries, unreadable) = self.entries()?;
+        let states = entry::states(&heads(&entries, &unreadable));
+        Ok(Seeing {
+            entries,
+            unreadable,
+            states,
+        })
+    }
+
     pub(crate) fn entry(&self, id: &str) -> anyhow::Result<Entry> {
         let file = self.file_of(id);
         let bytes = std::fs::read(&file).with_context(|| format!("no log entry {id}"))?;
-        match parse(&bytes) {
+        match parse(&bytes).named(&file) {
             Read::Entry(entry) => Ok(*entry),
             Read::Unreadable(why) => bail!("{}", Unreadable { file, why }),
         }
     }
 
-    /// What each entry that can be read reads as.
+    /// What each entry whose head can be read reads as.
     pub(crate) fn states(&self) -> anyhow::Result<BTreeMap<String, State>> {
-        Ok(entry::states(&self.entries()?.0))
+        Ok(self.see()?.states)
     }
 
     /// Entries open or stopped, however their process fares: whether it is
     /// gone is [`Entry::holder_gone`]'s to say, never this list's. One that an
     /// unfinished abort is taking back is not among them, since that abort is.
+    /// A file whose head cannot be read is.
     pub(crate) fn open_entries(&self) -> anyhow::Result<Vec<OpenEntry>> {
-        let (entries, unreadable) = self.entries()?;
-        let states = entry::states(&entries);
-        let open = entries
-            .into_iter()
-            .filter(|e| matches!(states[&e.id], State::Open | State::Stopped))
-            .map(|e| OpenEntry::Entry(Box::new(e)));
-        let unreadable = unreadable.into_iter().map(OpenEntry::Unreadable);
-        Ok(open.chain(unreadable).collect())
+        let seeing = self.see()?;
+        let open = |head: &Head| is_open(&seeing.states[&head.id]);
+        let entries = seeing.entries.into_iter().filter(|e| open(&e.head));
+        let entries = entries.map(|e| OpenEntry::Entry(Box::new(e)));
+        let unreadable = seeing.unreadable.into_iter();
+        let unreadable = unreadable.filter(|u| u.why.head.as_ref().is_none_or(open));
+        Ok(entries
+            .chain(unreadable.map(OpenEntry::Unreadable))
+            .collect())
     }
 
-    /// Delete each file that cannot be read as an entry, and give their names.
-    pub(crate) fn discard_unreadable(&self) -> anyhow::Result<Vec<PathBuf>> {
-        let (_, unreadable) = self.entries()?;
-        let files = unreadable.into_iter().map(|u| u.file);
-        files
-            .map(|file| {
+    /// Delete each file that cannot be read and counts as open in `workspace`,
+    /// and give their names. What such an abort was taking back is looked at
+    /// in its turn.
+    pub(crate) fn discard_unreadable(&self, workspace: &str) -> anyhow::Result<Vec<PathBuf>> {
+        let mut discarded = Vec::new();
+        loop {
+            let Seeing {
+                mut unreadable,
+                states,
+                ..
+            } = self.see()?;
+            unreadable.retain(|u| u.open_in(workspace, &states));
+            if unreadable.is_empty() {
+                return Ok(discarded);
+            }
+            for Unreadable { file, .. } in unreadable {
                 durable_file::remove_named(&file)
                     .with_context(|| format!("removing {}", file.display()))?;
-                Ok(file)
-            })
-            .collect()
+                discarded.push(file);
+            }
+        }
     }
 
     /// Write each entry again that has no file, from what the repos keep of
@@ -158,9 +188,9 @@ impl Log {
             let parts: Result<Vec<Part>, Why> = parts.into_iter().collect();
             let made = parts.map_err(|why| why.to_string());
             let entry = match made.and_then(|parts| whole(&parts)) {
-                Ok(entry) if entry.id == id => entry,
+                Ok(entry) if entry.head.id == id => entry,
                 Ok(entry) => {
-                    let why = format!("what is kept under it is entry {}", entry.id);
+                    let why = format!("what is kept under it is entry {}", entry.head.id);
                     done.not.insert(id.to_owned(), why);
                     continue;
                 }
@@ -183,19 +213,26 @@ impl Log {
     }
 
     /// Refuse where a workspace of `new` has an open entry other than the one
-    /// `new` takes back, or where a file cannot be read, since that may be one.
+    /// `new` takes back, and where that one cannot be read.
     fn refuse_beside_open(&self, new: &New) -> anyhow::Result<()> {
-        for open in self.open_entries()? {
-            let entry = match open {
-                OpenEntry::Unreadable(unreadable) => bail!("{unreadable}"),
-                OpenEntry::Entry(entry) => entry,
-            };
-            let shared = entry.workspaces.iter().find(|w| new.workspaces.contains(w));
-            if let Some(workspace) = shared.filter(|_| new.takes_back.as_ref() != Some(&entry.id)) {
+        if let Some(target) = &new.takes_back {
+            self.entry(target)?;
+        }
+        let seeing = self.see()?;
+        for workspace in &new.workspaces {
+            let mut unreadable = seeing.unreadable.iter();
+            if let Some(open) = unreadable.find(|u| u.open_in(workspace, &seeing.states)) {
+                bail!("{open}");
+            }
+            let open = seeing.entries.iter().find(|e| {
+                is_open(&seeing.states[&e.head.id])
+                    && e.head.workspaces.contains(workspace)
+                    && new.takes_back.as_ref() != Some(&e.head.id)
+            });
+            if let Some(Entry { verb, head, .. }) = open {
                 bail!(
-                    "`rwv {}` is not finished in {workspace} (log entry {})",
-                    entry.verb,
-                    entry.id
+                    "`rwv {verb}` is not finished in {workspace} (log entry {})",
+                    head.id
                 );
             }
         }
@@ -208,7 +245,7 @@ impl Log {
     pub(crate) fn begin(
         &self,
         new: New,
-        may_go: &dyn Fn(&Entry) -> bool,
+        may_go: &dyn Fn(&Head) -> bool,
     ) -> anyhow::Result<Writing> {
         let writing = self.begin_at(now_ms(), new)?;
         let _ = self.prune_at(now_ms(), may_go);
@@ -222,21 +259,24 @@ impl Log {
         for attempt in 0..SUFFIX_TRIES {
             let id = format!("{now:013}-{}", suffix(attempt));
             let entry = Entry {
-                version: entry::VERSION,
-                release: env!("CARGO_PKG_VERSION").to_owned(),
-                id,
-                created_ms: now,
+                head: Head {
+                    version: entry::VERSION,
+                    release: env!("CARGO_PKG_VERSION").to_owned(),
+                    id,
+                    created_ms: now,
+                    workspaces: new.workspaces.clone(),
+                    takes_back: new.takes_back.clone(),
+                    stands: Stands::Open,
+                },
                 verb: new.verb.clone(),
                 args: new.args.clone(),
                 who: new.who.clone(),
-                workspaces: new.workspaces.clone(),
-                takes_back: new.takes_back.clone(),
                 seen: new.seen.clone(),
                 rounds: Vec::new(),
                 written: 0,
                 notes: Vec::new(),
             };
-            let path = self.file_of(&entry.id);
+            let path = self.file_of(&entry.head.id);
             match durable_file::create_new(&path, &to_bytes(&entry)?) {
                 Ok(()) => return Ok(Writing { path, entry }),
                 Err(CreateNewError::AlreadyExists) => continue,
@@ -265,43 +305,43 @@ impl Log {
     }
 
     /// Remove entries older than the retention, except those open, stopped or
-    /// going back, and what an unfinished entry takes back. A file that is not
-    /// a readable entry is never removed. Returns the ids removed.
-    pub(crate) fn prune(&self, may_go: &dyn Fn(&Entry) -> bool) -> anyhow::Result<Vec<String>> {
+    /// going back, and what an unfinished entry takes back. A file whose head
+    /// cannot be read is never removed. Returns the ids removed.
+    pub(crate) fn prune(&self, may_go: &dyn Fn(&Head) -> bool) -> anyhow::Result<Vec<String>> {
         self.prune_at(now_ms(), may_go)
     }
 
     /// One that takes an entry back goes only with it, or after it, or that
     /// entry would read as not taken back. `may_go` is asked about what would
     /// otherwise go, and a refusal keeps the entry.
-    fn prune_at(&self, now: u64, may_go: &dyn Fn(&Entry) -> bool) -> anyhow::Result<Vec<String>> {
-        let (entries, _) = self.entries()?;
-        let states = entry::states(&entries);
-        let unfinished = |e: &&Entry| {
+    fn prune_at(&self, now: u64, may_go: &dyn Fn(&Head) -> bool) -> anyhow::Result<Vec<String>> {
+        let seeing = self.see()?;
+        let heads = heads(&seeing.entries, &seeing.unreadable);
+        let ended = |head: &&&Head| {
             matches!(
-                states[&e.id],
-                State::Open | State::Stopped | State::GoingBack { .. }
+                seeing.states[&head.id],
+                State::Ended | State::TakenBack { .. }
             )
         };
-        let kept: BTreeSet<&str> = entries
+        let kept: BTreeSet<&str> = heads
             .iter()
-            .filter(unfinished)
-            .flat_map(|e| [Some(e.id.as_str()), e.takes_back.as_deref()])
+            .filter(|head| !ended(head))
+            .flat_map(|head| [Some(head.id.as_str()), head.takes_back.as_deref()])
             .flatten()
             .collect();
         let cutoff = now.saturating_sub(RETENTION_MS);
-        let mut going: BTreeSet<&str> = entries
+        let mut going: BTreeSet<&str> = heads
             .iter()
-            .filter(|e| e.created_ms < cutoff && !kept.contains(e.id.as_str()) && may_go(e))
-            .map(|e| e.id.as_str())
+            .filter(|h| h.created_ms < cutoff && !kept.contains(h.id.as_str()) && may_go(h))
+            .map(|h| h.id.as_str())
             .collect();
         loop {
-            let stays = |id: &str| entries.iter().any(|e| e.id == id) && !going.contains(id);
-            let held: Vec<&str> = entries
+            let stays = |id: &str| seeing.states.contains_key(id) && !going.contains(id);
+            let held: Vec<&str> = heads
                 .iter()
-                .filter(|e| going.contains(e.id.as_str()))
-                .filter(|e| e.takes_back.as_deref().is_some_and(stays))
-                .map(|e| e.id.as_str())
+                .filter(|h| going.contains(h.id.as_str()))
+                .filter(|h| h.takes_back.as_deref().is_some_and(stays))
+                .map(|h| h.id.as_str())
                 .collect();
             if held.is_empty() {
                 break;
@@ -335,7 +375,10 @@ impl Writing {
         self.change(|entry| {
             let begun = entry.rounds.get(entry.written);
             if begun.is_some_and(|round| round.how == How::Recorded) {
-                bail!("log entry {} has a round begun and not ended", entry.id);
+                bail!(
+                    "log entry {} has a round begun and not ended",
+                    entry.head.id
+                );
             }
             entry.rounds.push(Round {
                 how: How::Planned,
@@ -351,7 +394,7 @@ impl Writing {
         self.change(|entry| {
             match entry.rounds.get(entry.written) {
                 Some(round) if round.how == How::Planned => entry.written += 1,
-                _ => bail!("log entry {} has no planned round to write", entry.id),
+                _ => bail!("log entry {} has no planned round to write", entry.head.id),
             }
             Ok(())
         })
@@ -389,30 +432,42 @@ impl Writing {
         &mut self,
         edit: impl FnOnce(&mut Entry) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        if self.entry.reads() == Reads::Ended {
+        if self.entry.reads() == Stands::Ended {
             bail!(
                 "log entry {} has ended, and is not changed any more",
-                self.entry.id
+                self.entry.head.id
             );
         }
         let stands = std::fs::read(&self.path)
             .with_context(|| format!("reading {}", self.path.display()))?;
         if stands != to_bytes(&self.entry)? {
-            bail!("log entry {} was changed by another process", self.entry.id);
+            bail!(
+                "log entry {} was changed by another process",
+                self.entry.head.id
+            );
         }
         let mut next = self.entry.clone();
         edit(&mut next)?;
+        next.head.stands = next.reads();
         durable_file::replace(&self.path, &to_bytes(&next)?)?;
         self.entry = next;
         Ok(())
     }
 }
 
+fn heads<'a>(entries: &'a [Entry], unreadable: &'a [Unreadable]) -> Vec<&'a Head> {
+    let foreign = unreadable.iter().filter_map(|u| u.why.head.as_ref());
+    entries.iter().map(|e| &e.head).chain(foreign).collect()
+}
+
 /// The round being recorded, begun where none is.
 fn being_recorded(entry: &mut Entry) -> anyhow::Result<&mut Round> {
     match entry.rounds.get(entry.written) {
         Some(round) if round.how == How::Planned => {
-            bail!("log entry {} has a planned round not yet written", entry.id)
+            bail!(
+                "log entry {} has a planned round not yet written",
+                entry.head.id
+            )
         }
         Some(_) => {}
         None => entry.rounds.push(Round {
