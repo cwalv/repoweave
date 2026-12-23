@@ -88,7 +88,7 @@ impl Settle {
     }
 }
 
-fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError> {
+pub(super) fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError> {
     let who = config::signature(repo);
     let mut stack = StackedConfig::with_defaults();
     let mut layer = ConfigLayer::empty(ConfigSource::User);
@@ -1050,7 +1050,7 @@ fn forget_gone(
         .or_failed("forget a gone workspace")
 }
 
-fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, VcsError> {
+pub(super) fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, VcsError> {
     let mut working_copies = default_working_copy_factories();
     working_copies.insert("local".to_owned(), Box::new(converting::Factory));
     DefaultWorkspaceLoaderFactory

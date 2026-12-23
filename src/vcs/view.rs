@@ -23,6 +23,12 @@ pub struct CheckoutView {
     /// commit and against the one its files were last brought to; or why
     /// they could not be read.
     pub behind: Option<Result<Vec<PathStanding>, String>>,
+    /// Where the next write there first brings the checkout, with the edits
+    /// it holds: after a move made elsewhere, or a write of rwv's own that a
+    /// kill cut short. Read by a verb that writes nothing, from a backend that
+    /// does this itself as it opens a checkout to write; `None` from one that
+    /// leaves it to the verb.
+    pub waits: Option<On>,
     /// The branch the checkout last switched away from.
     pub left: Option<RawRefName>,
     /// Where its store records the checkout, when that is not where it

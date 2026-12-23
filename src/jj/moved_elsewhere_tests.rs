@@ -345,6 +345,30 @@ fn a_checkout_standing_on_no_branch_is_followed_to_the_commit_alone() {
 }
 
 #[test]
+fn a_verb_that_only_reads_names_where_jj_moved_a_checkout_on_no_branch_and_writes_nothing() {
+    let at = two_checkouts();
+    git(&at.side, &["checkout", "-q", "--detach"]);
+    drop(Session::open(&at.side).unwrap());
+    let old = tip(&at, "HEAD");
+    rebase_b_onto_main(&at);
+    let new = tip(&at, "refs/heads/b");
+    let before = state(&at);
+
+    crate::engine::set_access(crate::engine::Access::Reads);
+    let view = jj_vcs().open(&at.side).unwrap().view().unwrap();
+
+    assert!(before == state(&at), "a read wrote something");
+    assert_eq!(view.on.commit().map(|c| c.as_str()), Some(old.as_str()));
+    let said = crate::check::what_waits(&at.side, &view).unwrap();
+    let moved = format!(
+        "what it stands on moved from {} to {}",
+        &old[..12],
+        &new[..12]
+    );
+    assert!(said.contains(&moved), "{said}");
+}
+
+#[test]
 fn an_edit_on_the_lines_the_move_changed_refuses_naming_the_file() {
     let at = two_checkouts();
     write(&at.side, "f", &numbered("mine", "9"));

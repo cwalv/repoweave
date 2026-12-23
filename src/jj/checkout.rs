@@ -5,16 +5,16 @@ use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
 use super::present::{head, hooks, index, sparse, status, stops, unsupported};
-use super::{gix_at, records, OrFailed};
+use super::{gix_at, moved_elsewhere, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
     BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId, CommitWhat,
     Committed, Conflict, DiscardOutcome, EditKind, EditsOutcome, EditsPolicy, Effect, Held,
-    HeldWhy, Hold, Holder, Holds, Integrated, Integration, MoveWarrant, On, Outcome, PathStanding,
-    Placed, Placer, RawRefName, RecordKey, RecoverHow, Recovered, RestoredBackup, Resumed, Spelled,
-    Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths, Unknown,
-    VcsError, Why,
+    HeldWhy, Hold, Holder, Holds, Integrated, Integration, Interrupted, MoveWarrant, On, Outcome,
+    PathStanding, Placed, Placer, RawRefName, RecordKey, RecoverHow, Recovered, RestoredBackup,
+    Resumed, Spelled, Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths,
+    Unknown, VcsError, Why,
 };
 use std::path::{Path, PathBuf};
 
@@ -47,8 +47,10 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }
     unsupported::at_open(&repo, dir)?;
     let private_dir = repo.git_dir().to_path_buf();
-    super::pending::recover(dir, &private_dir, repo.common_dir())?;
-    sparse::mark_left_out(&repo)?;
+    if !crate::engine::only_reads() {
+        super::pending::recover(dir, &private_dir, repo.common_dir())?;
+        sparse::mark_left_out(&repo)?;
+    }
     let is_home = private_dir == repo.common_dir();
     Ok(std::sync::Arc::new(JjCheckout {
         dir: dir.to_path_buf(),
@@ -127,10 +129,31 @@ fn recorded_elsewhere(repo: &gix::Repository, dir: &Path) -> Option<PathBuf> {
     (!same).then_some(recorded)
 }
 
+/// What opening the checkout to write would first finish or follow there, and
+/// where that leaves it; nothing where this verb opened it to write.
+fn waits(
+    repo: &gix::Repository,
+    dir: &Path,
+) -> Result<Option<(Option<Interrupted>, On)>, VcsError> {
+    if !crate::engine::only_reads() {
+        return Ok(None);
+    }
+    if let Some((cut_short, to)) = super::pending::left(repo.git_dir()) {
+        let to = to.map_or_else(|| head::on(repo), Ok)?;
+        return Ok(Some((Some(cut_short), to)));
+    }
+    Ok(moved_elsewhere::moved_to(repo, dir)?.map(|to| (None, to)))
+}
+
 pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
-    let repo = gix_at(dir)?;
+    let repo = gix_at(dir)?.with_object_memory();
     let git_dir = repo.git_dir();
-    let on = head::on(&repo)?;
+    let (interrupted, waits) = waits(&repo, dir)?.unzip();
+    let interrupted = interrupted.flatten();
+    let on = match &waits {
+        Some(to @ On::Branch { .. }) if interrupted.is_none() => to.clone(),
+        _ => head::on(&repo)?,
+    };
     let stop = stops::read(git_dir)?;
     let by_jj = integrate::ended_by_jj(&repo)?;
     let kind = stop.as_ref().map(|s| s.kind);
@@ -188,7 +211,8 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
         standing,
         edits,
         stopped,
-        interrupted: None,
+        interrupted,
+        waits,
         busy: busy(git_dir),
         behind,
         left: head::left(git_dir),
@@ -711,11 +735,11 @@ impl CheckoutOps for JjCheckout {
         {
             return Ok(None);
         }
-        let git = gix_at(&self.dir)?;
-        if integrate::ended_by_jj(&git)?.is_some() {
+        let repo = gix_at(&self.dir)?;
+        if integrate::ended_by_jj(&repo)?.is_some() || waits(&repo, &self.dir)?.is_some() {
             return Ok(None);
         }
-        head::on(&git).map(Some)
+        head::on(&repo).map(Some)
     }
 
     fn files_stand_at_head(&self) -> Result<bool, VcsError> {

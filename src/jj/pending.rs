@@ -10,7 +10,10 @@ use super::present::head::{self, RefMove};
 use super::present::{index, stops};
 use super::records::{self, Stored};
 use super::{gix_at, integrate, OrFailed};
-use crate::vcs::{CommitId, On, RawRefName, RecordKey, RestorePointMark, StoreId, VcsError};
+use crate::vcs::{
+    CommitId, Interrupted, On, Operation, RawRefName, RecordKey, RestorePointMark, StoreId,
+    VcsError,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -124,6 +127,35 @@ fn runs(pid: u32) -> bool {
 #[cfg(not(unix))]
 fn runs(pid: u32) -> bool {
     pid == std::process::id()
+}
+
+/// What [`recover`] has to finish or put back in the checkout whose git
+/// directory is `git_dir`, and where that leaves it.
+pub(super) fn left(git_dir: &Path) -> Option<(Interrupted, Option<On>)> {
+    let file = file_in(git_dir);
+    let writing: Writing = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
+    if runs(writing.pid) {
+        return None;
+    }
+    let ends_on = writing.checkout.as_ref().and_then(|(was, to)| {
+        match writing.stops {
+            true => was,
+            false => to,
+        }
+        .on()
+    });
+    let cut_short = Interrupted {
+        operation: match writing.whole {
+            Some(_) => Operation::Restore,
+            None => Operation::BringUp,
+        },
+        key: writing.record.map(|(key, _)| key),
+        since: file.metadata().and_then(|meta| meta.modified()).ok(),
+        progress: None,
+        failed: None,
+        restoring: None,
+    };
+    Some((cut_short, ends_on))
 }
 
 /// Finish, or put back, what a killed call left half written in the checkout

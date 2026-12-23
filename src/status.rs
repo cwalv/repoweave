@@ -348,7 +348,10 @@ impl EditCounts {
                 crate::vcs::EditKind::Unresolved(_) => counts.unresolved += 1,
                 _ => {
                     counts.changed += usize::from(edit.file);
-                    counts.marked_for_commit += usize::from(edit.next_commit);
+                    counts.marked_for_commit += usize::from(
+                        edit.next_commit
+                            && !moved.is_some_and(|reading| reading.left_recorded(&edit.path)),
+                    );
                 }
             }
         }

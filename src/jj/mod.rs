@@ -97,7 +97,7 @@ impl Vcs for JjVcs {
 
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
         let checkout = checkout::open(dir)?;
-        if moved_elsewhere::branch_let_go(dir)?.is_some() {
+        if !crate::engine::only_reads() && moved_elsewhere::branch_let_go(dir)?.is_some() {
             engine::Session::open(dir)?;
         }
         Ok(checkout)

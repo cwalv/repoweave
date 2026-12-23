@@ -3,8 +3,8 @@
 //! brings the files along.
 
 use crate::common;
+use crate::common::unchanged::{assert_unchanged, everything};
 use serde_json::Value;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const LIB: &str = "github/acme/lib";
@@ -44,35 +44,6 @@ fn moved() -> Moved {
         from,
         to,
     }
-}
-
-/// Every file under `dir`, the store's among them, by its content.
-fn everything(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    let mut dirs = vec![dir.to_path_buf()];
-    while let Some(at) = dirs.pop() {
-        for entry in std::fs::read_dir(&at).unwrap() {
-            let path = entry.unwrap().path();
-            match path.is_dir() {
-                true => dirs.push(path),
-                false => {
-                    let content = std::fs::read(&path).unwrap();
-                    found.insert(path, content);
-                }
-            }
-        }
-    }
-    found
-}
-
-fn assert_unchanged(before: &BTreeMap<PathBuf, Vec<u8>>, dir: &Path, said: &str) {
-    let after = everything(dir);
-    let changed: Vec<&PathBuf> = before
-        .keys()
-        .chain(after.keys())
-        .filter(|path| before.get(*path) != after.get(*path))
-        .collect();
-    assert!(changed.is_empty(), "written: {changed:?}\n{said}");
 }
 
 fn row<'a>(text: &'a str, of: &str) -> &'a str {
@@ -140,8 +111,10 @@ fn status_counts_the_operators_edits_apart_from_a_moves_files() {
     row(&text, "moved ");
 }
 
-/// `rwv lock`'s refresh of the moved checkout, killed at `point`: status says
-/// a write was cut short and leaves it, and the lock run again finishes it.
+/// `rwv lock`'s refresh of the moved checkout, killed at `point`, a step of
+/// the git engine's: status says a write was cut short and leaves it, and the
+/// lock run again finishes it.
+#[cfg(not(feature = "jj-engine"))]
 fn killed_at(point: &str) {
     let m = moved();
     let mut cmd = common::rwv_std();
@@ -168,11 +141,13 @@ fn killed_at(point: &str) {
     assert!(!text.contains("interrupted "), "{text}");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn status_leaves_a_refresh_killed_before_its_files_to_the_next_writing_verb() {
     killed_at("bringup-marked");
 }
 
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn status_leaves_a_refresh_killed_after_its_files_to_the_next_writing_verb() {
     killed_at("bringup-files");

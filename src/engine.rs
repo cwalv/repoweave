@@ -4,6 +4,7 @@
 use crate::refusal::RefusalKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 /// What carries out rwv's operations on repositories.
@@ -53,9 +54,39 @@ pub(crate) enum Takes {
     Nothing,
 }
 
+/// What a verb does to the checkouts it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Access {
+    /// It may write there, so what an engine has waiting for a checkout, a
+    /// move made elsewhere or a write a kill cut short, comes along before
+    /// anything is read.
+    Writes = 0,
+    /// It writes nothing there, and each checkout with something waiting is
+    /// named beside its output.
+    Reads = 1,
+    /// As [`Access::Reads`], its own output naming them.
+    Reports = 2,
+}
+
+/// [`Access::Writes`] in a process dispatch never ran in, which is a test's
+/// that opens a checkout itself.
+static ACCESS: AtomicU8 = AtomicU8::new(Access::Writes as u8);
+
+pub(crate) fn set_access(access: Access) {
+    ACCESS.store(access as u8, Ordering::Relaxed);
+}
+
+pub(crate) fn only_reads() -> bool {
+    ACCESS.load(Ordering::Relaxed) != Access::Writes as u8
+}
+
+pub(crate) fn names_what_waits_beside_its_output() -> bool {
+    CHOSEN.get().is_some() && ACCESS.load(Ordering::Relaxed) == Access::Reads as u8
+}
+
 /// Choose the engine for the rest of the process: the one that `started` the
 /// operation holding the verb's workspace, else this build's own.
-pub(crate) fn choose(started: Option<Engine>, takes: Takes) -> anyhow::Result<()> {
+pub(crate) fn choose(started: Option<Engine>, takes: Takes, access: Access) -> anyhow::Result<()> {
     let engine = match started {
         Some(started) if started.is_built_in() => started,
         Some(started) if takes == Takes::Up => crate::refuse!(
@@ -67,6 +98,7 @@ pub(crate) fn choose(started: Option<Engine>, takes: Takes) -> anyhow::Result<()
         ),
         Some(_) | None => Engine::of_this_build(),
     };
+    set_access(access);
     CHOSEN.set(engine).map_err(|_| {
         crate::untokened!(
             InternalInvariant,

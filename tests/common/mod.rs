@@ -21,6 +21,7 @@ pub mod scenario_steps;
 pub mod spawn_count;
 pub mod src_scan;
 pub mod surfacing_invariants;
+pub mod unchanged;
 
 use std::path::PathBuf;
 use std::process::Command;

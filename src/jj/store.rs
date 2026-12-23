@@ -32,7 +32,9 @@ pub(super) struct JjStore {
 pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
     let common_dir = repo.common_dir().to_path_buf();
     let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
-    super::pending::recover(&common_dir, &common_dir.join("rwv-jj-refs"), &common_dir)?;
+    if !crate::engine::only_reads() {
+        super::pending::recover(&common_dir, &common_dir.join("rwv-jj-refs"), &common_dir)?;
+    }
     Ok(std::sync::Arc::new(JjStore {
         id: StoreId::of(&common_dir)?,
         history: JjHistory {
@@ -136,7 +138,8 @@ pub(super) fn registered(repo: &gix::Repository) -> Result<Vec<Registered>, VcsE
     let one = |dir: PathBuf, private: PathBuf, home: bool| {
         let gone = !dir.join(".git").exists();
         let text = head::head_text(&private).unwrap_or_default();
-        let holds = head::symbolic(&text);
+        let let_go = || super::moved_elsewhere::branch_let_go(&dir).ok().flatten();
+        let holds = head::symbolic(&text).or_else(|| let_go().filter(|_| !gone));
         Registered {
             at: CommitId::parse(&text).ok(),
             holds: holds

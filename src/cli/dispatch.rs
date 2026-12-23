@@ -858,7 +858,79 @@ fn choose_engine(command: Option<&Commands>, dir: &Path) -> anyhow::Result<()> {
         true => Takes::Up,
         false => Takes::Nothing,
     };
-    choose(started, takes)
+    choose(started, takes, access(command))
+}
+
+/// What `command` does to the checkouts it opens. A plugin writes only through
+/// the rwv it runs.
+fn access(command: Option<&Commands>) -> crate::engine::Access {
+    use crate::engine::Access::{Reads, Reports, Writes};
+    let Some(command) = command else {
+        return Reads;
+    };
+    match command {
+        Commands::Status { .. } => Reports,
+        Commands::Doctor {
+            fix,
+            migrate,
+            locked,
+            ..
+        } => match (*fix || *migrate, *locked) {
+            (true, _) => Writes,
+            (false, true) => Reads,
+            (false, false) => Reports,
+        },
+        Commands::Log { .. }
+        | Commands::Prime { .. }
+        | Commands::Explain { .. }
+        | Commands::Resolve
+        | Commands::Completions { .. }
+        | Commands::External(_) => Reads,
+        Commands::Branch { action, .. } => match action {
+            BranchAction::List { .. } => Reads,
+            BranchAction::SetMode { .. }
+            | BranchAction::SetHistory { .. }
+            | BranchAction::Rename { .. }
+            | BranchAction::Create { .. }
+            | BranchAction::Delete { .. } => Writes,
+        },
+        Commands::RestorePoint { action, .. } => match action {
+            BackupAction::List { .. } | BackupAction::Show { .. } => Reads,
+            BackupAction::Drop { .. }
+            | BackupAction::Restore { .. }
+            | BackupAction::Prune { .. } => Writes,
+        },
+        Commands::Workweave { action, .. } => match action {
+            Some(WorkweaveAction::List { .. }) => Reads,
+            None
+            | Some(
+                WorkweaveAction::Create { .. }
+                | WorkweaveAction::Delete { .. }
+                | WorkweaveAction::SetDefaultCreateBasedir { .. }
+                | WorkweaveAction::SetLink { .. }
+                | WorkweaveAction::SetCopy { .. }
+                | WorkweaveAction::SetDisposable { .. },
+            ) => Writes,
+        },
+        Commands::Clone { .. }
+        | Commands::Init { .. }
+        | Commands::Adopt { .. }
+        | Commands::Switch { .. }
+        | Commands::Pull { .. }
+        | Commands::Sync { .. }
+        | Commands::Fetch { .. }
+        | Commands::Update { .. }
+        | Commands::CherryPick { .. }
+        | Commands::Land { .. }
+        | Commands::Lock { .. }
+        | Commands::Push { .. }
+        | Commands::Abort { .. }
+        | Commands::Member { .. }
+        | Commands::Integration { .. }
+        | Commands::Activate { .. }
+        | Commands::Materialize { .. }
+        | Commands::Setup { .. } => Writes,
+    }
 }
 
 /// Whether `command` continues, at `root`, an op that retires the workweave:
@@ -1109,6 +1181,7 @@ pub fn run() -> anyhow::Result<()> {
     // ------------------------------------------------------------------
 
     // Step 1: workspace origin — cwd or -C path.
+    crate::engine::set_access(crate::engine::Access::Reads);
     let cwd = InvocationDir::resolved(&acquire_origin_dir()?)
         .context("failed to resolve the current directory")?;
     crate::workspace::record_typed_from(cwd.as_path());
