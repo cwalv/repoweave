@@ -63,10 +63,10 @@ has decided about, so it is recorded, together with what it is built on. Which
 branches or remotes also hold the commits decides nothing: work pushed for
 review is still this feature's work.
 
-A `dependency` or `reference` member's pin lands as the feature committed it whatever its checkout holds: it moves only by name or by
-`rwv update --remote`. The landing prints nothing for such a checkout;
-`rwv status` and `rwv doctor` report it as `pin` `ahead`, and `rwv lock --commit`
-records it.
+A `dependency` or `reference` member's pin lands as the feature committed it
+whatever its checkout holds: it moves only by name or by `rwv update --remote`.
+The landing prints nothing for such a checkout; `rwv status` and `rwv doctor`
+report it as `pin` `ahead`, and `rwv lock --commit` records it.
 
 A member the feature did not move is not touched. `dependency` and `reference` members
 are never moved: they take the feature's pin where the feature changed it, which the

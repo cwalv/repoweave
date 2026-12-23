@@ -22,6 +22,61 @@ A `record-drift` or `working-tree-drift` finding carries `moved`: the commit the
 files stand at (`from`), the branch's tip (`to`) and how many commits the tip is
 ahead (`ahead`), or `null` where the branch did not move under the checkout.
 
+### Fixed: `rwv doctor --all` no longer reads the attributes of every tracked file
+
+Judging a checkout's permissions listed its tracked files and also asked the VCS
+for each one's attributes, which only placing files needs. Doctor paid that scan
+in every member of every workspace. It now reads each path and its kind alone.
+`rwv explain doctor` says what doctor reads of a file, and how to recover one
+whose edit kept its size and timestamps.
+
+### Fixed: a tag the remote moved no longer fails `rwv fetch`
+
+A member whose upstream moved a tag made every later `rwv fetch` fail, and with
+it `rwv push`. The moved tag is now taken and reported, or kept where a lock pins
+the commit the repo holds it at; `--json` lists both under `moved_tags`. A remote
+that could not be fetched is reported with all of git's lines, not only its
+first, which named the URL and not the cause.
+
+### Fixed: `rwv land` onto a branch a member the feature adds already has
+
+A member only the feature lists, whose declared branch already exists, was landed
+by its pin alone: the branch stayed where it was, and the landing then reported
+the pin as off it. The landing now moves that branch as it does a listed
+member's, by fast-forward or by the target's history, and `rwv abort` puts it
+back. A `dependency` or `reference` member whose declared branch does not reach
+its pin refuses before anything moves.
+
+### Fixed: `rwv land --retire` and checkouts beside the members
+
+- The refusal over a checkout no manifest names printed `--discard-unlanded`,
+  which `rwv land` did not accept. `rwv land --continue` now takes it.
+- With that consent, a linked checkout of a member clone stopped the retire with
+  an internal error. It is now removed, what it held kept as a restore point.
+- A clone of its own that no manifest names, on no branch and holding commits
+  nothing else has, is refused whatever is passed: a restore point there would go
+  with it.
+- A retire stopped by an untracked file says what clears it: generated output
+  goes in that repo's `.gitignore`, and work to keep is committed.
+
+### Fixed: a clone marked bare that holds a working tree is named, and mended
+
+A member clone whose git config says `core.bare = true` while it holds a working
+tree failed every verb with git's own error. Verbs now name the clone, `rwv
+status` shows the member as `no-working-copy`, and `rwv doctor` reports it as
+`marked-bare`, which `--fix` mends.
+
+### Fixed: `rwv setup claude --uninstall` removes only the hooks rwv installs
+
+It removed any hook whose command contained one of rwv's, such as a hand-written
+`rwv prime --no-suppress`. It now removes an entry only where the whole command
+and its event are ones the install writes.
+
+### Fixed: `rwv update --remote --json` reports commit ids for a tagged commit
+
+`old_sha` and `new_sha` carried the tag's name where a tag named the commit, so a
+member already at the tip read as `updated`.
+
 ### Fixed: a pin put back by name lands for a member the feature adds
 
 `rwv land` recorded a member the feature adds at its checkout even where
