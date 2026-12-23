@@ -936,9 +936,13 @@ fn read_files(
         .snapshot(&options)
         .block_on()
         .or_failed("snapshot the files")?;
-    let unread: Vec<&String> = set
-        .outside()
+    let pointers = staged
         .iter()
+        .chain(&held)
+        .filter(|(_, (mode, _))| *mode == gix::index::entry::Mode::COMMIT)
+        .map(|(path, _)| path);
+    let unread: Vec<&String> = pointers
+        .chain(set.outside())
         .filter(|path| !unresolved.contains_key(*path))
         .collect();
     as_staged(git, tree, unread, &staged)

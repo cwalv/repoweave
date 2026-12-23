@@ -17,6 +17,8 @@ mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;
 mod pending;
+#[cfg(test)]
+mod pointer_tests;
 mod present;
 mod project;
 mod records;

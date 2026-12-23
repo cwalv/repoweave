@@ -1,11 +1,12 @@
-//! The paths git's sparse set leaves out of a checkout. jj hears of them as its
-//! own sparse patterns, so that it neither writes one nor reads it as deleted.
+//! The paths a checkout holds no file for: those git's sparse set leaves out,
+//! and a submodule's pointer both sides moved. jj hears of them as its own
+//! sparse patterns, so that it neither writes one nor reads it as deleted.
 
 use super::index::{self, Entries, Stages};
 use crate::jj::{by_git, failed, OrFailed};
 use crate::vcs::VcsError;
 use gix::bstr::ByteSlice as _;
-use gix::index::entry::{Flags, Stage};
+use gix::index::entry::{Flags, Mode, Stage};
 use jj_lib::commit::Commit;
 use jj_lib::matchers::{Matcher as _, PrefixMatcher};
 use jj_lib::repo_path::{RepoPath, RepoPathBuf};
@@ -85,7 +86,8 @@ pub(in crate::jj) struct FileSet {
 
 impl FileSet {
     /// Of the checkout `index` is of once it has `gains` and is left with
-    /// `conflicts`. git writes an unresolved file wherever it lies.
+    /// `conflicts`. git writes an unresolved file wherever it lies, and
+    /// leaves a submodule's directory as it stands.
     pub(in crate::jj) fn of(
         repo: &gix::Repository,
         index: &gix::index::File,
@@ -94,7 +96,16 @@ impl FileSet {
     ) -> Result<Self, VcsError> {
         let gained = || gains.keys().chain(conflicts.keys());
         let mut outside = outside(repo, index, gained())?;
-        outside.retain(|path| !conflicts.contains_key(path));
+        for (path, stages) in conflicts {
+            match stages
+                .iter()
+                .flatten()
+                .any(|(mode, _)| *mode == Mode::COMMIT)
+            {
+                true => outside.insert(path.clone()),
+                false => outside.remove(path),
+            };
+        }
         let mut inside = BTreeSet::new();
         if !outside.is_empty() {
             let held = index.entries().iter().map(|e| e.path(index).to_string());
