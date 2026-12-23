@@ -230,6 +230,14 @@ pub(in crate::jj) fn marker_lines(
         Some(head) => index::entries_of(repo, head)?,
         None => index::Entries::new(),
     };
+    let top = repo.workdir().expect("a checkout has files");
+    let mut attributes = repo
+        .attributes_only(
+            &state,
+            gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+        )
+        .or_failed("read attributes")?;
+    let mut filter = attributes.selected_attribute_matches(["filter"]);
     for edit in edits.iter_mut().filter(|e| e.next_commit) {
         let Some((mode, id)) = staged.get(&edit.path) else {
             continue;
@@ -242,18 +250,30 @@ pub(in crate::jj) fn marker_lines(
             None => Vec::new(),
         };
         let had: std::collections::BTreeSet<&[u8]> = before.lines().collect();
-        edit.marker_lines = index::text(repo, *id)?
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| {
-                let run = |mark: &u8| line.iter().take_while(|b| *b == mark).count();
-                b"<=>|"
-                    .iter()
-                    .any(|mark| run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' ')))
-                    && !had.contains(line)
-            })
-            .map(|(n, _)| n as u32 + 1)
-            .collect();
+        let at = attributes
+            .at_entry(edit.path.as_str(), None)
+            .or_failed("read attributes")?;
+        let filtered = at.matching_attributes(&mut filter)
+            && filter
+                .iter_selected()
+                .any(|m| matches!(m.assignment.state, gix::attrs::StateRef::Value(_)));
+        // What a filter stores need not hold the lines the operator wrote.
+        let on_disk = filtered && *mode != Mode::SYMLINK;
+        let text = match on_disk && index::cut_off_by(top, &edit.path).is_none() {
+            true => std::fs::read(top.join(&edit.path)).unwrap_or_default(),
+            false => index::text(repo, *id)?,
+        };
+        edit.marker_lines =
+            text.lines()
+                .enumerate()
+                .filter(|(_, line)| {
+                    let run = |mark: &u8| line.iter().take_while(|b| *b == mark).count();
+                    b"<=>|".iter().any(|mark| {
+                        run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' '))
+                    }) && !had.contains(line)
+                })
+                .map(|(n, _)| n as u32 + 1)
+                .collect();
     }
     Ok(())
 }

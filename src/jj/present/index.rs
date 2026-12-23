@@ -189,9 +189,11 @@ fn outside_flags(outside: &std::collections::BTreeSet<String>, path: &str) -> Fl
     }
 }
 
+pub(in crate::jj) type Version = Option<(Mode, gix::ObjectId)>;
+
 /// The three versions of a conflicted path, as git numbers its stages: the
 /// base, HEAD's side, the other side.
-pub(in crate::jj) type Stages = [Option<(Mode, gix::ObjectId)>; 3];
+pub(in crate::jj) type Stages = [Version; 3];
 
 /// Mark each of `conflicts` unmerged, over whatever the index holds for it.
 pub(in crate::jj) fn mark_unmerged(
@@ -207,7 +209,7 @@ pub(in crate::jj) fn mark_unmerged(
 }
 
 /// Each path the index holds unmerged, with its stages.
-pub(in crate::jj) fn unmerged(index: &File) -> BTreeMap<String, Stages> {
+pub(in crate::jj) fn unmerged(index: &gix::index::State) -> BTreeMap<String, Stages> {
     let mut found: BTreeMap<String, Stages> = BTreeMap::new();
     for entry in index.entries() {
         let at = match entry.stage() {
@@ -309,9 +311,9 @@ pub(in crate::jj) fn write_tree(
 }
 
 /// What each path is to hold; `None` for nothing.
-pub(in crate::jj) type Changes = BTreeMap<String, Option<(Mode, gix::ObjectId)>>;
+pub(in crate::jj) type Changes = BTreeMap<String, Version>;
 
-pub(in crate::jj) fn set(entries: &mut Entries, path: &str, to: Option<(Mode, gix::ObjectId)>) {
+pub(in crate::jj) fn set(entries: &mut Entries, path: &str, to: Version) {
     match to {
         Some(entry) => entries.insert(path.to_owned(), entry),
         None => entries.remove(path),
@@ -335,6 +337,19 @@ pub(in crate::jj) fn changed_tree(
         }
     }
     Ok(tree.write().or_failed("write a tree")?.detach())
+}
+
+pub(in crate::jj) fn is_directory(
+    repo: &gix::Repository,
+    tree: gix::ObjectId,
+    path: &str,
+) -> Result<bool, VcsError> {
+    let found = repo
+        .find_tree(tree)
+        .or_failed("read a tree")?
+        .lookup_entry_by_path(path)
+        .or_failed("read a tree")?;
+    Ok(found.is_some_and(|entry| entry.mode().is_tree()))
 }
 
 fn kind_of(path: &str, mode: Mode) -> Result<gix::objs::tree::EntryKind, VcsError> {

@@ -139,7 +139,9 @@ pub(super) fn registered(repo: &gix::Repository) -> Result<Vec<Registered>, VcsE
         let holds = head::symbolic(&text);
         Registered {
             at: CommitId::parse(&text).ok(),
-            holds: holds.or_else(|| stops::rebasing(&private).filter(|_| !gone)),
+            holds: holds
+                .or_else(|| stops::rebasing(&private).filter(|_| !gone))
+                .or_else(|| held_by_a_stop_jj_ended(&dir)),
             gone,
             home,
             private_dir: Some(private),
@@ -166,6 +168,11 @@ pub(super) fn registered(repo: &gix::Repository) -> Result<Vec<Registered>, VcsE
             .map(|(dir, private)| one(dir, private, false)),
     );
     Ok(found)
+}
+
+fn held_by_a_stop_jj_ended(dir: &Path) -> Option<RawRefName> {
+    let state = super::integrate::ended_by_jj(&gix_at(dir).ok()?).ok()??;
+    state.branch().cloned()
 }
 
 pub(super) fn holders(
@@ -608,6 +615,8 @@ impl StoreOps for JjStore {
         if from.is_some() {
             self.refuse_held(&branch)?;
         }
+        let git = gix_at(&self.common_dir)?;
+        super::engine::refuse_conflicted(&git, branch.as_str(), from.as_ref(), &to)?;
         self.session()?.move_refs(
             "rwv: move a branch",
             &[RefMove::branch(&branch, from.as_ref(), Some(&to))],
@@ -895,10 +904,12 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 let tip = head::tip(&repo, &format!("{HEADS}{name}"))?;
                 let (origin, moves) = match &tip {
                     Some(_) => (RefOrigin::Adopted, Vec::new()),
-                    None => (
-                        RefOrigin::Authored,
-                        vec![RefMove::branch(&name, None, Some(found.start().id()))],
-                    ),
+                    None => {
+                        let start = found.start().id();
+                        super::engine::refuse_conflicted(&repo, name.as_str(), None, start)?;
+                        let birth = RefMove::branch(&name, None, Some(start));
+                        (RefOrigin::Authored, vec![birth])
+                    }
                 };
                 let tip = Some(tip.unwrap_or_else(|| found.start().id().clone()));
                 (On::Branch { name, tip }, moves, Some(origin))

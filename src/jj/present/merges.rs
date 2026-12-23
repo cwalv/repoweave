@@ -2,24 +2,77 @@
 //! driver or none, binary content, and a file renamed on one side. gix, which
 //! jj-lib already carries, makes them in-process.
 
-use super::index::Stages;
+use super::index::{self, Stages};
 use crate::jj::{oid, OrFailed};
 use crate::vcs::{CommitId, VcsError};
 use gix::index::entry::Mode;
 use gix::merge::blob::builtin_driver::text::Labels;
 use gix::merge::blob::platform::{builtin_merge::Pick, DriverChoice, ResourceRef};
 use gix::merge::blob::{BuiltinDriver, Platform, Resolution, ResourceKind};
-use gix::merge::plumbing::tree::{Options, TreatAsUnresolved};
+use gix::merge::plumbing::tree::{apply_index_entries::RemovalMode, Options, TreatAsUnresolved};
+use jj_lib::conflicts::{choose_materialized_conflict_marker_len, MIN_CONFLICT_MARKER_LEN};
+use jj_lib::files::{merge_hunks, MergeOptions, MergeResult};
+use jj_lib::merge::Merge;
+use std::collections::BTreeMap;
 
 const WHAT: &str = "merge as git does";
 
 type Entry = (Mode, gix::ObjectId);
 
-/// The file git leaves where it stops, and what it calls the conflict.
+/// The file git leaves where it stops, if any, and what it calls the conflict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::jj) struct Left {
-    pub(in crate::jj) file: Entry,
+    pub(in crate::jj) file: Option<Entry>,
     pub(in crate::jj) kind: &'static str,
+}
+
+/// Where git stops.
+#[derive(Debug, Clone)]
+pub(in crate::jj) struct Stop {
+    /// Holds each path that is not in conflict as git merges it.
+    pub(in crate::jj) tree: gix::ObjectId,
+    pub(in crate::jj) stages: BTreeMap<String, Stages>,
+    /// What stands at a path in conflict where it is not what jj writes there.
+    pub(in crate::jj) left: BTreeMap<String, Left>,
+}
+
+/// What git calls a conflict of these versions.
+pub(in crate::jj) fn kind(
+    git: &gix::Repository,
+    stages @ [_, ours, theirs]: &Stages,
+) -> Result<&'static str, VcsError> {
+    if ours.is_none() || theirs.is_none() {
+        return Ok("modify/delete");
+    }
+    let held = || stages.iter().flatten();
+    if !held().all(|(mode, _)| is_regular(*mode)) {
+        return Ok("distinct types");
+    }
+    for (_, id) in held() {
+        if is_binary(&index::text(git, *id)?) {
+            return Ok("binary");
+        }
+    }
+    Ok("contents")
+}
+
+/// Whether what jj writes for a conflict in contents is what git's own tools
+/// read: jj lengthens its markers beside a line that looks like one, and
+/// writes none where it can merge.
+pub(in crate::jj) fn reads_as_gits(
+    git: &gix::Repository,
+    stages: &Stages,
+    options: &MergeOptions,
+) -> Result<bool, VcsError> {
+    let [base, ours, theirs] = stages.map(|side| match side {
+        Some((_, id)) => index::text(git, id),
+        None => Ok(Vec::new()),
+    });
+    let texts = Merge::from_vec(vec![ours?, base?, theirs?]);
+    Ok(
+        choose_materialized_conflict_marker_len(&texts) == MIN_CONFLICT_MARKER_LEN
+            && matches!(merge_hunks(&texts, options), MergeResult::Conflict(_)),
+    )
 }
 
 pub(in crate::jj) enum Merged {
@@ -186,26 +239,33 @@ impl<'r> Merger<'r> {
         let file = (mode, id);
         Ok(Some(match clean && modes_agree {
             true => Merged::Clean(file),
-            false => Merged::Stopped(Left { file, kind }),
+            false => Merged::Stopped(Left {
+                file: Some(file),
+                kind,
+            }),
         }))
     }
 
-    /// The tree of `theirs` merged into `ours` from `base`; `None` where git
-    /// would stop too.
+    /// The tree of `theirs` merged into `ours` from `base`, and the versions
+    /// of each path git stops on, what it leaves there in the tree.
     pub(in crate::jj) fn trees(
         &mut self,
-        base: gix::ObjectId,
-        ours: gix::ObjectId,
-        theirs: gix::ObjectId,
-    ) -> Result<Option<gix::ObjectId>, VcsError> {
+        [base, ours, theirs]: [gix::ObjectId; 3],
+        [our_label, base_label, their_label]: [&str; 3],
+    ) -> Result<(gix::ObjectId, BTreeMap<String, Stages>), VcsError> {
         use gix::objs::Write as _;
         let git = self.git;
         let mut diffs = git.diff_resource_cache_for_tree_diff().or_failed(WHAT)?;
+        let labels = Labels {
+            ancestor: Some(base_label.into()),
+            current: Some(our_label.into()),
+            other: Some(their_label.into()),
+        };
         let mut merged = gix::merge::plumbing::tree(
             &base,
             &ours,
             &theirs,
-            Labels::default(),
+            labels,
             git,
             |text| git.write_buf(gix::objs::Kind::Blob, text),
             &mut Default::default(),
@@ -214,13 +274,13 @@ impl<'r> Merger<'r> {
             self.options.clone(),
         )
         .or_failed(WHAT)?;
-        if merged.has_unresolved_conflicts(TreatAsUnresolved::git()) {
-            return Ok(None);
+        let tree = merged.tree.write(|tree| git.write(tree)).or_failed(WHAT)?;
+        let how = TreatAsUnresolved::git();
+        if !merged.has_unresolved_conflicts(how) {
+            return Ok((tree, BTreeMap::new()));
         }
-        merged
-            .tree
-            .write(|tree| git.write(tree))
-            .map(Some)
-            .or_failed(WHAT)
+        let mut state = git.index_from_tree(&tree).or_failed(WHAT)?;
+        merged.index_changed_after_applying_conflicts(&mut state, how, RemovalMode::Prune);
+        Ok((tree, index::unmerged(&state)))
     }
 }

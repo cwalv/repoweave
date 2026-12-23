@@ -1,6 +1,6 @@
 //! One checkout: read through git's own files, moved through jj.
 
-use super::engine::{Session, Settle};
+use super::engine::{self, Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
@@ -131,7 +131,10 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
     let git_dir = repo.git_dir();
     let on = head::on(&repo)?;
     let stop = stops::read(git_dir)?;
-    let replaying = stop.as_ref().is_some_and(|s| s.kind == StoppedKind::Replay);
+    let by_jj = integrate::ended_by_jj(&repo)?;
+    let kind = stop.as_ref().map(|s| s.kind);
+    let kind = kind.or_else(|| by_jj.as_ref().map(|state| state.kind()));
+    let replaying = kind == Some(StoppedKind::Replay);
     let mut edits = status::edits(&repo, on.commit(), replaying)?;
     let stopped = stop.map(|stop| {
         let ours = integrate::read_state(git_dir).filter(|state| state.is(&stop));
@@ -145,6 +148,19 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
             cut_short: false,
             at: stop.at,
         }
+    });
+    let stopped = stopped.or_else(|| {
+        let state = by_jj?;
+        Some(Stopped {
+            kind: state.kind(),
+            label: state.label().to_owned(),
+            moves_when_done: state.branch().cloned(),
+            at: state.stood.map(|stood| stood.at),
+            vcs_said: state.said,
+            record: Some(state.key),
+            hold: None,
+            cut_short: false,
+        })
     });
     let stopped = match stopped {
         Some(stopped) => Some(stopped),
@@ -474,6 +490,11 @@ impl JjCheckout {
             BringTo::Rewritten { .. } => "rwv: rewritten",
             BringTo::TakeFilesAsEdits => "rwv: take the files as edits",
         };
+        for m in &settle.moves {
+            if let (Some(to), Some(branch)) = (&m.to, m.name.strip_prefix(head::HEADS)) {
+                engine::refuse_conflicted(&repo, branch, m.from.as_ref(), to)?;
+            }
+        }
         let rewrites = matches!(plan.to, BringTo::Rewritten { .. });
         let outcome = Outcome::Brought {
             stands_on: target.clone(),
@@ -689,7 +710,11 @@ impl CheckoutOps for JjCheckout {
         {
             return Ok(None);
         }
-        head::on(&gix_at(&self.dir)?).map(Some)
+        let git = gix_at(&self.dir)?;
+        if integrate::ended_by_jj(&git)?.is_some() {
+            return Ok(None);
+        }
+        head::on(&git).map(Some)
     }
 
     fn files_stand_at_head(&self) -> Result<bool, VcsError> {
@@ -1005,7 +1030,7 @@ impl CheckoutOps for JjCheckout {
         let carry = StoppedKind::Carry;
         match seen.stopped.as_ref().is_some_and(|s| s.kind == carry) {
             true => self.resume_carry(seen),
-            false => integrate::resume(self.at()?, seen),
+            false => integrate::resume(self.at()?, seen, &mut |said| eprintln!("{said}")),
         }
     }
 

@@ -105,6 +105,12 @@ fn write_down(git_dir: &Path, writing: &Writing) -> Result<(), VcsError> {
     crate::durable_file::replace(&file_in(git_dir), &bytes).or_failed("write a move down")
 }
 
+/// The write of a checkout's whole state that is not done.
+pub(super) fn whole_standing(git_dir: &Path) -> Option<WholeWrite> {
+    let bytes = std::fs::read(file_in(git_dir)).ok()?;
+    serde_json::from_slice::<Writing>(&bytes).ok()?.whole
+}
+
 pub(super) fn end(git_dir: &Path) {
     let _ = std::fs::remove_file(file_in(git_dir));
 }

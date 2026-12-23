@@ -13,8 +13,8 @@ use crate::op_state::OpId;
 use crate::vcs::{
     BackupKept, BackupName, BackupRead, BackupReading, BackupRestore, BackupVersion, BackupWitness,
     BringTo, Brought, Checkout, CommitId, ConflictKind, DestroyProof, DiscardOutcome, EditsOutcome,
-    EditsPolicy, HeldWhy, Hold, LeftWhy, On, Outcome, RawRefName, RecordKey, RecordRelease,
-    RestorePointMark, Resumed, Standing, Vcs, VcsError, Version, Why,
+    EditsPolicy, HeldState, HeldWhy, Hold, LeftWhy, On, Operation, Outcome, RawRefName, RecordKey,
+    RecordRelease, RestorePointMark, Resumed, Standing, Vcs, VcsError, Version, Why,
 };
 use std::path::{Path, PathBuf};
 
@@ -592,6 +592,29 @@ fn a_cut_short_carry_over_a_later_edit_is_put_back_and_keeps_the_edit() {
     );
     assert!(!f.seat.join(".git/rwv-jj-writing").exists());
     assert!(f.records().is_empty());
+}
+
+#[test]
+fn a_restore_point_a_killed_carry_names_is_not_dropped_from_another_checkout() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[0];
+    edit(&f.seat);
+    f.move_with(moved);
+    killed(&f);
+    let other = JjVcs.open(&f.other).unwrap();
+    let store = other.store();
+    let backup = store.view().unwrap().kept.backups.pop().unwrap();
+    let witness = BackupWitness::listed(store.id().clone(), backup);
+    let consent = Some(DroppingKeptVersionsConsent::granted());
+    let refused = DestroyProof::named_backup(&JjVcs, &f.other, witness, consent).unwrap();
+    assert!(
+        matches!(
+            &refused,
+            Err(BackupKept::Held(by))
+                if by.state == HeldState::Interrupted(Operation::Carry)
+        ),
+        "{refused:?}"
+    );
 }
 
 #[test]

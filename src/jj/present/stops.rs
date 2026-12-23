@@ -169,6 +169,31 @@ impl Recorded {
         record.push_str(&format!("{was} {stands}\n"));
     }
 
+    /// Where the replay onto `onto` stands, and the steps of its plan from the
+    /// first pick not recorded on; `None` where the files do not say.
+    pub(in crate::jj) fn position(
+        &self,
+        git: &gix::Repository,
+        onto: &CommitId,
+    ) -> Result<Option<(CommitId, Vec<Step>)>, VcsError> {
+        let pairs = self.record.as_deref().and_then(replay::pairs);
+        let (Some(mut pairs), Some(plan)) = (pairs, &self.plan) else {
+            return Ok(None);
+        };
+        let mut steps = steps_in(git, git.git_dir(), plan)?;
+        let is_pick = |step: &Step, of: &CommitId| matches!(step, Step::Pick(p) if p.commit == *of);
+        let (stands, done) = match pairs.pop() {
+            None => (onto.clone(), 0),
+            Some((was, now)) => match steps.iter().position(|step| is_pick(step, &was)) {
+                Some(n) => (now, n + 1),
+                None => return Ok(None),
+            },
+        };
+        steps.drain(..done);
+        let next = steps.iter().position(|step| matches!(step, Step::Pick(_)));
+        Ok(next.map(|n| (stands, steps.split_off(n))))
+    }
+
     /// Each commit recorded that was not dropped, and what it became.
     pub(in crate::jj) fn rewritten(&self, onto: &CommitId) -> Vec<(CommitId, CommitId)> {
         let mut kept: Vec<(CommitId, CommitId)> = Vec::new();
@@ -283,8 +308,12 @@ pub(in crate::jj) fn write_replay(git_dir: &Path, stop: &ReplayStop<'_>) -> Resu
 pub(in crate::jj) fn todo(git: &gix::Repository, dir: &Path) -> Result<Vec<Step>, VcsError> {
     let list = git.git_dir().join("rebase-merge").join("git-rebase-todo");
     let text = std::fs::read(list).unwrap_or_default();
+    steps_in(git, dir, &String::from_utf8_lossy(&text))
+}
+
+fn steps_in(git: &gix::Repository, dir: &Path, list: &str) -> Result<Vec<Step>, VcsError> {
     let mut steps = Vec::new();
-    for line in String::from_utf8_lossy(&text).lines().map(str::trim) {
+    for line in list.lines().map(str::trim) {
         let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         let rest = rest.trim_start();
         match word {

@@ -257,6 +257,15 @@ pub(in crate::jj) fn last_brought_to(git_dir: &Path) -> Option<CommitId> {
         .find(|id| !id.as_str().bytes().all(|b| b == b'0'))
 }
 
+/// What the log says of HEAD's last move that no commit made there was.
+pub(in crate::jj) fn last_move(git_dir: &Path) -> Option<String> {
+    log_lines(git_dir)
+        .iter()
+        .rev()
+        .filter_map(|line| Some(line.split_once('\t')?.1.to_owned()))
+        .find(|message| !message.starts_with("commit"))
+}
+
 /// The branch the checkout last switched away from, as `@{-1}` reads it.
 pub(in crate::jj) fn left(git_dir: &Path) -> Option<RawRefName> {
     log_lines(git_dir)

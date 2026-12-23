@@ -12,7 +12,7 @@ use crate::jj::integrate::At;
 use crate::jj::present::head::{self, RefMove};
 use crate::jj::records::{self, Stored};
 use crate::jj::{gix_at, pending};
-use crate::vcs::{BackupName, CommitId, On, RawRefName, RecordKey, VcsError};
+use crate::vcs::{BackupName, CommitId, On, Operation, RawRefName, RecordKey, VcsError};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,6 +59,30 @@ pub(super) struct WholeEnd {
 }
 
 impl WholeWrite {
+    pub(super) fn operation(&self) -> Operation {
+        match self.then {
+            Then::Carried { .. } => Operation::Carry,
+            Then::SetAside { .. } => Operation::SetAside,
+            Then::Restored { .. } => Operation::RestoreBackup,
+        }
+    }
+
+    /// Whether finishing this write reads or names the restore point `name`,
+    /// now at `tip`.
+    pub(super) fn needs(&self, name: &str, tip: Option<&CommitId>) -> bool {
+        let names = |backup: &BackupRef| backup.name == name;
+        let then = match &self.then {
+            Then::Carried { carries, .. } => carries.iter().any(|carry| {
+                names(&carry.backup) || carry.finish_backup.as_ref().is_some_and(names)
+            }),
+            Then::SetAside { backup, .. } => names(backup),
+            Then::Restored {
+                backup, taken_back, ..
+            } => names(backup) || taken_back.as_deref() == Some(name),
+        };
+        then || tip == Some(&self.kept) || tip == Some(&self.target)
+    }
+
     /// Write the files and the index; `None` where something changed since it
     /// was kept, and what was written is put back. A restore leaves such a
     /// path as it stands and writes the rest.

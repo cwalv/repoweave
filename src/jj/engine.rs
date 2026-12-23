@@ -1,10 +1,10 @@
 //! One jj session on a checkout: jj's state brought up to what git did since,
 //! one transaction, and the checkout brought to what the transaction made.
 
-use super::present::merges::Left;
-use super::present::{config, converting, dotjj, head, index, sparse, unsupported};
+use super::present::merges::Stop;
+use super::present::{config, converting, dotjj, head, index, sparse, stops, unsupported};
 use super::records::Stored;
-use super::{failed, gix_at, refit, OrFailed};
+use super::{commit_id, failed, gix_at, oid, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
 use jj_lib::backend::{MillisSinceEpoch, Signature, Timestamp, TreeValue};
 use jj_lib::commit::Commit;
@@ -30,7 +30,6 @@ use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
 use pollster::FutureExt as _;
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -64,8 +63,8 @@ pub(super) struct Settle {
     /// copy is that commit itself, so jj's own rule for HEAD, the first parent
     /// of the working copy, is git's for a stop.
     pub(super) files: Option<Commit>,
-    /// What stands at a path in conflict where it is not what jj writes there.
-    pub(super) left: BTreeMap<String, Left>,
+    /// Where git stops, for `files` in conflict.
+    pub(super) stop: Option<Stop>,
     /// The commit the files were last brought to, where HEAD's branch moved
     /// on without them.
     pub(super) files_at: Option<CommitId>,
@@ -80,7 +79,7 @@ impl Settle {
             moves: Vec::new(),
             message: None,
             files: None,
-            left: BTreeMap::new(),
+            stop: None,
             files_at: None,
             leaves: Vec::new(),
         }
@@ -263,11 +262,12 @@ impl Session {
             Some(wc) => self.commit_by(tx.repo(), wc)?.parent_ids().to_vec(),
             None => Vec::new(),
         };
+        let left_stop = self.left_stop(tx.repo(), wc.as_ref(), stands_on.as_ref())?;
         let on_root = stands_on.is_none() && parents.is_empty();
         let moved = match &stands_on {
             Some(at) => parents.first() != Some(at),
             None => on_root,
-        };
+        } || left_stop.is_some();
         let mut replaced = None;
         if moved {
             let at = match &stands_on {
@@ -285,6 +285,9 @@ impl Session {
             .rebase_descendants()
             .block_on()
             .or_failed("take in git's refs")?;
+        for copy in &left_stop {
+            hide(tx.repo_mut(), copy);
+        }
         if tx.repo().has_changes() {
             self.repo = tx
                 .commit(TAKE_IN)
@@ -308,6 +311,47 @@ impl Session {
                 .or_failed("stand jj where git stands")?;
         }
         self.snapshot()
+    }
+
+    /// Whether `wc` is the commit a stop put in jj, as a snapshot may have
+    /// rewritten it: its change, on its parent.
+    fn is_copy_of_a_stop(&self, wc: &Commit) -> Result<bool, VcsError> {
+        let state = super::integrate::read_state(self.git.git_dir());
+        let Some(stood) = state.and_then(|state| state.stood) else {
+            return Ok(false);
+        };
+        let copy = self.commit(&stood.copy)?;
+        Ok(wc.change_id() == copy.change_id() && wc.parent_ids() == copy.parent_ids())
+    }
+
+    fn hide_copy_of_a_stop(
+        &self,
+        repo: &mut jj_lib::repo::MutableRepo,
+        wc: &Commit,
+    ) -> Result<(), VcsError> {
+        if self.is_copy_of_a_stop(wc)? {
+            hide(repo, wc.id());
+        }
+        Ok(())
+    }
+
+    /// The working copy `wc`, where it is a stop's copy and the stop ended
+    /// outside rwv: git's files of it are gone, or HEAD is on another commit.
+    fn left_stop(
+        &self,
+        repo: &dyn Repo,
+        wc: Option<&JjId>,
+        head: Option<&JjId>,
+    ) -> Result<Option<JjId>, VcsError> {
+        let Some(wc) = wc else {
+            return Ok(None);
+        };
+        let wc = self.commit_by(repo, wc)?;
+        let stands = stops::kind(self.git.git_dir()).is_some() && wc.parent_ids().first() == head;
+        Ok(match !stands && self.is_copy_of_a_stop(&wc)? {
+            true => Some(wc.id().clone()),
+            false => None,
+        })
     }
 
     pub(super) fn commit_by(&self, repo: &dyn Repo, id: &JjId) -> Result<Commit, VcsError> {
@@ -507,6 +551,7 @@ impl Session {
         for left in &settle.leaves {
             hide(repo, &jj_id(left));
         }
+        self.hide_copy_of_a_stop(repo, &before)?;
         git::export_refs(repo).or_failed("settle jj's view")?;
 
         let moves_in_place = settle.to.branch().is_some() && settle.to.branch() == was.branch();
@@ -537,18 +582,24 @@ impl Session {
         }
         sparse::take_back(self.git.workdir().expect("a checkout has files"), &outside)?;
         self.git = gix_at(&self.dir)?;
-        super::checkout::leave(&self.git, &self.dir, &settle.left)?;
         match &settle.files {
             None => index::bring(
                 &self.git,
                 &index_from,
                 &index_entries(&self.git, settle.to.commit())?,
             ),
-            Some(files) => {
-                let (merged, conflicts) = split(&self.git, &files.tree(), self.repo.as_ref())?;
-                index::reset(&self.git, &merged)?;
-                index::mark_unmerged(&self.git, &conflicts)
-            }
+            Some(files) => match &settle.stop {
+                None => index::reset(
+                    &self.git,
+                    &split(&self.git, &files.tree(), self.repo.as_ref())?.0,
+                ),
+                Some(stop) => {
+                    super::checkout::leave(&self.git, &self.dir, &stop.left)?;
+                    let merged = index::entries_of_tree(&self.git, stop.tree)?;
+                    index::reset(&self.git, &merged)?;
+                    index::mark_unmerged(&self.git, &stop.stages)
+                }
+            },
         }
     }
 
@@ -780,6 +831,38 @@ impl Session {
         repo.set_git_ref_target(m.name.as_str().as_ref(), target);
         Ok(())
     }
+}
+
+/// Refuse to put `to` on `branch`, now at `from`, where a commit that brings
+/// is in conflict in jj: git reads its tree as jj's own `.jjconflict-*`
+/// directories.
+pub(super) fn refuse_conflicted(
+    git: &gix::Repository,
+    branch: &str,
+    from: Option<&CommitId>,
+    to: &CommitId,
+) -> Result<(), VcsError> {
+    let mut brought = vec![oid(to)];
+    if let Some(from) = from {
+        let walk = git.rev_walk([oid(to)]).with_hidden([oid(from)]).all();
+        brought = walk
+            .or_failed("walk history")?
+            .map(|info| info.map(|info| info.id))
+            .collect::<Result<_, _>>()
+            .or_failed("walk history")?;
+    }
+    for id in brought {
+        let commit = git.find_commit(id).or_failed("read a commit")?;
+        let read = commit.decode().or_failed("read a commit")?;
+        if read.extra_headers().find("jj:trees").is_some() {
+            return Err(failed(
+                format!("put {} on {branch}", commit_id(id).short()),
+                "jj holds it in conflict; resolve it, and put the resolution into it with \
+                 `jj squash`",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn read_files(

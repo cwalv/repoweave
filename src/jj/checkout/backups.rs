@@ -54,6 +54,16 @@ pub(in crate::jj) fn guard(
 ) -> Result<Vec<BackupGuard>, VcsError> {
     let mut held: Vec<(String, BackupHeld)> = Vec::new();
     for (dir, private_dir) in checkouts(repo.common_dir()) {
+        if let Some(whole) = pending::whole_standing(&private_dir) {
+            for name in names {
+                let tip = head::tip(repo, &ref_of(name.as_str()))?;
+                if whole.needs(name.as_str(), tip.as_ref()) {
+                    let state = HeldState::Interrupted(whole.operation());
+                    let by = dir.clone();
+                    held.push((name.as_str().to_owned(), BackupHeld { by, state }));
+                }
+            }
+        }
         let Some(record) = checkout_record::read(&private_dir)? else {
             continue;
         };

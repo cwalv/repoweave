@@ -15,7 +15,7 @@ use crate::git::shared::restore_backup::{checkouts, put, Blob, Rec, State};
 use crate::git::shared::{seam_conflict_kind, BackupRef, DERIVED_CONTENT_DRIVER_NAME};
 use crate::jj::engine::{self, Session};
 use crate::jj::integrate::{paths_with_driver, resolve_derived, AsGit, At, Side};
-use crate::jj::present::merges::{is_binary, is_regular, Left};
+use crate::jj::present::merges::Left;
 use crate::jj::present::{head, index, status};
 use crate::jj::{failed, gix_at, oid, pending, records, OrFailed};
 use crate::vcs::{
@@ -108,24 +108,30 @@ pub(super) fn merge_onto(
     ]))
     .block_on()
     .or_failed("carry the edits")?;
-    let AsGit { tree, left, said } = resolve_derived(
+    let AsGit { tree, stop, said } = resolve_derived(
         session,
         merged,
         (&base, &ours, &theirs),
         declared_in,
         |driver| (driver == DERIVED_CONTENT_DRIVER_NAME).then_some(Side::Ours),
     )?;
-    let (mut files, conflicts) = engine::split(git, &tree, session.repo.as_ref())?;
+    let (files, conflicts, left) = match stop {
+        Some(stop) => (stop.tree, stop.stages, stop.left),
+        None => (
+            engine::tree_id(&tree).expect("a clean merge is one tree"),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        ),
+    };
+    let mut files = index::entries_of_tree(git, files)?;
     let mut stages = BTreeMap::new();
     let mut conflict_types = BTreeMap::new();
     for (path, sides) in conflicts {
         let (file, kind) = match left.get(&path) {
-            Some(Left { file, kind }) => (Some(*file), *kind),
-            None => conflicted(session, &sides, labels)?,
+            Some(Left { file, kind }) => (*file, *kind),
+            None => (Some(in_text(session, &sides, labels)?), "contents"),
         };
-        if let Some(entry) = file {
-            files.insert(path.clone(), entry);
-        }
+        index::set(&mut files, &path, file);
         conflict_types.insert(path.clone(), vec![format!("CONFLICT ({kind})")]);
         let staged = (1u8..)
             .zip(sides)
@@ -144,37 +150,20 @@ pub(super) fn merge_onto(
     })
 }
 
-/// The file a conflict leaves, and what git calls such a conflict: markers
-/// for text both sides hold, else the branch's version, or the edit where the
-/// branch has none.
-fn conflicted(
+/// The file a conflict of two texts leaves.
+fn in_text(
     session: &Session,
     [base, ours, theirs]: &index::Stages,
     [ours_label, base_label, theirs_label]: [&str; 3],
-) -> Result<(Option<(Mode, gix::ObjectId)>, &'static str), VcsError> {
-    let (Some(our), Some(their)) = (ours, theirs) else {
-        return Ok((ours.or(*theirs), "modify/delete"));
-    };
-    if ![Some(*our), Some(*their), *base]
-        .iter()
-        .flatten()
-        .all(|(mode, _)| is_regular(*mode))
-    {
-        return Ok((Some(*our), "distinct types"));
-    }
+) -> Result<(Mode, gix::ObjectId), VcsError> {
     let git = &session.git;
-    let sides = [
-        index::text(git, our.1)?,
-        base.map(|(_, id)| index::text(git, id))
-            .transpose()?
-            .unwrap_or_default(),
-        index::text(git, their.1)?,
-    ];
-    if sides.iter().any(|text| is_binary(text)) {
-        return Ok((Some(*our), "binary"));
-    }
+    let text = |side: &Option<(Mode, gix::ObjectId)>| match side {
+        Some((_, id)) => index::text(git, *id),
+        None => Ok(Vec::new()),
+    };
+    let sides = vec![text(ours)?, text(base)?, text(theirs)?];
     let text = materialize_merge_result_to_bytes(
-        &Merge::from_vec(sides.to_vec()),
+        &Merge::from_vec(sides),
         &ConflictLabels::from_vec(
             [ours_label, base_label, theirs_label]
                 .map(str::to_owned)
@@ -186,12 +175,13 @@ fn conflicted(
             merge: session.repo.store().merge_options().clone(),
         },
     );
-    let mode = match base {
-        Some((mode, _)) if *mode == our.0 => their.0,
-        _ => our.0,
+    let mode = |side: &Option<(Mode, gix::ObjectId)>| side.map(|(mode, _)| mode);
+    let mode = match mode(base) == mode(ours) {
+        true => mode(theirs),
+        false => mode(ours),
     };
     let id = git.write_blob(&text).or_failed("store a conflict")?;
-    Ok((Some((mode, id.detach())), "contents"))
+    Ok((mode.unwrap_or(Mode::FILE), id.detach()))
 }
 
 /// Another checkout of the store that has `branch` out, or is replaying or
@@ -478,7 +468,7 @@ pub(super) fn read_plan(git: &gix::Repository, plan: &CommitId) -> Result<ReadPl
 /// What each carry did, from its plan and what stands conflicted now.
 pub(in crate::jj) fn report(dir: &Path, carries: &[CarryDone]) -> Result<Vec<Carried>, VcsError> {
     let git = gix_at(dir)?;
-    let unmerged = index::unmerged(&index::open(&git)?);
+    let unmerged = index::unmerged(&*index::open(&git)?);
     carries
         .iter()
         .map(|done| {
@@ -553,7 +543,9 @@ pub(super) fn stand_on(
         Some(tip) => match in_use_elsewhere(at, branch) {
             Some(dir) => StoredHold::BranchElsewhere(dir),
             None if tip == *onto => return Ok(Onward::Done),
-            None if index::unmerged(&index::open(&repo)?).is_empty() => return Ok(Onward::MovedOn),
+            None if index::unmerged(&*index::open(&repo)?).is_empty() => {
+                return Ok(Onward::MovedOn)
+            }
             None => StoredHold::ConflictsBeforeMovingOn { to: tip },
         },
     };

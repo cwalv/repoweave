@@ -567,9 +567,16 @@ impl History for JjHistory {
         derived: &DerivedContentPolicy,
     ) -> Result<Merged, VcsError> {
         let session = Session::open(&engine::home_of(&self.repo()?)?)?;
-        let tree = integrate::merged_tree(&session, ours, theirs, derived)?.tree;
-        let (mut merged, conflicts) = engine::split(&session.git, &tree, session.repo.as_ref())?;
-        for (path, [_, ours, theirs]) in &conflicts {
+        let made = integrate::merged_tree(&session, ours, theirs, derived)?;
+        let (tree, stages) = match made.stop {
+            Some(stop) => (stop.tree, stop.stages),
+            None => (
+                engine::tree_id(&made.tree).expect("a clean merge is one tree"),
+                Default::default(),
+            ),
+        };
+        let mut merged = index::entries_of_tree(&session.git, tree)?;
+        for (path, [_, ours, theirs]) in &stages {
             if let Some(entry) = ours.or(*theirs) {
                 merged.insert(path.clone(), entry);
             }
@@ -577,7 +584,7 @@ impl History for JjHistory {
         let tree = index::write_tree(&session.git, &merged)?;
         Ok(Merged {
             tree: TreeId::from_object_name(&tree.to_hex().to_string()),
-            conflicts: conflicts.into_keys().collect(),
+            conflicts: stages.into_keys().collect(),
             vcs_said: String::new(),
         })
     }

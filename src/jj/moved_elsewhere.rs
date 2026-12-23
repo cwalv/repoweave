@@ -16,7 +16,7 @@ use pollster::FutureExt as _;
 use std::path::Path;
 
 /// What jj-lib logs in git's reflogs for each ref it moves.
-const EXPORTED: &str = "export from jj";
+pub(super) const EXPORTED: &str = "export from jj";
 
 struct LogLine {
     from: CommitId,
@@ -140,7 +140,7 @@ pub(super) fn branch_let_go(dir: &Path) -> Result<Option<RawRefName>, VcsError> 
     }
 }
 
-fn conflicts_of(tree: &MergedTree) -> Vec<String> {
+pub(super) fn conflicts_of(tree: &MergedTree) -> Vec<String> {
     use futures::StreamExt as _;
     let mut found = Vec::new();
     let mut conflicts = tree.conflicts();

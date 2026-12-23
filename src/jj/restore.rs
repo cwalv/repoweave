@@ -345,6 +345,10 @@ fn put_back(
         let at = dir.join(path);
         let _ = std::fs::remove_file(&at).or_else(|_| std::fs::remove_dir_all(&at));
     }
+    let stopped_on = match (&now.on, &now.stopped) {
+        (On::Detached { at }, Some(_)) => Some(at.clone()),
+        _ => None,
+    };
     let mut session = Session::open(dir)?;
     session.discard_edits()?;
     stops::clear(git.git_dir())?;
@@ -354,7 +358,11 @@ fn put_back(
         tx,
         "rwv: abort",
         Settle {
-            leaves: moved.iter().map(|(_, tip)| tip.clone()).collect(),
+            leaves: moved
+                .iter()
+                .map(|(_, tip)| tip.clone())
+                .chain(stopped_on)
+                .collect(),
             moves: moved.into_iter().map(|(m, _)| m).collect(),
             message: Some(format!("reset: moving to {to}")),
             ..Settle::at(saved)

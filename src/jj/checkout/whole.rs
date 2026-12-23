@@ -449,8 +449,14 @@ pub(in crate::jj) fn leave(
     }
     let mut converter = Converter::of_checkout(repo)?;
     for (path, Left { file, .. }) in left {
-        if index::cut_off_by(dir, path).is_none() {
-            write_file(repo, &mut converter, &dir.join(path), path, file.0, file.1)?;
+        if index::cut_off_by(dir, path).is_some() {
+            continue;
+        }
+        match file {
+            Some((mode, id)) => {
+                write_file(repo, &mut converter, &dir.join(path), path, *mode, *id)?
+            }
+            None => remove_file(dir, path)?,
         }
     }
     Ok(())
