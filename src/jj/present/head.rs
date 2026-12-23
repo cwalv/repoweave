@@ -8,7 +8,7 @@ use crate::vcs::{CommitId, On, RawRefName, VcsError, Why};
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use gix::refs::{FullName, Target};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(in crate::jj) const HEADS: &str = "refs/heads/";
 
@@ -93,7 +93,19 @@ pub(in crate::jj) fn move_refs(
             true => VcsError::refused(dir, Why::Moved),
             false => failed("move a ref", anyhow::Error::from(e)),
         }
-    })
+    })?;
+    let of_head = moves
+        .iter()
+        .find(|m| on.as_ref() == Some(&m.name) && m.to.is_some() && m.from != m.to);
+    match of_head.filter(|_| makes_no_log(&repo)) {
+        Some(m) => log_head(&repo, m.from.as_ref(), m.to.as_ref(), message),
+        None => Ok(()),
+    }
+}
+
+/// gix then writes to no log at all, where git still adds to one that exists.
+fn makes_no_log(repo: &gix::Repository) -> bool {
+    repo.config_snapshot().boolean("core.logAllRefUpdates") == Some(false)
 }
 
 /// [`move_refs`] on a store with no checkout to settle, written down first so
@@ -208,16 +220,30 @@ pub(in crate::jj) fn attach(
     log_head(repo, was.commit(), to.commit(), &message)
 }
 
-/// Append an entry to HEAD's own log, unless logging is off.
+/// Append an entry to HEAD's own log, which is not made where logging is off.
 pub(in crate::jj) fn log_head(
     repo: &gix::Repository,
     from: Option<&CommitId>,
     to: Option<&CommitId>,
     message: &str,
 ) -> Result<(), VcsError> {
-    if repo.config_snapshot().boolean("core.logAllRefUpdates") == Some(false) {
-        return Ok(());
+    match makes_no_log(repo) && !head_log(repo.git_dir()).exists() {
+        true => Ok(()),
+        false => record_head(repo, from, to, message),
     }
+}
+
+fn head_log(git_dir: &Path) -> PathBuf {
+    git_dir.join("logs").join("HEAD")
+}
+
+/// [`log_head`], its log made whatever the setting says.
+pub(in crate::jj) fn record_head(
+    repo: &gix::Repository,
+    from: Option<&CommitId>,
+    to: Option<&CommitId>,
+    message: &str,
+) -> Result<(), VcsError> {
     let null = gix::ObjectId::null(repo.object_hash()).to_hex().to_string();
     let spelled = |id: Option<&CommitId>| id.map_or(null.clone(), |id| id.to_string());
     let who = super::config::signature(repo);
@@ -229,7 +255,7 @@ pub(in crate::jj) fn log_head(
         who.email,
         who.raw_time(),
     );
-    let log = repo.git_dir().join("logs").join("HEAD");
+    let log = head_log(repo.git_dir());
     std::fs::create_dir_all(log.parent().expect("logs/HEAD has a parent"))
         .or_failed("make the logs directory")?;
     std::fs::OpenOptions::new()
@@ -241,7 +267,7 @@ pub(in crate::jj) fn log_head(
 }
 
 fn log_lines(git_dir: &Path) -> Vec<String> {
-    std::fs::read_to_string(git_dir.join("logs").join("HEAD"))
+    std::fs::read_to_string(head_log(git_dir))
         .map(|text| text.lines().map(str::to_owned).collect())
         .unwrap_or_default()
 }

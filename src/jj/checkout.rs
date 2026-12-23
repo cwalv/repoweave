@@ -348,7 +348,7 @@ impl JjCheckout {
         let mut held: Vec<Held> = seen
             .edits
             .iter()
-            .filter(|e| writes.contains(&e.path) && e.kind != EditKind::Untracked)
+            .filter(|e| writes.contains(&e.path) && e.kind != EditKind::Untracked && had(e))
             .map(|e| Held {
                 path: e.path.clone(),
                 why: match e.kind {
@@ -963,7 +963,7 @@ impl CheckoutOps for JjCheckout {
             }
             BringTo::Detach { .. } => Settle::at(On::Detached { at: target.clone() }),
             BringTo::TakeFilesAsEdits => {
-                head::log_head(
+                head::record_head(
                     &gix_at(&self.dir)?,
                     plan.from.as_ref(),
                     Some(&target),
