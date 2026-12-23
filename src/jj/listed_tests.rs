@@ -158,6 +158,32 @@ fn a_commit_made_with_jj_on_no_bookmark_is_named_by_its_ids_and_subject_and_noth
 }
 
 #[test]
+fn a_commit_made_with_jj_is_held_where_the_store_sits_apart_from_its_checkout() {
+    let at = pushed();
+    let apart = at.root.join("apart.git");
+    let to = format!("--separate-git-dir={}", apart.display());
+    git(&at.home, &["init", "-q", &to]);
+    assert!(at.home.join(".git").is_file());
+    std::fs::remove_dir_all(at.home.join(".jj")).unwrap();
+    sync(&at.home);
+    assert_eq!(alone(&at.home), [""; 0]);
+    let main = git(&at.home, &["rev-parse", "main"]);
+    jj(&at.home, |repo| {
+        let main = commit_at(repo, &main);
+        repo.new_commit(vec![main.id().clone()], main.tree())
+            .set_description("made with jj")
+            .write()
+            .block_on()
+            .unwrap();
+    });
+    let held = alone(&at.home);
+    assert!(
+        held.len() == 1 && held[0].ends_with(": made with jj)"),
+        "{held:?}"
+    );
+}
+
+#[test]
 fn a_commit_abandoned_with_jj_is_not_held() {
     let at = pushed();
     let made = jj_commit(&at.home, "one", "first");

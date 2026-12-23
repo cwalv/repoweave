@@ -606,7 +606,7 @@ impl StoreOps for JjStore {
     }
 
     fn listed_beyond(&self, held: &[CommitId]) -> Result<Vec<ListedCommit>, VcsError> {
-        super::listed::beyond(&self.common_dir, &self.history, held)
+        super::listed::beyond(&self.repo()?, &self.history, held)
     }
 
     fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError> {

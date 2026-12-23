@@ -1,18 +1,17 @@
 //! The commits jj's log lists that nothing else holds: in jj a commit on no
 //! bookmark is ordinary work.
 
-use super::engine::{jj_id, load, rwv_id, settings, workspace_name};
-use super::{changed_history, gix_at, let_go, OrFailed};
+use super::engine::{home_unless_bare, jj_id, linked_workspace_name, load, rwv_id, settings};
+use super::{changed_history, let_go, OrFailed};
 use crate::vcs::{CommitId, CommitInfo, History, ListedCommit, Range, VcsError};
 use jj_lib::backend::TreeId;
 use jj_lib::commit::Commit;
 use jj_lib::merge::Merge;
 use jj_lib::operation::Operation;
-use jj_lib::ref_name::WorkspaceNameBuf;
+use jj_lib::ref_name::{WorkspaceName, WorkspaceNameBuf};
 use jj_lib::repo::{Repo as _, RepoLoader};
 use pollster::FutureExt as _;
 use std::collections::BTreeSet;
-use std::path::Path;
 
 const READ: &str = "read the commits jj lists";
 
@@ -31,16 +30,13 @@ struct Log {
 impl Log {
     /// `None` where the store is not jj's yet.
     fn read(git: &gix::Repository) -> Result<Option<Self>, VcsError> {
-        let main = git.main_repo().or_failed(READ)?;
-        let Some(home) = main
-            .workdir()
-            .filter(|home| home.join(".jj").join("repo").exists())
-        else {
+        let home = home_unless_bare(git)?;
+        let Some(home) = home.filter(|home| home.join(".jj").join("repo").exists()) else {
             return Ok(None);
         };
-        let ws = load(&settings(git)?, home)?;
+        let ws = load(&settings(git)?, &home)?;
         let jj = ws.repo_loader().clone();
-        changed_history::refuse_commits_git_lacks(&jj, git, home)?;
+        changed_history::refuse_commits_git_lacks(&jj, git, &home)?;
         let standing = standing(git)?;
         let mut log = Self {
             latest: Vec::new(),
@@ -142,22 +138,25 @@ impl Log {
 
 /// The jj workspaces of the checkouts whose directories stand.
 fn standing(git: &gix::Repository) -> Result<BTreeSet<WorkspaceNameBuf>, VcsError> {
-    super::store::registered(git)?
-        .into_iter()
-        .filter(|reg| !reg.gone)
-        .map(|reg| Ok(workspace_name(&gix_at(&reg.dir)?)))
-        .collect()
+    let found = super::store::registered(git)?;
+    let standing = found.iter().filter(|reg| !reg.gone);
+    Ok(standing
+        .filter_map(|reg| match reg.home {
+            true => Some(WorkspaceName::DEFAULT.to_owned()),
+            false => reg.private_dir.as_deref().map(linked_workspace_name),
+        })
+        .collect())
 }
 
 /// The commits jj lists that none of `held` reaches, newest first, less those
 /// that hold no work of their own and those git let go. `held` is all that the
 /// store's refs and checkouts name.
 pub(super) fn beyond(
-    common_dir: &Path,
+    git: &gix::Repository,
     history: &dyn History,
     held: &[CommitId],
 ) -> Result<Vec<ListedCommit>, VcsError> {
-    let Some(log) = Log::read(&gix_at(common_dir)?)? else {
+    let Some(log) = Log::read(git)? else {
         return Ok(Vec::new());
     };
     let reached_from = |tips: &BTreeSet<CommitId>| {
