@@ -830,8 +830,13 @@ pub(super) fn split(
             Some(None) => {}
             None => {
                 let sides = value.simplify();
-                let [ours, base, theirs] = sides.as_slice() else {
-                    return Err(super::not_built("a conflict of more than two sides"));
+                // Git's index holds three stages, so a conflict of more sides is shown as its
+                // first pair, from the first base; the jj commit keeps every side.
+                let [ours, base, theirs, ..] = sides.as_slice() else {
+                    return Err(failed(
+                        "read a merged tree",
+                        "a conflict of fewer than two sides",
+                    ));
                 };
                 let at = |side: &Option<TreeValue>| side.as_ref().and_then(index_entry);
                 conflicts.insert(path, [at(base), at(ours), at(theirs)]);
@@ -880,4 +885,86 @@ pub(super) fn tree_id(tree: &MergedTree) -> Option<gix::ObjectId> {
     tree.tree_ids()
         .as_resolved()
         .map(|id| gix::ObjectId::from_bytes_or_panic(id.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = crate::git::git_command_in_test()
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit_editing(dir: &Path, line: &str) -> CommitId {
+        git(dir, &["checkout", "-q", "--detach", "base"]);
+        std::fs::write(dir.join("f"), format!("{line}\n")).unwrap();
+        git(dir, &["commit", "-q", "-am", line]);
+        CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
+    }
+
+    #[test]
+    fn an_octopus_of_three_edits_to_one_line_shows_git_its_first_pair_and_the_commit_keeps_all_three(
+    ) {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("f"), "base\n").unwrap();
+        git(dir, &["add", "f"]);
+        git(dir, &["commit", "-q", "-m", "base"]);
+        git(dir, &["tag", "base"]);
+        let sides: Vec<CommitId> = ["a", "b", "c"]
+            .iter()
+            .map(|line| commit_editing(dir, line))
+            .collect();
+
+        let session = Session::open(dir).unwrap();
+        let trees: Vec<MergedTree> = sides
+            .iter()
+            .map(|side| session.commit(side).unwrap().tree())
+            .collect();
+        let base = session.commit(&CommitId::parse(&git(dir, &["rev-parse", "base"])).unwrap());
+        let base = base.unwrap().tree();
+        let label = |what: &str| what.to_owned();
+        let octopus = MergedTree::merge(Merge::from_vec(vec![
+            (trees[0].clone(), label("a")),
+            (base.clone(), label("base")),
+            (trees[1].clone(), label("b")),
+            (base.clone(), label("base")),
+            (trees[2].clone(), label("c")),
+        ]))
+        .block_on()
+        .unwrap();
+
+        let (merged, conflicts) = split(&session.git, &octopus, session.repo.as_ref()).unwrap();
+        let blob = |at: &str| {
+            gix::ObjectId::from_hex(git(dir, &["rev-parse", &format!("{at}:f")]).as_bytes())
+                .unwrap()
+        };
+        assert!(merged.is_empty(), "{merged:?}");
+        let [base_stage, ours_stage, theirs_stage] = conflicts["f"].clone();
+        assert_eq!(base_stage.unwrap().1, blob("base"));
+        assert_eq!(ours_stage.unwrap().1, blob(sides[0].as_str()));
+        assert_eq!(theirs_stage.unwrap().1, blob(sides[1].as_str()));
+
+        let mut tx = session.transaction();
+        let written = tx
+            .repo_mut()
+            .new_commit(sides.iter().map(jj_id).collect(), octopus)
+            .write()
+            .block_on()
+            .unwrap();
+        let kept = tx.repo().store().get_commit(written.id()).unwrap().tree();
+        let kept_trees: Vec<_> = kept.tree_ids().iter().collect();
+        for side in &trees {
+            let held = side.tree_ids().as_resolved().unwrap();
+            assert!(kept_trees.contains(&held), "{kept_trees:?} lacks {held:?}");
+        }
+        assert_eq!(kept_trees.len(), 5);
+    }
 }

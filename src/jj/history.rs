@@ -249,6 +249,146 @@ fn patch(
     Ok(Some(text))
 }
 
+/// Git's hunks: a length of one is left out of a header, and an empty side
+/// starts one line before.
+struct Hunks<'a> {
+    text: String,
+    before: &'a [u8],
+}
+
+impl Hunks<'_> {
+    /// The nearest line above the hunk that starts like a function, as git
+    /// shows beside a hunk's header.
+    fn heading(&self, hunk_start: u32) -> Option<String> {
+        let above = hunk_start.checked_sub(1)? as usize;
+        self.before
+            .lines_with_terminator()
+            .take(above)
+            .filter(|line| {
+                line.first()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'_' | b'$'))
+            })
+            .last()
+            .map(|line| line.trim_end().to_str_lossy().chars().take(80).collect())
+    }
+
+    fn range(start: u32, len: u32) -> String {
+        match len {
+            1 => start.to_string(),
+            0 => format!("{},0", start - 1),
+            _ => format!("{start},{len}"),
+        }
+    }
+}
+
+impl gix::diff::blob::unified_diff::ConsumeHunk for Hunks<'_> {
+    type Out = String;
+
+    fn consume_hunk(
+        &mut self,
+        header: gix::diff::blob::unified_diff::HunkHeader,
+        lines: &[(gix::diff::blob::unified_diff::DiffLineKind, &[u8])],
+    ) -> std::io::Result<()> {
+        let heading = self
+            .heading(header.before_hunk_start)
+            .map(|line| format!(" {line}"))
+            .unwrap_or_default();
+        self.text.push_str(&format!(
+            "@@ -{} +{} @@{heading}\n",
+            Self::range(header.before_hunk_start, header.before_hunk_len),
+            Self::range(header.after_hunk_start, header.after_hunk_len),
+        ));
+        for (kind, line) in lines {
+            self.text.push(kind.to_prefix());
+            self.text.push_str(&line.to_str_lossy());
+            if !line.ends_with(b"\n") {
+                self.text.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> String {
+        self.text
+    }
+}
+
+/// One path's part of `git diff`: its header lines, then its hunks.
+fn file_diff(
+    repo: &gix::Repository,
+    path: &str,
+    was: Option<&(gix::index::entry::Mode, gix::ObjectId)>,
+    now: Option<&(gix::index::entry::Mode, gix::ObjectId)>,
+    out: &mut String,
+) -> Result<(), VcsError> {
+    let read = |side: Option<&(gix::index::entry::Mode, gix::ObjectId)>| match side {
+        Some((mode, id)) if *mode == gix::index::entry::Mode::COMMIT => {
+            Ok(format!("Subproject commit {id}\n").into_bytes())
+        }
+        Some((_, id)) => index::text(repo, *id),
+        None => Ok(Vec::new()),
+    };
+    let (before, after) = (read(was)?, read(now)?);
+    let octal = |side: Option<&(gix::index::entry::Mode, gix::ObjectId)>| {
+        side.map(|(mode, _)| format!("{:06o}", mode.bits()))
+    };
+    let abbrev = |side: Option<&(gix::index::entry::Mode, gix::ObjectId)>| match side {
+        Some((_, id)) => id.to_hex_with_len(7).to_string(),
+        None => "0".repeat(7),
+    };
+    out.push_str(&format!("diff --git a/{path} b/{path}\n"));
+    match (octal(was), octal(now)) {
+        (None, Some(mode)) => out.push_str(&format!("new file mode {mode}\n")),
+        (Some(mode), None) => out.push_str(&format!("deleted file mode {mode}\n")),
+        (Some(a), Some(b)) if a != b => {
+            out.push_str(&format!("old mode {a}\nnew mode {b}\n"));
+        }
+        _ => {}
+    }
+    if was.map(|(_, id)| id) != now.map(|(_, id)| id) {
+        out.push_str(&format!("index {}..{}", abbrev(was), abbrev(now)));
+        if let (Some(a), Some(b)) = (octal(was), octal(now)) {
+            if a == b {
+                out.push_str(&format!(" {a}"));
+            }
+        }
+        out.push('\n');
+    }
+    if before == after {
+        return Ok(());
+    }
+    let binary = |bytes: &[u8]| bytes.iter().take(8000).any(|b| *b == 0);
+    if binary(&before) || binary(&after) {
+        out.push_str(&format!("Binary files a/{path} and b/{path} differ\n"));
+        return Ok(());
+    }
+    let side = |present: bool, prefix: &str| match present {
+        true => format!("{prefix}/{path}"),
+        false => "/dev/null".to_owned(),
+    };
+    out.push_str(&format!(
+        "--- {}\n+++ {}\n",
+        side(was.is_some(), "a"),
+        side(now.is_some(), "b")
+    ));
+    let input = gix::diff::blob::InternedInput::new(before.as_slice(), after.as_slice());
+    let diff = gix::diff::blob::Diff::compute(gix::diff::blob::Algorithm::Myers, &input);
+    out.push_str(
+        &gix::diff::blob::UnifiedDiff::new(
+            &diff,
+            &input,
+            Hunks {
+                text: String::new(),
+                before: &before,
+            },
+            gix::diff::blob::unified_diff::ContextSize::symmetrical(3),
+        )
+        .consume()
+        .or_failed("diff two commits")?,
+    );
+    Ok(())
+}
+
 impl History for JjHistory {
     fn relation(&self, a: &CommitId, b: &CommitId) -> Result<Relation, VcsError> {
         if a == b {
@@ -409,8 +549,18 @@ impl History for JjHistory {
         ))
     }
 
-    fn diff(&self, _from: &CommitId, _to: &CommitId) -> Result<String, VcsError> {
-        Err(super::not_built("History::diff"))
+    fn diff(&self, from: &CommitId, to: &CommitId) -> Result<String, VcsError> {
+        let repo = self.repo()?;
+        self.held_by(&repo, &[from, to])?;
+        let (was, now) = (
+            index::entries_of(&repo, from)?,
+            index::entries_of(&repo, to)?,
+        );
+        let mut text = String::new();
+        for path in index::differing(&was, &now) {
+            file_diff(&repo, &path, was.get(&path), now.get(&path), &mut text)?;
+        }
+        Ok(text.trim_end().to_owned())
     }
 
     fn merge(
@@ -483,5 +633,63 @@ impl History for JjHistory {
             )?);
         }
         Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = crate::git::git_command_in_test()
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_diff_reads_as_gits_does_for_edits_adds_removals_modes_and_missing_newlines() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        let numbered = (1..=20).map(|n| format!("line {n}\n")).collect::<String>();
+        std::fs::write(dir.join("edited"), &numbered).unwrap();
+        std::fs::write(dir.join("gone"), "bye\n").unwrap();
+        std::fs::write(dir.join("script"), "#!/bin/sh\n").unwrap();
+        std::fs::write(dir.join("tail"), "no newline").unwrap();
+        std::fs::write(dir.join("emptied"), "x\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "one"]);
+        let one = git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
+        std::fs::write(
+            dir.join("edited"),
+            numbered
+                .replace("line 2\n", "two\n")
+                .replace("line 18\n", "eighteen\nand more\n"),
+        )
+        .unwrap();
+        std::fs::remove_file(dir.join("gone")).unwrap();
+        std::fs::write(dir.join("fresh"), "new\nfile\n").unwrap();
+        std::fs::write(dir.join("tail"), "no newline, edited").unwrap();
+        std::fs::write(dir.join("emptied"), "").unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["update-index", "--chmod=+x", "script"]);
+        git(dir, &["commit", "-q", "-m", "two"]);
+        let two = git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
+
+        let history = JjHistory {
+            common_dir: dir.join(".git"),
+        };
+        let said = history
+            .diff(
+                &CommitId::parse(&one).unwrap(),
+                &CommitId::parse(&two).unwrap(),
+            )
+            .unwrap();
+        let expected = git(dir, &["-c", "diff.renames=false", "diff", &one, &two, "--"]);
+        assert_eq!(said, expected.trim_end());
     }
 }

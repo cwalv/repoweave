@@ -1,8 +1,8 @@
 //! The project repo's store: the records branch, and the lock's merge driver,
 //! which only a git user's own `git merge` runs.
 
-use super::present::{config, head};
-use super::{gix_at, integrate, not_built, JjVcs, OrFailed};
+use super::present::{config, head, stops};
+use super::{gix_at, integrate, JjVcs, OrFailed};
 use crate::git::shared::{
     self, declare_lock_driver_in, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY,
     RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME,
@@ -11,7 +11,7 @@ use crate::git::shared::{
 use crate::vcs::{
     Checkout, CommitId, Declaration, DeclareIn, Effect, FileChange, LockDriverPart,
     LockDriverSetup, MergeDriver, ProjectStore, RawRefName, RecordsAdvance, RecordsPublish,
-    RecordsSite, RemoteHandle, Store, StoreView, VcsError,
+    RecordsSite, RemoteHandle, StoppedKind, Store, StoreView, VcsError,
 };
 use std::path::PathBuf;
 
@@ -160,8 +160,55 @@ impl MergeDriver for JjVcs {
         }))
     }
 
-    fn merging_commits(&self, _c: &Checkout) -> Option<(CommitId, CommitId)> {
-        let _ = not_built("MergeDriver::merging_commits");
-        None
+    fn merging_commits(&self, c: &Checkout) -> Option<(CommitId, CommitId)> {
+        let repo = gix_at(c.dir()).ok()?;
+        if stops::kind(repo.git_dir()).is_some_and(|kind| kind != StoppedKind::Merge) {
+            return None;
+        }
+        let mut heads = std::env::vars_os().filter_map(|(name, _)| {
+            name.to_str()?
+                .strip_prefix("GITHEAD_")
+                .and_then(|id| CommitId::parse(id).ok())
+        });
+        let theirs = heads.next()?;
+        if heads.next().is_some() {
+            return None;
+        }
+        let ours = head::on(&repo).ok()?.commit()?.clone();
+        Some((ours, theirs))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vcs::Vcs as _;
+
+    fn git(dir: &std::path::Path, args: &[&str]) -> String {
+        let out = crate::git::git_command_in_test()
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn a_merge_driver_run_names_the_checked_out_commit_and_the_one_git_says_it_merges() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        git(dir, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let ours = CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap();
+        git(dir, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        let theirs = CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap();
+        git(dir, &["checkout", "-q", ours.as_str()]);
+        let checkout = JjVcs.open(dir).unwrap();
+        let driver = JjVcs.project_store().unwrap().merge_driver().unwrap();
+
+        assert_eq!(driver.merging_commits(&checkout), None);
+        std::env::set_var(format!("GITHEAD_{theirs}"), "theirs");
+        assert_eq!(driver.merging_commits(&checkout), Some((ours, theirs)));
     }
 }
