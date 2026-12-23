@@ -1970,3 +1970,9 @@ pub fn verbatim_placement(dir: &std::path::Path) -> &'static str {
     }
     mode
 }
+
+/// Whether `said` holds `path`, whichever separator either is spelled with.
+pub fn names_path(said: &str, path: &std::path::Path) -> bool {
+    let slashed = |text: &str| text.replace('\\', "/");
+    slashed(said).contains(&slashed(&path.display().to_string()))
+}
