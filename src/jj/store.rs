@@ -5,7 +5,7 @@ use super::engine::{home_of, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{config, stops};
-use super::{commit_id, failed, gix_at, integrate, not_built, records, OrFailed};
+use super::{commit_id, failed, gix_at, integrate, records, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
 };
@@ -14,7 +14,7 @@ use crate::path_spelling::CanonicalPath;
 use crate::vcs::Vcs as _;
 use crate::vcs::{
     BackupSource, BackupWitness, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect,
-    History, Kept, MoveWarrant, Named, OtherKind, OtherRef, Publish, RawRefName, Registered,
+    History, Kept, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName, Registered,
     RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark, SavepointDrop, SavepointFiling, Site,
     Store, StoreId, StoreOps, StoreView, Unclaimed, Upstream, VcsError, Why,
 };
@@ -323,6 +323,181 @@ impl JjStore {
         Session::open(&home_of(&gix_at(&self.common_dir)?)?)
     }
 
+    /// The checkout the store lives in; the store's own directory where it is bare.
+    fn run_in(&self) -> Result<PathBuf, VcsError> {
+        let repo = gix_at(&self.common_dir)?;
+        let main = repo
+            .main_repo()
+            .or_failed("open the store's own checkout")?;
+        Ok(main
+            .workdir()
+            .map_or_else(|| self.common_dir.clone(), Path::to_path_buf))
+    }
+
+    /// The store as git's backend reads it, which runs the network.
+    fn git(&self) -> Result<Store, VcsError> {
+        shared::GitVcs.open_store(&self.run_in()?)
+    }
+
+    /// Bring what git did to the store's refs into jj's view, where jj has a
+    /// checkout to keep it in.
+    fn take_in_git_refs(&self) -> Result<(), VcsError> {
+        match gix_at(&self.common_dir)?
+            .main_repo()
+            .or_failed("open the store's own checkout")?
+            .workdir()
+        {
+            Some(_) => self.session().map(drop),
+            None => Ok(()),
+        }
+    }
+
+    fn rename_refs(
+        &self,
+        repo: &gix::Repository,
+        from: &RawRefName,
+        to: &RawRefName,
+        tip: &CommitId,
+    ) -> Result<(), VcsError> {
+        let stood = |name: &RawRefName| On::Branch {
+            name: name.clone(),
+            tip: Some(tip.clone()),
+        };
+        let (was, now) = (stood(from), stood(to));
+        let moves = [
+            RefMove::branch(from, Some(tip), None),
+            RefMove::branch(to, None, Some(tip)),
+        ];
+        let message = format!("Branch: renamed {HEADS}{from} to {HEADS}{to}");
+        let held: Vec<Registered> = registered(repo)?
+            .into_iter()
+            .filter(|reg| !reg.gone && reg.holds.as_ref() == Some(from))
+            .collect();
+        for reg in &held {
+            let private = reg.private_dir.as_deref().unwrap_or(&self.common_dir);
+            super::pending::begin(private, Some((&was, &now)), &moves, false, None)?;
+        }
+        let logs = self.common_dir.join("logs");
+        let (old_log, new_log) = (
+            logs.join(format!("{HEADS}{from}")),
+            logs.join(format!("{HEADS}{to}")),
+        );
+        let carried_log = std::fs::read(&old_log).ok();
+        if let Some(log) = &carried_log {
+            if let Some(dir) = new_log.parent() {
+                std::fs::create_dir_all(dir).or_failed("carry the reflog")?;
+            }
+            std::fs::write(&new_log, log).or_failed("carry the reflog")?;
+        }
+        let end = || {
+            for reg in &held {
+                super::pending::end(reg.private_dir.as_deref().unwrap_or(&self.common_dir));
+            }
+        };
+        let moved = self
+            .session()
+            .and_then(|mut session| session.move_refs(&message, &moves, &[]));
+        if let Err(cause) = moved {
+            if carried_log.is_some() && head::tip(repo, &format!("{HEADS}{to}"))?.is_none() {
+                let _ = std::fs::remove_file(&new_log);
+            }
+            end();
+            return Err(cause);
+        }
+        for reg in &held {
+            head::attach(&gix_at(&reg.dir)?, &was, &now, Some(&message))?;
+        }
+        end();
+        Ok(())
+    }
+
+    fn drop_gone(&self, checkout: &Path) -> Result<crate::vcs::Repaired, VcsError> {
+        use crate::vcs::{RegistrationPrune, Repaired};
+        let found = registered(&gix_at(&self.common_dir)?)?
+            .into_iter()
+            .find(|reg| !reg.home && CanonicalPath::of(&reg.dir) == CanonicalPath::of(checkout));
+        Ok(match found {
+            None => Repaired::Left(RegistrationPrune::NotRegistered),
+            Some(_) if checkout.exists() => Repaired::Left(RegistrationPrune::DirectoryPresent),
+            Some(reg) => {
+                let private = reg
+                    .private_dir
+                    .expect("a linked checkout is registered in one");
+                match private.join("locked").exists() {
+                    true => Repaired::Left(RegistrationPrune::Locked),
+                    false => {
+                        std::fs::remove_dir_all(&private).or_failed("drop a registration")?;
+                        Repaired::Done
+                    }
+                }
+            }
+        })
+    }
+
+    /// The checkouts a repair moved, whose jj workspaces must follow.
+    fn moved_by(
+        &self,
+        repair: crate::vcs::RegistrationRepair<'_>,
+    ) -> Result<Vec<PathBuf>, VcsError> {
+        use crate::vcs::RegistrationRepair as R;
+        Ok(match repair {
+            R::Reattach { checkout }
+            | R::RegisterInPlace { checkout, .. }
+            | R::RecordMoved { checkout } => vec![checkout.to_path_buf()],
+            R::StoreMoved => registered(&gix_at(&self.common_dir)?)?
+                .into_iter()
+                .filter(|reg| !reg.home && !reg.gone)
+                .map(|reg| reg.dir)
+                .collect(),
+            R::DropGone { .. } | R::ReleaseHold { .. } => Vec::new(),
+        })
+    }
+
+    /// Point each checkout's jj workspace at the store's `.jj/repo`, and the
+    /// store's record of the workspace at the checkout.
+    fn relink_jj(&self, checkouts: &[PathBuf]) -> Result<(), VcsError> {
+        use jj_lib::file_util::{canonicalize, path_to_bytes, relative_path, slash_path};
+        let Ok(target) = canonicalize(self.run_in()?.join(".jj").join("repo")) else {
+            return Ok(());
+        };
+        let mut session = None;
+        for checkout in checkouts {
+            let link = checkout.join(".jj").join("repo");
+            if !link.is_file() {
+                continue;
+            }
+            let linked = gix_at(checkout)?;
+            let name = linked
+                .git_dir()
+                .file_name()
+                .expect("a linked checkout's private directory is named")
+                .to_string_lossy()
+                .into_owned();
+            let workspace =
+                canonicalize(checkout.join(".jj")).or_failed("relink jj's workspace")?;
+            let toward = relative_path(&workspace, &target);
+            let toward = slash_path(&toward);
+            let bytes = path_to_bytes(&toward).or_failed("relink jj's workspace")?;
+            if std::fs::read(&link).ok().as_deref() != Some(bytes) {
+                crate::durable_file::replace(&link, bytes).or_failed("relink jj's workspace")?;
+            }
+            let session = match &mut session {
+                Some(session) => session,
+                none => none.insert(self.session()?),
+            };
+            session
+                .repo
+                .loader()
+                .workspace_store()
+                .add(
+                    jj_lib::ref_name::WorkspaceName::new(&name),
+                    &canonicalize(checkout).or_failed("relink jj's workspace")?,
+                )
+                .or_failed("relink jj's workspace")?;
+        }
+        Ok(())
+    }
+
     fn refuse_held(&self, branch: &RawRefName) -> Result<(), VcsError> {
         match holders(&gix_at(&self.common_dir)?, branch)?.first() {
             Some(dir) => Err(failed(
@@ -441,8 +616,12 @@ impl StoreOps for JjStore {
         })
     }
 
-    fn push(&self, _p: Publish) -> Result<Effect, VcsError> {
-        Err(not_built("StoreOps::push"))
+    fn push(&self, p: Publish) -> Result<Effect, VcsError> {
+        let pushed = self.git()?.push(p)?;
+        match self.take_in_git_refs() {
+            Ok(()) => Ok(pushed),
+            Err(cause) => Err(VcsError::after_write(&self.common_dir, pushed, cause)),
+        }
     }
 
     fn set_takes_in_from(
@@ -471,11 +650,36 @@ impl StoreOps for JjStore {
 
     fn rename_branch(
         &self,
-        _from: &RawRefName,
-        _to: &RawRefName,
-        _expect: &CommitId,
+        from: &RawRefName,
+        to: &RawRefName,
+        expect: &CommitId,
     ) -> Result<Effect, VcsError> {
-        Err(not_built("StoreOps::rename_branch"))
+        let refused = |why: String| failed(format!("rename branch {from}"), why);
+        let repo = gix_at(&self.common_dir)?;
+        if head::tip(&repo, &format!("{HEADS}{to}"))?.is_some() {
+            return Err(refused(format!(
+                "a local branch named '{to}' already exists"
+            )));
+        }
+        match head::tip(&repo, &format!("{HEADS}{from}"))? {
+            Some(tip) if &tip == expect => {}
+            now => {
+                return Err(refused(format!(
+                    "'{from}' is at {}, not {}",
+                    now.map_or("nothing".to_owned(), |tip| tip.short().to_owned()),
+                    expect.short()
+                )))
+            }
+        }
+        let renamed = Effect::Renamed {
+            from: from.clone(),
+            to: to.clone(),
+        };
+        self.rename_refs(&repo, from, to, expect)?;
+        match config::rename_branch_section(&self.common_dir, from.as_str(), to.as_str()) {
+            Ok(()) => Ok(renamed),
+            Err(cause) => Err(VcsError::after_write(&self.common_dir, renamed, cause)),
+        }
     }
 
     fn keep(
@@ -541,12 +745,41 @@ impl StoreOps for JjStore {
     fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError> {
         match from.id() == &self.id || tips.is_empty() {
             true => Ok(()),
-            false => Err(not_built("StoreOps::take_from")),
+            false => self.git()?.take_from(from, tips),
         }
     }
 
-    fn drop_unclaimed(&self, _unclaimed: &Unclaimed) -> Result<Effect, VcsError> {
-        Err(not_built("StoreOps::drop_unclaimed"))
+    fn drop_unclaimed(&self, unclaimed: &Unclaimed) -> Result<Effect, VcsError> {
+        let refused = |why: String| {
+            failed(
+                "drop an unclaimed ref",
+                format!("{}: {why}", unclaimed.spelled),
+            )
+        };
+        if !unclaimed.spelled.starts_with(&format!("{RWV_REF_ROOT}/")) {
+            return Err(refused("it is outside rwv's namespace".to_owned()));
+        }
+        let Some(tip) = &unclaimed.tip else {
+            return Err(refused(
+                "it names no commit, so no restore point can keep what it holds".to_owned(),
+            ));
+        };
+        let mut effects = Vec::new();
+        if records::unreached(&gix_at(&self.common_dir)?, tip)? {
+            effects.push(self.keep(&BackupSource::DetachedHead, tip, None)?.1);
+        }
+        crate::test_pause::point("unclaimed-ref-kept");
+        head::move_refs_marked(
+            &self.run_in()?,
+            &[RefMove {
+                name: unclaimed.spelled.clone(),
+                from: Some(tip.clone()),
+                to: None,
+            }],
+            "rwv: drop an unclaimed ref",
+        )?;
+        effects.push(Effect::UnclaimedDropped(unclaimed.spelled.clone()));
+        Ok(Effect::Many(effects))
     }
 
     fn linked(&self) -> Option<&dyn crate::vcs::LinkedCheckouts> {
@@ -570,17 +803,33 @@ impl StoreOps for JjStore {
 
     fn add_remote(
         &self,
-        _absent: &crate::vcs::AbsentRemote,
+        absent: &crate::vcs::AbsentRemote,
     ) -> Result<(RemoteHandle, Effect), VcsError> {
-        Err(not_built("StoreOps::add_remote"))
+        let url = absent.url().as_str();
+        config::add_remote(&self.common_dir, absent.remote().name(), url)?;
+        Ok((
+            absent.remote().clone(),
+            Effect::RemoteAdded(RemoteFacts {
+                handle: absent.remote().clone(),
+                urls: vec![url.to_owned()],
+                copies: BTreeMap::new(),
+                default: None,
+            }),
+        ))
     }
 
     fn repoint_remote(
         &self,
-        _seen: &RemoteFacts,
-        _url: &crate::registry::CloneUrl,
+        seen: &RemoteFacts,
+        url: &crate::registry::CloneUrl,
     ) -> Result<Effect, VcsError> {
-        Err(not_built("StoreOps::repoint_remote"))
+        config::repoint_remote(&self.common_dir, seen.handle.name(), url.as_str())?;
+        Ok(Effect::RemoteAdded(RemoteFacts {
+            handle: seen.handle.clone(),
+            urls: vec![url.as_str().to_owned()],
+            copies: seen.copies.clone(),
+            default: seen.default.clone(),
+        }))
     }
 
     fn record(
@@ -745,33 +994,23 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         &self,
         repair: crate::vcs::RegistrationRepair<'_>,
     ) -> Result<(crate::vcs::Repaired, Effect), VcsError> {
-        use crate::vcs::{RegistrationPrune, RegistrationRepair, Repaired};
-        let RegistrationRepair::DropGone { checkout } = repair else {
-            return Err(not_built("LinkedCheckouts::repair_registrations"));
-        };
-        let repo = gix_at(&self.common_dir)?;
-        let at = CanonicalPath::of(checkout);
-        let found = registered(&repo)?
-            .into_iter()
-            .find(|reg| !reg.home && CanonicalPath::of(&reg.dir) == at);
-        let left = match found {
-            None => Repaired::Left(RegistrationPrune::NotRegistered),
-            Some(_) if checkout.exists() => Repaired::Left(RegistrationPrune::DirectoryPresent),
-            Some(reg) => {
-                let private = reg
-                    .private_dir
-                    .expect("a linked checkout is registered in one");
-                match private.join("locked").exists() {
-                    true => Repaired::Left(RegistrationPrune::Locked),
-                    false => {
-                        std::fs::remove_dir_all(&private).or_failed("drop a registration")?;
-                        Repaired::Done
-                    }
+        use crate::vcs::{RegistrationRepair, Repaired};
+        let repaired = match repair {
+            RegistrationRepair::DropGone { checkout } => self.drop_gone(checkout)?,
+            _ => {
+                let git = self.git()?;
+                let linked = git
+                    .linked()
+                    .ok_or_else(|| failed("repair registrations", "the store has no checkouts"))?;
+                let (repaired, _) = linked.repair_registrations(repair)?;
+                if repaired == Repaired::Done {
+                    self.relink_jj(&self.moved_by(repair)?)?;
                 }
+                repaired
             }
         };
         Ok((
-            left,
+            repaired,
             Effect::Checkouts(registered(&gix_at(&self.common_dir)?)?),
         ))
     }

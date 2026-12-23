@@ -13,6 +13,8 @@ mod project;
 mod records;
 mod restore;
 mod store;
+#[cfg(test)]
+mod store_tests;
 
 use crate::vcs::{
     Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
@@ -113,12 +115,12 @@ impl Vcs for JjVcs {
         Some(self)
     }
 
-    fn init_repo(&self, _dest: &Path) -> Result<(), VcsError> {
-        Err(not_built("Vcs::init_repo"))
+    fn init_repo(&self, dest: &Path) -> Result<(), VcsError> {
+        crate::git::shared::GitVcs.init_repo(dest)
     }
 
-    fn init_bare_repo(&self, _dest: &Path) -> Result<(), VcsError> {
-        Err(not_built("Vcs::init_bare_repo"))
+    fn init_bare_repo(&self, dest: &Path) -> Result<(), VcsError> {
+        crate::git::shared::GitVcs.init_bare_repo(dest)
     }
 
     fn clone_repo(
@@ -133,7 +135,7 @@ impl Vcs for JjVcs {
     fn has_commit_identity(&self, at: CommitIn<'_>) -> Result<bool, VcsError> {
         match at {
             CommitIn::Repo(dir) => Ok(present::config::identity(&gix_at(dir)?).is_some()),
-            CommitIn::NewRepo => Err(not_built("Vcs::has_commit_identity outside a repo")),
+            CommitIn::NewRepo => crate::git::shared::GitVcs.has_commit_identity(CommitIn::NewRepo),
         }
     }
 

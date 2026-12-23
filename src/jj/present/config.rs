@@ -182,6 +182,70 @@ pub(in crate::jj) fn set_upstream(
     })
 }
 
+/// Add the remote `name` as `git remote add` does.
+pub(in crate::jj) fn add_remote(
+    common_dir: &std::path::Path,
+    name: &str,
+    url: &str,
+) -> Result<(), VcsError> {
+    change_local(common_dir, |file| {
+        if file.string_by("remote", Some(name.into()), "url").is_some() {
+            return Err(failed(
+                format!("add remote {name}"),
+                "a remote of that name exists",
+            ));
+        }
+        for (key, value) in [
+            ("url", url.to_owned()),
+            ("fetch", format!("+refs/heads/*:refs/remotes/{name}/*")),
+        ] {
+            file.set_raw_value_by("remote", Some(name.into()), key.to_owned(), value.as_str())
+                .map_err(|e| failed(format!("set remote.{name}.{key}"), e))?;
+        }
+        Ok(())
+    })
+}
+
+/// Point the remote `name` at `url`, as `git remote set-url` does.
+pub(in crate::jj) fn repoint_remote(
+    common_dir: &std::path::Path,
+    name: &str,
+    url: &str,
+) -> Result<(), VcsError> {
+    change_local(common_dir, |file| {
+        if file.string_by("remote", Some(name.into()), "url").is_none() {
+            return Err(failed(format!("repoint remote {name}"), "no such remote"));
+        }
+        file.set_raw_value_by("remote", Some(name.into()), "url".to_owned(), url)
+            .map(drop)
+            .map_err(|e| failed(format!("set remote.{name}.url"), e))
+    })
+}
+
+/// Carry the settings of the branch `from` to the branch `to`, which takes in
+/// from nothing.
+pub(in crate::jj) fn rename_branch_section(
+    common_dir: &std::path::Path,
+    from: &str,
+    to: &str,
+) -> Result<(), VcsError> {
+    change_local(common_dir, |file| {
+        while file.remove_section("branch", Some(to.into())).is_some() {}
+        if file
+            .rename_section("branch", Some(from.into()), "branch", Some(to.into()))
+            .is_err()
+        {
+            return Ok(());
+        }
+        if let Ok(mut section) = file.section_mut("branch", Some(to.into())) {
+            for key in ["remote", "merge"] {
+                while section.remove(key).is_some() {}
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Set `key` in the store's own configuration file.
 pub(in crate::jj) fn set_local(
     common_dir: &std::path::Path,

@@ -116,7 +116,7 @@ pub(super) fn home_of(repo: &gix::Repository) -> Result<PathBuf, VcsError> {
         .or_failed("open the store's own checkout")?;
     main.workdir()
         .map(Path::to_path_buf)
-        .ok_or_else(|| super::not_built("a store with no checkout of its own"))
+        .ok_or_else(|| failed("open the store's own checkout", "the store is bare"))
 }
 
 /// Serializes this process's sessions on one store; jj merges what other
