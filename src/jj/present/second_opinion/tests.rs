@@ -52,7 +52,9 @@ impl Weave {
 
     fn commit(&self, files: &[(&str, &str)]) {
         for (path, text) in files {
-            std::fs::write(self.dir().join(path), text).unwrap();
+            let path = self.dir().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
         git(self.dir(), &["add", "-A"]);
         git(self.dir(), &["commit", "-q", "-m", "change"]);
@@ -65,6 +67,11 @@ impl Weave {
 
     fn renamed(&self, from: &str, to: &str) -> &Self {
         git(self.dir(), &["mv", from, to]);
+        self
+    }
+
+    fn removed(&self, path: &str) -> &Self {
+        git(self.dir(), &["rm", "-q", path]);
         self
     }
 
@@ -136,6 +143,21 @@ fn merged(session: &Session, commit: &Commit, path: &str) -> Option<String> {
     let mut versions = versions(session, commit, path);
     assert_eq!(versions.len(), 1, "{path} is in conflict: {versions:?}");
     versions.remove(0)
+}
+
+/// That rwv, asked, makes of `topic`'s one commit put onto `main` what jj does
+/// alone.
+fn assert_left_as_jj_has_it(weave: &Weave) {
+    let [alone, asked] = [false, true].map(|ask| {
+        let session = weave.session();
+        if ask {
+            asking(&session);
+        }
+        let mut tx = session.repo.start_transaction();
+        rebase(&session, tx.repo_mut(), "main", 1).remove(0).tree()
+    });
+    assert!(alone.has_conflict());
+    assert_eq!(asked.tree_ids_and_labels(), alone.tree_ids_and_labels());
 }
 
 fn none() -> Vec<String> {
@@ -241,16 +263,7 @@ fn a_line_both_sides_changed_stays_in_conflict_as_jj_has_it() {
     let changed = |to: &str| lines(&[]).replace("line 3", to);
     weave.on("topic").commit(&[("f", &changed("topic"))]);
     weave.on("main").commit(&[("f", &changed("main"))]);
-    let [stock, asked] = [false, true].map(|ask| {
-        let session = weave.session();
-        if ask {
-            asking(&session);
-        }
-        let mut tx = session.repo.start_transaction();
-        rebase(&session, tx.repo_mut(), "main", 1).remove(0).tree()
-    });
-    assert!(asked.has_conflict());
-    assert_eq!(asked.tree_ids_and_labels(), stock.tree_ids_and_labels());
+    assert_left_as_jj_has_it(&weave);
 }
 
 #[test]
@@ -308,6 +321,82 @@ fn a_path_goes_as_its_merge_attribute_says() {
         merged(&session, &moved[0], "kept").as_deref(),
         Some("main\n")
     );
+}
+
+#[test]
+fn a_merge_attribute_is_not_asked_about_a_path_one_side_changed() {
+    let weave = Weave::new(&[
+        (
+            ".gitattributes",
+            "kept merge=rwv-ours\nnew merge=rwv-ours\nown merge=own\n",
+        ),
+        ("f", "base\n"),
+        ("kept", "base\n"),
+        ("own", "base\n"),
+        ("old", &lines(&[])),
+    ]);
+    let config = ["config", "--local", "merge.own.driver", "echo ran > ran"];
+    git(weave.dir(), &config);
+    weave.on("topic").renamed("old", "new");
+    weave.commit(&[("f", "topic\n"), ("kept", "topic\n"), ("own", "topic\n")]);
+    weave.on("main");
+    weave.commit(&[("f", "main\n"), ("old", &lines(&[1]))]);
+
+    let session = weave.session();
+    asking(&session);
+    let mut tx = session.repo.start_transaction();
+    let moved = rebase(&session, tx.repo_mut(), "main", 1);
+    assert_only_f_clashes(&session, &moved[0], &[1]);
+    for path in ["kept", "own"] {
+        let version = merged(&session, &moved[0], path);
+        assert_eq!(version.as_deref(), Some("topic\n"), "{path}");
+    }
+    assert!(!weave.dir().join("ran").exists(), "a driver was run");
+}
+
+#[test]
+fn a_file_kept_where_the_other_side_has_a_directory_stays_in_conflict_as_jj_has_it() {
+    let weave = Weave::new(&[(".gitattributes", "p merge=rwv-ours\n"), ("p", "base\n")]);
+    weave
+        .on("topic")
+        .removed("p")
+        .commit(&[("p/in", "topic\n")]);
+    weave.on("main").commit(&[("p", "main\n")]);
+    assert_left_as_jj_has_it(&weave);
+}
+
+#[test]
+fn a_file_gix_moves_out_of_a_directorys_way_stays_in_conflict_as_jj_has_it() {
+    let weave = Weave::new(&[("f", "base\n")]);
+    weave.on("topic").commit(&[("p/in", "topic\n")]);
+    weave.on("main").commit(&[("p", "main\n")]);
+    assert_left_as_jj_has_it(&weave);
+}
+
+#[test]
+fn a_conflict_gix_puts_at_no_path_leaves_all_as_jj_has_it() {
+    let weave = Weave::new(&[
+        ("f", "base\n"),
+        ("d/moved", &lines(&[])),
+        ("d/one", "one\n"),
+        ("d/two", "two\n"),
+    ]);
+    weave.on("topic").renamed("d/moved", "d/new");
+    weave.commit(&[("f", "topic\n")]);
+    weave.on("main").removed("d/moved").renamed("d", "e");
+    weave.commit(&[("f", "main\n")]);
+    assert_left_as_jj_has_it(&weave);
+}
+
+#[test]
+fn no_markers_of_gixs_are_taken_for_a_merged_file() {
+    let weave = Weave::new(&[("f", "base\n"), ("old", &lines(&[]))]);
+    let changed = |to: &str| lines(&[]).replace("line 3", to);
+    weave.on("topic").renamed("old", "two");
+    weave.commit(&[("f", "topic\n"), ("two", &changed("topic"))]);
+    weave.on("main").renamed("old", "one");
+    weave.commit(&[("f", "main\n"), ("one", &changed("main"))]);
+    assert_left_as_jj_has_it(&weave);
 }
 
 #[test]

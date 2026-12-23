@@ -9,7 +9,10 @@ use gix::index::entry::Mode;
 use gix::merge::blob::builtin_driver::text::Labels;
 use gix::merge::blob::platform::{builtin_merge::Pick, DriverChoice, ResourceRef};
 use gix::merge::blob::{BuiltinDriver, Platform, Resolution, ResourceKind};
-use gix::merge::plumbing::tree::{apply_index_entries::RemovalMode, Options, TreatAsUnresolved};
+use gix::merge::plumbing::tree::{
+    apply_index_entries, apply_index_entries::RemovalMode, Conflict, Options, ResolutionFailure,
+    TreatAsUnresolved,
+};
 use jj_lib::conflicts::{choose_materialized_conflict_marker_len, MIN_CONFLICT_MARKER_LEN};
 use jj_lib::files::{merge_hunks, MergeOptions, MergeResult};
 use jj_lib::merge::Merge;
@@ -316,24 +319,25 @@ impl<'r> Merger<'r> {
         .or_failed(WHAT)?;
         let tree = merged.tree.write(|tree| git.write(tree)).or_failed(WHAT)?;
         let how = TreatAsUnresolved::git();
-        let mut left = merged.conflicts.iter().filter(|c| c.is_unresolved(how));
-        let unplaced = left.any(|conflict| {
-            let mut versions = conflict.entries().into_iter().flatten();
-            !versions.any(|version| version.mode.is_no_tree())
-        });
         if !merged.has_unresolved_conflicts(how) {
             return Ok(OfTrees {
                 tree,
                 stages: BTreeMap::new(),
                 of_two_types: BTreeSet::new(),
-                unplaced,
+                unshown: false,
             });
         }
         let mut state = git.index_from_tree(&tree).or_failed(WHAT)?;
+        let mut left = merged.conflicts.iter().filter(|c| c.is_unresolved(how));
+        let unshown = left.any(|conflict| {
+            let mut alone = gix::index::State::clone(&state);
+            let one = std::slice::from_ref(conflict);
+            is_marked(conflict) || !apply_index_entries(one, how, &mut alone, RemovalMode::Mark)
+        });
         merged.index_changed_after_applying_conflicts(&mut state, how, RemovalMode::Prune);
         let stages = index::unmerged(&state);
         let made = apart(git, tree, stages, [our_label, their_label])?;
-        Ok(OfTrees { unplaced, ..made })
+        Ok(OfTrees { unshown, ..made })
     }
 }
 
@@ -344,8 +348,19 @@ pub(in crate::jj) struct OfTrees {
     pub(in crate::jj) stages: BTreeMap<String, Stages>,
     /// The paths of `stages` where a file met a link.
     pub(in crate::jj) of_two_types: BTreeSet<String>,
-    /// Whether gix tells of a conflict that is at none of `stages`.
-    pub(in crate::jj) unplaced: bool,
+    /// Whether gix tells of a conflict that is at none of `stages`, or that
+    /// they have only as text with its markers.
+    pub(in crate::jj) unshown: bool,
+}
+
+/// A file each side gave another name, whose changes clash: gix gives both
+/// names the one text with markers in it, not each side's own.
+fn is_marked(conflict: &Conflict) -> bool {
+    matches!(
+        &conflict.resolution,
+        Err(ResolutionFailure::OursRenamedTheirsRenamedDifferently { merged_blob: Some(made) })
+            if made.resolution == Resolution::Conflict
+    )
 }
 
 /// A file and a link at one path, set apart as git does: the link keeps the
@@ -381,7 +396,7 @@ fn apart(
         tree: index::write_tree(git, &held)?,
         stages,
         of_two_types,
-        unplaced: false,
+        unshown: false,
     })
 }
 

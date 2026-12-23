@@ -211,7 +211,7 @@ fn as_git(
     let Ok(OfTrees {
         tree,
         stages,
-        unplaced: false,
+        unshown: false,
         ..
     }) = merger.trees([trees[0], trees[1], trees[2]], ["ours", "base", "theirs"])
     else {
