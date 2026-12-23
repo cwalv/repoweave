@@ -100,7 +100,8 @@ pub(crate) mod shared {
         declare_lock_driver_in, is_transient_tag, url_remote, with_trailers,
         with_trailers_replaced, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,
         PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY,
-        RWV_MERGE_DRIVER_NAME, SUPERSEDED_LOCK_DRIVERS,
+        RWV_MERGE_DRIVER_NAME, RWV_MERGE_DRIVER_NAME_DESC, RWV_MERGE_DRIVER_NAME_KEY,
+        SUPERSEDED_DRIVER_KEYS, SUPERSEDED_LOCK_DRIVERS,
     };
     pub(crate) const COPIED_FROM: &str = super::history::COPIED_FROM;
 
@@ -517,8 +518,8 @@ pub const RWV_MERGE_DRIVER_NAME: &str = "rwv-lock";
 /// The config key defining the driver's command.
 pub const RWV_MERGE_DRIVER_CONFIG_KEY: &str = "merge.rwv-lock.driver";
 
-const RWV_MERGE_DRIVER_NAME_KEY: &str = "merge.rwv-lock.name";
-const RWV_MERGE_DRIVER_NAME_DESC: &str = "the rwv.lock merge driver";
+pub(crate) const RWV_MERGE_DRIVER_NAME_KEY: &str = "merge.rwv-lock.name";
+pub(crate) const RWV_MERGE_DRIVER_NAME_DESC: &str = "the rwv.lock merge driver";
 
 /// The command the driver's config names. git runs it through its shell from
 /// the repo's top directory, finding `rwv` on `PATH` as it finds git-lfs for
@@ -538,7 +539,7 @@ pub(crate) const SUPERSEDED_LOCK_DRIVERS: [&str; 1] = [DERIVED_CONTENT_DRIVER_NA
 
 /// The config earlier releases planted in a project repo for the first of
 /// those names.
-const SUPERSEDED_DRIVER_KEYS: [&str; 2] =
+pub(crate) const SUPERSEDED_DRIVER_KEYS: [&str; 2] =
     [DERIVED_CONTENT_DRIVER_CONFIG_KEY, "merge.rwv-ours.name"];
 
 /// Namespace prefix every driver name rwv defines falls under. Only rwv

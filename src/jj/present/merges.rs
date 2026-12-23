@@ -97,12 +97,37 @@ pub(in crate::jj) fn attributes_of<'r>(
         .or_failed("read a commit")?
         .tree_id()
         .or_failed("read a commit")?;
-    let state = git.index_from_tree(&tree).or_failed("read a tree")?;
+    let state = match tree == gix::ObjectId::empty_tree(git.object_hash()) {
+        true => gix::index::State::new(git.object_hash()),
+        false => {
+            git.index_from_tree(&tree)
+                .or_failed("read a tree")?
+                .into_parts()
+                .0
+        }
+    };
     git.attributes_only(
         &state,
         gix::worktree::stack::state::attributes::Source::IdMapping,
     )
     .or_failed("read attributes")
+}
+
+/// The merge driver `stack` assigns to `path`; `found` selects `merge` alone.
+pub(in crate::jj) fn driver_of(
+    stack: &mut gix::AttributeStack<'_>,
+    found: &mut gix::attrs::search::Outcome,
+    path: &str,
+) -> Result<Option<String>, VcsError> {
+    let at = stack.at_entry(path, None).or_failed("read attributes")?;
+    if !at.matching_attributes(found) {
+        return Ok(None);
+    }
+    let assigned = found.iter_selected().next().map(|m| m.assignment.state);
+    Ok(match assigned {
+        Some(gix::attrs::StateRef::Value(v)) => Some(v.as_bstr().to_string()),
+        _ => None,
+    })
 }
 
 pub(in crate::jj) fn is_regular(mode: Mode) -> bool {

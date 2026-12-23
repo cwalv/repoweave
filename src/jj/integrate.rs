@@ -379,15 +379,8 @@ pub(super) fn paths_with_driver(
     let mut found = stack.selected_attribute_matches(["merge"]);
     let mut out = Vec::new();
     for path in paths {
-        let at = stack
-            .at_entry(path.as_str(), None)
-            .or_failed("read attributes")?;
-        if at.matching_attributes(&mut found) {
-            if let Some(gix::attrs::StateRef::Value(v)) =
-                found.iter_selected().next().map(|m| m.assignment.state)
-            {
-                out.push((path, v.as_bstr().to_string()));
-            }
+        if let Some(driver) = merges::driver_of(&mut stack, &mut found, &path)? {
+            out.push((path, driver));
         }
     }
     Ok(out)

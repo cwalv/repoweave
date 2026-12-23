@@ -72,7 +72,11 @@ impl<T, E: Into<anyhow::Error>> OrFailed<T> for Result<T, E> {
 /// store for it, which a verb that only reads keeps in memory.
 pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
     let repo = gix::open(dir).map_err(|e| {
-        VcsError::unreadable(dir.to_path_buf(), format!("{:#}", anyhow::Error::from(e)))
+        let mut why = format!("{:#}", anyhow::Error::from(e));
+        if let Some(file) = present::config::unreadable_file(dir) {
+            why = format!("{why}, in file {}", file.display());
+        }
+        VcsError::unreadable(dir.to_path_buf(), why)
     })?;
     present::head::refuse_reftable(&repo, dir)?;
     Ok(match crate::engine::only_reads() {

@@ -3,7 +3,7 @@
 
 use crate::jj::failed;
 use crate::vcs::VcsError;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Who a commit or a log entry is made by, and when.
 #[derive(Debug, Clone)]
@@ -186,6 +186,87 @@ pub(in crate::jj) fn set_local(common_dir: &Path, key: &str, value: &str) -> Res
         file.set_raw_value(key, value)
             .map(drop)
             .map_err(|e| failed(format!("set {key}"), e))
+    })
+}
+
+/// The file git's settings for `dir` are read from that does not parse: the
+/// error gix gives names none.
+pub(in crate::jj) fn unreadable_file(dir: &Path) -> Option<PathBuf> {
+    use crate::git::{commondir_target, git_dir_link, GitDirLink};
+    use gix::config::Source;
+    let private_dir = match git_dir_link(dir) {
+        Some(GitDirLink::Owned(private) | GitDirLink::Linked(private)) => private,
+        None => dir.to_path_buf(),
+    };
+    let common_dir = commondir_target(&private_dir).unwrap_or(private_dir);
+    let mut env = |name: &str| std::env::var_os(name);
+    let mut unread = vec![common_dir.join("config")];
+    for source in [Source::User, Source::Git, Source::System] {
+        unread.extend(source.storage_location(&mut env));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = unread.pop() {
+        let Ok(bytes) = std::fs::read(&at) else {
+            continue;
+        };
+        if !seen.insert(at.clone()) {
+            continue;
+        }
+        let Ok(file) = gix::config::File::from_bytes_no_includes(
+            &bytes,
+            gix::config::file::Metadata::api(),
+            Default::default(),
+        ) else {
+            return Some(at);
+        };
+        let beside = at.parent().unwrap_or(Path::new(""));
+        for named in file.strings("include.path").unwrap_or_default() {
+            let named = named.to_string();
+            unread.push(match named.strip_prefix("~/") {
+                Some(below) => PathBuf::from(env("HOME").unwrap_or_default()).join(below),
+                None => beside.join(named),
+            });
+        }
+    }
+    None
+}
+
+/// Whether the store's own configuration file sets `key`.
+pub(in crate::jj) fn is_set_locally(repo: &gix::Repository, key: &str) -> bool {
+    repo.config_snapshot()
+        .plumbing()
+        .string_filter(key, |from| {
+            from.source == gix::config::Source::Local && from.level == 0
+        })
+        .is_some()
+}
+
+/// Drop every value of `key` from the store's own configuration file, and the
+/// section it leaves empty.
+pub(in crate::jj) fn unset_local(common_dir: &Path, key: &str) -> Result<(), VcsError> {
+    let key = gix::config::KeyRef::parse_unvalidated(key.into())
+        .expect("a key names a section and a value");
+    change_local(common_dir, |file| {
+        let ids: Vec<_> = file
+            .sections_and_ids_by_name(key.section_name)
+            .into_iter()
+            .flatten()
+            .filter(|(section, _)| section.header().subsection_name() == key.subsection_name)
+            .map(|(_, id)| id)
+            .collect();
+        for id in ids {
+            let Some(mut section) = file.section_mut_by_id(id) else {
+                continue;
+            };
+            let mut dropped = false;
+            while section.remove(key.value_name).is_some() {
+                dropped = true;
+            }
+            if dropped && section.num_values() == 0 {
+                file.remove_section_by_id(id);
+            }
+        }
+        Ok(())
     })
 }
 
