@@ -618,11 +618,14 @@ fn a_store_apart(under: &Path) -> (PathBuf, PathBuf) {
 fn a_verb_that_only_reads_refuses_a_store_apart_that_lacks_a_commit_jj_names() {
     let tmp = crate::tempdir().unwrap();
     let (home, apart) = a_store_apart(tmp.path());
+    let objects = || super::present::index::files_under(&apart, "objects");
+    let kept = objects();
     git(&home, &["commit", "-q", "--allow-empty", "-m", "two"]);
-    let two = git(&home, &["rev-parse", "HEAD"]);
     drop(Session::open(&home).unwrap());
     git(&home, &["update-ref", "refs/heads/main", "HEAD~1"]);
-    std::fs::remove_file(apart.join("objects").join(&two[..2]).join(&two[2..])).unwrap();
+    for since in objects().iter().filter(|path| !kept.contains(path)) {
+        std::fs::remove_file(apart.join(since)).unwrap();
+    }
 
     crate::engine::set_access(crate::engine::Access::Reads);
     let refused = jj_vcs().open(&home).unwrap_err().to_string();
