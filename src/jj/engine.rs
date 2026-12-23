@@ -4,7 +4,7 @@
 use super::present::merges::Stop;
 use super::present::{config, converting, dotjj, head, index, sparse, stops, unsupported};
 use super::records::Stored;
-use super::{commit_id, failed, gix_at, oid, refit, OrFailed};
+use super::{changed_history, commit_id, failed, gix_at, oid, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
 use jj_lib::backend::{MillisSinceEpoch, Signature, Timestamp, TreeValue};
 use jj_lib::commit::Commit;
@@ -166,13 +166,10 @@ impl Session {
             dotjj::hide(&home)?;
             dotjj::hide_keep_refs(git.common_dir())?;
         }
+        changed_history::renew_index(&git, &home)?;
         if !dir.join(".jj").exists() {
             let _making = super::pending::Making::begin(git.git_dir())?;
-            let at_home = load(&settings, &home)?;
-            let repo = at_home
-                .load_at_head()
-                .block_on()
-                .or_failed("open jj's store")?;
+            let repo = latest(&load(&settings, &home)?, &git, &home)?;
             let repo = forget_gone(repo, &name)?;
             Workspace::init_workspace_with_existing_repo(
                 dir,
@@ -190,7 +187,7 @@ impl Session {
         }
         let mut ws = load(&settings, dir)?;
         refit::record_place(ws.repo_loader(), &name, dir)?;
-        let repo = ws.load_at_head().block_on().or_failed("open jj's store")?;
+        let repo = latest(&ws, &git, &home)?;
         refit::renew_unheld_record(&mut ws, &repo, &git)?;
         let healed = converting::heal(&mut ws, dir)?;
         let mut session = Self {
@@ -939,6 +936,16 @@ fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, VcsError> {
         .or_failed("open jj's workspace")?
         .load(settings, &default_backend_factories(), &working_copies)
         .or_failed("open jj's workspace")
+}
+
+/// The store of `ws`, whose checkout is `home`, at jj's latest operation.
+fn latest(
+    ws: &Workspace,
+    git: &gix::Repository,
+    home: &Path,
+) -> Result<Arc<ReadonlyRepo>, VcsError> {
+    changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, home)?;
+    ws.load_at_head().block_on().or_failed("open jj's store")
 }
 
 /// The edits between `from` and `files`, on `to`; `None` where they overlap

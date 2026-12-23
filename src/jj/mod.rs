@@ -4,6 +4,9 @@
 
 mod by_git;
 mod capture;
+mod changed_history;
+#[cfg(test)]
+mod changed_history_tests;
 mod checkout;
 #[cfg(all(test, unix))]
 mod converting_tests;
