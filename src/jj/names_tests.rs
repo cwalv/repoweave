@@ -537,6 +537,63 @@ fn a_file_and_a_directory_that_are_one_name_here_do_not_fail_the_move() {
 }
 
 #[test]
+fn an_ignored_file_gives_way_to_a_commits_and_one_that_is_not_ignored_does_not() {
+    let base: Tree = &[(".gitignore", ".DS_Store\nbuilt\n"), ("d/x", "x")];
+    let repo = Repo::new(&[
+        base,
+        &[
+            (".gitignore", ".DS_Store\nbuilt\n"),
+            ("built/y", "y"),
+            ("d", "now a file"),
+        ],
+    ]);
+    repo.write("d/.DS_Store", "finder");
+    repo.write("built", "output");
+    repo.write("d/mine", "mine");
+    assert_eq!(held(repo.advance(1)), [("d".to_owned(), HeldWhy::InTheWay)]);
+    repo.stands_on(0);
+    std::fs::remove_file(repo.dir.join("d/mine")).unwrap();
+    repo.advance(1).unwrap();
+    repo.holds(&[
+        (".gitignore", ".DS_Store\nbuilt\n"),
+        ("built/y", "y"),
+        ("d", "now a file"),
+    ]);
+    repo.is_clean(1);
+}
+
+#[test]
+fn an_ignored_repository_never_gives_way() {
+    let repo = Repo::new(&[
+        &[(".gitignore", "inner\n")],
+        &[(".gitignore", "inner\n"), ("inner", "a file")],
+    ]);
+    let inner = repo.dir.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    assert_eq!(
+        held(repo.advance(1)),
+        [("inner".to_owned(), HeldWhy::InTheWay)]
+    );
+    assert!(inner.join(".git/HEAD").exists());
+}
+
+#[test]
+fn an_ignored_file_is_held_where_the_branch_moved_under_the_checkout() {
+    let repo = Repo::new(&[
+        &[(".gitignore", "built\n")],
+        &[(".gitignore", "built\n"), ("built", "committed")],
+    ]);
+    repo.write("built", "output");
+    let refused = repo.refresh(1);
+    assert_eq!(held(refused), [("built".to_owned(), HeldWhy::InTheWay)]);
+    assert_eq!(
+        std::fs::read_to_string(repo.dir.join("built")).unwrap(),
+        "output"
+    );
+}
+
+#[test]
 fn nothing_behind_a_tracked_link_is_in_the_way() {
     let repo = Repo::new(&[&[("d", "->../outside")], &[("d/x", "inside")]]);
     let outside = repo.tmp.path().join("outside");

@@ -3,6 +3,9 @@
 //! path by path. A fold only picks the names worth asking about.
 
 use super::index;
+use crate::jj::{failed, OrFailed};
+use crate::vcs::VcsError;
+use gix::bstr::BStr;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::Metadata;
@@ -163,5 +166,31 @@ impl<'a> Names<'a> {
             .into_iter()
             .filter(|file| self.owner(file).is_none())
             .collect()
+    }
+}
+
+/// Which files git's ignore rules hide, and so give way to a commit's.
+pub(in crate::jj) struct Ignored<'r>(gix::AttributeStack<'r>);
+
+impl<'r> Ignored<'r> {
+    pub(in crate::jj) fn of(
+        repo: &'r gix::Repository,
+        index: &gix::index::File,
+    ) -> Result<Self, VcsError> {
+        use gix::worktree::stack::state::ignore::Source;
+        repo.excludes(index, None, Source::WorktreeThenIdMappingIfNotSkipped)
+            .map(Self)
+            .map_err(|e| failed("read the ignore rules", anyhow::Error::from(e)))
+    }
+
+    /// A repository nested in an ignored directory is never given up: git's
+    /// ignore rules say nothing of its commits.
+    pub(in crate::jj) fn gives_way(&mut self, path: &str) -> Result<bool, VcsError> {
+        let nested = path.split('/').any(|name| name == ".git");
+        let at = self
+            .0
+            .at_entry(BStr::new(path), None)
+            .or_failed("read the ignore rules")?;
+        Ok(at.is_excluded() && !nested)
     }
 }

@@ -5,7 +5,7 @@
 
 use super::{lock, Below, LockedCopy};
 use crate::jj::present::index;
-use crate::jj::present::names::{occupied, Names};
+use crate::jj::present::names::{occupied, Ignored, Names};
 use crate::jj::OrFailed;
 use crate::vcs::VcsError;
 use futures::StreamExt as _;
@@ -213,8 +213,8 @@ impl LockedCopy {
 
 impl Below {
     /// Remove what stands where `to` has the files `waits` and gives way as
-    /// it does for git: a file that holds the same, and empty directories. The
-    /// files now stand as `rest` has them.
+    /// it does for git: ignored files, a file that holds the same, and empty
+    /// directories. The files now stand as `rest` has them.
     fn make_way(
         &self,
         waits: &[String],
@@ -225,6 +225,7 @@ impl Below {
         let index = index::open(&git)?;
         let stay = paths_of(rest)?;
         let names = Names::new(&self.dir, &stay);
+        let mut ignored = Ignored::of(&git, &index)?;
         for path in waits {
             let strangers = names.strangers(path);
             let wanted = to
@@ -234,7 +235,11 @@ impl Below {
             let is_the_same = index::stored(&git, &index, path)?
                 .and_then(value_of)
                 .is_some_and(|stands| Merge::normal(stands) == wanted);
-            if !strangers.is_empty() && !is_the_same {
+            let mut give_way = true;
+            for file in &strangers {
+                give_way &= is_the_same || ignored.gives_way(file)?;
+            }
+            if !give_way {
                 continue;
             }
             for file in &strangers {

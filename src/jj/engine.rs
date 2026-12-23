@@ -2,7 +2,7 @@
 //! one transaction, and the checkout brought to what the transaction made.
 
 use super::present::merges::Stop;
-use super::present::names::{self, Names};
+use super::present::names::{self, Ignored, Names};
 use super::present::{config, converting, dotjj, head, index, modes, sparse, stops, unsupported};
 use super::records::Stored;
 use super::{changed_history, commit_id, failed, gix_at, oid, refit, OrFailed};
@@ -54,6 +54,15 @@ pub(super) struct Session {
     pub(super) repo: Arc<ReadonlyRepo>,
     pub(super) ws: Workspace,
     dir: PathBuf,
+}
+
+/// What becomes of an ignored file where a move puts one of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum IgnoredFiles {
+    /// As for git's own merge and switch.
+    GiveWay,
+    /// As where a branch moved under the checkout: it is an edit like another.
+    Stay,
 }
 
 /// Where a transaction leaves the checkout it was made in.
@@ -527,7 +536,7 @@ impl Session {
         let Some(carried) = carried else {
             return Err(VcsError::refused(&self.dir, Why::Moved));
         };
-        let in_the_way = self.in_the_way(&files_at, &settle)?;
+        let in_the_way = self.in_the_way(&files_at, &settle, IgnoredFiles::GiveWay)?;
         if !in_the_way.is_empty() {
             return Err(VcsError::refused(&self.dir, Why::EditsHeld(in_the_way)));
         }
@@ -671,9 +680,12 @@ impl Session {
         &self,
         from: &Option<CommitId>,
         settle: &Settle,
+        ignored: IgnoredFiles,
     ) -> Result<Vec<Held>, VcsError> {
         match (&settle.files, settle.to.commit()) {
-            (None, Some(at)) => self.in_the_way_of(from, index_entries(&self.git, Some(at))?),
+            (None, Some(at)) => {
+                self.in_the_way_of(from, index_entries(&self.git, Some(at))?, ignored)
+            }
             _ => Ok(Vec::new()),
         }
     }
@@ -683,6 +695,7 @@ impl Session {
         &self,
         from: &Option<CommitId>,
         gains: index::Entries,
+        ignored: IgnoredFiles,
     ) -> Result<Vec<Held>, VcsError> {
         let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
@@ -698,11 +711,15 @@ impl Session {
             return Ok(held);
         }
         let names = Names::new(&self.dir, have.keys().chain(staged.keys()));
+        let mut hidden = Ignored::of(&self.git, &state)?;
         for path in added {
             if index::stored(&self.git, &state, path)?.as_ref() == gains.get(path) {
                 continue;
             }
-            let mut stands = !names.strangers(path).is_empty();
+            let mut stands = false;
+            for file in names.strangers(path) {
+                stands |= ignored == IgnoredFiles::Stay || !hidden.gives_way(&file)?;
+            }
             // The path is to take the file of another that stays, whose edit nothing would hold.
             if let Some(other) = names.owner(path).filter(|other| gains.contains_key(*other)) {
                 stands |= names.is_spelled(path)

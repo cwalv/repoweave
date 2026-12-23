@@ -4,7 +4,7 @@ use super::engine::{self, Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
-use super::present::names::{self, Names};
+use super::present::names::{self, Ignored, Names};
 use super::present::{head, hooks, index, sparse, status, stops, unsupported};
 use super::{gix_at, moved_elsewhere, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
@@ -335,7 +335,7 @@ impl JjCheckout {
         seen: &CheckoutView,
         start: &index::Entries,
         writes: &[String],
-    ) -> Vec<Held> {
+    ) -> Result<Vec<Held>, VcsError> {
         let had = |e: &Edit| e.kind != EditKind::Removed || start.contains_key(&e.path);
         let mut held: Vec<Held> = seen
             .edits
@@ -353,19 +353,23 @@ impl JjCheckout {
         let added = |p: &&String| !start.contains_key(*p) && names::occupied(&self.dir, p);
         let added: Vec<&String> = writes.iter().filter(added).collect();
         if !added.is_empty() {
+            let repo = gix_at(&self.dir)?;
             let names = Names::new(&self.dir, start.keys());
+            let mut ignored = Ignored::of(&repo, &index::open(&repo)?)?;
             for path in added {
-                if !names.strangers(path).is_empty() {
-                    held.push(Held {
-                        path: path.clone(),
-                        why: HeldWhy::InTheWay,
-                    });
+                for file in names.strangers(path) {
+                    if !ignored.gives_way(&file)? {
+                        held.push(Held {
+                            path: path.clone(),
+                            why: HeldWhy::InTheWay,
+                        });
+                    }
                 }
             }
         }
         held.sort_by(|a, b| a.path.cmp(&b.path));
         held.dedup_by(|a, b| a.path == b.path);
-        held
+        Ok(held)
     }
 
     fn planned(
@@ -381,7 +385,7 @@ impl JjCheckout {
             None => index::Entries::new(),
         };
         let writes = index::differing(&start, &index::entries_of(&repo, target)?);
-        let held = self.blocking(seen, &start, &writes);
+        let held = self.blocking(seen, &start, &writes)?;
         Ok(BringPlan {
             seen: seen.clone(),
             to,

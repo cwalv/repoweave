@@ -5,7 +5,7 @@
 mod recorded;
 mod refused;
 
-use super::engine::{self, index_entries, jj_id, rwv_id, workspace_name, Session};
+use super::engine::{self, index_entries, jj_id, rwv_id, workspace_name, IgnoredFiles, Session};
 use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{index, stops};
@@ -424,7 +424,10 @@ fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
         converter.refuse_unhonoured(path)?;
     }
     let mut in_the_way = Vec::new();
-    for held in b.session.in_the_way_of(&b.was.commit().cloned(), gains)? {
+    for held in b
+        .session
+        .in_the_way_of(&b.was.commit().cloned(), gains, IgnoredFiles::Stay)?
+    {
         if !capture::only(&b.dir, &held.path, &b.clears)? {
             in_the_way.push(held);
         }

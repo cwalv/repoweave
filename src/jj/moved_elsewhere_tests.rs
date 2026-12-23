@@ -393,6 +393,15 @@ fn a_file_git_does_not_track_where_the_move_adds_one_refuses_naming_it() {
 }
 
 #[test]
+fn an_ignored_file_where_the_move_adds_one_refuses_naming_it() {
+    let at = two_checkouts();
+    std::fs::write(at.home.join(".git/info/exclude"), "new\n").unwrap();
+    write(&at.side, "new", "mine\n");
+    rebase_b_onto_main(&at);
+    assert!(refused(&at).contains("new"));
+}
+
+#[test]
 fn a_commit_jj_left_in_conflict_refuses_naming_the_file() {
     let at = two_checkouts();
     write(&at.side, "f", &numbered("two", "9"));
