@@ -40,9 +40,7 @@ pub(super) struct State {
     branch: Option<RawRefName>,
     pub(super) start: CommitId,
     what: What,
-    /// What a merge driver said on the way to the stop.
     pub(super) said: String,
-    /// The stop, once it stands.
     pub(super) stood: Option<Stood>,
 }
 
@@ -55,7 +53,6 @@ pub(super) struct Stood {
     pub(super) copy: CommitId,
     /// Where HEAD stood, that commit's one parent.
     tip: CommitId,
-    /// The commit stopped at.
     pub(super) at: CommitId,
     todo: Vec<CommitId>,
     left: Vec<LeftAt>,
@@ -198,7 +195,6 @@ pub(super) fn ended_by_jj(git: &gix::Repository) -> Result<Option<State>, VcsErr
     Ok(by_jj.then_some(State { stood, ..state }))
 }
 
-/// What HEAD's log says of a replay stopped on `tip`.
 fn stopped_message(tip: &CommitId) -> String {
     format!("rebase: checkout {tip}")
 }
@@ -424,11 +420,9 @@ pub(super) struct AsGit {
     /// `None` where git merges it all. jj has no conflict for some of what
     /// git stops on, a file renamed two ways, so `tree` does not tell.
     pub(super) stop: Option<Stop>,
-    /// What a merge driver said.
     pub(super) said: String,
 }
 
-/// What git calls a commit it copies.
 fn picked_name(session: &Session, commit: &Commit) -> Result<String, VcsError> {
     use gix::prelude::ObjectIdExt as _;
     let id = gix::ObjectId::from_bytes_or_panic(commit.id().as_bytes());
@@ -542,7 +536,6 @@ pub(super) fn resolve_derived(
     Ok(AsGit { tree, stop, said })
 }
 
-/// `tree` with the conflicts jj finds in it.
 fn as_jj(session: &Session, tree: MergedTree, said: String) -> Result<AsGit, VcsError> {
     if !tree.has_conflict() {
         let stop = None;
@@ -877,7 +870,6 @@ fn below(commit: &Commit) -> Result<Commit, VcsError> {
     Ok(parents.remove(0))
 }
 
-/// What becomes of the branch where the operation puts `to` on it.
 fn refuse_conflicted(
     session: &Session,
     state: &State,
@@ -1995,7 +1987,6 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
     Ok(Resumed::Integration(done))
 }
 
-/// The commits of `from..to`, merges included, oldest first.
 fn beyond(session: &Session, from: &CommitId, to: &CommitId) -> Result<Vec<CommitId>, VcsError> {
     use crate::vcs::History as _;
     let history = super::history::JjHistory {

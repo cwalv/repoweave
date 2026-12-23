@@ -63,7 +63,6 @@ pub(super) struct Settle {
     /// copy is that commit itself, so jj's own rule for HEAD, the first parent
     /// of the working copy, is git's for a stop.
     pub(super) files: Option<Commit>,
-    /// Where git stops, for `files` in conflict.
     pub(super) stop: Option<Stop>,
     /// The commit the files were last brought to, where HEAD's branch moved
     /// on without them.

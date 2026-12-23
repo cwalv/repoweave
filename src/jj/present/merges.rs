@@ -26,7 +26,6 @@ pub(in crate::jj) struct Left {
     pub(in crate::jj) kind: &'static str,
 }
 
-/// Where git stops.
 #[derive(Debug, Clone)]
 pub(in crate::jj) struct Stop {
     /// Holds each path that is not in conflict as git merges it.

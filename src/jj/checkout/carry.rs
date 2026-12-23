@@ -151,7 +151,6 @@ pub(super) fn merge_onto(
     })
 }
 
-/// The file a conflict of two texts leaves.
 fn in_text(
     session: &Session,
     [base, ours, theirs]: &index::Stages,

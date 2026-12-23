@@ -108,7 +108,6 @@ impl Twins {
         self.merge_with(key()).unwrap()
     }
 
-    /// `topic` replayed onto `main`.
     fn replay(&self) -> Integrated {
         self.replay_with(key())
     }
@@ -131,7 +130,6 @@ impl Twins {
         .unwrap()
     }
 
-    /// `topic`'s two commits copied onto `main`.
     fn copy(&self) -> Integrated {
         git_out(&self.by_git, &["cherry-pick", "-x", "topic~2..topic"]);
         self.integrate(Integration::Copy {
@@ -152,22 +150,27 @@ impl Twins {
     }
 }
 
-/// `text` with its conflicts as git writes them without a base, unlabelled.
+/// `text` with its conflicts as git writes them without a base, unlabelled,
+/// and each carriage return in sight.
 fn unlabelled(text: &str) -> String {
     let mut out = String::new();
     let mut in_base = false;
-    for line in text.lines() {
+    for line in text.split_terminator('\n') {
+        let (line, end) = match line.strip_suffix('\r') {
+            Some(line) => (line, "\\r\n"),
+            None => (line, "\n"),
+        };
         let marker = |mark: &str| line == mark || line.starts_with(&format!("{mark} "));
         if marker("|||||||") {
             in_base = true;
         } else if marker("<<<<<<<") || marker(">>>>>>>") {
             out.push_str(&line[..7]);
-            out.push('\n');
+            out.push_str(end);
         } else {
             in_base &= line != "=======";
             if !in_base {
                 out.push_str(line);
-                out.push('\n');
+                out.push_str(end);
             }
         }
     }
@@ -199,7 +202,6 @@ fn files(dir: &Path) -> BTreeMap<String, String> {
     found
 }
 
-/// The index, git's status and the files.
 fn stands(dir: &Path) -> (String, String, BTreeMap<String, String>) {
     (
         git(dir, &["ls-files", "-s"]),
@@ -210,19 +212,70 @@ fn stands(dir: &Path) -> (String, String, BTreeMap<String, String>) {
 
 fn none(_: &Path) {}
 
+/// `f` and `g` holding `line`, as git writes them to the disk.
+fn converted(dir: &Path, line: &str) {
+    let on_disk = |text: &str| match git(dir, &["config", "--default", "", "--get", "rwv.shape"]) {
+        shape if shape == "crlf" => text.replace('\n', "\r\n"),
+        _ => text.to_uppercase(),
+    };
+    put(dir, "f", &on_disk(&format!("{line}\n")));
+    put(dir, "g", &on_disk(&format!("g {line}\n")));
+}
+
+fn with_crlf(dir: &Path) {
+    git(dir, &["config", "rwv.shape", "crlf"]);
+    put(dir, ".gitattributes", "f text eol=crlf\ng text eol=crlf\n");
+    converted(dir, "base");
+}
+
+/// Git stores in small letters what stands in capitals.
+fn with_a_filter(dir: &Path) {
+    git(dir, &["config", "filter.case.clean", "tr A-Z a-z"]);
+    git(dir, &["config", "filter.case.smudge", "tr a-z A-Z"]);
+    put(dir, ".gitattributes", "f filter=case\ng filter=case\n");
+    converted(dir, "base");
+}
+
+const CONVERTED: [(&str, Change, Change, Change); 2] = [
+    (
+        "files with CRLF",
+        with_crlf,
+        |d| {
+            converted(d, "ours");
+            remove(d, "g");
+        },
+        |d| converted(d, "theirs"),
+    ),
+    (
+        "files a filter converts",
+        with_a_filter,
+        |d| {
+            converted(d, "ours");
+            remove(d, "g");
+        },
+        |d| converted(d, "theirs"),
+    ),
+];
+
+const TWO_TEXTS: (&str, Change, Change, Change) = (
+    "two texts",
+    |d| put(d, "f", "base\n"),
+    |d| put(d, "f", "ours\n"),
+    |d| put(d, "f", "theirs\n"),
+);
+
+const DELETED_BY_US: (&str, Change, Change, Change) = (
+    "deleted by us",
+    |d| put(d, "f", "base\n"),
+    |d| remove(d, "f"),
+    |d| put(d, "f", "theirs\n"),
+);
+
 const KINDS: &[(&str, Change, Change, Change)] = &[
-    (
-        "two texts",
-        |d| put(d, "f", "base\n"),
-        |d| put(d, "f", "ours\n"),
-        |d| put(d, "f", "theirs\n"),
-    ),
-    (
-        "deleted by us",
-        |d| put(d, "f", "base\n"),
-        |d| remove(d, "f"),
-        |d| put(d, "f", "theirs\n"),
-    ),
+    CONVERTED[0],
+    CONVERTED[1],
+    TWO_TEXTS,
+    DELETED_BY_US,
     (
         "deleted by them",
         |d| put(d, "f", "base\n"),
@@ -339,7 +392,7 @@ fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
 }
 
 fn two_texts() -> Twins {
-    let (_, base, ours, theirs) = KINDS[0];
+    let (_, base, ours, theirs) = TWO_TEXTS;
     Twins::new(base, ours, theirs)
 }
 
@@ -398,6 +451,33 @@ fn a_stop_ended_by_git_leaves_no_conflicted_copy_in_sight() {
             let head = git(&twins.by_jj, &["rev-parse", "HEAD"]);
             assert_eq!(in_jj(&twins.by_jj), (vec![head], false), "{verb} {end}");
             assert_eq!(stands(&twins.by_jj), stands(&twins.by_git), "{verb} {end}");
+        }
+    }
+}
+
+#[test]
+fn a_stop_on_files_git_converts_goes_on_with_what_git_stores() {
+    for (what, base, ours, theirs) in CONVERTED {
+        for (verb, stop, goes_on) in STOPS {
+            let twins = Twins::new(base, ours, theirs);
+            stop(&twins);
+            for dir in [&twins.by_git, &twins.by_jj] {
+                converted(dir, "both");
+                git(dir, &["add", "f", "g"]);
+            }
+            git(&twins.by_git, goes_on);
+            let done = twins.resume().unwrap();
+            assert!(
+                matches!(done, Integrated::Done { .. }),
+                "{what}, {verb}: {done:?}"
+            );
+            let held = |dir: &Path| git(dir, &["cat-file", "blob", "HEAD:g"]);
+            assert_eq!(held(&twins.by_jj), "g both", "{what}, {verb}");
+            assert_eq!(
+                stands(&twins.by_jj),
+                stands(&twins.by_git),
+                "{what}, {verb}"
+            );
         }
     }
 }
@@ -637,7 +717,7 @@ fn an_abort_puts_back_a_stop_jj_took_the_files_of() {
 
 #[test]
 fn a_side_jj_would_drop_unseen_is_asked_for_once() {
-    let twins = Twins::new(KINDS[1].1, KINDS[1].2, KINDS[1].3);
+    let twins = Twins::new(DELETED_BY_US.1, DELETED_BY_US.2, DELETED_BY_US.3);
     twins.merge();
     jj_new(&twins, "f", Some("theirs\n"));
     let asked = twins.resume().unwrap();
@@ -648,7 +728,6 @@ fn a_side_jj_would_drop_unseen_is_asked_for_once() {
     assert_eq!(git(&twins.by_jj, &["show", "main:f"]), "theirs");
 }
 
-/// Each of `topic`'s two commits conflicts with `main`.
 fn conflicts_twice() -> Twins {
     Twins::new(
         |d| {
@@ -734,4 +813,21 @@ fn markers_left_in_a_file_a_filter_stores_are_read_from_the_disk() {
     let seen = super::super::checkout::read(dir).unwrap();
     let f = seen.edits.iter().find(|e| e.path == "f").unwrap();
     assert_eq!(f.marker_lines, [1, 3, 5]);
+}
+
+#[test]
+fn a_stop_reads_beside_an_attribute_rwv_does_not_apply() {
+    let twins = two_texts();
+    twins.merge();
+    let dir = &twins.by_git;
+    put(dir, "f", "<<<<<<< a\n");
+    git(dir, &["add", "f"]);
+    put(
+        dir,
+        ".git/info/attributes",
+        "f working-tree-encoding=UTF-7\n",
+    );
+    let seen = super::super::checkout::read(dir).unwrap();
+    let f = seen.edits.iter().find(|e| e.path == "f").unwrap();
+    assert_eq!(f.marker_lines, [1]);
 }
