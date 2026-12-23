@@ -5,7 +5,6 @@ use crate::common;
 use crate::common::jj_command::{colocate, commit_at, jj};
 use jj_lib::backend::TreeId;
 use jj_lib::merged_tree::MergedTree;
-use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::RefName;
 use jj_lib::repo::Repo as _;
 use pollster::FutureExt as _;
