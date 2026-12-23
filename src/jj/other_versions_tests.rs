@@ -29,7 +29,9 @@ fn everything(at: &Two) -> BTreeMap<PathBuf, Vec<u8>> {
     unchanged::everything(at.home.parent().unwrap())
 }
 
-/// What each way to open `dir` says as it refuses, with nothing written.
+/// What a write in `dir` says as it refuses, by either way to open it, once a
+/// verb that only reads has read it and named the same field. None of them
+/// writes anything.
 fn refused(at: &Two, dir: &Path) -> String {
     let before = everything(at);
     let session = match Session::open(dir) {
@@ -37,12 +39,28 @@ fn refused(at: &Two, dir: &Path) -> String {
         Err(e) => format!("{e:#}"),
     };
     let writes = format!("{:#}", jj_vcs().open(dir).unwrap_err());
-    set_access(Access::Reads);
-    let reads = format!("{:#}", jj_vcs().open(dir).unwrap_err());
-    set_access(Access::Writes);
-    unchanged::assert_unchanged(&before, at.home.parent().unwrap(), &session);
     assert_eq!(writes, session);
-    assert_eq!(reads, session);
+
+    set_access(Access::Reads);
+    let checkout = jj_vcs().open(dir).unwrap();
+    let view = checkout.view().unwrap();
+    assert!(checkout.at_rest().unwrap().is_none());
+    set_access(Access::Writes);
+    let stands = view.on.commit().map(|c| c.as_str().to_owned());
+    assert_eq!(stands, Some(git(dir, &["rev-parse", "HEAD"])));
+    let named = view.store_waits.expect("the store is named");
+    let (_, unknown) = session.split_once("a newer jj wrote to it: ").unwrap();
+    let (unknown, _) = unknown.split_once(". ").unwrap();
+    assert!(named.contains(unknown), "{named}\n{session}");
+    assert!(named.contains("refuses, until rwv has"), "{named}");
+    for said in [&named, &session] {
+        assert!(
+            !said.contains("remove") && !said.contains("delete"),
+            "{said}"
+        );
+    }
+
+    unchanged::assert_unchanged(&before, at.home.parent().unwrap(), &session);
     session
 }
 
@@ -63,7 +81,6 @@ fn a_view_with_a_field_of_a_newer_jj_is_refused_and_nothing_is_written() {
         assert!(said.contains(&by[..12]), "{said}");
         assert!(said.contains("view field 14"), "{said}");
         assert!(said.contains("jj 0.48.0"), "{said}");
-        assert!(!said.contains("remove"), "{said}");
     }
 }
 
@@ -74,6 +91,18 @@ fn a_field_of_a_newer_jj_inside_a_message_of_the_view_is_refused() {
     written_by_another_jj(&at.home, &last_view(&at), &bookmark, &[]);
     let said = refused(&at, &at.side);
     assert!(said.contains("view field 5.4"), "{said}");
+}
+
+#[test]
+fn a_checkout_on_no_branch_reads_beside_a_ref_target_jj_lib_cannot_decode() {
+    let at = two_checkouts();
+    git(&at.side, &["checkout", "-q", "--detach"]);
+    drop(Session::open(&at.side).unwrap());
+    let target = [2 << 3 | 2, 3, 4 << 3 | 2, 1, b'x'];
+    let bookmark = [&[5 << 3 | 2, 8, 1 << 3 | 2, 1, b'z'][..], &target].concat();
+    written_by_another_jj(&at.home, &last_view(&at), &bookmark, &[]);
+    let said = refused(&at, &at.side);
+    assert!(said.contains("view field 5.2.4"), "{said}");
 }
 
 #[test]
@@ -196,25 +225,25 @@ fn a_checkout_git_moved_since_an_old_jj_wrote_is_left_for_its_own_opening() {
 #[test]
 fn a_verb_that_only_reads_names_the_checkouts_whose_heads_are_dropped_and_writes_nothing() {
     let at = two_checkouts();
-    let puts_back = |dir: &Path| {
+    let store_waits = |dir: &Path| {
         set_access(Access::Reads);
         let checkout = jj_vcs().open(dir).unwrap();
-        let said = checkout.view().unwrap().puts_back;
+        let said = checkout.view().unwrap().store_waits;
         assert_eq!(checkout.at_rest().unwrap().is_none(), said.is_some());
         set_access(Access::Writes);
         said
     };
-    assert_eq!(puts_back(&at.home), None);
+    assert_eq!(store_waits(&at.home), None);
     write_as_a_jj_before_0_45(&at.home);
     let before = everything(&at);
 
     for dir in [&at.home, &at.side] {
-        let said = puts_back(dir).unwrap();
+        let said = store_waits(dir).unwrap();
         assert!(said.contains(&at.side.display().to_string()), "{said}");
         assert!(said.contains("older than 0.45"), "{said}");
         unchanged::assert_unchanged(&before, at.home.parent().unwrap(), &said);
     }
 
     drop(Session::open(&at.home).unwrap());
-    assert_eq!(puts_back(&at.side), None);
+    assert_eq!(store_waits(&at.side), None);
 }

@@ -29,9 +29,10 @@ pub struct CheckoutView {
     /// does this itself as it opens a checkout to write; `None` from one that
     /// leaves it to the verb.
     pub waits: Option<On>,
-    /// What the next write there first puts back in the store, where another
-    /// release of the VCS's tool dropped it, in words. Read as `waits` is.
-    pub puts_back: Option<String>,
+    /// What the next write there first meets in the store, where another
+    /// release of the VCS's tool wrote to it, in words: something it puts
+    /// back, or refuses over. Read as `waits` is.
+    pub store_waits: Option<String>,
     /// The branch the checkout last switched away from.
     pub left: Option<RawRefName>,
     /// Where its store records the checkout, when that is not where it

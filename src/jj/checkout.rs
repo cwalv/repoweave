@@ -32,7 +32,7 @@ struct JjCheckout {
     pointer: Option<String>,
     store: Store,
     is_home: bool,
-    puts_back: Option<String>,
+    store_waits: Option<String>,
 }
 
 fn pointer(dir: &Path) -> Option<String> {
@@ -52,13 +52,13 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }
     unsupported::at_open(&repo, dir)?;
     let private_dir = repo.git_dir().to_path_buf();
-    if let Some(home) = engine::home_unless_bare(&repo)? {
-        other_versions::refuse_a_newer(&home)?;
-    }
-    let mut puts_back = None;
+    let mut store_waits = None;
     if crate::engine::only_reads() {
-        puts_back = engine::read_store(&repo)?;
+        store_waits = engine::read_store(&repo)?;
     } else {
+        if let Some(home) = engine::home_unless_bare(&repo)? {
+            other_versions::refuse_a_newer(&home)?;
+        }
         super::pending::recover(dir, &private_dir, repo.common_dir())?;
         sparse::mark_left_out(&repo)?;
     }
@@ -69,7 +69,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
         pointer: pointer(dir),
         store: super::store::of(&repo)?,
         is_home,
-        puts_back,
+        store_waits,
     }))
 }
 
@@ -225,7 +225,7 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
         stopped,
         interrupted,
         waits,
-        puts_back: None,
+        store_waits: None,
         busy: busy(git_dir),
         behind,
         left: head::left(git_dir),
@@ -731,14 +731,14 @@ impl CheckoutOps for JjCheckout {
     fn view(&self) -> Result<CheckoutView, VcsError> {
         self.private_dir()?;
         Ok(CheckoutView {
-            puts_back: self.puts_back.clone(),
+            store_waits: self.store_waits.clone(),
             ..read(&self.dir)?
         })
     }
 
     fn at_rest(&self) -> Result<Option<On>, VcsError> {
         let git_dir = self.private_dir()?;
-        if self.puts_back.is_some()
+        if self.store_waits.is_some()
             || stops::kind(git_dir).is_some()
             || busy(git_dir).is_some()
             || checkout_record::read(git_dir)?.is_some()

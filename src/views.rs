@@ -125,7 +125,7 @@ impl Views {
                     eprintln!("rwv: {waiting}");
                 }
             }
-            if let Some(of_the_store) = &view.puts_back {
+            if let Some(of_the_store) = &view.store_waits {
                 let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
                 if said.insert(of_the_store.clone()) {
                     eprintln!("rwv: {of_the_store}");

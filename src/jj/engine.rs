@@ -1103,13 +1103,17 @@ pub(super) fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, Vcs
         .or_failed("open jj's workspace")
 }
 
-/// Refuse what [`Session::open`] refuses of jj's store, for a verb that only
-/// reads, and say what it would first put back there. Where jj has no store
-/// yet, or a half-made one, the next write makes it.
+/// Refuse a store that lacks what jj names, as [`Session::open`] does, for a
+/// verb that only reads, and say what a write there would first put back or
+/// refuse over. Where jj has no store yet, or a half-made one, the next write
+/// makes it.
 pub(super) fn read_store(git: &gix::Repository) -> Result<Option<String>, VcsError> {
     let Some(home) = home_unless_bare(git)?.filter(|home| home.join(".jj").exists()) else {
         return Ok(None);
     };
+    if let Some(newer) = other_versions::written_by_a_newer(&home) {
+        return Ok(Some(newer));
+    }
     let Ok(ws) = load(&settings(git)?, &home) else {
         return Ok(None);
     };

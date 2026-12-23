@@ -1,12 +1,10 @@
 //! A store that a `jj` of another release wrote to: what an old one dropped is
 //! named by a verb that only reads and put back by the next that writes, and
-//! what a newer one wrote is refused by both. Doctor names a `jj` on `PATH`
-//! that is too old.
+//! what a newer one wrote is named by the one and refused by the other. Doctor
+//! names a `jj` on `PATH` that is too old.
 
 use crate::common;
-use crate::common::jj_command::{
-    colocate, jj_workspace, write_as_a_jj_before_0_45, written_by_another_jj,
-};
+use crate::common::jj_command::{jj_workspace, write_as_a_jj_before_0_45, written_by_another_jj};
 use crate::common::unchanged::{assert_unchanged, everything};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
@@ -60,30 +58,45 @@ fn a_head_an_old_jj_dropped_is_named_once_by_status_and_put_back_by_a_lock() {
     assert_eq!(head_of_the_seat(&home), Some(stands));
 }
 
+/// A read exits as it did before the newer jj wrote and names it once; a
+/// landing and a sync refuse before a branch, a file or the store moves.
 #[test]
-fn a_store_a_newer_jj_wrote_to_is_refused_alike_by_verbs_that_read_and_that_write() {
+fn a_store_a_newer_jj_wrote_to_is_named_by_verbs_that_read_and_refused_by_those_that_write() {
     let weave = common::build_workspace("proj", &[(APP, "owned")]);
-    let home = weave.workspace.join(APP);
-    if !home.join(".jj").exists() {
-        colocate(&home);
-    }
-    std::fs::write(home.join("two.txt"), "two\n").unwrap();
-    common::git_in(&home, &["add", "."]);
-    common::git_in(&home, &["commit", "-q", "-m", "two"]);
-    let view = jj_workspace(&home).load_at_head().block_on().unwrap();
-    let field_14 = [14 << 3 | 2, 1, b'x'];
-    written_by_another_jj(&home, view.view().store_view(), &field_14, &[]);
-    let before = everything(&home);
-
-    for args in [
-        &["status"][..],
-        &["doctor"],
-        &["lock", "--commit"],
+    let root = weave.workspace.parent().unwrap();
+    common::cli::succeed(
         &["workweave", "create", "--project", "proj", "seat"],
-    ] {
-        let said = common::cli::describe(&common::cli::run(args, &weave.workspace));
-        assert!(said.contains("view field 14"), "rwv {args:?}: {said}");
-        assert_unchanged(&before, &home, &format!("rwv {args:?}: {said}"));
+        &weave.workspace,
+    );
+    let seat = root.join(".workweaves/proj--seat");
+    let (home, app) = (weave.workspace.join(APP), seat.join(APP));
+    std::fs::write(app.join("two.txt"), "two\n").unwrap();
+    common::git_in(&app, &["add", "."]);
+    common::git_in(&app, &["commit", "-q", "-m", "two"]);
+    let reads: [&[&str]; 4] = [&["status"], &["status", "--json"], &["doctor"], &["log"]];
+    let exits = || reads.map(|args| common::cli::run(args, &seat).status.code());
+    let before_it = exits();
+    let repo = jj_workspace(&home).load_at_head().block_on().unwrap();
+    let field_14 = [14 << 3 | 2, 1, b'x'];
+    written_by_another_jj(&home, repo.view().store_view(), &field_14, &[]);
+    let before = everything(root);
+
+    assert_eq!(exits(), before_it);
+    for args in reads {
+        let said = common::cli::describe(&common::cli::run(args, &seat));
+        assert_eq!(said.matches("view field 14").count(), 1, "{args:?}: {said}");
+        assert_unchanged(&before, root, &format!("rwv {args:?}: {said}"));
+    }
+
+    let members = [&home, &app].map(|dir| (dir, everything(dir)));
+    for args in [&["land"][..], &["sync"]] {
+        let out = common::cli::run(args, &seat);
+        let said = format!("rwv {args:?}: {}", common::cli::describe(&out));
+        assert!(!out.status.success(), "{said}");
+        assert!(said.contains("view field 14"), "{said}");
+        for (dir, before) in &members {
+            assert_unchanged(before, dir, &said);
+        }
     }
 }
 

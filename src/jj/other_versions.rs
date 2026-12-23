@@ -59,42 +59,46 @@ pub(super) fn too_old_on_path() -> Option<OutdatedTool> {
     })
 }
 
-/// Refuse the operation `id` of the store in `home`, whose view is `view`,
-/// where it or its view holds a field our jj does not know. What cannot be
-/// read here is left for jj-lib to refuse.
-fn refuse_unknown(home: &Path, id: &OperationId, view: &ViewId) -> Result<(), VcsError> {
+/// What the operation `id` of the store in `home`, whose view is `view`, holds
+/// that our jj does not know. What cannot be read here is left for jj-lib to
+/// refuse.
+fn unknown_in(home: &Path, id: &OperationId, view: &ViewId) -> Option<String> {
     let store = home.join(".jj").join("repo").join("op_store");
-    let read = |kind: &str, name: String| std::fs::read(store.join(kind).join(name));
+    let read = |kind: &str, name: String| std::fs::read(store.join(kind).join(name)).ok();
     let in_operation = read("operations", id.hex())
-        .ok()
         .and_then(|file| fields::unknown_in_operation(&file))
         .map(|field| format!("operation field {field}"));
-    let in_view = || {
-        let file = read("views", view.hex()).ok()?;
-        fields::unknown_in_view(&file).map(|field| format!("view field {field}"))
-    };
-    let Some(field) = in_operation.or_else(in_view) else {
-        return Ok(());
-    };
+    let field = in_operation.or_else(|| {
+        let field = fields::unknown_in_view(&read("views", view.hex())?)?;
+        Some(format!("view field {field}"))
+    })?;
+    Some(format!("operation {} holds {field}", &id.hex()[..12]))
+}
+
+/// `unknown`, beside the versions of jj there are here.
+fn a_newer_wrote(unknown: &str) -> String {
     let on_path = ToolProgram::find("jj")
         .and_then(|jj| version_of(&jj))
         .map(|version| format!("; the `jj` on PATH is {version}"))
         .unwrap_or_default();
-    Err(failed(
-        format!("open jj's store in {}", home.display()),
-        format!(
-            "a newer jj wrote to it: operation {} holds {field}, which jj {OURS}, the one in \
-             this rwv, does not know and would drop from the store{on_path}. Use an rwv with a \
-             jj as new as the one that wrote it",
-            &id.hex()[..12],
-        ),
-    ))
+    format!("{unknown}, which jj {OURS}, the one in this rwv, does not know{on_path}")
 }
 
-/// Refuse the store in `home` where a newer jj wrote its latest operations,
-/// before rwv writes anything beside it. Where there is none yet, or half of one,
-/// nothing is refused.
-pub(super) fn refuse_a_newer(home: &Path) -> Result<(), VcsError> {
+fn refusal(home: &Path, unknown: &str) -> VcsError {
+    failed(
+        format!("open jj's store in {}", home.display()),
+        format!(
+            "a newer jj wrote to it: {}. A write by this rwv would drop that from the store; use \
+             an rwv with a jj as new as the one that wrote it",
+            a_newer_wrote(unknown),
+        ),
+    )
+}
+
+/// What the latest operations of the store in `home` hold that our jj does not
+/// know, read before anything of it is opened. Where there is no store yet, or
+/// half of one, that is nothing.
+fn unknown_at_head(home: &Path) -> Option<String> {
     let store = home.join(".jj").join("repo");
     let operations = SimpleOpStore::load(
         &store.join("op_store"),
@@ -103,12 +107,38 @@ pub(super) fn refuse_a_newer(home: &Path) -> Result<(), VcsError> {
         },
     );
     let heads = SimpleOpHeadsStore::load(&store.join("op_heads"));
-    for id in heads.get_op_heads().block_on().unwrap_or_default() {
-        if let Ok(operation) = operations.read_operation(&id).block_on() {
-            refuse_unknown(home, &id, &operation.view_id)?;
-        }
+    let heads = heads.get_op_heads().block_on().ok()?;
+    heads.into_iter().find_map(|id| {
+        let operation = operations.read_operation(&id).block_on().ok()?;
+        unknown_in(home, &id, &operation.view_id)
+    })
+}
+
+/// Refuse to write to the store in `home` where a newer jj wrote its latest
+/// operations.
+pub(super) fn refuse_a_newer(home: &Path) -> Result<(), VcsError> {
+    match unknown_at_head(home) {
+        Some(unknown) => Err(refusal(home, &unknown)),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// Whether [`refuse_a_newer`] refuses the store in `home`. jj-lib panics on a
+/// target of a ref that it does not know, so a verb that only reads does not
+/// ask it for that store's view.
+pub(super) fn is_by_a_newer(home: &Path) -> bool {
+    unknown_at_head(home).is_some()
+}
+
+/// What a verb that only reads says of a store [`refuse_a_newer`] refuses.
+pub(super) fn written_by_a_newer(home: &Path) -> Option<String> {
+    let unknown = unknown_at_head(home)?;
+    Some(format!(
+        "a newer jj wrote to jj's store in {}: {}. The next rwv verb that writes there refuses, \
+         until rwv has a jj as new as the one that wrote it",
+        home.display(),
+        a_newer_wrote(&unknown),
+    ))
 }
 
 /// The store in `home` at its latest operation: the one read here, which is
@@ -124,7 +154,9 @@ pub(super) fn load_at_head(
     let mut latest = Vec::new();
     for id in heads.or_failed(OPEN)? {
         let operation = loader.load_operation(&id).block_on().or_failed(OPEN)?;
-        refuse_unknown(home, &id, operation.view_id())?;
+        if let Some(unknown) = unknown_in(home, &id, operation.view_id()) {
+            return Err(refusal(home, &unknown));
+        }
         latest.push(operation);
     }
     match latest.as_slice() {
