@@ -175,8 +175,20 @@ fn status_counts_no_edit_where_the_branch_moved_without_its_files() {
     rwv(&weave.root)
         .arg("status")
         .assert()
-        .stdout(predicate::str::contains("marked for commit").not());
-    caught_up(&weave);
+        .stdout(
+            predicate::str::contains("[edits")
+                .not()
+                .and(predicate::str::contains(format!(
+                    "its branch moved without its files from {}, where they stand, to {}",
+                    &weave.stood[..12],
+                    &weave.moved_to[..12]
+                ))),
+        );
+    assert_eq!(
+        common::git_in(&weave.server, &["diff", "--cached", "--name-only"]),
+        "a.txt\nb.txt",
+        "a verb that only reads leaves the files where they stand"
+    );
 }
 
 #[test]
