@@ -744,6 +744,16 @@ pub enum LandingReportOutput {
         #[serde(rename = "restore_point")]
         backup: String,
     },
+    /// What `path`'s branch held of `taken`, a branch it took in for one run
+    /// and `--taken-landed` stated landed, is not carried; the tip `was` it
+    /// left is kept in the restore point `restore_point`, which stays.
+    TakenKept {
+        path: String,
+        taken: String,
+        was: CommitId,
+        #[serde(rename = "restore_point")]
+        backup: String,
+    },
     /// A dependent's branch `branch` carried along the landing's rebase, from
     /// `was`, kept in the `rebased` restore point `restore_point`, to `now`.
     Carried {
@@ -870,6 +880,17 @@ impl LandingReportOutput {
             },
             op_state::LandingReport::Rebased { repo, was, backup } => Self::Rebased {
                 path: repo.to_string(),
+                was: was.clone(),
+                backup: backup.clone(),
+            },
+            op_state::LandingReport::TakenKept {
+                repo,
+                taken,
+                was,
+                backup,
+            } => Self::TakenKept {
+                path: repo.to_string(),
+                taken: taken.clone(),
                 was: was.clone(),
                 backup: backup.clone(),
             },
@@ -1022,6 +1043,17 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                     "  {repo}: rebased; the tip it left, {}, is kept in the rebased restore point \
                      {backup} while the operation runs",
                     was.short()
+                );
+            }
+            op_state::LandingReport::TakenKept {
+                repo,
+                taken,
+                was,
+                backup,
+            } => {
+                outln!(
+                    "  {}",
+                    crate::one_run_take::kept_line(repo, taken, was, backup)
                 );
             }
             op_state::LandingReport::Carried {
@@ -5020,6 +5052,12 @@ fn resume_before_the_plan<'a>(
         &owner_ctx,
         Some(target.as_str()),
         allow_member_change,
+        record
+            .take_in
+            .as_ref()
+            .and_then(|take_in| take_in.one_run.as_ref())
+            .map(|recorded| recorded.stated.clone())
+            .unwrap_or_default(),
         record.retire,
     )?;
     if handler.emit_text() {
@@ -5099,6 +5137,7 @@ fn guard_and_mark<'a>(
             .iter()
             .map(ToString::to_string)
             .collect(),
+        one_run: request.one_run().cloned(),
         ..op_state::TakeInRecord::default()
     });
     let source_manifest = cwd_project_dir.join(Manifest::FILE_NAME);
@@ -5483,6 +5522,7 @@ fn guard_and_mark<'a>(
             .map(ToString::to_string)
             .collect(),
         merged: plan.merged.iter().cloned().collect(),
+        one_run: landing.one_run.clone(),
         ..op_state::TakeInRecord::default()
     };
     take_in.receiving.insert(
@@ -6294,6 +6334,9 @@ fn landing_as_started(
         .flat_map(|take_in| &take_in.allow_member_change)
     {
         words.extend(["--allow-member-change".to_owned(), member.clone()]);
+    }
+    if let Some(recorded) = take_in.and_then(|take_in| take_in.one_run.as_ref()) {
+        words.extend(recorded.stated.words());
     }
     if record.retire {
         words.push("--retire".to_owned());
@@ -8694,6 +8737,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         target_branch,
         cwd_project_tip.id(),
     )?;
+    let_go_of_stated_takes(ctx)?;
 
     if let (Some((dest_workspace_dir, target_ctx)), Some(dest_project_dir)) =
         (in_checkouts, &ctx.dest_project_dir)
@@ -8734,6 +8778,33 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         switch_primary_to_target(ctx, target_branch)?;
     }
     crate::test_pause::point("landed");
+    Ok(())
+}
+
+/// Let go of each take `--taken-own` named, whose commits have landed as the
+/// feature's own.
+fn let_go_of_stated_takes(ctx: &OpContext<'_>) -> anyhow::Result<()> {
+    let Some(recorded) = &ctx.take_in.one_run else {
+        return Ok(());
+    };
+    crate::one_run_take::settle(
+        ctx.project_vcs.as_ref(),
+        &ctx.views,
+        &ctx.cwd_project_dir,
+        &recorded.branch,
+        crate::one_run_take::Settling {
+            let_go: recorded.stated.own.iter().cloned().collect(),
+            ..crate::one_run_take::Settling::default()
+        },
+    )?;
+    if ctx.handler.emit_text() {
+        for line in recorded
+            .stated
+            .settled_lines(&recorded.branch, &target_name(ctx))
+        {
+            outln!("  {line}");
+        }
+    }
     Ok(())
 }
 
@@ -10176,6 +10247,23 @@ pub(crate) fn clear_for_project_move(
     Ok(())
 }
 
+/// Put back the takes of other branches for one run that the op's branch held
+/// as it began.
+fn put_back_takes(
+    views: &crate::views::Views,
+    record: &op_state::OwnerRecord,
+    project_dir: &Path,
+) -> anyhow::Result<()> {
+    let Some(recorded) = record
+        .take_in
+        .as_ref()
+        .and_then(|take_in| take_in.one_run.as_ref())
+    else {
+        return Ok(());
+    };
+    crate::one_run_take::put_back(project_vcs().as_ref(), views, project_dir, recorded)
+}
+
 /// Put back each file a journaled clear took out of a checkout and that is
 /// still absent, from the commit whose bytes it held.
 fn put_back_cleared(
@@ -11305,6 +11393,7 @@ fn abort_op(
     // repo refused (foreign tip) or errored, retain op-state so the operator
     // can re-run `rwv abort` after manually reconciling the divergence.
     if tally.clean() {
+        put_back_takes(views, record, &cwd_project_dir)?;
         put_back_cleared(views, record)?;
         let mut released = std::collections::BTreeSet::new();
         for dir in std::iter::once(&workspace_dir).chain(&other_ws_dir) {
@@ -13706,6 +13795,7 @@ fn abort_leaving_target(
         print_abort_recovery_options(&tally, "rwv abort --leave-target");
     }
     if tally.clean() {
+        put_back_takes(views, record, &source_project_dir)?;
         drop_reached_rebased_backups(views, source_dir.as_path(), project);
         let mut released = std::collections::BTreeSet::new();
         for dir in std::iter::once(source_dir.as_path())

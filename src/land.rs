@@ -35,6 +35,7 @@ pub struct Request {
     target_mode: Mode,
     judged: Report,
     allow_member_change: Vec<RepoOperand>,
+    one_run: Option<crate::one_run_take::Recorded>,
 }
 
 /// A landing of the checked-out feature into its target, as read under its
@@ -65,6 +66,9 @@ pub struct Landing {
     /// The repos whose entries in `T` the landing may change, as
     /// `--allow-member-change` names them.
     pub allow_member_change: Vec<RepoOperand>,
+    /// What `--taken-own` states of the branches `W` took in for one run, and
+    /// the takes `W` holds; none where it states nothing.
+    pub one_run: Option<crate::one_run_take::Recorded>,
 }
 
 impl Landing {
@@ -209,10 +213,11 @@ pub fn resolve(
     ctx: &WorkspaceContext,
     target_flag: Option<&str>,
     allow_member_change: Vec<RepoOperand>,
+    stated: crate::one_run_take::Stated,
     retire: bool,
 ) -> anyhow::Result<Request> {
     let views = &crate::views::Views::new();
-    resolve_resumed(views, ctx, target_flag, allow_member_change, retire)
+    resolve_resumed(views, ctx, target_flag, allow_member_change, stated, retire)
 }
 
 /// [`resolve`] for a landing whose own op record stands in the workspace
@@ -222,6 +227,7 @@ pub fn resolve_resumed(
     ctx: &WorkspaceContext,
     target_flag: Option<&str>,
     allow_member_change: Vec<RepoOperand>,
+    stated: crate::one_run_take::Stated,
     retire: bool,
 ) -> anyhow::Result<Request> {
     let project = ctx.require_bound_project()?.clone();
@@ -302,6 +308,16 @@ pub fn resolve_resumed(
             return Err(refused_before_target(views, ctx, retire, judged));
         }
     }
+    let one_run = match stated.is_empty() {
+        true => None,
+        false => Some(crate::one_run_take::Recorded::of(
+            vcs,
+            views,
+            &dir,
+            feature.as_str(),
+            stated,
+        )?),
+    };
     Ok(Request {
         project,
         feature,
@@ -309,10 +325,15 @@ pub fn resolve_resumed(
         target_mode: target_record.mode(),
         judged,
         allow_member_change,
+        one_run,
     })
 }
 
 impl Request {
+    pub(crate) fn one_run(&self) -> Option<&crate::one_run_take::Recorded> {
+        self.one_run.as_ref()
+    }
+
     pub fn allow_member_change(&self) -> &[RepoOperand] {
         &self.allow_member_change
     }
@@ -334,6 +355,7 @@ pub fn read_target(
         target_mode,
         mut judged,
         allow_member_change,
+        one_run,
     } = request;
     let dir = project_dir(ctx.active_path(), &project);
     let vcs = project_vcs();
@@ -409,6 +431,7 @@ pub fn read_target(
         target_mode,
         judged,
         allow_member_change,
+        one_run,
     })
 }
 
@@ -954,6 +977,7 @@ pub fn judge(
         &landing.target_tip,
         theirs,
     )?;
+    let mut one_run_takes = OneRunTakes::read(views, landing, vcs, &dir)?;
     if let Some(took_in) = rewritten_since_taken_in(
         views,
         landing,
@@ -978,17 +1002,21 @@ pub fn judge(
                 .last(&[Form::C22, Form::C11SetBranch])
                 .judge(vcs),
         );
-    } else if let Some(judged) = judge_one_run(
-        views,
-        landing,
-        vcs,
-        &dir,
-        &RepoKey::Project,
-        &head,
-        &landing.target_tip,
-        |state| state.of(&label).project_repo().bind("<m>", &label),
-    )? {
-        report.add(judged);
+    } else {
+        one_run_takes.judge(
+            views,
+            landing,
+            &Repo {
+                key: &RepoKey::Project,
+                dir: &dir,
+                vcs,
+                head: &head,
+                onto: &landing.target_tip,
+            },
+            || State::PinTakenForOneRun.of(&label).project_repo(),
+            || State::PinOffLineage.of(&label).project_repo(),
+            report,
+        )?;
     }
     let relocks = sides.relocks(
         views,
@@ -1079,8 +1107,16 @@ pub fn judge(
             as_mode,
             one_run,
         };
-        judge_member(views, &judging, &member, &mut plan, report)?;
+        judge_member(
+            views,
+            &judging,
+            &member,
+            &mut one_run_takes,
+            &mut plan,
+            report,
+        )?;
     }
+    one_run_takes.refuse(views, landing, vcs, &dir, source.typed, report)?;
     plan_realigned(views, &sides, source_root, &mut plan)?;
     {
         let repos = crate::stack::Repos {
@@ -2098,6 +2134,7 @@ fn judge_member(
     views: &crate::views::Views,
     judging: &Judging<'_>,
     member: &Member<'_>,
+    one_run_takes: &mut OneRunTakes,
     plan: &mut Plan,
     report: &mut Report,
 ) -> anyhow::Result<()> {
@@ -2254,7 +2291,16 @@ fn judge_member(
     }
     if moved {
         judge_moved(
-            views, landing, sides, member, &receiving, &head, &tip, plan, report,
+            views,
+            landing,
+            sides,
+            member,
+            &receiving,
+            &head,
+            &tip,
+            one_run_takes,
+            plan,
+            report,
         )?;
         let scoped = |state: State| {
             state
@@ -2352,6 +2398,7 @@ fn judge_moved(
     receiving: &RawRefName,
     head: &CommitId,
     tip: &CommitId,
+    one_run_takes: &mut OneRunTakes,
     plan: &mut Plan,
     report: &mut Report,
 ) -> anyhow::Result<()> {
@@ -2380,17 +2427,20 @@ fn judge_moved(
         );
         return Ok(());
     }
-    if let Some(judged) = judge_one_run(
+    if one_run_takes.judge(
         views,
         landing,
-        vcs,
-        dir,
-        &RepoKey::Member(path.clone()),
-        head,
-        tip,
-        |state| state.of(path).member().bind("<m>", path),
+        &Repo {
+            key: &RepoKey::Member(path.clone()),
+            dir,
+            vcs,
+            head,
+            onto: tip,
+        },
+        || State::PinTakenForOneRun.of(path).member(),
+        || State::PinOffLineage.of(path).member(),
+        report,
     )? {
-        report.add(judged);
         return Ok(());
     }
     let judged = crate::lineage::judge_by_history(
@@ -2479,80 +2529,139 @@ fn rewritten_since_taken_in(
     Ok(Some(took_in))
 }
 
-/// The refusal the source's one-run takes owe `repo`, whose work at `head`
-/// the landing would move onto `tip`: a take of a branch whose landing the
-/// target holds bounds the work's own commits, which only a sync carries; one
-/// of a branch whose landing it does not hold is work the target lacks.
-#[allow(clippy::too_many_arguments)]
-fn judge_one_run(
-    views: &crate::views::Views,
-    landing: &Landing,
-    vcs: &dyn Vcs,
-    dir: &Path,
-    repo: &RepoKey,
-    head: &CommitId,
-    tip: &CommitId,
-    scoped: impl Fn(State) -> crate::diagnosis::Judging,
-) -> anyhow::Result<Option<crate::diagnosis::Judged>> {
-    let project_vcs = project_vcs();
-    let project_dir = project_dir(&landing.source, &landing.project);
-    let takes = crate::one_run_take::held_by(
-        project_vcs.as_ref(),
-        views,
-        &project_dir,
-        landing.feature.as_str(),
-    )?;
-    if takes.is_empty() {
-        return Ok(None);
+/// One repo's work at `head`, which the landing would move onto `onto`.
+struct Repo<'a> {
+    key: &'a RepoKey,
+    dir: &'a Path,
+    vcs: &'a dyn Vcs,
+    head: &'a CommitId,
+    onto: &'a CommitId,
+}
+
+/// The source's takes of other branches for one run, as the landing judges
+/// each repo by them.
+#[derive(Default)]
+struct OneRunTakes {
+    reading: Option<crate::one_run_take::Reading>,
+    refusing: crate::one_run_take::Refusing,
+}
+
+impl OneRunTakes {
+    fn read(
+        views: &crate::views::Views,
+        landing: &Landing,
+        project_vcs: &dyn Vcs,
+        dir: &Path,
+    ) -> anyhow::Result<Self> {
+        let takes =
+            crate::one_run_take::held_by(project_vcs, views, dir, landing.feature.as_str())?;
+        let stated = landing
+            .one_run
+            .as_ref()
+            .map(|recorded| recorded.stated.clone())
+            .unwrap_or_default();
+        Ok(Self {
+            reading: crate::one_run_take::Reading::of(
+                &takes,
+                &stated,
+                project_vcs,
+                views,
+                dir,
+                &landing.target_tip,
+            )?,
+            refusing: crate::one_run_take::Refusing::default(),
+        })
     }
-    let landed = crate::one_run_take::landed_on(
-        &takes,
-        project_vcs.as_ref(),
-        views,
-        &project_dir,
-        &landing.target_tip,
-    )?;
-    let key = crate::alignment::took_in_key(repo, &landing.project);
-    Ok(
-        match crate::one_run_take::standing(&takes, &landed, &key, vcs, views, dir, head, tip)? {
-            crate::one_run_take::Standing::Clear => None,
-            crate::one_run_take::Standing::Landed { base } => Some(
-                scoped(State::PinOffLineage)
-                    .checkout(dir)
-                    .bind("<T>", &landing.target)
-                    .subject(format!(
-                        "what it took in for one run, up to {}, is not on '{}' ({}): the branch \
-                         it took that from landed there rewritten, and `rwv sync` carries only \
-                         its own commits onto it",
-                        base.short(),
-                        landing.target,
-                        tip.short()
-                    ))
-                    .by_verb("land")
-                    .last(&[Form::C22, Form::C11SetBranch])
-                    .judge(vcs),
-            ),
-            crate::one_run_take::Standing::Unlanded {
-                taken,
-                tip: taken_tip,
-                commits,
-            } => Some(
-                scoped(State::PinTakenForOneRun)
-                    .checkout(dir)
-                    .bind("<b>", &taken)
-                    .bind("<T>", &landing.target)
-                    .subject(crate::one_run_take::unlanded_subject(
-                        &taken,
-                        &taken_tip,
-                        landing.target.as_str(),
-                        &commits,
-                    ))
-                    .listing(crate::one_run_take::listed(&commits))
-                    .by_verb("land")
-                    .judge(vcs),
-            ),
-        },
-    )
+
+    /// Whether they refuse `repo`. A take of a branch whose landing the target
+    /// holds bounds the work's own commits, which only a sync carries, and is
+    /// reported here; one of a branch whose landing it does not hold is work
+    /// the target lacks, reported by [`OneRunTakes::refuse`].
+    fn judge(
+        &mut self,
+        views: &crate::views::Views,
+        landing: &Landing,
+        repo: &Repo<'_>,
+        taken: impl Fn() -> crate::diagnosis::Judging,
+        off_lineage: impl Fn() -> crate::diagnosis::Judging,
+        report: &mut Report,
+    ) -> anyhow::Result<bool> {
+        let Some(reading) = &self.reading else {
+            return Ok(false);
+        };
+        let key = crate::alignment::took_in_key(repo.key, &landing.project);
+        let label = RepoOperand::of(repo.key, &landing.project);
+        match reading.standing(&key, repo.vcs, views, repo.dir, repo.head, repo.onto)? {
+            crate::one_run_take::Standing::Clear => Ok(false),
+            crate::one_run_take::Standing::Landed { base } => {
+                report.add(
+                    off_lineage()
+                        .checkout(repo.dir)
+                        .bind("<m>", &label)
+                        .bind("<T>", &landing.target)
+                        .subject(format!(
+                            "what it took in for one run, up to {}, is not on '{}' ({}): the \
+                             branch it took that from landed there rewritten, and `rwv sync` \
+                             carries only its own commits onto it",
+                            base.short(),
+                            landing.target,
+                            repo.onto.short()
+                        ))
+                        .by_verb("land")
+                        .last(&[Form::C22, Form::C11SetBranch])
+                        .judge(repo.vcs),
+                );
+                Ok(true)
+            }
+            crate::one_run_take::Standing::Unlanded(unlanded) => {
+                self.refusing
+                    .add(|| taken().checkout(repo.dir).bind("<m>", &label), unlanded);
+                Ok(true)
+            }
+        }
+    }
+
+    /// Report each repo refused over a take whose branch has not landed.
+    fn refuse(
+        self,
+        views: &crate::views::Views,
+        landing: &Landing,
+        project_vcs: &dyn Vcs,
+        dir: &Path,
+        typed: &[String],
+        report: &mut Report,
+    ) -> anyhow::Result<()> {
+        let target = crate::branch::recorded_value_unwritten(
+            project_vcs,
+            views,
+            &landing.project,
+            dir,
+            &landing.feature,
+        )?;
+        let one_run_target = match &target {
+            Record::Feature { target, .. } if *target == landing.target => None,
+            _ => Some(landing.target.as_str()),
+        };
+        let stated = landing.one_run.iter().map(|recorded| &recorded.stated);
+        self.refusing.judge(
+            project_vcs,
+            views,
+            &crate::one_run_take::Run {
+                verb: "land",
+                project: &landing.project,
+                project_dir: dir,
+                onto: landing.target.as_str(),
+                syncing: ["rwv", "sync"]
+                    .into_iter()
+                    .chain(one_run_target.into_iter().flat_map(|t| ["--target", t]))
+                    .map(str::to_owned)
+                    .chain(stated.flat_map(crate::one_run_take::Stated::words))
+                    .collect(),
+                landing: Some(typed),
+            },
+            report,
+        )
+    }
 }
 
 fn took_in_off(took_in: &CommitId, receiving: &str, tip: &CommitId) -> String {

@@ -2352,7 +2352,12 @@ impl State {
                         branch, they would become this branch's own, and once `<b>` lands they \
                         would be old copies of its work. The commits are listed. Once `<b>` \
                         has landed, `rwv sync` carries only this branch's own commits, those \
-                        beyond what it took in, onto the branch it lands into",
+                        beyond what it took in, onto the branch it lands into. rwv knows a \
+                        landing of `<b>` that `rwv land` made in this weave, and no other: where \
+                        `<b>` was squashed or rebase-merged on a host, or landed from another \
+                        machine, or was abandoned, say which is true. `rwv sync --taken-landed \
+                        <b>` states that it landed there, and `--taken-own <b>`, on `rwv sync` \
+                        or `rwv land`, that what this branch took in of it is this branch's own",
                 refused_by: &[
                     When(
                         "sync",
@@ -2365,13 +2370,13 @@ impl State {
                          take's branch",
                     ),
                 ],
-                offers: &[
-                    Form::LandTakenFirst,
-                    Form::TakeInAgain,
-                    Form::MergeTargetIn,
-                    Form::C22,
+                offers: &[Form::LandTakenFirst, Form::TakenLanded, Form::C22],
+                verb_offers: &[
+                    ("sync", Form::TakenOwnSync),
+                    ("land", Form::TakenOwnLand),
+                    ("sync", Form::TakeInAgain),
+                    ("sync", Form::MergeTargetIn),
                 ],
-                verb_offers: &[],
             },
             Self::PinOffRemote => &StateRow {
                 axis: Axis::Pin,
@@ -2991,6 +2996,8 @@ pub enum ChoiceId {
     RetargetDependent,
     LandTakenFirst,
     TakeInAgain,
+    TakenOwn,
+    TakenLanded,
 }
 
 /// A choice's id, as `--json` and the page print it (none for a choice the
@@ -3444,6 +3451,20 @@ impl ChoiceId {
                          one run",
                 keeps_work: "by the target's setting; `rwv abort` undoes it",
             },
+            Self::TakenOwn => &ChoiceRow {
+                id: None,
+                phrase: "what this branch took in of `<b>` is its own now: let the take go, and \
+                         move those commits as this branch's own",
+                keeps_work: "every commit moves with the branch; `rwv abort` puts the take back",
+            },
+            Self::TakenLanded => &ChoiceRow {
+                id: None,
+                phrase: "`<b>` has landed in `<T>` by a way rwv did not see (squashed or \
+                         rebase-merged on a host, or landed from another machine): carry only \
+                         this branch's own commits onto `<T>`",
+                keeps_work: "what this branch held of `<b>` is kept in a restore point, which \
+                             the output names; `rwv abort` undoes it",
+            },
             Self::FollowSubmodule => &ChoiceRow {
                 id: None,
                 phrase: "move each listed submodule to the commit its member records",
@@ -3759,6 +3780,9 @@ pub enum Form {
     RetargetDependent,
     LandTakenFirst,
     TakeInAgain,
+    TakenOwnSync,
+    TakenOwnLand,
+    TakenLanded,
 }
 
 /// A form's choice, steps and Where, and whether its verb has shipped.
@@ -3786,7 +3810,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 141] = [
+    pub const ALL: [Form; 144] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3922,6 +3946,9 @@ impl Form {
         Self::RetargetDependent,
         Self::LandTakenFirst,
         Self::TakeInAgain,
+        Self::TakenOwnSync,
+        Self::TakenOwnLand,
+        Self::TakenLanded,
         Self::StashUnreadDrift,
         Self::UnmarkThenStashUnreadDrift,
         Self::TakeFilesAsEdits,
@@ -4697,6 +4724,24 @@ impl Form {
                 at: W::Here,
                 shipped: true,
             },
+            Self::TakenOwnSync => &FormRow {
+                choice: C::TakenOwn,
+                steps: &[Step::Recorded("<syncing> --taken-own <b>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::TakenOwnLand => &FormRow {
+                choice: C::TakenOwn,
+                steps: &[Step::Recorded("<landing> --taken-own <b>")],
+                at: W::Here,
+                shipped: true,
+            },
+            Self::TakenLanded => &FormRow {
+                choice: C::TakenLanded,
+                steps: &[Step::Recorded("<syncing> --taken-landed <b>")],
+                at: W::Here,
+                shipped: true,
+            },
             Self::RetargetDependent => &FormRow {
                 choice: C::RetargetDependent,
                 steps: &[Rwv("rwv branch set-mode <dep> feature --target <T>")],
@@ -5201,6 +5246,22 @@ impl Judging {
             .join(EACH);
         self.command_paths.remove(placeholder);
         self.bindings.insert(placeholder, joined);
+        self
+    }
+
+    /// [`Judging::bind_each`] in the commands alone: a phrase keeps the value
+    /// [`Judging::bind`] gave it, which is bound first.
+    pub fn bind_command_each<V: fmt::Display>(
+        mut self,
+        placeholder: &'static str,
+        values: impl IntoIterator<Item = V>,
+    ) -> Self {
+        let joined = values
+            .into_iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join(EACH);
+        self.command_paths.insert(placeholder, joined);
         self
     }
 
@@ -6590,6 +6651,9 @@ fn spelled(form: Form, vcs: &dyn Vcs, vcs_name: &str) -> String {
                         "`rwv land` with the flags it was run with, and `{}`",
                         &line["<landing> ".len()..]
                     ),
+                    None if line.starts_with("<syncing> ") => {
+                        format!("`rwv sync {}`", &line["<syncing> ".len()..])
+                    }
                     None => format!(
                         "`{}`, against the stopped operation's workspace",
                         line.replace("<abort>", "rwv abort")

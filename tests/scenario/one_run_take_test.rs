@@ -227,3 +227,460 @@ fn a_landing_of_the_taken_branch_aborted_after_it_landed_leaves_it_unlanded() {
     ))
     .assert_green();
 }
+
+const LAND_OWN: &str = "rwv land --taken-own proj--wx";
+const SYNC_OWN: &str = "rwv sync --taken-own proj--wx";
+const SYNC_LANDED: &str = "rwv sync --taken-landed proj--wx";
+
+/// `wx` commits `wx-app` in app; `ws` takes it in for one run and commits
+/// `m.txt`.
+fn ws_on_wx() -> Vec<Step> {
+    vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("wx"),
+        Step::commit(&ww("wx"), Repo::App, "wx-app"),
+        create("ws"),
+        Step::rwv(&ww("ws"), &["sync", "--target", "proj--wx"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::commit(&ww("ws"), Repo::App, "ws-app"),
+        Step::hand_commit(&ww("ws"), Repo::App, "proj--ws", &[("m.txt", "ws\n")]),
+        Step::git(&ww("ws"), Repo::App, &["reset", "-q", "--hard"]),
+    ]
+}
+
+/// `main` commits `text` to `file` in app, and its lock pins that.
+fn main_adds(file: &'static str, text: &'static str) -> Vec<Step> {
+    vec![
+        Step::hand_commit(&a(), Repo::App, "main", &[(file, text)]),
+        Step::git(&a(), Repo::App, &["reset", "-q", "--hard"]),
+        Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+    ]
+}
+
+/// `wx` squashed onto `main` elsewhere, its text settled there: no copy of
+/// the commit `ws` took in is on `main`.
+fn wx_squashed_onto_main() -> Vec<Step> {
+    main_adds("wx-app.txt", "wx-app, squashed\n")
+}
+
+fn wx_abandoned() -> Step {
+    Step::rwv(
+        &a(),
+        &[
+            "workweave",
+            "delete",
+            "wx",
+            "--project",
+            "proj",
+            "--discard-unlanded",
+        ],
+    )
+    .expect(Exit::Succeeds)
+    .claim(Claim::WorkweaveGone(ww("wx")))
+}
+
+fn refused(args: &[&str]) -> Step {
+    Step::rwv(&ww("ws"), args)
+        .expect(Exit::refuses(Repo::App, State::PinTakenForOneRun))
+        .claim(Claim::LocalStateUnchanged(ww("ws")))
+}
+
+fn carries(step: Step) -> Step {
+    step.expect(Exit::Succeeds)
+        .may_rewrite(&[Repo::App, Repo::Proj])
+        .may_rewind(&[Repo::App])
+        .may_strand(&[Repo::App])
+}
+
+fn stops(step: Step) -> Step {
+    step.expect(Exit::refuses_kind(RefusalKind::OpParked))
+        .may_rewrite(&[Repo::App, Repo::Proj])
+        .may_rewind(&[Repo::App])
+        .may_strand(&[Repo::App])
+}
+
+fn aborted() -> Step {
+    Step::rwv(&ww("ws"), &["abort"])
+        .expect(Exit::Succeeds)
+        .may_rewind(&[Repo::App])
+        .may_restore(&[Repo::App, Repo::Proj])
+}
+
+fn resolved_then(args: &[&str]) -> Vec<Step> {
+    vec![
+        Step::git(&ww("ws"), Repo::App, &["checkout", "--theirs", "m.txt"]),
+        Step::git(&ww("ws"), Repo::App, &["add", "--", "m.txt"]),
+        carries(Step::rwv(&ww("ws"), args)).resolved_by_hand(&[Repo::App]),
+    ]
+}
+
+fn holds_no_take() -> Step {
+    Step::rwv(&ww("ws"), &["sync", "--taken-own", "proj--wx"])
+        .expect(Exit::refuses_kind(RefusalKind::InapplicableFlag))
+        .claim(Claim::OutputContains("it holds none"))
+        .claim(Claim::LocalStateUnchanged(ww("ws")))
+}
+
+fn lands(args: &[&str]) -> Step {
+    Step::rwv(&ww("ws"), args)
+        .expect(Exit::Succeeds)
+        .may_rewrite(&[Repo::App, Repo::Proj])
+}
+
+/// The commits of `ws` in app `main` lacks are its own two.
+fn ws_holds_its_own_two_beyond_main() -> Step {
+    Step::git(&ww("ws"), Repo::App, &["rev-list", "--count", "main.."])
+        .claim(Claim::OutputLine("2"))
+}
+
+fn wx_commit_is_kept() -> Claim {
+    Claim::BackedUp {
+        repo: Repo::App,
+        mark: "wx-app",
+        marked: None,
+    }
+}
+
+fn green(name: &'static str, steps: Vec<Step>) {
+    runner::run(scenario(name, steps)).assert_fully_decided_green();
+}
+
+/// The sibling was abandoned: no choice printed names it as if it stood, and
+/// the landing that states its commits this branch's own lands them.
+#[test]
+fn an_abandoned_branch_taken_in_lands_as_the_seats_own_once_stated() {
+    let mut steps = ws_on_wx();
+    steps.push(wx_abandoned());
+    steps.extend([
+        refused(&["land"])
+            .claim(Claim::OutputContains(LAND_OWN))
+            .claim(Claim::OutputContains(SYNC_LANDED))
+            .claim(Claim::OutputLacks("first, then rerun"))
+            .claim(Claim::OutputLacks("rwv sync --target"))
+            .claim(Claim::OutputLacks("rwv sync --from")),
+        Step::rwv_printed_exactly(&ww("ws"), LAND_OWN)
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::OutputContains("is its own now, as stated")),
+        Step::git(&a(), Repo::App, &["log", "--format=%s", "main"])
+            .claim(Claim::OutputLine("wx-app"))
+            .claim(Claim::OutputLine("ws-app")),
+        holds_no_take(),
+    ]);
+    green("a one-run take of an abandoned branch, landed", steps);
+}
+
+/// The same stated to the sync, with `main` moved: the sibling's commits are
+/// replayed as the seat's own, and a plain landing follows.
+#[test]
+fn an_abandoned_branch_taken_in_is_replayed_as_the_seats_own_once_stated() {
+    let mut steps = ws_on_wx();
+    steps.push(wx_abandoned());
+    steps.extend(main_adds("other.txt", "main\n"));
+    steps.extend([
+        refused(&["sync"])
+            .claim(Claim::OutputContains(SYNC_LANDED))
+            .claim(Claim::OutputContains("rwv sync --from main"))
+            .claim(Claim::OutputLacks("first, then rerun"))
+            .claim(Claim::OutputLacks("rwv sync --target")),
+        carries(Step::rwv_printed_exactly(&ww("ws"), SYNC_OWN)),
+        Step::git(&ww("ws"), Repo::App, &["rev-list", "--count", "main.."])
+            .claim(Claim::OutputLine("3")),
+        holds_no_take(),
+        lands(&["land"]),
+    ]);
+    green("a one-run take of an abandoned branch, synced", steps);
+}
+
+/// With nothing to take in, the sync still lets the take go.
+#[test]
+fn a_sync_that_moves_nothing_lets_go_of_the_take_stated() {
+    let mut steps = ws_on_wx();
+    steps.push(wx_abandoned());
+    steps.extend([
+        Step::rwv(&ww("ws"), &["sync", "--taken-own", "proj--wx"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("already contains main"))
+            .claim(Claim::LocalStateUnchanged(ww("ws"))),
+        holds_no_take(),
+        lands(&["land"]),
+    ]);
+    green("a one-run take let go by a sync with nothing to do", steps);
+}
+
+/// The sibling was squashed onto `main` elsewhere and its branch deleted: the
+/// sync told so carries the seat's own two commits alone, keeps what it held
+/// of the sibling and names it, and the restore point outlives the seat.
+#[test]
+fn a_squashed_branch_taken_in_is_left_behind_once_stated_landed() {
+    let mut steps = ws_on_wx();
+    steps.push(wx_abandoned());
+    steps.extend(wx_squashed_onto_main());
+    steps.extend([
+        refused(&["land"]),
+        carries(Step::rwv_printed_exactly(&ww("ws"), SYNC_LANDED))
+            .claim(Claim::OutputContains("carrying its 2 own commit(s)"))
+            .claim(Claim::OutputContains("is kept in restore point proj--ws/"))
+            .claim(Claim::OutputLacks("which was rewritten under it"))
+            .claim(wx_commit_is_kept()),
+        ws_holds_its_own_two_beyond_main(),
+        Step::git(&ww("ws"), Repo::App, &["show", "HEAD:wx-app.txt"])
+            .claim(Claim::OutputLine("wx-app, squashed")),
+        holds_no_take(),
+        lands(&["land", "--retire"])
+            .claim(Claim::WorkweaveGone(ww("ws")))
+            .claim(wx_commit_is_kept()),
+    ]);
+    green("a one-run take of a squashed branch, stated landed", steps);
+}
+
+/// The JSON of that sync names the restore point too.
+#[test]
+fn the_json_of_a_sync_stated_landed_names_what_it_kept() {
+    let mut steps = ws_on_wx();
+    steps.extend(wx_squashed_onto_main());
+    steps.push(
+        carries(Step::rwv(
+            &ww("ws"),
+            &["sync", "--json", "--taken-landed", "proj--wx"],
+        ))
+        .claim(Claim::OutputContains("\"kind\": \"taken-kept\""))
+        .claim(Claim::OutputContains("\"taken\": \"proj--wx\"")),
+    );
+    green("a one-run take stated landed, in JSON", steps);
+}
+
+/// Said when it is false, with `main` holding nothing of the sibling and
+/// nothing new: the sibling's commit leaves the seat and is kept.
+#[test]
+fn a_branch_stated_landed_that_is_not_loses_nothing() {
+    let mut steps = ws_on_wx();
+    steps.push(wx_abandoned());
+    steps.extend([
+        carries(Step::rwv(
+            &ww("ws"),
+            &["sync", "--taken-landed", "proj--wx"],
+        ))
+        .claim(wx_commit_is_kept()),
+        ws_holds_its_own_two_beyond_main(),
+        lands(&["land"]),
+    ]);
+    green("a one-run take falsely stated landed", steps);
+}
+
+/// The seat holding nothing of its own beyond what it took in moves to the
+/// target, and what it left is kept.
+#[test]
+fn a_seat_holding_only_what_it_took_follows_once_stated_landed() {
+    let mut steps = ws_on_wx();
+    steps.truncate(5);
+    steps.push(wx_abandoned());
+    steps.extend(wx_squashed_onto_main());
+    steps.extend([
+        carries(Step::rwv(
+            &ww("ws"),
+            &["sync", "--taken-landed", "proj--wx"],
+        ))
+        .claim(Claim::OutputContains("has no new work, so it follows"))
+        .claim(wx_commit_is_kept()),
+        Step::git(&ww("ws"), Repo::App, &["rev-list", "--count", "main.."])
+            .claim(Claim::OutputLine("0")),
+        holds_no_take(),
+    ]);
+    green("a one-run take alone, stated landed", steps);
+}
+
+/// The sibling stands: both of its choices are printed to the sync; to the
+/// landing, landing it first and neither sync that would leave the landing
+/// refused.
+#[test]
+fn a_standing_branch_is_offered_only_where_the_choice_settles_the_run() {
+    let mut steps = ws_on_wx();
+    steps.extend(main_adds("other.txt", "main\n"));
+    steps.extend([
+        refused(&["sync"])
+            .claim(Claim::OutputContains("land proj--wx into main first"))
+            .claim(Claim::OutputContains("rwv sync --target proj--wx"))
+            .claim(Claim::OutputContains("rwv sync --from main"))
+            .claim(Claim::OutputContains(SYNC_OWN))
+            .claim(Claim::OutputContains(SYNC_LANDED)),
+        refused(&["land"])
+            .claim(Claim::OutputContains("land proj--wx into main first"))
+            .claim(Claim::OutputContains(LAND_OWN))
+            .claim(Claim::OutputContains(SYNC_LANDED))
+            .claim(Claim::OutputLacks("rwv sync --target"))
+            .claim(Claim::OutputLacks("rwv sync --from")),
+    ]);
+    green("the choices over a standing branch taken in", steps);
+}
+
+/// Two takes stand in the way: each printed command states both, so running
+/// it settles the landing.
+#[test]
+fn a_choice_over_two_takes_states_both() {
+    let mut steps = ws_on_wx();
+    steps.extend([
+        create("wy"),
+        Step::rwv(&ww("wy"), &["sync", "--target", "proj--wx"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::commit(&ww("wy"), Repo::App, "wy-app"),
+        Step::rwv(&ww("ws"), &["sync", "--target", "proj--wy"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App])
+            .may_strand(&[Repo::App]),
+        refused(&["land"])
+            .claim(Claim::OutputContains(
+                "rwv sync --taken-landed proj--wx --taken-landed proj--wy",
+            ))
+            .claim(Claim::OutputLacks("rwv sync --target")),
+        Step::rwv_printed_exactly(
+            &ww("ws"),
+            "rwv land --taken-own proj--wx --taken-own proj--wy",
+        )
+        .expect(Exit::Succeeds)
+        .may_rewrite(&[Repo::App, Repo::Proj]),
+    ]);
+    green("two one-run takes, landed as the seat's own", steps);
+}
+
+/// Each statement refuses a branch the seat holds no take of, the two of one
+/// branch refuse together, and a `--from` has nothing for either to settle.
+#[test]
+fn a_statement_that_names_no_take_refuses() {
+    let inapplicable = |args: &[&str], says: &'static str| {
+        Step::rwv(&ww("ws"), args)
+            .expect(Exit::refuses_kind(RefusalKind::InapplicableFlag))
+            .claim(Claim::OutputContains(says))
+            .claim(Claim::LocalStateUnchanged(ww("ws")))
+    };
+    let mut steps = ws_on_wx();
+    steps.extend([
+        inapplicable(&["sync", "--taken-own", "main"], "it holds 'proj--wx'"),
+        inapplicable(&["sync", "--taken-landed", "main"], "it holds 'proj--wx'"),
+        inapplicable(&["land", "--taken-own", "main"], "it holds 'proj--wx'"),
+        inapplicable(
+            &[
+                "sync",
+                "--taken-own",
+                "proj--wx",
+                "--taken-landed",
+                "proj--wx",
+            ],
+            "two different facts",
+        ),
+        inapplicable(
+            &["sync", "--from", "main", "--taken-landed", "proj--wx"],
+            "replays nothing",
+        ),
+    ]);
+    green("statements of no take", steps);
+}
+
+/// The seat's own `m.txt` stops the replay on `main`'s. An abort puts the
+/// take back, so the plain run refuses as it did; a continue needs the flag
+/// no more and lets the take go.
+fn stopped_aborted_then_continued(stated: &'static [&'static str]) -> Vec<Step> {
+    let verb = stated[0];
+    let mut steps = ws_on_wx();
+    steps.push(wx_abandoned());
+    steps.extend(main_adds("m.txt", "main\n"));
+    steps.extend([
+        stops(Step::rwv(&ww("ws"), stated)),
+        aborted(),
+        refused(&[verb]),
+        stops(Step::rwv(&ww("ws"), stated)),
+    ]);
+    steps.extend(resolved_then(&[verb, "--continue"]));
+    steps.push(holds_no_take());
+    steps
+}
+
+#[test]
+fn a_sync_stated_own_stops_aborts_and_continues() {
+    let mut steps = stopped_aborted_then_continued(&["sync", "--taken-own", "proj--wx"]);
+    steps.push(lands(&["land"]));
+    green("a sync stated own, stopped", steps);
+}
+
+#[test]
+fn a_sync_stated_landed_stops_aborts_and_continues() {
+    let mut steps = stopped_aborted_then_continued(&["sync", "--taken-landed", "proj--wx"]);
+    steps.extend([
+        ws_holds_its_own_two_beyond_main().claim(wx_commit_is_kept()),
+        lands(&["land"]),
+    ]);
+    green("a sync stated landed, stopped", steps);
+}
+
+#[test]
+fn a_landing_stated_own_stops_aborts_and_continues() {
+    let mut steps = stopped_aborted_then_continued(&["land", "--taken-own", "proj--wx"]);
+    steps.push(
+        Step::git(&a(), Repo::App, &["log", "--format=%s", "main"])
+            .claim(Claim::OutputLine("wx-app")),
+    );
+    green("a landing stated own, stopped", steps);
+}
+
+/// The landing killed once it landed and let the take go, then aborted: the
+/// take is back, so the plain landing refuses as before.
+#[test]
+fn a_landing_stated_own_aborted_after_it_landed_puts_the_take_back() {
+    let mut steps = ws_on_wx();
+    steps.push(wx_abandoned());
+    steps.extend([
+        Step::rwv_paused(
+            &ww("ws"),
+            &["land", "--taken-own", "proj--wx"],
+            "landed",
+            "landing",
+        ),
+        Step::kill("landing"),
+        aborted(),
+        refused(&["land"]),
+    ]);
+    runner::run(scenario("a landing stated own, killed once landed", steps)).assert_green();
+}
+
+/// The merge of `main` a refused sync offers leaves the sibling's commit
+/// where it was. Stated landed, the take is let go with nothing replayed
+/// across that merge, and the landing goes through.
+#[test]
+fn a_take_stated_landed_after_a_merge_is_let_go() {
+    let mut steps = ws_on_wx();
+    steps.push(wx_abandoned());
+    steps.extend(main_adds("other.txt", "main\n"));
+    steps.extend([
+        Step::rwv(&ww("ws"), &["sync", "--from", "main"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::Proj]),
+        refused(&["land"]),
+        Step::rwv(&ww("ws"), &["sync", "--taken-landed", "proj--wx"]).expect(Exit::Succeeds),
+        holds_no_take(),
+        lands(&["land"]),
+    ]);
+    green("a one-run take stated landed after a merge", steps);
+}
+
+/// The same with the sibling landed by rwv, rewritten: the plain sync merges
+/// what landed and lets the take go, so the landing is not refused over it.
+#[test]
+fn a_take_of_a_landed_branch_after_a_merge_is_let_go_by_the_sync() {
+    let mut steps = ws_on_wx();
+    steps.extend(main_adds("other.txt", "main\n"));
+    steps.extend([
+        Step::rwv(&ww("ws"), &["sync", "--from", "main"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::Proj]),
+        Step::rwv(&ww("wx"), &["land", "--retire"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .claim(Claim::WorkweaveGone(ww("wx"))),
+        carries(Step::rwv(&ww("ws"), &["sync"])),
+        lands(&["land"]),
+    ]);
+    green("a one-run take landed after a merge", steps);
+}

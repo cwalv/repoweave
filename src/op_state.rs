@@ -494,6 +494,11 @@ pub struct TakeInRecord {
     /// lineage.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub carried_from: BTreeMap<RepoKey, CommitId>,
+    /// What the operator stated of the branches the op's branch took in for
+    /// one run, and the takes it held as the op began, which an abort puts
+    /// back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub one_run: Option<crate::one_run_take::Recorded>,
     /// Members the source's entries lack, whose checkouts a prune may remove
     /// while the record stands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -936,6 +941,15 @@ pub enum LandingReport {
         was: CommitId,
         backup: String,
     },
+    /// What `repo`'s branch held of `taken`, which the operator stated
+    /// landed, was left behind: the tip `was` it left is kept in the restore
+    /// point `backup`, which stays once the op ends.
+    TakenKept {
+        repo: RepoKey,
+        taken: String,
+        was: CommitId,
+        backup: String,
+    },
     /// A dependent's branch carried along the rebase, from `was` to `now`,
     /// the tip it left kept in the `rebased` restore point `restore_point`, which stays once
     /// the op ends where `outlives_op`.
@@ -1088,6 +1102,7 @@ impl LandingReport {
             Self::Created { .. }
                 | Self::Followed { .. }
                 | Self::Rebased { .. }
+                | Self::TakenKept { .. }
                 | Self::Carried { .. }
                 | Self::Remapped { .. }
                 | Self::Repinned { .. }
