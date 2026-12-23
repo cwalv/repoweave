@@ -727,6 +727,64 @@ fn a_replay_killed_on_its_way_to_a_second_stop_is_aborted() {
     }
 }
 
+fn merge_topic(dir: &Path) {
+    let checkout = crate::jj::JjVcs.open(dir).unwrap();
+    let merge = Integration::Merge {
+        with: id(dir, "topic"),
+        order: crate::vcs::MergeOrder::HeadFirst,
+        message: "m".to_owned(),
+        notes: Vec::new(),
+        derived: DerivedContentPolicy::vcs_default(),
+        conclude: Conclude::ByVcs,
+        key: key(),
+    };
+    checkout
+        .integrate(&checkout.view().unwrap(), merge)
+        .unwrap();
+}
+
+#[test]
+fn an_edit_to_an_ignored_file_a_killed_merge_brought_is_kept_where_the_merge_is_put_back() {
+    use crate::vcs::{BackupRead, BackupReading, BackupVersion};
+    if let Some(dir) = part() {
+        return merge_topic(Path::new(dir.as_str().unwrap()));
+    }
+    let f = Fixture::new();
+    let d = f.dir();
+    git(d, &["switch", "-q", "topic"]);
+    commit(d, "made.log", "made\n", "add a log");
+    git(d, &["switch", "-q", "main"]);
+    std::fs::write(d.join(".git/info/exclude"), "*.log\n").unwrap();
+    let test =
+        "an_edit_to_an_ignored_file_a_killed_merge_brought_is_kept_where_the_merge_is_put_back";
+    killed_at(
+        "store-files",
+        &format!("jj::integrate::tests::{test}"),
+        &serde_json::json!(d),
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.join("made.log")).unwrap(),
+        "made\n"
+    );
+    std::fs::write(d.join("made.log"), "typed since\n").unwrap();
+
+    let checkout = f.open();
+    let seen = checkout.view().unwrap();
+    assert!(seen.stopped.is_none(), "{seen:?}");
+    assert!(!d.join("made.log").exists());
+    assert_eq!(git(d, &["status", "--porcelain"]), "");
+    let kept = checkout.store().view().unwrap().kept.backups;
+    let read = BackupRead::Version {
+        path: "made.log".to_owned(),
+        version: BackupVersion::Working,
+    };
+    let [kept] = kept.as_slice() else {
+        panic!("{kept:?}");
+    };
+    let held = checkout.read_backup(&seen, &kept.name, read).unwrap();
+    assert_eq!(held, BackupReading::Bytes(Some(b"typed since\n".to_vec())));
+}
+
 #[test]
 fn a_stop_whose_record_is_cut_short_does_not_read_as_standing_free() {
     let f = Fixture::new();

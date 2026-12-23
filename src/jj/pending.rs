@@ -370,6 +370,26 @@ impl Was {
         Ok(starts(&whole) || files.written(&file.path, &whole).is_ok_and(|w| starts(&w)))
     }
 
+    /// The files the write brought that hold something of the user's now and
+    /// that the index has no entry of: where an ignore rule matches one, it is
+    /// among no edits.
+    fn edited_and_unlisted(&self) -> Result<Vec<String>, VcsError> {
+        let git = gix_at(&self.dir)?;
+        let state = index::open(&git)?;
+        let mut files = index::Files::of(&git, &state)?;
+        let mut found = Vec::new();
+        for file in self.files.iter().filter(|f| f.goes != Goes::Away) {
+            let at = self.dir.join(&file.path);
+            let stands = at.symlink_metadata().is_ok_and(|meta| !meta.is_dir())
+                && index::cut_off_by(&self.dir, &file.path).is_none();
+            let listed = state.entry_index_by_path(file.path.as_str().into()).is_ok();
+            if stands && !listed && !self.is_ours(&git, &mut files, file, false)? {
+                found.push(file.path.clone());
+            }
+        }
+        Ok(found)
+    }
+
     /// Put each file back that still holds what the write left; one changed
     /// since is the user's.
     fn put_files_back(&self, any: bool) -> Result<(), VcsError> {
@@ -679,7 +699,8 @@ fn keep_what_a_stop_left(hold: &Hold, note: &Note) -> Result<(), VcsError> {
         let store = StoreId::of(hold.common_dir())?;
         let mark = Some(RestorePointMark::AbortedWorkingCopy);
         let seen = super::checkout::read(&was.dir)?;
-        records::keep_files(&store, &was.dir, &seen, mark, &[])?;
+        let unlisted = was.edited_and_unlisted()?;
+        records::keep_files(&store, &was.dir, &seen, mark, &unlisted)?;
     }
     Ok(())
 }
