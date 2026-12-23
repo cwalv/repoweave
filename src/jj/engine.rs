@@ -1,7 +1,7 @@
 //! One jj session on a checkout: jj's state brought up to what git did since,
 //! one transaction, and the checkout brought to what the transaction made.
 
-use super::present::{config, dotjj, head, index, sparse};
+use super::present::{config, dotjj, head, index, merges, sparse};
 use super::records::Stored;
 use super::{failed, gix_at, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
@@ -516,10 +516,56 @@ impl Session {
             ),
             Some(files) => {
                 let (merged, conflicts) = split(&self.git, &files.tree(), self.repo.as_ref())?;
+                self.write_conflict_text(files, &conflicts)?;
                 index::reset(&self.git, &merged)?;
                 index::mark_unmerged(&self.git, &conflicts)
             }
         }
+    }
+
+    /// Rewrite each file jj left conflict markers in as git writes it, where
+    /// the conflict has two sides; more sides keep jj's text, which
+    /// shows every side.
+    fn write_conflict_text(
+        &self,
+        files: &Commit,
+        conflicts: &std::collections::BTreeMap<String, index::Stages>,
+    ) -> Result<(), VcsError> {
+        let two_sided: std::collections::BTreeSet<String> = {
+            use futures::StreamExt as _;
+            let mut found = std::collections::BTreeSet::new();
+            let tree = files.tree();
+            let mut entries = tree.entries();
+            while let Some((path, value)) = entries.next().block_on() {
+                let value = value.or_failed("read a merged tree")?;
+                if !value.is_resolved() && value.simplify().as_slice().len() == 3 {
+                    found.insert(path.as_internal_file_string().to_owned());
+                }
+            }
+            found
+        };
+        let subject = files.description().lines().next().unwrap_or_default();
+        let top = self.git.workdir().expect("a checkout has files");
+        for (path, stages) in conflicts.iter().filter(|(p, _)| two_sided.contains(*p)) {
+            let regular = |s: &Option<(gix::index::entry::Mode, gix::ObjectId)>| {
+                s.is_none_or(|(mode, _)| {
+                    mode == gix::index::entry::Mode::FILE
+                        || mode == gix::index::entry::Mode::FILE_EXECUTABLE
+                })
+            };
+            let [base, ours, theirs] = stages;
+            if !(regular(base) && regular(ours) && regular(theirs)) {
+                continue;
+            }
+            let Some(text) = merges::conflict_text(&self.git, path, *stages, subject)? else {
+                continue;
+            };
+            let at = top.join(path);
+            if at.is_file() {
+                std::fs::write(&at, text).or_failed("write a conflicted file")?;
+            }
+        }
+        Ok(())
     }
 
     /// The files the move adds that something git does not track stands in
@@ -1084,5 +1130,71 @@ mod tests {
             assert!(kept_trees.contains(&held), "{kept_trees:?} lacks {held:?}");
         }
         assert_eq!(kept_trees.len(), 5);
+    }
+    fn conflicted_file_of(lines: &[&str]) -> String {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("f"), "base\n").unwrap();
+        git(dir, &["add", "f"]);
+        git(dir, &["commit", "-q", "-m", "base"]);
+        git(dir, &["tag", "base"]);
+        let sides: Vec<CommitId> = lines.iter().map(|line| commit_editing(dir, line)).collect();
+        git(dir, &["checkout", "-q", "--detach", "base"]);
+
+        let mut session = Session::open(dir).unwrap();
+        let base = session
+            .commit(&CommitId::parse(&git(dir, &["rev-parse", "base"])).unwrap())
+            .unwrap()
+            .tree();
+        let mut terms = Vec::new();
+        for (n, side) in sides.iter().enumerate() {
+            if n > 0 {
+                terms.push((base.clone(), "base".to_owned()));
+            }
+            terms.push((session.commit(side).unwrap().tree(), format!("side {n}")));
+        }
+        let tree = MergedTree::merge(Merge::from_vec(terms))
+            .block_on()
+            .unwrap();
+        let mut tx = session.transaction();
+        let conflicted = tx
+            .repo_mut()
+            .new_commit(sides.iter().map(jj_id).collect(), tree)
+            .set_description("the incoming subject\n\nand its body\n")
+            .write()
+            .block_on()
+            .unwrap();
+        session.repo = tx.commit("test").block_on().unwrap();
+        session
+            .ws
+            .check_out(session.repo.op_id().clone(), None, &conflicted)
+            .block_on()
+            .unwrap();
+        let (_, conflicts) =
+            split(&session.git, &conflicted.tree(), session.repo.as_ref()).unwrap();
+        session
+            .write_conflict_text(&conflicted, &conflicts)
+            .unwrap();
+        std::fs::read_to_string(dir.join("f")).unwrap()
+    }
+
+    #[test]
+    fn a_conflict_of_two_sides_is_written_as_git_writes_it() {
+        let text = conflicted_file_of(&["a", "b"]);
+        assert!(text.starts_with("<<<<<<< HEAD\n"), "{text}");
+        assert!(text.contains(">>>>>>> the incoming subject\n"), "{text}");
+        assert!(!text.contains("|||||||"), "{text}");
+    }
+
+    #[test]
+    fn a_conflict_of_three_sides_keeps_every_side_in_the_file() {
+        let text = conflicted_file_of(&["a", "b", "c"]);
+        for side in ["a", "b", "c"] {
+            assert!(
+                text.lines().any(|l| l.ends_with(side) || l == side),
+                "{side}: {text}"
+            );
+        }
     }
 }
