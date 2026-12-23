@@ -685,7 +685,8 @@ fn settle(hold: &Hold) -> Result<(), VcsError> {
                     "{shown}, and can be neither finished nor put back ({e:#}). It is given up: \
                      each file, index, HEAD and branch stands as it is now, part of that write \
                      in it. The write's note and all it had set aside, each file as it was \
-                     before and numbered as in the note, are kept in {}; delete that directory once you need none of it",
+                     before and numbered as in the note, are kept in {}; delete that \
+                     directory once you need none of it",
                     kept.display()
                 );
                 let moved = note_in(common_dir).move_into(&kept);

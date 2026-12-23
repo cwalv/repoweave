@@ -663,8 +663,8 @@ fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Opt
 }
 
 /// Whether `command` was typed with `--abandon-interrupted`.
-fn abandons(command: Option<&Commands>) -> Option<consent::AbandonInterruptedConsent> {
-    let typed = match command {
+fn abandons(command: Option<&Commands>) -> bool {
+    match command {
         Some(
             Commands::Doctor {
                 abandon_interrupted,
@@ -676,8 +676,7 @@ fn abandons(command: Option<&Commands>) -> Option<consent::AbandonInterruptedCon
             },
         ) => *abandon_interrupted,
         _ => continued(command).is_some_and(|(_, _, abandon)| abandon),
-    };
-    consent::AbandonInterruptedConsent::from_flag(typed)
+    }
 }
 
 fn continued_with_consent(
@@ -1246,7 +1245,8 @@ pub fn run() -> anyhow::Result<()> {
     if access(cli.command.as_ref()) == crate::engine::Access::Writes {
         unlogged();
     }
-    if let Some(consent) = abandons(cli.command.as_ref()) {
+    let abandons = abandons(cli.command.as_ref());
+    if let Some(consent) = consent::AbandonInterruptedConsent::from_flag(abandons) {
         crate::engine::give_up_what_is_stuck(consent);
     }
     if cli.workweave_flag.is_none() {
