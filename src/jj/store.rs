@@ -1015,7 +1015,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 _ => None,
             },
         };
-        recording::removes_checkout(&self.common_dir, &private, || {
+        recording::removes_checkout(&self.common_dir, (&dir, &private), seen, || {
             if dir.join(".jj").exists() {
                 Session::open(&dir)?.forget_workspace()?;
             }

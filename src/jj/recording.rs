@@ -1,7 +1,7 @@
 //! What a write to a store changes, said to the running verb's log entry
 //! before it is made, and what a killed verb left settled from its entry.
 
-use super::capture::{self, Replays};
+use super::capture::{self, Expected, Leave, Replays};
 use super::change::{Stand, Stop, StoreChange};
 use super::engine::home_of;
 use super::present::head::{self, RefMove, HEADS};
@@ -13,7 +13,9 @@ use crate::oplog::entry::{inverse, Bytes, Ends, Entry, OpenEntry, Rewrite, Seen,
 use crate::oplog::running::{self, Goes, Verb};
 use crate::oplog::{Change, Log, New, Writing};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{CommitId, On, ProjectStore as _, RawRefName, VcsError};
+use crate::vcs::{
+    CheckoutView, CommitId, Edit, EditKind, On, ProjectStore as _, RawRefName, VcsError,
+};
 use crate::workspace::WorkspaceContext;
 use anyhow::Context as _;
 use std::collections::{BTreeMap, BTreeSet};
@@ -277,13 +279,42 @@ pub(super) fn made_instead(
     }
 }
 
-/// Run `remove`, which removes the checkout whose git directory is `private`,
-/// and with it the state rwv keeps there.
+/// Have the entry keep the files no commit holds of a checkout that goes, and
+/// what is staged there.
+fn keep_what_goes(common_dir: &Path, dir: &Path, seen: &CheckoutView) -> Result<(), VcsError> {
+    let is_untracked = |edit: &&Edit| edit.kind == EditKind::Untracked;
+    let untracked = seen.edits.iter().filter(is_untracked);
+    let files: Vec<_> = untracked
+        .map(|edit| (edit.path.clone(), Leave::Nothing))
+        .collect();
+    if files.is_empty() && !seen.edits.iter().any(|edit| edit.next_commit) {
+        return Ok(());
+    }
+    let (repo, name) = (named(common_dir)?, checkout_name(dir)?);
+    let keeps = vec![Change::Capture {
+        repo: repo.clone(),
+        checkout: name.clone(),
+        name: name.clone(),
+    }];
+    if let Some(entry) = say(common_dir, &repo, keeps)? {
+        let expected = Expected {
+            files,
+            ..Expected::default()
+        };
+        capture::capture(dir, &name, seen.on.commit(), &entry.head.id, &expected)?;
+    }
+    Ok(())
+}
+
+/// Run `remove`, which removes the checkout at `dir`, and with its git
+/// directory, `private`, the state rwv keeps there.
 pub(super) fn removes_checkout(
     common_dir: &Path,
-    private: &Path,
+    (dir, private): (&Path, &Path),
+    seen: &CheckoutView,
     remove: impl FnOnce() -> Result<(), VcsError>,
 ) -> Result<(), VcsError> {
+    keep_what_goes(common_dir, dir, seen)?;
     let kept = so_far(common_dir)?;
     let name = private.file_name().unwrap_or_default().to_string_lossy();
     checkout_changes(common_dir, &name, Some(&head::on(&gix_at(private)?)?), None)?;

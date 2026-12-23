@@ -513,6 +513,43 @@ fn a_checkout_whose_registration_names_another_directory_is_not_removed() {
     assert!(home.join(".git/worktrees/linked").exists());
 }
 
+#[test]
+fn a_checkout_that_goes_has_its_untracked_and_staged_files_kept_by_the_entry() {
+    use crate::oplog::{running, Change};
+    let tmp = crate::tempdir().unwrap();
+    let (home, _) = repo_with_commit(tmp.path(), "home");
+    let linked = tmp.path().join("linked");
+    let at = linked.to_str().unwrap();
+    git(&home, &["worktree", "add", "-q", "-b", "side", at]);
+    std::fs::write(linked.join("mine"), "mine\n").unwrap();
+    std::fs::write(linked.join("staged"), "staged\n").unwrap();
+    git(&linked, &["add", "staged"]);
+    std::fs::write(linked.join("staged"), "later\n").unwrap();
+    running::writes(running::Verb {
+        primary: tmp.path().to_path_buf(),
+        workspace: tmp.path().to_path_buf(),
+        name: "land",
+        goes: running::Goes::Fresh,
+        tips: Box::new(Vec::new),
+    });
+
+    let checkout = jj_vcs().open(&linked).unwrap();
+    let seen = checkout.view().unwrap();
+    let store = store_at(&home);
+    let linked_checkouts = store.linked().unwrap();
+    linked_checkouts
+        .remove_checkout(checkout, &seen, None)
+        .unwrap();
+
+    let entry = running::returned(None).unwrap().unwrap();
+    let kept = |c: &Change| matches!(c, Change::Capture { checkout, .. } if checkout == "linked");
+    assert!(entry.changes().iter().any(kept), "{entry:?}");
+    let held = format!("refs/rwv/log/{}:capture/linked", entry.head.id);
+    assert_eq!(git(&home, &["show", &format!("{held}/files/mine")]), "mine");
+    let staged = git(&home, &["show", &format!("{held}/index/0/staged")]);
+    assert_eq!(staged, "staged");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_checkout_is_removed_through_a_store_reached_by_another_spelling() {
