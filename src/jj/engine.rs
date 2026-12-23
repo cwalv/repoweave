@@ -519,13 +519,21 @@ impl Session {
         from: &Option<CommitId>,
         settle: &Settle,
     ) -> Result<Vec<Held>, VcsError> {
+        match (&settle.files, settle.to.commit()) {
+            (None, Some(at)) => self.in_the_way_of(from, index_entries(&self.git, Some(at))?),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// [`Session::in_the_way`], of a move to the files `gains`.
+    pub(super) fn in_the_way_of(
+        &self,
+        from: &Option<CommitId>,
+        gains: index::Entries,
+    ) -> Result<Vec<Held>, VcsError> {
         let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
         let staged = index::staged(&state);
-        let gains = match (&settle.files, settle.to.commit()) {
-            (None, Some(at)) => index_entries(&self.git, Some(at))?,
-            _ => return Ok(Vec::new()),
-        };
         let mut held = Vec::new();
         for (path, entry) in gains {
             if have.contains_key(&path) || staged.contains_key(&path) {

@@ -5,7 +5,7 @@ use super::integrate::{self, At, Fresh};
 use super::present::head::RefMove;
 use super::present::{config, head, hooks, index, status, stops};
 use super::{gix_at, records, OrFailed};
-use crate::git::shared::{checkout_record, recorded_stop, Layout};
+use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
     BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId, CommitWhat,
@@ -55,8 +55,28 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }))
 }
 
-/// Keep the files and the index of the checkout `seen` shows, and the
-/// `ignored` files given, as a restore point.
+/// The files and the index of the checkout `seen` shows, with the `ignored`
+/// files given, and the commit they stand on.
+fn whole_now<'a>(
+    repo: &gix::Repository,
+    seen: &'a CheckoutView,
+    ignored: &[String],
+) -> Result<(State, Option<&'a CommitId>), VcsError> {
+    let mut state = whole::now(repo)?;
+    let held = index::open(repo)?;
+    for path in ignored {
+        if let Some(entry) = index::stored(repo, &held, path)? {
+            state.files.insert(path.clone(), whole::blob(entry));
+        }
+    }
+    let files_at = match &seen.standing {
+        Standing::Behind { files_at } => Some(files_at),
+        Standing::Current { .. } | Standing::Unknown(_) => seen.on.commit(),
+    };
+    Ok((state, files_at))
+}
+
+/// Keep what [`whole_now`] reads as a restore point.
 pub(super) fn keep_whole(
     id: &crate::vcs::StoreId,
     dir: &Path,
@@ -65,17 +85,7 @@ pub(super) fn keep_whole(
     ignored: &[String],
 ) -> Result<(BackupWitness, Effect), VcsError> {
     let repo = gix_at(dir)?;
-    let mut state = whole::now(&repo)?;
-    let held = index::open(&repo)?;
-    for path in ignored {
-        if let Some(entry) = index::stored(&repo, &held, path)? {
-            state.files.insert(path.clone(), whole::blob(entry));
-        }
-    }
-    let files_at = match &seen.standing {
-        Standing::Behind { files_at } => Some(files_at),
-        Standing::Current { .. } | Standing::Unknown(_) => seen.on.commit(),
-    };
+    let (state, files_at) = whole_now(&repo, seen, ignored)?;
     whole::keep(
         (id, &repo),
         &seen.backup_source(),
@@ -84,6 +94,13 @@ pub(super) fn keep_whole(
         &state,
         whole::Beside::Nothing,
     )
+}
+
+/// The commit [`keep_whole`] keeps, which no ref names yet.
+pub(super) fn whole_commit(dir: &Path, seen: &CheckoutView) -> Result<CommitId, VcsError> {
+    let repo = gix_at(dir)?;
+    let (state, files_at) = whole_now(&repo, seen, &[])?;
+    whole::commit(&repo, files_at, &state, whole::Beside::Nothing)
 }
 
 fn busy(git_dir: &Path) -> Option<Busy> {

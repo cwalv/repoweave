@@ -1,0 +1,197 @@
+//! What an entry's changes say each thing was, and the branch records among
+//! them put back.
+
+use super::{NotReverted, Refused, HEADS};
+use crate::jj::{failed, JjVcs, OrFailed};
+use crate::oplog::Change;
+use crate::records::{BranchName, Entry, Store, Write, WriteError};
+use crate::vcs::{CommitId, On, ProjectStore as _, RawRefName, VcsError};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// What the changes to one thing say it was, one after another: as the entry
+/// left it first, as it was before the entry last.
+#[derive(Debug)]
+pub(super) struct States<T>(Vec<T>);
+
+impl<T: PartialEq> States<T> {
+    pub(super) fn left(&self) -> &T {
+        self.0.first().expect("a change gives two states")
+    }
+
+    pub(super) fn before(&self) -> &T {
+        self.0.last().expect("a change gives two states")
+    }
+
+    /// The states a thing may be found in and still be the entry's to take
+    /// back. One the entry never finished may have got part of the way.
+    pub(super) fn to_undo(&self, unfinished: bool) -> &[T] {
+        match unfinished {
+            true => &self.0[..self.0.len() - 1],
+            false => &self.0[..1],
+        }
+    }
+}
+
+pub(super) type Recordings<T> = BTreeMap<String, States<Option<T>>>;
+
+fn add<T: PartialEq>(to: &mut Recordings<T>, name: &str, old: Option<T>, new: Option<T>) {
+    let states = to.entry(name.to_owned()).or_insert(States(Vec::new()));
+    if states.0.last() != Some(&old) {
+        states.0.push(old);
+    }
+    states.0.push(new);
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Recorded {
+    pub(super) refs: Recordings<CommitId>,
+    pub(super) checkouts: Recordings<On>,
+    pub(super) records: Recordings<Entry>,
+    /// The commits a rewrite made copies of.
+    pub(super) originals: BTreeSet<CommitId>,
+    /// Each capture to put back, with the checkout it is of.
+    pub(super) captures: Vec<(String, String)>,
+}
+
+fn parsed(id: &str) -> Result<CommitId, VcsError> {
+    CommitId::parse(id).or_failed("read a log entry")
+}
+
+impl Recorded {
+    pub(super) fn read(changes: &[Change]) -> Result<Self, VcsError> {
+        let commit = |id: &Option<String>| id.as_deref().map(parsed).transpose();
+        let record = |text: &Option<String>| text.as_ref().map(|t| Entry::parse(t.as_bytes()));
+        let mut all = Self::default();
+        for change in changes {
+            match change {
+                Change::Ref { name, old, new, .. } => {
+                    add(&mut all.refs, name, commit(old)?, commit(new)?);
+                }
+                Change::Rewritten { commits, .. } => {
+                    for rewrite in commits {
+                        all.originals.insert(parsed(&rewrite.copy)?);
+                    }
+                }
+                Change::Checkout {
+                    checkout,
+                    branch,
+                    old,
+                    new,
+                    ..
+                } => {
+                    let on = |at: CommitId| match branch {
+                        Some(name) => On::Branch {
+                            name: RawRefName::new(name),
+                            tip: Some(at),
+                        },
+                        None => On::Detached { at },
+                    };
+                    let (old, new) = (commit(old)?.map(on), commit(new)?.map(on));
+                    add(&mut all.checkouts, checkout, old, new);
+                }
+                Change::BranchRecord {
+                    branch, old, new, ..
+                } => add(&mut all.records, branch, record(old), record(new)),
+                Change::Capture { checkout, name, .. } | Change::PutBack { checkout, name, .. } => {
+                    all.captures.push((checkout.clone(), name.clone()));
+                }
+                Change::Workweave { .. } => {}
+            }
+        }
+        let records = format!("{HEADS}{}", JjVcs.records_branch());
+        if all.refs.contains_key(&records) {
+            let why = "it moves the records branch, which holds other branches' records too";
+            return Err(failed("read a log entry", why));
+        }
+        Ok(all)
+    }
+}
+
+pub(super) fn branch_name(branch: &str) -> Result<BranchName, VcsError> {
+    BranchName::parse(&JjVcs, branch)
+        .map_err(|_| failed("read a log entry", format!("{branch} is no weave branch")))
+}
+
+/// Those of `recorded` that do not stand as before the entry, in the project
+/// repo at `dir`.
+pub(super) fn records_to_put_back(
+    dir: &Path,
+    mut recorded: Recordings<Entry>,
+    unfinished: bool,
+) -> Result<Recordings<Entry>, NotReverted> {
+    if recorded.is_empty() {
+        return Ok(recorded);
+    }
+    let views = crate::views::Views::new();
+    let view = Store::open(&JjVcs, &views, dir)?.view()?;
+    let mut done = Vec::new();
+    for (branch, states) in &recorded {
+        let now = view.entry(&branch_name(branch)?);
+        if now == *states.before() {
+            done.push(branch.clone());
+        } else if !states.to_undo(unfinished).contains(&now) {
+            let branch = branch.clone();
+            return Err(Refused::RecordChanged { branch }.into());
+        }
+    }
+    recorded.retain(|branch, _| !done.contains(branch));
+    Ok(recorded)
+}
+
+/// Put one branch's record back, whatever other branches' became since.
+pub(super) fn put_record_back(
+    dir: &Path,
+    branch: &str,
+    states: &States<Option<Entry>>,
+    unfinished: bool,
+) -> Result<(), VcsError> {
+    let views = crate::views::Views::new();
+    let store = Store::open(&JjVcs, &views, dir)?;
+    let name = branch_name(branch)?;
+    let changed = Cell::new(false);
+    let writes = |view: &crate::records::View| {
+        changed.set(!states.to_undo(unfinished).contains(&view.entry(&name)));
+        match states.before() {
+            Some(Entry::Value(record)) if !changed.get() => Ok(vec![Write {
+                branch: name.clone(),
+                record: record.clone(),
+            }]),
+            Some(Entry::Conflict(..) | Entry::Unreadable(_)) => Err(WriteError::Judging(
+                anyhow::anyhow!("the record {branch} had is not one value"),
+            )),
+            _ => Ok(Vec::new()),
+        }
+    };
+    let drops = |names: &[String]| {
+        let drop = !changed.get() && states.before().is_none();
+        let own = names.iter().filter(|name| drop && *name == branch);
+        Ok(own.cloned().collect())
+    };
+    const WHAT: &str = "put a branch's record back";
+    store.write_dropping(writes, &drops).or_failed(WHAT)?;
+    match changed.get() {
+        true => Err(failed(WHAT, format!("{branch}'s was changed meanwhile"))),
+        false => Ok(()),
+    }
+}
+
+/// The commits an undo of `changes` goes back to, for the entry that makes
+/// them to hold before it makes the first.
+pub(in crate::jj) fn earlier_commits(changes: &[Change]) -> Result<Vec<CommitId>, VcsError> {
+    let mut found = BTreeSet::new();
+    for change in changes {
+        match change {
+            Change::Ref { old, .. } | Change::Checkout { old, .. } => found.extend(old),
+            Change::Rewritten { commits, .. } => found.extend(commits.iter().map(|r| &r.original)),
+            _ => {}
+        }
+    }
+    found.into_iter().map(|id| parsed(id)).collect()
+}
+
+#[cfg(test)]
+pub(super) fn from_to(old: Option<Entry>, new: Option<Entry>) -> States<Option<Entry>> {
+    States(vec![old, new])
+}

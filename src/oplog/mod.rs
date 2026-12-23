@@ -75,6 +75,12 @@ impl Log {
         Ok(listed)
     }
 
+    /// The id of every entry with a file here, readable or not.
+    pub(crate) fn ids(&self) -> anyhow::Result<std::collections::BTreeSet<String>> {
+        let stem = |l: &Listed| Some(l.file.file_stem()?.to_str()?.to_owned());
+        Ok(self.list()?.iter().filter_map(stem).collect())
+    }
+
     pub(crate) fn entries(&self) -> anyhow::Result<Vec<Entry>> {
         Ok(self
             .list()?

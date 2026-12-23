@@ -19,7 +19,10 @@ use crate::vcs::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-fn own_refs(repo: &gix::Repository, prefix: &str) -> Result<Vec<(String, CommitId)>, VcsError> {
+pub(super) fn own_refs(
+    repo: &gix::Repository,
+    prefix: &str,
+) -> Result<Vec<(String, CommitId)>, VcsError> {
     let mut found = Vec::new();
     for r in repo
         .references()
@@ -181,12 +184,30 @@ pub(super) fn unreached_beside(
                 .map(|(_, id)| super::oid(&id)),
         );
     }
+    none_reaches(repo, tip, holders)
+}
+
+pub(super) fn none_reaches(
+    repo: &gix::Repository,
+    tip: &CommitId,
+    holders: Vec<gix::ObjectId>,
+) -> Result<bool, VcsError> {
     let mut left = repo
         .rev_walk([super::oid(tip)])
         .with_hidden(holders)
         .all()
         .or_failed("walk history")?;
     Ok(left.next().is_some())
+}
+
+/// What every branch, remote's copy of one and restore point is at.
+pub(super) fn reached_from(repo: &gix::Repository) -> Result<Vec<gix::ObjectId>, VcsError> {
+    let mut found = Vec::new();
+    for prefix in [head::HEADS, "refs/remotes/", &RwvRef::Backup.prefix()] {
+        let refs = own_refs(repo, prefix)?;
+        found.extend(refs.iter().map(|(_, id)| super::oid(id)));
+    }
+    Ok(found)
 }
 
 pub(super) fn drop_savepoints(

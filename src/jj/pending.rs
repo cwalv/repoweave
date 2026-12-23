@@ -207,6 +207,7 @@ pub(super) fn begin_revert(
                     moves: c.moved.into_iter().cloned().collect(),
                     stops: false,
                     record: None,
+                    whole: None,
                 };
                 (c.git_dir.to_path_buf(), writing)
             })
