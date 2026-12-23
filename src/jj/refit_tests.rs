@@ -1,9 +1,13 @@
 use super::engine::Session;
 use super::moved_elsewhere_tests::{
-    assert_stands_on_b, git, jj_command::jj_workspace, numbered, read, tip, two_checkouts,
-    two_checkouts_of, write, Two,
+    assert_stands_on_b, git,
+    jj_command::{commit_at, jj, jj_workspace},
+    numbered, read, tip, two_checkouts, two_checkouts_of, write, Two,
 };
+use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
+use jj_lib::repo::Repo as _;
+use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -63,6 +67,39 @@ fn a_store_restored_to_before_jj_knew_the_checkout_opens_it_the_same() {
     let at = two_checkouts_of(|home, _| drop(Session::open(home).unwrap()));
     restored_under_newer_work(&at);
     assert_opens_whole_after_the_restore(&at);
+}
+
+/// `jj abandon` of the snapshotted edits from the home checkout, and what it
+/// left behind collected: jj's record of the files then names a tree no longer
+/// there, though its operation is.
+#[test]
+fn a_checkout_whose_recorded_tree_was_collected_is_not_snapshotted_onto_it() {
+    let at = two_checkouts();
+    write(&at.side, "k", &numbered("1", "edited"));
+    drop(Session::open(&at.side).unwrap());
+    let side = WorkspaceName::new("side");
+    let mut edits = String::new();
+    jj(&at.home, |repo| {
+        edits = repo.view().get_wc_commit_id(side).unwrap().hex();
+        let two = commit_at(repo, &tip(&at, "b"));
+        repo.record_abandoned_commit(&commit_at(repo, &edits));
+        repo.check_out(side.to_owned(), &two).block_on().unwrap();
+    });
+    let tree = git(&at.home, &["rev-parse", &format!("{edits}^{{tree}}")]);
+    let kept = format!("refs/jj/keep/{edits}");
+    git(&at.home, &["update-ref", "-d", &kept]);
+    git(&at.home, &["gc", "-q", "--prune=now"]);
+    let objects = git(
+        &at.home,
+        &["cat-file", "--batch-all-objects", "--batch-check"],
+    );
+    assert!(!objects.contains(&tree), "fixture: the tree was collected");
+
+    drop(Session::open(&at.side).unwrap());
+
+    git(&at.home, &["fsck", "--no-dangling"]);
+    assert_stands_on_b(&at, &tip(&at, "b"), " M k");
+    assert_eq!(read(&at.side, "k"), numbered("1", "edited"));
 }
 
 #[test]
