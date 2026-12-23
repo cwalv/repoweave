@@ -317,8 +317,14 @@ pub(super) fn named(kept: &BackupWitness) -> BackupRef {
 }
 
 /// Bring each path at which `to` differs from `from` to `to`, where it stands
-/// as in `from`; what stands otherwise is left, and `out` says why.
-pub(super) fn write(dir: &Path, from: &State, to: &State, out: &mut Wrote) -> Result<(), VcsError> {
+/// as in `from`; what stands otherwise is left, and `out` says why. `between`
+/// runs once the files are written and the index is not.
+pub(super) fn write(
+    dir: &Path,
+    (from, to): (&State, &State),
+    out: &mut Wrote,
+    between: impl FnOnce(),
+) -> Result<(), VcsError> {
     let repo = gix_at(dir)?;
     let files = differing(&from.files, &to.files);
     let recs = differing(&from.recs, &to.recs);
@@ -335,6 +341,8 @@ pub(super) fn write(dir: &Path, from: &State, to: &State, out: &mut Wrote) -> Re
         out,
     );
     write_files(&repo, dir, &files, to)?;
+    between();
+    let stands = now(&repo)?;
     let recs = classify(&recs, &uncompared, &stands.recs, &from.recs, &to.recs, out);
     let mut changes = Vec::new();
     for path in recs {

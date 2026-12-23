@@ -388,6 +388,7 @@ impl JjCheckout {
             &now,
             Beside::RestoreTarget(&target),
         )?;
+        crate::test_pause::point("restorebackup-kept");
         let write = WholeWrite {
             kept: kept.backup().tip.id().clone(),
             target,

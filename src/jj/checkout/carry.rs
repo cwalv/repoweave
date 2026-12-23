@@ -15,7 +15,7 @@ use crate::git::shared::restore_backup::{checkouts, put, Blob, Rec, State};
 use crate::git::shared::{seam_conflict_kind, BackupRef, DERIVED_CONTENT_DRIVER_NAME};
 use crate::jj::engine::{self, Session};
 use crate::jj::integrate::{paths_with_driver, resolve_derived, At, Side};
-use crate::jj::present::{head, index};
+use crate::jj::present::{head, index, status};
 use crate::jj::{failed, gix_at, oid, pending, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BringPlan, BringTo, Brought, Carried, CheckoutView, CommitId,
@@ -107,14 +107,28 @@ pub(super) fn merge_onto(
     ]))
     .block_on()
     .or_failed("carry the edits")?;
-    let merged = resolve_derived(
+    let resolved = resolve_derived(
         session,
-        merged,
+        merged.clone(),
         (&base, &ours, &theirs),
         declared_in,
         |driver| (driver == DERIVED_CONTENT_DRIVER_NAME).then_some(Side::Ours),
-    )?;
-    let (mut files, conflicts) = engine::split(git, &merged, session.repo.as_ref())?;
+    );
+    let (merged, beside) = match resolved {
+        Ok(resolved) => (resolved, String::new()),
+        // A merge driver of the operator's that failed, which git leaves as a conflict.
+        Err(said) if merged.has_conflict() => (merged, format!("{said:#}")),
+        Err(e) => return Err(e),
+    };
+    let (mut files, mut conflicts) = engine::split(git, &merged, session.repo.as_ref())?;
+    let unmerged = conflicts.keys().cloned().collect();
+    for (path, driver) in paths_with_driver(session, declared_in, unmerged)? {
+        if driver == DERIVED_CONTENT_DRIVER_NAME {
+            if let Some([_, Some(ours), _]) = conflicts.remove(&path) {
+                files.insert(path, ours);
+            }
+        }
+    }
     let mut stages = BTreeMap::new();
     let mut conflict_types = BTreeMap::new();
     for (path, sides) in conflicts {
@@ -136,7 +150,7 @@ pub(super) fn merge_onto(
         tree: index::write_tree(git, &files)?.to_hex().to_string(),
         stages,
         conflict_types,
-        beside: String::new(),
+        beside,
     })
 }
 
@@ -290,7 +304,10 @@ fn plan(
             .any(|entry| entry.mode == format!("{:06o}", Mode::COMMIT.bits()));
         path.kept_only_in_backup = kept_only_in_backup(path, &trees);
     }
-    let held = held(at.dir, seen, &paths, &trees);
+    let named: Vec<String> = paths.iter().map(|p| p.path.clone()).collect();
+    let read = status::uncompared(git, &named)?;
+    let uncompared: Vec<String> = read.assumed.into_iter().chain(read.skipped).collect();
+    let held = held(at.dir, &uncompared, &paths, &trees);
     let mut target = now.clone();
     let mut next_target = trees.index.clone();
     for path in &paths {
@@ -320,7 +337,9 @@ fn plan(
         ("index", tree_of_entries(git, &next_target)?),
         ("work", id_of(&work_merge.tree)?),
     ];
-    let plan = record_plan(git, (branch, from, &onto), snapshots, merged, &paths)?;
+    let said = format!("{}{}", work_merge.beside, index_merge.beside);
+    let ends = (branch, from, &onto);
+    let plan = record_plan(git, ends, snapshots, merged, (&paths, &said))?;
     Ok(Planned {
         onto,
         plan,
@@ -345,16 +364,11 @@ fn tree_of_entries(
 }
 
 /// The planned paths a carry would not write as planned.
-fn held(dir: &Path, seen: &CheckoutView, paths: &[PlannedPath], trees: &Trees) -> Vec<Held> {
+fn held(dir: &Path, uncompared: &[String], paths: &[PlannedPath], trees: &Trees) -> Vec<Held> {
     let removed = |at: &str| {
         paths
             .iter()
             .any(|p| p.path == at && p.has_file && p.file_target.is_none())
-    };
-    let uncompared = |path: &str| {
-        seen.edits
-            .iter()
-            .any(|e| e.path == path && matches!(e.kind, EditKind::NotCompared(_)))
     };
     paths
         .iter()
@@ -365,7 +379,7 @@ fn held(dir: &Path, seen: &CheckoutView, paths: &[PlannedPath], trees: &Trees) -
                 && super::occupied(dir, &p.path, |at| {
                     trees.index.contains_key(at) && removed(at)
                 });
-            let why = match (uncompared(&p.path), blocked) {
+            let why = match (uncompared.contains(&p.path), blocked) {
                 (true, _) => HeldWhy::NotCompared,
                 (false, true) => HeldWhy::InTheWay,
                 (false, false) => return None,
@@ -384,7 +398,7 @@ fn record_plan(
     (branch, from, onto): (&RawRefName, &CommitId, &CommitId),
     [work, next]: [gix::ObjectId; 2],
     merged: [(&str, gix::ObjectId); 2],
-    paths: &[PlannedPath],
+    (paths, said): (&[PlannedPath], &str),
 ) -> Result<CommitId, VcsError> {
     let when = git
         .find_commit(oid(onto))
@@ -403,7 +417,7 @@ fn record_plan(
         tree.upsert(name, gix::objs::tree::EntryKind::Tree, id)
             .or_failed("write a plan")?;
     }
-    let said = git.write_blob([]).or_failed("write a plan")?;
+    let said = git.write_blob(said).or_failed("write a plan")?;
     tree.upsert(SAID_FILE, gix::objs::tree::EntryKind::Blob, said)
         .or_failed("write a plan")?;
     let tree = tree.write().or_failed("write a plan")?.detach();
@@ -536,6 +550,7 @@ pub(super) fn stand_on(
     (from, onto): (&CommitId, &CommitId),
 ) -> Result<Onward, VcsError> {
     brought_to(at, from, onto, &attached(branch))?;
+    crate::test_pause::point("carry-attaching");
     let repo = gix_at(at.dir)?;
     let hold = match head::tip(&repo, &format!("{}{branch}", head::HEADS))? {
         None => StoredHold::BranchGone,
@@ -771,6 +786,7 @@ impl JjCheckout {
                     },
                 }
             };
+            crate::test_pause::point("carry-backup");
             if write.run(&at)?.is_none() {
                 let now = super::read(&self.dir)?;
                 return Err(self.after(self.refused(Why::Moved, &now), before, &effects));
@@ -970,6 +986,7 @@ impl JjCheckout {
             attach_at(&at, &branch, &from)?;
             release_record(&at)?;
         }
+        crate::test_pause::point("setaside-backup");
         if write.run(&at)?.is_none() {
             let stands = super::read(&self.dir)?;
             return Err(self.after(self.refused(Why::Moved, &stands), &now, &effects));

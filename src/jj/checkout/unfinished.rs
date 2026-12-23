@@ -64,6 +64,11 @@ impl WholeWrite {
     /// path as it stands and writes the rest.
     pub(super) fn run(&self, at: &At<'_>) -> Result<Option<Wrote>, VcsError> {
         pending::begin_whole(at.private_dir, self)?;
+        crate::test_pause::point(match self.then {
+            Then::Carried { .. } => "carry-marked",
+            Then::SetAside { .. } => "setaside-marked",
+            Then::Restored { .. } => "restorebackup-marked",
+        });
         self.write(at)
     }
 
@@ -76,12 +81,22 @@ impl WholeWrite {
             )
         };
         let mut out = Wrote::default();
-        let written = whole::write(at.dir, &kept, &target, &mut out);
-        let whole = out.left.is_empty() || matches!(self.then, Then::Restored { .. });
+        let restores = matches!(self.then, Then::Restored { .. });
+        let written = whole::write(at.dir, (&kept, &target), &mut out, || {
+            if restores {
+                crate::test_pause::point("restorebackup-files");
+            }
+        });
+        crate::test_pause::point(match self.then {
+            Then::Carried { .. } => "carry-written",
+            Then::SetAside { .. } => "setaside-moved",
+            Then::Restored { .. } => "restorebackup-index",
+        });
+        let whole = out.left.is_empty() || restores;
         if written.is_ok() && whole {
             return Ok(Some(out));
         }
-        whole::write(at.dir, &target, &kept, &mut Wrote::default())?;
+        whole::write(at.dir, (&target, &kept), &mut Wrote::default(), || {})?;
         pending::end(at.private_dir);
         written.map(|()| None)
     }
@@ -181,10 +196,12 @@ impl WholeWrite {
                     "rwv: taken back",
                 )?;
             }
+            crate::test_pause::point("restorebackup-renamed");
             renamed = Some(BackupName::new(name.as_str()));
         }
         if let Some(end) = whole {
             stand_whole(at, backup, end)?;
+            crate::test_pause::point("restorebackup-recorded");
         }
         Ok(renamed)
     }

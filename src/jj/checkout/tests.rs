@@ -512,7 +512,7 @@ fn killed(f: &Fixture) {
         kept,
     };
     let mut out = Default::default();
-    whole::write(&f.seat, &after, &before, &mut out).unwrap();
+    whole::write(&f.seat, (&after, &before), &mut out, || {}).unwrap();
     head::log_head(&repo, Some(&onto), Some(&f.from), "back").unwrap();
     std::fs::remove_file(f.seat.join(".git/rwv-record")).unwrap();
     let writing = serde_json::json!({
@@ -777,10 +777,71 @@ fn a_restore_leaves_a_path_changed_since_it_kept_what_stood() {
     put_file(&f.seat, "a", "typed since\n");
     git(&f.seat, &["checkout", "-q", "c"]);
     let mut out = crate::git::shared::restore_backup::Wrote::default();
-    whole::write(&f.seat, &from, &to, &mut out).unwrap();
+    whole::write(&f.seat, (&from, &to), &mut out, || {}).unwrap();
     assert_eq!(out.left.get("a"), Some(&LeftWhy::ChangedSince));
     assert_eq!(text(&f.seat, "a").as_deref(), Some("typed since\n"));
     assert_eq!(text(&f.seat, "c").as_deref(), Some("wanted\n"));
+}
+
+#[test]
+fn a_restore_leaves_a_path_staged_while_it_wrote_the_files() {
+    let f = Fixture::new();
+    let repo = gix_at(&f.seat).unwrap();
+    let from = whole::now(&repo).unwrap();
+    for path in ["a", "c"] {
+        put_file(&f.seat, path, "wanted\n");
+        git(&f.seat, &["add", path]);
+    }
+    let to = whole::now(&repo).unwrap();
+    git(&f.seat, &["reset", "-q", "--hard"]);
+    let mut out = crate::git::shared::restore_backup::Wrote::default();
+    whole::write(&f.seat, (&from, &to), &mut out, || {
+        put_file(&f.seat, "a", "staged since\n");
+        git(&f.seat, &["add", "a"]);
+    })
+    .unwrap();
+    assert_eq!(out.left.get("a"), Some(&LeftWhy::ChangedSince));
+    assert_eq!(git(&f.seat, &["show", ":a"]), "staged since");
+    assert_eq!(git(&f.seat, &["show", ":c"]), "wanted");
+}
+
+#[test]
+fn a_carry_over_a_path_git_does_not_compare_is_held_before_it_writes() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let f = Fixture::new();
+        put_file(&f.seat, "c", "c edited\n");
+        git(&f.seat, &["update-index", flag, "a"]);
+        if flag == "--skip-worktree" {
+            std::fs::remove_file(f.seat.join("a")).unwrap();
+        }
+        f.move_with(|other| put_file(other, "a", "a moved\n"));
+        let checkout = f.open();
+        let edits = EditsPolicy::Carry;
+        let plan = checkout
+            .plan_bring(&checkout.view().unwrap(), BringTo::BranchTip { edits })
+            .unwrap();
+        let held: Vec<_> = plan.held.iter().map(|h| (h.path.as_str(), h.why)).collect();
+        assert_eq!(held, [("a", HeldWhy::NotCompared)], "{flag}");
+    }
+}
+
+#[test]
+fn a_merge_driver_that_fails_leaves_a_conflict_and_what_was_said_of_it() {
+    let f = Fixture::new();
+    put_file(&f.seat, "a", "a edited\n");
+    git(&f.seat, &["config", "merge.broken.driver", "exit 129"]);
+    f.move_with(|other| {
+        put_file(other, "a", "a moved\n");
+        put_file(other, ".gitattributes", "a merge=broken\n");
+    });
+    let brought = f.carry();
+    let EditsOutcome::Carried { carries, .. } = &brought.edits else {
+        panic!("{:?}", brought.edits)
+    };
+    assert_eq!(carries[0].conflicts[0].path, "a");
+    let said = &carries[0].vcs_said;
+    assert!(said.contains("driver"), "{said:?}");
+    assert_eq!(f.status(), "UU a");
 }
 
 #[test]
