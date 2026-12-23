@@ -179,6 +179,7 @@ pub(super) fn integrate(
     if !held.is_empty() {
         return Err(refused(dir, Why::EditsHeld(held), Some(seen.clone())));
     }
+    record_finished_outside(dir, at.private_dir)?;
     let (mut bracket, _now) = Bracket::open(
         dir,
         at.private_dir,
@@ -1274,6 +1275,23 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
         Some(tip) if tip != state.start => finished_outcome(dir, &state, &tip).map(Some),
         _ => Ok(None),
     }
+}
+
+/// Write the record of an integration the operator finished with the VCS
+/// directly in `dir`, while the state [`finished_outside`] folds it from still
+/// stands: the integration starting there replaces that state.
+fn record_finished_outside(dir: &Path, private_dir: &Path) -> Result<(), VcsError> {
+    let Some(previous) = read_state(private_dir)? else {
+        return Ok(());
+    };
+    if let Some(crate::vcs::OpRecord {
+        done: Some(outcome),
+        ..
+    }) = super::bring::record(dir, &previous.key)?
+    {
+        super::bring::write_record(dir, &previous.key, &outcome)?;
+    }
+    Ok(())
 }
 
 pub(super) fn write_commit(
