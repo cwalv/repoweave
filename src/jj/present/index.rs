@@ -23,6 +23,9 @@ pub(in crate::jj) fn open(repo: &gix::Repository) -> Result<File, VcsError> {
     let mut index = repo.open_index().or_failed("read the index")?;
     forget_racy_stats(&mut index);
     open_out(repo, &mut index)?;
+    if crate::engine::only_reads() {
+        super::sparse::mark_in(repo, &mut index)?;
+    }
     Ok(index)
 }
 

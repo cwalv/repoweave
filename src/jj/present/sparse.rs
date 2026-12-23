@@ -78,30 +78,40 @@ pub(in crate::jj) fn clear_left_out<'a>(
 /// A `jj` command writes the index without that mark, and git then reads
 /// each such path as deleted.
 pub(in crate::jj) fn mark_left_out(repo: &gix::Repository) -> Result<(), VcsError> {
-    let being_written = repo.git_dir().join("index.lock").exists();
-    if being_written || !has_rules(repo) {
+    if repo.git_dir().join("index.lock").exists() {
         return Ok(());
     }
-    let top = repo.workdir().expect("a checkout has files");
     let mut index = index::open(repo)?;
+    match mark_in(repo, &mut index)? {
+        true => index::write(repo, &mut index),
+        false => Ok(()),
+    }
+}
+
+/// [`mark_left_out`] in `index` alone; whether it marked any path.
+pub(super) fn mark_in(
+    repo: &gix::Repository,
+    index: &mut gix::index::File,
+) -> Result<bool, VcsError> {
+    if !has_rules(repo) {
+        return Ok(false);
+    }
+    let top = repo.workdir().expect("a checkout has files");
     let absent: Vec<String> = index
         .entries()
         .iter()
         .filter(|e| e.stage() == Stage::Unconflicted && !e.flags.contains(Flags::SKIP_WORKTREE))
-        .map(|e| e.path(&index).to_string())
+        .map(|e| e.path(index).to_string())
         .filter(|path| !stands(top, path))
         .collect();
     let absent: Vec<&str> = absent.iter().map(String::as_str).collect();
     let left_out = by_git::left_out_by_sparse_rules(top, &absent)?;
-    if left_out.is_empty() {
-        return Ok(());
-    }
     for (entry, path) in index.entries_mut_with_paths() {
         if path.to_str().is_ok_and(|path| left_out.contains(path)) {
             entry.flags |= Flags::SKIP_WORKTREE | Flags::EXTENDED;
         }
     }
-    index::write(repo, &mut index)
+    Ok(!left_out.is_empty())
 }
 
 /// Whether a side of the conflict is a submodule's commit.

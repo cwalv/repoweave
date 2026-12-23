@@ -149,6 +149,40 @@ fn refused_at_open(config: &str, why: &str) {
     assert!(row(LIB).contains("[ok]"), "{text}");
 }
 
+/// The repository put back from a backup without its `.jj`, which then names
+/// commits git no longer holds.
+#[test]
+fn status_refuses_a_jj_store_that_names_commits_git_lacks_as_a_write_does() {
+    let weave = common::build_workspace("proj", &[(APP, "owned"), (LIB, "owned")]);
+    let app = weave.workspace.join(APP);
+    if !app.join(".jj").exists() {
+        colocate(&app);
+    }
+    let kept = everything(&app.join(".git"));
+    std::fs::write(app.join("since.txt"), "since\n").unwrap();
+    common::git_in(&app, &["add", "."]);
+    common::git_in(&app, &["commit", "-q", "-m", "since"]);
+    jj(&app, |_| {});
+    std::fs::remove_dir_all(app.join(".git")).unwrap();
+    for (path, content) in &kept {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+    std::fs::create_dir_all(app.join(".git/refs")).unwrap();
+    let before = everything(&app);
+
+    let out = common::cli::run(&["status"], &weave.workspace);
+
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(
+        said.contains("which the git repository does not hold"),
+        "{said}"
+    );
+    assert!(said.contains("[unknown]"), "{said}");
+    assert_unchanged(&before, &app, &said);
+}
+
 #[test]
 fn a_repository_whose_refs_are_in_reftable_is_refused_by_name() {
     refused_at_open(

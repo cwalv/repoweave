@@ -303,26 +303,49 @@ fn an_edit_left_outside_a_narrowed_set_stays_on_disk() {
     assert_eq!(git(&s.dir, &["status", "--porcelain"]), " M dir/c");
 }
 
-/// jj writes the index anew without git's flags, as `jj new other` does.
+/// `main` left for `other` by a jj command, which writes the index anew
+/// without git's flags, as `jj new other` does.
+fn without_flags(rules: &[&str]) -> Sparse {
+    let s = Sparse::new(rules);
+    drop(Session::open(&s.dir).unwrap());
+    let other = git(&s.dir, &["rev-parse", "other"]);
+    jj(&s.dir, |repo| {
+        let other = commit_at(repo, &other);
+        let name = jj_lib::ref_name::WorkspaceName::DEFAULT.to_owned();
+        repo.check_out(name, &other).block_on().unwrap();
+    });
+    let left = git(&s.dir, &["status", "--porcelain"]);
+    assert!(left.contains("D dir2/d"), "fixture: the flags went: {left}");
+    s
+}
+
+fn assert_no_edit_left_out(s: &Sparse) {
+    let seen = JjVcs.open(&s.dir).unwrap().view().unwrap();
+    let outside = |path: &str| path.starts_with("dir2/") || path.starts_with("apart/");
+    let edits: Vec<_> = seen.edits.iter().filter(|e| outside(&e.path)).collect();
+    assert!(edits.is_empty(), "{edits:?}");
+}
+
+#[test]
+fn a_verb_that_only_reads_sees_no_file_deleted_and_leaves_the_index_without_flags() {
+    crate::engine::set_access(crate::engine::Access::Reads);
+    for rules in [CONE, COLLAPSED, PATTERNS] {
+        let s = without_flags(rules);
+        let index = std::fs::read(s.dir.join(".git/index")).unwrap();
+
+        assert_no_edit_left_out(&s);
+
+        assert!(index == std::fs::read(s.dir.join(".git/index")).unwrap());
+    }
+}
+
 #[test]
 fn the_flags_a_jj_command_dropped_are_put_back() {
     for rules in [CONE, COLLAPSED] {
-        let s = Sparse::new(rules);
-        drop(Session::open(&s.dir).unwrap());
-        let other = git(&s.dir, &["rev-parse", "other"]);
-        jj(&s.dir, |repo| {
-            let other = commit_at(repo, &other);
-            let name = jj_lib::ref_name::WorkspaceName::DEFAULT.to_owned();
-            repo.check_out(name, &other).block_on().unwrap();
-        });
-        let left = git(&s.dir, &["status", "--porcelain"]);
-        assert!(left.contains("D dir2/d"), "fixture: the flags went: {left}");
+        let s = without_flags(rules);
 
-        let seen = JjVcs.open(&s.dir).unwrap().view().unwrap();
+        assert_no_edit_left_out(&s);
 
-        let outside = |path: &str| path.starts_with("dir2/") || path.starts_with("apart/");
-        let edits: Vec<_> = seen.edits.iter().filter(|e| outside(&e.path)).collect();
-        assert!(edits.is_empty(), "{edits:?}");
         for path in ["dir2/d", "dir2/new", "apart/x"] {
             let flagged = git(&s.dir, &["ls-files", "-t", path]);
             assert_eq!(flagged, format!("S {path}"));

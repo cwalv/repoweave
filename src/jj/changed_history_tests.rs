@@ -2,7 +2,8 @@ use super::engine::{self, Session};
 use super::integrate::merged_tree;
 use super::moved_elsewhere_tests::git;
 use super::present::index;
-use crate::vcs::{CommitId, DerivedContentPolicy};
+use super::JjVcs;
+use crate::vcs::{CommitId, DerivedContentPolicy, Vcs as _};
 use std::path::{Path, PathBuf};
 
 fn commit(dir: &Path, message: &str, files: &[&str]) {
@@ -80,6 +81,44 @@ fn a_merge_after_a_replace_ref_joined_two_histories_takes_the_base_it_gives() {
     assert_eq!(merged(&dir), ["a", "k", "o1", "o2"]);
     git(&dir, &["replace", "--graft", "other~1", "main~1"]);
     assert_eq!(merged(&dir), ["a", "o1", "o2"]);
+}
+
+/// Each file of jj's index, and the note beside it, by its content.
+fn indexed(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let store = dir.join(".jj/repo");
+    let mut found = Vec::new();
+    let mut left = vec![store.join("index"), store.join("rwv-history-indexed-with")];
+    while let Some(at) = left.pop() {
+        match std::fs::read_dir(&at) {
+            Ok(entries) => left.extend(entries.map(|entry| entry.unwrap().path())),
+            Err(_) => found.push((at.clone(), std::fs::read(&at).unwrap())),
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn a_verb_that_only_reads_takes_history_as_it_is_now_and_leaves_jjs_index() {
+    let tmp = crate::tempdir().unwrap();
+    let dir = clone(tmp.path(), &origin(tmp.path(), false), &[]);
+    drop(Session::open(&dir).unwrap());
+    git(&dir, &["replace", "--graft", "other~1", "main~1"]);
+    let before = indexed(&dir);
+
+    crate::engine::set_access(crate::engine::Access::Reads);
+    let id = |name: &str| CommitId::parse(&git(&dir, &["rev-parse", name])).unwrap();
+    let (main, other) = (id("main"), id("other"));
+    JjVcs.open(&dir).unwrap().view().unwrap();
+    let store = JjVcs.open_store(&dir).unwrap();
+    let bases = store.history().merge_bases(&main, &other).unwrap();
+
+    assert_eq!(bases, [id("main~1")]);
+    assert!(before == indexed(&dir), "a read wrote jj's index");
+
+    crate::engine::set_access(crate::engine::Access::Writes);
+    drop(Session::open(&dir).unwrap());
+    assert!(before != indexed(&dir), "the next write renews it");
 }
 
 #[test]

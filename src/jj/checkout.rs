@@ -47,7 +47,9 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }
     unsupported::at_open(&repo, dir)?;
     let private_dir = repo.git_dir().to_path_buf();
-    if !crate::engine::only_reads() {
+    if crate::engine::only_reads() {
+        engine::refuse_a_store_ahead_of_git(&repo)?;
+    } else {
         super::pending::recover(dir, &private_dir, repo.common_dir())?;
         sparse::mark_left_out(&repo)?;
     }
