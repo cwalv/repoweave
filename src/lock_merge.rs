@@ -1,13 +1,13 @@
-//! The three-way merge of a project's pins.
-//!
-//! One pure function over the merge base's lock, each parent's lock and the
-//! merged `rwv.toml`, so every caller that joins two project histories reads
-//! pins the same way and none depends on a verb's state.
+//! The merge of a project's pins against a `rwv.toml` already merged, over
+//! [`crate::verbs::meaning`]'s rule for one member.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::manifest::RepoPath;
 use crate::vcs::CommitId;
+use crate::verbs::meaning::{settle, Line, Question, Terms, Why};
+
+pub use crate::verbs::meaning::Reach;
 
 /// What one project commit holds: each member's pin and the branch its entry
 /// declares. A pre-schema commit holds no declaration.
@@ -22,12 +22,6 @@ pub struct Held {
 pub enum Parent {
     First,
     Second,
-}
-
-/// A member's history as one checkout of it holds it.
-pub trait Reach {
-    /// Whether `of` contains `ancestor`.
-    fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool>;
 }
 
 /// What a merge of two project commits has to settle.
@@ -46,15 +40,17 @@ pub struct PinMerge<'a> {
 /// A member the merge could not settle by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinFinding {
-    /// Both parents changed the pin under one declared branch and neither pin
-    /// contains the other. The first parent's pin is kept.
+    /// Both parents changed the pin under one declared branch and no rule
+    /// settles them: neither pin contains the other, or one of them lacks the
+    /// base's. The first parent's pin is kept.
     Unmerged {
         member: RepoPath,
         first: CommitId,
         second: CommitId,
     },
-    /// The parents declare the member differently: the pin of the side whose
-    /// branch the merge keeps is kept, and the other side's is listed.
+    /// The parents declare the member differently and pin it differently: the
+    /// pin of the side whose branch the merge keeps is kept, and the other
+    /// side's is listed.
     DeclaredDiffer {
         member: RepoPath,
         kept: Parent,
@@ -68,75 +64,107 @@ pub enum PinFinding {
 pub struct MergedPins {
     pub pins: BTreeMap<RepoPath, CommitId>,
     pub findings: Vec<PinFinding>,
+    /// What each finding asks, and each member one parent removed and the
+    /// other changed, which has no pin to report a finding on.
+    pub questions: Vec<Question>,
+}
+
+impl Held {
+    fn line(&self, member: &RepoPath) -> Option<Line> {
+        let (commit, branch) = (self.pins.get(member), self.declared.get(member));
+        (commit.is_some() || branch.is_some()).then(|| Line {
+            url: None,
+            branch: branch.cloned(),
+            commit: commit.cloned(),
+        })
+    }
+}
+
+type Settled = Result<Option<Option<CommitId>>, Question>;
+
+fn settle_member(
+    member: &RepoPath,
+    (base, first, second): (Option<&Held>, &Held, &Held),
+    reach: &dyn Reach,
+) -> Settled {
+    let lines = Terms::three_way(
+        base.and_then(|held| held.line(member)),
+        first.line(member),
+        second.line(member),
+    );
+    settle(&lines, &|ancestor, of| reach.reaches(member, ancestor, of))
+        .map_err(|why| Question::of_member(member, why, &lines))
+}
+
+/// What the merge of `first` and `second` would ask of `member`, were it to
+/// run no member merge.
+pub(crate) fn asked(
+    member: &RepoPath,
+    sides: (Option<&Held>, &Held, &Held),
+    reach: &dyn Reach,
+) -> Option<Question> {
+    settle_member(member, sides, reach).err()
 }
 
 pub fn merge_pins(merge: &PinMerge<'_>, reach: &dyn Reach) -> MergedPins {
+    let sides = (merge.base, merge.first, merge.second);
     let mut merged = MergedPins::default();
-    for member in merge.merged_declared.keys() {
-        if let Some(tip) = merge.member_merges.get(member) {
+    let members: BTreeSet<&RepoPath> = merge
+        .merged_declared
+        .keys()
+        .chain(merge.first.pins.keys())
+        .chain(merge.second.pins.keys())
+        .collect();
+    for member in members {
+        let listed = merge.merged_declared.contains_key(member);
+        if let (true, Some(tip)) = (listed, merge.member_merges.get(member)) {
             merged.pins.insert(member.clone(), tip.clone());
             continue;
         }
-        let base = merge.base.and_then(|held| held.pins.get(member));
-        let first = merge.first.pins.get(member);
-        let second = merge.second.pins.get(member);
-        let pin = if first == second {
-            first.cloned()
-        } else if first == base {
-            second.cloned()
-        } else if second == base {
-            first.cloned()
-        } else {
-            match (first, second) {
-                (Some(first), Some(second)) => {
-                    let (pin, finding) = diverged(merge, reach, member, base, first, second);
-                    merged.findings.extend(finding);
-                    Some(pin)
+        let (first, second) = (merge.first.pins.get(member), merge.second.pins.get(member));
+        let pin = match settle_member(member, sides, reach) {
+            Ok(commit) => commit.flatten(),
+            // The merged manifest answers whether the member stays.
+            Err(question) if question.why == Why::Removed && listed => first.or(second).cloned(),
+            Err(question) => {
+                let why = question.why;
+                merged.questions.push(question);
+                match (first, second) {
+                    (Some(first), Some(second)) if listed => {
+                        let (pin, finding) = held(merge, member, why, first, second);
+                        merged.findings.push(finding);
+                        Some(pin)
+                    }
+                    (first, second) => first.or(second).cloned(),
                 }
-                (only, None) | (None, only) => only.cloned(),
             }
         };
-        if let Some(pin) = pin {
+        if let (true, Some(pin)) = (listed, pin) {
             merged.pins.insert(member.clone(), pin);
         }
     }
     merged
 }
 
-fn diverged(
+fn held(
     merge: &PinMerge<'_>,
-    reach: &dyn Reach,
     member: &RepoPath,
-    base: Option<&CommitId>,
+    why: Why,
     first: &CommitId,
     second: &CommitId,
-) -> (CommitId, Option<PinFinding>) {
-    let one_branch = match (
-        merge.first.declared.get(member),
-        merge.second.declared.get(member),
-    ) {
-        (Some(a), Some(b)) => a == b,
-        _ => false,
-    };
-    if one_branch {
-        if reach.reaches(member, first, second) == Some(true) {
-            return (second.clone(), None);
-        }
-        if reach.reaches(member, second, first) == Some(true) {
-            return (first.clone(), None);
-        }
+) -> (CommitId, PinFinding) {
+    if !matches!(why, Why::Elsewhere | Why::BranchUnknown) {
         return (
             first.clone(),
-            Some(PinFinding::Unmerged {
+            PinFinding::Unmerged {
                 member: member.clone(),
                 first: first.clone(),
                 second: second.clone(),
-            }),
+            },
         );
     }
     let kept_branch = merge.merged_declared.get(member);
-    let kept = if kept_branch.is_some()
-        && merge.second.declared.get(member) == kept_branch
+    let kept = if merge.second.declared.get(member) == kept_branch
         && merge.first.declared.get(member) != kept_branch
     {
         Parent::Second
@@ -149,13 +177,13 @@ fn diverged(
     };
     (
         kept_pin.clone(),
-        Some(PinFinding::DeclaredDiffer {
+        PinFinding::DeclaredDiffer {
             member: member.clone(),
             kept,
             kept_pin: kept_pin.clone(),
             other_pin: other_pin.clone(),
-            base_pin: base.cloned(),
-        }),
+            base_pin: merge.base.and_then(|held| held.pins.get(member)).cloned(),
+        },
     )
 }
 
@@ -286,7 +314,7 @@ mod tests {
 
     #[test]
     fn both_sides_changing_a_pin_under_one_branch_keep_the_pin_containing_the_other() {
-        let chain = Chain(vec![(2, 3)]);
+        let chain = Chain(vec![(1, 2), (1, 3), (2, 3)]);
         let base = Some(held(Some(1), Some("main")));
         let first_holds = merge(
             base.clone(),
@@ -311,14 +339,14 @@ mod tests {
 
     #[test]
     fn diverged_pins_under_one_branch_keep_the_first_and_report_unmerged() {
-        let none = Chain(vec![]);
+        let forked = Chain(vec![(1, 2), (1, 3)]);
         let merged = merge(
             Some(held(Some(1), Some("main"))),
             held(Some(2), Some("main")),
             held(Some(3), Some("main")),
             Some("main"),
             None,
-            &none,
+            &forked,
         );
         assert_eq!(pinned(&merged), Some(commit(2)));
         assert_eq!(
@@ -329,6 +357,76 @@ mod tests {
                 second: commit(3)
             }]
         );
+    }
+
+    #[test]
+    fn a_pin_one_side_took_back_and_the_other_moved_on_is_unmerged_whichever_contains_the_other() {
+        let line = Chain(vec![(1, 2), (1, 3), (2, 3)]);
+        let base = Some(held(Some(2), Some("main")));
+        for (first, second) in [(1, 3), (3, 1)] {
+            let merged = merge(
+                base.clone(),
+                held(Some(first), Some("main")),
+                held(Some(second), Some("main")),
+                Some("main"),
+                None,
+                &line,
+            );
+            assert_eq!(
+                merged.findings,
+                vec![PinFinding::Unmerged {
+                    member: member("app"),
+                    first: commit(first),
+                    second: commit(second)
+                }]
+            );
+            assert_eq!(merged.questions[0].why, Why::TakenBack);
+        }
+    }
+
+    #[test]
+    fn a_pin_moved_on_one_branch_never_lands_under_the_other_sides_new_one() {
+        let line = Chain(vec![(1, 2)]);
+        let merged = merge(
+            Some(held(Some(1), Some("main"))),
+            held(Some(1), Some("dev")),
+            held(Some(2), Some("main")),
+            Some("dev"),
+            None,
+            &line,
+        );
+        assert_eq!(pinned(&merged), Some(commit(1)));
+        assert_eq!(
+            merged.findings,
+            vec![PinFinding::DeclaredDiffer {
+                member: member("app"),
+                kept: Parent::First,
+                kept_pin: commit(1),
+                other_pin: commit(2),
+                base_pin: Some(commit(1)),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_member_one_side_removed_and_the_other_moved_asks_unless_the_manifest_keeps_it() {
+        let line = Chain(vec![(1, 2)]);
+        let run = |merged_branch| {
+            merge(
+                Some(held(Some(1), Some("main"))),
+                held(None, None),
+                held(Some(2), Some("main")),
+                merged_branch,
+                None,
+                &line,
+            )
+        };
+        let gone = run(None);
+        assert_eq!(pinned(&gone), None);
+        assert_eq!(gone.questions[0].why, Why::Removed);
+        let kept = run(Some("main"));
+        assert_eq!(pinned(&kept), Some(commit(2)));
+        assert_eq!(kept.questions, Vec::new());
     }
 
     #[test]

@@ -758,7 +758,9 @@ pub fn git_in(dir: impl AsRef<std::path::Path>, args: &[&str]) -> String {
 pub const LOCK_DRIVER_ATTRIBUTE: &str = "rwv.lock merge=rwv-lock\n";
 
 /// The command the lock merge driver's config names.
-pub const LOCK_DRIVER_COMMAND: &str = "rwv lock --merge-driver %O %A %B";
+pub const LOCK_DRIVER_COMMAND: &str = "rwv lock --merge-driver %O %A %B; s=$?; \
+     case $s in 0|3) ;; *) \
+     git merge-file -L yours -L base -L incoming %A %O %B; s=$? ;; esac; exit $s";
 
 /// Set the lock merge driver up in a fixture's project repo as `rwv init`
 /// does: [`LOCK_DRIVER_ATTRIBUTE`]'s line in `.gitattributes`, any line an

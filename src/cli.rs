@@ -656,7 +656,7 @@ pub enum Commands {
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
-        /// Plumbing: merge three rwv.lock files as the lock merge driver. This is the command `merge.rwv-lock.driver` names, which git runs from the project repo with the base, ours and theirs files it wrote: pins merge three-way, the result is written over OURS and the exit is 0; a merge it cannot settle writes both locks between conflict markers over OURS and exits 1, leaving rwv.lock conflicted
+        /// Plumbing: merge three rwv.lock files as the lock merge driver. This is the command `merge.rwv-lock.driver` names, which git runs from the project repo with the base, ours and theirs files it wrote: pins merge three-way, the result is written over OURS and the exit is 0; a merge it has to ask about writes both locks between conflict markers over OURS and exits 3, leaving rwv.lock conflicted. After any other status git merges the text itself
         #[arg(
             long = "merge-driver",
             num_args = 3,

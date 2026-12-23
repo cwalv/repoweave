@@ -400,12 +400,13 @@ rwv doctor --fix
 
 - *missing-lock-merge-driver* on a project repo — the checked-out commit's
   `.gitattributes` lacks `rwv.lock merge=rwv-lock` (a `merge=ours` line
-  counts as lacking it), or the clone's config does not name
-  `rwv lock --merge-driver %O %A %B`. Run `rwv doctor --fix`: it writes the
+  counts as lacking it), or the clone's config does not define
+  `merge.rwv-lock.driver`. Run `rwv doctor --fix`: it writes the
   line, committing only that (declining while an operation is in progress),
   and sets up the config. The driver an earlier release wrote,
-  `merge=rwv-ours` or `merge.rwv-ours.driver`, is *unmigrated* `lock-driver`
-  instead, migrated by `rwv doctor --migrate`.
+  `merge=rwv-ours`, `merge.rwv-ours.driver` or another command in
+  `merge.rwv-lock.driver`, is *unmigrated* `lock-driver` instead, migrated by
+  `rwv doctor --migrate`.
 - *phantom-merge-driver* — a `.gitattributes` line in a managed repo assigns
   an `rwv-`-prefixed merge driver rwv does not define. Git resolves
   `merge=<name>` through `merge.<name>.driver` config and falls back to a
