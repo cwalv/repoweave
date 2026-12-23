@@ -8,7 +8,6 @@ use crate::common::jj_command::{commit_at, jj, jj_workspace};
 use crate::common::unchanged::{assert_unchanged, everything};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
-use jj_lib::repo::Repo as _;
 use pollster::FutureExt as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

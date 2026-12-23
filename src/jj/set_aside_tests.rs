@@ -8,7 +8,6 @@ use super::other_versions_tests::{unchanged, UNKNOWN_TARGET};
 use crate::engine::{set_access, Access};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_store::View;
-use jj_lib::repo::Repo as _;
 use pollster::FutureExt as _;
 use std::path::Path;
 
@@ -30,7 +29,7 @@ fn said(at: &Two) -> String {
     for dir in [&at.home, &at.side] {
         let before = unchanged::everything(root);
         set_access(Access::Reads);
-        let read = jj_vcs().open(dir).unwrap_err().to_string();
+        let read = format!("{:#}", jj_vcs().open(dir).unwrap_err());
         set_access(Access::Writes);
         unchanged::assert_unchanged(&before, root, &read);
         found.push(read);
@@ -38,7 +37,7 @@ fn said(at: &Two) -> String {
     for dir in [&at.home, &at.side] {
         match Session::open(dir) {
             Ok(_) => panic!("a session opened"),
-            Err(e) => found.push(e.to_string()),
+            Err(e) => found.push(format!("{e:#}")),
         }
     }
     let first = found[0].clone();
