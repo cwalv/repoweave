@@ -1406,6 +1406,13 @@ pub fn assert_detached(repo: &std::path::Path) {
     }
 }
 
+/// The engine the built `rwv` runs on, as an operation record names it.
+pub const ENGINE: &str = if cfg!(feature = "jj-engine") {
+    "jj"
+} else {
+    "git"
+};
+
 /// Build an `assert_cmd::Command` for the `rwv` binary with inherited
 /// `GIT_*` environment variables stripped.
 ///

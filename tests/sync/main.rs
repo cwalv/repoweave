@@ -18,6 +18,7 @@ mod e2e_op_state_test;
 mod e2e_sync_abort_test;
 mod e2e_sync_lock_replay_test;
 mod e2e_two_workweaves_test;
+mod engine_choice_test;
 mod fetch_test;
 mod generated_file_tracked_by_target_test;
 mod keyless_recovery_test;

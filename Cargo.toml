@@ -41,8 +41,8 @@ test = true
 # the stages that run the suite; no release enables it, and its no-test-pause
 # stage holds that a build without it carries no pause.
 test-pause = []
-# Spike rwv-tjg8q: `status`, `lock`, `land` and `abort` run on the jj-lib
-# backend in `src/jj`; every other verb stays on git.
+# Runs every verb on the jj-lib backend in `src/jj`. A build with test-pause
+# too stays on git's where RWV_TEST_ENGINE=git.
 jj-engine = ["dep:jj-lib", "dep:gix", "dep:pollster", "dep:futures"]
 
 [dependencies]

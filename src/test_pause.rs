@@ -77,6 +77,15 @@ pub(crate) fn withheld_at(capability: &str, path: &std::path::Path) -> bool {
     }
 }
 
+/// Whether a test keeps a build that holds the jj engine on git's:
+/// `RWV_TEST_ENGINE=git`.
+pub(crate) fn kept_on_git() -> bool {
+    #[cfg(feature = "test-pause")]
+    return std::env::var("RWV_TEST_ENGINE").is_ok_and(|engine| engine == "git");
+    #[cfg(not(feature = "test-pause"))]
+    false
+}
+
 /// Whether a test turned rwv's publish fsyncs off with `RWV_TEST_FSYNC=0`.
 /// Always false unless the crate is built with the `test-pause` feature.
 pub(crate) fn fsync_skipped() -> bool {

@@ -698,7 +698,7 @@ fn refuse_unready(vcs: &dyn Vcs) -> anyhow::Result<()> {
 /// Resolve a VCS implementation from a [`crate::manifest::VcsType`].
 pub(crate) fn vcs_for(vcs_type: crate::manifest::VcsType) -> Box<dyn Vcs> {
     #[cfg(feature = "jj-engine")]
-    if crate::jj::chosen() {
+    if crate::engine::running() == crate::engine::Engine::Jj {
         return crate::jj::jj_vcs();
     }
     match vcs_type {
@@ -715,7 +715,7 @@ pub(crate) fn vcs_for(vcs_type: crate::manifest::VcsType) -> Box<dyn Vcs> {
 /// down; the frames below it must not re-resolve.
 pub(crate) fn project_vcs() -> Box<dyn Vcs> {
     #[cfg(feature = "jj-engine")]
-    if crate::jj::chosen() {
+    if crate::engine::running() == crate::engine::Engine::Jj {
         return crate::jj::jj_vcs();
     }
     crate::git::git_vcs()

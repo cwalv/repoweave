@@ -51,7 +51,7 @@ marked `serde(default)` in `TakeInRecord` read as empty when absent.
 
 ```json
 {
-  "schema": 10,
+  "schema": 11,
   "release": "0.27.0",
   "id": "1779769917405921588",
   "verb": "land",
@@ -62,6 +62,7 @@ marked `serde(default)` in `TakeInRecord` read as empty when absent.
   "retire": false,
   "phase": "replay",
   "backends": { "(project)": "git", "github/chatly/server": "git" },
+  "engine": "git",
   "started_at": "2026-06-10T21:14:03Z",
   "take_in": { "…": "the fields of `TakeInRecord`" }
 }
@@ -94,6 +95,7 @@ Declared as `WireOwnerRecord`, the flat shape `OwnerRecord` is written as.
 | `retire` | Whether `--retire` was passed |
 | `phase` | Current phase in execution order: `replay` → `relock` → `advance-target` (land only) → `retire` (`--retire` only) |
 | `backends` | The backend of each repo the op may move, as its project declares it, keyed as `receiving` is (repo path, or `(project)`), so `--continue` and `rwv abort` open each repo with the backend the op did |
+| `engine` | The engine the op started on, `git` or `jj`, which alone continues or aborts it. Every build writes it; one without the engine a record names refuses its `--continue` and `rwv abort` as `operation-on-other-engine` |
 | `started_at` | RFC3339 UTC timestamp when the op started |
 | `take_in` | The verb's plan and its journal: a `TakeInRecord`, below, or `null` |
 

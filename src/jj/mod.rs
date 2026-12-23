@@ -1,7 +1,6 @@
-//! Spike rwv-tjg8q: the VCS seam on jj-lib. Commits, trees, merges and branch
-//! moves are jj operations; what makes a member read as plain git to a git
-//! user is below `present`. `status`, `lock`, `land` and `abort` run on it;
-//! every other verb runs on the git backend.
+//! The VCS seam on jj-lib. Commits, trees, merges and branch moves are jj
+//! operations; what makes a member read as plain git to a git user is below
+//! `present`.
 
 mod capture;
 mod checkout;
@@ -33,26 +32,6 @@ use crate::vcs::{
 };
 use std::path::Path;
 use std::sync::OnceLock;
-
-static CHOSEN: OnceLock<()> = OnceLock::new();
-
-/// The verbs this backend runs, chosen once where the command line is parsed.
-pub(crate) fn choose() {
-    let _ = CHOSEN.set(());
-}
-
-pub(crate) fn chosen() -> bool {
-    CHOSEN.get().is_some()
-}
-
-/// Whether the operation standing at `origin` was started by a verb that
-/// runs on the git backend, which alone reads what it recorded.
-pub(crate) fn stopped_by_a_git_verb(origin: &Path) -> bool {
-    origin
-        .ancestors()
-        .find_map(crate::op_state::read_owner_header_of_any_schema)
-        .is_some_and(|op| op.verb != crate::op_state::OpVerb::Land)
-}
 
 #[derive(Debug)]
 pub(crate) struct JjVcs;

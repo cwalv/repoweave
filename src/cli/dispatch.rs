@@ -286,6 +286,7 @@ fn resolve_workweave_flag(
 
     if let Some(recorded) = crate::workweave::recorded_workweave_dir(&primary_root, project, name)?
     {
+        choose_engine(command, &recorded)?;
         if recorded.is_dir() {
             crate::workspace::reconcile_invocation(&recorded, |root| {
                 reconcile_policy(command, root)
@@ -838,6 +839,28 @@ fn reconcile_policy(
     )
 }
 
+/// Choose the engine `command` runs on in the workspace around `dir`: the one
+/// that started the operation holding it, or the landing an abort typed there
+/// takes up, and this build's own where there is neither.
+fn choose_engine(command: Option<&Commands>, dir: &Path) -> anyhow::Result<()> {
+    use crate::engine::{choose, Takes};
+    let aborts = matches!(command, Some(Commands::Abort { .. }));
+    let held = crate::workspace::enclosing_root(dir)
+        .and_then(|root| crate::op_state::resolve_to_owner(&root).ok().flatten())
+        .map(|owner| owner.record);
+    let started = held
+        .or_else(|| {
+            let ctx = aborts.then(|| WorkspaceContext::resolve_unbound(dir).ok())??;
+            sync::landing_stopped_in_its_retire(&ctx)
+        })
+        .map(|record| record.engine);
+    let takes = match aborts || continued(command).is_some() {
+        true => Takes::Up,
+        false => Takes::Nothing,
+    };
+    choose(started, takes)
+}
+
 /// Whether `command` continues, at `root`, an op that retires the workweave:
 /// `--retire` is not repeated with `--continue`, so the op record says so.
 fn resumes_a_retire(command: Option<&Commands>, root: &Path) -> anyhow::Result<bool> {
@@ -1029,19 +1052,6 @@ pub fn run() -> anyhow::Result<()> {
             err.exit();
         }
     };
-    #[cfg(feature = "jj-engine")]
-    if matches!(
-        cli.command,
-        Some(Commands::Status { .. })
-            | Some(Commands::Land { .. })
-            | Some(Commands::Lock {
-                merge_driver: None,
-                ..
-            })
-    ) {
-        crate::jj::choose();
-    }
-
     if drives_repositories(cli.command.as_ref()) {
         crate::vcs::refuse_unready_tools()?;
     }
@@ -1107,11 +1117,8 @@ pub fn run() -> anyhow::Result<()> {
         None => cwd,
         Some(operand) => resolve_cwd_override(operand, &cwd)?,
     };
-    #[cfg(feature = "jj-engine")]
-    if matches!(cli.command, Some(Commands::Abort { .. }))
-        && !crate::jj::stopped_by_a_git_verb(workspace_origin.as_path())
-    {
-        crate::jj::choose();
+    if cli.workweave_flag.is_none() {
+        choose_engine(cli.command.as_ref(), workspace_origin.as_path())?;
     }
 
     // `doctor --migrate` finds the weave by the VCS's own registration, since

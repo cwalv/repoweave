@@ -10537,6 +10537,20 @@ fn landing_released_into(
     Ok(released)
 }
 
+/// The one landing whose stopped retire an abort typed in `ctx`'s workspace
+/// takes up, where it is the only one that released that workspace.
+pub(crate) fn landing_stopped_in_its_retire(
+    ctx: &WorkspaceContext,
+) -> Option<op_state::OwnerRecord> {
+    match landing_released_into(ctx, ctx.active_root())
+        .ok()?
+        .as_slice()
+    {
+        [(record, _)] if retire_stopped(record) => Some(record.clone()),
+        _ => None,
+    }
+}
+
 /// The landing `rwv abort` typed in the workspace it moved takes up: the one
 /// landing whose record names this workspace as its target, and only once
 /// that record shows its process ended: at `retire`, with the retire

@@ -61,6 +61,9 @@ pub enum RefusalKind {
     /// `abort` typed in a workspace a landing moved and released, where it
     /// cannot tell which landing, or that its process ended.
     AbortInItsWorkspace,
+    /// `--continue` or `abort` of an operation started on an engine this
+    /// build does not have.
+    OperationOnOtherEngine,
     /// The remote publishes no default branch.
     NoRemoteDefaultBranch,
     /// HEAD is detached, unborn or unreadable where the verb must land or move.
