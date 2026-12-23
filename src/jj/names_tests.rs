@@ -867,3 +867,61 @@ fn an_abort_over_a_change_of_case_keeps_no_restore_point() {
     );
     assert!(!kept.contains("working-copy"), "{kept}");
 }
+
+#[test]
+fn a_verb_that_only_reads_asks_the_disk_for_names_and_writes_nothing() {
+    fn every_file(dir: &Path, found: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let at = entry.unwrap().path();
+            match at.symlink_metadata().unwrap().is_dir() {
+                true => every_file(&at, found),
+                false => drop(found.insert(at.clone(), std::fs::read(at).unwrap())),
+            }
+        }
+    }
+    let ignore = (".gitignore", "built\n");
+    let repo = Repo::new(&[
+        &[ignore, ("keep", "k")],
+        &[
+            ignore,
+            ("Pair", "upper"),
+            ("foo", "1"),
+            ("keep", "k"),
+            ("pair", "lower"),
+        ],
+        &[
+            ignore,
+            ("Foo", "1"),
+            ("built", "b"),
+            ("keep", "k"),
+            ("new", "n"),
+        ],
+    ]);
+    repo.advance(1).unwrap();
+    if repo.folds {
+        repo.respell("foo", "Foo");
+    }
+    repo.write("built", "mine");
+    repo.write("New", "mine");
+    let read = || {
+        let mut found = BTreeMap::new();
+        every_file(repo.tmp.path(), &mut found);
+        found
+    };
+    let before = read();
+    crate::engine::set_access(crate::engine::Access::Reads);
+    let checkout = JjVcs.open(&repo.dir).unwrap();
+    let seen = checkout.view().unwrap();
+    assert!(seen.edits.iter().all(|e| e.kind == EditKind::Untracked));
+    let to = BringTo::Advance {
+        to: repo.commits[2].clone(),
+        warrant: MoveWarrant::FastForward,
+    };
+    let held = checkout.plan_bring(&seen, to).unwrap().held;
+    let held: Vec<&str> = held.iter().map(|h| h.path.as_str()).collect();
+    match repo.folds {
+        true => assert_eq!(held, ["New", "built"]),
+        false => assert_eq!(held, ["built"]),
+    }
+    assert!(before == read(), "a verb that only reads wrote a file");
+}
