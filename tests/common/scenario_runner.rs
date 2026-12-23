@@ -3714,10 +3714,16 @@ fn one_run_takes(sb: &Sandbox, at: &Place) -> String {
                         );
                         holding.status.success() && !holding.stdout.is_empty()
                     });
-                    copies.sort_by_cached_key(|copy| {
-                        let sha = copy.as_str().expect("a commit is a string");
-                        sb.git_ok(&dir, &["log", "--format=%s", sha])
-                    });
+                    for set in ["copies", "onto"] {
+                        let Some(commits) = work.get_mut(set).and_then(|set| set.as_array_mut())
+                        else {
+                            continue;
+                        };
+                        commits.sort_by_cached_key(|commit| {
+                            let sha = commit.as_str().expect("a commit is a string");
+                            sb.git_ok(&dir, &["log", "--format=%s", sha])
+                        });
+                    }
                 }
             }
         }
