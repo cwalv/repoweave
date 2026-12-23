@@ -3,6 +3,7 @@
 //! user is below `present`. `status`, `lock`, `land` and `abort` run on it;
 //! every other verb runs on the git backend.
 
+mod capture;
 mod checkout;
 mod engine;
 mod history;

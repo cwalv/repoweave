@@ -88,8 +88,10 @@ pub(crate) mod shared {
     pub(crate) use super::bring::seam_conflict_kind;
     pub(crate) use super::conflict_markers::{halves, DEFAULT_SIZE};
     pub(crate) use super::rwv_ref::{RwvRef, EARLIER_PRE_ABORT_PREFIX, ROOT as RWV_REF_ROOT};
+    pub(crate) use super::scratch::Scratch;
     pub(crate) use super::store_view::{savepoint_entry, split_remote};
     pub(crate) use super::view::{recorded_stop, Layout};
+    pub(crate) use super::whole_state::snapshot;
     pub(crate) use super::{
         declare_lock_driver_in, is_transient_tag, url_remote, with_trailers,
         with_trailers_replaced, GitVcs, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,
@@ -97,6 +99,15 @@ pub(crate) mod shared {
         RWV_MERGE_DRIVER_NAME, SUPERSEDED_LOCK_DRIVERS,
     };
     pub(crate) const COPIED_FROM: &str = super::history::COPIED_FROM;
+
+    pub(crate) fn run_bytes(
+        args: &[&str],
+        dir: &std::path::Path,
+        input: &[u8],
+        env: &[(&str, &str)],
+    ) -> Result<Vec<u8>, crate::vcs::VcsError> {
+        GitVcs::run_bytes_in(args, dir, input, env)
+    }
 
     pub(crate) fn backup_named(name: &str, tip: crate::vcs::CommitId) -> crate::vcs::Backup {
         GitVcs::backup_named(name, tip)

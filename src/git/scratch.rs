@@ -12,14 +12,14 @@ const PREFIX: &str = "rwv-scratch-";
 /// next call to start. Where the filesystem has no locks a call is never
 /// refused for want of one; a dead holder is then recognized by its pid on
 /// this host only.
-pub(super) struct Scratch {
+pub(crate) struct Scratch {
     dir: PathBuf,
     stem: String,
     _owner: liveness::LockedFile,
 }
 
 impl Scratch {
-    pub(super) fn take(repo: &Path) -> Result<Self, VcsError> {
+    pub(crate) fn take(repo: &Path) -> Result<Self, VcsError> {
         static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stem = format!("{PREFIX}{}-{n}", std::process::id());
@@ -47,7 +47,7 @@ impl Scratch {
         })
     }
 
-    pub(super) fn path(&self, name: &str) -> String {
+    pub(crate) fn path(&self, name: &str) -> String {
         self.dir
             .join(format!("{}-{name}", self.stem))
             .display()

@@ -132,17 +132,17 @@ fn tree_of(checkout: &Path, index: &str, entries: &[&Entry]) -> Result<String, V
 
 /// A checkout's whole state as trees, before any commit holds them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Snapshot {
-    pub(super) working: String,
-    pub(super) next_commit: String,
-    pub(super) stages: [Option<String>; 3],
-    pub(super) intent_to_add: Option<String>,
+pub(crate) struct Snapshot {
+    pub(crate) working: String,
+    pub(crate) next_commit: String,
+    pub(crate) stages: [Option<String>; 3],
+    pub(crate) intent_to_add: Option<String>,
 }
 
 /// Read `checkout`'s working copy and next-commit record into trees,
 /// writing nothing the checkout reads: each from its own byte copy of the
 /// index. `forced` names ignored paths to take as well.
-pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, VcsError> {
+pub(crate) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, VcsError> {
     let scratch = Scratch::take(checkout)?;
     let real = GitVcs::run_trimmed(
         ["rev-parse", "--path-format=absolute", "--git-path", "index"],
