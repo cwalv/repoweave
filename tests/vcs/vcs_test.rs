@@ -1,5 +1,4 @@
 use repoweave::git::git_vcs;
-use repoweave::uncommitted::{Counting, JudgedCheckout};
 use repoweave::vcs::{
     ConflictOp, DiscardOutcome, LockDriverPart, LockDriverSetup, RawRefName, RegistrationPrune,
     ResolvedRevisionId, VcsError,
@@ -1445,6 +1444,8 @@ fn a_named_path_commit_before_the_first_commit_leaves_other_staged_work_staged()
 #[cfg(unix)]
 #[test]
 fn edits_dirty_for_an_untracked_file_prints_choices_that_clear_it() {
+    use repoweave::uncommitted::{Counting, JudgedCheckout};
+
     let repo = init_repo();
     let dir = repo.path();
     fs::write(dir.join("notes.txt"), "mine\n").unwrap();
