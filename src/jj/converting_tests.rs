@@ -566,6 +566,8 @@ fn an_edit_made_as_a_file_is_repaired_stays_one_to_git() {
         "the file is replaced, not written over"
     );
     std::fs::write(repo.dir.join("f.crlf"), "first\r\nTWO\r\n").unwrap();
+    // git reads a file again that is dated in the second its index is.
+    std::thread::sleep(std::time::Duration::from_secs(1));
     repairing.go_on();
 
     assert_eq!(repo.git_status(), " M f.crlf");
