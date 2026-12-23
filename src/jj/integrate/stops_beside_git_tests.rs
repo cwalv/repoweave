@@ -1,11 +1,11 @@
 //! A stop of the engine's beside git's own stop on the same repository.
 
-use super::tests::{commit, git, git_out, id, key};
+use super::tests::{git, git_out, id, key};
 use crate::jj::moved_elsewhere_tests::jj_command::{commit_at, jj, jj_workspace};
 use crate::op_state::{OpId, SavepointKey};
 use crate::vcs::{
-    BringTo, Checkout, CommitId, Conclude, DerivedContentPolicy, Integrated, Integration,
-    MergeOrder, MoveWarrant, RecordKey, RestoreConsent, RestoreTarget, RestoreWhat, Resumed,
+    BringTo, Checkout, Conclude, DerivedContentPolicy, Integrated, Integration, MergeOrder,
+    MoveWarrant, Outcome, RecordKey, RestoreConsent, RestoreTarget, RestoreWhat, Resumed,
     SavepointFiling, Vcs as _, VcsError,
 };
 use jj_lib::object_id::ObjectId as _;
@@ -39,10 +39,17 @@ fn link(dir: &Path, path: &str, to: &str) {
     std::os::unix::fs::symlink(to, dir.join(path)).unwrap();
 }
 
-fn all(dir: &Path, message: &str) -> CommitId {
+/// The same commit in each twin: git names a side after its commit.
+fn all(dir: &Path, message: &str) {
     git(dir, &["add", "-A"]);
-    git(dir, &["commit", "-q", "-m", message]);
-    id(dir, "HEAD")
+    let made = crate::test_env::command("git")
+        .args(["commit", "-q", "-m", message])
+        .current_dir(dir)
+        .env("GIT_AUTHOR_DATE", "@1700000000 +0000")
+        .env("GIT_COMMITTER_DATE", "@1700000000 +0000")
+        .status()
+        .unwrap();
+    assert!(made.success());
 }
 
 impl Twins {
@@ -95,22 +102,31 @@ impl Twins {
     }
 
     fn merge(&self) -> Integrated {
-        let args = ["merge", "-q", "--no-ff", "-m", "m", "topic"];
+        let with = id(&self.by_git, "topic");
+        let args = ["merge", "-q", "--no-ff", "-m", "m", with.as_str()];
         git_out(&self.by_git, &args);
         self.merge_with(key()).unwrap()
     }
 
     /// `topic` replayed onto `main`.
     fn replay(&self) -> Integrated {
+        self.replay_with(key())
+    }
+
+    fn replay_with(&self, key: RecordKey) -> Integrated {
         for dir in [&self.by_git, &self.by_jj] {
             git(dir, &["switch", "-q", "topic"]);
         }
         git_out(&self.by_git, &["rebase", "-q", "main"]);
+        self.replay_in_jj(key)
+    }
+
+    fn replay_in_jj(&self, key: RecordKey) -> Integrated {
         self.integrate(Integration::Replay {
             onto: id(&self.by_jj, "main"),
             from: id(&self.by_jj, "topic~2"),
             derived: DerivedContentPolicy::vcs_default(),
-            key: key(),
+            key,
         })
         .unwrap()
     }
@@ -268,15 +284,20 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
         |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
     ),
     (
-        "renamed two ways",
-        |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
+        "renamed two ways, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
         |d| {
             remove(d, "f");
             put(d, "g", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "ours\n");
         },
         |d| {
             remove(d, "f");
             put(d, "h", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "theirs\n");
         },
     ),
     (
@@ -339,7 +360,7 @@ fn in_jj(dir: &Path) -> (Vec<String>, bool) {
 
 #[test]
 fn a_merge_canceled_with_git_leaves_jj_on_head_alone() {
-    for cancel in [&["merge", "--abort"][..], &["reset", "-q", "--hard"]] {
+    for cancel in [&["reset", "-q", "--hard"][..], &["merge", "--abort"]] {
         let twins = two_texts();
         twins.merge();
         for dir in [&twins.by_git, &twins.by_jj] {
@@ -404,22 +425,38 @@ fn only_the_index_says_a_stop_is_resolved() {
 #[test]
 fn the_same_stop_is_made_again_within_a_second() {
     let twins = two_texts();
-    for _ in 0..3 {
-        let stopped = twins.merge_with(key()).unwrap();
+    let dir = &twins.by_jj;
+    git(dir, &["switch", "-q", "topic"]);
+    for _ in 0..5 {
+        let stopped = twins.replay_in_jj(key());
         assert!(matches!(stopped, Integrated::Stopped { .. }));
-        git(&twins.by_jj, &["merge", "--abort"]);
+        git(dir, &["rebase", "--abort"]);
     }
 }
 
-/// `jj new` at a stop, where `f` was brought to `resolved` first if it was,
+#[test]
+fn git_cancels_a_stop_that_no_git_command_has_looked_at() {
+    let twins = two_texts();
+    twins.merge();
+    let recorded = git(&twins.by_jj, &["ls-files", "--debug"]);
+    let canceled = git_out(&twins.by_jj, &["merge", "--abort"]);
+    let last = std::fs::symlink_metadata(twins.by_jj.join("last"));
+    assert!(
+        canceled.status.success(),
+        "{}\n{recorded}\n{last:?}",
+        String::from_utf8_lossy(&canceled.stderr)
+    );
+}
+
+/// `jj new` at a stop, where `path` was brought to `resolved` first if it was,
 /// as jj's own snapshot leaves the copy it stands on.
-fn jj_new(twins: &Twins, resolved: Option<&str>) {
+fn jj_new(twins: &Twins, path: &str, resolved: Option<&str>) {
     let dir = &twins.by_jj;
     let name = jj_workspace(dir).workspace_name().to_owned();
     let tree = resolved.map(|text| {
-        put(dir, "f", text);
-        let blob = git(dir, &["hash-object", "-w", "f"]);
-        let entry = format!("100644,{blob},f");
+        put(dir, path, text);
+        let blob = git(dir, &["hash-object", "-w", path]);
+        let entry = format!("100644,{blob},{path}");
         let index = dir.join(".git/scratch-index");
         let run = |args: &[&str]| {
             let out = crate::test_env::command("git")
@@ -431,7 +468,7 @@ fn jj_new(twins: &Twins, resolved: Option<&str>) {
             assert!(out.status.success(), "{args:?}: {out:?}");
             String::from_utf8(out.stdout).unwrap().trim().to_owned()
         };
-        run(&["read-tree", "HEAD"]);
+        std::fs::copy(dir.join(".git/index"), &index).unwrap();
         run(&["update-index", "--add", "--cacheinfo", &entry]);
         run(&["write-tree"])
     });
@@ -472,7 +509,7 @@ fn a_stop_jj_took_the_files_of_goes_on_with_the_commit_jj_made() {
         put(&twins.by_git, "f", "both\n");
         git(&twins.by_git, &["add", "f"]);
         git(&twins.by_git, goes_on);
-        jj_new(&twins, Some("both\n"));
+        jj_new(&twins, "f", Some("both\n"));
         for left in ["MERGE_HEAD", "rebase-merge", "CHERRY_PICK_HEAD"] {
             assert!(!twins.by_jj.join(".git").join(left).exists(), "{left}");
         }
@@ -502,7 +539,7 @@ fn a_stop_jj_left_in_conflict_refuses_to_go_on_naming_jj_squash() {
         stop(&twins);
         let branches = |dir: &Path| git(dir, &["for-each-ref", "refs/heads"]);
         let before = branches(&twins.by_jj);
-        jj_new(&twins, None);
+        jj_new(&twins, "f", None);
         let refused = twins.resume().unwrap_err().to_string();
         assert!(refused.contains("jj squash"), "{what}: {refused}");
         assert_eq!(branches(&twins.by_jj), before, "{what}");
@@ -514,7 +551,7 @@ fn no_verb_puts_a_commit_jj_holds_in_conflict_on_a_branch() {
     let twins = two_texts();
     let dir = &twins.by_jj;
     twins.merge();
-    jj_new(&twins, None);
+    jj_new(&twins, "f", None);
     let conflicted = id(dir, "HEAD");
     git(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     git(dir, &["reset", "-q", "--hard"]);
@@ -570,7 +607,7 @@ fn an_abort_puts_back_a_stop_jj_took_the_files_of() {
                 git(dir, &["switch", "-q", "main"]);
             }
             stop(&twins);
-            jj_new(&twins, resolved);
+            jj_new(&twins, "f", resolved);
 
             let checkout = twins.open();
             let seen = checkout.view().unwrap();
@@ -602,7 +639,7 @@ fn an_abort_puts_back_a_stop_jj_took_the_files_of() {
 fn a_side_jj_would_drop_unseen_is_asked_for_once() {
     let twins = Twins::new(KINDS[1].1, KINDS[1].2, KINDS[1].3);
     twins.merge();
-    jj_new(&twins, Some("theirs\n"));
+    jj_new(&twins, "f", Some("theirs\n"));
     let asked = twins.resume().unwrap();
     assert!(matches!(asked, Integrated::Stopped { .. }), "{asked:?}");
     git(&twins.by_jj, &["add", "f"]);
@@ -611,9 +648,84 @@ fn a_side_jj_would_drop_unseen_is_asked_for_once() {
     assert_eq!(git(&twins.by_jj, &["show", "main:f"]), "theirs");
 }
 
+/// Each of `topic`'s two commits conflicts with `main`.
+fn conflicts_twice() -> Twins {
+    Twins::new(
+        |d| {
+            put(d, "f", "base\n");
+            put(d, "last", "base\n");
+        },
+        |d| {
+            put(d, "f", "ours\n");
+            put(d, "last", "ours\n");
+        },
+        |d| put(d, "f", "theirs\n"),
+    )
+}
+
+#[test]
+fn a_replay_git_went_on_with_goes_on_from_where_jj_ended_it() {
+    let twins = conflicts_twice();
+    let key = key();
+    let olds = ["topic~1", "topic"].map(|rev| id(&twins.by_jj, rev));
+    twins.replay_with(key.clone());
+    for dir in [&twins.by_git, &twins.by_jj] {
+        put(dir, "f", "both\n");
+        git(dir, &["add", "f"]);
+        git_out(dir, &["rebase", "--continue"]);
+        assert_eq!(git(dir, &["status", "--porcelain"]), "UU last");
+        put(dir, "last", "both\n");
+        git(dir, &["add", "last"]);
+    }
+    git(&twins.by_git, &["rebase", "--continue"]);
+    drop(crate::jj::engine::Session::open(&twins.by_jj).unwrap());
+    jj_new(&twins, "last", Some("both\n"));
+    assert!(!twins.by_jj.join(".git/rebase-merge").exists());
+    let done = twins.resume().unwrap();
+    assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+    let trees = |dir: &Path| git(dir, &["log", "--format=%s %T", "topic"]);
+    assert_eq!(trees(&twins.by_jj), trees(&twins.by_git));
+    let record = twins.open().store().record(&key).unwrap().unwrap();
+    let Some(Outcome::Integrated { rewrites, .. }) = record.done else {
+        panic!("{record:?}")
+    };
+    let news = ["topic~1", "topic"].map(|rev| Some(id(&twins.by_jj, rev)));
+    assert_eq!(rewrites.map, Vec::from_iter(olds.into_iter().zip(news)));
+    assert!(rewrites.complete);
+}
+
+#[test]
+fn a_commit_that_came_out_empty_at_its_stop_is_named() {
+    for (what, stop, _) in &STOPS[1..] {
+        let twins = two_texts();
+        stop(&twins);
+        let dir = &twins.by_jj;
+        let stopped = twins.open().view().unwrap().stopped.unwrap().at.unwrap();
+        git(dir, &["reset", "-q", "--hard"]);
+        let private_dir = dir.join(".git");
+        let checkout = twins.open();
+        let seen = checkout.view().unwrap();
+        let mut said = Vec::new();
+        super::resume(
+            super::At {
+                common_dir: &private_dir,
+                private_dir: &private_dir,
+                dir,
+            },
+            &seen,
+            &mut |line| said.push(line),
+        )
+        .unwrap();
+        assert_eq!(said.len(), 1, "{what}: {said:?}");
+        assert!(said[0].contains(&format!("git show {stopped}")), "{said:?}");
+        assert!(said[0].contains("\"theirs\""), "{said:?}");
+    }
+}
+
 #[test]
 fn markers_left_in_a_file_a_filter_stores_are_read_from_the_disk() {
     let twins = two_texts();
+    twins.merge();
     let dir = &twins.by_git;
     git(dir, &["config", "filter.lfs.clean", "echo pointer"]);
     put(dir, ".git/info/attributes", "f filter=lfs\n");

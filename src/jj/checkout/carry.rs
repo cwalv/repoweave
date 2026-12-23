@@ -112,6 +112,7 @@ pub(super) fn merge_onto(
         session,
         merged,
         (&base, &ours, &theirs),
+        labels,
         declared_in,
         |driver| (driver == DERIVED_CONTENT_DRIVER_NAME).then_some(Side::Ours),
     )?;

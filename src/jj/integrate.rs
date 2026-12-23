@@ -27,7 +27,7 @@ use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{MutableRepo, Repo};
 use pollster::FutureExt as _;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const STATE_FILE: &str = "rwv-jj-integration";
@@ -233,10 +233,14 @@ impl State {
         let Some(Step::Pick(pick)) = left.into_iter().next() else {
             return Ok(None);
         };
+        let mut stood = stood.clone();
+        if pick.commit != stood.at {
+            stood.left.clear();
+        }
         Ok(Some(Stood {
             tip,
             at: pick.commit,
-            ..stood.clone()
+            ..stood
         }))
     }
 
@@ -424,6 +428,18 @@ pub(super) struct AsGit {
     pub(super) said: String,
 }
 
+/// What git calls a commit it copies.
+fn picked_name(session: &Session, commit: &Commit) -> Result<String, VcsError> {
+    use gix::prelude::ObjectIdExt as _;
+    let id = gix::ObjectId::from_bytes_or_panic(commit.id().as_bytes());
+    let short = id
+        .attach(&session.git)
+        .shorten()
+        .or_failed("read a commit")?;
+    let subject = commit.description().lines().next().unwrap_or_default();
+    Ok(format!("{short} ({subject})"))
+}
+
 /// `merged`, jj's merge of `ours` and `theirs`, as git makes it: a path both
 /// sides changed that names one of rwv's drivers is resolved to one side, and
 /// gix decides each other git does not merge line by line, and the whole where
@@ -432,6 +448,7 @@ pub(super) fn resolve_derived(
     session: &Session,
     merged: MergedTree,
     (base, ours, theirs): (&MergedTree, &MergedTree, &MergedTree),
+    [our_label, base_label, their_label]: [&str; 3],
     declared_in: &CommitId,
     side_kept: impl Fn(&str) -> Option<Side>,
 ) -> Result<AsGit, VcsError> {
@@ -486,18 +503,16 @@ pub(super) fn resolve_derived(
     let mut of_trees = None;
     if merged.has_conflict() {
         let (o, t) = (index::write_tree(git, &o)?, index::write_tree(git, &t)?);
-        let labels = merged.labels().as_slice();
-        let label = |n: usize| labels.get(n).map_or("", String::as_str);
-        match merger.trees([base_id, o, t], [label(0), label(1), label(2)]) {
+        match merger.trees([base_id, o, t], [our_label, base_label, their_label]) {
             Ok(made) => of_trees = Some(made),
             Err(e) => merger.said.push_str(&format!("{e:#}\n")),
         }
     }
     let said = merger.said;
     let labels = merged.labels().clone();
-    let (tree, stages) = match (of_trees, engine::tree_id(&merged)) {
-        (Some(made), _) => made,
-        (None, Some(tree)) => (tree, BTreeMap::new()),
+    let (tree, stages, of_two_types) = match (of_trees, engine::tree_id(&merged)) {
+        (Some(made), _) => (made.tree, made.stages, made.of_two_types),
+        (None, Some(tree)) => (tree, BTreeMap::new(), BTreeSet::new()),
         (None, None) => {
             let tree = with_paths(session, merged, labels, &settled, &stopped)?;
             let mut out = as_jj(session, tree, said)?;
@@ -508,6 +523,11 @@ pub(super) fn resolve_derived(
         }
     };
     left.extend(files_left(session, tree, &stages)?);
+    for path in &of_two_types {
+        if let Some(left) = left.get_mut(path) {
+            left.kind = "distinct types";
+        }
+    }
     stopped.extend(stages);
     let resolved = engine::tree_at(session, tree);
     let stop = match stopped.is_empty() {
@@ -643,6 +663,7 @@ pub(super) fn merged_tree(
         session,
         merged,
         (&base, &a.tree(), &b.tree()),
+        ["HEAD", "merged common ancestors", theirs.as_str()],
         ours,
         |driver| kept_side(derived, theirs, driver),
     )
@@ -927,10 +948,12 @@ fn replay(
         ]))
         .block_on()
         .or_failed("replay a commit")?;
+        let name = picked_name(&session, &old)?;
         let merged = resolve_derived(
             &session,
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),
+            ["HEAD", &format!("parent of {name}"), &name],
             &tip,
             |driver| kept_side(derived, id, driver),
         )?;
@@ -1356,10 +1379,12 @@ fn copy(
         .block_on()
         .or_failed("copy a commit")?;
         let held = *conclude == Conclude::ByCore;
+        let name = picked_name(&session, &old)?;
         let merged = resolve_derived(
             &session,
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),
+            ["HEAD", &format!("parent of {name}"), &name],
             &tip,
             |driver| (held && driver == RWV_MERGE_DRIVER_NAME).then_some(Side::Ours),
         )?;
@@ -1743,7 +1768,10 @@ pub(super) fn resume(
         return Err(at.refused(Why::Unsupported, seen));
     };
     if stops::kind(at.private_dir).is_none() {
-        return resume_after_jj(at, seen, state);
+        return match ended_by_jj(&super::gix_at(at.dir)?)? {
+            Some(state) => resume_after_jj(at, seen, state),
+            None => Err(at.refused(Why::Moved, seen)),
+        };
     }
     if !seen.unresolved_paths().is_empty() {
         return stopped_now(at, Effect::none()).map(Resumed::Integration);
@@ -1816,7 +1844,7 @@ fn resume_replay(
             )?;
         }
     }
-    stand_clean(&mut session, &tip)?;
+    stand_clean(&mut session, &tip, Vec::new())?;
     let progress = Progress {
         last: stops::last_picked(at.private_dir),
         recorded,
@@ -1841,10 +1869,10 @@ fn came_out_empty(dir: &Path, commit: &Commit) -> String {
 /// are its resolution.
 fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<Resumed, VcsError> {
     let mut stood = state.stood.clone().expect("a stop jj ended had stood");
-    let tip = seen.on.commit().cloned().expect("HEAD is detached there");
+    let mut tip = seen.on.commit().cloned().expect("HEAD is detached there");
     let what = || format!("continue the {} jj moved the checkout off", state.label());
     let mut session = Session::open(at.dir)?;
-    let taken = beyond(&session, &stood.tip, &tip)?;
+    let mut taken = beyond(&session, &stood.tip, &tip)?;
     let above = session
         .git
         .merge_base(oid(&stood.tip), oid(&tip))
@@ -1901,6 +1929,29 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         }));
     }
     let resolved = session.commit(&tip)?;
+    if resolved.description().is_empty()
+        && taken.len() == 1
+        && !matches!(state.what, What::Merge { .. })
+    {
+        let old = session.commit(&stood.at)?;
+        let replays = matches!(state.what, What::Replay { .. });
+        let made = write(
+            &session,
+            Fresh {
+                tree: resolved.tree(),
+                parents: vec![stood.tip.clone()],
+                message: match replays {
+                    true => old.description().to_owned(),
+                    false => copied_message(old.description(), &stood.at),
+                },
+                like: replays.then(|| stood.at.clone()),
+                author: Some(stood.at.clone()),
+            },
+        )?;
+        let unnamed = std::mem::replace(&mut tip, made);
+        stand_clean(&mut session, &tip, vec![unnamed])?;
+        taken = vec![tip.clone()];
+    }
     let start = state.start.clone();
     let done = match &mut state.what {
         What::Merge { message, .. } => {
@@ -1960,7 +2011,11 @@ fn message_at_stop(private_dir: &Path) -> Option<String> {
 
 /// Leave the stopped commit's conflict behind: stand on `tip`, which holds
 /// its resolution, with nothing left over in the files or the index.
-fn stand_clean(session: &mut Session, tip: &CommitId) -> Result<(), VcsError> {
+fn stand_clean(
+    session: &mut Session,
+    tip: &CommitId,
+    leaves: Vec<CommitId>,
+) -> Result<(), VcsError> {
     let resolved = session.commit(tip)?;
     let tx = session.transaction();
     let stands = On::Detached { at: tip.clone() };
@@ -1970,6 +2025,7 @@ fn stand_clean(session: &mut Session, tip: &CommitId) -> Result<(), VcsError> {
         Settle {
             message: Some("rebase (continue)".to_owned()),
             files: Some(resolved),
+            leaves,
             ..Settle::at(stands)
         },
     )

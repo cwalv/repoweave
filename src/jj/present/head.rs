@@ -257,7 +257,7 @@ pub(in crate::jj) fn last_brought_to(git_dir: &Path) -> Option<CommitId> {
         .find(|id| !id.as_str().bytes().all(|b| b == b'0'))
 }
 
-/// What the log says of HEAD's last move that no commit made there was.
+/// What HEAD's log says of its last move other than by a commit.
 pub(in crate::jj) fn last_move(git_dir: &Path) -> Option<String> {
     log_lines(git_dir)
         .iter()

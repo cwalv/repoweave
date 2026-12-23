@@ -285,7 +285,7 @@ impl Session {
             .rebase_descendants()
             .block_on()
             .or_failed("take in git's refs")?;
-        for copy in &left_stop {
+        if let Some(copy) = &left_stop {
             hide(tx.repo_mut(), copy);
         }
         if tx.repo().has_changes() {
@@ -596,8 +596,7 @@ impl Session {
                 Some(stop) => {
                     super::checkout::leave(&self.git, &self.dir, &stop.left)?;
                     let merged = index::entries_of_tree(&self.git, stop.tree)?;
-                    index::reset(&self.git, &merged)?;
-                    index::mark_unmerged(&self.git, &stop.stages)
+                    index::reset_unmerged(&self.git, &merged, &stop.stages)
                 }
             },
         }

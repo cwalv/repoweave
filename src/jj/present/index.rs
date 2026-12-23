@@ -157,10 +157,21 @@ pub(in crate::jj) fn bring(
 
 /// Rebuild the index as `to`, dropping whatever was staged.
 pub(in crate::jj) fn reset(repo: &gix::Repository, to: &Entries) -> Result<(), VcsError> {
+    reset_unmerged(repo, to, &BTreeMap::new())
+}
+
+/// Rebuild the index as `to`, each of `conflicts` unmerged. One write: a second
+/// would drop the stat of each file written in the same moment, and git
+/// cancels no stop over a file it takes for changed.
+pub(in crate::jj) fn reset_unmerged(
+    repo: &gix::Repository,
+    to: &Entries,
+    conflicts: &BTreeMap<String, Stages>,
+) -> Result<(), VcsError> {
     let mut index = open(repo)?;
     let outside = skipped(&index);
     index.remove_entries(|_, _, _| true);
-    for (path, entry) in to {
+    for (path, entry) in to.iter().filter(|(path, _)| !conflicts.contains_key(*path)) {
         put_flagged(
             &mut index,
             path,
@@ -168,6 +179,9 @@ pub(in crate::jj) fn reset(repo: &gix::Repository, to: &Entries) -> Result<(), V
             *entry,
             stat_of(repo, path),
         );
+    }
+    for (path, stages) in conflicts {
+        put_stages(&mut index, path, stages);
     }
     write(repo, &mut index)
 }

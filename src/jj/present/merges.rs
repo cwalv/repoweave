@@ -13,7 +13,7 @@ use gix::merge::plumbing::tree::{apply_index_entries::RemovalMode, Options, Trea
 use jj_lib::conflicts::{choose_materialized_conflict_marker_len, MIN_CONFLICT_MARKER_LEN};
 use jj_lib::files::{merge_hunks, MergeOptions, MergeResult};
 use jj_lib::merge::Merge;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const WHAT: &str = "merge as git does";
 
@@ -252,7 +252,7 @@ impl<'r> Merger<'r> {
         &mut self,
         [base, ours, theirs]: [gix::ObjectId; 3],
         [our_label, base_label, their_label]: [&str; 3],
-    ) -> Result<(gix::ObjectId, BTreeMap<String, Stages>), VcsError> {
+    ) -> Result<OfTrees, VcsError> {
         use gix::objs::Write as _;
         let git = self.git;
         let mut diffs = git.diff_resource_cache_for_tree_diff().or_failed(WHAT)?;
@@ -277,10 +277,72 @@ impl<'r> Merger<'r> {
         let tree = merged.tree.write(|tree| git.write(tree)).or_failed(WHAT)?;
         let how = TreatAsUnresolved::git();
         if !merged.has_unresolved_conflicts(how) {
-            return Ok((tree, BTreeMap::new()));
+            return Ok(OfTrees {
+                tree,
+                stages: BTreeMap::new(),
+                of_two_types: BTreeSet::new(),
+            });
         }
         let mut state = git.index_from_tree(&tree).or_failed(WHAT)?;
         merged.index_changed_after_applying_conflicts(&mut state, how, RemovalMode::Prune);
-        Ok((tree, index::unmerged(&state)))
+        apart(git, tree, index::unmerged(&state), [our_label, their_label])
     }
+}
+
+/// A merge of whole trees: each path git stops on, with what it leaves there
+/// in `tree`.
+pub(in crate::jj) struct OfTrees {
+    pub(in crate::jj) tree: gix::ObjectId,
+    pub(in crate::jj) stages: BTreeMap<String, Stages>,
+    /// The paths of `stages` where a file met a link.
+    pub(in crate::jj) of_two_types: BTreeSet<String>,
+}
+
+/// A file and a link at one path, set apart as git does: the link keeps the
+/// path, and the file stands beside it under the name of its side.
+fn apart(
+    git: &gix::Repository,
+    tree: gix::ObjectId,
+    mut stages: BTreeMap<String, Stages>,
+    [our_label, their_label]: [&str; 2],
+) -> Result<OfTrees, VcsError> {
+    let mut of_two_types = BTreeSet::new();
+    let mut held = index::entries_of_tree(git, tree)?;
+    for (path, [base, ours, theirs]) in stages.clone() {
+        let (Some(our), Some(their)) = (ours, theirs) else {
+            continue;
+        };
+        let (label, file, link) = match (our.0, their.0) {
+            (mode, Mode::SYMLINK) if is_regular(mode) => (our_label, [ours, None], [None, theirs]),
+            (Mode::SYMLINK, mode) if is_regular(mode) => {
+                (their_label, [None, theirs], [ours, None])
+            }
+            _ => continue,
+        };
+        let beside = free_name(&held, &format!("{path}~{}", label.replace('/', "_")));
+        let base_of = |link: bool| base.filter(|(mode, _)| (*mode == Mode::SYMLINK) == link);
+        index::set(&mut held, &path, link[0].or(link[1]));
+        index::set(&mut held, &beside, file[0].or(file[1]));
+        stages.insert(path.clone(), [base_of(true), link[0], link[1]]);
+        stages.insert(beside.clone(), [base_of(false), file[0], file[1]]);
+        of_two_types.extend([path, beside]);
+    }
+    Ok(OfTrees {
+        tree: index::write_tree(git, &held)?,
+        stages,
+        of_two_types,
+    })
+}
+
+fn free_name(held: &index::Entries, name: &str) -> String {
+    let taken = |name: &str| {
+        let below = format!("{name}/");
+        held.keys()
+            .any(|path| path == name || path.starts_with(&below))
+    };
+    let numbered = (0..).map(|n| format!("{name}_{n}"));
+    std::iter::once(name.to_owned())
+        .chain(numbered)
+        .find(|name| !taken(name))
+        .expect("a name is free")
 }
