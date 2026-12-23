@@ -831,7 +831,11 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
         if is_what_git_stores {
             let converted = converter.to_file(&path, &file)?;
             if converted != file {
-                std::fs::write(&at, converted).or_failed(&what)?;
+                let whole = dir.join(".jj").join("rwv-repaired");
+                std::fs::write(&whole, converted).or_failed(&what)?;
+                let mode = std::fs::metadata(&at).or_failed(&what)?.permissions();
+                std::fs::set_permissions(&whole, mode).or_failed(&what)?;
+                std::fs::rename(&whole, &at).or_failed(&what)?;
                 rewritten.push((path, id));
             }
         }

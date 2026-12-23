@@ -94,6 +94,8 @@ impl Repo {
             for (name, bytes) in files(text) {
                 std::fs::write(dir.join(name), bytes).unwrap();
             }
+            let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(dir.join("f.crlf"), executable).unwrap();
             commit_all(&dir, text)
         });
         Self { tmp, dir, one, two }
@@ -136,6 +138,21 @@ impl Repo {
         match broken {
             true => std::fs::write(mark, "").unwrap(),
             false => std::fs::remove_file(mark).unwrap(),
+        }
+    }
+
+    /// jj saved its state in a later millisecond than it wrote any file in: it
+    /// reads a file again that is no older than the state.
+    fn assert_settled(&self) {
+        let written = |at: PathBuf| {
+            let at = std::fs::metadata(at).unwrap().modified().unwrap();
+            at.duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        };
+        let state = written(self.dir.join(".jj").join("working_copy").join("tree_state"));
+        for (name, _) in files("") {
+            assert!(written(self.dir.join(name)) < state, "{name}");
         }
     }
 
@@ -263,6 +280,7 @@ fn ten_rounds_of_moves_leave_git_rwv_and_a_users_own_jj_finding_nothing_changed(
             _ => (&repo.two, "two"),
         };
         repo.go(to);
+        repo.assert_settled();
         assert_eq!(repo.users_jj().st(), [""; 0], "round {round}");
         repo.assert_holds(text);
         repo.touch();
@@ -393,6 +411,7 @@ fn a_conflict_is_shown_in_each_files_own_form_and_stays_one() {
         super::pending::end(&repo.dir.join(".git"));
         rwv_id(made.id())
     };
+    repo.assert_settled();
 
     let crlf = String::from_utf8(repo.read("f.crlf")).unwrap();
     assert!(crlf.contains("<<<<<<< ours\r\nother\r\n"), "{crlf:?}");
@@ -431,8 +450,11 @@ fn what_a_users_own_jj_stored_or_wrote_unconverted_is_repaired_once() {
     assert_eq!(repo.read("f.crlf"), b"first\ntwo\n");
     Session::open(&repo.dir).unwrap();
     repo.assert_holds("two");
-    let operation = || Session::open(&repo.dir).unwrap().repo.op_id().clone();
-    assert_eq!(operation(), operation());
+
+    let as_stored = b"first\ntwo\n";
+    std::fs::write(repo.dir.join("f.crlf"), as_stored).unwrap();
+    Session::open(&repo.dir).unwrap();
+    assert_eq!(repo.read("f.crlf"), as_stored);
 }
 
 #[test]
