@@ -267,7 +267,8 @@ pub(in crate::jj) fn marker_lines(
     Ok(())
 }
 
-/// The files the ignore rules hide.
+/// What the ignore rules hide, a directory hidden whole as itself with a
+/// slash, as `git status --ignored` lists one.
 pub(in crate::jj) fn ignored(repo: &gix::Repository) -> Result<Vec<String>, VcsError> {
     use gix::dir::walk::EmissionMode;
     let index = index::open(repo)?;
@@ -282,8 +283,11 @@ pub(in crate::jj) fn ignored(repo: &gix::Repository) -> Result<Vec<String>, VcsE
     let mut found = Vec::new();
     for item in walk.by_ref() {
         let item = item.or_failed("read the checkout")?;
-        let path = item.entry.rela_path.to_string();
+        let mut path = item.entry.rela_path.to_string();
         let jjs_own = path == ".jj" || path.starts_with(".jj/");
+        if item.entry.disk_kind.is_some_and(|kind| kind.is_dir()) {
+            path.push('/');
+        }
         if matches!(item.entry.status, gix::dir::entry::Status::Ignored(_)) && !jjs_own {
             found.push(path);
         }
