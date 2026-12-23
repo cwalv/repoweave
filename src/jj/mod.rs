@@ -80,9 +80,11 @@ impl<T, E: Into<anyhow::Error>> OrFailed<T> for Result<T, E> {
 }
 
 pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
-    gix::open(dir).map_err(|e| {
+    let repo = gix::open(dir).map_err(|e| {
         VcsError::unreadable(dir.to_path_buf(), format!("{:#}", anyhow::Error::from(e)))
-    })
+    })?;
+    present::head::refuse_reftable(&repo, dir)?;
+    Ok(repo)
 }
 
 pub(super) fn oid(id: &CommitId) -> gix::ObjectId {

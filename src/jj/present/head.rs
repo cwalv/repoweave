@@ -131,6 +131,21 @@ pub(in crate::jj) fn tip(repo: &gix::Repository, name: &str) -> Result<Option<Co
         .and_then(|id| CommitId::parse(&id.to_hex().to_string()).ok()))
 }
 
+pub(in crate::jj) fn refuse_reftable(repo: &gix::Repository, dir: &Path) -> Result<(), VcsError> {
+    let stores_refs_as_reftable = repo
+        .config_snapshot()
+        .string("extensions.refStorage")
+        .is_some_and(|format| format.as_slice() == b"reftable");
+    match stores_refs_as_reftable {
+        true => Err(VcsError::unreadable(
+            dir.to_path_buf(),
+            "this repository keeps its refs in the reftable format, which the jj engine cannot read"
+                .to_owned(),
+        )),
+        false => Ok(()),
+    }
+}
+
 pub(in crate::jj) fn head_text(git_dir: &Path) -> Result<String, VcsError> {
     let head = git_dir.join("HEAD");
     std::fs::read_to_string(&head)
