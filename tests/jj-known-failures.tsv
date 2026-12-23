@@ -113,3 +113,4 @@ weave placement_json_test::land_places_the_end_of_op_reshare_under_two_workers	r
 weave weave_moved_test::a_parked_land_survives_the_weave_and_its_container_moving	reads git state
 vcs vcs_tool_floor_test::a_git_below_the_floor_refuses_before_anything_is_read_or_written	rwv's own output
 weave adopt_test::a_pool_member_a_workweave_links_to_is_refused	rwv's own output
+weave workweave_delete_unlisted_checkout_test::a_seat_converting_line_endings_holds_the_carried_lock_clean_and_retires	core.autocrlf is refused at open until files are converted as git does
