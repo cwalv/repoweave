@@ -242,6 +242,24 @@ pub(in crate::jj) fn last_brought_to(git_dir: &Path) -> Option<CommitId> {
         .find(|id| !id.as_str().bytes().all(|b| b == b'0'))
 }
 
+/// Whether HEAD's log shows it detached all the way back to when it was at
+/// `at`: a log that does not reach `at` shows nothing.
+pub(in crate::jj) fn detached_since(git_dir: &Path, at: &CommitId) -> bool {
+    for line in log_lines(git_dir).iter().rev() {
+        let left_a_branch = line
+            .split_once("\tcheckout: moving from ")
+            .and_then(|(_, names)| names.split_once(" to "))
+            .is_some_and(|(from, _)| CommitId::parse(from).is_err());
+        if left_a_branch {
+            return false;
+        }
+        if line.split(' ').next() == Some(at.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The branch the checkout last switched away from, as `@{-1}` reads it.
 pub(in crate::jj) fn left(git_dir: &Path) -> Option<RawRefName> {
     log_lines(git_dir)

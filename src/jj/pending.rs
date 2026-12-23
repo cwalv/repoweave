@@ -124,6 +124,7 @@ fn runs(pid: u32) -> bool {
 /// Finish, or put back, what a killed call left half written in the checkout
 /// or store whose git directory is `git_dir`.
 pub(super) fn recover(dir: &Path, git_dir: &Path, common_dir: &Path) -> Result<(), VcsError> {
+    hand_out_revert(common_dir)?;
     let Ok(bytes) = std::fs::read(file_in(git_dir)) else {
         return Ok(());
     };
@@ -163,6 +164,98 @@ pub(super) fn recover(dir: &Path, git_dir: &Path, common_dir: &Path) -> Result<(
         integrate::forget_state(git_dir);
     }
     end(git_dir);
+    Ok(())
+}
+
+const REVERTING: &str = "rwv-jj-reverting";
+
+/// A revert's move of every branch and checkout it brings. One file, so that
+/// a kill leaves either all of the revert to finish or none of it begun.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reverting {
+    pid: u32,
+    moves: Vec<RefMove>,
+    checkouts: Vec<(PathBuf, Writing)>,
+}
+
+/// One checkout a revert brings: its git directory, where its files stand and
+/// where they go, and the move of the branch it is on.
+pub(super) struct Bringing<'a> {
+    pub(super) git_dir: &'a Path,
+    pub(super) was: &'a On,
+    pub(super) to: &'a On,
+    pub(super) moved: Option<&'a RefMove>,
+}
+
+/// Write a revert down whole. [`end_revert`] once every checkout is brought.
+pub(super) fn begin_revert(
+    common_dir: &Path,
+    moves: &[RefMove],
+    checkouts: &[Bringing<'_>],
+) -> Result<(), VcsError> {
+    let pid = std::process::id();
+    let reverting = Reverting {
+        pid,
+        moves: moves.to_vec(),
+        checkouts: checkouts
+            .iter()
+            .map(|c| {
+                let writing = Writing {
+                    pid,
+                    checkout: Some((Stand::of(c.was), Stand::of(c.to))),
+                    moves: c.moved.into_iter().cloned().collect(),
+                    stops: false,
+                    record: None,
+                };
+                (c.git_dir.to_path_buf(), writing)
+            })
+            .collect(),
+    };
+    let bytes = serde_json::to_vec(&reverting).expect("a revert serializes");
+    crate::durable_file::replace(&common_dir.join(REVERTING), &bytes)
+        .or_failed("write a revert down")
+}
+
+pub(super) fn end_revert(common_dir: &Path) {
+    let _ = std::fs::remove_file(common_dir.join(REVERTING));
+}
+
+/// Move what branches a killed revert left, and leave each checkout it was
+/// to bring the note its own next opening finishes. A branch that moved since
+/// stays where it went.
+fn hand_out_revert(common_dir: &Path) -> Result<(), VcsError> {
+    let bytes = match std::fs::read(common_dir.join(REVERTING)) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).or_failed("read a revert left unfinished"),
+    };
+    let reverting: Reverting =
+        serde_json::from_slice(&bytes).or_failed("read a revert left unfinished")?;
+    if runs(reverting.pid) {
+        return Ok(());
+    }
+    for (git_dir, writing) in &reverting.checkouts {
+        drop_locks(writing, git_dir, common_dir);
+    }
+    for m in &reverting.moves {
+        let _ = std::fs::remove_file(common_dir.join(format!("{}.lock", m.name)));
+    }
+    let git = gix_at(common_dir)?;
+    for m in &reverting.moves {
+        if head::tip(&git, &m.name)? == m.from {
+            head::move_refs(
+                common_dir,
+                std::slice::from_ref(m),
+                "rwv: finished after a kill",
+            )?;
+        }
+    }
+    for (git_dir, writing) in reverting.checkouts.iter().filter(|(d, _)| d.exists()) {
+        let bytes = serde_json::to_vec(writing).expect("a move serializes");
+        crate::durable_file::replace(&file_in(git_dir), &bytes).or_failed("write a move down")?;
+    }
+    end_revert(common_dir);
     Ok(())
 }
 

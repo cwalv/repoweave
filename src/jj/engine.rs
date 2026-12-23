@@ -31,6 +31,8 @@ use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub(super) const TAKE_IN: &str = "rwv: take in what git did";
+
 pub(super) type JjId = jj_lib::backend::CommitId;
 
 pub(super) fn jj_id(id: &CommitId) -> JjId {
@@ -44,7 +46,7 @@ pub(super) fn rwv_id(id: &JjId) -> CommitId {
 pub(super) struct Session {
     pub(super) git: gix::Repository,
     pub(super) repo: Arc<ReadonlyRepo>,
-    ws: Workspace,
+    pub(super) ws: Workspace,
     dir: PathBuf,
 }
 
@@ -123,7 +125,7 @@ pub(super) fn home_of(repo: &gix::Repository) -> Result<PathBuf, VcsError> {
 
 /// Serializes this process's sessions on one store; jj merges what other
 /// processes do meanwhile.
-fn workspace_name(repo: &gix::Repository) -> WorkspaceNameBuf {
+pub(super) fn workspace_name(repo: &gix::Repository) -> WorkspaceNameBuf {
     match repo.git_dir() == repo.common_dir() {
         true => WorkspaceName::DEFAULT.to_owned(),
         false => WorkspaceNameBuf::from(
@@ -251,7 +253,7 @@ impl Session {
             .or_failed("take in git's refs")?;
         if tx.repo().has_changes() {
             self.repo = tx
-                .commit("rwv: take in what git did")
+                .commit(TAKE_IN)
                 .block_on()
                 .or_failed("take in what git did")?;
         }
@@ -707,7 +709,7 @@ impl Session {
 
     /// Record in jj's view a branch this session moves in git itself, so that
     /// an export finds nothing left to do.
-    fn tell_jj(
+    pub(super) fn tell_jj(
         &self,
         repo: &mut jj_lib::repo::MutableRepo,
         m: &head::RefMove,
@@ -765,7 +767,7 @@ fn read_files(
 
 /// Take a commit nothing refers to any more out of jj's view, as an abandon
 /// would, without the bookmark moves an abandon brings.
-fn hide(repo: &mut jj_lib::repo::MutableRepo, left: &JjId) {
+pub(super) fn hide(repo: &mut jj_lib::repo::MutableRepo, left: &JjId) {
     let held = repo
         .view()
         .local_bookmarks()
@@ -813,7 +815,7 @@ fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, VcsError> {
 
 /// The edits between `from` and `files`, on `to`; `None` where they overlap
 /// what changed.
-fn carry(
+pub(super) fn carry(
     files: &MergedTree,
     from: &MergedTree,
     to: &MergedTree,
@@ -832,7 +834,7 @@ fn carry(
     Ok((!merged.has_conflict() || to.has_conflict()).then_some(merged))
 }
 
-fn index_entries(
+pub(super) fn index_entries(
     repo: &gix::Repository,
     at: Option<&CommitId>,
 ) -> Result<index::Entries, VcsError> {
