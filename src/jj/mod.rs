@@ -26,6 +26,8 @@ mod revert;
 mod store;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod unsupported_tests;
 
 use crate::vcs::{
     Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
