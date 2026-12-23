@@ -607,23 +607,22 @@ impl Session {
             self.tell_jj(view, m)?;
         }
         for (name, c, after) in afters {
+            // HEAD told alone, where jj has yet to take in what its checkout
+            // committed, would read as jj having moved the checkout.
+            let Some(after) = after else { continue };
             let known = view.view().get_wc_commit_id(name).cloned();
-            if let Some(after) = after {
-                if let Some(before) = known.as_ref().filter(|before| *before != after) {
-                    if lone(view.view(), name, before) {
-                        let before = self.commit_by(view, before)?;
-                        view.record_abandoned_commit(&before);
-                    }
+            if let Some(before) = known.filter(|before| before != after) {
+                if lone(view.view(), name, &before) {
+                    let before = self.commit_by(view, &before)?;
+                    view.record_abandoned_commit(&before);
                 }
-                let after = self.commit_by(view, after)?;
-                view.add_head(&after).block_on().or_failed(WHAT)?;
-                view.set_wc_commit(name.clone(), after.id().clone())
-                    .or_failed(WHAT)?;
             }
-            if after.is_some() || known.is_some() {
-                let at = c.to.at.as_ref().map(jj_id);
-                view.set_git_head_target(name, at.map_or(RefTarget::absent(), RefTarget::normal));
-            }
+            let after = self.commit_by(view, after)?;
+            view.add_head(&after).block_on().or_failed(WHAT)?;
+            view.set_wc_commit(name.clone(), after.id().clone())
+                .or_failed(WHAT)?;
+            let at = c.to.at.as_ref().map(jj_id);
+            view.set_git_head_target(name, at.map_or(RefTarget::absent(), RefTarget::normal));
         }
         view.rebase_descendants().block_on().or_failed(WHAT)?;
         for left in &change.hides {

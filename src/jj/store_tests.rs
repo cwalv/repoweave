@@ -259,6 +259,26 @@ fn a_rename_carries_the_branch_its_settings_its_reflog_and_the_checkout_holding_
 }
 
 #[test]
+fn a_renamed_branch_keeps_its_checkout_where_commits_of_it_are_new_to_jj() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, _) = repo_with_commit(tmp.path(), "home");
+    let linked = tmp.path().join("linked");
+    let at = linked.to_str().unwrap();
+    git(&home, &["worktree", "add", "-q", "-b", "side", at]);
+    Session::open(&linked).unwrap();
+    git(&linked, &["commit", "-q", "--allow-empty", "-m", "since"]);
+    let tip = id(&git(&linked, &["rev-parse", "HEAD"]));
+
+    store_at(&home)
+        .rename_branch(&name("side"), &name("new"), &tip)
+        .unwrap();
+    Session::open(&linked).unwrap();
+
+    assert_eq!(git(&linked, &["symbolic-ref", "HEAD"]), "refs/heads/new");
+    assert_eq!(id(&git(&linked, &["rev-parse", "HEAD"])), tip);
+}
+
+#[test]
 fn a_ref_a_log_entry_holds_is_no_unclaimed_one_on_either_engine() {
     let tmp = crate::tempdir().unwrap();
     let (home, tip) = repo_with_commit(tmp.path(), "home");
