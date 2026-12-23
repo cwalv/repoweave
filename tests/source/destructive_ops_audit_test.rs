@@ -1209,35 +1209,22 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "jj/capture.rs",
         pattern: "remove_file",
-        count: 12,
+        count: 9,
         callers: &[],
-        justification: "Three sites in production. clear: removes the files \
-            its caller names, each already held by a capture of the undoing \
-            entry, and the directories that empties, by remove_dir, which \
-            refuses a directory with anything in it. clear_obstacle: removes \
-            the file standing at a directory a captured file is written below; \
-            put_back reaches it only where check_files found that file as the \
-            verb left it, the capture of that checkout having kept it under \
-            the undoing entry first. stage_file: removes the temporary name \
-            beside the target, `.<name>.rwv-put-back`, a name only rwv makes, \
-            left by an attempt cut short and holding only bytes of a blob \
-            the log keeps. Nine in the unit tests, each removing a file the \
-            test made in its own temporary directory to stage a state the \
-            code is then asserted against.",
+        justification: "One site in production. stage_file: removes the \
+            temporary name beside the target, `.<name>.rwv-put-back`, a name \
+            only rwv makes, left by an attempt cut short and holding only \
+            bytes of a blob the log keeps. Eight in the unit tests, each \
+            removing a file the test made in its own temporary directory to \
+            stage a state the code is then asserted against.",
     },
     Allowed {
         file: "jj/capture.rs",
         pattern: "remove_dir_all",
-        count: 4,
+        count: 1,
         callers: &[],
-        justification: "One site in production, clear_obstacle: removes the \
-            directory standing where a captured file is written back. put_back \
-            reaches it only where check_files found every file beneath it \
-            standing as the verb left it, which the capture of that checkout \
-            kept under the undoing entry first; one holding any other file \
-            is refused by name and nothing is written. Three in the unit \
-            tests, each removing a directory the test made in its own \
-            temporary directory.",
+        justification: "One in a unit test, which removes a log directory it \
+            made in its own temporary directory. No production site.",
     },
     Allowed {
         file: "jj/capture.rs",
