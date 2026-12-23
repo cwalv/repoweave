@@ -6,6 +6,15 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### `rwv abort` names each removed checkout it does not make again
+
+An aborted operation makes again the checkouts it had removed. One it cannot,
+such as a linked checkout no manifest names that a stopped `land --retire`
+removed, is now named, with the restore points holding what it held. The
+operation record keeps those names, so it is record schema 11: finish or abort
+a stopped operation before upgrading, or end it with
+`rwv abort --discard-unreadable-record`.
+
 ### `rwv doctor --json` says where a moved branch left its files
 
 A `record-drift` or `working-tree-drift` finding carries `moved`: the commit the

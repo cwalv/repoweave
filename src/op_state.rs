@@ -82,7 +82,7 @@ use std::str::FromStr;
 pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
 
 /// The schema every record this release writes carries.
-pub(crate) const OP_RECORD_SCHEMA: u32 = 10;
+pub(crate) const OP_RECORD_SCHEMA: u32 = 11;
 
 /// The schema every lease this release writes carries.
 pub(crate) const OP_LEASE_SCHEMA: u32 = 1;
@@ -3542,7 +3542,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (10, "88d04fbd2c3e1fe5");
+    const PINNED_SHAPE: (u32, &str) = (11, "8061c74fa0874ad1");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 
@@ -3973,7 +3973,7 @@ mod tests {
         let (source, target) = (place("src"), place("tgt"));
         let record = format!(
             r#"{{
-  "schema": 10,
+  "schema": 11,
   "release": "{release}",
   "id": "1779769917405921588",
   "verb": "land",
@@ -4164,7 +4164,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4192,7 +4192,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4214,7 +4214,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
 }}
 "#
         )
