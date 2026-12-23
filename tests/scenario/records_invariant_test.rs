@@ -1,6 +1,7 @@
 //! The stranded-commit invariant reads an operation's records as rwv's
 //! bookkeeping: a record commit itself is never a version, and a commit only a
-//! record reaches is reached by nothing.
+//! record reaches is reached by nothing. Of what only jj's keep refs
+//! reach, what jj makes for itself is no version, and any other commit is.
 
 use crate::common;
 
@@ -70,4 +71,37 @@ fn a_commit_left_reached_only_by_a_record_is_stranded() {
             .any(|v| matches!(v, Violation::Stranded { commit, .. } if *commit == side)),
         "a commit only a record reaches must read as stranded"
     );
+}
+
+/// Drops a keep ref of a commit on `HEAD` with `tree` and `message`; whether
+/// that strands it.
+fn dropping_a_keep_ref_strands(tree: &str, message: &str) -> bool {
+    let sandbox = Sandbox::new(Seed::default());
+    let dir = origin(&sandbox);
+    let blob = sandbox.git_with_stdin(&dir, &["hash-object", "-w", "--stdin"], b"work\n");
+    let mut listing = sandbox.git_ok(&dir, &["ls-tree", "HEAD"]);
+    listing.push_str(&format!("100644 blob {}\twork.txt\n", blob.trim()));
+    let with_work = sandbox.git_with_stdin(&dir, &["mktree"], listing.as_bytes());
+    let tree = match tree {
+        "with work" => with_work.trim().to_owned(),
+        same => same.to_owned(),
+    };
+    let made = sandbox.git_with_stdin(
+        &dir,
+        &["commit-tree", &tree, "-p", "HEAD"],
+        message.as_bytes(),
+    );
+    let keep = format!("refs/jj/keep/{}", made.trim());
+    sandbox.git_ok(&dir, &["update-ref", &keep, made.trim()]);
+    let before = snapshot(&sandbox);
+    sandbox.git_ok(&dir, &["update-ref", "-d", &keep]);
+    let after = snapshot(&sandbox);
+    !stranded(&sandbox, &before, &after, &[]).is_empty()
+}
+
+#[test]
+fn a_commit_jj_keeps_is_stranded_unless_jj_made_it_for_itself() {
+    assert!(!dropping_a_keep_ref_strands("HEAD^{tree}", ""));
+    assert!(dropping_a_keep_ref_strands("with work", ""));
+    assert!(dropping_a_keep_ref_strands("with work", "work"));
 }
