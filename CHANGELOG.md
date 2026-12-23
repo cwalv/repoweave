@@ -41,6 +41,38 @@ land --retire` and `rwv workweave delete` do the same for such a checkout in
 the workweave, and `rwv doctor` reports a copied workweave it cannot read as
 unread rather than listing it among changed paths.
 
+### Fixed: a failed status read never counts as no edits
+
+Several verbs took a checkout whose status they could not read for a clean one.
+Each now names the cause of the failed read instead:
+
+- `rwv member remove --delete` read the clone once more just before deleting it,
+  and deleted it, edits made meanwhile included, where that second read failed.
+  It now refuses `unreadable-status` and deletes nothing.
+- `rwv update --remote` with `--reset-to-upstream` or `--merge-upstream` began
+  its operation, then failed and left it for an `rwv abort` that failed too. It
+  now refuses before it begins one.
+- `rwv status` called a member it could not read `edits drift left in place` and
+  offered a `git stash push` that fails there. It now lists the member as unread
+  (`member-edits` under `unread` in `--json`) and exits 3. `rwv doctor` offers no
+  set-aside there either, and reports a project repo it cannot read.
+- `rwv doctor --fix` and `rwv materialize` rewrote generated files in a project
+  repo they could not read. They now write nothing there.
+- `rwv workweave create` names a checkout of the parent it could not read among
+  what the new workweave may not carry, and `rwv abort
+  --discard-unreadable-record` one it could not say is left mid-operation.
+
+### A removal no longer refuses over drift alone
+
+Drift is content the branch already has in a commit: its branch moved without
+the checkout's files. A submodule's checkout, or one no manifest lists, that
+holds only drift no longer refuses `rwv workweave delete`, `rwv land --retire`
+or `rwv member remove --delete` as `edits dirty`. One that holds edits beside
+drift is offered the set-aside, since a commit there would record the move's
+reverse. `rwv branch create` and the verbs that align members no longer refuse
+a member for its alignment on the run that refreshed its drift, where running
+the same command again went ahead.
+
 ### Fixed: a branch moved by `git update-ref` in its own checkout reads as drift
 
 `git update-ref` of a checked-out branch, run in that checkout, moves the branch
