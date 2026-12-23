@@ -24,6 +24,7 @@ const INDEX: &str = "index";
 const MANIFEST: &str = "manifest";
 const CAPTURES: &str = "capture";
 const INTENT_TO_ADD: &str = "ita";
+const ABSENT: &str = "absent";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -481,8 +482,9 @@ pub(crate) fn capture(
     }
 
     let mut index: BTreeMap<String, (&'static str, Vec<(u8, Mode, String)>)> = BTreeMap::new();
-    for (path, (mode, id)) in tree_map(checkout, &now.next_commit)? {
-        let entry = (mode, id);
+    let staged = tree_map(checkout, &now.next_commit)?;
+    for (path, (mode, id)) in &staged {
+        let (path, entry) = (path.clone(), (*mode, id.clone()));
         if head.get(&path) != Some(&entry) && working.get(&path) != Some(&entry) {
             index.insert(path, ("0", vec![(0, entry.0, entry.1)]));
         }
@@ -504,6 +506,12 @@ pub(crate) fn capture(
             index.insert(path, (INTENT_TO_ADD, vec![(0, mode, id)]));
         }
     }
+    for path in head.keys() {
+        let held_by_the_index = index.contains_key(path) || staged.contains_key(path);
+        if !held_by_the_index && working.contains_key(path) {
+            index.insert(path.clone(), (ABSENT, Vec::new()));
+        }
+    }
 
     let mut tree_entries: Vec<(String, Mode, String)> = Vec::new();
     for path in &files {
@@ -511,7 +519,19 @@ pub(crate) fn capture(
             tree_entries.push((format!("{FILES}/{path}"), mode, id));
         }
     }
+    let empty = git_text_with_input(
+        checkout,
+        &["hash-object", "-w", "-t", "blob", "--stdin"],
+        &[],
+    )?;
     for (path, (tag, entries)) in &index {
+        if *tag == ABSENT {
+            tree_entries.push((
+                format!("{INDEX}/{ABSENT}/{path}"),
+                Mode::Regular,
+                empty.clone(),
+            ));
+        }
         for (stage, mode, id) in entries {
             let dir = if *tag == INTENT_TO_ADD {
                 INTENT_TO_ADD.to_owned()
@@ -626,6 +646,9 @@ fn read_saved(checkout: &Path, name: &str, entry: &str) -> Result<Saved, VcsErro
                 intent_to_add: false,
             });
             kept.intent_to_add |= tag == INTENT_TO_ADD;
+            if tag == ABSENT {
+                continue;
+            }
             kept.entries.push(IndexEntry {
                 stage: tag.parse().unwrap_or(0),
                 mode,
@@ -754,7 +777,7 @@ fn check_index(
     Ok(())
 }
 
-fn clear_for(dir: &Path, rel: &str) -> Result<(), VcsError> {
+fn clear_obstacle(dir: &Path, rel: &str) -> Result<(), VcsError> {
     let io = |p: &Path, e| VcsError::io(format!("failed to clear {}", p.display()), e);
     match standing(dir, rel)? {
         Standing::Blocked(above) => {
@@ -765,11 +788,7 @@ fn clear_for(dir: &Path, rel: &str) -> Result<(), VcsError> {
             let full = dir.join(rel);
             std::fs::remove_dir_all(&full).map_err(|e| io(&full, e))
         }
-        Standing::Entry(..) => {
-            let full = dir.join(rel);
-            std::fs::remove_file(&full).map_err(|e| io(&full, e))
-        }
-        Standing::Absent => Ok(()),
+        Standing::Entry(..) | Standing::Absent => Ok(()),
     }
 }
 
@@ -799,20 +818,40 @@ fn set_executable(_: &Path, _: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-fn write_file(dir: &Path, rel: &str, mode: Mode, id: &str) -> Result<(), VcsError> {
-    clear_for(dir, rel)?;
+fn temp_beside(full: &Path) -> PathBuf {
+    let name = full.file_name().unwrap_or_default().to_string_lossy();
+    full.with_file_name(format!(".{name}.rwv-put-back"))
+}
+
+/// The kept bytes and mode at a temporary name beside `rel`, ready to be
+/// renamed over it; the target is not touched.
+fn stage_file(dir: &Path, rel: &str, mode: Mode, id: &str) -> Result<PathBuf, VcsError> {
     let full = dir.join(rel);
-    let io = |e| VcsError::io(format!("failed to write {}", full.display()), e);
+    let temp = temp_beside(&full);
+    let io = |e| VcsError::io(format!("failed to write {}", temp.display()), e);
     if let Some(parent) = full.parent() {
         std::fs::create_dir_all(parent).map_err(io)?;
     }
+    match std::fs::remove_file(&temp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+        _ => {}
+    }
     let bytes = git(dir, &["cat-file", "blob", id])?;
     if mode == Mode::Symlink {
-        make_link(&bytes, &full).map_err(io)
+        make_link(&bytes, &temp).map_err(io)?;
     } else {
-        std::fs::write(&full, &bytes).map_err(io)?;
-        set_executable(&full, mode == Mode::Executable).map_err(io)
+        std::fs::write(&temp, &bytes).map_err(io)?;
+        set_executable(&temp, mode == Mode::Executable).map_err(io)?;
     }
+    Ok(temp)
+}
+
+fn write_file(dir: &Path, rel: &str, mode: Mode, id: &str) -> Result<(), VcsError> {
+    clear_obstacle(dir, rel)?;
+    let temp = stage_file(dir, rel, mode, id)?;
+    let full = dir.join(rel);
+    std::fs::rename(&temp, &full)
+        .map_err(|e| VcsError::io(format!("failed to write {}", full.display()), e))
 }
 
 /// Restore each kept file and index entry of `entry` that does not already
@@ -1314,5 +1353,87 @@ mod tests {
             put_back(d, "absent", "e13"),
             Err(PutBackError::Vcs(_))
         ));
+    }
+
+    #[test]
+    fn a_staged_removal_is_kept_and_put_back_as_a_removal() {
+        let tmp = repo();
+        let d = tmp.path();
+        git_ok(d, &["rm", "--cached", "-q", "tracked"]);
+        let before = index_state(d);
+        let status = git_ok(d, &["status", "--porcelain"]);
+        let reset = Expected {
+            index: vec![("tracked".to_owned(), tracked_at_head(d))],
+            files: Vec::new(),
+        };
+        let got = capture(d, "main", Some(&head(d)), "e14", &reset).unwrap();
+        assert_eq!(got.index, vec!["tracked".to_owned()]);
+        git_ok(d, &["reset", "-q"]);
+        put_back_ok(d, "e14");
+        assert_eq!(index_state(d), before);
+        assert_eq!(git_ok(d, &["status", "--porcelain"]), status);
+        put_back_ok(d, "e14");
+    }
+
+    #[test]
+    fn a_staged_removal_with_another_file_in_its_place_is_kept_and_refused_if_restaged() {
+        let tmp = repo();
+        let d = tmp.path();
+        git_ok(d, &["rm", "--cached", "-q", "tracked"]);
+        std::fs::write(d.join("tracked"), "a different file\n").unwrap();
+        let reset = Expected {
+            index: vec![("tracked".to_owned(), tracked_at_head(d))],
+            files: Vec::new(),
+        };
+        let got = capture(d, "main", Some(&head(d)), "e15", &reset).unwrap();
+        assert_eq!(got.index, vec!["tracked".to_owned()]);
+        git_ok(d, &["reset", "-q"]);
+        put_back_ok(d, "e15");
+        assert!(!index_state(d).contains("tracked"));
+
+        git_ok(d, &["reset", "-q"]);
+        git_ok(d, &["add", "tracked"]);
+        let before = index_state(d);
+        let Err(PutBackError::Changed(paths)) = put_back(d, "main", "e15") else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(paths[0].path, "tracked");
+        assert_eq!(index_state(d), before);
+    }
+
+    #[test]
+    fn a_put_back_stopped_between_its_files_finishes_when_run_again() {
+        let tmp = repo();
+        let d = tmp.path();
+        std::fs::write(d.join("a"), "kept a").unwrap();
+        std::fs::write(d.join("b"), "kept b").unwrap();
+        let (left_a, left_b) = (blob(d, b"verb a"), blob(d, b"verb b"));
+        let left = |id| Leave::Blob {
+            mode: Mode::Regular,
+            id,
+        };
+        let expected = Expected {
+            files: vec![
+                ("a".to_owned(), left(left_a)),
+                ("b".to_owned(), left(left_b)),
+            ],
+            index: Vec::new(),
+        };
+        capture(d, "main", Some(&head(d)), "e16", &expected).unwrap();
+        std::fs::write(d.join("a"), "verb a").unwrap();
+        std::fs::write(d.join("b"), "verb b").unwrap();
+
+        let saved = read_saved(d, "main", "e16").unwrap();
+        let (mode, id) = &saved.files["a"];
+        write_file(d, "a", *mode, id).unwrap();
+        let (mode, id) = &saved.files["b"];
+        let staged = stage_file(d, "b", *mode, id).unwrap();
+        assert!(staged.exists());
+        assert_eq!(std::fs::read(d.join("b")).unwrap(), b"verb b");
+
+        put_back_ok(d, "e16");
+        assert_eq!(std::fs::read(d.join("a")).unwrap(), b"kept a");
+        assert_eq!(std::fs::read(d.join("b")).unwrap(), b"kept b");
+        assert!(!staged.exists());
     }
 }
