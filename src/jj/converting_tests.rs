@@ -457,6 +457,121 @@ fn what_a_users_own_jj_stored_or_wrote_unconverted_is_repaired_once() {
     assert_eq!(repo.read("f.crlf"), as_stored);
 }
 
+/// Another process that opens a session on `dir`, held at a pause point.
+#[cfg(feature = "test-pause")]
+struct Opening {
+    process: std::process::Child,
+    handshake: PathBuf,
+    _driver: std::fs::File,
+}
+
+#[cfg(feature = "test-pause")]
+const OPENED_BY_ANOTHER: &str = "RWV_TEST_SESSION_DIR";
+
+#[cfg(feature = "test-pause")]
+impl Opening {
+    /// Runs the test `name` again in a process of its own, for the part of it
+    /// that [`Opening::is_this_process`] guards.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test acting as the process that holds the lock another rwv meets"
+    )]
+    fn held_at(point: &str, repo: &Repo, name: &str) -> Self {
+        let handshake = repo.tmp.path().join("handshake");
+        std::fs::create_dir(&handshake).unwrap();
+        let driver = std::fs::File::create(handshake.join("driver")).unwrap();
+        driver.lock().unwrap();
+        let mut process = crate::test_env::command(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("jj::converting_tests::{name}")])
+            .env(OPENED_BY_ANOTHER, &repo.dir)
+            .env("RWV_TEST_PAUSE", format!("{point}@{}", handshake.display()))
+            .spawn()
+            .unwrap();
+        while !handshake.join("paused").exists() {
+            assert_eq!(process.try_wait().unwrap(), None, "never came to {point}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Self {
+            process,
+            handshake,
+            _driver: driver,
+        }
+    }
+
+    fn is_this_process() -> bool {
+        let Some(dir) = std::env::var_os(OPENED_BY_ANOTHER) else {
+            return false;
+        };
+        Session::open(Path::new(&dir)).unwrap();
+        true
+    }
+
+    fn kill(mut self) {
+        self.process.kill().unwrap();
+        self.process.wait().unwrap();
+    }
+
+    fn go_on(mut self) {
+        std::fs::write(self.handshake.join("release"), "").unwrap();
+        assert!(self.process.wait().unwrap().success());
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
+    if Opening::is_this_process() {
+        return;
+    }
+    for point in [
+        "repair-file-staged",
+        "repair-file-replaced",
+        "repair-index-told",
+    ] {
+        let repo = Repo::new(&[], ATTRIBUTES);
+        repo.go(&repo.one);
+        repo.users_jj().new_on(&repo.two);
+        assert_eq!(repo.git_status(), "", "{point}");
+        let name = "a_repair_killed_at_any_point_is_finished_by_the_next_open";
+        Opening::held_at(point, &repo, name).kill();
+        assert_eq!(
+            repo.read("f.lfs").starts_with(b"pointer "),
+            point != "repair-index-told"
+        );
+
+        Session::open(&repo.dir).unwrap();
+
+        repo.assert_holds("two");
+        assert_eq!(repo.users_jj().st(), [""; 0], "{point}");
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn an_edit_made_as_a_file_is_repaired_stays_one_to_git() {
+    if Opening::is_this_process() {
+        return;
+    }
+    let repo = Repo::new(&[], ATTRIBUTES);
+    repo.go(&repo.one);
+    repo.users_jj().new_on(&repo.two);
+    let as_jj_left_it = std::fs::File::open(repo.dir.join("f.crlf")).unwrap();
+
+    let name = "an_edit_made_as_a_file_is_repaired_stays_one_to_git";
+    let repairing = Opening::held_at("repair-file-replaced", &repo, name);
+    assert_eq!(repo.read("f.crlf"), b"first\r\ntwo\r\n");
+    assert_eq!(
+        std::io::read_to_string(as_jj_left_it).unwrap(),
+        "first\ntwo\n",
+        "the file is replaced, not written over"
+    );
+    std::fs::write(repo.dir.join("f.crlf"), "first\r\nTWO\r\n").unwrap();
+    repairing.go_on();
+
+    assert_eq!(repo.git_status(), " M f.crlf");
+    assert_eq!(repo.read("f.crlf"), b"first\r\nTWO\r\n");
+}
+
 #[test]
 fn each_utf_encoding_reads_and_writes_the_files_git_does() {
     let repo = Repo::new(&[], ATTRIBUTES);

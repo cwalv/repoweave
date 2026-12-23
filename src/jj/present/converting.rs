@@ -46,9 +46,25 @@ pub(in crate::jj) const OPERATOR: &str = "rwv";
 
 const READY: &str = "rwv-converted";
 
-/// jj reads a file again that is no older, in milliseconds, than its record of
-/// the files, and the `jj` command would then store it unconverted.
-const SETTLED: Duration = Duration::from_millis(2);
+/// Wait until what is written next in the checkout `dir` is dated a later
+/// millisecond than every file written so far. jj reads a file again that is
+/// no older, in milliseconds, than its record of the files, and the `jj`
+/// command would then store it unconverted. A filesystem's clock may step by
+/// more than a millisecond, so it is asked.
+fn let_the_clock_step(dir: &Path) -> std::io::Result<()> {
+    let probe = dir.join(".jj").join("rwv-clock");
+    let now = || -> std::io::Result<u128> {
+        std::fs::write(&probe, "")?;
+        let written = std::fs::metadata(&probe)?.modified()?;
+        let since = written.duration_since(SystemTime::UNIX_EPOCH);
+        Ok(since.unwrap_or_default().as_millis())
+    };
+    let last = now()?;
+    while now()? == last {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::fs::remove_file(&probe)
+}
 
 type Later<'t, T> = Pin<Box<dyn Future<Output = T> + Send + 't>>;
 type Boxed = Box<dyn std::error::Error + Send + Sync>;
@@ -643,7 +659,9 @@ impl LockedCopy {
         let stats = stats?;
         self.at = to.tree();
         self.convert_conflicts(&mut conversion).map_err(other)?;
-        std::thread::sleep(SETTLED);
+        let_the_clock_step(&below.dir)
+            .or_failed("date the files")
+            .map_err(other)?;
         Ok(stats)
     }
 }
@@ -810,7 +828,8 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
         return Ok(false);
     }
     let git = crate::jj::gix_at(dir)?;
-    let mut converter = Converter::of_checkout(&git)?;
+    let index = index::open(&git)?;
+    let mut converter = Converter::beside(&git, &index)?;
     let tree = ws.working_copy().tree().or_failed(WHAT)?.clone();
     let holding = below(ws)?.holding(&tree);
     let mut rewritten = Vec::new();
@@ -821,8 +840,22 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
             continue;
         }
         let what = format!("write {path} as git does");
+        let seen = filters::stat_of(&at);
         let file = std::fs::read(&at).or_failed(&what)?;
-        if file != index::text(&git, id)? {
+        let stored = index::text(&git, id)?;
+        if file != stored {
+            // A repair killed before the index was told leaves such an entry.
+            let of_another_size = index
+                .entry_by_path(BStr::new(&path))
+                .is_some_and(|entry| seen.is_some_and(|seen| seen.size != entry.stat.size));
+            if of_another_size
+                && converter
+                    .to_git(&path, &mut &file[..])
+                    .is_ok_and(|now| now == stored)
+            {
+                let stands = filters::stat_of(&at).filter(|now| seen == Some(*now));
+                rewritten.push((path, id, stands.unwrap_or_default()));
+            }
             continue;
         }
         let is_what_git_stores = converter
@@ -836,7 +869,9 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
                 let mode = std::fs::metadata(&at).or_failed(&what)?.permissions();
                 std::fs::set_permissions(&whole, mode).or_failed(&what)?;
                 let wrote = filters::stat_of(&whole);
+                crate::test_pause::point("repair-file-staged");
                 std::fs::rename(&whole, &at).or_failed(&what)?;
+                crate::test_pause::point("repair-file-replaced");
                 let stands = filters::stat_of(&at).filter(|now| {
                     wrote.is_some_and(|wrote| {
                         (wrote.mtime, wrote.size, wrote.ino) == (now.mtime, now.size, now.ino)
@@ -847,6 +882,7 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
         }
     }
     tell_the_index(&git, &rewritten)?;
+    crate::test_pause::point("repair-index-told");
     let mut locked = ws
         .start_working_copy_mutation()
         .block_on()

@@ -3783,6 +3783,27 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "as retire.",
     },
     Row {
+        point: "repair-file-replaced",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only on the jj engine, where a user's own jj wrote or stored files unconverted: src/jj/converting_tests.rs kills it here and opens the checkout again.",
+    },
+    Row {
+        point: "repair-file-staged",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "as repair-file-replaced.",
+    },
+    Row {
+        point: "repair-index-told",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "as repair-file-replaced.",
+    },
+    Row {
         point: "restorebackup-files",
         cells: &[],
         same_as: &[],
