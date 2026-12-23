@@ -375,6 +375,167 @@ fn a_staged_change_of_case_stays_staged_through_a_landing() {
     assert_eq!(repo.status(), "R  foo -> Foo");
 }
 
+impl Repo {
+    /// The files as they stand where `shadowed` has none of its own on a disk
+    /// that folds case.
+    fn holds_but(&self, shadowed: &str, files: Tree) {
+        let written: Vec<_> = files
+            .iter()
+            .copied()
+            .filter(|(path, _)| !(self.folds && *path == shadowed))
+            .collect();
+        self.holds(&written);
+    }
+
+    /// No edit is read, though git calls a path without a file changed.
+    fn is_settled(&self, n: usize) {
+        self.stands_on(n);
+        assert_eq!(self.edited(), Vec::<String>::new());
+        self.jj_is_clean();
+        if !self.folds {
+            assert_eq!(self.status(), "");
+        }
+    }
+}
+
+#[test]
+fn of_two_paths_that_are_one_file_one_is_written_and_no_later_commit_is_refused() {
+    let repo = Repo::new(&[
+        &[("keep", "k")],
+        &[("Foo", "upper"), ("foo", "lower"), ("keep", "k")],
+        &[("Foo", "upper"), ("foo", "lower 2"), ("keep", "l")],
+        &[("Foo", "upper 2"), ("foo", "lower 2"), ("keep", "l")],
+        &[("foo", "lower 2"), ("keep", "l")],
+        &[("Foo", "upper 3"), ("foo", "lower 2"), ("keep", "l")],
+        &[("Foo", "upper 3"), ("keep", "l")],
+    ]);
+    repo.advance(1).unwrap();
+    repo.holds_but("foo", &[("Foo", "upper"), ("foo", "lower"), ("keep", "k")]);
+    repo.is_settled(1);
+    repo.advance(2).unwrap();
+    repo.holds_but(
+        "foo",
+        &[("Foo", "upper"), ("foo", "lower 2"), ("keep", "l")],
+    );
+    repo.is_settled(2);
+    repo.advance(3).unwrap();
+    repo.holds_but(
+        "foo",
+        &[("Foo", "upper 2"), ("foo", "lower 2"), ("keep", "l")],
+    );
+    repo.is_settled(3);
+    repo.advance(4).unwrap();
+    repo.holds(&[("foo", "lower 2"), ("keep", "l")]);
+    repo.is_clean(4);
+    repo.advance(5).unwrap();
+    repo.holds_but(
+        "Foo",
+        &[("Foo", "upper 3"), ("foo", "lower 2"), ("keep", "l")],
+    );
+    repo.is_settled(5);
+    repo.advance(6).unwrap();
+    repo.holds(&[("Foo", "upper 3"), ("keep", "l")]);
+    repo.is_clean(6);
+}
+
+#[test]
+fn an_edit_of_the_one_file_outlives_a_commit_to_the_path_without_one() {
+    let repo = Repo::new(&[
+        &[("keep", "k")],
+        &[("Foo", "upper"), ("foo", "lower")],
+        &[("Foo", "upper"), ("foo", "lower 2")],
+        &[("Foo", "upper 2"), ("foo", "lower 2")],
+    ]);
+    repo.advance(1).unwrap();
+    repo.write("Foo", "mine");
+    assert_eq!(repo.edited(), ["Foo"]);
+    repo.advance(2).unwrap();
+    repo.stands_on(2);
+    repo.holds_but("foo", &[("Foo", "mine"), ("foo", "lower 2")]);
+    assert_eq!(repo.edited(), ["Foo"]);
+    assert_eq!(
+        held(repo.advance(3)),
+        [("Foo".to_owned(), HeldWhy::EditedAndMoved)]
+    );
+    repo.holds_but("foo", &[("Foo", "mine"), ("foo", "lower 2")]);
+}
+
+#[test]
+fn paths_whose_directories_are_one_here_hold_the_text_of_the_one_the_disk_spells() {
+    let repo = Repo::new(&[
+        &[("dir/a", "a")],
+        &[("Dir/p", "upper"), ("dir/a", "a"), ("dir/p", "lower")],
+        &[("Dir/p", "upper 2"), ("dir/a", "a"), ("dir/p", "lower")],
+    ]);
+    repo.advance(1).unwrap();
+    repo.holds_but(
+        "Dir/p",
+        &[("Dir/p", "upper"), ("dir/a", "a"), ("dir/p", "lower")],
+    );
+    repo.is_settled(1);
+    repo.advance(2).unwrap();
+    repo.holds_but(
+        "Dir/p",
+        &[("Dir/p", "upper 2"), ("dir/a", "a"), ("dir/p", "lower")],
+    );
+    repo.is_settled(2);
+}
+
+#[test]
+fn a_file_added_beside_one_the_disk_spells_as_the_new_path_takes_its_place() {
+    let repo = Repo::new(&[&[("foo", "lower")], &[("Foo", "upper"), ("foo", "lower")]]);
+    if !repo.folds {
+        crate::report_skip("this disk tells the spellings apart");
+        return;
+    }
+    repo.respell("foo", "Foo");
+    repo.advance(1).unwrap();
+    repo.holds(&[("Foo", "upper")]);
+    repo.is_settled(1);
+}
+
+#[test]
+fn an_edit_of_a_file_the_disk_spells_as_an_added_path_holds_the_commit() {
+    let repo = Repo::new(&[&[("foo", "lower")], &[("Foo", "upper"), ("foo", "lower")]]);
+    if !repo.folds {
+        crate::report_skip("this disk tells the spellings apart");
+        return;
+    }
+    repo.respell("foo", "Foo");
+    repo.write("Foo", "mine");
+    assert_eq!(
+        held(repo.advance(1)),
+        [("Foo".to_owned(), HeldWhy::InTheWay)]
+    );
+    repo.stands_on(0);
+    repo.holds(&[("Foo", "mine")]);
+}
+
+#[test]
+fn a_file_and_a_directory_that_are_one_name_here_do_not_fail_the_move() {
+    let repo = Repo::new(&[
+        &[("keep", "k")],
+        &[("Foo", "file"), ("foo/x", "inside"), ("keep", "k")],
+        &[("foo/x", "inside"), ("keep", "k")],
+        &[("Foo", "file 2"), ("foo/x", "inside"), ("keep", "k")],
+    ]);
+    repo.advance(1).unwrap();
+    repo.holds_but(
+        "foo/x",
+        &[("Foo", "file"), ("foo/x", "inside"), ("keep", "k")],
+    );
+    repo.is_settled(1);
+    repo.advance(2).unwrap();
+    repo.holds(&[("foo/x", "inside"), ("keep", "k")]);
+    repo.is_clean(2);
+    repo.advance(3).unwrap();
+    repo.holds_but(
+        "Foo",
+        &[("Foo", "file 2"), ("foo/x", "inside"), ("keep", "k")],
+    );
+    repo.is_settled(3);
+}
+
 #[test]
 fn nothing_behind_a_tracked_link_is_in_the_way() {
     let repo = Repo::new(&[&[("d", "->../outside")], &[("d/x", "inside")]]);
@@ -469,6 +630,75 @@ fn a_repository_that_tracks_a_name_of_jjs_own_is_refused_at_open() {
         assert!(format!("{refused:#}").contains(name), "{refused:#}");
         assert!(!repo.dir.join(".jj").exists());
     }
+}
+
+#[test]
+fn a_branch_that_moved_under_the_checkout_brings_changes_of_case_and_shared_files_along() {
+    let trees: [Tree; 2] = [
+        &[
+            ("foo", "1"),
+            ("keep", "k"),
+            ("Pair", "upper"),
+            ("pair", "lower"),
+        ],
+        &[
+            ("Foo", "2"),
+            ("keep", "l"),
+            ("Pair", "upper"),
+            ("pair", "lower 2"),
+        ],
+    ];
+    for edits in [EditsPolicy::Refuse, EditsPolicy::Carry] {
+        let repo = Repo::new(&[&[("keep", "k")], trees[0], trees[1]]);
+        repo.advance(1).unwrap();
+        repo.is_settled(1);
+        repo.refresh_with(2, edits).unwrap();
+        repo.holds_but("pair", trees[1]);
+        repo.is_settled(2);
+    }
+}
+
+#[test]
+fn edits_carried_over_a_move_leave_the_file_two_paths_share_to_the_one_it_is() {
+    let repo = Repo::new(&[
+        &[("keep", "k")],
+        &[
+            ("Pair", "upper"),
+            ("foo", "1"),
+            ("keep", "k"),
+            ("pair", "lower"),
+        ],
+        &[
+            ("Foo", "1"),
+            ("Pair", "upper"),
+            ("keep", "k"),
+            ("pair", "lower 2"),
+            ("z", "z"),
+        ],
+        &[("Foo", "1"), ("Pair", "upper"), ("keep", "k"), ("z", "z")],
+    ]);
+    repo.advance(1).unwrap();
+    repo.write("keep", "mine");
+    repo.refresh_with(2, EditsPolicy::Carry).unwrap();
+    repo.holds_but(
+        "pair",
+        &[
+            ("Foo", "1"),
+            ("Pair", "upper"),
+            ("keep", "mine"),
+            ("pair", "lower 2"),
+            ("z", "z"),
+        ],
+    );
+    assert_eq!(repo.edited(), ["keep"]);
+    repo.refresh_with(3, EditsPolicy::Carry).unwrap();
+    repo.holds(&[
+        ("Foo", "1"),
+        ("Pair", "upper"),
+        ("keep", "mine"),
+        ("z", "z"),
+    ]);
+    assert_eq!(repo.edited(), ["keep"]);
 }
 
 #[test]

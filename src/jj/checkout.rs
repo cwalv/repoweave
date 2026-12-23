@@ -278,6 +278,7 @@ fn path_standings(
             .map(|e| e.path.clone()),
     );
     let top = repo.workdir().expect("a checkout has files");
+    let names = Names::new(top, staged.keys());
     paths
         .into_iter()
         .map(|path| {
@@ -290,12 +291,18 @@ fn path_standings(
                     Holds::Other
                 }
             };
-            let file = index::stored(repo, &state, &path)?;
+            let shadowed = names.is_shadowed(&path);
+            let file = match shadowed {
+                true => staged.get(&path).copied(),
+                false => index::stored(repo, &state, &path)?,
+            };
             Ok(PathStanding {
                 moved: moved.contains(&path),
                 index: holds(staged.get(&path)),
                 file: holds(file.as_ref()),
-                compared: staged.contains_key(&path) || top.join(&path).symlink_metadata().is_err(),
+                compared: shadowed
+                    || staged.contains_key(&path)
+                    || top.join(&path).symlink_metadata().is_err(),
                 path,
             })
         })

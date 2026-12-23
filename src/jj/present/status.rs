@@ -2,6 +2,7 @@
 //! against staged, untracked files, unmerged paths and why.
 
 use super::filters::Converter;
+use super::names::Names;
 use super::{index, sparse};
 use crate::jj::{failed, OrFailed};
 use crate::vcs::{CommitId, ConflictKind, Edit, EditKind, NotCompared, UncomparedPaths, VcsError};
@@ -56,9 +57,17 @@ pub(in crate::jj) fn edits(
         }
     }
     let mut untracked = Vec::new();
-    for (path, way) in files_against_index(repo, &state)? {
+    let against_index = files_against_index(repo, &state)?;
+    let top = repo.workdir().expect("a checkout has files");
+    let names = against_index
+        .iter()
+        .any(|(_, way)| way.is_some())
+        .then(|| Names::new(top, staged.keys()));
+    let shadowed = |path: &str| names.as_ref().is_some_and(|names| names.is_shadowed(path));
+    for (path, way) in against_index {
         match way {
             None => untracked.push(path),
+            Some(_) if shadowed(&path) => {}
             Some(way) if !unmerged.contains_key(&path) => {
                 let file = &mut found.entry(path).or_default().file;
                 *file = file.or(Some(way));

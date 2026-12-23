@@ -342,6 +342,9 @@ struct Below {
     store: Arc<Store>,
     now: Arc<Mutex<Option<Conversion>>>,
     ready: Arc<Mutex<Ready>>,
+    /// The paths of the tree the files hold that have no file of their own, as
+    /// the last snapshot or move left them.
+    shadowed: Arc<Mutex<BTreeSet<String>>>,
     dir: PathBuf,
 }
 
@@ -387,6 +390,7 @@ impl Below {
             store,
             now,
             ready,
+            shadowed: Arc::default(),
             dir: dir.to_owned(),
         })
     }
@@ -422,6 +426,7 @@ impl Below {
         if !modes::are_ignored(&git) {
             return Ok(());
         }
+        let shadowed = lock(&self.shadowed);
         let mut moved = from.diff(to, &EverythingMatcher);
         while let Some(entry) = moved.next().block_on() {
             let path = entry.path.as_internal_file_string();
@@ -429,7 +434,7 @@ impl Below {
             let Some(TreeValue::File { executable, .. }) = after.as_normal() else {
                 continue;
             };
-            if stands_in(&self.dir, path) {
+            if stands_in(&self.dir, path) && !shadowed.contains(path) {
                 modes::set(&git, &self.dir.join(path), *executable)
                     .or_failed(&format!("write {path}"))?;
             }

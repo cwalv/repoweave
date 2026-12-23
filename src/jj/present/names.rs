@@ -140,6 +140,15 @@ impl<'a> Names<'a> {
         }
     }
 
+    pub(in crate::jj) fn is_spelled(&self, path: &str) -> bool {
+        self.disk.spelled(path).as_deref() == Some(path)
+    }
+
+    /// Whether what stands at `path` is another tracked path's.
+    pub(in crate::jj) fn is_shadowed(&self, path: &str) -> bool {
+        self.owner(path).is_some_and(|owner| owner != path)
+    }
+
     /// The files at or below `path`, or above it, that are no tracked path's.
     pub(in crate::jj) fn strangers(&self, path: &str) -> Vec<String> {
         let Some(at) = self.disk.spelled(path) else {

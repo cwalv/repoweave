@@ -3,7 +3,7 @@
 //! skips a file it is to write where another stands, though the same move
 //! takes that one away.
 
-use super::{Below, LockedCopy};
+use super::{lock, Below, LockedCopy};
 use crate::jj::present::index;
 use crate::jj::present::names::{occupied, Names};
 use crate::jj::OrFailed;
@@ -101,12 +101,23 @@ fn both(first: &CheckoutStats, second: &CheckoutStats) -> CheckoutStats {
     }
 }
 
+/// Which of the tree's paths have no file of their own, and which of the rest
+/// may hold the text of one of those.
+#[derive(Default)]
+struct Shared {
+    shadowed: BTreeSet<String>,
+    unsure: BTreeSet<String>,
+}
+
 impl LockedCopy {
     /// `found`, a snapshot's tree, with each path the index names that jj
-    /// missed only for how the disk spells it.
+    /// missed only for how the disk spells it. One that is another path's file
+    /// here stays as it was.
     pub(super) fn read_respelled(&self, found: MergedTree) -> Result<MergedTree, VcsError> {
         let top = &self.below.dir;
         let was = self.below.in_real(&self.at);
+        let mut shadowed = lock(&self.below.shadowed);
+        shadowed.clear();
         let mut missed = gained(&found, &was)?;
         missed.retain(|path| occupied(top, path));
         if missed.is_empty() {
@@ -122,23 +133,26 @@ impl LockedCopy {
         let names = Names::new(top, &named);
         let mut read = MergedTreeBuilder::new(found);
         for path in missed.into_iter().filter(|path| named.contains(path)) {
-            if names.owner(&path) != Some(path.as_str()) {
+            let Some(owner) = names.owner(&path) else {
                 continue;
-            }
+            };
             let at = in_jj(&path)?;
             let before = was.path_value(&at).block_on().or_failed("read a tree")?;
-            let value = match before.is_resolved() {
+            let value = match owner == path && before.is_resolved() {
                 true => index::stored(&git, &index, &path)?.and_then(value_of),
                 false => None,
             };
             read.set_or_remove_merge(at, value.map_or(before, Merge::normal))
                 .or_failed("snapshot the files")?;
+            if owner != path {
+                shadowed.insert(path);
+            }
         }
         read.write_tree().block_on().or_failed("snapshot the files")
     }
 
     /// Bring the files to `to`: what the move takes away goes before what it
-    /// adds.
+    /// adds, and of paths that are one file here, one is written.
     pub(super) async fn write_files(
         &mut self,
         to: &Commit,
@@ -146,15 +160,54 @@ impl LockedCopy {
         let below = self.below.clone();
         let top = &below.dir;
         let tree = to.tree();
-        let mut waits = gained(&self.at, &tree).map_err(not_written)?;
-        waits.retain(|path| occupied(top, path));
-        if waits.is_empty() {
-            return self.inner.check_out(to).await;
+        let had_no_file = std::mem::take(&mut *lock(&below.shadowed));
+        let from = without(&self.at, &had_no_file).map_err(not_written)?;
+        if !had_no_file.is_empty() {
+            self.stand_on(&from).await?;
         }
-        let rest = without(&tree, &waits).map_err(not_written)?;
-        let first = self.inner.check_out(&below.holding(&rest)).await?;
-        below.make_way(&waits, &rest, &tree).map_err(not_written)?;
-        Ok(both(&first, &self.inner.check_out(to).await?))
+        let gained = gained(&from, &tree).map_err(not_written)?;
+        let mut waits = gained.clone();
+        waits.retain(|path| occupied(top, path));
+        let mut stats = match waits.is_empty() {
+            true => self.inner.check_out(to).await?,
+            false => {
+                let rest = without(&tree, &waits).map_err(not_written)?;
+                let first = self.inner.check_out(&below.holding(&rest)).await?;
+                below.make_way(&waits, &rest, &tree).map_err(not_written)?;
+                both(&first, &self.inner.check_out(to).await?)
+            }
+        };
+        if stats.skipped_files == 0 {
+            return Ok(stats);
+        }
+        let shared = below.shared(&gained, &tree).map_err(not_written)?;
+        if !shared.unsure.is_empty() {
+            let written = without(&tree, &shared.shadowed).map_err(not_written)?;
+            let rest = without(&written, &shared.unsure).map_err(not_written)?;
+            self.stand_on(&written).await?;
+            self.inner.check_out(&below.holding(&rest)).await?;
+            let again = self.inner.check_out(&below.holding(&written)).await?;
+            stats.skipped_files += again.skipped_files;
+            self.stand_on(&tree).await?;
+        }
+        for path in shared.shadowed.difference(&had_no_file) {
+            eprintln!(
+                "warning: {}: {path} is not written: on this disk it is the file of another path \
+                 of the same commit",
+                top.display()
+            );
+        }
+        let accounted = shared.shadowed.len() as u32;
+        stats.skipped_files = stats.skipped_files.saturating_sub(accounted);
+        *lock(&below.shadowed) = shared.shadowed;
+        Ok(stats)
+    }
+
+    async fn stand_on(&mut self, tree: &MergedTree) -> Result<(), CheckoutError> {
+        self.inner
+            .reset(&self.below.holding(tree))
+            .await
+            .map_err(not_written)
     }
 }
 
@@ -193,5 +246,27 @@ impl Below {
             }
         }
         Ok(())
+    }
+
+    /// How the paths of `tree` share the files that stand, looked for at those
+    /// just `gained`.
+    fn shared(&self, gained: &[String], tree: &MergedTree) -> Result<Shared, VcsError> {
+        let paths = paths_of(tree)?;
+        let names = Names::new(&self.dir, &paths);
+        let mut shared = Shared::default();
+        for path in gained {
+            let Some(owner) = names.owner(path) else {
+                continue;
+            };
+            let sharing = names.sharing(path);
+            let others = sharing.iter().copied().chain([path.as_str()]);
+            shared
+                .shadowed
+                .extend(others.filter(|other| *other != owner).map(str::to_owned));
+            if sharing.len() > 1 && gained.iter().any(|gained| gained == owner) {
+                shared.unsure.insert(owner.to_owned());
+            }
+        }
+        Ok(shared)
     }
 }

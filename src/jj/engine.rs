@@ -619,7 +619,7 @@ impl Session {
                     &split(&self.git, &files.tree(), self.repo.as_ref())?.0,
                 ),
                 Some(stop) => {
-                    super::checkout::leave(&self.git, &self.dir, &stop.left)?;
+                    super::checkout::leave(&self.git, &self.dir, stop)?;
                     let merged = index::entries_of_tree(&self.git, stop.tree)?;
                     index::reset_unmerged(&self.git, &merged, &stop.stages)
                 }
@@ -702,7 +702,13 @@ impl Session {
             if index::stored(&self.git, &state, path)?.as_ref() == gains.get(path) {
                 continue;
             }
-            if !names.strangers(path).is_empty() {
+            let mut stands = !names.strangers(path).is_empty();
+            // The path is to take the file of another that stays, whose edit nothing would hold.
+            if let Some(other) = names.owner(path).filter(|other| gains.contains_key(*other)) {
+                stands |= names.is_spelled(path)
+                    && index::stored(&self.git, &state, other)?.as_ref() != have.get(other);
+            }
+            if stands {
                 held.push(Held {
                     path: path.clone(),
                     why: HeldWhy::InTheWay,
