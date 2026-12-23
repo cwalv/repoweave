@@ -10532,14 +10532,9 @@ pub(crate) fn what_waits(dir: &Path, view: &crate::vcs::CheckoutView) -> Option<
                 "{}: an rwv write{} was cut short there; {}",
                 dir.display(),
                 restore.unwrap_or_default(),
-                match (&left.failed, left.put_back) {
-                    (Some(failed), _) => format!(
-                        "it can be neither finished nor put back ({}), and `{}` gives it up",
-                        failed.vcs_said,
-                        crate::workspace::rwv_line_for(dir, "doctor --fix --abandon-interrupted")
-                    ),
-                    (None, true) => "the next verb that writes there puts it back first".to_owned(),
-                    (None, false) => "the next verb that writes there finishes it first".to_owned(),
+                match left.put_back {
+                    true => "the next verb that writes there puts it back first",
+                    false => "the next verb that writes there finishes it first",
                 }
             )
         }

@@ -7,20 +7,18 @@
 //! and only refs, HEAD and jj's operation are left: a kill there is finished by
 //! whoever next opens the store, and a failure is still put back.
 //!
-//! What a write replaces is set aside whole before the note is written, so a
-//! file set aside that is not there is one that was lost.
+//! What a write replaces is set aside whole before the note is written.
 
 use super::change::{CheckoutChange, Edits, Stop, StoreChange};
 use super::engine::Session;
 use super::hold::{self, Hold, Made};
 use super::present::head::{self, RefMove};
 use super::present::{index, stops};
-use super::{gix_at, oid, recording, records, OrFailed};
+use super::{gix_at, recording, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::{
-    CommitId, Interrupted, On, Operation, RecordKey, RestorePointMark, StepFailed, StoreId,
-    VcsError,
+    CommitId, Interrupted, On, Operation, RecordKey, RestorePointMark, StoreId, VcsError,
 };
 use gix::index::entry::Mode;
 use serde::{Deserialize, Serialize};
@@ -337,29 +335,6 @@ impl Was {
         brought != self.brought && !by_the_write
     }
 
-    /// Refuse where a file set aside does not open.
-    fn aside_reads(&self) -> Result<(), VcsError> {
-        let files = self.files.iter().enumerate().filter(|(_, f)| f.had);
-        let index = self.aside().join("index");
-        files
-            .map(|(n, file)| (self.old(n), format!("{} as it was", file.path)))
-            .chain(
-                self.had_index
-                    .then(|| (index, "the index as it was".to_owned())),
-            )
-            .chain([(
-                self.aside().join("private/HEAD"),
-                "HEAD as it was".to_owned(),
-            )])
-            .try_for_each(|(at, what)| {
-                let opened = match at.symlink_metadata() {
-                    Ok(meta) if meta.is_symlink() => Ok(()),
-                    _ => std::fs::File::open(&at).map(drop),
-                };
-                opened.or_failed(&format!("read {what} in {}", at.display()))
-            })
-    }
-
     /// Whether the file at `file`'s path is what the write put there, whole or
     /// in part, and not something of the user's.
     fn is_ours(
@@ -439,10 +414,11 @@ impl Was {
         }
         for (n, file) in self.files.iter().enumerate().filter(|(_, f)| f.had) {
             let (at, old) = (self.dir.join(&file.path), self.old(n));
+            let what = format!("put {} back", at.display());
+            old.symlink_metadata().or_failed(&what)?;
             if same_file(&at, &old) || !self.is_ours(&git, &mut files, file, any)? {
                 continue;
             }
-            let what = format!("put {} back", at.display());
             remove_any(&at).or_failed(&what)?;
             if let Some(above) = at.parent() {
                 std::fs::create_dir_all(above).or_failed(&what)?;
@@ -530,9 +506,6 @@ fn put_back(hold: &Hold, note: &mut Note) -> Result<(), VcsError> {
         .filter(|((was, change), lock)| !was.moved_on(lock, change))
         .map(|(checkout, _)| checkout)
         .collect();
-    for (was, _) in &checkouts {
-        was.aside_reads()?;
-    }
     for (was, change) in &checkouts {
         was.put_files_back(change.stop == Stop::Begins)?;
         was.put_state_back()?;
@@ -610,8 +583,6 @@ pub(super) fn enter(repo: &gix::Repository) -> Result<Hold, VcsError> {
 pub(super) struct Left {
     note: Note,
     finishes: bool,
-    /// Why it can be neither, where it cannot.
-    stuck: Option<String>,
 }
 
 /// What [`recover`] has to settle in the store at `common_dir`, for a verb that
@@ -624,17 +595,8 @@ pub(super) fn left(common_dir: &Path) -> Result<Option<Left>, VcsError> {
     let Some(note) = read.map_err(|e| stuck(common_dir, None, &e))? else {
         return Ok(None);
     };
-    let finishes = finishes(common_dir, &note);
-    let stuck = match &finishes {
-        Ok(finishes) => note.can_be_settled(common_dir, *finishes).err(),
-        Err(_) => None,
-    };
-    let stuck = stuck.as_ref().or(finishes.as_ref().err());
-    Ok(Some(Left {
-        stuck: stuck.map(|e| format!("{e:#}")),
-        finishes: finishes.unwrap_or(false),
-        note,
-    }))
+    let finishes = finishes(common_dir, &note)?;
+    Ok(Some(Left { note, finishes }))
 }
 
 impl Left {
@@ -673,10 +635,7 @@ impl Left {
             key: None,
             since: since.and_then(|meta| meta.modified()).ok(),
             progress: None,
-            failed: self.stuck.clone().map(|vcs_said| StepFailed {
-                paths: Vec::new(),
-                vcs_said,
-            }),
+            failed: None,
             restoring: super::checkout::unfinished::restoring(&self.note.what),
             put_back: !self.finishes,
         };
@@ -709,13 +668,8 @@ fn settle(hold: &Hold) -> Result<(), VcsError> {
             // A checkout git is at work in is waited for, not given up.
             drop(lock_indexes(hold, note)?);
         }
-        let kept = next_given_up(common_dir);
         let (note, settled) = match read {
             Err(e) => (None, Err(e)),
-            Ok(note) if kept.exists() => {
-                let why = super::failed("give the write up", "that was cut short too");
-                (Some(note), Err(why))
-            }
             Ok(mut note) => {
                 let settled = note.settle(hold);
                 (Some(note), settled)
@@ -724,13 +678,14 @@ fn settle(hold: &Hold) -> Result<(), VcsError> {
         let shown = format!("rwv: {}", shown(common_dir, note.as_ref()));
         match settled {
             Ok(settled) => eprintln!("{shown}; {settled}"),
-            Err(e) if kept.exists() || crate::engine::gives_up_what_is_stuck() => {
-                move_aside(common_dir, note.as_ref(), &kept)?;
+            Err(e) if crate::engine::gives_up_what_is_stuck() => {
+                let kept = next_given_up(common_dir);
+                move_aside(common_dir, &kept)?;
                 eprintln!(
                     "{shown}, and can be neither finished nor put back ({e:#}). It is given up: \
                      each file, index, HEAD and branch stands as it is now, part of that write \
                      in it. The write's note and all it had set aside, each file as it was \
-                     before, are kept in {}; delete that directory once you need none of it",
+                     before and numbered as in the note, are kept in {}; delete that directory once you need none of it",
                     kept.display()
                 );
                 let moved = note_in(common_dir).move_into(&kept);
@@ -816,8 +771,7 @@ impl std::fmt::Display for Settled {
     }
 }
 
-/// Where the next write given up goes: the first directory with no note in it,
-/// which stands already where a kill cut short giving one up.
+/// Where the next write given up goes: the first directory with no note in it.
 fn next_given_up(common_dir: &Path) -> PathBuf {
     let all = common_dir.join(GIVEN_UP);
     let at = |n: u32| all.join(n.to_string());
@@ -825,32 +779,19 @@ fn next_given_up(common_dir: &Path) -> PathBuf {
     at((1..).find(|n| !taken(n)).expect("a number is free"))
 }
 
-/// Move all that was set aside to `kept`, each file to its own name: that of the
-/// checkout the store lives in to the top, a linked one's below `worktrees`.
-fn move_aside(common_dir: &Path, note: Option<&Note>, kept: &Path) -> Result<(), VcsError> {
+/// Move all that was set aside in the store's checkouts to `kept`: each one's to
+/// a directory named as its git directory is.
+fn move_aside(common_dir: &Path, kept: &Path) -> Result<(), VcsError> {
     const WHAT: &str = "keep what the write had set aside";
-    let moved = |from: &Path, to: &Path| -> Result<(), VcsError> {
-        if from.symlink_metadata().is_err() {
-            return Ok(());
-        }
-        let above = to.parent().expect("it is below the store");
-        std::fs::create_dir_all(above).or_failed(WHAT)?;
-        std::fs::rename(from, to).or_failed(WHAT)
-    };
-    let place = |git_dir: &Path| match git_dir.file_name() {
-        Some(name) if !same_place(git_dir, common_dir) => kept.join("worktrees").join(name),
-        _ => kept.to_path_buf(),
-    };
     std::fs::create_dir_all(kept).or_failed(WHAT)?;
-    for was in note.into_iter().flat_map(|note| &note.checkouts) {
-        let files = place(&was.git_dir).join("files");
-        for (n, file) in was.files.iter().enumerate().filter(|(_, f)| f.had) {
-            moved(&was.old(n), &files.join(&file.path))?;
+    for (_, git_dir) in checkouts(common_dir) {
+        let aside = git_dir.join(ASIDE);
+        if aside.exists() {
+            let name = git_dir.file_name().expect("a git directory is named");
+            std::fs::rename(aside, kept.join(name)).or_failed(WHAT)?;
         }
     }
-    let all = checkouts(common_dir).into_iter();
-    all.map(|(_, git_dir)| moved(&git_dir.join(ASIDE), &place(&git_dir).join("git")))
-        .collect()
+    Ok(())
 }
 
 /// Whether settling `note` does the rest of it, rather than put it back.
@@ -915,7 +856,6 @@ impl Note {
     /// Finish the write or put it back.
     fn settle(&mut self, hold: &Hold) -> Result<Settled, VcsError> {
         let finished = finishes(hold.common_dir(), self)?;
-        self.can_be_settled(hold.common_dir(), finished)?;
         let used = self
             .checkouts()
             .filter(|(was, change)| was.is_used_since(change));
@@ -942,24 +882,6 @@ impl Note {
 
     fn checkouts(&self) -> impl Iterator<Item = (&Was, &CheckoutChange)> {
         self.checkouts.iter().zip(&self.change.checkouts)
-    }
-
-    /// Refuse, before anything is written, where what settling it needs does
-    /// not read.
-    fn can_be_settled(&self, common_dir: &Path, finishes: bool) -> Result<(), VcsError> {
-        let mut checkouts = self
-            .checkouts()
-            .filter(|(was, change)| !was.is_gone() && !was.is_used_since(change));
-        if !finishes {
-            return checkouts.try_for_each(|(was, _)| was.aside_reads());
-        }
-        let git = gix_at(common_dir)?;
-        let refs = self.change.refs.iter().filter_map(|m| m.to.as_ref());
-        let mut all = refs.chain(checkouts.filter_map(|(_, change)| change.to.at.as_ref()));
-        all.try_for_each(|id| {
-            let found = git.find_object(oid(id)).map(drop);
-            found.or_failed(&format!("read commit {id}"))
-        })
     }
 
     pub(super) fn said(&self) -> &str {

@@ -492,6 +492,9 @@ fn a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwh
             let weave = Weave::new();
             let kept = weave.backup_of_edits();
             weave.git(&["reset", "-q", "--hard"]);
+            let taken_at = weave.git(&["rev-parse", "main"]);
+            weave.git(&["commit", "-q", "--allow-empty", "-m", "since"]);
+            let main = weave.git(&["rev-parse", "main"]);
             let from = dropped_from.map(|place| place(&weave));
             let killed = weave.spawn_restore(&[&kept, "--whole"], point).kill();
             assert!(!killed.status.success());
@@ -514,6 +517,13 @@ fn a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwh
             }
             weave.restore(&[&kept, "--whole"]);
             assert_eq!(stands(&weave), restored, "{point}");
+            let edited = "one edited\ntwo\nthree\nfour\nfive\n";
+            assert_eq!(weave.read("b.txt"), edited, "{point}");
+            assert_eq!(weave.git(&["status", "--porcelain"]), "MM a.txt\n M b.txt");
+            assert_eq!(
+                weave.git(&["rev-parse", "HEAD", "main"]),
+                format!("{taken_at}\n{main}")
+            );
             assert!(
                 !weave.alpha().join(".git").join("rwv-marker").exists(),
                 "{point}"
@@ -784,6 +794,7 @@ fn a_take_back_killed_before_or_after_its_rename_is_finished_by_running_it_again
         for dropped_from in [None, Some(Weave::here as Place), Some(Weave::seat)] {
             let weave = Weave::new();
             let name = weave.set_aside();
+            let tip = weave.git(&["rev-parse", "HEAD"]);
             let from = dropped_from.map(|place| place(&weave));
             let killed = weave.spawn_restore(&[&name, "--merge"], point).kill();
             assert!(!killed.status.success());
@@ -821,6 +832,14 @@ fn a_take_back_killed_before_or_after_its_rename_is_finished_by_running_it_again
             }
             weave.restore(&[&name, "--merge"]);
             assert_eq!(weave.read("b.txt"), edited, "{point}");
+            assert_eq!(weave.git(&["diff", "--name-only"]), "b.txt", "{point}");
+            assert_eq!(
+                weave.git(&["diff", "--cached", "--name-only"]),
+                "",
+                "{point}"
+            );
+            assert_eq!(weave.git(&["branch", "--show-current"]), "main", "{point}");
+            assert_eq!(weave.git(&["rev-parse", "main"]), tip, "{point}");
             let names = weave.backup_names();
             assert!(
                 names.contains(&renamed) && !names.contains(&name),
