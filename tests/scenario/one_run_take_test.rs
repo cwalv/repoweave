@@ -581,8 +581,11 @@ fn a_statement_that_names_no_take_refuses() {
 
 /// The seat's own `m.txt` stops the replay on `main`'s. An abort puts the
 /// take back, so the plain run refuses as it did; a continue needs the flag
-/// no more and lets the take go.
-fn stopped_aborted_then_continued(stated: &'static [&'static str]) -> Vec<Step> {
+/// no more, says again what the stopped run said, and lets the take go.
+fn stopped_aborted_then_continued(
+    stated: &'static [&'static str],
+    continue_says: &'static str,
+) -> Vec<Step> {
     let verb = stated[0];
     let mut steps = ws_on_wx();
     steps.push(wx_abandoned());
@@ -593,21 +596,30 @@ fn stopped_aborted_then_continued(stated: &'static [&'static str]) -> Vec<Step> 
         refused(&[verb]),
         stops(Step::rwv(&ww("ws"), stated)),
     ]);
-    steps.extend(resolved_then(&[verb, "--continue"]));
+    let mut resolved = resolved_then(&[verb, "--continue"]);
+    let continued = resolved.pop().expect("a resolution ends in the continue");
+    steps.extend(resolved);
+    steps.push(continued.claim(Claim::OutputContains(continue_says)));
     steps.push(holds_no_take());
     steps
 }
 
 #[test]
 fn a_sync_stated_own_stops_aborts_and_continues() {
-    let mut steps = stopped_aborted_then_continued(&["sync", "--taken-own", "proj--wx"]);
+    let mut steps = stopped_aborted_then_continued(
+        &["sync", "--taken-own", "proj--wx"],
+        "is its own now, as stated",
+    );
     steps.push(lands(&["land"]));
     green("a sync stated own, stopped", steps);
 }
 
 #[test]
 fn a_sync_stated_landed_stops_aborts_and_continues() {
-    let mut steps = stopped_aborted_then_continued(&["sync", "--taken-landed", "proj--wx"]);
+    let mut steps = stopped_aborted_then_continued(
+        &["sync", "--taken-landed", "proj--wx"],
+        "is kept in restore point proj--ws/",
+    );
     steps.extend([
         ws_holds_its_own_two_beyond_main().claim(wx_commit_is_kept()),
         lands(&["land"]),
@@ -617,7 +629,10 @@ fn a_sync_stated_landed_stops_aborts_and_continues() {
 
 #[test]
 fn a_landing_stated_own_stops_aborts_and_continues() {
-    let mut steps = stopped_aborted_then_continued(&["land", "--taken-own", "proj--wx"]);
+    let mut steps = stopped_aborted_then_continued(
+        &["land", "--taken-own", "proj--wx"],
+        "is its own now, as stated",
+    );
     steps.push(
         Step::git(&a(), Repo::App, &["log", "--format=%s", "main"])
             .claim(Claim::OutputLine("wx-app")),
@@ -683,4 +698,96 @@ fn a_take_of_a_landed_branch_after_a_merge_is_let_go_by_the_sync() {
         lands(&["land"]),
     ]);
     green("a one-run take landed after a merge", steps);
+}
+
+/// The sibling's project commit is left behind and kept, and the seat's own is
+/// carried.
+#[test]
+fn a_project_commit_taken_in_is_left_behind_once_stated_landed() {
+    let mut steps = vec![
+        Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+        create("wx"),
+        Step::commit(&ww("wx"), Repo::Proj, "wx-proj"),
+        create("ws"),
+        Step::rwv(&ww("ws"), &["sync", "--target", "proj--wx"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj]),
+        Step::commit(&ww("ws"), Repo::Proj, "ws-proj"),
+        wx_abandoned(),
+    ];
+    steps.extend(main_adds("other.txt", "main\n"));
+    steps.extend([
+        Step::rwv(&ww("ws"), &["sync"])
+            .expect(Exit::refuses(Repo::Proj, State::PinTakenForOneRun))
+            .claim(Claim::LocalStateUnchanged(ww("ws"))),
+        carries(Step::rwv_printed_exactly(&ww("ws"), SYNC_LANDED))
+            .may_strand(&[Repo::App, Repo::Proj])
+            .claim(Claim::BackedUp {
+                repo: Repo::Proj,
+                mark: "wx-proj",
+                marked: None,
+            }),
+        Step::git(&ww("ws"), Repo::Proj, &["log", "--format=%s", "main.."])
+            .claim(Claim::OutputLine("ws-proj"))
+            .claim(Claim::OutputLacks("wx-proj")),
+        holds_no_take(),
+        lands(&["land"]),
+    ]);
+    green("a project commit taken in, stated landed", steps);
+}
+
+/// The sibling was rewritten by hand: taking it in again refuses over what it
+/// no longer holds, offering neither landing it into itself nor the run that
+/// refused, and the statement carries the seat's own work onto it.
+#[test]
+fn a_rewritten_branch_taken_in_again_is_told_what_became_of_its_commits() {
+    let mut steps = ws_on_wx();
+    steps.extend([
+        Step::git(
+            &ww("wx"),
+            Repo::App,
+            &["commit", "-q", "--amend", "-m", "wx-app reworded"],
+        )
+        .may_rewrite(&[Repo::App])
+        .may_strand(&[Repo::App]),
+        refused(&["sync", "--target", "proj--wx"])
+            .claim(Claim::OutputContains("which 'proj--wx' no longer holds"))
+            .claim(Claim::OutputLacks("first, then rerun"))
+            .claim(Claim::OutputLacks("take its new work in again")),
+        carries(Step::rwv_printed_exactly(
+            &ww("ws"),
+            "rwv sync --target proj--wx --taken-landed proj--wx",
+        )),
+        Step::git(&ww("ws"), Repo::App, &["rev-list", "--count", "proj--wx.."])
+            .claim(Claim::OutputLine("2")),
+        Step::rwv(&ww("ws"), &["land"])
+            .expect(Exit::refuses(Repo::App, State::PinTakenForOneRun))
+            .claim(Claim::OutputContains("wx-app reworded")),
+    ]);
+    green("a rewritten branch taken in again", steps);
+}
+
+/// The sibling moved on and was taken in again, that sync killed once it
+/// recorded the new take and then aborted: the seat is back on the first
+/// take, and so is its record, so a plain sync refuses over it.
+#[test]
+fn a_take_made_again_and_aborted_is_back_at_the_first() {
+    let mut steps = ws_on_wx();
+    steps.extend(main_adds("other.txt", "main\n"));
+    steps.extend([
+        Step::commit(&ww("wx"), Repo::App, "wx-later"),
+        Step::rwv_paused(
+            &ww("ws"),
+            &["sync", "--target", "proj--wx"],
+            "takes-settled",
+            "again",
+        )
+        .may_rewrite(&[Repo::App, Repo::Proj])
+        .may_rewind(&[Repo::App])
+        .may_strand(&[Repo::App]),
+        Step::kill("again"),
+        aborted(),
+        refused(&["sync"]).claim(Claim::OutputLacks("wx-later")),
+    ]);
+    runner::run(scenario("a take made again, killed and aborted", steps)).assert_green();
 }
