@@ -10422,11 +10422,10 @@ impl std::fmt::Display for MovedUnder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "its branch moved forward {} commit{}, from {} to {}, without its files",
-            self.commits,
-            if self.commits == 1 { "" } else { "s" },
+            "its branch moved without its files from {}, where they stand, to {}, {} ahead",
             self.from.short(),
-            self.to.short()
+            self.to.short(),
+            self.commits
         )
     }
 }

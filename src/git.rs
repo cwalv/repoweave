@@ -851,7 +851,7 @@ fn head_log_newest_first(repo: &Path, past_bare: bool) -> Result<Vec<view::HeadL
     };
     let bare = |line: &str| {
         line.split_once('\t')
-            .is_none_or(|(_, said)| said.is_empty())
+            .is_none_or(|(_, subject)| subject.is_empty())
     };
     let mut text = listed("-n1")?;
     if past_bare && bare(&text) {

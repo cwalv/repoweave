@@ -96,7 +96,7 @@ fn doctor_names_where_the_files_stand_and_fix_catches_them_up() {
     let tmp = common::tempdir().unwrap();
     let weave = moved_in_place(tmp.path());
     let moved = format!(
-        "its branch moved forward 2 commits, from {} to {}, without its files",
+        "its branch moved without its files from {}, where they stand, to {}, 2 ahead",
         &weave.stood[..12],
         &weave.moved_to[..12]
     );

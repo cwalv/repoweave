@@ -17,7 +17,7 @@ reads an entry with no message that moves from a commit as a move that left the
 files behind, as it reads a move made from another worktree: status, the verbs
 that judge edits, and `rwv doctor --fix` refresh it, and `rwv doctor` reports
 it `record-drift` and `working-tree-drift` `safe-to-fix`, naming the commit the
-files stand at, the branch's tip and the commits between them. A
+files stand at, the branch's tip and how far ahead the tip is. A
 `git symbolic-ref HEAD` with no `-m` reads the same way. Refresh and refusal
 lines say the branch moved "without its files" where they said "outside this
 checkout".
