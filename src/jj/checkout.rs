@@ -22,6 +22,7 @@ pub(super) mod backups;
 pub(super) mod carry;
 pub(super) mod unfinished;
 mod whole;
+pub(super) use whole::leave;
 
 #[derive(Debug)]
 struct JjCheckout {

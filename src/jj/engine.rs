@@ -1,6 +1,7 @@
 //! One jj session on a checkout: jj's state brought up to what git did since,
 //! one transaction, and the checkout brought to what the transaction made.
 
+use super::present::merges::Left;
 use super::present::{config, converting, dotjj, head, index, sparse, unsupported};
 use super::records::Stored;
 use super::{failed, gix_at, refit, OrFailed};
@@ -29,6 +30,7 @@ use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
 use pollster::FutureExt as _;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -62,6 +64,8 @@ pub(super) struct Settle {
     /// copy is that commit itself, so jj's own rule for HEAD, the first parent
     /// of the working copy, is git's for a stop.
     pub(super) files: Option<Commit>,
+    /// What stands at a path in conflict where it is not what jj writes there.
+    pub(super) left: BTreeMap<String, Left>,
     /// The commit the files were last brought to, where HEAD's branch moved
     /// on without them.
     pub(super) files_at: Option<CommitId>,
@@ -76,6 +80,7 @@ impl Settle {
             moves: Vec::new(),
             message: None,
             files: None,
+            left: BTreeMap::new(),
             files_at: None,
             leaves: Vec::new(),
         }
@@ -532,6 +537,7 @@ impl Session {
         }
         sparse::take_back(self.git.workdir().expect("a checkout has files"), &outside)?;
         self.git = gix_at(&self.dir)?;
+        super::checkout::leave(&self.git, &self.dir, &settle.left)?;
         match &settle.files {
             None => index::bring(
                 &self.git,

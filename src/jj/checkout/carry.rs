@@ -14,7 +14,8 @@ use crate::git::shared::checkout_record::{self, CheckoutRecord, RecordBody, Stor
 use crate::git::shared::restore_backup::{checkouts, put, Blob, Rec, State};
 use crate::git::shared::{seam_conflict_kind, BackupRef, DERIVED_CONTENT_DRIVER_NAME};
 use crate::jj::engine::{self, Session};
-use crate::jj::integrate::{paths_with_driver, resolve_derived, At, Side};
+use crate::jj::integrate::{paths_with_driver, resolve_derived, AsGit, At, Side};
+use crate::jj::present::merges::{is_binary, is_regular, Left};
 use crate::jj::present::{head, index, status};
 use crate::jj::{failed, gix_at, oid, pending, records, OrFailed};
 use crate::vcs::{
@@ -107,19 +108,22 @@ pub(super) fn merge_onto(
     ]))
     .block_on()
     .or_failed("carry the edits")?;
-    let (merged, beside) = resolve_derived(
+    let AsGit { tree, left, said } = resolve_derived(
         session,
         merged,
         (&base, &ours, &theirs),
         declared_in,
         |driver| (driver == DERIVED_CONTENT_DRIVER_NAME).then_some(Side::Ours),
     )?;
-    let (mut files, conflicts) = engine::split(git, &merged, session.repo.as_ref())?;
+    let (mut files, conflicts) = engine::split(git, &tree, session.repo.as_ref())?;
     let mut stages = BTreeMap::new();
     let mut conflict_types = BTreeMap::new();
     for (path, sides) in conflicts {
-        let (left, kind) = conflicted(session, &sides, labels)?;
-        if let Some(entry) = left {
+        let (file, kind) = match left.get(&path) {
+            Some(Left { file, kind }) => (Some(*file), *kind),
+            None => conflicted(session, &sides, labels)?,
+        };
+        if let Some(entry) = file {
             files.insert(path.clone(), entry);
         }
         conflict_types.insert(path.clone(), vec![format!("CONFLICT ({kind})")]);
@@ -136,7 +140,7 @@ pub(super) fn merge_onto(
         tree: index::write_tree(git, &files)?.to_hex().to_string(),
         stages,
         conflict_types,
-        beside,
+        beside: said,
     })
 }
 
@@ -151,8 +155,11 @@ fn conflicted(
     let (Some(our), Some(their)) = (ours, theirs) else {
         return Ok((ours.or(*theirs), "modify/delete"));
     };
-    let regular = |mode: Mode| mode == Mode::FILE || mode == Mode::FILE_EXECUTABLE;
-    if !regular(our.0) || !regular(their.0) || base.is_some_and(|(mode, _)| !regular(mode)) {
+    if ![Some(*our), Some(*their), *base]
+        .iter()
+        .flatten()
+        .all(|(mode, _)| is_regular(*mode))
+    {
         return Ok((Some(*our), "distinct types"));
     }
     let git = &session.git;
@@ -163,10 +170,7 @@ fn conflicted(
             .unwrap_or_default(),
         index::text(git, their.1)?,
     ];
-    if sides
-        .iter()
-        .any(|text| text.iter().take(8000).any(|b| *b == 0))
-    {
+    if sides.iter().any(|text| is_binary(text)) {
         return Ok((Some(*our), "binary"));
     }
     let text = materialize_merge_result_to_bytes(

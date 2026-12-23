@@ -305,6 +305,36 @@ fn as_the_git_backend_does(policy: EditsPolicy) {
 }
 
 #[test]
+fn an_edit_of_a_file_with_a_merge_attribute_is_carried_as_the_git_backend_carries_it() {
+    let lines = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    for attribute in [
+        "-merge",
+        "binary",
+        "merge=union",
+        "merge=mine",
+        "merge=fails",
+    ] {
+        let [jj, by_git] = [&JjVcs as &dyn Vcs, &GitVcs].map(|vcs| {
+            let f = Fixture::new();
+            for (name, runs) in [("mine", "echo driven > %A"), ("fails", "exit 1")] {
+                let key = format!("merge.{name}.driver");
+                git(&f.seat, &["config", &key, runs]);
+            }
+            f.move_with(|other| {
+                put_file(other, "f", lines);
+                put_file(other, ".gitattributes", &format!("f {attribute}\n"));
+            });
+            git(&f.seat, &["reset", "-q", "--hard"]);
+            put_file(&f.seat, "f", &lines.replace('9', "nine"));
+            f.move_with(|other| put_file(other, "f", &lines.replace('1', "one")));
+            let brought = bring(vcs, &f.seat, EditsPolicy::Carry, None).unwrap();
+            (stands(&f.seat), told(&brought.edits), text(&f.seat, "f"))
+        });
+        assert_eq!(jj, by_git, "{attribute}");
+    }
+}
+
+#[test]
 fn a_carry_keeps_every_kind_of_edit_and_leaves_the_checkout_current() {
     let f = Fixture::new();
     let (_, edit, moved) = CASES[0];

@@ -302,14 +302,46 @@ pub(in crate::jj) fn write_tree(
         .edit_tree(gix::ObjectId::empty_tree(repo.object_hash()))
         .or_failed("write a tree")?;
     for (path, (mode, id)) in entries {
-        let kind = mode
-            .to_tree_entry_mode()
-            .ok_or_else(|| failed("write a tree", format!("{path} has no tree mode")))?
-            .kind();
-        tree.upsert(path.as_str(), kind, *id)
+        tree.upsert(path.as_str(), kind_of(path, *mode)?, *id)
             .or_failed("write a tree")?;
     }
     Ok(tree.write().or_failed("write a tree")?.detach())
+}
+
+/// What each path is to hold; `None` for nothing.
+pub(in crate::jj) type Changes = BTreeMap<String, Option<(Mode, gix::ObjectId)>>;
+
+pub(in crate::jj) fn set(entries: &mut Entries, path: &str, to: Option<(Mode, gix::ObjectId)>) {
+    match to {
+        Some(entry) => entries.insert(path.to_owned(), entry),
+        None => entries.remove(path),
+    };
+}
+
+/// The tree `of` with `changes` made to it, written.
+pub(in crate::jj) fn changed_tree(
+    repo: &gix::Repository,
+    of: gix::ObjectId,
+    changes: &Changes,
+) -> Result<gix::ObjectId, VcsError> {
+    let mut tree = repo.edit_tree(of).or_failed("write a tree")?;
+    for (path, _) in changes.iter().filter(|(_, to)| to.is_none()) {
+        tree.remove(path.as_str()).or_failed("write a tree")?;
+    }
+    for (path, to) in changes {
+        if let Some((mode, id)) = to {
+            tree.upsert(path.as_str(), kind_of(path, *mode)?, *id)
+                .or_failed("write a tree")?;
+        }
+    }
+    Ok(tree.write().or_failed("write a tree")?.detach())
+}
+
+fn kind_of(path: &str, mode: Mode) -> Result<gix::objs::tree::EntryKind, VcsError> {
+    Ok(mode
+        .to_tree_entry_mode()
+        .ok_or_else(|| failed("write a tree", format!("{path} has no tree mode")))?
+        .kind())
 }
 
 /// The link or the file standing where one of `path`'s directories would be:

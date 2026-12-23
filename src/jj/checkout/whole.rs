@@ -8,6 +8,7 @@ use crate::git::shared::whole_state::{
 };
 use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
 use crate::jj::present::filters::Converter;
+use crate::jj::present::merges::Left;
 use crate::jj::present::{config, index, status};
 use crate::jj::{commit_id, failed, gix_at, oid, records, OrFailed};
 use crate::vcs::{
@@ -432,6 +433,24 @@ fn write_files(
             }
             let (mode, id) = entry(&to.files[*path])?;
             write_file(repo, &mut converter, &dir.join(path), path, mode, id)?;
+        }
+    }
+    Ok(())
+}
+
+/// Write the file a merge leaves at each path it stopped on.
+pub(in crate::jj) fn leave(
+    repo: &gix::Repository,
+    dir: &Path,
+    left: &BTreeMap<String, Left>,
+) -> Result<(), VcsError> {
+    if left.is_empty() {
+        return Ok(());
+    }
+    let mut converter = Converter::of_checkout(repo)?;
+    for (path, Left { file, .. }) in left {
+        if index::cut_off_by(dir, path).is_none() {
+            write_file(repo, &mut converter, &dir.join(path), path, file.0, file.1)?;
         }
     }
     Ok(())

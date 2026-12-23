@@ -3,6 +3,7 @@
 
 use super::engine::{self, author_of, jj_id, rwv_id, signature, Session, Settle};
 use super::present::head::RefMove;
+use super::present::merges::{self, Left, Merged, Merger};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
 use super::present::{config, index, unsupported};
 use super::{oid, records, OrFailed};
@@ -18,13 +19,14 @@ use crate::vcs::{
     Rewrites, StoppedKind, TreeFrom, VcsError, Why,
 };
 use jj_lib::commit::Commit;
-use jj_lib::merge::Merge;
+use jj_lib::conflict_labels::ConflictLabels;
+use jj_lib::merge::{Merge, SameChange};
 use jj_lib::merged_tree::MergedTree;
-use jj_lib::merged_tree_builder::MergedTreeBuilder;
+use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::{MutableRepo, Repo};
-use jj_lib::repo_path::RepoPathBuf;
 use pollster::FutureExt as _;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const STATE_FILE: &str = "rwv-jj-integration";
@@ -212,19 +214,7 @@ pub(super) fn paths_with_driver(
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let git = &session.git;
-    let tree = git
-        .find_commit(oid(declared_in))
-        .or_failed("read a commit")?
-        .tree_id()
-        .or_failed("read a commit")?;
-    let state = git.index_from_tree(&tree).or_failed("read a tree")?;
-    let mut stack = git
-        .attributes_only(
-            &state,
-            gix::worktree::stack::state::attributes::Source::IdMapping,
-        )
-        .or_failed("read attributes")?;
+    let mut stack = merges::attributes_of(&session.git, declared_in)?;
     let mut found = stack.selected_attribute_matches(["merge"]);
     let mut out = Vec::new();
     for path in paths {
@@ -263,24 +253,39 @@ pub(super) enum Side {
     Theirs,
 }
 
-/// `merged` with each path both sides changed, and that names one of rwv's
-/// drivers, resolved to one side: jj runs no merge driver. Where a driver git's
-/// config names fails, git leaves a conflict, and the text says how it failed.
+/// A merge as git makes it.
+pub(super) struct AsGit {
+    pub(super) tree: MergedTree,
+    /// The files git leaves other than jj would, each at a path in conflict.
+    pub(super) left: BTreeMap<String, Left>,
+    /// What a merge driver said.
+    pub(super) said: String,
+}
+
+/// `merged`, jj's merge of `ours` and `theirs`, as git makes it: a path both
+/// sides changed that names one of rwv's drivers is resolved to one side, and
+/// gix decides each other git does not merge line by line, and the whole where
+/// jj stops.
 pub(super) fn resolve_derived(
     session: &Session,
     merged: MergedTree,
     (base, ours, theirs): (&MergedTree, &MergedTree, &MergedTree),
     declared_in: &CommitId,
     side_kept: impl Fn(&str) -> Option<Side>,
-) -> Result<(MergedTree, String), VcsError> {
+) -> Result<AsGit, VcsError> {
     let git = &session.git;
+    let mut out = AsGit {
+        tree: merged,
+        left: BTreeMap::new(),
+        said: String::new(),
+    };
     let ids = (
         engine::tree_id(base),
         engine::tree_id(ours),
         engine::tree_id(theirs),
     );
     let (Some(base_id), Some(ours_id), Some(theirs_id)) = ids else {
-        return Ok((merged, String::new()));
+        return Ok(out);
     };
     let b = index::entries_of_tree(git, base_id)?;
     let mut o = index::entries_of_tree(git, ours_id)?;
@@ -289,47 +294,91 @@ pub(super) fn resolve_derived(
         .into_iter()
         .filter(|path| t.get(path) != b.get(path) && t.get(path) != o.get(path))
         .collect();
-    let settled: Vec<(String, Side)> = paths_with_driver(session, declared_in, both)?
+    if both.is_empty() && !out.tree.has_conflict() {
+        return Ok(out);
+    }
+    let kept: BTreeMap<String, Side> = paths_with_driver(session, declared_in, both.clone())?
         .into_iter()
         .filter_map(|(path, driver)| Some((path, side_kept(&driver)?)))
         .collect();
-    let (merged, said) = match merged.has_conflict() {
-        false => (merged, String::new()),
-        true => {
-            // gix runs the drivers git's config names, rwv's own among them: a
-            // path settled here goes to it changed on the kept side alone.
-            for (path, side) in &settled {
-                let dropped = match side {
-                    Side::Ours => &mut t,
-                    Side::Theirs => &mut o,
-                };
-                match b.get(path) {
-                    Some(entry) => dropped.insert(path.clone(), *entry),
-                    None => dropped.remove(path),
-                };
-            }
-            let (o, t) = (index::write_tree(git, &o)?, index::write_tree(git, &t)?);
-            match super::present::merges::clean_as_git(git, base_id, o, t) {
-                Ok(Some(tree)) => (engine::tree_at(session, tree), String::new()),
-                Ok(None) => (merged, String::new()),
-                Err(e) => (merged, format!("{e:#}")),
-            }
-        }
-    };
-    let mut builder = MergedTreeBuilder::new(merged);
-    for (path, side) in settled {
-        let from = match side {
-            Side::Ours => ours,
-            Side::Theirs => theirs,
+    let mut merger = Merger::new(git, declared_in)?;
+    let mut settled: index::Changes = BTreeMap::new();
+    let mut stopped: BTreeMap<String, index::Stages> = BTreeMap::new();
+    for path in both {
+        let stages = [&b, &o, &t].map(|side| side.get(&path).copied());
+        let to = match kept.get(&path) {
+            Some(Side::Ours) => stages[1],
+            Some(Side::Theirs) => stages[2],
+            None => match merger.file(&path, stages)? {
+                None => continue,
+                Some(Merged::Clean(file)) => Some(file),
+                Some(Merged::Stopped(left)) => {
+                    out.left.insert(path.clone(), left);
+                    stopped.insert(path.clone(), stages);
+                    stages[0]
+                }
+            },
         };
-        let path = RepoPathBuf::from_internal_string(path).or_failed("read a path")?;
-        let value = from.path_value(&path).block_on().or_failed("read a tree")?;
-        builder
-            .set_or_remove_merge(path, value)
-            .or_failed("resolve a path")?;
+        // The merge of the whole trees finds each path decided here changed on
+        // one side at most, and takes it as it is.
+        index::set(&mut o, &path, to);
+        index::set(&mut t, &path, stages[0]);
+        settled.insert(path, to);
     }
-    let tree = builder.write_tree().block_on().or_failed("write a tree")?;
-    Ok((tree, said))
+    if out.tree.has_conflict() {
+        let (o, t) = (index::write_tree(git, &o)?, index::write_tree(git, &t)?);
+        match merger.trees(base_id, o, t) {
+            Ok(Some(tree)) => out.tree = engine::tree_at(session, tree),
+            Ok(None) => {}
+            Err(e) => merger.said.push_str(&format!("{e:#}")),
+        }
+    }
+    out.said = merger.said;
+    out.tree = with_paths(session, out.tree, &settled, &stopped)?;
+    Ok(out)
+}
+
+/// `tree` with each path of `settled` as given there, and each of `stopped` in
+/// conflict. jj's own builder would merge the three versions of such a path
+/// again, line by line.
+fn with_paths(
+    session: &Session,
+    tree: MergedTree,
+    settled: &index::Changes,
+    stopped: &BTreeMap<String, index::Stages>,
+) -> Result<MergedTree, VcsError> {
+    if settled.is_empty() {
+        return Ok(tree);
+    }
+    let (mut terms, labels) = tree.into_tree_ids_and_labels();
+    let mut labels = labels;
+    if terms.is_resolved() && !stopped.is_empty() {
+        terms = Merge::repeated(terms.first().clone(), 2);
+        labels = ConflictLabels::unlabeled();
+    }
+    let ids = terms
+        .iter()
+        .enumerate()
+        .map(|(n, term)| {
+            let mut changes = settled.clone();
+            for (path, [base, ours, theirs]) in stopped {
+                let version = [ours, base, theirs].get(n).copied().copied().flatten();
+                changes.insert(path.clone(), version);
+            }
+            let from = gix::ObjectId::from_bytes_or_panic(term.as_bytes());
+            let id = index::changed_tree(&session.git, from, &changes)?;
+            Ok(jj_lib::backend::TreeId::from_bytes(id.as_bytes()))
+        })
+        .collect::<Result<Vec<_>, VcsError>>()?;
+    let ids = Merge::from_vec(ids);
+    if let Some(id) = ids.resolve_trivial(SameChange::Accept) {
+        return Ok(MergedTree::resolved(
+            session.repo.store().clone(),
+            id.clone(),
+        ));
+    }
+    let (labels, ids) = labels.simplify_with(&ids);
+    Ok(MergedTree::new(session.repo.store().clone(), ids, labels))
 }
 
 /// `theirs` merged into `ours`, conflicts recorded.
@@ -338,7 +387,7 @@ pub(super) fn merged_tree(
     ours: &CommitId,
     theirs: &CommitId,
     derived: &DerivedContentPolicy,
-) -> Result<MergedTree, VcsError> {
+) -> Result<AsGit, VcsError> {
     let (a, b) = (session.commit(ours)?, session.commit(theirs)?);
     let mut tx = session.transaction();
     let repo = tx.repo_mut();
@@ -364,7 +413,6 @@ pub(super) fn merged_tree(
         ours,
         |driver| kept_side(derived, theirs, driver),
     )
-    .map(|(tree, _)| tree)
 }
 
 fn effect(state: &State, tip: &CommitId) -> Effect {
@@ -627,7 +675,9 @@ fn replay(
         ]))
         .block_on()
         .or_failed("replay a commit")?;
-        let (tree, _) = resolve_derived(
+        let AsGit {
+            tree, left: files, ..
+        } = resolve_derived(
             &session,
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),
@@ -635,7 +685,7 @@ fn replay(
             |driver| kept_side(derived, id, driver),
         )?;
         if tree.has_conflict() {
-            return stop_replay(at, session, state, (tip, recorded), &left, n, tree);
+            return stop_replay(at, session, state, (tip, recorded), &left, n, (tree, files));
         }
         let emptied = tree.tree_ids() == dest.tree_ids() && below.tree_ids() != old.tree_ids();
         if emptied && !keeps_emptied(derived) {
@@ -809,7 +859,7 @@ fn stop_replay(
     (tip, recorded): (CommitId, Recorded),
     left: &[Step],
     n: usize,
-    tree: MergedTree,
+    (tree, files): (MergedTree, BTreeMap<String, Left>),
 ) -> Result<Integrated, VcsError> {
     let (What::Replay { onto, derived, .. }, Step::Pick(stopped)) = (&state.what, &left[n]) else {
         unreachable!("a replay stops at a commit");
@@ -832,6 +882,7 @@ fn stop_replay(
         Settle {
             message: Some(format!("rebase: checkout {tip}")),
             files: Some(conflicted),
+            left: files,
             ..Settle::at(On::Detached { at: tip })
         },
         None,
@@ -909,7 +960,7 @@ fn merge(
             effect: Effect::none(),
         });
     }
-    let tree = merged_tree(&session, start, with, derived)?;
+    let AsGit { tree, left, .. } = merged_tree(&session, start, with, derived)?;
     let clean = !tree.has_conflict();
     if clean && *conclude == Conclude::ByVcs {
         let message = message.clone();
@@ -934,6 +985,7 @@ fn merge(
         "rwv: merge, stopped before its commit",
         Settle {
             files: Some(standing_merge),
+            left,
             ..Settle::at(standing(&state, start))
         },
         None,
@@ -1032,7 +1084,7 @@ fn copy(
         .block_on()
         .or_failed("copy a commit")?;
         let held = *conclude == Conclude::ByCore;
-        let (tree, _) = resolve_derived(
+        let AsGit { tree, left, .. } = resolve_derived(
             &session,
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),
@@ -1040,7 +1092,7 @@ fn copy(
             |driver| (held && driver == RWV_MERGE_DRIVER_NAME).then_some(Side::Ours),
         )?;
         if tree.has_conflict() || held {
-            return stop_copy(at, session, state, (&stood, &tip), &todo[n..], tree);
+            return stop_copy(at, session, state, (&stood, &tip), &todo[n..], (tree, left));
         }
         if tree.tree_ids() == dest.tree_ids() {
             continue;
@@ -1069,7 +1121,7 @@ fn stop_copy(
     state: State,
     (stood, tip): (&CommitId, &CommitId),
     todo: &[CommitId],
-    tree: MergedTree,
+    (tree, left): (MergedTree, BTreeMap<String, Left>),
 ) -> Result<Integrated, VcsError> {
     let What::Copy {
         commits, mainline, ..
@@ -1099,6 +1151,7 @@ fn stop_copy(
                 .then(|| logged_copy(&session, tip))
                 .transpose()?,
             files: Some(standing_copy),
+            left,
             ..Settle::at(standing(&state, tip))
         },
         None,
@@ -1600,6 +1653,8 @@ pub(super) fn changed_tree(
     index::write_tree(git, &entries)
 }
 
+#[cfg(test)]
+mod beside_git_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
