@@ -7,6 +7,8 @@ mod checkout;
 mod engine;
 mod history;
 mod integrate;
+#[cfg(test)]
+mod moved_elsewhere_tests;
 mod pending;
 mod present;
 mod project;

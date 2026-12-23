@@ -5,6 +5,8 @@ pub mod cli;
 pub mod compile_probe;
 pub mod contract;
 pub mod doctor_corpus;
+#[cfg(feature = "jj-engine")]
+pub mod jj_command;
 pub mod job;
 pub mod json_schema;
 pub mod pause;
