@@ -369,7 +369,7 @@ fn update_for_project(
     let active_root = ctx.active_path();
     let primary_root = ctx.primary_path();
     let project_dir = crate::workspace::project_dir(active_root, project_name);
-    crate::diagnosis::settle_project_drift(views, project_name, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, project_name, &project_dir)?;
     crate::lock::read_old_lock(&project_dir)?;
     let project = Project::from_dir(&project_dir, project_name.clone())
         .with_context(|| format!("failed to load project '{}'", project_name))?;
@@ -1779,7 +1779,7 @@ fn settle_diverged(
             crate::merge_upstream::judge_reset(
                 item.repo_path.as_str(),
                 Some(tip),
-                crate::diagnosis::judge_edits(vcs, views, &item.repo_path, dir, tracked, None),
+                crate::uncommitted::judge_edits(vcs, views, &item.repo_path, dir, tracked, None),
                 &mut report,
             );
         } else {
@@ -1811,7 +1811,7 @@ fn settle_diverged(
                         .checkout(vcs, dir)
                         .map(|view| view.tracked_paths())
                         .unwrap_or_default();
-                    report.extend(crate::diagnosis::judge_edits(
+                    report.extend(crate::uncommitted::judge_edits(
                         vcs,
                         views,
                         &item.repo_path,

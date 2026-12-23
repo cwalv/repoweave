@@ -535,7 +535,7 @@ fn fresh(
     let dir = &here.dir;
     let label = here.label();
     let views = here.views;
-    crate::diagnosis::settle_project_drift(views, &here.project, dir)?;
+    crate::uncommitted::settle_project_drift(views, &here.project, dir)?;
     let Some(branch) = crate::branch::checked_out(vcs, views, dir)? else {
         return Err(
             crate::alignment::detached_project(vcs, views, dir, &here.project)
@@ -792,7 +792,7 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
                 .judge(vcs),
         );
     } else {
-        report.extend(crate::diagnosis::judge_edits(
+        report.extend(crate::uncommitted::judge_edits(
             vcs, views, &label, dir, dirty, None,
         ));
     }
@@ -1245,7 +1245,7 @@ fn plan_copies(
         report.add(off);
         return Ok(None);
     }
-    report.extend(crate::diagnosis::judge_edits(
+    report.extend(crate::uncommitted::judge_edits(
         mvcs,
         views,
         path,
@@ -1331,7 +1331,7 @@ fn judge_excepted(
         return Ok(None);
     }
     let mvcs = mvcs.as_ref();
-    if let Some(busy) = crate::diagnosis::judge_edits(
+    if let Some(busy) = crate::uncommitted::judge_edits(
         mvcs,
         views,
         path,
@@ -1706,7 +1706,7 @@ fn recheck(
             copy_step(op, pick)?.is_some_and(|key| crate::take_in::stopped_under(&seen, &key));
         if !own {
             if let Some(busy) =
-                crate::diagnosis::judge_edits(vcs, views, path, &dir, Vec::new(), None)
+                crate::uncommitted::judge_edits(vcs, views, path, &dir, Vec::new(), None)
             {
                 return Err(busy.refused());
             }
@@ -1723,7 +1723,7 @@ fn recheck(
     if step_of(op, project_copying(record))?.is_none() {
         let vcs = here.vcs.as_ref();
         if let Some(busy) =
-            crate::diagnosis::judge_edits(vcs, views, here.label(), &here.dir, Vec::new(), None)
+            crate::uncommitted::judge_edits(vcs, views, here.label(), &here.dir, Vec::new(), None)
         {
             return Err(busy.refused());
         }
@@ -2034,7 +2034,7 @@ fn start_project_copy(
             return Ok(ProjectCopy::Conflicted(seen.unresolved_paths()));
         }
         if seen.stopped.is_some() {
-            let busy = crate::diagnosis::judge_edits(vcs, views, &label, dir, Vec::new(), None)
+            let busy = crate::uncommitted::judge_edits(vcs, views, &label, dir, Vec::new(), None)
                 .context("a checkout in an operation is judged busy")?;
             return Err(busy.refused());
         }
@@ -2044,7 +2044,7 @@ fn start_project_copy(
             .into_iter()
             .filter(|path| !authored.contains(path))
             .collect();
-        if let Some(busy) = crate::diagnosis::judge_edits(vcs, views, &label, dir, dirty, None) {
+        if let Some(busy) = crate::uncommitted::judge_edits(vcs, views, &label, dir, dirty, None) {
             return Err(busy.refused());
         }
     }

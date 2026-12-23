@@ -278,7 +278,7 @@ fn take(
     let dir = project_dir(ctx.active_path(), &project);
     let vcs = project_vcs();
     if let Run::Fresh(_) = run {
-        crate::diagnosis::settle_project_drift(views, &project, &dir)?;
+        crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     }
     let held = match run {
         Run::Fresh(_) => None,
@@ -1072,7 +1072,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             .into_iter()
             .filter(|path| !authored.contains(path))
             .collect();
-        report.extend(crate::diagnosis::judge_edits(
+        report.extend(crate::uncommitted::judge_edits(
             vcs, views, &label, dir, dirty, None,
         ));
     }
@@ -1153,7 +1153,7 @@ fn judge_reset_site(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     crate::merge_upstream::judge_dependents(vcs, views, dir, branch, report)?;
-    report.add_opt(crate::diagnosis::judge_edits(
+    report.add_opt(crate::uncommitted::judge_edits(
         vcs,
         views,
         label,
@@ -1760,7 +1760,7 @@ fn judge_member_moves(
 ) -> anyhow::Result<()> {
     let vcs = member.vcs.as_ref();
     let dir = &member.dir;
-    report.extend(crate::diagnosis::judge_edits(
+    report.extend(crate::uncommitted::judge_edits(
         vcs,
         views,
         &member.path,

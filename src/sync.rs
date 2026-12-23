@@ -1119,7 +1119,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                 to,
                 wrote,
             } => {
-                let refreshed = crate::check::Refreshed {
+                let refreshed = crate::uncommitted::Refreshed {
                     moved_from: from.clone(),
                     moved_to: to.clone(),
                     wrote: wrote.clone(),
@@ -1820,8 +1820,9 @@ pub(crate) fn refresh_drift_after(
     if views.files_stand_at_head(vcs, dir) {
         return;
     }
-    let refreshed = crate::check::read_drift(vcs, views, dir).and_then(|reading| {
-        crate::check::refresh_drift(vcs, views, dir, &reading).map_err(crate::cause::Cause::from)
+    let refreshed = crate::uncommitted::read_drift(vcs, views, dir).and_then(|reading| {
+        crate::uncommitted::refresh_drift(vcs, views, dir, &reading)
+            .map_err(crate::cause::Cause::from)
     });
     match refreshed {
         Ok(outcome) => {
@@ -2477,7 +2478,7 @@ pub(crate) fn plan_checkout_removal(
         }
     };
     if let Some(judging) = (!dirty.is_empty())
-        .then(|| crate::diagnosis::dirty_beside_drift(vcs, views, repo_path, &dest, dirty))
+        .then(|| crate::uncommitted::dirty_beside_drift(vcs, views, repo_path, &dest, dirty))
         .flatten()
     {
         let judging = match removes_store {
@@ -2768,7 +2769,7 @@ fn judge_stores(
             .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
         let label = in_submodule(repo, nested);
         if let Some(judged) =
-            crate::diagnosis::judge_edits_as_found(vcs, views, label, store, files, None)
+            crate::uncommitted::judge_edits_as_found(vcs, views, label, store, files, None)
         {
             dirty.add(judged);
         }
@@ -6446,7 +6447,7 @@ fn judge_edits_target_preflight<'m>(
 pub(crate) struct DriftedCheckout {
     vcs: Box<dyn Vcs>,
     at: JudgedCheckout,
-    reading: crate::check::DriftReading,
+    reading: crate::uncommitted::DriftReading,
     edits: Vec<String>,
 }
 
@@ -6478,11 +6479,11 @@ fn judge_edits_beside_drift(
     drifted: Option<&mut Vec<DriftedCheckout>>,
 ) -> anyhow::Result<()> {
     let view = views.checkout(&*vcs, &at.dir)?;
-    let reading = match crate::check::read_drift(vcs.as_ref(), views, &at.dir) {
+    let reading = match crate::uncommitted::read_drift(vcs.as_ref(), views, &at.dir) {
         Ok(reading) => reading,
         Err(e) => {
             let mut judging =
-                crate::diagnosis::drift_unread(vcs.as_ref(), views, &at.repo, &at.dir, &e);
+                crate::uncommitted::drift_unread(vcs.as_ref(), views, &at.repo, &at.dir, &e);
             if let Some(workspace) = &at.elsewhere {
                 judging = judging.elsewhere(workspace);
             }
@@ -6510,7 +6511,7 @@ fn judge_edits_beside_drift(
                 return Ok(());
             }
             let mut judging =
-                crate::diagnosis::edits_beside_unrefreshed_drift(&at.repo, &reading, &edits);
+                crate::uncommitted::edits_beside_unrefreshed_drift(&at.repo, &reading, &edits);
             if let Some(workspace) = &at.elsewhere {
                 judging = judging.elsewhere(workspace);
             }
@@ -6552,8 +6553,8 @@ fn settle_drift(
         }
         let at = &checkout.at;
         let vcs = checkout.vcs.as_ref();
-        let outcome =
-            crate::check::refresh_drift(vcs, views, &at.dir, &checkout.reading).map_err(|e| {
+        let outcome = crate::uncommitted::refresh_drift(vcs, views, &at.dir, &checkout.reading)
+            .map_err(|e| {
                 crate::untokened!(
                     EnvironmentPassthrough,
                     "refreshing the drift in {} failed: {e:#}",
@@ -6578,7 +6579,7 @@ fn settle_drift(
         };
         if !outcome.held.is_empty() {
             report.add(
-                elsewhere(crate::diagnosis::held(
+                elsewhere(crate::uncommitted::held(
                     vcs,
                     views,
                     &at.repo,
@@ -6617,7 +6618,7 @@ fn settle_drift(
             continue;
         };
         let land_again = match left.why {
-            crate::check::LeftWhy::Unresolved => crate::diagnosis::Form::DriftResolveThenLand,
+            crate::uncommitted::LeftWhy::Unresolved => crate::diagnosis::Form::DriftResolveThenLand,
             _ => crate::diagnosis::Form::DriftLandAgain,
         };
         report.add(
@@ -6649,7 +6650,7 @@ fn settle_drift(
     Ok(reports)
 }
 
-/// [`crate::diagnosis::judge_edits`] into `report`, the repo named in the
+/// [`crate::uncommitted::judge_edits`] into `report`, the repo named in the
 /// workspace `elsewhere` when that is not the one the verb runs in.
 fn judge_edits_in(
     vcs: &dyn Vcs,
@@ -6661,7 +6662,7 @@ fn judge_edits_in(
     report: &mut Report,
 ) {
     if let Some(judged) =
-        crate::diagnosis::judge_edits_as_found(vcs, views, repo, dir, dirty, elsewhere)
+        crate::uncommitted::judge_edits_as_found(vcs, views, repo, dir, dirty, elsewhere)
     {
         report.add(judged);
     }
@@ -6849,7 +6850,7 @@ pub(crate) fn hold_on_drift(
     let mut report = Report::default();
     if let Some(stopped) = views.mid_op(vcs, dir) {
         let (crate::vcs::LeftBehind::At(from) | crate::vcs::LeftBehind::Rewritten(from)) =
-            crate::check::left_behind(vcs, views, dir, &*views.checkout(vcs, dir)?)?
+            crate::uncommitted::left_behind(vcs, views, dir, &*views.checkout(vcs, dir)?)?
         else {
             return Ok(());
         };
@@ -6857,7 +6858,7 @@ pub(crate) fn hold_on_drift(
             vcs, views, repo, dir, &stopped, &from, role,
         )?);
     }
-    let Some(held) = crate::diagnosis::drift_held(vcs, views, repo, dir) else {
+    let Some(held) = crate::uncommitted::drift_held(vcs, views, repo, dir) else {
         return Ok(());
     };
     report.add(role(held).checkout(dir).judge(vcs));

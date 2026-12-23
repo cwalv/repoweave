@@ -250,7 +250,7 @@ impl ProjectMove<'_> {
         } else {
             dirty.clear();
         }
-        report.extend(crate::diagnosis::judge_edits(
+        report.extend(crate::uncommitted::judge_edits(
             vcs,
             views,
             label(self.project),
@@ -400,7 +400,7 @@ fn refused_move(
         .checkout(vcs, dir)
         .map(|view| view.reported_paths())
         .unwrap_or_default();
-    match crate::diagnosis::judge_edits(vcs, views, label(project), dir, dirty, None) {
+    match crate::uncommitted::judge_edits(vcs, views, label(project), dir, dirty, None) {
         Some(judged) => judged.refused(),
         None => anyhow::Error::new(error),
     }
@@ -678,7 +678,7 @@ pub fn run_create(
     let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let views = &crate::views::Views::new();
     let (project, dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(views, &project, &dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     let mut report = Report::default();
@@ -1063,7 +1063,7 @@ pub(crate) fn localize_opened(
 pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
     let (project, dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(views, &project, &dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     views.finish_own_in(vcs, &dir, crate::vcs::Operation::Switch)?;

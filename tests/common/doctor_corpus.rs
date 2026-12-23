@@ -96,8 +96,8 @@ pub fn commit() -> repoweave::vcs::CommitId {
     repoweave::vcs::CommitId::parse(&sha()).unwrap()
 }
 
-pub fn moved_under() -> repoweave::check::MovedUnder {
-    repoweave::check::MovedUnder {
+pub fn moved_under() -> repoweave::uncommitted::MovedUnder {
+    repoweave::uncommitted::MovedUnder {
         from: repoweave::vcs::CommitId::parse(&"b".repeat(40)).unwrap(),
         to: commit(),
         ahead: 3,

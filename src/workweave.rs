@@ -3611,9 +3611,9 @@ pub fn judge_dirty_checkouts(
         };
         let judging = match deleting {
             Some(_) => {
-                crate::diagnosis::dirty_beside_drift(vcs, views, &dirty.repo, &dirty.dir, listed)
+                crate::uncommitted::dirty_beside_drift(vcs, views, &dirty.repo, &dirty.dir, listed)
             }
-            None => Some(crate::diagnosis::dirty(
+            None => Some(crate::uncommitted::dirty(
                 vcs,
                 views,
                 &dirty.repo,
@@ -3656,7 +3656,7 @@ pub fn judge_mid_operation_checkouts(
     let mut busy = Vec::new();
     let project_wt = project_dir(workweave_dir, project);
     if views.handle(project_vcs, &project_wt).is_ok() {
-        busy.extend(crate::diagnosis::judge_edits(
+        busy.extend(crate::uncommitted::judge_edits(
             project_vcs,
             views,
             project_rel_path(project),
@@ -3668,7 +3668,7 @@ pub fn judge_mid_operation_checkouts(
     for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         let wt = workweave_dir.join(checkout.repo_path.as_path());
         if views.handle(checkout.vcs.as_ref(), &wt).is_ok() {
-            busy.extend(crate::diagnosis::judge_edits(
+            busy.extend(crate::uncommitted::judge_edits(
                 checkout.vcs.as_ref(),
                 views,
                 &checkout.repo_path,

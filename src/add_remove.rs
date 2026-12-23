@@ -441,7 +441,7 @@ pub fn run_add(
     let vcs = vcs_for(vcs_type);
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     crate::lock::refuse_unreadable_lock(&project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
 
@@ -945,7 +945,7 @@ pub fn run_add_adopt(
     let vcs = vcs_for(vcs_type);
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     crate::lock::refuse_unreadable_lock(&project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let (repo_path, candidate) = adopt_placement(vcs.as_ref(), views, ctx, path)?;
@@ -1513,7 +1513,7 @@ pub fn run_remove(
 ) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     crate::lock::refuse_unreadable_lock(&project_dir)?;
     let seen = views.finish_own_in(
         crate::vcs::project_vcs().as_ref(),
@@ -1964,7 +1964,7 @@ pub fn run_add_new(
     let vcs = vcs_for(vcs_type);
     let views = &crate::views::Views::new();
     let (project, project_dir) = find_project(ctx)?;
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     crate::lock::refuse_unreadable_lock(&project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let CreationRequest {

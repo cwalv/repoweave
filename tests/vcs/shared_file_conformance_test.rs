@@ -309,10 +309,13 @@ impl Update {
                         w.after.id().as_str(),
                     ],
                 );
-                let reading =
-                    repoweave::check::read_drift(vcs, &repoweave::views::Views::new(), updater)
-                        .unwrap();
-                repoweave::check::refresh_drift(
+                let reading = repoweave::uncommitted::read_drift(
+                    vcs,
+                    &repoweave::views::Views::new(),
+                    updater,
+                )
+                .unwrap();
+                repoweave::uncommitted::refresh_drift(
                     vcs,
                     &repoweave::views::Views::new(),
                     updater,

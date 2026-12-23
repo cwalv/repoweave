@@ -13,8 +13,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::alignment::{Accounting, Aligner, Member};
-use crate::diagnosis::{judge_edits, Report};
+use crate::diagnosis::Report;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
+use crate::uncommitted::judge_edits;
 use crate::vcs::{vcs_for, Vcs};
 use crate::workspace::{observe_root, project_dir, RootObservation, WorkspaceContext};
 

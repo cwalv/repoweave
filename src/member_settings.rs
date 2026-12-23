@@ -72,7 +72,7 @@ pub fn run_set_role(
 ) -> anyhow::Result<()> {
     let (project, project_dir) = find_project(ctx)?;
     let views = &crate::views::Views::new();
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let repo_path = RepoPath::new(repo)?;
     let mut manifest = Manifest::from_path(&manifest_path)
@@ -98,7 +98,7 @@ pub fn run_set_role(
             .with_context(|| format!("failed to read the status of '{repo_path}'"))?;
         if let Some(judging) = (!dirty.is_empty())
             .then(|| {
-                crate::diagnosis::dirty_beside_drift(
+                crate::uncommitted::dirty_beside_drift(
                     vcs.as_ref(),
                     views,
                     &repo_path,
@@ -201,7 +201,7 @@ pub fn run_set_recurse_submodules(
 ) -> anyhow::Result<()> {
     let (project, project_dir) = find_project(ctx)?;
     let views = &crate::views::Views::new();
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let repo_path = RepoPath::new(repo)?;
     let mut manifest = Manifest::from_path(&manifest_path)

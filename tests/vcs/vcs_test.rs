@@ -1449,7 +1449,7 @@ fn edits_dirty_for_an_untracked_file_prints_choices_that_clear_it() {
     fs::write(dir.join("notes.txt"), "mine\n").unwrap();
     let vcs = git_vcs();
 
-    let judged = repoweave::diagnosis::dirty(
+    let judged = repoweave::uncommitted::dirty(
         vcs.as_ref(),
         &repoweave::views::Views::new(),
         "lib",

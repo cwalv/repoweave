@@ -262,7 +262,7 @@ pub(crate) fn merge_member(
         .checkout(vcs.as_ref(), dir)
         .map(|view| view.tracked_paths())?;
     if let Some(edits) =
-        crate::diagnosis::judge_edits(vcs.as_ref(), views, repo, dir, tracked, None)
+        crate::uncommitted::judge_edits(vcs.as_ref(), views, repo, dir, tracked, None)
     {
         let mut report = crate::diagnosis::Report::default();
         report.add(edits);
@@ -832,7 +832,7 @@ impl ProjectMerge<'_> {
             return Err(stop(unmerged, false));
         }
         let tracked = views.checkout(vcs, dir).map(|view| view.tracked_paths())?;
-        if let Some(edits) = crate::diagnosis::judge_edits(vcs, views, repo, dir, tracked, None) {
+        if let Some(edits) = crate::uncommitted::judge_edits(vcs, views, repo, dir, tracked, None) {
             let mut report = crate::diagnosis::Report::default();
             report.add(edits);
             report.into_result()?;

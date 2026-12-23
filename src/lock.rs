@@ -102,7 +102,7 @@ pub fn generate_lock(
                 .map(|view| view.tracked_paths())?;
             if let Some(judging) = (!tracked.is_empty())
                 .then(|| {
-                    crate::diagnosis::dirty_beside_drift(
+                    crate::uncommitted::dirty_beside_drift(
                         vcs.as_ref(),
                         views,
                         repo_path,
@@ -488,7 +488,7 @@ pub fn lock(
     crate::branch::require_record(views, ctx)?;
     let (project, _) = scope(ctx)?;
     let project_dir = crate::workspace::project_dir(ctx.active_path(), &project);
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     if commit.is_some() {
         let vcs = crate::vcs::project_vcs();
         let seen =
@@ -675,7 +675,9 @@ fn judge_member(
             .checkout(&*vcs, dir)
             .map(|view| view.tracked_paths())?;
         if let Some(judging) = (!tracked.is_empty())
-            .then(|| crate::diagnosis::dirty_beside_drift(vcs.as_ref(), views, path, dir, tracked))
+            .then(|| {
+                crate::uncommitted::dirty_beside_drift(vcs.as_ref(), views, path, dir, tracked)
+            })
             .flatten()
         {
             refusals.add(

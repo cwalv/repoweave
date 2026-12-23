@@ -1268,7 +1268,7 @@ pub fn run_rename(
             "there is no branch to rename",
         ));
     };
-    crate::diagnosis::settle_project_drift(views, &project, &dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     let old = named(vcs.as_ref(), &project, &dir, &old_text)?;
     let new = named(vcs.as_ref(), &project, &dir, &request.new)?;
     let old_raw = RawRefName::new(old.as_str());
@@ -1401,7 +1401,7 @@ pub fn run_rename(
         judge_rename_of(views, repo, &request, &old, &new, &scan, &mut report)?;
         if repo.member.is_some() {
             if let Some(held) =
-                crate::diagnosis::drift_held(repo.vcs.as_ref(), views, &repo.label, &repo.dir)
+                crate::uncommitted::drift_held(repo.vcs.as_ref(), views, &repo.label, &repo.dir)
             {
                 report.add(held.checkout(&repo.dir).judge(repo.vcs.as_ref()));
             }

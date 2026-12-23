@@ -222,7 +222,7 @@ pub(crate) fn run(
             .map(|view| view.tracked_paths())?;
         if let Some(judging) = (!dirty.is_empty())
             .then(|| {
-                crate::diagnosis::dirty_beside_drift(
+                crate::uncommitted::dirty_beside_drift(
                     vcs.as_ref(),
                     views,
                     &change.path,

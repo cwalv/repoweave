@@ -732,13 +732,13 @@ pub fn run_status(
             let set_back = crate::vcs::carry_holds(&*vcs, views, &repo_abs);
             let mid_operation = views.mid_operation(&*vcs, &repo_abs).is_some();
             let held = (!mid_operation && !set_back)
-                .then(|| crate::diagnosis::drift_held(vcs.as_ref(), views, repo_path, &repo_abs))
+                .then(|| crate::uncommitted::drift_held(vcs.as_ref(), views, repo_path, &repo_abs))
                 .flatten();
             let drift_holds = held.is_some();
             if let Some(held) = held {
                 judged.add(held.member().checkout(&repo_abs).judge(vcs.as_ref()));
             } else if mid_operation {
-                judged.extend(crate::diagnosis::judge_edits(
+                judged.extend(crate::uncommitted::judge_edits(
                     vcs.as_ref(),
                     views,
                     repo_path,
@@ -747,7 +747,7 @@ pub fn run_status(
                     None,
                 ));
             } else if set_back {
-                if let Some(line) = crate::diagnosis::judge_edits(
+                if let Some(line) = crate::uncommitted::judge_edits(
                     vcs.as_ref(),
                     views,
                     repo_path,
@@ -1004,7 +1004,7 @@ pub fn run_status(
     {
         if let Some(project) = ctx.active_project() {
             let dir = project_dir(owner.owner_workspace.as_path(), project);
-            judged.add(crate::diagnosis::judge_settle_stop(
+            judged.add(crate::uncommitted::judge_settle_stop(
                 crate::vcs::project_vcs().as_ref(),
                 crate::workspace::project_rel_path(project),
                 &dir,

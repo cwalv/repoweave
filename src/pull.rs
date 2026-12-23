@@ -7,7 +7,7 @@
 //! lock the pulled commit brought.
 
 use crate::activate::ActivateOptions;
-use crate::diagnosis::{judge_edits, Report, State};
+use crate::diagnosis::{Report, State};
 use crate::fetch::{fetch_repos, FetchedRepoOutput};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath};
 use crate::member_selection::MemberSelection;
@@ -19,6 +19,7 @@ use crate::project_merge::{ProjectMerge, Sides};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
+use crate::uncommitted::judge_edits;
 use crate::update::{update_members, MemberOutcomeOutput};
 use crate::vcs::{project_vcs, vcs_for, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs};
 use crate::workspace::{project_dir, project_rel_path, Checkout, Resolution, WorkspaceContext};
@@ -222,7 +223,7 @@ pub fn run_pull(
         )?;
     }
     if resumed.is_none() {
-        crate::diagnosis::settle_project_drift(
+        crate::uncommitted::settle_project_drift(
             views,
             &project_name,
             &crate::workspace::project_dir(ctx.active_path(), &project_name),

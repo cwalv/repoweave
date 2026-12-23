@@ -1003,7 +1003,7 @@ pub fn project_detached(
 ) -> anyhow::Result<crate::diagnosis::Judging> {
     let vcs = project_vcs();
     if let Ok(Some(back)) = crate::vcs::set_back_in(&*vcs, views, project_dir) {
-        return Ok(crate::diagnosis::set_back(
+        return Ok(crate::uncommitted::set_back(
             vcs.as_ref(),
             views,
             crate::workspace::project_rel_path(project),
@@ -1647,7 +1647,7 @@ impl Aligner {
             || crate::vcs::carry_holds(m.vcs, views, m.dir)
         {
             return Ok(
-                crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, dirty, None)
+                crate::uncommitted::judge_edits(m.vcs, views, repo, m.dir, dirty, None)
                     .into_iter()
                     .collect(),
             );
@@ -1656,7 +1656,8 @@ impl Aligner {
             return Ok(Vec::new());
         }
         let mut judged = vec![self.judge_off(views, m, &off, repo, &facts)];
-        if let Some(edits) = crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, dirty, None) {
+        if let Some(edits) = crate::uncommitted::judge_edits(m.vcs, views, repo, m.dir, dirty, None)
+        {
             judged.push(edits);
         }
         Ok(judged)
@@ -1745,7 +1746,7 @@ impl Aligner {
             return Ok(None);
         }
         if let Some(busy) =
-            crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, Vec::new(), workspace)
+            crate::uncommitted::judge_edits(m.vcs, views, repo, m.dir, Vec::new(), workspace)
         {
             return Ok(Some(busy));
         }
