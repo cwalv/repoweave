@@ -9,6 +9,10 @@
 # was taken on Linux and macOS, so a Windows leg is red until the ones that only
 # fail there are known. Every leg names its new failures in the run's summary and
 # keeps its whole log as an artifact.
+#
+# Linux runs every part on the git engine too: a test that fails on both is not the
+# jj engine's. A push whose newest commit says `Linux only` leaves Windows out, which
+# takes hours where Linux takes a quarter of one.
 name: jj engine (advisory)
 
 on:
@@ -18,22 +22,20 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: jj-line
-  cancel-in-progress: true
-
 env:
   # jj-lib needs a newer rustc than rust-toolchain.toml pins.
   RUSTUP_TOOLCHAIN: stable
 
 jobs:
   linux:
-    name: jj on Linux, ${{ matrix.part }}
+    name: ${{ matrix.engine }} on Linux, ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
+        engine: [jj, git]
+        part: [lib and source, 'sync, doctor and vcs', scenario, the rest]
         include:
           - part: lib and source
             args: --lib --test source
@@ -65,24 +67,26 @@ jobs:
       # the repository.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: . -> ../../../.seat/target-jj
-          shared-key: jj-linux
+          workspaces: . -> ../../../.seat/target-${{ matrix.engine }}
+          shared-key: ${{ matrix.engine }}-linux
       - name: Run this part of the suite
         shell: bash
         env:
           ARGS: ${{ matrix.args }}
+          ENGINE: ${{ matrix.engine }}
         run: |
           # shellcheck disable=SC2086 # ARGS is a list of arguments
-          scripts/jj-suite.sh $ARGS | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/jj-suite.sh --engine "$ENGINE" $ARGS | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: jj-linux-${{ strategy.job-index }}
-          path: ${{ github.workspace }}/../../../.seat/suite-jj-*.log
+          name: linux-${{ matrix.engine }}-${{ strategy.job-index }}
+          path: ~/.seat/suite-*.log
           include-hidden-files: true
 
   windows-check:
     name: jj compiles on Windows
+    if: ${{ !contains(github.event.head_commit.message, 'Linux only') }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
