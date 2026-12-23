@@ -19,9 +19,10 @@ use crate::project_merge::{MemberMerging, MemberStop, Order, ProjectMerge, Sides
 use crate::records::{Mode, Record};
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
     project_vcs, vcs_for, BackupSource, CommitId, CommitSummary, ConflictOp, DerivedContentPolicy,
-    Range, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
+    Edit, Range, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
 use anyhow::Context;
@@ -1066,15 +1067,13 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     if project_act != Act::Nothing {
         let authored =
             crate::activate::authored_paths(sync.ctx.active_path(), &sync.project, &ours);
-        let dirty: Vec<String> = views
-            .checkout(vcs, dir)
-            .map(|view| view.tracked_paths())?
-            .into_iter()
-            .filter(|path| !authored.contains(path))
-            .collect();
-        report.extend(crate::uncommitted::judge_edits(
-            vcs, views, &label, dir, dirty, None,
-        ));
+        let not_authored = |edit: &Edit| edit.is_tracked() && !authored.contains(&edit.path);
+        let held = JudgedCheckout::here(&label, dir).held_by_edits(
+            vcs,
+            views,
+            Counting::Where(&not_authored),
+        )?;
+        report.extend(held.map(|held| held.judge(vcs)));
     }
     if !resets_project && !sync.merging() {
         let receiving = [source.clone()];
@@ -1134,16 +1133,6 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     })
 }
 
-trait ReportExt {
-    fn add_opt(&mut self, judged: Option<Judged>);
-}
-
-impl ReportExt for Report {
-    fn add_opt(&mut self, judged: Option<Judged>) {
-        self.extend(judged);
-    }
-}
-
 fn judge_reset_site(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -1153,17 +1142,8 @@ fn judge_reset_site(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     crate::merge_upstream::judge_dependents(vcs, views, dir, branch, report)?;
-    report.add_opt(crate::uncommitted::judge_edits(
-        vcs,
-        views,
-        label,
-        dir,
-        views
-            .checkout(vcs, dir)
-            .map(|view| view.reported_paths())
-            .unwrap_or_default(),
-        None,
-    ));
+    let held = JudgedCheckout::here(label, dir).held_by_edits(vcs, views, Counting::Reported)?;
+    report.extend(held.map(|held| held.judge(vcs)));
     Ok(())
 }
 
@@ -1760,14 +1740,9 @@ fn judge_member_moves(
 ) -> anyhow::Result<()> {
     let vcs = member.vcs.as_ref();
     let dir = &member.dir;
-    report.extend(crate::uncommitted::judge_edits(
-        vcs,
-        views,
-        &member.path,
-        dir,
-        views.checkout(vcs, dir).map(|view| view.tracked_paths())?,
-        None,
-    ));
+    let held =
+        JudgedCheckout::here(&member.path, dir).held_by_edits(vcs, views, Counting::Tracked)?;
+    report.extend(held.map(|held| held.judge(vcs)));
     let branch = on.clone();
     let own = crate::path_spelling::CanonicalPath::of(dir);
     let elsewhere: Vec<PathBuf> = views
@@ -1897,7 +1872,10 @@ fn act(
     let project_merges = sync.merging()
         || take_in.merged.contains(&RepoKey::Project)
         || (!resets_project
-            && views.mid_op(vcs, &sync.dir).is_none()
+            && views
+                .checkout(vcs, &sync.dir)?
+                .stopped_in_conflict()
+                .is_none()
             && !views
                 .store_handle(vcs, &sync.dir)?
                 .history()

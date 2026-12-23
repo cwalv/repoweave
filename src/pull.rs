@@ -19,7 +19,7 @@ use crate::project_merge::{ProjectMerge, Sides};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
 use crate::skipped::SkippedEffect;
-use crate::uncommitted::judge_edits;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::update::{update_members, MemberOutcomeOutput};
 use crate::vcs::{project_vcs, vcs_for, Range, RawRefName, ResolvedRevisionId, Spelled, Vcs};
 use crate::workspace::{project_dir, project_rel_path, Checkout, Resolution, WorkspaceContext};
@@ -642,9 +642,8 @@ fn reset_project(
     let vcs = project_vcs();
     let path = project_rel_path(project);
     let branch = attached.clone();
-    let tracked = views
-        .checkout(&*vcs, dir)
-        .map(|view| view.tracked_paths())?;
+    let edits =
+        JudgedCheckout::here(&path, dir).held_by_edits(vcs.as_ref(), views, Counting::Tracked)?;
     let mut report = Report::default();
     crate::merge_upstream::judge_dependents(
         vcs.as_ref(),
@@ -656,7 +655,7 @@ fn reset_project(
     crate::merge_upstream::judge_reset(
         &path,
         Some(upstream),
-        judge_edits(vcs.as_ref(), views, &path, dir, tracked, None),
+        edits.map(|edits| edits.judge(vcs.as_ref())),
         &mut report,
     );
     report.into_result()?;
@@ -726,11 +725,13 @@ fn merge_project(
     let op = match &how.resumed {
         Some((op, _)) => op,
         None => {
-            let tracked = views
-                .checkout(&*vcs, dir)
-                .map(|view| view.tracked_paths())?;
+            let edits = JudgedCheckout::here(&path, dir).held_by_edits(
+                vcs.as_ref(),
+                views,
+                Counting::Tracked,
+            )?;
             let mut report = Report::default();
-            report.extend(judge_edits(vcs.as_ref(), views, &path, dir, tracked, None));
+            report.extend(edits.map(|edits| edits.judge(vcs.as_ref())));
             if let (Some(lineage), Some((merged, merging))) = (
                 &lineage,
                 crate::project_merge::member_merges_planned(

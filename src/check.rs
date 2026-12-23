@@ -4166,7 +4166,7 @@ pub(crate) fn fix_manifest(
         return Ok(ManifestFix::Withheld(nothing.to_owned()));
     }
     if committed_rewritten.is_some() {
-        if let Some(op) = views.mid_operation(vcs, project_dir) {
+        if let Some(op) = views.checkout(vcs, project_dir)?.mid_operation() {
             return Ok(ManifestFix::Withheld(format!(
                 "a {} is in progress in the project repo; finish or abort it first",
                 op.operation()
@@ -6213,7 +6213,10 @@ fn scan_workspace_alignment(
     };
     if aligner.standing == crate::alignment::ProjectStanding::Detached {
         let vcs = crate::vcs::project_vcs();
-        if crate::vcs::carry_holds(&*vcs, views, &project_dir) {
+        if views
+            .checkout(&*vcs, &project_dir)
+            .is_ok_and(|seen| seen.carry_holds())
+        {
             return;
         }
         let listed = views
@@ -6250,7 +6253,10 @@ fn scan_workspace_alignment(
             continue;
         }
         let member_vcs = crate::vcs::vcs_for(entry.vcs_type);
-        if views.mid_operation(&*member_vcs, &dir).is_some() {
+        if views
+            .checkout(&*member_vcs, &dir)
+            .is_ok_and(|seen| seen.mid_operation().is_some())
+        {
             continue;
         }
         let standalone = workspace != ws_root
@@ -6642,8 +6648,9 @@ fn scan_pins(
             }
             let dir = world.workspace_dir.join(repo.as_path());
             let vcs = crate::vcs::vcs_for(entry.vcs_type);
-            if crate::vcs::carry_holds(&*vcs, views, &dir)
-                || views.mid_operation(&*vcs, &dir).is_some()
+            if views
+                .checkout(&*vcs, &dir)
+                .is_ok_and(|seen| seen.carry_holds() || seen.mid_operation().is_some())
             {
                 continue;
             }
@@ -11053,7 +11060,17 @@ fn settle_held_drift(
                 engaged.insert(crate::path_spelling::CanonicalPath::of(repo_abs));
             }
         }
-        if crate::vcs::carry_held(vcs, views, repo_abs)
+        let seen = match views.checkout(vcs, repo_abs) {
+            Ok(seen) => seen,
+            Err(e) => {
+                refuse_held(location, vcs, Err(e), held, fix_errors);
+                held_checkouts.insert(repo_abs.clone());
+                continue;
+            }
+        };
+        let in_its_home = crate::uncommitted::JudgedCheckout::here(location, repo_abs)
+            .elsewhere(held.homes.elsewhere(workweave));
+        if seen.carry_resumes()
             && held.resolution_at(repo_abs) == Some(crate::vcs::EditResolution::Merge)
             && held.homes.elsewhere(workweave).is_none()
         {
@@ -11078,15 +11095,17 @@ fn settle_held_drift(
             }
             continue;
         }
-        if crate::vcs::carry_interrupted(vcs, views, repo_abs) {
+        if seen.carry_cut_short() {
             held_checkouts.insert(repo_abs.clone());
             if held.resolution_at(repo_abs) != Some(crate::vcs::EditResolution::Merge)
                 || held.homes.elsewhere(workweave).is_some()
             {
-                held.refused.add(
-                    crate::uncommitted::interrupted_carry(vcs, views, location, repo_abs)
-                        .checkout(repo_abs)
-                        .judge(vcs),
+                refuse_held(
+                    location,
+                    vcs,
+                    in_its_home.held_by_operation(vcs, views),
+                    held,
+                    fix_errors,
                 );
                 continue;
             }
@@ -11111,7 +11130,10 @@ fn settle_held_drift(
                     }
                 }
                 Ok(crate::vcs::Recovered::LeftStopped { .. }) => {
-                    match crate::vcs::set_back_in(vcs, views, repo_abs) {
+                    match views
+                        .checkout(vcs, repo_abs)
+                        .map(|seen| crate::vcs::SetBack::of(&seen))
+                    {
                         Ok(Some(back)) => carry_set_back(
                             vcs,
                             views,
@@ -11132,54 +11154,37 @@ fn settle_held_drift(
             }
             continue;
         }
-        let back = match crate::vcs::set_back_in(vcs, views, repo_abs) {
-            Ok(Some(back)) => back,
-            Ok(None) => continue,
-            Err(e) => {
-                fix_errors.push(crate::integration::IssueMessage::failed(
-                    format!("{location}: its checkout's commit could not be read"),
-                    &e,
-                ));
-                held_checkouts.insert(repo_abs.clone());
-                continue;
-            }
+        let Some(back) = crate::vcs::SetBack::of(&seen) else {
+            continue;
         };
         held_checkouts.insert(repo_abs.clone());
-        let elsewhere = held
-            .homes
-            .elsewhere(workweave)
-            .map(std::path::Path::to_path_buf);
-        let judged = || {
-            let judging =
-                crate::uncommitted::set_back(vcs, views, location, repo_abs, &back, None, None)
-                    .checkout(repo_abs);
-            match &elsewhere {
-                Some(home) => judging.elsewhere(home),
-                None => judging,
-            }
-        };
         if held.resolution_at(repo_abs).is_some() {
             engaged.insert(crate::path_spelling::CanonicalPath::of(repo_abs));
         }
-        let edits = views
-            .checkout(vcs, repo_abs)
-            .map(|view| view.tracked_paths())
-            .unwrap_or_default();
-        let carries = !crate::uncommitted::carried_over(vcs, views, repo_abs, &back, &edits)
-            .is_ok_and(|uncompared| uncompared.is_empty());
+        let carries =
+            !crate::uncommitted::carried_over(vcs, views, repo_abs, &back, &seen.tracked_paths())
+                .is_ok_and(|uncompared| uncompared.is_empty());
         let Some(resolution) = held
             .resolution_at(repo_abs)
-            .filter(|_| elsewhere.is_none() && !carries)
+            .filter(|_| in_its_home.elsewhere.is_none() && !carries)
         else {
-            held.refused.add(judged().judge(vcs));
+            refuse_held(
+                location,
+                vcs,
+                in_its_home.held_by_operation(vcs, views),
+                held,
+                fix_errors,
+            );
             continue;
         };
         let outcome = carry_set_back(vcs, views, repo_abs, &back, resolution);
         if cut_short(&outcome) {
-            held.refused.add(
-                crate::uncommitted::interrupted_carry(vcs, views, location, repo_abs)
-                    .checkout(repo_abs)
-                    .judge(vcs),
+            refuse_held(
+                location,
+                vcs,
+                in_its_home.held_by_operation(vcs, views),
+                held,
+                fix_errors,
             );
             continue;
         }
@@ -11194,8 +11199,15 @@ fn settle_held_drift(
             Err(e) if e.in_the_way().is_some() => true,
             _ => false,
         };
-        if judged_instead {
-            held.refused.add(judged().judge(vcs));
+        if judged_instead
+            && refuse_held(
+                location,
+                vcs,
+                in_its_home.held_by_operation(vcs, views),
+                held,
+                fix_errors,
+            )
+        {
             continue;
         }
         if carried(
@@ -11243,30 +11255,18 @@ fn settle_held_drift(
             }
         };
         held_checkouts.insert(repo_abs.clone());
-        let elsewhere = held
-            .homes
-            .elsewhere(workweave)
-            .map(std::path::Path::to_path_buf);
-        let place = |judging: crate::diagnosis::Judging| match &elsewhere {
-            Some(home) => judging.elsewhere(home),
-            None => judging,
-        };
+        let in_its_home = crate::uncommitted::JudgedCheckout::here(location, repo_abs)
+            .elsewhere(held.homes.elsewhere(workweave));
+        let judged = in_its_home
+            .read(vcs, views, crate::uncommitted::Counting::Tracked)
+            .and_then(|found| found.held(vcs, views));
         if views
             .checkout(vcs, repo_abs)
-            .map(|view| view.unresolved_paths())
-            .is_ok_and(|u| !u.is_empty())
+            .is_ok_and(|seen| !seen.unresolved_paths().is_empty())
         {
-            held.refused.add(crate::uncommitted::judge_unresolved(
-                vcs,
-                views,
-                location,
-                repo_abs,
-                elsewhere.as_deref(),
-            ));
+            refuse_held(location, vcs, judged, held, fix_errors);
             continue;
         }
-        let judging =
-            crate::uncommitted::held(vcs, views, location, repo_abs, &reading).checkout(repo_abs);
         let carries = !reading.in_the_way(repo_abs).is_empty()
             || !views
                 .uncompared(vcs, repo_abs, &reading.moved_and_edited())
@@ -11276,18 +11276,20 @@ fn settle_held_drift(
         }
         let Some(resolution) = held
             .resolution_at(repo_abs)
-            .filter(|_| elsewhere.is_none() && !carries)
+            .filter(|_| in_its_home.elsewhere.is_none() && !carries)
         else {
-            held.refused.add(place(judging).judge(vcs));
+            refuse_held(location, vcs, judged, held, fix_errors);
             continue;
         };
         let outcome =
             crate::uncommitted::merge_edited_drift(vcs, views, repo_abs, &reading, resolution);
         if cut_short(&outcome) {
-            held.refused.add(
-                crate::uncommitted::interrupted_carry(vcs, views, location, repo_abs)
-                    .checkout(repo_abs)
-                    .judge(vcs),
+            refuse_held(
+                location,
+                vcs,
+                in_its_home.held_by_operation(vcs, views),
+                held,
+                fix_errors,
             );
             continue;
         }
@@ -11306,6 +11308,26 @@ fn settle_held_drift(
         held: held_checkouts,
         merged: merged_checkouts,
     }
+}
+
+/// Add what holds the checkout at `location` to the pass's refusals, or the
+/// read that failed to `fix_errors`; whether either said anything.
+fn refuse_held(
+    location: &str,
+    vcs: &dyn crate::vcs::Vcs,
+    judged: Result<Option<crate::diagnosis::Judging>, VcsError>,
+    held: &mut HeldDrift,
+    fix_errors: &mut FixErrors,
+) -> bool {
+    match judged {
+        Ok(Some(judging)) => held.refused.add(judging.judge(vcs)),
+        Ok(None) => return false,
+        Err(e) => fix_errors.push(crate::integration::IssueMessage::failed(
+            format!("{location}: what its checkout holds could not be read"),
+            &e,
+        )),
+    }
+    true
 }
 
 /// Record that the files of each unrecorded checkout in this workspace stand
@@ -14220,7 +14242,9 @@ fn stopped_in_recorded_operation(
     views: &crate::views::Views,
     dir: &Path,
 ) -> bool {
-    views.mid_operation(vcs, dir).is_some()
+    views
+        .checkout(vcs, dir)
+        .is_ok_and(|seen| seen.mid_operation().is_some())
         && crate::workspace::WorkspaceContext::resolve_unbound(dir)
             .ok()
             .is_some_and(|ctx| {
@@ -14474,25 +14498,35 @@ fn collect_doctor_violations(
             continue;
         }
 
-        if views
-            .checkout(vcs, repo_abs)
-            .is_ok_and(|view| !view.reports_edits())
-            || stopped_in_recorded_operation(vcs, views, repo_abs)
-        {
+        let seen = match views.checkout(vcs, repo_abs) {
+            Ok(seen) => seen,
+            Err(e) if e.is_marked_bare() => continue,
+            Err(VcsError::Open {
+                failure: crate::vcs::OpenFailure::NotACheckout,
+                ..
+            }) if project_repos.contains(repo_abs) => continue,
+            Err(e) => {
+                unjudged.push(format!(
+                    "{repo_path}: what its checkout at {} holds could not be read: {e:#}",
+                    repo_abs.display()
+                ));
+                continue;
+            }
+        };
+        if !seen.reports_edits() || stopped_in_recorded_operation(vcs, views, repo_abs) {
             continue;
         }
         let project_repo = project_repos.contains(repo_abs);
         let ((index_kinds, working_tree_kinds), moved) = match read_drift(vcs, views, repo_abs) {
             Ok(reading) if reading.left.is_none() && project_repo => continue,
             Err(_) if project_repo => continue,
-            Err(crate::cause::Cause::Vcs(e)) if e.is_marked_bare() => continue,
             Ok(reading) => (drift_findings(&reading), reading.moved_under()),
             Err(e) => {
                 let at = |action| {
                     crate::vcs::spelled(vcs, action)
                         .replace("<checkout>", &crate::workspace::quoted(repo_abs))
                 };
-                let marked = crate::uncommitted::marked_to_add(vcs, views, repo_abs);
+                let marked = seen.marked_to_add();
                 let unmark = match marked.is_empty() {
                     true => String::new(),
                     false => format!(

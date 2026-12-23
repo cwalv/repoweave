@@ -23,6 +23,35 @@ fn corrupt_index(dir: &Path) {
     std::fs::write(dir.join(index), "not an index").unwrap();
 }
 
+/// A setting under which `git status` fails while the VCS still fetches,
+/// stages and resets.
+fn status_no_longer_reads(dir: &Path) {
+    common::git_in(
+        dir,
+        &["config", "status.showUntrackedFiles", "no-such-setting"],
+    );
+}
+
+fn edit_readme(dir: &Path) {
+    std::fs::write(dir.join("README.md"), EDITED).unwrap();
+}
+
+const EDITED: &str = "an edit nobody committed\n";
+
+fn readme(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("README.md")).unwrap()
+}
+
+fn all_said(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let out = common::rwv().args(args).current_dir(dir).output().unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code(), said)
+}
+
 fn refusal(dir: &Path, args: &[&str]) -> String {
     let out = common::rwv().args(args).current_dir(dir).output().unwrap();
     assert!(!out.status.success(), "rwv {args:?} must refuse");
@@ -121,4 +150,152 @@ fn land_retire_over_an_unlisted_checkout_that_does_not_read_refuses_with_the_rea
     );
     assert_no_edits_judgement(&said);
     assert!(weave.seat.exists());
+}
+
+#[test]
+fn status_names_why_a_member_does_not_read_and_offers_no_set_aside() {
+    for (break_it, cause) in [
+        (corrupt_index as fn(&Path), "index"),
+        (status_no_longer_reads, "status.showuntrackedfiles"),
+    ] {
+        let tmp = common::tempdir().unwrap();
+        let weave = weave_with_a_seat(tmp.path());
+        let member = weave.seat.join(MEMBER);
+        edit_readme(&member);
+        break_it(&member);
+
+        let (code, said) = all_said(&weave.seat, &["status"]);
+
+        assert_eq!(code, Some(3), "{said}");
+        assert!(
+            said.contains(&format!("rwv status: {MEMBER}: could not read"))
+                && said.to_lowercase().contains(cause),
+            "{said}"
+        );
+        assert_no_edits_judgement(&said);
+        assert!(!said.contains("drift left in place"), "{said}");
+
+        let out = common::rwv()
+            .args(["status", "--json"])
+            .current_dir(&weave.seat)
+            .output()
+            .unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let unread = &doc["unread"][0];
+        assert_eq!(
+            (&unread["subject"], &unread["reading"]),
+            (&MEMBER.into(), &"member-edits".into()),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
+fn doctor_names_why_a_checkout_does_not_read_and_offers_no_set_aside() {
+    for of_the_project in [false, true] {
+        let tmp = common::tempdir().unwrap();
+        let weave = weave_with_a_seat(tmp.path());
+        let (at, label) = match of_the_project {
+            false => (weave.seat.join(MEMBER), MEMBER),
+            true => (weave.seat.join("projects/app"), "projects/app"),
+        };
+        status_no_longer_reads(&at);
+
+        for args in [&["doctor"][..], &["doctor", "--fix"]] {
+            let (code, said) = all_said(&weave.seat, args);
+            assert_eq!(code, Some(1), "{args:?}: {said}");
+            assert!(
+                said.contains(&format!("{label}: what its checkout at"))
+                    && said.contains("could not be read"),
+                "{args:?}: {said}"
+            );
+            assert_no_edits_judgement(&said);
+        }
+    }
+}
+
+#[test]
+fn workweave_delete_over_a_member_that_does_not_read_refuses_whatever_it_discards() {
+    for discard in [&[][..], &["--discard-uncommitted"]] {
+        let tmp = common::tempdir().unwrap();
+        let weave = weave_with_a_seat(tmp.path());
+        let member = weave.seat.join(MEMBER);
+        edit_readme(&member);
+        status_no_longer_reads(&member);
+
+        let said = refusal(
+            &weave.primary,
+            &[&["workweave", "delete", "seat"], discard].concat(),
+        );
+
+        assert!(
+            said.contains(&member.display().to_string())
+                && said.contains("status.showuntrackedfiles"),
+            "{said}"
+        );
+        assert_no_edits_judgement(&said);
+        assert!(!said.contains("--discard-uncommitted"), "{said}");
+        assert_eq!(readme(&member), EDITED);
+    }
+}
+
+#[test]
+fn sync_reset_to_target_over_a_checkout_that_does_not_read_moves_nothing() {
+    for of_the_project in [false, true] {
+        let tmp = common::tempdir().unwrap();
+        let weave = weave_with_a_seat(tmp.path());
+        commit_in_seat(&weave);
+        let (at, named) = match of_the_project {
+            false => (weave.seat.join(MEMBER), MEMBER),
+            true => (weave.seat.join("projects/app"), "projects/app"),
+        };
+        edit_readme(&at);
+        status_no_longer_reads(&at);
+        let before = tip(&at);
+
+        let said = refusal(&weave.seat, &["sync", "--reset-to-target", named]);
+
+        assert!(said.contains("status.showuntrackedfiles"), "{said}");
+        assert_no_edits_judgement(&said);
+        assert_eq!(tip(&at), before);
+        assert_eq!(readme(&at), EDITED);
+        assert!(!weave.seat.join(".rwv-op").exists(), "{said}");
+    }
+}
+
+/// `rwv doctor --fix` refreshes only what a manifest lists, so a checkout no
+/// manifest lists is offered the set-aside, which runs there.
+#[test]
+fn retire_offers_an_unlisted_checkouts_edits_beside_drift_a_choice_that_clears_them() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_a_seat(tmp.path());
+    let stray = weave.seat.join("github/org/stray");
+    std::fs::create_dir_all(&stray).unwrap();
+    common::git_in(&stray, &["init", "-b", "main"]);
+    for (moved, message) in [("old\n", "first"), ("new\n", "second")] {
+        std::fs::write(stray.join("moved.txt"), moved).unwrap();
+        std::fs::write(stray.join("README.md"), "stray\n").unwrap();
+        common::git_in(&stray, &["add", "."]);
+        common::git_in(&stray, &["commit", "-m", message]);
+    }
+    let second = tip(&stray);
+    common::git_in(&stray, &["reset", "--hard", "HEAD~1"]);
+    common::git_in(&stray, &["update-ref", "refs/heads/main", &second]);
+    edit_readme(&stray);
+
+    let said = refusal(&weave.seat, &["land", "--retire"]);
+
+    assert!(
+        said.contains("github/org/stray: edits drift left in place"),
+        "{said}"
+    );
+    assert!(
+        said.contains("README.md") && !said.contains("moved.txt"),
+        "{said}"
+    );
+    assert!(
+        said.contains("stash push") && !said.contains("rwv doctor --fix"),
+        "{said}"
+    );
+    assert_eq!(readme(&stray), EDITED);
 }

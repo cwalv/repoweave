@@ -6,6 +6,7 @@ use crate::op_state;
 use crate::parallel::OutputMode;
 use crate::path_spelling::WirePath;
 use crate::selector::RepoFilter;
+use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{vcs_for, CommitId, MidOperation, ResolvedRevisionId, Vcs};
 use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
@@ -105,6 +106,8 @@ pub enum Reading {
     RecordChange,
     /// Where a member stands against what its project expects.
     MemberAlignment,
+    /// What a member's checkout holds uncommitted.
+    MemberEdits,
     /// A member's local branches.
     MemberBranches,
     /// A member's pin against its checkout.
@@ -119,6 +122,12 @@ impl UnreadReading {
             error: format!("{e:#}"),
         }
     }
+}
+
+fn edits_unread(repo: &crate::manifest::RepoPath, e: crate::vcs::VcsError) -> UnreadReading {
+    let e = e.into();
+    eprintln!("rwv status: {repo}: could not read what it holds uncommitted: {e:#}");
+    UnreadReading::new(repo, Reading::MemberEdits, &e)
 }
 
 /// A checkout another process is writing (`busy`), an rwv write was cut
@@ -668,6 +677,15 @@ pub fn run_status(
                 continue;
             }
 
+            let seen = match views.checkout(&*vcs, &repo_abs) {
+                Ok(seen) => Some(seen),
+                Err(e) => {
+                    unread.push(edits_unread(repo_path, e));
+                    None
+                }
+            };
+            let mid_op = seen.as_ref().and_then(|seen| seen.mid_operation());
+
             // Clone dir exists — check whether the locked SHA is unreachable
             // in the local object store.  `resolve_versions` puts such entries
             // in `failures`; they are absent from the resolved lock map.
@@ -680,8 +698,6 @@ pub fn run_status(
                 let branch = checkout_branch(vcs.as_ref(), views, &repo_abs);
 
                 let tip = views.named_head(&*vcs, &repo_abs).ok();
-
-                let mid_op = views.mid_operation(&*vcs, &repo_abs);
 
                 judged.add(
                     crate::diagnosis::State::PinUnreachable
@@ -729,35 +745,28 @@ pub fn run_status(
             {
                 judged.add(line);
             }
-            let set_back = crate::vcs::carry_holds(&*vcs, views, &repo_abs);
-            let mid_operation = views.mid_operation(&*vcs, &repo_abs).is_some();
-            let held = (!mid_operation && !set_back)
-                .then(|| crate::uncommitted::drift_held(vcs.as_ref(), views, repo_path, &repo_abs))
-                .flatten();
-            let drift_holds = held.is_some();
-            if let Some(held) = held {
-                judged.add(held.member().checkout(&repo_abs).judge(vcs.as_ref()));
-            } else if mid_operation {
-                judged.extend(crate::uncommitted::judge_edits(
-                    vcs.as_ref(),
-                    views,
-                    repo_path,
-                    &repo_abs,
-                    Vec::new(),
-                    None,
-                ));
-            } else if set_back {
-                if let Some(line) = crate::uncommitted::judge_edits(
-                    vcs.as_ref(),
-                    views,
-                    repo_path,
-                    &repo_abs,
-                    Vec::new(),
-                    None,
-                ) {
-                    judged.add(line);
+            let at = JudgedCheckout::here(repo_path, &repo_abs);
+            let held = match seen {
+                None => None,
+                Some(_) => {
+                    match at
+                        .held_by_operation(&*vcs, views)
+                        .and_then(|stopped| match stopped {
+                            Some(stopped) => Ok(Some(stopped)),
+                            None => at.held_by_drift(&*vcs, views),
+                        }) {
+                        Ok(held) => Some(held),
+                        Err(e) => {
+                            unread.push(edits_unread(repo_path, e));
+                            None
+                        }
+                    }
                 }
-            } else if let Some(aligner) = &aligner {
+            };
+            let free = matches!(held, Some(None));
+            if let Some(held) = held.flatten() {
+                judged.add(held.member().judge(vcs.as_ref()));
+            } else if let Some(aligner) = aligner.as_ref().filter(|_| free) {
                 let member = Member {
                     path: repo_path,
                     entry,
@@ -790,10 +799,7 @@ pub fn run_status(
                 .map(|e| e.version.clone());
 
             let relation = compute_relation(vcs.as_ref(), views, &repo_abs, &tip, &lock_sha);
-            if let Some(head) = tip
-                .as_ref()
-                .filter(|_| !set_back && !mid_operation && !drift_holds)
-            {
+            if let Some(head) = tip.as_ref().filter(|_| free) {
                 let judging = match &lock_sha {
                     None => Some(
                         crate::diagnosis::State::PinNone
@@ -891,8 +897,6 @@ pub fn run_status(
                 };
                 judged.extend(judging);
             }
-
-            let mid_op = views.mid_operation(&*vcs, &repo_abs);
 
             let parent = recorded_parent.as_ref().map(|parent_path| ParentInfo {
                 path: WirePath::of(parent_path),

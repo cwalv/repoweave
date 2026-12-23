@@ -16,6 +16,7 @@ use crate::records::{
     chain_text, BranchName, Entry, Lookup, Mode, NameError, Record, Store, View, Write, WriteError,
 };
 use crate::refusal::{refusal, RefusalKind};
+use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
     project_vcs, short_revision, vcs_for, RawRefName, RemoteHandle, ResolvedRevisionId, Upstream,
     Vcs,
@@ -1400,11 +1401,9 @@ pub fn run_rename(
     for repo in &mut repos {
         judge_rename_of(views, repo, &request, &old, &new, &scan, &mut report)?;
         if repo.member.is_some() {
-            if let Some(held) =
-                crate::uncommitted::drift_held(repo.vcs.as_ref(), views, &repo.label, &repo.dir)
-            {
-                report.add(held.checkout(&repo.dir).judge(repo.vcs.as_ref()));
-            }
+            let held = JudgedCheckout::here(&repo.label, &repo.dir)
+                .held_by_drift(repo.vcs.as_ref(), views)?;
+            report.extend(held.map(|held| held.judge(repo.vcs.as_ref())));
         }
     }
     report.into_result()?;

@@ -7,6 +7,7 @@ use crate::entry_report::{between, entries_of, MemberChange};
 use crate::lock::{CommitMessage, Relocking, WholeFile};
 use crate::manifest::{History, LockEntry, LockFile, Manifest, RepoPath, Role};
 use crate::member_branch::{BranchEntry, Creation, EntryStep, Loaded};
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{project_vcs, vcs_for};
 use crate::workspace::WorkspaceContext;
 use std::collections::BTreeSet;
@@ -217,23 +218,12 @@ pub(crate) fn run(
         if !views.handle(&*vcs, &located.dir).is_ok() {
             continue;
         }
-        let dirty = views
-            .checkout(&*vcs, &located.dir)
-            .map(|view| view.tracked_paths())?;
-        if let Some(judging) = (!dirty.is_empty())
-            .then(|| {
-                crate::uncommitted::dirty_beside_drift(
-                    vcs.as_ref(),
-                    views,
-                    &change.path,
-                    &located.dir,
-                    dirty,
-                )
-            })
-            .flatten()
-        {
-            refusals.add(judging.checkout(&located.dir).judge(vcs.as_ref()));
-        }
+        let held = JudgedCheckout::here(&change.path, &located.dir).held_by_edits_alone(
+            &*vcs,
+            views,
+            Counting::Tracked,
+        )?;
+        refusals.extend(held.map(|held| held.judge(&*vcs)));
     }
     if let Some(path) = changes
         .added

@@ -12,10 +12,10 @@ use crate::alignment::Departure;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     Annotation, BackupWitness, BringPlan, BringTo, Brought, Checkout, CheckoutView, CommitId,
-    CommitSummary, CommitWhat, Committed, ConflictOp, Effect, FoundBranch, HeldAlone, Integrated,
-    Integration, ListedBackup, MidOperation, Now, On, OpRecord, Operation, RawRefName, RecordKey,
-    RecoverHow, Recovered, RemoteTracking, ResolvedRevisionId, RestoreConsent, RestorePlan,
-    RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs, VcsError,
+    CommitSummary, CommitWhat, Committed, Effect, FoundBranch, HeldAlone, Integrated, Integration,
+    ListedBackup, Now, On, OpRecord, Operation, RawRefName, RecordKey, RecoverHow, Recovered,
+    RemoteTracking, ResolvedRevisionId, RestoreConsent, RestorePlan, RestoreWhat, Restored,
+    Resumed, Store, StoreId, StoreView, Vcs, VcsError,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -190,23 +190,6 @@ impl Views {
             Some(on) => Ok(on),
             None => Ok(self.checkout(vcs, dir)?.on.clone()),
         }
-    }
-
-    /// The operation the checkout at `dir` is stopped in; `None` too where
-    /// no checkout reads there.
-    pub fn mid_operation(&self, vcs: &dyn Vcs, dir: &Path) -> Option<MidOperation> {
-        self.checkout(vcs, dir)
-            .ok()?
-            .stopped
-            .as_ref()?
-            .kind
-            .mid_operation()
-    }
-
-    /// [`Views::mid_operation`] where it has a conflict-resume path.
-    pub fn mid_op(&self, vcs: &dyn Vcs, dir: &Path) -> Option<ConflictOp> {
-        self.mid_operation(vcs, dir)
-            .and_then(MidOperation::conflict)
     }
 
     /// Of `paths`, those the VCS does not compare with what the checkout at

@@ -163,7 +163,7 @@ pub(crate) fn set_up(
             Some(head) => driver.declare(&checkout, DeclareIn::Commit(head.id()))?,
             None => None,
         };
-        match (&rewritten, views.mid_operation(vcs, dir)) {
+        match (&rewritten, views.checkout(vcs, dir)?.mid_operation()) {
             (Some(_), Some(op)) => {
                 migrated.withheld = Some(format!(
                     "a {} is in progress in the project repo; finish or abort it first",

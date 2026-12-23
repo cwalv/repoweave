@@ -1,4 +1,5 @@
 use repoweave::git::git_vcs;
+use repoweave::uncommitted::{Counting, JudgedCheckout};
 use repoweave::vcs::{
     ConflictOp, DiscardOutcome, LockDriverPart, LockDriverSetup, RawRefName, RegistrationPrune,
     ResolvedRevisionId, VcsError,
@@ -1449,14 +1450,15 @@ fn edits_dirty_for_an_untracked_file_prints_choices_that_clear_it() {
     fs::write(dir.join("notes.txt"), "mine\n").unwrap();
     let vcs = git_vcs();
 
-    let judged = repoweave::uncommitted::dirty(
-        vcs.as_ref(),
-        &repoweave::views::Views::new(),
-        "lib",
-        dir,
-        vec!["notes.txt".to_owned()],
-    )
-    .judge(vcs.as_ref());
+    let judged = JudgedCheckout::here("lib", dir)
+        .held_by_edits(
+            vcs.as_ref(),
+            &repoweave::views::Views::new(),
+            Counting::Reported,
+        )
+        .unwrap()
+        .expect("an untracked file holds a verb that counts it")
+        .judge(vcs.as_ref());
     let lines: Vec<String> = judged
         .output()
         .choices

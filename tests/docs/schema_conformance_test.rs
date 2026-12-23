@@ -1708,6 +1708,7 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                         repoweave::status::Reading::WorkspaceAlignment,
                         repoweave::status::Reading::RecordChange,
                         repoweave::status::Reading::MemberAlignment,
+                        repoweave::status::Reading::MemberEdits,
                         repoweave::status::Reading::MemberBranches,
                         repoweave::status::Reading::MemberPin,
                     ]

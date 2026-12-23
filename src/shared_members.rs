@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use crate::alignment::{Accounting, Aligner, Member};
 use crate::diagnosis::Report;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
-use crate::uncommitted::judge_edits;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{vcs_for, Vcs};
 use crate::workspace::{observe_root, project_dir, RootObservation, WorkspaceContext};
 
@@ -193,17 +193,9 @@ fn refuse(
             None => None,
         };
         let edits = || -> anyhow::Result<_> {
-            let dirty = views
-                .checkout(&*held.vcs, &held.dir)
-                .map(|view| view.tracked_paths())?;
-            Ok(judge_edits(
-                held.vcs.as_ref(),
-                views,
-                &held.path,
-                &held.dir,
-                dirty,
-                None,
-            ))
+            Ok(JudgedCheckout::here(&held.path, &held.dir)
+                .held_by_edits(held.vcs.as_ref(), views, Counting::Tracked)?
+                .map(|judging| judging.judge(held.vcs.as_ref())))
         };
         match rule {
             Rule::Edits => report.extend(edits()?),

@@ -1427,6 +1427,57 @@ pub fn workweave_delete_refuses_edits_in_an_ignored_submodule() -> Scenario {
     )
 }
 
+/// A submodule's checkout whose branch moved forward without its files holds
+/// only what a commit of that branch has, so the delete that removes it goes
+/// on; an edit beside that drift refuses it, offered a choice that runs in the
+/// submodule, which `rwv doctor --fix` does not refresh.
+pub fn workweave_delete_over_a_submodule_holding_drift(edited: bool) -> Scenario {
+    let mut steps = app_gains_a_submodule();
+    let in_sub = |args: &[&str]| {
+        let args: Vec<&str> = [&["-C", "sub"], args].concat();
+        Step::git(&ww("w"), Repo::App, &args)
+    };
+    steps.extend([
+        create("w"),
+        in_sub(&["switch", "-q", "-c", "work"]),
+        Step::hand_edit(&ww("w"), Repo::App, "sub/README", "lib", "moved"),
+        in_sub(&["commit", "-qam", "moved"]),
+        in_sub(&["push", "-q", "origin", "work"]).pushes(Remote::origin(Repo::Lib), "work"),
+        in_sub(&["branch", "ahead"]),
+        in_sub(&["reset", "-q", "--hard", "HEAD~1"]),
+        in_sub(&["update-ref", "refs/heads/work", "refs/heads/ahead"]),
+        Step::git(
+            &ww("w"),
+            Repo::App,
+            &["config", "submodule.sub.ignore", "all"],
+        ),
+    ]);
+    if edited {
+        steps.extend([
+            in_sub(&["status", "--porcelain"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("README")),
+            Step::write_untracked(&ww("w"), Repo::App, "sub/mine.txt", "hours of work"),
+        ]);
+    }
+    let delete = Step::rwv(&a(), &["workweave", "delete", "w"]);
+    steps.push(match edited {
+        false => delete
+            .expect(Exit::Succeeds)
+            .claim(Claim::WorkweaveGone(ww("w"))),
+        true => delete
+            .expect(Exit::refuses(Repo::App, State::EditsDriftLeftInPlace))
+            .claim(Claim::OutputContains("mine.txt"))
+            .claim(Claim::OutputContains("stash push"))
+            .claim(Claim::OutputLacks("rwv doctor --fix"))
+            .claim(Claim::DirStands(
+                Machine::A,
+                ".workweaves/proj--w/local/remotes/app",
+            )),
+    });
+    scenario("a workweave delete over a submodule holding drift", steps)
+}
+
 /// Where a commit only another checkout of a submodule's store holds is made.
 #[derive(Debug, Clone, Copy)]
 pub enum DetachedWorktreeOf {

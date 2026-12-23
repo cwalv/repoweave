@@ -3,7 +3,7 @@
 //! what that commit carries.
 
 use crate::diagnosis::{ChoiceId, State};
-use crate::vcs::{MidOperation, Vcs};
+use crate::vcs::Vcs;
 use std::fmt;
 use std::path::Path;
 
@@ -31,12 +31,9 @@ fn judge(
     if !views.handle(vcs, dir).is_ok() {
         return Ok(());
     }
-    let op = views
-        .mid_operation(vcs, dir)
-        .and_then(MidOperation::conflict);
-    let unmerged = views
-        .checkout(vcs, dir)
-        .map(|view| view.unresolved_paths())?;
+    let seen = views.checkout(vcs, dir)?;
+    let op = seen.stopped_in_conflict();
+    let unmerged = seen.unresolved_paths();
     if op.is_none() && unmerged.is_empty() {
         return Ok(());
     }

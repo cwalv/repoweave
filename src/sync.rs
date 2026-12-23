@@ -20,6 +20,7 @@ use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::status::{compute_relation, LockRelation};
+use crate::uncommitted::{Counting, JudgedCheckout, Uncommitted};
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, ConflictOp, DerivedContentPolicy, InTheWay, On, Range,
     RefSavepoint, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
@@ -2465,9 +2466,8 @@ pub(crate) fn plan_checkout_removal(
         return Ok(CheckoutRemoval(Removal::Absent, dest));
     }
     let mut report = Report::default();
-    let dirty = views
-        .checkout(vcs, &dest)
-        .map(|view| view.reported_paths())
+    let held = JudgedCheckout::here(repo_path, &dest)
+        .held_by_edits_alone(vcs, views, Counting::Reported)
         .with_context(|| format!("{repo_path}: {dropped}, but its status could not be read"))
         .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
     let removes_store = match &ctx.checkout {
@@ -2479,15 +2479,12 @@ pub(crate) fn plan_checkout_removal(
                     == CanonicalPath::of(&dest)
         }
     };
-    if let Some(judging) = (!dirty.is_empty())
-        .then(|| crate::uncommitted::dirty_beside_drift(vcs, views, repo_path, &dest, dirty))
-        .flatten()
-    {
+    if let Some(judging) = held {
         let judging = match removes_store {
             true => judging.removing_store(),
             false => judging,
         };
-        report.add(judging.checkout(&dest).judge(vcs));
+        report.add(judging.judge(vcs));
     }
     if removes_store {
         judge_store_checkouts(
@@ -2759,9 +2756,10 @@ fn judge_stores(
         if !views.handle(vcs, store).is_ok() {
             continue;
         }
-        let files = views
-            .checkout(vcs, store)
-            .map(|view| view.reported_paths())
+        let held = JudgedCheckout::here(in_submodule(repo, nested), store)
+            .unlisted()
+            .read(vcs, views, Counting::Reported)
+            .and_then(|found| found.held(vcs, views))
             .with_context(|| {
                 format!(
                     "{repo}: {situation}, but the status of {} could not be read",
@@ -2769,12 +2767,7 @@ fn judge_stores(
                 )
             })
             .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
-        let label = in_submodule(repo, nested);
-        if let Some(judged) =
-            crate::uncommitted::judge_edits_as_found(vcs, views, label, store, files, None)
-        {
-            dirty.add(judged);
-        }
+        dirty.extend(held.map(|held| held.judge(vcs)));
     }
     dirty.into_result()?;
     let stores: Vec<(Option<PathBuf>, PathBuf)> = stores
@@ -3631,7 +3624,7 @@ impl OpContext<'_> {
         let Some(onto) = self.take_in.receiving.get(repo).map(|r| r.tip.clone()) else {
             return Ok(Integration::Rebase);
         };
-        if views.mid_op(vcs, dir).is_some() {
+        if views.checkout(vcs, dir)?.stopped_in_conflict().is_some() {
             return Ok(Integration::Rebase);
         }
         let head = views.head(vcs, dir)?.id().clone();
@@ -4365,7 +4358,10 @@ fn judge_source_relations(
             LockRelation::NoLock | LockRelation::Unknown => State::PinNone,
             LockRelation::Unreachable => State::PinUnreachable,
         };
-        if crate::vcs::carry_holds(&*vcs, views, &dir) {
+        if views
+            .checkout(&*vcs, &dir)
+            .is_ok_and(|view| view.carry_holds())
+        {
             continue;
         }
         report.add(
@@ -4829,13 +4825,9 @@ fn run_preconditions_after_acquire(
         let read = judge_edits_beside_drift(
             views,
             vcs_for(entry.vcs_type),
-            JudgedCheckout {
-                key: RepoKey::Member(path.clone()),
-                repo: path.to_string(),
-                dir: workspace.join(path.as_path()),
-                elsewhere: Some(workspace.clone()),
-            },
-            |dirt| dirt,
+            RepoKey::Member(path.clone()),
+            JudgedCheckout::here(path, &workspace.join(path.as_path())).elsewhere(Some(workspace)),
+            Counting::Tracked,
             &mut report,
             Some(&mut *drifted),
         );
@@ -4852,9 +4844,15 @@ fn run_preconditions_after_acquire(
         ),
         &mut report,
     );
-    let refusing =
-        unjudged.is_some() || !report.is_empty() || drifted.iter().any(|d| !d.edits.is_empty());
-    refreshed.extend(settle_drift(views, drifted, refusing, &mut report)?);
+    let refusing = unjudged.is_some()
+        || !report.is_empty()
+        || drifted.iter().any(|d| !d.found.edits().is_empty());
+    refreshed.extend(settle_drift(
+        views,
+        std::mem::take(drifted),
+        refusing,
+        &mut report,
+    )?);
     report.into_result_beside(unjudged.map_or(Ok(()), Err))?;
     if let Some((project_dir, workspace)) = dest {
         if let Ok(manifest) = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME)) {
@@ -5880,9 +5878,10 @@ fn load_continuing_context<'a>(
                 &mut edits,
                 &mut drifted,
             );
-            let refusing =
-                read.is_err() || !edits.is_empty() || drifted.iter().any(|d| !d.edits.is_empty());
-            for report in settle_drift(views, &drifted, refusing, &mut edits)? {
+            let refusing = read.is_err()
+                || !edits.is_empty()
+                || drifted.iter().any(|d| !d.found.edits().is_empty());
+            for report in settle_drift(views, drifted, refusing, &mut edits)? {
                 if op_state::journal_planned(&owner_workspace_dir, &report)? {
                     emit_landing_report(handler, &report);
                 }
@@ -6363,15 +6362,12 @@ pub(crate) fn judge_retiring_checkouts(
     let mut added = false;
     for line in dirty.lines() {
         let judged = report.lines().iter().any(|l| l.repo() == line.repo())
-            || drifted.iter().any(|d| {
-                d.at.elsewhere.is_none() && d.at.repo == line.repo() && !d.edits.is_empty()
+            || drifted.iter().map(|d| &d.found).any(|found| {
+                found.at().elsewhere.is_none()
+                    && found.at().repo == line.repo()
+                    && !found.edits().is_empty()
             });
-        let drift_alone = drifted.iter().any(|d| {
-            d.at.elsewhere.is_none()
-                && d.at.repo == line.repo()
-                && line.listed().iter().all(|f| d.reading.refreshes(f))
-        });
-        if !judged && !drift_alone && line.repo() != project_repo {
+        if !judged && line.repo() != project_repo {
             report.add(line.clone());
             added = true;
         }
@@ -6417,13 +6413,9 @@ fn judge_edits_target_preflight<'m>(
             read = read.and(judge_edits_beside_drift(
                 views,
                 vcs_for(entry.vcs_type),
-                JudgedCheckout {
-                    key: RepoKey::Member(repo_path.clone()),
-                    repo: repo_path.to_string(),
-                    dir: target_repo,
-                    elsewhere: Some(target_workspace_dir.to_path_buf()),
-                },
-                |dirt| dirt,
+                RepoKey::Member(repo_path.clone()),
+                JudgedCheckout::here(repo_path, &target_repo).elsewhere(Some(target_workspace_dir)),
+                Counting::Tracked,
                 report,
                 Some(&mut *drifted),
             ));
@@ -6432,242 +6424,99 @@ fn judge_edits_target_preflight<'m>(
     read.and(judge_edits_beside_drift(
         views,
         project_vcs(),
-        JudgedCheckout {
-            key: RepoKey::Project,
-            repo: project_rel_path(&cwd_project.name),
-            dir: target_project_dir.to_path_buf(),
-            elsewhere: Some(target_workspace_dir.to_path_buf()),
-        },
-        |dirt| dirt,
+        RepoKey::Project,
+        JudgedCheckout::here(project_rel_path(&cwd_project.name), target_project_dir)
+            .elsewhere(Some(target_workspace_dir)),
+        Counting::Tracked,
         report,
         Some(drifted),
     ))
 }
 
-/// A checkout a landing found drift in while judging its edits: what its
-/// edits are beside the drift, judged once the drift is settled.
+/// A checkout a landing found drift in, judged once the landing is known to
+/// proceed or refuse.
 pub(crate) struct DriftedCheckout {
     vcs: Box<dyn Vcs>,
-    at: JudgedCheckout,
-    reading: crate::uncommitted::DriftReading,
-    edits: Vec<String>,
-}
-
-/// A checkout whose edits a landing judges: its repo, the label its edits
-/// line names it by, and the workspace it is in when that is not this one.
-pub(crate) struct JudgedCheckout {
     key: RepoKey,
-    repo: String,
-    dir: PathBuf,
-    elsewhere: Option<PathBuf>,
+    found: Uncommitted,
 }
 
-/// Judge the checkout's edits on what a drift refresh would leave: shared-ref drift
-/// is classified first, so a path drift explains is neither refused as an
-/// edit nor listed under the choice that commits edits. A checkout stopped
-/// in an operation, or one whose reading fails, is judged on all its dirt.
-/// `keep` narrows the dirt judged, as the source's project repo does for its
-/// lock. Without `drifted` no drift is read, and every difference is judged
-/// an edit: a judgment that can only end in a refusal reports drift as the
-/// dirt it looks like rather than set up a refresh it may not make. A
-/// checkout with drift goes into `drifted`, and [`settle_drift`] judges its
-/// edits.
+/// Judge the edits `counting` counts on what a drift refresh would leave. A
+/// checkout with drift goes into `drifted`, and [`settle_drift`] judges it;
+/// without `drifted`, for a judgment that can only end in a refusal, every
+/// checkout is judged here and none is set up for a refresh.
 fn judge_edits_beside_drift(
     views: &crate::views::Views,
     vcs: Box<dyn Vcs>,
+    key: RepoKey,
     at: JudgedCheckout,
-    keep: impl Fn(Vec<String>) -> Vec<String>,
+    counting: Counting<'_>,
     report: &mut Report,
     drifted: Option<&mut Vec<DriftedCheckout>>,
 ) -> anyhow::Result<()> {
-    let view = views.checkout(&*vcs, &at.dir)?;
-    let reading = match crate::uncommitted::read_drift(vcs.as_ref(), views, &at.dir) {
-        Ok(reading) => reading,
-        Err(e) => {
-            let mut judging =
-                crate::uncommitted::drift_unread(vcs.as_ref(), views, &at.repo, &at.dir, &e);
-            if let Some(workspace) = &at.elsewhere {
-                judging = judging.elsewhere(workspace);
-            }
-            report.add(judging.checkout(&at.dir).judge(vcs.as_ref()));
-            return Ok(());
-        }
-    };
-    let edits: Vec<String> = keep(view.tracked_paths())
-        .into_iter()
-        .filter(|file| !reading.refreshes(file))
-        .collect();
-    let held = !reading.moved_and_edited().is_empty();
-    let conflicted = held && !view.unresolved_paths().is_empty();
+    let found = at.read(vcs.as_ref(), views, counting)?;
     match drifted {
-        Some(drifted) if !conflicted && (reading.is_refreshable() || held) => {
-            drifted.push(DriftedCheckout {
-                vcs,
-                at,
-                reading,
-                edits,
-            })
+        Some(drifted) if found.drifted() => drifted.push(DriftedCheckout { vcs, key, found }),
+        _ => {
+            let held = found.held(vcs.as_ref(), views)?;
+            report.extend(held.map(|held| held.judge(vcs.as_ref())));
         }
-        None if !conflicted && !held && reading.is_refreshable() => {
-            if edits.is_empty() {
-                return Ok(());
-            }
-            let mut judging =
-                crate::uncommitted::edits_beside_unrefreshed_drift(&at.repo, &reading, &edits);
-            if let Some(workspace) = &at.elsewhere {
-                judging = judging.elsewhere(workspace);
-            }
-            report.add(judging.checkout(&at.dir).judge(vcs.as_ref()));
-        }
-        _ => judge_edits_in(
-            vcs.as_ref(),
-            views,
-            &at.repo,
-            &at.dir,
-            edits,
-            at.elsewhere.as_deref(),
-            report,
-        ),
     }
     Ok(())
 }
 
-/// Refresh the drift `drifted` classified, judge each checkout's edits beside
-/// it into `report`, and return what each refresh replaced.
+/// Settle the drift `drifted` holds, judge each checkout's edits beside it
+/// into `report`, and return what each refresh replaced.
 ///
 /// A landing that proceeds refreshes every one. A landing that refuses
 /// refreshes only the checkouts whose own edits it refuses, so the commit or
 /// stash it offers there cannot carry the drift's stale content; every other
-/// checkout is left as the refusal found it. A checkout whose drift was left
-/// in place is judged in that state, whose one choice is to land again, and
-/// its other edits are listed with no choice of their own: committing there
-/// would commit the move's reverse with them.
+/// checkout is left as the refusal found it.
 fn settle_drift(
     views: &crate::views::Views,
-    drifted: &[DriftedCheckout],
+    drifted: Vec<DriftedCheckout>,
     refusing: bool,
     report: &mut Report,
 ) -> anyhow::Result<Vec<op_state::LandingReport>> {
     let mut reports = Vec::new();
-    for checkout in drifted {
-        if refusing && checkout.edits.is_empty() {
+    for DriftedCheckout { vcs, key, found } in drifted {
+        if refusing && found.edits().is_empty() {
             continue;
         }
-        let at = &checkout.at;
-        let vcs = checkout.vcs.as_ref();
-        let outcome = crate::uncommitted::refresh_drift(vcs, views, &at.dir, &checkout.reading)
-            .map_err(|e| {
-                crate::untokened!(
-                    EnvironmentPassthrough,
-                    "refreshing the drift in {} failed: {e:#}",
-                    at.dir.display()
-                )
-            })?;
-        if let Some(unrecorded) = outcome.describe_unrecorded() {
+        let vcs = vcs.as_ref();
+        let at = found.at().clone();
+        let settled = found.settle(vcs, views)?;
+        if let Some(unrecorded) = settled.unrecorded {
             eprintln!("warning: rwv land: {}: {unrecorded}", at.repo);
         }
-        if let Some(refreshed) = outcome.refreshed {
+        if let Some(refreshed) = settled.refreshed {
             reports.push(op_state::LandingReport::Refreshed {
-                repo: at.key.clone(),
+                repo: key,
                 checkout: at.dir.clone(),
                 from: refreshed.moved_from,
                 to: refreshed.moved_to,
                 wrote: refreshed.wrote,
             });
         }
-        let elsewhere = |judging: crate::diagnosis::Judging| match &at.elsewhere {
-            Some(workspace) => judging.elsewhere(workspace),
-            None => judging,
-        };
-        if !outcome.held.is_empty() {
+        let held = settled.held.map(|held| match &settled.left {
+            Some(left) => held.only_forms(&[match left.why {
+                crate::uncommitted::LeftWhy::Unresolved => {
+                    crate::diagnosis::Form::DriftResolveThenLand
+                }
+                _ => crate::diagnosis::Form::DriftLandAgain,
+            }]),
+            None => held,
+        });
+        report.extend(held.map(|held| held.judge(vcs)));
+        if !settled.beside.is_empty() {
             report.add(
-                elsewhere(crate::uncommitted::held(
-                    vcs,
-                    views,
-                    &at.repo,
-                    &at.dir,
-                    &checkout.reading,
-                ))
-                .checkout(&at.dir)
-                .judge(vcs),
-            );
-            let others: Vec<String> = checkout
-                .edits
-                .iter()
-                .filter(|file| !outcome.held.contains(file))
-                .cloned()
-                .collect();
-            if !others.is_empty() {
-                report.add(
-                    elsewhere(State::EditsDirty.of(&at.repo).listing(others))
-                        .only(&[])
-                        .checkout(&at.dir)
-                        .judge(vcs),
-                );
-            }
-            continue;
-        }
-        let Some(left) = outcome.left_in_place else {
-            judge_edits_in(
-                vcs,
-                views,
-                &at.repo,
-                &at.dir,
-                checkout.edits.clone(),
-                at.elsewhere.as_deref(),
-                report,
-            );
-            continue;
-        };
-        let land_again = match left.why {
-            crate::uncommitted::LeftWhy::Unresolved => crate::diagnosis::Form::DriftResolveThenLand,
-            _ => crate::diagnosis::Form::DriftLandAgain,
-        };
-        report.add(
-            elsewhere(
-                State::EditsDriftLeftInPlace
-                    .of(&at.repo)
-                    .subject(left.describe(&at.dir))
-                    .listing(&left.paths),
-            )
-            .only_forms(&[land_again])
-            .checkout(&at.dir)
-            .judge(vcs),
-        );
-        let others: Vec<String> = checkout
-            .edits
-            .iter()
-            .filter(|file| !left.paths.contains(file))
-            .cloned()
-            .collect();
-        if !others.is_empty() {
-            report.add(
-                elsewhere(State::EditsDirty.of(&at.repo).listing(others))
+                at.placed(State::EditsDirty.of(&at.repo).listing(settled.beside))
                     .only(&[])
-                    .checkout(&at.dir)
                     .judge(vcs),
             );
         }
     }
     Ok(reports)
-}
-
-/// [`crate::uncommitted::judge_edits`] into `report`, the repo named in the
-/// workspace `elsewhere` when that is not the one the verb runs in.
-fn judge_edits_in(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl std::fmt::Display,
-    dir: &Path,
-    dirty: Vec<String>,
-    elsewhere: Option<&Path>,
-    report: &mut Report,
-) {
-    if let Some(judged) =
-        crate::uncommitted::judge_edits_as_found(vcs, views, repo, dir, dirty, elsewhere)
-    {
-        report.add(judged);
-    }
 }
 
 /// land source-side cleanliness preflight.
@@ -6703,13 +6552,9 @@ fn judge_edits_source_preflight(
             read = read.and(judge_edits_beside_drift(
                 views,
                 vcs_for(entry.vcs_type),
-                JudgedCheckout {
-                    key: RepoKey::Member(repo_path.clone()),
-                    repo: repo_path.to_string(),
-                    dir: repo,
-                    elsewhere: None,
-                },
-                |dirt| dirt,
+                RepoKey::Member(repo_path.clone()),
+                JudgedCheckout::here(repo_path, &repo),
+                Counting::Tracked,
                 report,
                 drifted.as_deref_mut(),
             ));
@@ -6721,17 +6566,9 @@ fn judge_edits_source_preflight(
     read.and(judge_edits_beside_drift(
         views,
         project_vcs(),
-        JudgedCheckout {
-            key: RepoKey::Project,
-            repo: project_rel_path(&cwd_project.name),
-            dir: cwd_project_dir.to_path_buf(),
-            elsewhere: None,
-        },
-        |dirt| {
-            dirt.into_iter()
-                .filter(|p| p.as_str() != LockFile::FILE_NAME)
-                .collect()
-        },
+        RepoKey::Project,
+        JudgedCheckout::here(project_rel_path(&cwd_project.name), cwd_project_dir),
+        Counting::Where(&|edit| edit.is_tracked() && edit.path != LockFile::FILE_NAME),
         report,
         drifted,
     ))
@@ -6850,9 +6687,10 @@ pub(crate) fn hold_on_drift(
         return Ok(());
     }
     let mut report = Report::default();
-    if let Some(stopped) = views.mid_op(vcs, dir) {
+    let view = views.checkout(vcs, dir)?;
+    if let Some(stopped) = view.stopped_in_conflict() {
         let (crate::vcs::LeftBehind::At(from) | crate::vcs::LeftBehind::Rewritten(from)) =
-            crate::uncommitted::left_behind(vcs, views, dir, &*views.checkout(vcs, dir)?)?
+            crate::uncommitted::left_behind(vcs, views, dir, &view)?
         else {
             return Ok(());
         };
@@ -6860,10 +6698,10 @@ pub(crate) fn hold_on_drift(
             vcs, views, repo, dir, &stopped, &from, role,
         )?);
     }
-    let Some(held) = crate::uncommitted::drift_held(vcs, views, repo, dir) else {
+    let Some(held) = JudgedCheckout::here(repo, dir).held_by_drift(vcs, views)? else {
         return Ok(());
     };
-    report.add(role(held).checkout(dir).judge(vcs));
+    report.add(role(held).judge(vcs));
     report.note(parked_note(verb));
     report.into_result()
 }
@@ -7055,7 +6893,9 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         // Only teach the VCS-native resume when the project repo is actually
         // left mid-op: a non-conflict rebase error leaves no in-flight VCS op.
         let live_conflict = views
-            .mid_op(&*ctx.project_vcs, &ctx.cwd_project_dir)
+            .checkout(&*ctx.project_vcs, &ctx.cwd_project_dir)
+            .ok()
+            .and_then(|view| view.stopped_in_conflict())
             .map(composed_conflict);
         if live_conflict.is_some() {
             return Err(e);
@@ -7245,16 +7085,13 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         let conflicts: Vec<ConflictedRepo<'_>> = sync_tasks
             .iter()
             .filter_map(|t| {
-                let view = views.checkout(&*t.vcs, &t.abs).ok();
+                let view = views.checkout(&*t.vcs, &t.abs).ok()?;
                 Some(ConflictedRepo {
                     vcs: t.vcs.as_ref(),
                     checkout: t.abs.clone(),
-                    op: composed_conflict(views.mid_op(&*t.vcs, &t.abs)?),
-                    files: view
-                        .as_ref()
-                        .map(|view| view.unresolved_paths())
-                        .unwrap_or_default(),
-                    interrupted: view.is_some_and(|view| view.interrupted.is_some()),
+                    op: composed_conflict(view.stopped_in_conflict()?),
+                    files: view.unresolved_paths(),
+                    interrupted: view.interrupted.is_some(),
                 })
             })
             .collect();
@@ -7551,7 +7388,7 @@ fn checkout_moved_only_by_this_operation(
     dir: &Path,
 ) -> anyhow::Result<()> {
     let views = &ctx.views;
-    if views.mid_op(vcs, dir).is_some() {
+    if views.checkout(vcs, dir)?.stopped_in_conflict().is_some() {
         return Ok(());
     }
     let key = RepoKey::Member(repo_path.clone());
@@ -10905,7 +10742,18 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                 if !views.handle(&*vcs, &repo).is_ok() {
                     continue;
                 }
-                if let Some(stopped) = views.mid_operation(&*vcs, &repo) {
+                let seen = match views.checkout(&*vcs, &repo) {
+                    Ok(seen) => Some(seen),
+                    Err(e) => {
+                        left.push(format!(
+                            "  {}: whether it is left stopped in an operation could not be \
+                             read: {e:#}",
+                            repo.display()
+                        ));
+                        None
+                    }
+                };
+                if let Some(stopped) = seen.and_then(|seen| seen.mid_operation()) {
                     left.push(format!(
                         "  {}: left stopped in a {}; `{}` ends it",
                         repo.display(),
@@ -11009,7 +10857,9 @@ fn project_to_abort(
     let vcs = vcs.as_ref();
     let read = views.handle(vcs, dir).is_ok().then(|| {
         let at_head = views
-            .mid_operation(vcs, dir)
+            .checkout(vcs, dir)
+            .ok()
+            .and_then(|view| view.mid_operation())
             .and_then(|_| views.head(vcs, dir).ok())
             .and_then(|head| {
                 let text = views
@@ -12074,7 +11924,10 @@ fn plan_abort_workspace(
             on_target: matches!(side, AbortSide::LandTarget),
         };
         if unmoved_target {
-            let stopped = views.mid_op(&*at.vcs, &abs);
+            let stopped = views
+                .checkout(&*at.vcs, &abs)
+                .ok()
+                .and_then(|view| view.stopped_in_conflict());
             plan.steps.push(AbortStep::LeaveCheckout {
                 at,
                 key: restore_key.clone(),
@@ -12909,11 +12762,12 @@ fn made_holds(
     views: &crate::views::Views,
     dir: &Path,
 ) -> Result<Option<InTheWay>, VcsError> {
-    Ok(if views.mid_op(vcs, dir).is_some() {
+    let view = views.checkout(vcs, dir)?;
+    Ok(if view.stopped_in_conflict().is_some() {
         Some(InTheWay::Unresolved)
     } else if !views.handle(vcs, dir)?.ignored()?.is_empty() {
         Some(InTheWay::Ignored)
-    } else if views.checkout(vcs, dir).map(|view| view.reports_edits())? {
+    } else if view.reports_edits() {
         Some(InTheWay::Edits)
     } else {
         None
@@ -12931,12 +12785,15 @@ fn left_off_its_branch(
     wrote: &CommitId,
     key: &SavepointKey,
 ) -> bool {
-    if views.mid_op(vcs, dir).is_some() {
+    let Ok(view) = views.checkout(vcs, dir) else {
+        return false;
+    };
+    if view.stopped_in_conflict().is_some() {
         return false;
     }
     let on_branch = matches!(
-        views.checkout(vcs, dir).map(|view| view.on.clone()),
-        Ok(crate::vcs::On::Branch { name, tip: Some(_) }) if name.as_str() == branch
+        &view.on,
+        crate::vcs::On::Branch { name, tip: Some(_) } if name.as_str() == branch
     );
     let Ok(head) = views.head(vcs, dir) else {
         return false;
@@ -15179,17 +15036,13 @@ fn ff_advance_repo(
         });
     }
 
-    let mut parked = Report::default();
-    judge_edits_in(
-        vcs,
-        views,
-        &label,
-        target_repo,
-        Vec::new(),
-        None,
-        &mut parked,
-    );
-    parked.into_result()?;
+    let at = JudgedCheckout::here(&label, target_repo);
+    let refuse = |held: Option<crate::diagnosis::Judging>| {
+        let mut report = Report::default();
+        report.extend(held.map(|held| held.judge(vcs)));
+        report.into_result()
+    };
+    refuse(at.held_by_operation(vcs, views)?)?;
 
     // Landing must name the ref it lands on. `merge --ff-only` against a
     // detached HEAD moves HEAD alone and reports success, leaving the work on
@@ -15246,10 +15099,7 @@ fn ff_advance_repo(
     // doesn't: a fast-forward only clobbers an untracked path that collides
     // with one the incoming tree writes, and `views.bring_to` below
     // catches that collision natively and re-mints it as a named refusal.
-    let tracked = views.checkout(vcs, target_repo)?.tracked_paths();
-    let mut edits = Report::default();
-    judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
-    edits.into_result()?;
+    refuse(at.held_by_edits(vcs, views, Counting::Tracked)?)?;
 
     let target_store = views.store_handle(vcs, target_repo)?;
     views
@@ -15298,10 +15148,7 @@ fn ff_advance_repo(
     );
     crate::test_pause::point("target-fast-forwarded");
     if let Err(VcsError::Refused { .. }) = &advanced {
-        let tracked = views.checkout(vcs, target_repo)?.tracked_paths();
-        let mut edits = Report::default();
-        judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
-        edits.into_result()?;
+        refuse(at.read(vcs, views, Counting::Tracked)?.held(vcs, views)?)?;
     }
     if let Err(e) = advanced {
         if let (VcsError::Refused { repo, .. }, Some(paths)) = (&e, e.in_the_way()) {
@@ -17629,7 +17476,10 @@ mod tests {
             "an authored conflict must stop the replay whatever the policy"
         );
         assert_eq!(
-            crate::views::Views::new().mid_op(&*git_vcs(), &repo),
+            crate::views::Views::new()
+                .checkout(&*git_vcs(), &repo)
+                .unwrap()
+                .stopped_in_conflict(),
             Some(ConflictOp::Rebase),
             "the replay must be left resumable"
         );
@@ -17651,7 +17501,9 @@ mod tests {
 
         assert!(
             crate::views::Views::new()
-                .mid_op(&*git_vcs(), &repo)
+                .checkout(&*git_vcs(), &repo)
+                .unwrap()
+                .stopped_in_conflict()
                 .is_none(),
             "the replay must be complete after a successful resume"
         );

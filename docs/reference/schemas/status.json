@@ -916,6 +916,13 @@
           ]
         },
         {
+          "description": "What a member's checkout holds uncommitted.",
+          "type": "string",
+          "enum": [
+            "member-edits"
+          ]
+        },
+        {
           "description": "A member's local branches.",
           "type": "string",
           "enum": [

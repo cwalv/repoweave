@@ -40,6 +40,7 @@ use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::share::{FilePlacement, FilePrimitives, Filesystem};
 use crate::symlink::LinkTarget;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
     project_vcs, vcs_for, DestroyProof, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
     RegistrationPrune, ResolvedRevisionId, Site, Vcs, VcsError,
@@ -3547,42 +3548,13 @@ fn recorded_name_at(
         .and_then(|index| index.entry_at(dir).map(|(recorded, _)| recorded.clone())))
 }
 
-/// Return the relative paths within `workweave_dir` whose worktrees have
-/// uncommitted changes (staged, unstaged, or untracked).
-///
-/// Checks the project worktree (`projects/<project>`), every manifest
-/// member, and every checkout at member depth the manifest does not name. A
-/// repo that is missing on disk is skipped; a repo whose dirty check itself
-/// fails is reported as dirty (conservative: "we couldn't confirm clean").
-pub fn collect_dirty_paths(
-    project_vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    workweave_dir: &Path,
-    project: &ProjectName,
-    manifest: &Manifest,
-) -> anyhow::Result<Vec<String>> {
-    Ok(
-        dirty_checkouts(project_vcs, views, workweave_dir, project, manifest)?
-            .into_iter()
-            .map(|dirty| {
-                let label = if dirty.in_manifest {
-                    dirty.repo
-                } else {
-                    format!("{} (not a manifest member)", dirty.repo)
-                };
-                match dirty.files {
-                    Ok(_) => label,
-                    Err(why) => format!("{label}: status check failed: {why}"),
-                }
-            })
-            .collect(),
-    )
-}
-
-/// [`collect_dirty_paths`]'s checkouts, judged into `report`: one `edits`
-/// line each, its files listed. The error is the first checkout whose status
-/// could not be read, after every other one is judged. `deleting` is the workweave `rwv workweave delete` refuses to delete, whose refusal
-/// also offers deleting it past the edits.
+/// Every checkout in a workweave that holds anything uncommitted, judged into
+/// `report`: the project repo, every manifest member, and every checkout at
+/// member depth the manifest does not name. The error is the first checkout
+/// whose status could not be read, after every other one is judged.
+/// `deleting` is the workweave `rwv workweave delete` refuses to delete, whose
+/// refusal also offers deleting it past the edits; without it nothing is
+/// refreshed there.
 pub fn judge_dirty_checkouts(
     project_vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -3593,39 +3565,37 @@ pub fn judge_dirty_checkouts(
     report: &mut crate::diagnosis::Report,
 ) -> anyhow::Result<()> {
     let mut read = Ok(());
-    for busy in judge_mid_operation_checkouts(project_vcs, views, workweave_dir, project, manifest)?
-    {
-        report.add(busy);
-    }
-    for dirty in dirty_checkouts(project_vcs, views, workweave_dir, project, manifest)? {
-        if report.lines().iter().any(|line| line.repo() == dirty.repo) {
-            continue;
-        }
-        let vcs = dirty.vcs.as_deref().unwrap_or(project_vcs);
-        let listed = match dirty.files {
-            Ok(files) => files,
+    for checkout in checkouts_in(project_vcs, views, workweave_dir, project, manifest)? {
+        let vcs = checkout.vcs.as_deref().unwrap_or(project_vcs);
+        let at = &checkout.at;
+        let held = match at.held_by_operation(vcs, views) {
+            Ok(Some(stopped)) => {
+                report.add(stopped.judge(vcs));
+                continue;
+            }
+            Ok(None) => match deleting {
+                Some(_) => at.held_by_edits(vcs, views, Counting::Reported),
+                None => at
+                    .read(vcs, views, Counting::Reported)
+                    .and_then(|found| found.held(vcs, views)),
+            },
+            Err(why) => Err(why),
+        };
+        let mut judging = match held {
+            Ok(Some(judging)) => judging,
+            Ok(None) => continue,
             Err(why) => {
                 read = read.and(Err(why.into()));
                 continue;
             }
         };
-        let judging = match deleting {
-            Some(_) => {
-                crate::uncommitted::dirty_beside_drift(vcs, views, &dirty.repo, &dirty.dir, listed)
-            }
-            None => Some(crate::uncommitted::dirty(
-                vcs,
-                views,
-                &dirty.repo,
-                &dirty.dir,
-                listed,
-            )),
-        };
-        let Some(judging) = judging else {
-            continue;
-        };
-        let mut judging = judging.checkout(&dirty.dir);
-        if !dirty.in_manifest {
+        let says_nothing_more = matches!(
+            judging.judged_state(),
+            crate::diagnosis::State::EditsDirty
+                | crate::diagnosis::State::EditsUnresolved
+                | crate::diagnosis::State::EditsSubmoduleBehind
+        );
+        if !checkout.in_manifest && says_nothing_more {
             judging = judging.subject("not a manifest member");
         }
         if let Some(name) = deleting {
@@ -3654,86 +3624,55 @@ pub fn judge_mid_operation_checkouts(
     manifest: &Manifest,
 ) -> anyhow::Result<Vec<crate::diagnosis::Judged>> {
     let mut busy = Vec::new();
-    let project_wt = project_dir(workweave_dir, project);
-    if views.handle(project_vcs, &project_wt).is_ok() {
-        busy.extend(crate::uncommitted::judge_edits(
-            project_vcs,
-            views,
-            project_rel_path(project),
-            &project_wt,
-            Vec::new(),
-            None,
-        ));
-    }
-    for checkout in member_depth_checkouts(workweave_dir, manifest)? {
-        let wt = workweave_dir.join(checkout.repo_path.as_path());
-        if views.handle(checkout.vcs.as_ref(), &wt).is_ok() {
-            busy.extend(crate::uncommitted::judge_edits(
-                checkout.vcs.as_ref(),
-                views,
-                &checkout.repo_path,
-                &wt,
-                Vec::new(),
-                None,
-            ));
+    for checkout in checkouts_in(project_vcs, views, workweave_dir, project, manifest)? {
+        let vcs = checkout.vcs.as_deref().unwrap_or(project_vcs);
+        if views.handle(vcs, &checkout.at.dir).is_ok() {
+            let stopped = checkout.at.held_by_operation(vcs, views)?;
+            busy.extend(stopped.map(|stopped| stopped.judge(vcs)));
         }
     }
     Ok(busy)
 }
 
-/// A checkout in a workweave holding uncommitted changes: its path, whether
-/// the manifest names it, where it is, its backend (none for the project
-/// repo, whose backend the caller holds), and its dirty files or why they
-/// could not be read.
-struct DirtyCheckout {
-    repo: String,
+/// A checkout in a workweave: whether the manifest names it, and its backend,
+/// none for the project repo, whose backend the caller holds.
+struct CheckoutIn {
+    at: JudgedCheckout,
     in_manifest: bool,
-    dir: PathBuf,
     vcs: Option<Box<dyn Vcs>>,
-    files: Result<Vec<String>, VcsError>,
 }
 
-fn dirty_checkouts(
+fn checkouts_in(
     project_vcs: &dyn Vcs,
     views: &crate::views::Views,
     workweave_dir: &Path,
     project: &ProjectName,
     manifest: &Manifest,
-) -> anyhow::Result<Vec<DirtyCheckout>> {
-    let mut dirty = Vec::new();
-    let mut judge = |repo: String, in_manifest: bool, dir: PathBuf, vcs: Option<Box<dyn Vcs>>| {
-        let files = views
-            .checkout(vcs.as_deref().unwrap_or(project_vcs), &dir)
-            .map(|view| view.reported_paths());
-        if !matches!(&files, Ok(names) if names.is_empty()) {
-            dirty.push(DirtyCheckout {
-                repo,
-                in_manifest,
-                dir,
-                vcs,
-                files,
-            });
-        }
-    };
-
+) -> anyhow::Result<Vec<CheckoutIn>> {
+    let mut found = Vec::new();
     let project_wt = project_dir(workweave_dir, project);
     if views.handle(project_vcs, &project_wt).is_ok() {
-        judge(project_rel_path(project), true, project_wt, None);
+        found.push(CheckoutIn {
+            at: JudgedCheckout::here(project_rel_path(project), &project_wt),
+            in_manifest: true,
+            vcs: None,
+        });
     }
-
     for checkout in member_depth_checkouts(workweave_dir, manifest)? {
         let wt = workweave_dir.join(checkout.repo_path.as_path());
         if wt.exists() {
-            judge(
-                checkout.repo_path.to_string(),
-                checkout.in_manifest,
-                wt,
-                Some(checkout.vcs),
-            );
+            let at = JudgedCheckout::here(&checkout.repo_path, &wt);
+            found.push(CheckoutIn {
+                at: match checkout.in_manifest {
+                    true => at,
+                    false => at.unlisted(),
+                },
+                in_manifest: checkout.in_manifest,
+                vcs: Some(checkout.vcs),
+            });
         }
     }
-
-    Ok(dirty)
+    Ok(found)
 }
 
 /// A slot at member depth in a workweave that removing the workweave would

@@ -1041,7 +1041,8 @@ impl State {
                         nothing it holds is judged an edit and the one choice sets aside every \
                         difference; where only the record is missing, recording the files as \
                         standing on the tip is the other, for a checkout where no difference is \
-                        the move reversed. Where the checkout is stopped in a merge or copy, nothing \
+                        the move reversed. Setting every difference aside is the choice too for a \
+                        checkout no manifest lists, which `rwv doctor --fix` does not refresh. Where the checkout is stopped in a merge or copy, nothing \
                         is refreshed, since concluding it would record the move's reverse, and \
                         the one choice abandons the operation",
                 refused_by: &[

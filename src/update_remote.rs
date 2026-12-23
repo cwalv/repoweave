@@ -17,6 +17,7 @@ use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::placement::PlacementOutput;
 use crate::project_merge::{conflict_stop, merge_member, MemberStop, Order};
 use crate::selector::RepoFilter;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
     vcs_for, LocalRefName, On, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
@@ -1762,12 +1763,10 @@ fn settle_diverged(
                 Site::Checkout(attached) => attached.clone(),
                 Site::Refs(branch) => branch.clone(),
             };
-            let tracked = match d.site {
-                Site::Checkout(_) => views
-                    .checkout(vcs, dir)
-                    .map(|view| view.tracked_paths())
-                    .unwrap_or_default(),
-                Site::Refs(_) => Vec::new(),
+            let member = JudgedCheckout::here(&item.repo_path, dir);
+            let held = match d.site {
+                Site::Checkout(_) => member.held_by_edits(vcs, views, Counting::Tracked)?,
+                Site::Refs(_) => member.held_by_operation(vcs, views)?,
             };
             crate::merge_upstream::judge_dependents(
                 project_vcs.as_ref(),
@@ -1779,7 +1778,7 @@ fn settle_diverged(
             crate::merge_upstream::judge_reset(
                 item.repo_path.as_str(),
                 Some(tip),
-                crate::uncommitted::judge_edits(vcs, views, &item.repo_path, dir, tracked, None),
+                held.map(|held| held.judge(vcs)),
                 &mut report,
             );
         } else {
@@ -1807,18 +1806,12 @@ fn settle_diverged(
             match &d.site {
                 Site::Checkout(_) if merging_its_tip => {}
                 Site::Checkout(_) => {
-                    let tracked = views
-                        .checkout(vcs, dir)
-                        .map(|view| view.tracked_paths())
-                        .unwrap_or_default();
-                    report.extend(crate::uncommitted::judge_edits(
+                    let held = JudgedCheckout::here(&item.repo_path, dir).held_by_edits(
                         vcs,
                         views,
-                        &item.repo_path,
-                        dir,
-                        tracked,
-                        None,
-                    ));
+                        Counting::Tracked,
+                    )?;
+                    report.extend(held.map(|held| held.judge(vcs)));
                 }
                 Site::Refs(_) => {
                     let paths = views

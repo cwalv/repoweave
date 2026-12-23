@@ -114,5 +114,9 @@ fn a_checkout_stopped_in_an_operation_does_not_stand_at_head() {
     let vcs = repoweave::git::git_vcs();
 
     assert!(!views.files_stand_at_head(vcs.as_ref(), &dir));
-    assert!(views.mid_operation(vcs.as_ref(), &dir).is_some());
+    assert!(views
+        .checkout(vcs.as_ref(), &dir)
+        .unwrap()
+        .mid_operation()
+        .is_some());
 }

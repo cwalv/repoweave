@@ -39,7 +39,10 @@ pub(crate) fn pin_refusals(
         for line in aligner.blocked(views, member, &plan, member.path)? {
             let held_for_backup = moving_detached_head
                 && line.state() == State::AlignmentDetachedUnpushed
-                && views.mid_operation(member.vcs, member.dir).is_none();
+                && views
+                    .checkout(member.vcs, member.dir)?
+                    .mid_operation()
+                    .is_none();
             if !held_for_backup {
                 lines.push(line);
             }

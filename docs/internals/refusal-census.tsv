@@ -50,6 +50,7 @@ src/alignment.rs	alignment on branch	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	alignment on branch with stray commits	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	alignment project detached	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/alignment.rs	alignment unaligned	-	1
+src/alignment.rs	edits set back	tests/sync/land_drift_test.rs	1
 src/alignment.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/alignment.rs	newer-workspace-state	-	1
 src/alignment.rs	pin none	tests/doctor/benign_staleness_test.rs	1
@@ -129,14 +130,7 @@ src/deletion.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenari
 src/deletion.rs	protected declared	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	protected declared mode	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	target dependents	tests/kill_matrix/kill_matrix_test.rs	1
-src/diagnosis.rs	edits carry interrupted	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/diagnosis.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/diagnosis.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	4
-src/diagnosis.rs	edits mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	3
-src/diagnosis.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	3
-src/diagnosis.rs	edits set back	tests/sync/land_drift_test.rs	2
-src/diagnosis.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/diagnosis.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/diagnosis.rs	edits mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	claim-left-standing	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
@@ -349,7 +343,7 @@ src/switch.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios
 src/switch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/switch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/symlink.rs	(untokened:environment-passthrough)	-	1
-src/sync.rs	(untokened:environment-passthrough)	-	9
+src/sync.rs	(untokened:environment-passthrough)	-	8
 src/sync.rs	(untokened:internal-invariant)	-	16
 src/sync.rs	(untokened:tally)	-	3
 src/sync.rs	abort-in-its-workspace	tests/kill_matrix/kill_matrix_test.rs	2
@@ -359,8 +353,8 @@ src/sync.rs	checkout in another workspace	tests/scenario/scenario_harness_test/s
 src/sync.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	3
 src/sync.rs	clone-topology	tests/doctor/provenance_test.rs	1
 src/sync.rs	dropped-repo-has-unique-commits	tests/doctor/state_hygiene_test.rs	5
-src/sync.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	2
-src/sync.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/sync.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/sync.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync.rs	foreign-tip	tests/scenario/scenario_harness_test/scenarios.rs	5
 src/sync.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/sync.rs	history not fast-forward	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -377,9 +371,17 @@ src/sync.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	5
 src/sync.rs	starting-state-unfiled	tests/sync/cherry_pick_starting_state_test.rs	1
 src/sync.rs	target moved mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/sync.rs	unmigrated	tests/docs/doc_claims_upgrade_ladder_test.rs	1
-src/sync.rs	unreadable-status	tests/sync/unreadable_status_repair_test.rs	2
+src/sync.rs	unreadable-status	tests/sync/unreadable_status_repair_test.rs	3
 src/sync.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/sync_recurse.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/uncommitted.rs	edits carry interrupted	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/uncommitted.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/uncommitted.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	4
+src/uncommitted.rs	edits mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/uncommitted.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/uncommitted.rs	edits set back	tests/sync/land_drift_test.rs	2
+src/uncommitted.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/uncommitted.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/update.rs	(untokened:environment-passthrough)	-	1
 src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
@@ -409,9 +411,12 @@ src/workweave.rs	(untokened:internal-invariant)	-	1
 src/workweave.rs	(untokened:owed)	-	1
 src/workweave.rs	(untokened:tally)	-	2
 src/workweave.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
+src/workweave.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	edits set back	tests/sync/land_drift_test.rs	1
+src/workweave.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/workweave.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	missing-canonical-clone	tests/weave/member_place_test.rs	2
 src/workweave.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	name taken	tests/scenario/scenario_harness_test/scenarios.rs	1
