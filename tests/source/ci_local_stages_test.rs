@@ -2165,8 +2165,9 @@ fn the_kill_matrix_stage_alone_turns_the_cells_on() {
 #[test]
 fn the_gate_turns_the_fsync_switch_off_for_every_stage_but_the_kill_matrix() {
     let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    let stage_env = std::fs::read_to_string(repo_root().join("scripts/stage-env.sh")).unwrap();
     assert_eq!(
-        script.matches("\"RWV_TEST_FSYNC=0\"").count(),
+        stage_env.matches("\"RWV_TEST_FSYNC=0\"").count(),
         1,
         "the stage environment sets it once"
     );
