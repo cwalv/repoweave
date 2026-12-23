@@ -1,5 +1,6 @@
 use super::engine::Session;
 use super::jj_vcs;
+use super::present::head::RefMove;
 use crate::git::shared::RwvRef;
 use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
@@ -513,41 +514,115 @@ fn a_checkout_whose_registration_names_another_directory_is_not_removed() {
     assert!(home.join(".git/worktrees/linked").exists());
 }
 
+fn records_a_landing(primary: &Path) {
+    use crate::oplog::running::{self, Goes, Verb};
+    running::writes(Verb {
+        primary: primary.to_path_buf(),
+        workspace: primary.to_path_buf(),
+        name: "land",
+        goes: Goes::Fresh,
+        tips: Box::new(Vec::new),
+    });
+}
+
 #[test]
-fn a_checkout_that_goes_has_its_untracked_and_staged_files_kept_by_the_entry() {
+fn the_entry_holds_all_that_a_checkout_that_goes_held() {
     use crate::oplog::{running, Change};
     let tmp = crate::tempdir().unwrap();
     let (home, _) = repo_with_commit(tmp.path(), "home");
+    for path in ["edited", "deleted", "staged"] {
+        std::fs::write(home.join(path), "committed\n").unwrap();
+    }
+    std::fs::write(home.join(".gitignore"), "ignored\n").unwrap();
+    git(&home, &["add", "."]);
+    git(&home, &["commit", "-qm", "files"]);
     let linked = tmp.path().join("linked");
     let at = linked.to_str().unwrap();
     git(&home, &["worktree", "add", "-q", "-b", "side", at]);
-    std::fs::write(linked.join("mine"), "mine\n").unwrap();
-    std::fs::write(linked.join("staged"), "staged\n").unwrap();
+    let write = |path: &str, text: &str| std::fs::write(linked.join(path), text).unwrap();
+    write("edited", "edited\n");
+    write("staged", "staged\n");
     git(&linked, &["add", "staged"]);
-    std::fs::write(linked.join("staged"), "later\n").unwrap();
-    running::writes(running::Verb {
-        primary: tmp.path().to_path_buf(),
-        workspace: tmp.path().to_path_buf(),
-        name: "land",
-        goes: running::Goes::Fresh,
-        tips: Box::new(Vec::new),
-    });
+    write("staged", "later\n");
+    write("mine", "mine\n");
+    write("ignored", "ignored\n");
+    std::fs::remove_file(linked.join("deleted")).unwrap();
+    records_a_landing(tmp.path());
 
     let checkout = jj_vcs().open(&linked).unwrap();
     let seen = checkout.view().unwrap();
-    let store = store_at(&home);
-    let linked_checkouts = store.linked().unwrap();
-    linked_checkouts
+    let removed = store_at(&home)
+        .linked()
+        .unwrap()
         .remove_checkout(checkout, &seen, None)
         .unwrap();
 
     let entry = running::returned(None).unwrap().unwrap();
-    let kept = |c: &Change| matches!(c, Change::Capture { checkout, .. } if checkout == "linked");
-    assert!(entry.changes().iter().any(kept), "{entry:?}");
-    let held = format!("{}{}:capture/linked", RwvRef::Log.prefix(), entry.head.id);
-    assert_eq!(git(&home, &["show", &format!("{held}/files/mine")]), "mine");
-    let staged = git(&home, &["show", &format!("{held}/index/0/staged")]);
-    assert_eq!(staged, "staged");
+    let changes = entry.changes();
+    let Change::WorkingCopy {
+        checkout,
+        old: Some(kept),
+        new: None,
+        ..
+    } = &changes[0]
+    else {
+        panic!("{changes:?}");
+    };
+    assert_eq!(checkout, "linked");
+    assert!(
+        matches!(&changes[1], Change::Checkout { new: None, .. }),
+        "an undo makes the checkout again before it fills it: {changes:?}"
+    );
+    let point = removed.kept.unwrap().name;
+    let point = format!("{}{point}", RwvRef::Backup.prefix());
+    git(&home, &["update-ref", "-d", &point]);
+    let held = format!("{}{}", RwvRef::Log.prefix(), entry.head.id);
+    git(&home, &["merge-base", "--is-ancestor", kept, &held]);
+    let text = |of: &str| git(&home, &["show", &format!("{kept}{of}")]);
+    let names = |of: &str| {
+        git(
+            &home,
+            &["ls-tree", "-r", "--name-only", &format!("{kept}{of}")],
+        )
+    };
+    assert_eq!(text(":edited"), "edited");
+    assert_eq!(text(":staged"), "later");
+    assert_eq!(text(":mine"), "mine");
+    assert_eq!(text("^2:edited"), "committed");
+    assert_eq!(text("^2:staged"), "staged");
+    let files = names("");
+    let is_file = |name: &str| files.lines().any(|line| line == name);
+    assert!(!is_file("deleted") && !is_file("ignored"), "{files}");
+    let index = names("^2");
+    let is_staged = |name: &str| index.lines().any(|line| line == name);
+    assert!(is_staged("deleted") && !is_staged("mine"), "{index}");
+}
+
+#[test]
+fn a_change_the_store_cannot_hold_is_said_to_be_taken_back() {
+    use crate::oplog::running;
+    let tmp = crate::tempdir().unwrap();
+    let (home, tip) = repo_with_commit(tmp.path(), "home");
+    let mut session = Session::of_store(&home.join(".git")).unwrap();
+    records_a_landing(tmp.path());
+    let logs = home.join(".git").join(RwvRef::Log.namespace());
+    std::fs::create_dir_all(logs.parent().unwrap()).unwrap();
+    std::fs::write(&logs, "no directory of refs").unwrap();
+
+    let made = session.move_refs(
+        "rwv: make a branch",
+        &[RefMove::branch(&RawRefName::new("made"), None, Some(&tip))],
+        &[],
+    );
+
+    made.unwrap_err();
+    assert!(git_fails(&home, &["rev-parse", "--verify", "-q", "made"]));
+    std::fs::remove_file(&logs).unwrap();
+    let entry = running::returned(None).unwrap().unwrap();
+    let [made, back] = &entry.changes()[..] else {
+        panic!("{entry:?}");
+    };
+    assert_eq!(*back, made.inverted());
 }
 
 #[cfg(unix)]

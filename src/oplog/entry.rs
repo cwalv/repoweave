@@ -130,6 +130,15 @@ pub(crate) enum Change {
         old: Option<Bytes>,
         new: Option<Bytes>,
     },
+    /// All that the files and the index of a checkout hold, as the commit a
+    /// restore point keeps it as: `old` where the verb takes it away, `new`
+    /// where it is put back, which is the caller's to do.
+    WorkingCopy {
+        repo: String,
+        checkout: String,
+        old: Option<String>,
+        new: Option<String>,
+    },
     /// Files the verb replaces, held under `name` for [`Change::PutBack`].
     Capture {
         repo: String,
@@ -213,6 +222,7 @@ impl Change {
             | Change::Rewritten { repo, .. }
             | Change::Checkout { repo, .. }
             | Change::BranchRecord { repo, .. }
+            | Change::WorkingCopy { repo, .. }
             | Change::Capture { repo, .. }
             | Change::PutBack { repo, .. } => Some(repo),
             Change::File { .. } => None,
@@ -269,6 +279,17 @@ impl Change {
             },
             Change::File { path, old, new } => Change::File {
                 path,
+                old: new,
+                new: old,
+            },
+            Change::WorkingCopy {
+                repo,
+                checkout,
+                old,
+                new,
+            } => Change::WorkingCopy {
+                repo,
+                checkout,
                 old: new,
                 new: old,
             },

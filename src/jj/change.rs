@@ -31,6 +31,8 @@ pub(super) struct CheckoutChange {
     pub(super) stop: Stop,
     /// Files that stand in the way and go, which a capture holds.
     pub(super) clears: Vec<String>,
+    /// The commit all it holds is kept as, where the change takes that away.
+    pub(super) takes: Option<CommitId>,
 }
 
 /// Where a checkout stands: what HEAD names, and the commit its files are of

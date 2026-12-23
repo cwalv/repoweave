@@ -65,17 +65,40 @@ fn whole_now<'a>(
     ignored: &[String],
 ) -> Result<(State, Option<&'a CommitId>), VcsError> {
     let mut state = whole::now(repo)?;
-    let held = index::open(repo)?;
-    for path in ignored {
-        if let Some(entry) = index::stored(repo, &held, path)? {
-            state.files.insert(path.clone(), whole::blob(entry));
-        }
-    }
+    add_files(repo, &mut state, ignored)?;
     let files_at = match &seen.standing {
         Standing::Behind { files_at } => Some(files_at),
         Standing::Current { .. } | Standing::Unknown(_) => seen.on.commit(),
     };
     Ok((state, files_at))
+}
+
+fn add_files<'p>(
+    repo: &gix::Repository,
+    state: &mut State,
+    paths: impl IntoIterator<Item = &'p String>,
+) -> Result<(), VcsError> {
+    let held = index::open(repo)?;
+    for path in paths {
+        if let Some(entry) = index::stored(repo, &held, path)? {
+            state.files.insert(path.clone(), whole::blob(entry));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the checkout at `dir` holds all that `kept` says one held.
+pub(super) fn holds(dir: &Path, kept: &CommitId) -> Result<bool, VcsError> {
+    let repo = gix_at(dir)?;
+    let kept = whole::read(&repo, kept)?.state;
+    let mut now = whole::now(&repo)?;
+    let ignored: Vec<_> = kept
+        .files
+        .keys()
+        .filter(|p| !now.files.contains_key(*p))
+        .collect();
+    add_files(&repo, &mut now, ignored)?;
+    Ok(now == kept)
 }
 
 /// Keep what [`whole_now`] reads as a restore point.

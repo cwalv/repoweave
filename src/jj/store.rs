@@ -419,6 +419,7 @@ impl JjStore {
                     edits: Edits::Stay,
                     stop: Stop::Stays,
                     clears: Vec::new(),
+                    takes: None,
                 })
                 .collect(),
             ..StoreChange::default()
@@ -1006,8 +1007,12 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             .is_none()
             .then(|| seen.on.commit())
             .flatten();
+        let mut takes = None;
         let kept = match records::keep_files(&self.id, &dir, seen, None, &[])? {
-            Some((kept, _)) => Some(kept),
+            Some((kept, _)) => {
+                takes = Some(kept.backup().tip.id().clone());
+                Some(kept)
+            }
             None => match detached {
                 Some(at) if records::unreached(&gix_at(&dir)?, at)? => {
                     Some(self.keep(&BackupSource::DetachedHead, at, None)?.0)
@@ -1015,7 +1020,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 _ => None,
             },
         };
-        recording::removes_checkout(&self.common_dir, (&dir, &private), seen, || {
+        recording::removes_checkout(&self.common_dir, &private, takes.as_ref(), || {
             if dir.join(".jj").exists() {
                 Session::open(&dir)?.forget_workspace()?;
             }

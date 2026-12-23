@@ -80,6 +80,7 @@ pub(super) struct Settle {
     pub(super) edits: Edits,
     pub(super) stop: Stop,
     pub(super) clears: Vec<String>,
+    pub(super) takes: Option<CommitId>,
     /// It follows a move the user made.
     pub(super) unlogged: bool,
 }
@@ -97,6 +98,7 @@ impl Settle {
             edits: Edits::Carried,
             stop: Stop::Stays,
             clears: Vec::new(),
+            takes: None,
             unlogged: false,
         }
     }
@@ -117,6 +119,7 @@ impl Settle {
                 edits: self.edits,
                 stop: self.stop,
                 clears: self.clears,
+                takes: self.takes,
             }],
             copies: self.copies,
             hides: self.leaves,

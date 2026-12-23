@@ -125,6 +125,12 @@ fn every_kind() -> Vec<Change> {
             old: Some(Bytes(b"\xff\0".to_vec())),
             new: Some(Bytes(b"[1]".to_vec())),
         },
+        Change::WorkingCopy {
+            repo: "a".into(),
+            checkout: "ww1/a".into(),
+            old: Some("w0".into()),
+            new: None,
+        },
         Change::Capture {
             repo: "a".into(),
             checkout: "ww1/a".into(),
@@ -226,6 +232,15 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
     );
     assert_eq!(
         back[2],
+        Change::WorkingCopy {
+            repo: "a".into(),
+            checkout: "ww1/a".into(),
+            old: None,
+            new: Some("w0".into()),
+        }
+    );
+    assert_eq!(
+        back[3],
         Change::File {
             path: "/w/state".into(),
             old: Some(Bytes(b"[1]".to_vec())),
@@ -233,7 +248,7 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
         }
     );
     assert_eq!(
-        back[3],
+        back[4],
         Change::BranchRecord {
             repo: "a".into(),
             branch: "feat".into(),
@@ -242,7 +257,7 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
         }
     );
     assert_eq!(
-        back[4],
+        back[5],
         Change::Checkout {
             repo: "a".into(),
             checkout: "ww2/a".into(),
@@ -252,7 +267,7 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
         }
     );
     assert_eq!(
-        back[6],
+        back[7],
         Change::Rewritten {
             repo: "b".into(),
             commits: vec![
@@ -268,7 +283,7 @@ fn the_inverse_exchanges_old_and_new_newest_first_over_all_rounds() {
         }
     );
     assert_eq!(
-        back[7],
+        back[8],
         Change::Ref {
             repo: "a".into(),
             name: "refs/heads/gone".into(),

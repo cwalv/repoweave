@@ -2,7 +2,7 @@
 //! each ref, HEAD, branch record, checkout and state file, read before it and
 //! after it.
 
-use super::jj_write_race_test::{git, ok, write, Landing, APP};
+use super::jj_write_race_test::{git, ok, seat_of, write, Landing, APP};
 use crate::common;
 use crate::common::pause::Paused;
 use serde_json::Value;
@@ -465,4 +465,108 @@ fn a_kill_once_the_round_has_ended_leaves_an_ended_entry() {
     let all = run.assert_said("after the kill");
     assert_eq!(stands(&all[0]), "ended");
     run_ok(&run.l, &["lock", "--commit"]);
+}
+
+/// What `entry` says of the working copies it took away or put back.
+fn working_copies(entry: &Value) -> Vec<(Option<String>, Option<String>)> {
+    let rounds = entry["rounds"].as_array().unwrap().iter();
+    let changes = rounds.flat_map(|r| r["changes"].as_array().unwrap());
+    let of = changes.filter(|c| c["kind"] == "working-copy" && c["repo"] == APP);
+    of.map(|c| (text(&c["old"]), text(&c["new"]))).collect()
+}
+
+/// A landing stopped in the seat's member, with some of it resolved there.
+fn part_resolved() -> Run {
+    let stopped = conflicting();
+    assert!(!run(&stopped.l, &["land"]).status.success());
+    let seat = stopped.l.seat.join(APP);
+    write(&seat, "a.txt", "resolving\n");
+    write(&seat, "loose.txt", "loose\n");
+    stopped
+}
+
+#[test]
+fn an_abort_names_what_it_took_away_at_a_stop_and_holds_it() {
+    let stopped = part_resolved();
+    run_ok(&stopped.l, &["abort"]);
+    let all = stopped.assert_said("after the abort");
+    let [(Some(kept), None)] = &working_copies(&all[1])[..] else {
+        panic!("{all:#?}");
+    };
+    let app = &stopped.l.app;
+    for point in git(
+        app,
+        &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+    )
+    .lines()
+    {
+        git(app, &["update-ref", "-d", point]);
+    }
+    let id = all[1]["head"]["id"].as_str().unwrap();
+    git(
+        app,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            kept,
+            &format!("refs/rwv/log/{id}"),
+        ],
+    );
+    let held = |path: &str| git(app, &["show", &format!("{kept}:{path}")]);
+    assert_eq!(held("a.txt"), "resolving");
+    assert_eq!(held("loose.txt"), "loose");
+}
+
+#[test]
+fn a_working_copy_a_killed_abort_left_there_is_not_said_to_be_gone() {
+    let stopped = part_resolved();
+    let seat = stopped.l.seat.join(APP);
+    stopped.held(&["abort"], &seat, "store-noted").kill();
+    let left = stopped.entries();
+    assert_eq!(working_copies(&left[1]).len(), 1, "{left:#?}");
+    let private = PathBuf::from(git(&seat, &["rev-parse", "--absolute-git-dir"]));
+    let _ = std::fs::remove_file(private.join("index.lock"));
+
+    run_ok(&stopped.l, &["abort"]);
+    let all = stopped.assert_said("once the abort was finished");
+    let said = working_copies(&all[1]);
+    let [first, back, second] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert_eq!((&back.0, &back.1), (&first.1, &first.0), "{said:?}");
+    assert!(second.0.is_some() && second.1.is_none(), "{said:?}");
+}
+
+#[test]
+fn a_landing_stopped_in_its_retire_keeps_only_its_own_workspace() {
+    let stopped = Run::new();
+    let l = &stopped.l;
+    let other = seat_of(&l.w, "other");
+    write(&other.join(APP), "other.txt", "other\n");
+    git(&other.join(APP), &["add", "."]);
+    git(&other.join(APP), &["commit", "-qm", "other"]);
+    let mine = l.seat.join("mine.txt");
+    std::fs::write(&mine, "nothing declares it\n").unwrap();
+    let out = run(l, &["land", "--retire"]);
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
+    let left = stopped.entries();
+    assert_eq!(left.len(), 1);
+    assert_eq!(stands(&left[0]), "stopped");
+    let seat = l.seat.canonicalize().unwrap();
+    assert_eq!(
+        left[0]["head"]["workspaces"],
+        serde_json::json!([seat.to_str().unwrap()])
+    );
+
+    let mut land = l.rwv(&["land"]);
+    ok(&land.current_dir(&other).output().unwrap());
+    assert_eq!(stands(&stopped.entries()[1]), "ended");
+
+    std::fs::remove_file(&mine).unwrap();
+    run_ok(l, &["land", "--continue"]);
+    let all = stopped.entries();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0]["head"]["id"], left[0]["head"]["id"]);
+    assert_eq!(stands(&all[0]), "ended");
+    assert!(!l.seat.exists());
 }

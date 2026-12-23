@@ -614,9 +614,9 @@ impl Session {
         Ok(tx)
     }
 
-    /// Publish `tx` as what `note` says it is. Where another operation came in since it was
-    /// built, `again` builds it on that one: git's side is held, so nothing
-    /// that one did to it is lost.
+    /// Publish `tx` as what `note` says it is. Where another operation came in
+    /// since it was built, `again` builds it on that one: git's side is held,
+    /// so nothing that one did to it is lost.
     fn publish(
         &self,
         mut tx: Transaction,

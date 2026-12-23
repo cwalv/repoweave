@@ -94,6 +94,7 @@ impl WholeWrite {
                 edits: Edits::Carried,
                 stop: Stop::Stays,
                 clears: Vec::new(),
+                takes: None,
             }],
             unlogged: true,
             ..StoreChange::default()

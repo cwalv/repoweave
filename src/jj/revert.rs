@@ -795,6 +795,7 @@ impl Survey<'_> {
                     false => Stop::Stays,
                 },
                 clears: Vec::new(),
+                takes: None,
             });
         }
         Ok((change, replays))
