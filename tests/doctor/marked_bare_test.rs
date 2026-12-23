@@ -12,7 +12,7 @@ use crate::common;
 
 pub(crate) const MEMBER: &str = "github/org/widget";
 const PROJECT: &str = "app";
-pub(crate) const SEAT: &str = "seat";
+const SEAT: &str = "seat";
 
 pub(crate) struct Weave {
     pub(crate) primary: PathBuf,

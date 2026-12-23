@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::common;
-use crate::marked_bare_test::{weave_with_a_seat, Weave, MEMBER, SEAT};
+use crate::marked_bare_test::{weave_with_a_seat, Weave, MEMBER};
 
 fn commit_in_seat(weave: &Weave) {
     let member = weave.seat.join(MEMBER);
@@ -86,16 +86,37 @@ fn land_over_a_target_whose_index_does_not_read_refuses_with_the_read_failure() 
 }
 
 #[test]
-fn workweave_delete_over_an_index_that_does_not_read_refuses_with_the_read_failure() {
+fn land_from_a_source_whose_index_does_not_read_refuses_with_the_read_failure() {
     let tmp = common::tempdir().unwrap();
     let weave = weave_with_a_seat(tmp.path());
+    commit_in_seat(&weave);
     let member = weave.seat.join(MEMBER);
+    let before = tip(&weave.clone);
     corrupt_index(&member);
 
-    let said = refusal(&weave.primary, &["workweave", "delete", SEAT]);
+    let said = refusal(&weave.seat, &["land", "--retire"]);
 
     assert!(
         said.contains(&member.display().to_string()) && said.contains("index"),
+        "{said}"
+    );
+    assert_no_edits_judgement(&said);
+    assert_eq!(tip(&weave.clone), before);
+}
+
+#[test]
+fn land_retire_over_an_unlisted_checkout_that_does_not_read_refuses_with_the_read_failure() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_a_seat(tmp.path());
+    let stray = weave.seat.join("github/org/stray");
+    std::fs::create_dir_all(&stray).unwrap();
+    common::git_in(&stray, &["init", "-b", "main"]);
+    corrupt_index(&stray);
+
+    let said = refusal(&weave.seat, &["land", "--retire"]);
+
+    assert!(
+        said.contains(&stray.display().to_string()) && said.contains("index"),
         "{said}"
     );
     assert_no_edits_judgement(&said);

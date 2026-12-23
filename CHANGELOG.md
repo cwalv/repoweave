@@ -12,6 +12,16 @@ A `record-drift` or `working-tree-drift` finding carries `moved`: the commit the
 files stand at (`from`), the branch's tip (`to`) and how many commits the tip is
 ahead (`ahead`), or `null` where the branch did not move under the checkout.
 
+### Fixed: a checkout whose status cannot be read is no longer called dirty edits
+
+`rwv land` over a checkout it could not read (a clone marked bare, an index
+that does not load) refused it as `edits dirty` and offered commit and stash
+commands that fail there. It now refuses with the cause of the failed read, as
+`rwv lock` does, and names `rwv doctor --fix` for a clone marked bare. `rwv
+land --retire` and `rwv workweave delete` do the same for such a checkout in
+the workweave, and `rwv doctor` reports a copied workweave it cannot read as
+unread rather than listing it among changed paths.
+
 ### Fixed: a branch moved by `git update-ref` in its own checkout reads as drift
 
 `git update-ref` of a checked-out branch, run in that checkout, moves the branch
