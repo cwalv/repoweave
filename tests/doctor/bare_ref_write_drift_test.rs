@@ -172,18 +172,16 @@ fn doctor_json_carries_where_the_files_stand_and_how_far_the_branch_moved() {
 fn status_counts_no_edit_where_the_branch_moved_without_its_files() {
     let tmp = common::tempdir().unwrap();
     let weave = moved_in_place(tmp.path());
-    rwv(&weave.root)
-        .arg("status")
-        .assert()
-        .stdout(
-            predicate::str::contains("[edits")
-                .not()
-                .and(predicate::str::contains(format!(
-                    "its branch moved without its files from {}, where they stand, to {}",
-                    &weave.stood[..12],
-                    &weave.moved_to[..12]
-                ))),
-        );
+    rwv(&weave.root).arg("status").assert().stdout(
+        predicate::str::contains("[edits")
+            .not()
+            .and(predicate::str::contains(format!(
+                "its branch moved without its files from {}, where they stand, to {}",
+                &weave.stood[..12],
+                &weave.moved_to[..12]
+            )))
+            .and(predicate::str::is_match("(?m)^moved .*`rwv [^`]*doctor --fix`").unwrap()),
+    );
     assert_eq!(
         common::git_in(&weave.server, &["diff", "--cached", "--name-only"]),
         "a.txt\nb.txt",
