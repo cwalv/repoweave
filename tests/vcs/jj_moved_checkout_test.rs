@@ -213,7 +213,9 @@ fn status_names_a_write_a_kill_cut_short_and_lock_finishes_it() {
         let said = common::cli::describe(&out);
         assert_unchanged(&before, root, &said);
         assert!(said.contains("cut short"), "rwv {args:?}: {said}");
-        assert!(!said.contains("working tree"), "rwv {args:?}: {said}");
+        for drift in ["recorded state stale", "working tree stale"] {
+            assert!(!said.contains(drift), "rwv {args:?}: {said}");
+        }
     }
 
     let out = common::cli::succeed(&["lock"], &m.seat);
