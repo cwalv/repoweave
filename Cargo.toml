@@ -139,6 +139,14 @@ predicates = "3"
 # Tests raise Ctrl-C in a console of their own to interrupt a foreground job.
 windows = { version = "0.62", features = ["Win32_System_Console"] }
 
+# Our copy of jj-core, whose merges of trees ask rwv where jj finds a conflict;
+# vendor/jj-core/NOTICE lists what differs. Cargo reads a patch from the
+# workspace root alone: in a weave it warns that this entry is ignored, and the
+# weave root's Cargo.toml has to hold the same one, its path from there. Without
+# it the `jj-engine` feature does not compile.
+[patch.crates-io]
+jj-core = { path = "vendor/jj-core" }
+
 # The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
