@@ -92,6 +92,11 @@ fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError> {
             .set_value(key, value)
             .map_err(|e| failed("set jj up", e))?;
     }
+    for (key, value) in config::signing(repo) {
+        layer
+            .set_value(key, value)
+            .map_err(|e| failed("set jj up", e))?;
+    }
     stack.add_layer(layer);
     UserSettings::from_config_and_home_dir(stack, None).or_failed("set jj up")
 }

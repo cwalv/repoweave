@@ -237,6 +237,20 @@ fn resolve_derived(
     derived: &DerivedContentPolicy,
 ) -> Result<MergedTree, VcsError> {
     let git = &session.git;
+    let merged = match (
+        merged.has_conflict(),
+        engine::tree_id(base),
+        engine::tree_id(ours),
+        engine::tree_id(theirs),
+    ) {
+        (true, Some(b), Some(o), Some(t)) => {
+            match super::present::merges::clean_as_git(git, b, o, t)? {
+                Some(tree) => engine::tree_at(session, tree),
+                None => merged,
+            }
+        }
+        _ => merged,
+    };
     let entries = |tree: &MergedTree| match engine::tree_id(tree) {
         Some(id) => index::entries_of_tree(git, id).map(Some),
         None => Ok(None),

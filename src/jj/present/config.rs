@@ -64,6 +64,35 @@ pub(in crate::jj) fn eol_conversion(repo: &gix::Repository) -> &'static str {
     }
 }
 
+/// jj's signing settings, from git's: nothing where git signs no commit.
+pub(in crate::jj) fn signing(repo: &gix::Repository) -> Vec<(&'static str, String)> {
+    let config = repo.config_snapshot();
+    if config.boolean("commit.gpgSign") != Some(true) {
+        return Vec::new();
+    }
+    let read = |key: &str| config.string(key).map(|v| v.to_string());
+    let (backend, program, program_key) = match read("gpg.format").as_deref() {
+        Some("ssh") => (
+            "ssh",
+            read("gpg.ssh.program"),
+            "signing.backends.ssh.program",
+        ),
+        Some("x509") => (
+            "gpgsm",
+            read("gpg.x509.program"),
+            "signing.backends.gpgsm.program",
+        ),
+        _ => ("gpg", read("gpg.program"), "signing.backends.gpg.program"),
+    };
+    let mut set = vec![
+        ("signing.behavior", "own".to_owned()),
+        ("signing.backend", backend.to_owned()),
+    ];
+    set.extend(read("user.signingKey").map(|key| ("signing.key", key)));
+    set.extend(program.map(|program| (program_key, program)));
+    set
+}
+
 /// Refuse a write of files jj would write otherwise than git does: a path a
 /// filter converts, or one an attribute gives line endings of its own.
 pub(in crate::jj) fn refuse_unhonoured_attributes(
