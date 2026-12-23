@@ -4,11 +4,13 @@
 
 use super::engine::Session;
 use super::JjVcs;
+use crate::alignment::Departure;
 use crate::git::git_command_in_test;
 use crate::op_state::{OpId, SavepointKey};
 use crate::vcs::{
-    BringTo, Brought, CommitId, EditKind, EditsPolicy, HeldWhy, MoveWarrant, RestoreConsent,
-    RestoreTarget, RestoreWhat, SavepointFiling, Vcs as _, VcsError,
+    BringTo, Brought, CommitId, EditKind, EditsPolicy, FoundBranch, HeldWhy, MoveWarrant,
+    ResolvedRevisionId, RestoreConsent, RestoreTarget, RestoreWhat, SavepointFiling, Vcs as _,
+    VcsError,
 };
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -85,6 +87,8 @@ fn are_one(dir: &Path, one: &str, other: &str) -> bool {
     same
 }
 
+type Move = fn(&Repo, usize) -> Result<Brought, VcsError>;
+
 /// A checkout standing on the first of a line of commits, one a tree.
 struct Repo {
     tmp: tempfile::TempDir,
@@ -132,11 +136,31 @@ impl Repo {
     }
 
     fn advance(&self, n: usize) -> Result<Brought, VcsError> {
-        let checkout = JjVcs.open(&self.dir)?;
-        let to = BringTo::Advance {
+        self.bring(BringTo::Advance {
             to: self.commits[n].clone(),
             warrant: MoveWarrant::FastForward,
-        };
+        })
+    }
+
+    fn detach(&self, n: usize) -> Result<Brought, VcsError> {
+        self.bring(BringTo::Detach {
+            at: self.commits[n].clone(),
+            departure: Departure::granted(),
+        })
+    }
+
+    fn switch(&self, n: usize) -> Result<Brought, VcsError> {
+        let at = self.commits[n].as_str();
+        git(&self.dir, &["update-ref", "refs/heads/other", at]);
+        let tip = ResolvedRevisionId::from(self.commits[n].clone());
+        self.bring(BringTo::Switch {
+            branch: FoundBranch::named(self.dir.join(".git"), "other", tip),
+            departure: Departure::granted(),
+        })
+    }
+
+    fn bring(&self, to: BringTo) -> Result<Brought, VcsError> {
+        let checkout = JjVcs.open(&self.dir)?;
         let plan = checkout.plan_bring(&checkout.view()?, to)?;
         checkout.bring(plan, None)
     }
@@ -572,43 +596,53 @@ fn a_file_and_a_directory_that_are_one_name_here_do_not_fail_the_move() {
 }
 
 #[test]
-fn an_ignored_file_gives_way_to_a_commits_and_one_that_is_not_ignored_does_not() {
-    let base: Tree = &[(".gitignore", ".DS_Store\nbuilt\n"), ("d/x", "x")];
-    let repo = Repo::new(&[
-        base,
-        &[
-            (".gitignore", ".DS_Store\nbuilt\n"),
-            ("built/y", "y"),
-            ("d", "now a file"),
-        ],
-    ]);
-    repo.write("d/.DS_Store", "finder");
-    repo.write("built", "output");
-    repo.write("d/mine", "mine");
-    assert_eq!(held(repo.advance(1)), [("d".to_owned(), HeldWhy::InTheWay)]);
-    repo.stands_on(0);
-    std::fs::remove_file(repo.dir.join("d/mine")).unwrap();
-    repo.advance(1).unwrap();
-    repo.holds(&[
-        (".gitignore", ".DS_Store\nbuilt\n"),
-        ("built/y", "y"),
-        ("d", "now a file"),
-    ]);
-    repo.is_clean(1);
+fn an_ignored_file_holds_a_move_that_goes_through_once_it_is_moved_away() {
+    let ignore = (".gitignore", ".DS_Store\nbuilt\n");
+    let moves: [(&str, Move); 3] = [
+        ("landing", Repo::advance),
+        ("switch", Repo::switch),
+        ("detach", Repo::detach),
+    ];
+    for (case, go) in moves {
+        let to: Tree = &[ignore, ("built/y", "y"), ("built/z", "z"), ("d", "a file")];
+        let repo = Repo::new(&[&[ignore, ("d/x", "x")], to]);
+        repo.write("d/.DS_Store", "finder");
+        repo.write("built", "output");
+        let in_the_way = ["built", "d/.DS_Store"];
+        let refused = go(&repo, 1).map(|_| ()).unwrap_err();
+        let listed = in_the_way.map(|path| format!("{path} (ignored)"));
+        assert_eq!(refused.in_the_way().unwrap(), listed, "{case}");
+        assert!(refused.to_string().contains(&listed.join(", ")), "{case}");
+        repo.stands_on(0);
+        repo.holds(&[
+            ignore,
+            ("built", "output"),
+            ("d/.DS_Store", "finder"),
+            ("d/x", "x"),
+        ]);
+        for (n, path) in in_the_way.iter().enumerate() {
+            let away = repo.tmp.path().join(format!("away-{n}"));
+            std::fs::rename(repo.dir.join(path), away).unwrap();
+        }
+        go(&repo, 1).unwrap();
+        repo.holds(to);
+        repo.is_clean(1);
+    }
 }
 
 #[test]
-fn an_ignored_repository_never_gives_way() {
+fn a_repository_in_the_way_is_named_as_one_and_stays() {
     let repo = Repo::new(&[
-        &[(".gitignore", "inner\n")],
-        &[(".gitignore", "inner\n"), ("inner", "a file")],
+        &[(".gitignore", "inner/\n")],
+        &[(".gitignore", "inner/\n"), ("inner", "a file")],
     ]);
     let inner = repo.dir.join("inner");
     std::fs::create_dir(&inner).unwrap();
     git(&inner, &["init", "-q"]);
+    std::fs::write(inner.join("work"), "w").unwrap();
     assert_eq!(
         held(repo.advance(1)),
-        [("inner".to_owned(), HeldWhy::InTheWay)]
+        [("inner".to_owned(), HeldWhy::IgnoredInTheWay)]
     );
     assert!(inner.join(".git/HEAD").exists());
 }
@@ -621,7 +655,10 @@ fn an_ignored_file_is_held_where_the_branch_moved_under_the_checkout() {
     ]);
     repo.write("built", "output");
     let refused = repo.refresh(1);
-    assert_eq!(held(refused), [("built".to_owned(), HeldWhy::InTheWay)]);
+    assert_eq!(
+        held(refused),
+        [("built".to_owned(), HeldWhy::IgnoredInTheWay)]
+    );
     assert_eq!(
         std::fs::read_to_string(repo.dir.join("built")).unwrap(),
         "output"
@@ -651,7 +688,7 @@ fn an_untracked_file_whose_name_differs_in_case_is_in_the_way_only_where_it_is_t
         true => {
             assert_eq!(
                 held(repo.advance(1)),
-                [("foo".to_owned(), HeldWhy::InTheWay)]
+                [("Foo".to_owned(), HeldWhy::InTheWay)]
             );
             repo.holds(&[("Foo", "mine"), ("keep", "k")]);
         }

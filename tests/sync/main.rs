@@ -25,6 +25,8 @@ mod engine_choice_test;
 mod fetch_test;
 mod generated_file_tracked_by_target_test;
 #[cfg(feature = "jj-engine")]
+mod ignored_in_the_way_test;
+#[cfg(feature = "jj-engine")]
 mod jj_commit_on_no_branch_test;
 mod keyless_recovery_test;
 mod land_abort_abandon_test;

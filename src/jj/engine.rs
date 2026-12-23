@@ -2,8 +2,10 @@
 //! one transaction, and the checkout brought to what the transaction made.
 
 use super::present::merges::Stop;
-use super::present::names::{self, Ignored, Names};
-use super::present::{config, converting, dotjj, head, index, modes, sparse, stops, unsupported};
+use super::present::names::{self, Names};
+use super::present::{
+    config, converting, dotjj, head, index, modes, sparse, status, stops, unsupported,
+};
 use super::records::Stored;
 use super::{changed_history, commit_id, failed, gix_at, oid, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
@@ -33,7 +35,7 @@ use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
 use pollster::FutureExt as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -54,15 +56,6 @@ pub(super) struct Session {
     pub(super) repo: Arc<ReadonlyRepo>,
     pub(super) ws: Workspace,
     dir: PathBuf,
-}
-
-/// What becomes of an ignored file where a move puts one of its own.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum IgnoredFiles {
-    /// As for git's own merge and switch.
-    GiveWay,
-    /// As where a branch moved under the checkout: it is an edit like another.
-    Stay,
 }
 
 /// Where a transaction leaves the checkout it was made in.
@@ -536,7 +529,7 @@ impl Session {
         let Some(carried) = carried else {
             return Err(VcsError::refused(&self.dir, Why::Moved));
         };
-        let in_the_way = self.in_the_way(&files_at, &settle, IgnoredFiles::GiveWay)?;
+        let in_the_way = self.in_the_way(&files_at, &settle)?;
         if !in_the_way.is_empty() {
             return Err(VcsError::refused(&self.dir, Why::EditsHeld(in_the_way)));
         }
@@ -638,18 +631,27 @@ impl Session {
 
     /// Have jj write, of the files `settle` brings, those git would write.
     pub(super) fn hold_file_set(&mut self, settle: &Settle) -> Result<(), VcsError> {
-        let (gains, conflicts) = match (&settle.files, &settle.stop) {
-            (Some(_), Some(stop)) => (
+        let (gains, conflicts) = self.brought(settle)?;
+        self.hold_files(&gains, &conflicts)
+    }
+
+    /// What `settle` leaves in the checkout: the files that are merged, and
+    /// the versions of each path in conflict.
+    fn brought(
+        &self,
+        settle: &Settle,
+    ) -> Result<(index::Entries, BTreeMap<String, index::Stages>), VcsError> {
+        match (&settle.files, &settle.stop) {
+            (Some(_), Some(stop)) => Ok((
                 index::entries_of_tree(&self.git, stop.tree)?,
                 stop.stages.clone(),
-            ),
-            (Some(files), None) => split(&self.git, &files.tree(), self.repo.as_ref())?,
-            (None, _) => (
+            )),
+            (Some(files), None) => split(&self.git, &files.tree(), self.repo.as_ref()),
+            (None, _) => Ok((
                 index_entries(&self.git, settle.to.commit())?,
                 Default::default(),
-            ),
-        };
-        self.hold_files(&gains, &conflicts)
+            )),
+        }
     }
 
     fn hold_files(
@@ -680,14 +682,12 @@ impl Session {
         &self,
         from: &Option<CommitId>,
         settle: &Settle,
-        ignored: IgnoredFiles,
     ) -> Result<Vec<Held>, VcsError> {
-        match (&settle.files, settle.to.commit()) {
-            (None, Some(at)) => {
-                self.in_the_way_of(from, index_entries(&self.git, Some(at))?, ignored)
-            }
-            _ => Ok(Vec::new()),
-        }
+        let (mut gains, conflicts) = self.brought(settle)?;
+        // No file that stands there holds what a stop leaves.
+        let written = (gix::index::entry::Mode::FILE, self.git.object_hash().null());
+        gains.extend(conflicts.into_keys().map(|path| (path, written)));
+        self.in_the_way_of(from, gains)
     }
 
     /// [`Session::in_the_way`], of a move to the files `gains`.
@@ -695,44 +695,42 @@ impl Session {
         &self,
         from: &Option<CommitId>,
         gains: index::Entries,
-        ignored: IgnoredFiles,
     ) -> Result<Vec<Held>, VcsError> {
         let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
         let staged = index::staged(&state);
+        let unmerged = index::unmerged(&state);
         let added = |path: &&String| {
             !have.contains_key(*path)
                 && !staged.contains_key(*path)
+                && !unmerged.contains_key(*path)
                 && names::occupied(&self.dir, path)
         };
         let added: Vec<&String> = gains.keys().filter(added).collect();
-        let mut held = Vec::new();
         if added.is_empty() {
-            return Ok(held);
+            return Ok(Vec::new());
         }
-        let names = Names::new(&self.dir, have.keys().chain(staged.keys()));
-        let mut hidden = Ignored::of(&self.git, &state)?;
+        let mut held = BTreeSet::new();
+        let names = Names::new(
+            &self.dir,
+            have.keys().chain(staged.keys()).chain(unmerged.keys()),
+        );
         for path in added {
             if index::stored(&self.git, &state, path)?.as_ref() == gains.get(path) {
                 continue;
             }
-            let mut stands = false;
-            for file in names.strangers(path) {
-                stands |= ignored == IgnoredFiles::Stay || !hidden.gives_way(&file)?;
-            }
+            held.extend(names.in_the_way(path));
             // The path is to take the file of another that stays, whose edit nothing would hold.
             if let Some(other) = names.owner(path).filter(|other| gains.contains_key(*other)) {
-                stands |= names.is_spelled(path)
-                    && index::stored(&self.git, &state, other)?.as_ref() != have.get(other);
-            }
-            if stands {
-                held.push(Held {
-                    path: path.clone(),
-                    why: HeldWhy::InTheWay,
-                });
+                let edited = index::stored(&self.git, &state, other)?.as_ref() != have.get(other);
+                if names.is_spelled(path) && edited {
+                    held.insert(path.clone());
+                }
             }
         }
-        Ok(held)
+        let why = HeldWhy::InTheWay;
+        let held = held.into_iter().map(|path| Held { path, why });
+        status::telling_ignored(&self.git, held.collect())
     }
 
     /// Advance the branch the checkout is on to `id`, a commit of what it

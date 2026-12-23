@@ -439,6 +439,96 @@ fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
     assert_stops_alike(Twins::copy);
 }
 
+/// `n/a` is added by theirs, where `n` is an ignored file of the operator's.
+fn holds_for_an_ignored_file(ours: Change, how: fn(&Twins) -> Result<Integrated, VcsError>) {
+    let twins = Twins::new(
+        |d| {
+            put(d, ".gitignore", "n\n");
+            put(d, "f", "base\n");
+        },
+        ours,
+        |d| {
+            put(d, "f", "theirs\n");
+            put(d, "n/a", "added\n");
+            git(d, &["add", "-f", "n/a"]);
+        },
+    );
+    let dir = &twins.by_jj;
+    put(dir, "n", "mine\n");
+    let before = (id(dir, "main"), id(dir, "HEAD"), stands(dir));
+    let refused = how(&twins).unwrap_err();
+    assert_eq!(refused.in_the_way().unwrap(), ["n (ignored)"]);
+    assert_eq!((id(dir, "main"), id(dir, "HEAD"), stands(dir)), before);
+    assert_eq!(std::fs::read_to_string(dir.join("n")).unwrap(), "mine\n");
+    std::fs::rename(dir.join("n"), dir.with_file_name("away")).unwrap();
+    how(&twins).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("n/a")).unwrap(), "added\n");
+}
+
+/// The commits of theirs replayed over ours, HEAD on ours.
+fn copy_theirs(twins: &Twins) -> Result<Integrated, VcsError> {
+    twins.integrate(Integration::Copy {
+        commits: vec![id(&twins.by_jj, "topic~1")],
+        mainline: None,
+        conclude: Conclude::ByVcs,
+        key: key(),
+    })
+}
+
+#[test]
+fn a_merge_and_a_copy_hold_for_an_ignored_file_until_it_is_moved_away() {
+    let in_conflict: Change = |d| put(d, "f", "ours\n");
+    let clean: Change = |d| put(d, "kept", "ours\n");
+    for ours in [clean, in_conflict] {
+        holds_for_an_ignored_file(ours, |twins| twins.merge_with(key()));
+        holds_for_an_ignored_file(ours, copy_theirs);
+    }
+}
+
+#[test]
+fn a_replay_holds_for_an_ignored_file_until_it_is_moved_away() {
+    for ours in ["base\n", "ours\n"] {
+        let twins = Twins::new(
+            |d| {
+                put(d, ".gitignore", "n\n");
+                put(d, "f", "base\n");
+            },
+            match ours {
+                "ours\n" => |d| {
+                    put(d, "f", "ours\n");
+                    put(d, "n", "added\n");
+                    git(d, &["add", "-f", "n"]);
+                },
+                _ => |d| {
+                    put(d, "n", "added\n");
+                    git(d, &["add", "-f", "n"]);
+                },
+            },
+            |d| put(d, "f", "theirs\n"),
+        );
+        let dir = &twins.by_jj;
+        git(dir, &["switch", "-q", "topic"]);
+        put(dir, "n", "mine\n");
+        let before = (id(dir, "topic"), stands(dir));
+        let replay = || {
+            twins.integrate(Integration::Replay {
+                onto: id(dir, "main"),
+                from: id(dir, "topic~2"),
+                derived: DerivedContentPolicy::vcs_default(),
+                key: key(),
+            })
+        };
+        let refused = replay().unwrap_err();
+        assert_eq!(refused.in_the_way().unwrap(), ["n (ignored)"], "{ours}");
+        assert_eq!((id(dir, "topic"), stands(dir)), before, "{ours}");
+        std::fs::rename(dir.join("n"), dir.with_file_name("away")).unwrap();
+        let made = replay().unwrap();
+        let stopped = matches!(made, Integrated::Stopped { .. });
+        assert_eq!(stopped, ours == "ours\n", "{made:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("n")).unwrap(), "added\n");
+    }
+}
+
 #[test]
 fn a_file_in_conflict_that_the_disk_spells_otherwise_stays_so_until_it_is_added() {
     let twins = two_texts();

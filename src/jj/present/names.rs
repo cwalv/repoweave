@@ -3,9 +3,6 @@
 //! path by path. A fold only picks the names worth asking about.
 
 use super::index;
-use crate::jj::{failed, OrFailed};
-use crate::vcs::VcsError;
-use gix::bstr::BStr;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::Metadata;
@@ -167,30 +164,21 @@ impl<'a> Names<'a> {
             .filter(|file| self.owner(file).is_none())
             .collect()
     }
-}
 
-/// Which files git's ignore rules hide, and so give way to a commit's.
-pub(in crate::jj) struct Ignored<'r>(gix::AttributeStack<'r>);
-
-impl<'r> Ignored<'r> {
-    pub(in crate::jj) fn of(
-        repo: &'r gix::Repository,
-        index: &gix::index::File,
-    ) -> Result<Self, VcsError> {
-        use gix::worktree::stack::state::ignore::Source;
-        repo.excludes(index, None, Source::WorktreeThenIdMappingIfNotSkipped)
-            .map(Self)
-            .map_err(|e| failed("read the ignore rules", anyhow::Error::from(e)))
-    }
-
-    /// A repository nested in an ignored directory is never given up: git's
-    /// ignore rules say nothing of its commits.
-    pub(in crate::jj) fn gives_way(&mut self, path: &str) -> Result<bool, VcsError> {
-        let nested = path.split('/').any(|name| name == ".git");
-        let at = self
-            .0
-            .at_entry(BStr::new(path), None)
-            .or_failed("read the ignore rules")?;
-        Ok(at.is_excluded() && !nested)
+    /// What an operator is to move away for a file to stand at `path`: the
+    /// strangers there, as the disk spells them, a nested repository as one.
+    pub(in crate::jj) fn in_the_way(&self, path: &str) -> BTreeSet<String> {
+        let strangers = self.strangers(path);
+        let repository = |file: &str| {
+            let above = file.strip_suffix("/.git");
+            let above = above.or_else(|| file.split_once("/.git/").map(|(above, _)| above));
+            above.map(|above| format!("{above}/"))
+        };
+        let nested: Vec<String> = strangers.iter().filter_map(|f| repository(f)).collect();
+        let named = |file: String| match nested.iter().find(|above| file.starts_with(*above)) {
+            Some(above) => above.trim_end_matches('/').to_owned(),
+            None => file,
+        };
+        strangers.into_iter().map(named).collect()
     }
 }

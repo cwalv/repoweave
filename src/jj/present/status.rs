@@ -5,10 +5,12 @@ use super::filters::Converter;
 use super::names::Names;
 use super::{index, sparse};
 use crate::jj::{failed, OrFailed};
-use crate::vcs::{CommitId, ConflictKind, Edit, EditKind, NotCompared, UncomparedPaths, VcsError};
+use crate::vcs::{
+    CommitId, ConflictKind, Edit, EditKind, Held, HeldWhy, NotCompared, UncomparedPaths, VcsError,
+};
 use gix::bstr::ByteSlice;
 use gix::index::entry::{Flags, Mode, Stage};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default, Clone, Copy)]
 struct Differs {
@@ -303,6 +305,33 @@ pub(in crate::jj) fn ignored(repo: &gix::Repository) -> Result<Vec<String>, VcsE
     }
     found.sort();
     Ok(found)
+}
+
+/// `held`, with what is in the way told apart where the ignore rules hide it.
+pub(in crate::jj) fn telling_ignored(
+    repo: &gix::Repository,
+    mut held: Vec<Held>,
+) -> Result<Vec<Held>, VcsError> {
+    let top = repo.workdir().expect("a checkout has files");
+    // A rule may match directories alone, and what lies in one it matches.
+    let asked = |path: &String| match top.join(path).join(".git").symlink_metadata() {
+        Ok(_) => format!("{path}/.git"),
+        Err(_) => path.clone(),
+    };
+    let in_the_way = held.iter_mut().filter(|h| h.why == HeldWhy::InTheWay);
+    let mut in_the_way: Vec<(String, &mut Held)> =
+        in_the_way.map(|h| (asked(&h.path), h)).collect();
+    if in_the_way.is_empty() {
+        return Ok(held);
+    }
+    let paths: Vec<String> = in_the_way.iter().map(|(path, _)| path.clone()).collect();
+    let ignored: BTreeSet<String> = uncompared(repo, &paths)?.ignored.into_iter().collect();
+    for (path, held) in &mut in_the_way {
+        if ignored.contains(path) {
+            held.why = HeldWhy::IgnoredInTheWay;
+        }
+    }
+    Ok(held)
 }
 
 pub(in crate::jj) fn uncompared(

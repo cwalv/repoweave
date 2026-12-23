@@ -3,7 +3,7 @@
 //! commit it stood on, and leaves the files and the index for whoever opens
 //! the checkout next.
 
-use super::engine::{self, jj_id, rwv_id, IgnoredFiles, Session, Settle};
+use super::engine::{self, jj_id, rwv_id, Session, Settle};
 use super::present::{head, stops};
 use super::{commit_id, failed, gix_at, OrFailed};
 use crate::git::shared::checkout_record;
@@ -280,7 +280,7 @@ impl Session {
                 why: HeldWhy::EditedAndMoved,
             })
             .collect();
-        held.extend(self.in_the_way(&from, &settle, IgnoredFiles::Stay)?);
+        held.extend(self.in_the_way(&from, &settle)?);
         if !held.is_empty() {
             return Err(VcsError::refused(self.dir(), Why::EditsHeld(held)));
         }

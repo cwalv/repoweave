@@ -4,7 +4,7 @@ use super::engine::{self, Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
-use super::present::names::{self, Ignored, Names};
+use super::present::names::{self, Names};
 use super::present::{head, hooks, index, sparse, status, stops, unsupported};
 use super::{gix_at, moved_elsewhere, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
@@ -353,23 +353,16 @@ impl JjCheckout {
         let added = |p: &&String| !start.contains_key(*p) && names::occupied(&self.dir, p);
         let added: Vec<&String> = writes.iter().filter(added).collect();
         if !added.is_empty() {
-            let repo = gix_at(&self.dir)?;
             let names = Names::new(&self.dir, start.keys());
-            let mut ignored = Ignored::of(&repo, &index::open(&repo)?)?;
-            for path in added {
-                for file in names.strangers(path) {
-                    if !ignored.gives_way(&file)? {
-                        held.push(Held {
-                            path: path.clone(),
-                            why: HeldWhy::InTheWay,
-                        });
-                    }
-                }
-            }
+            let in_the_way = added.into_iter().flat_map(|path| names.in_the_way(path));
+            held.extend(in_the_way.map(|path| Held {
+                path,
+                why: HeldWhy::InTheWay,
+            }));
         }
         held.sort_by(|a, b| a.path.cmp(&b.path));
         held.dedup_by(|a, b| a.path == b.path);
-        Ok(held)
+        status::telling_ignored(&gix_at(&self.dir)?, held)
     }
 
     fn planned(
@@ -464,7 +457,7 @@ impl JjCheckout {
             target: Some(tip.clone()),
             set_back: None,
             writes,
-            held,
+            held: status::telling_ignored(&gix_at(&self.dir)?, held)?,
         })
     }
 

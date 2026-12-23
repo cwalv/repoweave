@@ -917,7 +917,12 @@ impl From<&VcsError> for VcsErrorOutput {
             VcsError::Refused { repo, .. } if e.in_the_way().is_some() => {
                 Self::UntrackedCollision {
                     repo: crate::path_spelling::WirePath::of(repo),
-                    paths: e.in_the_way().unwrap_or_default(),
+                    paths: e
+                        .held_in_the_way()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|h| h.path.clone())
+                        .collect(),
                 }
             }
             VcsError::Refused { repo, refusal } => Self::Refused {
@@ -1022,14 +1027,16 @@ impl VcsError {
     }
 
     /// The untracked files in the way, where this write refused for those
-    /// alone.
+    /// alone, each as a refusal lists it.
     pub fn in_the_way(&self) -> Option<Vec<String>> {
+        let held = self.held_in_the_way()?;
+        Some(held.iter().map(Held::to_string).collect())
+    }
+
+    fn held_in_the_way(&self) -> Option<&[Held]> {
+        let in_the_way = |h: &Held| matches!(h.why, HeldWhy::InTheWay | HeldWhy::IgnoredInTheWay);
         match self.why()? {
-            Why::EditsHeld(held)
-                if !held.is_empty() && held.iter().all(|h| h.why == HeldWhy::InTheWay) =>
-            {
-                Some(held.iter().map(|h| h.path.clone()).collect())
-            }
+            Why::EditsHeld(held) if !held.is_empty() && held.iter().all(in_the_way) => Some(held),
             _ => None,
         }
     }
