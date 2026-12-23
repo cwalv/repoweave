@@ -487,6 +487,8 @@ fn a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwh
         "restorebackup-files",
         "restorebackup-index",
         "restorebackup-head",
+        #[cfg(feature = "jj-engine")]
+        "restorebackup-renamed",
     ] {
         for dropped_from in [None, Some(Weave::here as Place), Some(Weave::seat)] {
             let weave = Weave::new();
