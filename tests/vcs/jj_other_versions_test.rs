@@ -24,7 +24,8 @@ fn head_of_the_seat(home: &Path) -> Option<String> {
 }
 
 #[test]
-fn a_head_an_old_jj_dropped_is_named_once_by_status_and_put_back_by_a_lock() {
+fn a_head_an_old_jj_dropped_is_named_once_by_status_and_put_back_by_a_write_elsewhere_in_the_store()
+{
     let weave = common::build_workspace("proj", &[(APP, "owned")]);
     let root = weave.workspace.parent().unwrap();
     common::cli::succeed(
@@ -33,10 +34,6 @@ fn a_head_an_old_jj_dropped_is_named_once_by_status_and_put_back_by_a_lock() {
     );
     let seat = root.join(".workweaves/proj--seat");
     let (home, app) = (weave.workspace.join(APP), seat.join(APP));
-    std::fs::write(app.join("two.txt"), "two\n").unwrap();
-    common::git_in(&app, &["add", "."]);
-    common::git_in(&app, &["commit", "-q", "-m", "two"]);
-    common::cli::succeed(&["lock", "--commit"], &seat);
     let stands = common::git_in(&app, &["rev-parse", "HEAD"]);
     assert_eq!(head_of_the_seat(&home), Some(stands.clone()));
     write_as_a_jj_before_0_45(&home);
@@ -50,11 +47,10 @@ fn a_head_an_old_jj_dropped_is_named_once_by_status_and_put_back_by_a_lock() {
         assert!(said.contains(&app.display().to_string()), "{said}");
     }
 
-    std::fs::write(app.join("three.txt"), "three\n").unwrap();
-    common::git_in(&app, &["add", "."]);
-    common::git_in(&app, &["commit", "-q", "-m", "three"]);
-    common::cli::succeed(&["lock", "--commit"], &seat);
-    let stands = common::git_in(&app, &["rev-parse", "HEAD"]);
+    common::cli::succeed(
+        &["workweave", "create", "--project", "proj", "other"],
+        &weave.workspace,
+    );
     assert_eq!(head_of_the_seat(&home), Some(stands));
 }
 

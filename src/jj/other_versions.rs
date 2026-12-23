@@ -73,7 +73,9 @@ fn unknown_in(home: &Path, id: &OperationId, view: &ViewId) -> Option<String> {
         let field = fields::unknown_in_view(&read("views", view.hex())?)?;
         Some(format!("view field {field}"))
     })?;
-    Some(format!("operation {} holds {field}", &id.hex()[..12]))
+    let mut id = id.hex();
+    id.truncate(crate::vcs::CommitId::SHORT_WIDTH);
+    Some(format!("operation {id} holds {field}"))
 }
 
 /// `unknown`, beside the versions of jj there are here.
