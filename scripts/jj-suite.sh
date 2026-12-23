@@ -50,7 +50,7 @@ if not end:
     print('\n'.join(text.split('\n')[-30:])); print(f'NO SUMMARY: the build or the run failed; {sys.argv[1]}'); sys.exit(1)
 got = {}
 for m in re.finditer(r'^\s+([A-Z][A-Z0-9-]*)(?: \d+/\d+)? \[[^\]]*\](?: \([^)]*\))? repoweave::(\S+) (\S+)$', text, re.M):
-    if m[1] != 'SLOW': got[f'{m[2]} {m[3]}'] = m[1]
+    if m[1] not in ('SLOW', 'SKIP'): got[f'{m[2]} {m[3]}'] = m[1]
 new = sorted(f'{s}  {t}' for t, s in got.items() if s not in ('PASS', 'LEAK') and t not in known)
 fixed = sorted(t for t in known if got.get(t) in ('PASS', 'LEAK'))
 print(end[0].strip()); print(f'log: {sys.argv[1]}')
