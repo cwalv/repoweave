@@ -1597,22 +1597,20 @@ fn tree_with_paths_from(
     })
 }
 
-/// The paths this thread's placements read conversion attributes for.
 #[cfg(test)]
-mod described {
-    use std::cell::RefCell;
+thread_local! {
+    /// The paths this thread's placements read conversion attributes for.
+    static DESCRIBED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
-    thread_local! {
-        static DESCRIBED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    }
+#[cfg(test)]
+fn note_described(paths: &[&str]) {
+    DESCRIBED.with(|d| d.borrow_mut().extend(paths.iter().map(|p| (*p).to_owned())));
+}
 
-    pub(super) fn note(paths: &[&str]) {
-        DESCRIBED.with(|d| d.borrow_mut().extend(paths.iter().map(|p| (*p).to_owned())));
-    }
-
-    pub(super) fn take() -> Vec<String> {
-        DESCRIBED.with(|d| std::mem::take(&mut *d.borrow_mut()))
-    }
+#[cfg(test)]
+fn take_described() -> Vec<String> {
+    DESCRIBED.with(|d| std::mem::take(&mut *d.borrow_mut()))
 }
 
 /// The only way to obtain a git backend from outside this module.
@@ -4621,7 +4619,7 @@ impl GitVcs {
         }
         let paths: Vec<&str> = files.iter().map(|e| e.path.as_str()).collect();
         #[cfg(test)]
-        described::note(&paths);
+        note_described(&paths);
         let attrs = Self::conversion_attributes(workspace, &paths)?;
         let config = Self::conversion_config(workspace)?;
         Ok(files
@@ -6973,7 +6971,7 @@ mod population_tests {
         let dest = unpopulated(&repo, "w");
         git(&dest, &["checkout-index", "-a", "-u"]);
         let mut placer = Writing::default();
-        super::described::take();
+        super::take_described();
 
         GitVcs
             .open(&dest)
@@ -6981,7 +6979,7 @@ mod population_tests {
             .place(&mut placer, &paths(&["b.txt"]))
             .unwrap();
 
-        assert_eq!(super::described::take(), paths(&["b.txt"]));
+        assert_eq!(super::take_described(), paths(&["b.txt"]));
         assert_eq!(
             placer.offered,
             paths(&["b.txt"]),
