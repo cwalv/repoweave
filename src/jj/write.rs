@@ -924,7 +924,10 @@ impl Planned<'_> {
         };
         let state = index::open(git)?;
         let mut disk = index::Files::of(git, &state)?;
-        let untracked = self.in_the_way(&state)?;
+        let untracked = match change.edits {
+            Edits::Carried => self.in_the_way(&state)?,
+            _ => Vec::new(),
+        };
         if !untracked.is_empty() {
             let dir = change.dir.clone();
             let held = untracked;
@@ -994,11 +997,7 @@ impl Planned<'_> {
         if let Some(set) = &self.set {
             onto.retain(|path, _| !set.outside().contains(path));
         }
-        let mut from = index_entries(&self.git, self.change.from.files())?;
-        for path in &self.clears {
-            let cleared = (Mode::FILE, gix::ObjectId::null(gix::hash::Kind::Sha1));
-            from.entry(path.clone()).or_insert(cleared);
-        }
+        let from = index_entries(&self.git, self.change.from.files())?;
         engine::in_the_way(&self.git, state, &from, onto)
     }
 
