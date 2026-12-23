@@ -71,6 +71,12 @@ pub(crate) mod shared {
             fresh_id, read, release, write, CheckoutRecord, RecordBody, StoredHold,
         };
     }
+    pub(crate) mod replay {
+        pub(crate) use super::super::replay::{
+            pairs, read, record_name, record_step, remove_records_in, scheduled, text_of,
+            todo_name, OWN_EXEC,
+        };
+    }
     pub(crate) mod restore_backup {
         pub(crate) use super::super::restore_backup::{
             checkouts, chosen_paths, classify, conflicted_refused, differing, known_paths,
