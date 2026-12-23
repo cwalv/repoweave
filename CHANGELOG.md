@@ -13,7 +13,8 @@ such as a linked checkout no manifest names that a stopped `land --retire`
 removed, is now named, with the restore points holding what it held. The
 operation record keeps those names, so it is record schema 11: finish or abort
 a stopped operation before upgrading, or end it with
-`rwv abort --discard-unreadable-record`.
+`rwv abort --discard-unreadable-record`. A record 0.28 left is reported as
+`unmigrated` / `op-record-schema`, and `rwv doctor --migrate` prints that line.
 
 ### `rwv doctor --json` says where a moved branch left its files
 

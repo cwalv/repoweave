@@ -2,8 +2,8 @@ use super::{content, locate, Arm, Earlier, Standing, Unmigrated};
 use crate::op_state::{discard_unreadable_record_at, LeaseRecord, OwnerRecord};
 use std::path::{Path, PathBuf};
 
-/// The record schemas earlier releases wrote: 8 by 0.26, 9 by 0.27.
-const RELEASED_EARLIER: [u64; 2] = [8, 9];
+/// The record schemas earlier releases wrote: 8 by 0.26, 9 by 0.27, 10 by 0.28.
+const RELEASED_EARLIER: [u64; 3] = [8, 9, 10];
 
 fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
     match serde_json::from_str(json).ok()? {
@@ -128,4 +128,21 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_schema_below_this_releases_is_listed_as_an_earlier_releases() {
+        let below: Vec<u64> =
+            (RELEASED_EARLIER[0]..u64::from(crate::op_state::OP_RECORD_SCHEMA)).collect();
+        assert_eq!(
+            RELEASED_EARLIER.to_vec(),
+            below,
+            "list the schema the last release wrote, and name it and that release in the \
+             op-record-schema arm of src/migrate.rs"
+        );
+    }
 }
