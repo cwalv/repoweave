@@ -440,6 +440,31 @@ fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
 }
 
 #[test]
+fn a_file_in_conflict_that_the_disk_spells_otherwise_stays_so_until_it_is_added() {
+    let twins = two_texts();
+    twins.merge();
+    let dir = &twins.by_jj;
+    if !dir.join("KEPT").exists() {
+        crate::report_skip("this disk tells the spellings apart");
+        return;
+    }
+    let unmerged = git(dir, &["ls-files", "-u"]);
+    std::fs::rename(dir.join("f"), dir.join("F")).unwrap();
+    put(dir, "kept", "edited\n");
+    for _ in 0..2 {
+        drop(crate::jj::engine::Session::open(dir).unwrap());
+        assert!(in_jj(dir).1, "jj lost the conflict");
+        assert_eq!(git(dir, &["ls-files", "-u"]), unmerged);
+    }
+    std::fs::write(dir.join("F"), "both\n").unwrap();
+    git(dir, &["add", "f"]);
+    let done = twins.resume().unwrap();
+    assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+    assert_eq!(git(dir, &["show", "main:f"]), "both");
+    assert_eq!(git(dir, &["status", "--porcelain"]), "M kept");
+}
+
+#[test]
 fn a_merge_takes_an_untracked_file_that_holds_what_it_adds() {
     let twins = Twins::new(none, |d| put(d, "f", "ours\n"), |d| put(d, "n", "added\n"));
     put(&twins.by_jj, "n", "added\n");

@@ -10,6 +10,7 @@ use crate::jj::present::names::{occupied, Ignored, Names};
 use crate::jj::OrFailed;
 use crate::vcs::VcsError;
 use futures::StreamExt as _;
+use gix::index::entry::Stage;
 use jj_lib::backend::TreeValue;
 use jj_lib::commit::Commit;
 use jj_lib::matchers::EverythingMatcher;
@@ -45,7 +46,8 @@ fn gained(from: &MergedTree, to: &MergedTree) -> Result<Vec<String>, VcsError> {
     let mut moved = from.diff(to, &EverythingMatcher);
     while let Some(entry) = moved.next().block_on() {
         let values = entry.values.or_failed("compare two trees")?;
-        let nested = matches!(values.after.as_normal(), Some(TreeValue::GitSubmodule(_)));
+        let mut sides = values.after.iter().flatten();
+        let nested = sides.any(|side| matches!(side, TreeValue::GitSubmodule(_)));
         if values.before.is_absent() && values.after.is_present() && !nested {
             found.push(entry.path.as_internal_file_string().to_owned());
         }
@@ -119,22 +121,42 @@ impl LockedCopy {
             .map(|entry| entry.path(&index).to_string())
             .collect();
         let names = Names::new(top, &named);
-        let mut read = MergedTreeBuilder::new(found);
+        let mut kept = Vec::new();
         for path in missed.into_iter().filter(|path| named.contains(path)) {
             let Some(owner) = names.owner(&path) else {
                 continue;
             };
             let at = in_jj(&path)?;
             let before = was.path_value(&at).block_on().or_failed("read a tree")?;
-            let value = match owner == path && before.is_resolved() {
+            let merged = index.entry_by_path_and_stage(path.as_str().into(), Stage::Unconflicted);
+            let value = match owner == path && merged.is_some() {
                 true => index::stored(&git, &index, &path)?.and_then(|file| tree_value(&file)),
                 false => None,
             };
-            read.set_or_remove_merge(at, value.map_or(before, Merge::normal))
-                .or_failed("snapshot the files")?;
+            kept.push((at, value.map_or(before, Merge::normal)));
             if owner != path {
                 shadowed.insert(path);
             }
+        }
+        // A tree takes a conflict only among as many sides as it has, and
+        // `found` has fewer where it missed the last one.
+        let in_conflict = kept.iter().any(|(_, value)| !value.is_resolved());
+        let mut read = MergedTreeBuilder::new(if in_conflict {
+            was.clone()
+        } else {
+            found.clone()
+        });
+        if in_conflict {
+            let mut moved = was.diff(&found, &EverythingMatcher);
+            while let Some(entry) = moved.next().block_on() {
+                let after = entry.values.or_failed("compare two trees")?.after;
+                read.set_or_remove_merge(entry.path, after)
+                    .or_failed("snapshot the files")?;
+            }
+        }
+        for (at, value) in kept {
+            read.set_or_remove_merge(at, value)
+                .or_failed("snapshot the files")?;
         }
         read.write_tree().block_on().or_failed("snapshot the files")
     }
