@@ -555,6 +555,57 @@ mod tests {
         recorded(vcs.as_ref(), &crate::views::Views::new(), dir, &copy).unwrap()
     }
 
+    /// What [`moved_off`] reads for `m` at pin `d`, where each of `records`
+    /// is a commit's, oldest first.
+    fn moved_off_to_d(records: &[&str]) -> Vec<CommitId> {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        for record in records {
+            let message = format!("lock\n\n{KEY}: {record}");
+            git(dir, &["commit", "-q", "--allow-empty", "-m", &message]);
+        }
+        let tip = CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap();
+        moved_off(
+            crate::git::git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            dir,
+            &Range::reached_by(&tip),
+            &RepoPath::new("m").unwrap(),
+            &id('d'),
+        )
+        .unwrap()
+    }
+
+    fn record(member: &str, from: char, to: char, verb: &str) -> String {
+        format!(
+            "\"{member}\" {} {} {verb}",
+            id(from).as_str(),
+            id(to).as_str()
+        )
+    }
+
+    #[test]
+    fn the_pins_a_member_was_moved_off_are_followed_back_from_the_pin_it_has() {
+        let (first, second) = (
+            record("m", 'f', 'e', MEMBER_PIN),
+            record("m", 'e', 'd', MEMBER_PIN),
+        );
+        assert_eq!(moved_off_to_d(&[&first, &second]), vec![id('e'), id('f')]);
+        assert_eq!(moved_off_to_d(&[&second, &first]), vec![id('e')]);
+    }
+
+    #[test]
+    fn a_re_pin_of_another_member_by_another_verb_or_to_another_pin_moves_the_member_off_nothing() {
+        for other in [
+            record("n", 'f', 'd', MEMBER_PIN),
+            record("m", 'f', 'd', "member set-branch"),
+            record("m", 'f', 'e', MEMBER_PIN),
+        ] {
+            assert_eq!(moved_off_to_d(&[&other]), Vec::new(), "{other}");
+        }
+    }
+
     #[test]
     fn a_copied_record_takes_both_its_pins_through_the_lock_s_re_map() {
         let records = copied_records(
