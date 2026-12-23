@@ -952,6 +952,8 @@ fn a_carry_and_a_set_aside_write_nothing_through_a_linked_directory() {
                 _ => std::fs::remove_file(other.join("dir/e")).unwrap(),
             });
             let case = format!("{edits:?}, {case}");
+            let read = whole::now(&gix_at(&f.seat).unwrap()).unwrap().files;
+            assert!(!read.contains_key("dir/e"), "{case}: read through the link");
             let before = f.status();
             let brought = f.onto_tip(edits);
             away.assert_untouched(&f, &case);
