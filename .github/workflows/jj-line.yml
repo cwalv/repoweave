@@ -1,0 +1,174 @@
+# Runs the test suite on the jj engine, on Linux and Windows, for the branch the
+# engine is built on. Advisory: nothing gates on its result.
+#
+# A file of its own for windows-tests.yml's reason: the release gates read the
+# conclusion of ci.yml's run by workflow file name, and this one must stay out of
+# their reach. It starts on pushes to jj-line and on nothing else.
+#
+# A leg is red when a test failed that tests/jj-known-failures.tsv lacks. That list
+# was taken on Linux and macOS, so a Windows leg is red until the ones that only
+# fail there are known. Every leg names its new failures in the run's summary and
+# keeps its whole log as an artifact.
+name: jj engine (advisory)
+
+on:
+  push:
+    branches: [jj-line]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jj-line
+  cancel-in-progress: true
+
+env:
+  # jj-lib needs a newer rustc than rust-toolchain.toml pins.
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  linux:
+    name: jj on Linux, ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: lib and source
+            args: --lib --test source
+          - part: sync, doctor and vcs
+            args: --test sync --test doctor --test vcs
+          - part: scenario
+            args: --test scenario
+          - part: the rest
+            args: --test docs --test integrations --test process --test weave --test kill_matrix
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+      - name: Cache the pinned cargo-nextest
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/rwv/nextest
+          key: nextest-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.config/nextest.toml', 'scripts/nextest-pinned.sh') }}
+      # jj-suite.sh keeps its build and its logs in .seat, three directories above
+      # the repository.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> ../../../.seat/target-jj
+          shared-key: jj-linux
+      - name: Run this part of the suite
+        shell: bash
+        env:
+          ARGS: ${{ matrix.args }}
+        run: |
+          # shellcheck disable=SC2086 # ARGS is a list of arguments
+          scripts/jj-suite.sh $ARGS | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: jj-linux-${{ strategy.job-index }}
+          path: ${{ github.workspace }}/../../../.seat/suite-jj-*.log
+          include-hidden-files: true
+
+  windows-check:
+    name: jj compiles on Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: jj-windows-check
+      - run: cargo check --locked --all-targets --features jj-engine,test-pause
+
+  windows:
+    name: jj on Windows, ${{ matrix.part }}
+    needs: windows-check
+    runs-on: windows-latest
+    # The same split of the scenario binary, and the same arithmetic, as
+    # windows-tests.yml.
+    timeout-minutes: 270
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: lib, source and vcs
+            args: --lib --bins --test source --test vcs
+          - part: sync and doctor
+            args: --test sync --test doctor
+          - part: docs, integrations, process and weave
+            args: --test docs --test integrations --test process --test weave
+          - part: kill_matrix
+            args: --test kill_matrix
+          - part: scenario 1/3
+            args: --test scenario --partition hash:1/3
+          - part: scenario 2/3
+            args: --test scenario --partition hash:2/3
+          - part: scenario 3/3
+            args: --test scenario --partition hash:3/3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: jj-windows
+      - uses: astral-sh/setup-uv@v5
+      - name: Cache the pinned cargo-nextest
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rwv-nextest
+          key: nextest-${{ runner.os }}-${{ hashFiles('.config/nextest.toml', 'scripts/nextest-pinned.sh') }}
+      - name: Install the pinned cargo-nextest
+        shell: bash
+        env:
+          RWV_NEXTEST_CACHE: ${{ runner.temp }}/rwv-nextest
+        run: |
+          dir="$(scripts/nextest-pinned.sh)"
+          if [ -n "$dir" ]; then cygpath -w "$dir" >> "$GITHUB_PATH"; fi
+      - name: Run this part of the suite
+        shell: bash
+        env:
+          ARGS: ${{ matrix.args }}
+        run: |
+          export PATH="$PWD/scripts/path-tripwire:$PATH"
+          log="$RUNNER_TEMP/suite-jj.log"
+          # shellcheck disable=SC2086 # ARGS is a list of arguments
+          cargo nextest run --config-file .config/nextest.toml --locked --no-fail-fast \
+            --status-level fail --final-status-level fail --color never \
+            --features jj-engine,test-pause $ARGS 2>&1 | tee "$log" || true
+          if ! grep -E '^ +Summary ' "$log" | tee -a "$GITHUB_STEP_SUMMARY" | grep -q .; then
+            echo "No Summary line: the build or the run failed." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          # `FAIL [ 1.2s] (3/9) repoweave::sync a::b`, or `repoweave a::b` for a unit test,
+          # to the known list's `sync a::b` and `lib a::b`.
+          sed -nE 's/^ +(FAIL|TIMEOUT|ABORT|SIG[A-Z]+|EXEC-FAIL)[^]]*\]( +\([^)]*\))? +repoweave(::([^ ]+))? +([^ ]+)\r?$/\4 \5/p' "$log" \
+            | sed 's/^ /lib /' | sort -u > failed.txt
+          grep -v '^#' tests/jj-known-failures.tsv | cut -f1 | tr -d '\r' | sort -u > known.txt
+          comm -23 failed.txt known.txt > new.txt
+          { echo; echo "Failed: $(wc -l < failed.txt), not on the known list: $(wc -l < new.txt)"; echo '```'; cat new.txt; echo '```'; } \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          [ ! -s new.txt ]
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: jj-windows-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/suite-jj.log
