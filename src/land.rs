@@ -20,7 +20,6 @@ use crate::vcs::{
     ResolvedRevisionId, Site, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
-use anyhow::Context as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -966,7 +965,7 @@ fn refuse_unconverted(
     let store = views.store_handle(vcs, dir)?;
     store
         .refuse_unconverted(brought)
-        .with_context(|| repo.to_string())
+        .map_err(|e| anyhow::anyhow!("{repo}: {e:#}"))
 }
 
 /// Judge every refusal the landing owes beyond what [`resolve`] judged, and
