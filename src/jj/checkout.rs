@@ -139,11 +139,11 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
             kind: stop.kind,
             label: stop.label.to_owned(),
             moves_when_done: stop.moves,
+            vcs_said: ours.as_ref().map(|s| s.said.clone()).unwrap_or_default(),
             record: ours.map(|state| state.key),
             hold: None,
             cut_short: false,
             at: stop.at,
-            vcs_said: String::new(),
         }
     });
     let stopped = match stopped {

@@ -39,6 +39,8 @@ pub(super) struct State {
     branch: Option<RawRefName>,
     pub(super) start: CommitId,
     what: What,
+    /// What a merge driver said on the way to the stop.
+    pub(super) said: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -532,6 +534,7 @@ pub(super) fn integrate(
                     from,
                     derived,
                 },
+                said: String::new(),
             };
             replay(at, session, state, progress)
         }
@@ -554,6 +557,7 @@ pub(super) fn integrate(
                     message: with_trailers(&message, &notes),
                     conclude,
                 },
+                said: String::new(),
             };
             merge(at, session, state, &start, &with, &derived)
         }
@@ -576,6 +580,7 @@ pub(super) fn integrate(
                     conclude,
                     made: Vec::new(),
                 },
+                said: String::new(),
             };
             copy(at, session, state, start, commits)
         }
@@ -675,18 +680,17 @@ fn replay(
         ]))
         .block_on()
         .or_failed("replay a commit")?;
-        let AsGit {
-            tree, left: files, ..
-        } = resolve_derived(
+        let merged = resolve_derived(
             &session,
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),
             &tip,
             |driver| kept_side(derived, id, driver),
         )?;
-        if tree.has_conflict() {
-            return stop_replay(at, session, state, (tip, recorded), &left, n, (tree, files));
+        if merged.tree.has_conflict() {
+            return stop_replay(at, session, state, (tip, recorded), &left, n, merged);
         }
+        let tree = merged.tree;
         let emptied = tree.tree_ids() == dest.tree_ids() && below.tree_ids() != old.tree_ids();
         if emptied && !keeps_emptied(derived) {
             continue;
@@ -859,7 +863,11 @@ fn stop_replay(
     (tip, recorded): (CommitId, Recorded),
     left: &[Step],
     n: usize,
-    (tree, files): (MergedTree, BTreeMap<String, Left>),
+    AsGit {
+        tree,
+        left: files,
+        said,
+    }: AsGit,
 ) -> Result<Integrated, VcsError> {
     let (What::Replay { onto, derived, .. }, Step::Pick(stopped)) = (&state.what, &left[n]) else {
         unreachable!("a replay stops at a commit");
@@ -902,6 +910,7 @@ fn stop_replay(
             recorded: &recorded,
         },
     )?;
+    let state = State { said, ..state };
     write_state(at.private_dir, &state)?;
     records::write_stop(at.common_dir, &state.key, StoppedKind::Replay, at.dir)?;
     super::pending::end(at.private_dir);
@@ -911,10 +920,13 @@ fn stop_replay(
 fn stopped_now(at: At<'_>, effect: Effect) -> Result<Integrated, VcsError> {
     let view = at.view()?;
     let conflicts = conflicts(at.dir, &view)?;
-    let vcs_said = conflicts
-        .iter()
-        .map(|c| format!("CONFLICT: {}\n", c.path))
-        .collect();
+    let mut vcs_said = match &view.stopped {
+        Some(stopped) => stopped.vcs_said.clone(),
+        None => String::new(),
+    };
+    for c in &conflicts {
+        vcs_said.push_str(&format!("CONFLICT: {}\n", c.path));
+    }
     Ok(Integrated::Stopped {
         view,
         effect,
@@ -960,7 +972,7 @@ fn merge(
             effect: Effect::none(),
         });
     }
-    let AsGit { tree, left, .. } = merged_tree(&session, start, with, derived)?;
+    let AsGit { tree, left, said } = merged_tree(&session, start, with, derived)?;
     let clean = !tree.has_conflict();
     if clean && *conclude == Conclude::ByVcs {
         let message = message.clone();
@@ -992,6 +1004,7 @@ fn merge(
     )?;
     let conflicted: Vec<String> = unmerged.into_keys().collect();
     stops::write_merge(at.private_dir, start, with, message, &conflicted)?;
+    let state = State { said, ..state };
     write_state(at.private_dir, &state)?;
     records::write_stop(at.common_dir, &state.key, StoppedKind::Merge, at.dir)?;
     super::pending::end(at.private_dir);
@@ -1084,16 +1097,17 @@ fn copy(
         .block_on()
         .or_failed("copy a commit")?;
         let held = *conclude == Conclude::ByCore;
-        let AsGit { tree, left, .. } = resolve_derived(
+        let merged = resolve_derived(
             &session,
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),
             &tip,
             |driver| (held && driver == RWV_MERGE_DRIVER_NAME).then_some(Side::Ours),
         )?;
-        if tree.has_conflict() || held {
-            return stop_copy(at, session, state, (&stood, &tip), &todo[n..], (tree, left));
+        if merged.tree.has_conflict() || held {
+            return stop_copy(at, session, state, (&stood, &tip), &todo[n..], merged);
         }
+        let tree = merged.tree;
         if tree.tree_ids() == dest.tree_ids() {
             continue;
         }
@@ -1121,7 +1135,7 @@ fn stop_copy(
     state: State,
     (stood, tip): (&CommitId, &CommitId),
     todo: &[CommitId],
-    (tree, left): (MergedTree, BTreeMap<String, Left>),
+    AsGit { tree, left, said }: AsGit,
 ) -> Result<Integrated, VcsError> {
     let What::Copy {
         commits, mainline, ..
@@ -1175,6 +1189,7 @@ fn stop_copy(
             }),
         },
     )?;
+    let state = State { said, ..state };
     write_state(at.private_dir, &state)?;
     records::write_stop(at.common_dir, &state.key, StoppedKind::Copy, at.dir)?;
     super::pending::end(at.private_dir);
