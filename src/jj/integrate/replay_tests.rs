@@ -1,5 +1,5 @@
 use super::tests::{commit, git, git_out, id, key, Fixture};
-use crate::git::shared::GitVcs;
+use crate::git::GitVcs;
 use crate::jj::JjVcs;
 use crate::remap::{recorded, HeldBy, MemberReplay};
 use crate::vcs::{
