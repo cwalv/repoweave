@@ -3,7 +3,6 @@
 //! `present`.
 
 mod by_git;
-mod capture;
 mod change;
 mod changed_history;
 #[cfg(test)]
@@ -15,6 +14,7 @@ mod engine;
 mod history;
 mod hold;
 mod integrate;
+mod log_ref;
 mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;
@@ -35,6 +35,7 @@ mod sparse_tests;
 mod store;
 #[cfg(test)]
 mod store_tests;
+pub(crate) mod undo;
 #[cfg(test)]
 mod unsupported_tests;
 mod write;

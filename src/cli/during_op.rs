@@ -16,11 +16,12 @@ pub enum DuringAnOperation {
 
 /// The flags whose presence changes whether a verb runs during an
 /// operation, by clap id, each with its spelling.
-const DECIDING_FLAGS: [(&str, &str); 4] = [
+const DECIDING_FLAGS: [(&str, &str); 5] = [
     ("do_continue", "--continue"),
     ("fix", "--fix"),
     ("migrate", "--migrate"),
     ("merge_driver", "--merge-driver"),
+    ("list", "--list"),
 ];
 
 /// A program on `PATH` that `rwv` hands the invocation to.
@@ -50,6 +51,7 @@ const RUN: &[&str] = &[
     "setup claude",
     "status",
     "sync --continue",
+    "undo --list",
     "update --continue",
     "workweave list",
     PLUGIN,
@@ -92,6 +94,7 @@ const REFUSED: &[&str] = &[
     "push",
     "switch",
     "sync",
+    "undo",
     "update",
     "workweave",
     "workweave create",

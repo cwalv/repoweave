@@ -1,0 +1,104 @@
+# rwv undo
+
+## Purpose
+
+Take back a verb that finished: every branch, checkout, branch record and file
+it changed goes back to how it was before it, in every repo, or nothing does.
+`rwv abort` is for a verb that stopped part way; `rwv undo` is for one that is
+done.
+
+```sh
+rwv undo                 # the newest verb this workspace ran
+rwv undo --list          # every entry of the operation log, newest first
+rwv undo <entry>         # one of them, by its id
+rwv undo --dry-run       # what it would do, and what is in the way
+```
+
+An undo is itself an entry of the log. `rwv undo <that entry>` takes the undo
+back, which does the verb again.
+
+### What it needs
+
+`rwv undo` works from the operation log, `.rwv/log/` in the primary. Only an rwv
+built with the `jj-engine` feature writes one, for the verbs it runs itself:
+`lock`, `land`, `sync`, `cherry-pick`, `pull` and `update --remote`. Any other
+rwv refuses (`no-operation-log`). A verb that has no entry is not undone, and an
+undo does not go over what one did. Entries are kept for 30 days.
+
+### Which entry
+
+Without an id: the newest finished entry this workspace ran that changed
+something, is not taken back, and is not an undo. A landing with `--retire`
+removes the workspace it ran in, so undo it from the primary, by its id.
+Everything else, an undo included, is named by its id. Where nothing is left, the
+refusal (`nothing-to-undo`) names the newest entry that changed something here,
+if another workspace ran one.
+
+The first line printed names the verb, when and where it ran, and its entry.
+
+### What goes back
+
+- Each branch and each checkout, with the files. Edits in files the undo does
+  not change stay.
+- Each branch record, workspace state and marker, the workweave's place in the
+  index, and an `rwv.lock` the verb wrote without committing it.
+- A checkout the verb removed is made again, on its branch, with the edits it
+  held. One the verb made is removed, unless it holds edits.
+- Commits made since, on a branch of the workspace the verb ran in, go along as
+  copies. Undoing that undo brings them forward again.
+
+The commits taken off a branch stay in the repo for as long as the entry does.
+
+### What it leaves, and says so
+
+- **Another workweave that holds the commits taken out.** It is named and left
+  as it is. Its next landing brings them back, and says so, naming the entry that
+  took them out.
+- **Ignored files and files at the root of a workweave made again.** `rwv
+  materialize`, run there, makes again those rwv writes.
+- **A record that was in conflict before the verb.** It stays as it is.
+- What a remote has. A push is not undone, and a fetch has no entry.
+
+### When it refuses
+
+All of it is judged before any repo is written. One thing in the way refuses the
+whole undo (`undo-blocked`), and the refusal names every repo that has one, with
+what clears it:
+
+- a branch holds something newer than the verb left there: a later landing, or a
+  commit in the target. Undo a later verb first.
+- a file the undo changes holds an edit;
+- a commit it would take off a branch is on a remote's copy of a branch: others
+  may have it, and the next pull would bring it back. The remote's copy of the
+  workspace's own branch does not count, nor does undoing a `pull` or an
+  `update --remote`, which came from the remote;
+- another checkout is on a branch the undo deletes, or stopped in a rebase or
+  merge;
+- a file rwv keeps, or `rwv.lock`, was changed since.
+
+An entry that is not finished refuses (`unfinished-verb`): `rwv abort` or the
+verb's own `--continue` ends it. An entry taken back already refuses
+(`already-undone`), naming the entry that did it. An abort is not undone
+(`undo-of-an-abort`): run the verb again, and where it stops, the restore point
+the refusal names brings your files back.
+
+### When it is cut short
+
+A failure part way takes back what was done, and says so (`undo-failed`). After
+a kill, `rwv undo` run again finishes the undo, or takes it back where something
+new is in the way; it says which, and undoes nothing else in that run. Any other
+rwv command that writes in the weave does the same first.
+
+## Flags
+
+| Flag | Effect |
+|---|---|
+| `<entry>` | The entry to take back, by the id `rwv undo --list` prints |
+| `--list` | Print every entry, newest first: its id, when and where it ran, the command, and whether it is done, stopped, or taken back and by which entry |
+| `--dry-run` | Judge the undo and print what it would do, and change nothing. It refuses where the undo would |
+
+## Exit status
+
+`0` when the entry was taken back, when an undo cut short was settled, and for
+`--list` and `--dry-run`. `1` for a refusal or a failure; then every repo is as it
+was, unless the message says that something is left to settle.

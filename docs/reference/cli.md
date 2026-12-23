@@ -729,6 +729,23 @@ Refuses as `no-op-recorded` if no operation is in progress. An op record this rw
 - `0` — all repositories restored cleanly to their starting states and the op record removed.
 - `1` — a refusal (`no-op-recorded` with nothing in progress; `unreadable-op-record`; `abort-in-its-workspace`; or `foreign-tip`, whenever the plan is blocked or a write finds a repo moved since the plan, `--leave-target` given or not), or a restore that stopped at a write that failed (`abort completed with failures`: what was restored stays, the op record is retained so `rwv abort` can be retried).
 
+### `rwv undo [<entry>] [--list] [--dry-run]`
+
+Take back a finished verb: every branch, checkout, branch record and file its entry in the operation log says it changed goes back to how it was before the verb, in every repo, or none does. Without `<entry>`, the newest finished entry this workspace ran that changed something, is not taken back and is not an undo; any other, an undo included, is named by its id. After `rwv land --retire` the workspace the landing ran in is gone: undo it from the primary, by id. An undo is an entry too, so `rwv undo <its id>` does the verb again. The log is written only by an rwv built with the `jj-engine` feature, for `lock`, `land`, `sync`, `cherry-pick`, `pull` and `update --remote`; any other rwv refuses (`no-operation-log`). Entries are kept for 30 days.
+
+Everything is judged before anything is written. A branch, checkout, branch record or file changed since, an edit the undo would write over, a commit it would take out that is on a remote's copy of a branch, or a checkout in the way refuses the whole undo (`undo-blocked`), naming each with what clears it. Commits made since on a branch of the workspace the verb ran in go along as copies. A checkout the verb removed is made again with the edits it held. Another workweave that holds what is taken out keeps it and is named; its next landing brings it back, and says which entry had taken it out. Files that integrations generated stay as they are, and the ignored files and root files of a workweave made again do not come back: `rwv materialize` there brings up to date those rwv writes.
+
+A step that fails takes back what was done (`undo-failed`). After a kill, `rwv undo` run again finishes that undo, or takes it back where something new is in the way, and undoes nothing else in that run; so does the next rwv command that writes in the weave.
+
+| Flag | Effect |
+|---|---|
+| `--list` | Print every entry of the log, newest first: its id, when and where it ran, the command, and whether it is done, not finished, or taken back and by which entry |
+| `--dry-run` | Print what the undo would do, changing nothing; it refuses where the undo would |
+
+**Exit codes:**
+- `0` — the entry was taken back, or an undo cut short was settled; and for `--list` and `--dry-run`.
+- `1` — a refusal (`already-undone`, `no-operation-log`, `no-such-log-entry`, `nothing-to-undo`, `undo-blocked`, `undo-of-an-abort`, `unfinished-verb`) or a failure (`undo-failed`).
+
 ### `rwv restore-point`
 
 List, show, restore, drop or prune the restore points rwv keeps. There is no `rwv backup`: that verb is `rwv restore-point`. A **restore point** is a ref an rwv verb makes before any step that would leave a commit or an uncommitted edit unpreserved: `rwv workweave delete --discard-unlanded` and `--discard-uncommitted`, and `rwv branch delete --discard-unlanded`, make one first, `rwv abort` keeps the tip it resets a branch from and the working copy it discards in one slot per branch and per checkout (`<branch>/aborted`, `<branch>/aborted-working-copy`), which the next abort overwrites, and `rwv doctor --fix` turns a starting state no operation owns any more into one. A restore point of edits holds the whole state of the checkout: every file, untracked ones included and ignored ones not, and every version recorded for the next commit, conflicts and intent-to-add entries included. A restore point is named `<branch>/<id>`, `<branch>` being the branch it backs up (`HEAD` for a detached HEAD), and stays until it is dropped. Each subcommand acts on the repos of the active project, its project repo (`projects/<name>`) and its members, and takes `--project <name>` to act on another project's (does not change `.rwv-active`). `drop` and `prune` refuse while an operation is in progress; `list` does not.

@@ -136,6 +136,30 @@ pub(super) fn whole_commit(dir: &Path, seen: &CheckoutView) -> Result<CommitId, 
     whole::commit(&repo, files_at, &state, whole::Beside::Nothing)
 }
 
+/// Bring the checkout at `dir`, which holds no edit, to all that `kept` says
+/// one held.
+pub(super) fn put_whole_back(dir: &Path, kept: &CommitId) -> Result<(), VcsError> {
+    if holds(dir, kept)? {
+        return Ok(());
+    }
+    let repo = gix_at(dir)?;
+    let write = unfinished::WholeWrite {
+        kept: whole_commit(dir, &read(dir)?)?,
+        target: kept.clone(),
+        kind: unfinished::Kind::Restore,
+        to: super::change::Stand::of(&head::on(&repo)?),
+    };
+    let at = At {
+        dir,
+        private_dir: repo.git_dir(),
+        common_dir: repo.common_dir(),
+    };
+    match write.run(&at, |_| Ok(((), Vec::new())))? {
+        Some((wrote, ())) if wrote.left.is_empty() => Ok(()),
+        _ => Err(VcsError::refused(dir, Why::Moved)),
+    }
+}
+
 fn busy(common_dir: &Path, git_dir: &Path) -> Option<Busy> {
     let mark = git_dir.join("index.lock");
     let meta = mark.symlink_metadata().ok()?;

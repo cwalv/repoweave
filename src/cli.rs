@@ -138,6 +138,7 @@ pub const VERB_GROUPS: &[(&str, &[&str])] = &[
     ("Land", &["land", "lock"]),
     ("Publish", &["push"]),
     ("When an operation stops", &["abort", "restore-point"]),
+    ("Take back a finished one", &["undo"]),
     ("Check the weave", &["doctor"]),
     (
         "Configure a project",
@@ -727,6 +728,24 @@ pub enum Commands {
         /// Emit one JSON envelope naming how the operation ended and which operation it was; the prose goes to standard error. See `rwv explain abort`.
         #[arg(long)]
         json: bool,
+    },
+
+    /// Take back the last finished verb, or the one a log entry names
+    ///
+    /// Without <ENTRY>, the newest finished verb this workspace ran that is not taken back yet.
+    /// Every repo and file it changed goes back to how it was before it, or none does. An undo is
+    /// an entry of the log too: undoing that one does the verb again. A verb that is not finished
+    /// is ended by its `--continue` or by `rwv abort`.
+    Undo {
+        /// The entry to take back, by its id in `rwv undo --list`.
+        #[arg(conflicts_with = "list")]
+        entry: Option<String>,
+        /// List the entries of the operation log, newest first, and undo nothing.
+        #[arg(long)]
+        list: bool,
+        /// Judge the undo and say what it would do, and change nothing.
+        #[arg(long, conflicts_with = "list")]
+        dry_run: bool,
     },
 
     /// List, show, restore, drop or prune restore points

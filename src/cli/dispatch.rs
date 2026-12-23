@@ -897,7 +897,8 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
             (false, true) => Reads,
             (false, false) => Reports,
         },
-        Commands::Log { .. }
+        Commands::Undo { list: true, .. }
+        | Commands::Log { .. }
         | Commands::Prime { .. }
         | Commands::Explain { .. }
         | Commands::Resolve
@@ -942,6 +943,7 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
         | Commands::Lock { .. }
         | Commands::Push { .. }
         | Commands::Abort { .. }
+        | Commands::Undo { .. }
         | Commands::Member { .. }
         | Commands::Integration { .. }
         | Commands::Activate { .. }
@@ -1104,6 +1106,7 @@ fn drives_repositories(command: Option<&Commands>) -> bool {
             | Commands::Status { .. }
             | Commands::Log { .. }
             | Commands::Abort { .. }
+            | Commands::Undo { .. }
             | Commands::RestorePoint { .. }
             | Commands::Sync { .. }
             | Commands::Land { .. }
@@ -2132,6 +2135,19 @@ pub fn run() -> anyhow::Result<()> {
                     crate::workweave::remake_removed(views, &ctx, &removed)
                 })?;
             }
+        }
+        Some(Commands::Undo {
+            entry,
+            list,
+            dry_run,
+        }) => {
+            let ctx = WorkspaceContext::resolve_unbound(origin_dir)?;
+            let request = crate::undo::Request {
+                entry,
+                list,
+                dry_run,
+            };
+            crate::undo::run(&ctx, &request)?;
         }
         Some(Commands::Branch { action }) => match action {
             BranchAction::List { json, project } => {
