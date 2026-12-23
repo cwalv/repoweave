@@ -1,6 +1,7 @@
 //! The engine every repository is read and written with: one for the whole
 //! process, chosen where dispatch learns which workspace the verb runs in.
 
+use crate::cli::consent::AbandonInterruptedConsent;
 use crate::refusal::RefusalKind;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -88,6 +89,19 @@ pub(crate) fn only_reads() -> bool {
 
 pub(crate) fn names_what_waits_beside_its_output() -> bool {
     CHOSEN.get().is_some() && ACCESS.load(Ordering::Relaxed) == Access::Reads as u8
+}
+
+static ABANDONS: OnceLock<AbandonInterruptedConsent> = OnceLock::new();
+
+/// Have this process give up each write a kill cut short that can be neither
+/// finished nor put back, where it opens a repository to write.
+pub(crate) fn give_up_what_is_stuck(consent: AbandonInterruptedConsent) {
+    let _ = ABANDONS.set(consent);
+}
+
+#[cfg(feature = "jj-engine")]
+pub(crate) fn gives_up_what_is_stuck() -> bool {
+    ABANDONS.get().is_some()
 }
 
 /// Choose the engine for the rest of the process: the one that `started` the

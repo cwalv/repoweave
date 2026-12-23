@@ -22,6 +22,7 @@ use crate::pins::{live_pins, LivePin};
 use crate::vcs::{
     project_vcs, vcs_for, Backup, BackupHeld, BackupKept, BackupWitness, CommitId, DestroyProof,
     HeldState, ListedBackup, Operation, RemoteTracking, RestorePointMark, Vcs, VcsError,
+    VcsErrorKind,
 };
 use crate::workspace::{project_dir, WorkspaceContext};
 
@@ -187,7 +188,29 @@ pub(crate) fn members_manifest(
     Manifest::at_commit(&text, project_dir, head.id())
 }
 
+/// Whether `dir` is a checkout of `vcs`; an error where it is one that does not
+/// open.
+fn opens(
+    views: &crate::views::Views,
+    vcs: &dyn Vcs,
+    dir: &std::path::Path,
+) -> Result<bool, VcsError> {
+    match views.handle(vcs, dir) {
+        Err(e) if e.kind() == VcsErrorKind::NotACheckout => Ok(false),
+        opened => opened.map(|_| true),
+    }
+}
+
 fn repos_of_project(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+) -> anyhow::Result<(ProjectName, Vec<BackupRepo>)> {
+    let (project, mut repos) = declared_repos(views, ctx)?;
+    repos.retain(|repo| views.is_checkout(&*repo.vcs, &repo.dir));
+    Ok((project, repos))
+}
+
+fn declared_repos(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
 ) -> anyhow::Result<(ProjectName, Vec<BackupRepo>)> {
@@ -213,7 +236,6 @@ fn repos_of_project(
                 .map(|info| info.url),
         });
     }
-    repos.retain(|repo| views.is_checkout(&*repo.vcs, &repo.dir));
     Ok((project, repos))
 }
 
@@ -252,10 +274,12 @@ fn repo_named(
                 Some(vcs_type) => Some(vcs_type),
                 None => crate::manifest::VcsType::opening(&dir)?,
             };
-            let Some(vcs) = vcs_type
-                .map(crate::vcs::vcs_for)
-                .filter(|vcs| views.handle(vcs.as_ref(), &dir).is_ok())
-            else {
+            let vcs = vcs_type.map(crate::vcs::vcs_for);
+            let is_a_repo = match &vcs {
+                Some(vcs) => opens(views, vcs.as_ref(), &dir)?,
+                None => false,
+            };
+            let Some(vcs) = vcs.filter(|_| is_a_repo) else {
                 return Err(crate::untokened!(
                     Owed,
                     "`{operand}` is no repo in this weave; `rwv restore-point list` names the repos \
@@ -765,7 +789,8 @@ pub fn run_restore(
     } else {
         checkout.anchor_backups(&seen)?.0
     };
-    let backup = crate::vcs::BackupName::new(name);
+    let backup = now_called(operand, &*checkout, &seen, name)?;
+    let name = backup.as_str();
     let whole = matches!(what, crate::vcs::BackupRestore::Whole);
     let restored = match checkout.restore_backup(&seen, &backup, what) {
         Ok(restored) => restored,
@@ -839,6 +864,32 @@ pub fn run_restore(
         }
     }
     Ok(())
+}
+
+/// The restore point typed as `name`, by the name it has now: a restore that
+/// takes back every edit one set aside renames it. The restore a kill cut short
+/// is finished under the name it was typed with.
+fn now_called(
+    operand: &RepoOperand,
+    checkout: &dyn crate::vcs::CheckoutOps,
+    seen: &crate::vcs::CheckoutView,
+    name: &str,
+) -> anyhow::Result<crate::vcs::BackupName> {
+    let name = crate::vcs::BackupName::new(name);
+    let cut_short = seen.interrupted.as_ref().and_then(|i| i.restoring.as_ref());
+    let Some(renamed) = name.taken_back().filter(|_| cut_short != Some(&name)) else {
+        return Ok(name);
+    };
+    let held = checkout.store().view()?.kept.backups;
+    let stands = |name: &crate::vcs::BackupName| held.iter().any(|backup| backup.name == *name);
+    if stands(&name) || !stands(&renamed) {
+        return Ok(name);
+    }
+    eprintln!(
+        "{operand}: restore point {name} is now called {renamed}, since a restore took back \
+         every edit it had set aside"
+    );
+    Ok(renamed)
 }
 
 fn restore_refused(
@@ -969,7 +1020,12 @@ pub fn run_drop(
 /// repo.
 pub fn run_prune(ctx: &WorkspaceContext) -> anyhow::Result<()> {
     let views = &crate::views::Views::new();
-    let (_, repos) = repos_of_project(views, ctx)?;
+    let mut repos = Vec::new();
+    for repo in declared_repos(views, ctx)?.1 {
+        if opens(views, repo.vcs.as_ref(), &repo.dir)? {
+            repos.push(repo);
+        }
+    }
     let mut judged: Vec<(&BackupRepo, Vec<ListedBackup>, RemoteTracking)> = Vec::new();
     let mut taken = crate::diagnosis::Report::default();
     let mut planned = Vec::with_capacity(repos.len());

@@ -770,6 +770,7 @@ impl JjCheckout {
                         Beside::Nothing,
                     )?,
                     kind: Kind::Carry,
+                    point: kept.backup().name.clone(),
                     to: Stand {
                         branch: Some(branch.clone()),
                         at: Some(planned.onto.clone()),
@@ -973,6 +974,7 @@ impl JjCheckout {
                 kept: kept.backup().tip.id().clone(),
                 target: whole::commit(&repo, Some(&onto), &target, Beside::Nothing)?,
                 kind: Kind::SetAside,
+                point: kept.backup().name.clone(),
                 to: Stand {
                     branch: Some(branch.clone()),
                     at: Some(onto.clone()),

@@ -2092,6 +2092,12 @@ the checkout, the kind of write, the VCS's own words where a step failed, and
 the verb that finishes it. While it stands, a verb that would write the
 checkout and does not finish such writes refuses naming that verb.
 
+On the jj engine, any command that writes in the repository first finishes the
+write or puts back what it wrote, and says which. Where it can do neither,
+because something it needs for that does not read, every command that writes
+there refuses and names what that is, until `--abandon-interrupted` ends the
+write.
+
 #### `keyless`
 
 **Error. Report-only by default.** A write no operation
@@ -2109,7 +2115,10 @@ owns. The verb that makes writes of its kind finishes it:
 **What to do:** run the verb the finding names. Where it cannot finish the
 write, because the checkout has moved on since, `rwv doctor --fix
 --abandon-interrupted` ends it instead: the checkout is left as it stands, and
-what it held is kept as a restore point the run names.
+what it held is kept as a restore point the run names. On the jj engine, what
+the write had set aside, each file as it was before, is kept in a directory the
+run names, below `rwv-store-given-up` in the repository's git directory. Delete
+it once you need none of it.
 
 #### `in-an-operation`
 

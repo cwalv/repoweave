@@ -10,7 +10,7 @@ use crate::git::shared::restore_backup::{
     checkouts, chosen_paths, conflicted_refused, known_paths, named_by_record, put,
     sole_home_by_mark, Blob, Rec, State,
 };
-use crate::git::shared::{backup_named, mark_of_name, taken_back_name, BackupRef, RwvRef};
+use crate::git::shared::{backup_named, mark_of_name, BackupRef, RwvRef};
 use crate::jj::change::Stand;
 use crate::jj::engine::Session;
 use crate::jj::present::head::{self, RefMove};
@@ -323,7 +323,7 @@ impl JjCheckout {
         else {
             return Ok(None);
         };
-        let Some(renamed) = taken_back_name(name) else {
+        let Some(renamed) = name.taken_back() else {
             return Ok(None);
         };
         let repo = gix_at(&self.dir)?;
@@ -410,6 +410,7 @@ impl JjCheckout {
             kept: kept.backup().tip.id().clone(),
             target,
             kind: Kind::Restore,
+            point: name.clone(),
             to: Stand {
                 files: end.as_ref().map(|end| end.detach_at.clone()),
                 ..Stand::of(&view.on)

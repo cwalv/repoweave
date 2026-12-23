@@ -14,7 +14,7 @@ use crate::jj::present::head::{self, RefMove};
 use crate::jj::present::index;
 use crate::jj::{recording, write};
 use crate::test_pause::point;
-use crate::vcs::{CommitId, On, Operation, RawRefName, VcsError};
+use crate::vcs::{BackupName, CommitId, On, Operation, RawRefName, VcsError};
 
 #[derive(Debug, Clone)]
 pub(super) struct WholeWrite {
@@ -23,6 +23,8 @@ pub(super) struct WholeWrite {
     /// What the write leaves, kept the same way.
     pub(super) target: CommitId,
     pub(super) kind: Kind,
+    /// The restore point restored, or the one that keeps the edits.
+    pub(super) point: BackupName,
     /// Where the files stand once written.
     pub(super) to: Stand,
 }
@@ -37,11 +39,12 @@ pub(super) enum Kind {
 }
 
 impl Kind {
+    /// What a note says of it, before the restore point's name.
     fn said(self) -> &'static str {
         match self {
-            Self::Carry => "rwv: carry the edits",
-            Self::SetAside => "rwv: set the edits aside",
-            Self::Restore => "rwv: restore a restore point",
+            Self::Carry => "rwv: carry the edits kept in restore point ",
+            Self::SetAside => "rwv: set the edits aside in restore point ",
+            Self::Restore => "rwv: restore restore point ",
         }
     }
 }
@@ -55,8 +58,13 @@ pub(in crate::jj) fn operation_of(what: &str) -> Option<Operation> {
     ];
     kinds
         .into_iter()
-        .find(|(kind, _)| kind.said() == what)
+        .find(|(kind, _)| what.starts_with(kind.said()))
         .map(|(_, operation)| operation)
+}
+
+/// The restore point the write of a note that says `what` was restoring.
+pub(in crate::jj) fn restoring(what: &str) -> Option<BackupName> {
+    what.strip_prefix(Kind::Restore.said()).map(BackupName::new)
 }
 
 /// Where a restore of a whole state leaves HEAD.
@@ -129,8 +137,8 @@ impl WholeWrite {
             files,
             after: None,
         };
-        let what = (self.kind.said(), None);
-        let mut writing = Writing::begin(&hold, change, what, vec![writes], None)?;
+        let what = format!("{}{}", self.kind.said(), self.point);
+        let mut writing = Writing::begin(&hold, change, (&what, None), vec![writes], None)?;
         let done = self.steps(at, &mut writing, (&kept, &target), then);
         let settled = match done {
             Ok(Some(done)) => {
@@ -205,6 +213,7 @@ pub(super) fn stand_whole(at: &At<'_>, backup: &BackupRef, end: &WholeEnd) -> Re
         let said = "rwv: restored a restore point whole";
         recording::head_moves(at.dir, &on, &there)?;
         head::attach(&repo, &on, &there, Some(said))?;
+        point("restorebackup-head");
     }
     match &end.set_back {
         Some(branch) => checkout_record::write(

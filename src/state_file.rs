@@ -277,6 +277,12 @@ impl StatePath {
         std::fs::remove_file(self.located())
     }
 
+    /// Move the file, as it is, into the directory `dir` of the same disk.
+    #[cfg(feature = "jj-engine")]
+    pub(crate) fn move_into(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::rename(self.located(), dir.join(self.file.file_name()))
+    }
+
     pub fn wire(&self) -> WirePath {
         WirePath::of(&self.located())
     }

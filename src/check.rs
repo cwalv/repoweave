@@ -1794,7 +1794,7 @@ pub(crate) fn finishing_verbs(
 fn with_abandon(by: &str, checkout: &Path) -> String {
     format!(
         "{by}; `{}` ends it instead, leaving the checkout as it stands and keeping what it \
-         held as a restore point",
+         held",
         crate::workspace::rwv_line_for(checkout, "doctor --fix --abandon-interrupted")
     )
 }
@@ -10525,14 +10525,24 @@ fn waiting(view: &crate::vcs::CheckoutView, to: &crate::vcs::On) -> Result<Drift
 pub(crate) fn what_waits(dir: &Path, view: &crate::vcs::CheckoutView) -> Option<String> {
     let to = view.waits.as_ref()?;
     Some(match &view.interrupted {
-        Some(left) => format!(
-            "{}: an rwv write was cut short there; the next verb that writes there {} first",
-            dir.display(),
-            match left.put_back {
-                true => "puts it back",
-                false => "finishes it",
-            }
-        ),
+        Some(left) => {
+            let restore = left.restoring.as_ref();
+            let restore = restore.map(|name| format!(" (a restore of restore point {name})"));
+            format!(
+                "{}: an rwv write{} was cut short there; {}",
+                dir.display(),
+                restore.unwrap_or_default(),
+                match (&left.failed, left.put_back) {
+                    (Some(failed), _) => format!(
+                        "it can be neither finished nor put back ({}), and `{}` gives it up",
+                        failed.vcs_said,
+                        crate::workspace::rwv_line_for(dir, "doctor --fix --abandon-interrupted")
+                    ),
+                    (None, true) => "the next verb that writes there puts it back first".to_owned(),
+                    (None, false) => "the next verb that writes there finishes it first".to_owned(),
+                }
+            )
+        }
         None => waiting(view, to).unwrap_or_default().waits_in(dir),
     })
 }

@@ -1417,6 +1417,12 @@ impl BackupName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The name a set-aside takes once every edit it holds is taken back;
+    /// `None` for a restore point that is no set-aside.
+    pub fn taken_back(&self) -> Option<Self> {
+        crate::git::taken_back_name(self)
+    }
 }
 
 impl fmt::Display for BackupName {

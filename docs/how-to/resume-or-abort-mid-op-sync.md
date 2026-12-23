@@ -49,7 +49,7 @@ rwv sync --continue --abandon-interrupted    # the operation's own --continue
 rwv abort --abandon-interrupted
 ```
 
-Either ends the write where the checkout stands and keeps what it held as a restore point (`rwv restore-point list`); the `--continue` then finishes the operation, and the abort puts back the rest.
+Either ends the write where the checkout stands and keeps what it held as a restore point (`rwv restore-point list`); the `--continue` then finishes the operation, and the abort puts back the rest. On the jj engine, what the write held is kept in a directory the command names instead, below `rwv-store-given-up` in the repository's git directory.
 
 ### A claim whose file is held open
 

@@ -22,6 +22,7 @@ use std::process::Stdio;
 
 mod argv;
 mod backup;
+pub(crate) use backup::taken_back_name;
 mod bracket;
 pub(crate) use bracket::{HOLD_FILE, MARKER_FILE};
 pub(crate) use checkout_record::RECORD_FILE;
@@ -89,7 +90,7 @@ pub(crate) mod shared {
         };
     }
     pub(crate) use super::backup::{
-        mark_of_name, name_for as backup_name_for, slot as backup_slot, taken_back_name, BackupRef,
+        mark_of_name, name_for as backup_name_for, slot as backup_slot, BackupRef,
     };
     pub(crate) use super::bring::seam_conflict_kind;
     pub(crate) use super::conflict_markers::{halves, DEFAULT_SIZE};
