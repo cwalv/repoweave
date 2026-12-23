@@ -6,8 +6,8 @@
 use super::{
     Backup, Checkout, CheckoutView, CommitId, Effect, FileChange, FoundBranch, LockDriverSetup,
     RawRefName, RecordedSubmodule, RecordsAdvance, RecordsPublish, RecordsSite, RecoverHow,
-    RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId, Store, SubmoduleBirth,
-    SubmoduleFollow, TrackedFile, VcsError,
+    RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId, ShareableFile, Store,
+    SubmoduleBirth, SubmoduleFollow, VcsError,
 };
 use std::path::{Path, PathBuf};
 
@@ -146,7 +146,8 @@ pub enum Placing {
 /// Of the files `wanted` records, those the checkout at the directory holds
 /// exactly as `wanted` writes them: bytes and executable bit, compared
 /// without any conversion. The backend's answer, lent to a [`Placer`].
-pub type Holding<'a> = dyn Fn(&Path, &[&TrackedFile]) -> Result<Vec<TrackedFile>, VcsError> + 'a;
+pub type Holding<'a> =
+    dyn Fn(&Path, &[&ShareableFile]) -> Result<Vec<ShareableFile>, VcsError> + 'a;
 
 /// Puts a checkout's files in place from somewhere other than the backend:
 /// told every file the checkout records that may be placed, then asked for
@@ -156,7 +157,7 @@ pub trait Placer {
     fn plan(
         &mut self,
         dest: &Path,
-        wanted: &[&TrackedFile],
+        wanted: &[&ShareableFile],
         placing: Placing,
         holding: &Holding<'_>,
     );
@@ -240,8 +241,12 @@ pub enum LinkedRecovered {
     /// The interrupted call had written nothing; the verb plans again.
     NothingWritten,
     /// Finished: what stood after the kill and was neither where the call
-    /// started nor where it was going is kept in `kept`.
-    Finished { kept: Option<Backup> },
+    /// started nor where it was going is kept in `kept`, and what the
+    /// interrupted remove had kept of the checkout is `held`.
+    Finished {
+        kept: Option<Backup>,
+        held: Option<Box<Backup>>,
+    },
     /// The marker is removed and the checkout left as it stands.
     Abandoned,
 }

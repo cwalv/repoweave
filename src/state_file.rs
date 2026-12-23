@@ -78,6 +78,11 @@ pub enum StateFile {
     /// Replaced, in a checkout's private directory, by an integration jj made
     /// that stops there, and removed when it ends.
     JjIntegration,
+    /// Replaced, by a writer holding [`StateFile::OneRunTakesClaim`], and
+    /// removed with its last take.
+    OneRunTakes,
+    /// Claimed, and removed on release.
+    OneRunTakesClaim,
 }
 
 const STORE_LOCK_FILE: &str = "rwv-store.lock";
@@ -90,7 +95,7 @@ const JJ_INTEGRATION_FILE: &str = "rwv-jj-integration";
 pub const OPERATOR_AUTHORED: [&str; 1] = [crate::manifest::Manifest::FILE_NAME];
 
 impl StateFile {
-    pub const ALL: [StateFile; 22] = [
+    pub const ALL: [StateFile; 24] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -113,6 +118,8 @@ impl StateFile {
         StateFile::StoreLock,
         StateFile::StoreNote,
         StateFile::JjIntegration,
+        StateFile::OneRunTakes,
+        StateFile::OneRunTakesClaim,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -139,6 +146,8 @@ impl StateFile {
             StateFile::StoreLock => STORE_LOCK_FILE,
             StateFile::StoreNote => STORE_NOTE_FILE,
             StateFile::JjIntegration => JJ_INTEGRATION_FILE,
+            StateFile::OneRunTakes => crate::one_run_take::TAKES_FILE,
+            StateFile::OneRunTakesClaim => crate::one_run_take::TAKES_CLAIM_FILE,
         }
     }
 

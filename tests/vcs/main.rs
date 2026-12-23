@@ -5,11 +5,21 @@ mod branch_model_lifecycle_test;
 mod branch_model_test;
 mod clone_default_remote_name_test;
 mod disk_scan_names_test;
+mod fetch_moved_tag_test;
+mod fetch_unconfirmed_cause_test;
 mod git_stdout_fidelity_test;
+#[cfg(feature = "jj-engine")]
+mod jj_landed_content_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]
 mod jj_log_test;
 #[cfg(feature = "jj-engine")]
 mod jj_moved_checkout_test;
+#[cfg(feature = "jj-engine")]
+mod jj_other_versions_test;
+#[cfg(all(feature = "jj-engine", unix))]
+mod jj_restored_repository_test;
+#[cfg(feature = "jj-engine")]
+mod jj_stop_ended_by_git_test;
 #[cfg(feature = "jj-engine")]
 mod jj_unopened_checkout_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]

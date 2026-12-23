@@ -837,3 +837,30 @@ fn a_clone_on_no_commit_is_repaired_once_it_is_switched_to_a_branch() {
         common::git_in(&w.clone, &["switch", "--quiet", "main"]);
     });
 }
+
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_clone_with_a_commit_jj_made_on_no_branch_is_not_replaced() {
+    use crate::common::jj_command::{colocate, commit_at, jj};
+    use pollster::FutureExt as _;
+
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_standalone_member(tmp.path());
+    colocate(&weave.clone);
+    jj(&weave.clone, |repo| {
+        let at = commit_at(repo, weave.pin.trim());
+        repo.new_commit(vec![at.id().clone()], at.tree())
+            .set_description("made with jj")
+            .write()
+            .block_on()
+            .unwrap();
+    });
+
+    let (_, said) = doctor_fix(&weave);
+
+    assert!(
+        said.contains(" on no branch (") && said.contains(": made with jj)"),
+        "{said}"
+    );
+    assert!(weave.clone.join(".git").is_dir(), "{said}");
+}

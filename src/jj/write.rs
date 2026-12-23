@@ -9,10 +9,11 @@ use super::engine::{self, index_entries, jj_id, load, rwv_id, workspace_name, Jj
 use super::hold::{Hold, Made};
 use super::pending::{FileWas, Goes, Note, Writes, Writing};
 use super::present::head::{self, RefMove};
+use super::present::names::Names;
 use super::present::sparse::{self, FileSet};
 use super::present::{converting, index, stops};
 use super::records::{self, Stored};
-use super::{checkout, failed, gix_at, integrate, pending, OrFailed};
+use super::{checkout, failed, gix_at, integrate, other_versions, pending, OrFailed};
 use crate::vcs::{CommitId, Held, RecordKey, VcsError, Why};
 use gix::index::entry::Mode;
 use jj_lib::backend::MergedTreeValue;
@@ -208,6 +209,9 @@ struct Planned<'c> {
     unmerged: BTreeMap<String, index::Stages>,
     /// Of `files`, those that go though no tree holds them.
     clears: Vec<String>,
+    /// The paths git tracks that have no file of their own on this disk, of
+    /// those that share one with a path that moves.
+    fileless: BTreeSet<String>,
     set: Option<FileSet>,
 }
 
@@ -450,12 +454,14 @@ impl Session {
 
     /// Stand on the operation others published since.
     pub(super) fn reload(&mut self) -> Result<(), VcsError> {
-        self.repo = self
-            .repo
-            .reload_at_head(None)
-            .block_on()
-            .or_failed("open jj's store")?;
+        self.repo = self.latest(&self.repo)?;
         Ok(())
+    }
+
+    /// The store of `repo` at jj's latest operation.
+    fn latest(&self, repo: &ReadonlyRepo) -> Result<Arc<ReadonlyRepo>, VcsError> {
+        let home = engine::home_of(&self.git)?;
+        other_versions::load_at_head(repo.loader(), None, &home)
     }
 
     fn planned<'c>(&self, change: &'c CheckoutChange) -> Result<Planned<'c>, NotWritten> {
@@ -470,6 +476,7 @@ impl Session {
             entries: index::Entries::new(),
             unmerged: BTreeMap::new(),
             clears: change.clears.clone(),
+            fileless: BTreeSet::new(),
             set: None,
             git,
         };
@@ -480,12 +487,17 @@ impl Session {
         let after = self.after(&planned, &before)?;
         if change.edits != Edits::Stay {
             self.fill(&mut planned)?;
-            for (path, was, goes) in paths_between(&before.tree(), &after.tree())? {
-                if is_submodule(&was) || is_submodule(&goes) {
-                    continue;
-                }
+            let mut moved = paths_between(&before.tree(), &after.tree())?;
+            moved.retain(|(_, was, goes)| !is_submodule(was) && !is_submodule(goes));
+            let tracked = index::paths(&index::open(&planned.git)?);
+            let names = Names::new(&change.dir, &tracked);
+            for (path, _, goes) in moved {
+                let sharing = names.sharing(&path);
+                let its_own = sharing.first().is_none_or(|owner| *owner == path);
+                let others = sharing.into_iter().skip(1).map(str::to_owned);
+                planned.fileless.extend(others);
                 planned.files.push(FileWas {
-                    had: a_file_stands(&change.dir, &path),
+                    had: its_own && a_file_stands(&change.dir, &path),
                     goes: git_entry(&goes).map_or(Goes::Conflict, Goes::to),
                     path,
                 });
@@ -689,11 +701,7 @@ impl Session {
                     return Ok(made);
                 }
             }
-            let now = base
-                .reload_at_head(None)
-                .block_on()
-                .or_failed("open jj's store")?;
-            tx = again(self, &now)?;
+            tx = again(self, &self.latest(&base)?)?;
         }
     }
 
@@ -935,6 +943,9 @@ impl Planned<'_> {
         }
         let tree = before.tree();
         for file in &self.files {
+            if self.fileless.contains(&file.path) {
+                continue;
+            }
             let path = jj_lib::repo_path::RepoPathBuf::from_internal_string(file.path.as_str())
                 .or_failed("read a path")?;
             let was = tree.path_value(&path).block_on().or_failed("read a tree")?;
@@ -989,16 +1000,14 @@ impl Planned<'_> {
     /// place of.
     fn in_the_way(&self, state: &gix::index::File) -> Result<Vec<Held>, VcsError> {
         let mut onto = self.entries.clone();
-        for (path, stages) in &self.unmerged {
-            if let Some(entry) = stages.iter().flatten().next() {
-                onto.insert(path.clone(), *entry);
-            }
-        }
+        // No file that stands there holds what a stop leaves.
+        let written = (Mode::FILE, self.git.object_hash().null());
+        onto.extend(self.unmerged.keys().map(|path| (path.clone(), written)));
         if let Some(set) = &self.set {
             onto.retain(|path, _| !set.outside().contains(path));
         }
         let from = index_entries(&self.git, self.change.from.files())?;
-        engine::in_the_way(&self.git, state, &from, onto)
+        engine::in_the_way(&self.git, state, &from, &onto)
     }
 
     fn also(&mut self, path: String, had: bool, goes: Goes) {
@@ -1033,7 +1042,7 @@ impl Planned<'_> {
                 files.reset(&before).block_on().or_failed(WHAT)?;
             }
         }
-        converting::prepare(files, &before.tree(), &after.tree())
+        converting::prepare(files, &before.tree(), &after.tree(), self.fileless.clone())
     }
 
     fn write_files(
@@ -1042,7 +1051,7 @@ impl Planned<'_> {
         ws: &mut LockedWorkspace<'_>,
     ) -> Result<(), VcsError> {
         const WHAT: &str = "write the files";
-        let (Some(before), Some(after)) = (&self.before, &self.after) else {
+        let Some(after) = &self.after else {
             return Ok(());
         };
         if self.change.edits == Edits::Stay {
@@ -1057,7 +1066,6 @@ impl Planned<'_> {
                 .map_err(|e| VcsError::io(format!("failed to clear {}", at.display()), e))?;
             pending::remove_empty_above(&self.change.dir, path);
         }
-        self.clear_what_is_the_same(before)?;
         let after = store.get_commit(after.id()).or_failed(WHAT)?;
         let files = ws.locked_wc();
         let stats = files.check_out(&after).block_on().or_failed(WHAT)?;
@@ -1073,29 +1081,9 @@ impl Planned<'_> {
             });
         }
         match &self.change.shows {
-            Some(shown) => checkout::leave(&self.git, &self.change.dir, &shown.left()?),
+            Some(shown) => checkout::leave(&self.git, &self.change.dir, shown),
             None => Ok(()),
         }
-    }
-
-    /// jj writes a new file only where none stands, not over one that holds
-    /// the same.
-    fn clear_what_is_the_same(&self, before: &Commit) -> Result<(), VcsError> {
-        if self.change.edits != Edits::Carried {
-            return Ok(());
-        }
-        let tree = before.tree();
-        for file in self.files.iter().filter(|file| file.had) {
-            let path = jj_lib::repo_path::RepoPathBuf::from_internal_string(file.path.as_str())
-                .or_failed("read a path")?;
-            let was = tree.path_value(&path).block_on().or_failed("read a tree")?;
-            let at = self.change.dir.join(&file.path);
-            if was.is_absent() && at.symlink_metadata().is_ok() {
-                let what = format!("replace {}", at.display());
-                std::fs::remove_file(&at).or_failed(&what)?;
-            }
-        }
-        Ok(())
     }
 
     fn write_index(&self) -> Result<(), VcsError> {

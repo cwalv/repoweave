@@ -779,7 +779,7 @@ fn the_json_form_of_an_ignored_collision_has_exactly_the_path() {
     ignoring(&f, "new/c\n");
     put(&f.dir, "new/c", "ignored\n");
     let e = f.advance().unwrap_err();
-    assert_eq!(e.in_the_way_paths(), Some(vec!["new/c".to_owned()]));
+    assert_eq!(e.in_the_way(), Some(vec!["new/c".to_owned()]));
     assert!(e.in_the_way().unwrap()[0].contains("ignored"));
     let wire = serde_json::to_value(crate::vcs::VcsErrorOutput::from(&e)).unwrap();
     assert_eq!(wire["kind"], "untracked-collision");
@@ -874,7 +874,7 @@ fn what_stands_in_the_way(f: &Fixture, what: Standing) -> (String, bool) {
 }
 
 fn refused_where_it_stands(f: &Fixture, e: &VcsError, case: &str) {
-    let paths = e.in_the_way_paths();
+    let paths = e.in_the_way();
     assert_eq!(paths, Some(vec!["new/c".to_owned()]), "{case}: {e:#}");
     assert!(
         format!("{e:#}").contains("new/c"),

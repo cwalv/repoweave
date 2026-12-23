@@ -4,7 +4,7 @@
 //! backend's refs under `refs/rwv/`, and one file per keyed write.
 
 use super::present::head::{self, RefMove};
-use super::{failed, gix_at, OrFailed};
+use super::{failed, gix_at, reach, OrFailed};
 use crate::git::shared::checkout_record::{self, RecordBody};
 use crate::git::shared::restore_backup::checkouts;
 use crate::git::shared::{
@@ -192,12 +192,8 @@ pub(super) fn none_reaches(
     tip: &CommitId,
     holders: Vec<gix::ObjectId>,
 ) -> Result<bool, VcsError> {
-    let mut left = repo
-        .rev_walk([super::oid(tip)])
-        .with_hidden(holders)
-        .all()
-        .or_failed("walk history")?;
-    Ok(left.next().is_some())
+    let mut left = reach::beyond(repo, [super::oid(tip)], holders, reach::Parents::All)?;
+    Ok(left.next().transpose()?.is_some())
 }
 
 /// The commits `tips` reach and none of `holders` does.
@@ -206,11 +202,8 @@ pub(super) fn beyond(
     tips: &[gix::ObjectId],
     holders: Vec<gix::ObjectId>,
 ) -> Result<std::collections::BTreeSet<CommitId>, VcsError> {
-    repo.rev_walk(tips.iter().copied())
-        .with_hidden(holders)
-        .all()
-        .or_failed("walk history")?
-        .map(|info| Ok(super::commit_id(info.or_failed("walk history")?.id)))
+    reach::beyond(repo, tips.iter().copied(), holders, reach::Parents::All)?
+        .map(|info| Ok(super::commit_id(info?.id)))
         .collect()
 }
 

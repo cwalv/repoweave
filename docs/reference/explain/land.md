@@ -14,8 +14,9 @@ Every refusal is judged before anything moves, and all of them are reported
 together, the source's own (its edits, its alignment, its lock) included when
 nothing could be landed into. Then, under an op record:
 
-1. **Compose (replay).** Each `owned` or `fork` member the target lists that
-   holds commits its **receiving branch** lacks is moved: composed onto the tip
+1. **Compose (replay).** Each `owned` or `fork` member that holds commits its
+   **receiving branch** lacks is moved, the target listing it or the feature
+   adding it where that branch exists: composed onto the tip
    of that branch, its branch named after
    the target when the target is itself a feature, else the branch the merged
    entries declare, read as the newer of that branch and its upstream. A
@@ -111,7 +112,11 @@ nothing could be landed into. Then, under an op record:
    disposable stop the retire after the landing, listed, with the workweave
    in place (`unrecognized-root-entries`); so does a submodule store holding
    what no remote is confirmed to have. `rwv land --continue` retires it once
-   nothing refuses, or with the flag the stop names.
+   nothing refuses, or with the flag the stop names. An untracked file in a
+   checkout stops it as `edits` `dirty`, listing each path: generated output a
+   repo should never hold goes in that repo's `.gitignore`, and work to keep
+   is committed, then `rwv land --continue` (or, before the landing, `rwv land
+   --retire` again).
 
 Before anything is judged, `rwv land` reads the checked-out branch's record,
 with the records remotes' as last fetched merged in. A record that differs from
@@ -148,7 +153,23 @@ refuses the same way, whatever the lock history shows, where this workspace
 recorded taking in a commit of a repo from the target and the target was
 rewritten since, so that commit is no longer on it: what the source holds below
 that commit are old copies of commits landed anew, and `rwv sync` first
-carries the work onto the rewritten target. A pin
+carries the work onto the rewritten target. It refuses the same way where the
+source took in a commit of a repo from another branch `<b>` for one run (`rwv
+sync --target <b>`) that the target lacks, and the target holds a landing of
+`<b>`: `rwv sync` first carries only the source's own commits. So it does where
+the source landed into `<b>` for one run (`rwv land --target <b>`) and the target
+holds what a replay made of that commit: what the source holds of it is an old
+copy. While the target holds nothing made of it, because `<b>` has not landed or
+gave the work up before it did, those commits are the source's own and land as
+its work, which the landing says. Where the target holds no landing of a `<b>`
+the source took in, it refuses as `pin` `taken for one run`, listing `<b>`'s
+commits the source holds. A landing of `<b>` records where it landed for each
+branch that took it in so. Where none is recorded, because `<b>` was abandoned or
+landed by a way rwv did not see, say which is true: `rwv land --taken-own <b>`
+lands what the source took in of `<b>` as the source's own work and lets the take
+go, and `rwv sync --taken-landed <b>` first carries only the source's own commits
+onto the target, keeping the rest in a restore point.
+A pin
 this clone lacks does not decide the base, and the landing contacts no remote
 for it. Where a lock commit of the target's history that the source's project
 branch does not reach holds it (a lock written since the two branches parted),
@@ -178,7 +199,10 @@ remote holds, are pinned by the landing. A receiving branch that does not reach
 the target's pin refuses as `pin` `not on declared branch`. These, the
 receiving branch's own `push-branch` `diverged` and its checkout where the
 target is checked out are judged for moved members only; a member the landing
-does not move is left as it is. Where the target is checked out, the edits
+does not move is left as it is. A member the feature adds has no pin in the
+target to reach, and its checkout in the target's workspace is no alignment
+of the target's: off the receiving branch there, that branch moves as a ref,
+and aligning the target's workspace checks it out. Where the target is checked out, the edits
 there are judged in each repo the landing moves: the project repo, each
 receiving branch's checkout, and each member whose pin the landing changes,
 whose checkout aligning moves; `--continue` judges them again before it
@@ -216,7 +240,8 @@ names it started with. A change none of them covers refuses as `target`
 
 A `dependency` or `reference` member takes the feature's pin where the feature
 changed it since the merge base, which the branch it sits on in the target must
-reach (`pin` `not on declared branch`); where the target changed it too, one
+reach (`pin` `not on declared branch`), as must the branch the feature declares
+for one it adds; where the target changed it too, one
 of the two pins must contain the other (`pin` `unmerged`).
 
 **Receiving branches.** One that exists nowhere is created at the target's pin
@@ -285,7 +310,8 @@ the landing.
 | `pin` | `unpinned` | in the target's workspace, or for a branch the target declares and nothing has checked out |
 | `pin` | `none` | for a member of the workspace it runs in |
 | `pin` | `off lineage` | for a repo it would move, and for one whose recorded take-in the target no longer holds |
-| `pin` | `not on declared branch` | for a receiving branch that does not reach the target's pin, or a `dependency` or `reference` member's branch that does not reach the feature's pin |
+| `pin` | `taken for one run` | for a repo it would move into its target, which holds no landing of the take's branch |
+| `pin` | `not on declared branch` | for a receiving branch that does not reach the target's pin, a `dependency` or `reference` member's branch that does not reach the feature's pin, or a receiving branch that does not fast-forward to the pin of a member the feature adds and put back behind its checkout |
 | `pin` | `unreachable` | for a pin of the target's lock, or its upstream's as last fetched, naming `rwv fetch` |
 | `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
 | `pin` | `unmerged` | for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other or one of them taken back, before anything moves |
@@ -382,15 +408,23 @@ relock is what makes the lock it lands agree with the tips it lands.
 ## Invocation
 
 ```
-rwv land [--target <T>] [--allow-member-change <repo>]... [--history <linear|merge|ff-only>] [--retire] [--json] [-j <N>] [--project <name>]
+rwv land [--target <T>] [--allow-member-change <repo>]... [--taken-own <branch>]... [--history <linear|merge|ff-only>] [--retire] [--json] [-j <N>] [--project <name>]
 rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|text-merge|working>]
                     [--json] [--project <name>]
 ```
 
 - `--target <T>` — land into `T` instead of the record's target, for one run.
+  What each repo landed is recorded, so once `T` lands in the record's target
+  the next `rwv sync` carries only the work made since.
 - `--allow-member-change <repo>` — let the landing change the target's entry
   for this member, or with `projects/<p>` its top-level `history`. Repeat per
   repo. With `--continue`, adds to the names the landing started with.
+- `--taken-own <branch>` — what this feature took in of `<branch>` for one run,
+  by `rwv sync --target <branch>`, or landed into it, by `rwv land --target
+  <branch>`, is its own now, and lands as its work. Repeat
+  per branch; one it neither took in nor landed into so, or has let go, is refused
+  (`inapplicable-flag`). The op record keeps it for `--continue`, and `rwv
+  abort` puts the take back.
 - `--history` — how a repo holding work its receiving branch lacks lands, for
   this run, where the target records no `history` for it: `linear`, `merge`
   or `ff-only`. A value differing from a recorded one is refused. The
@@ -430,6 +464,14 @@ rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|te
   and remove them, with no restore point, as `rwv workweave delete
   --discard-unrecognized` does. Anywhere else it is refused
   (`inapplicable-flag`).
+- `--discard-unlanded` — with `--continue`, only at a retire stopped over a
+  checkout whose detached HEAD holds commits no branch reaches: retire it
+  anyway, keeping each such checkout's commits as a restore point first, and
+  back up and delete a branch of the workweave that has not landed, as `rwv
+  workweave delete --discard-unlanded` does. Anywhere else it is refused
+  (`inapplicable-flag`). A clone that is its own store, its commits on a
+  detached HEAD or a branch, is refused whatever the flags: move it out of the
+  workweave.
 - `--discard-unpublished` — with `--continue`, only at a retire stopped over
   what a submodule store of its checkouts holds that no remote is confirmed to
   have: retire it anyway, as `rwv workweave delete --discard-unpublished` does.
@@ -549,8 +591,8 @@ rwv abort
 ```
 
 The landing writes no relock commit of the source's own. Where an `owned` or `fork` member's checkout is ahead of the pin the source's lock commits and holds commits the target's pin lacks, it prints
-`<member>: lock behind HEAD by <count> — the landing records <tip> in place of the pin <pin>`, the count spelled `1 commit` or `3 commits`,
-and the one project commit it lands records that tip; the refusals and the member changes it reports are judged against that tip too. A checkout the target's pin already reaches brings nothing to land, so its pin lands as the source committed it: a pin put back by `rwv member pin` lands as named. A `dependency` or `reference` member's pin lands as committed whatever its checkout holds, since it moves only by name; `rwv status` reports that checkout as `pin` `ahead`. That commit, where it is not a merge commit, reads:
+`<member>: lock behind the checkout by <count> — the landing records <tip> in place of the pin <pin>`, the count spelled `1 commit` or `3 commits`,
+and the one project commit it lands records that tip; the refusals and the member changes it reports are judged against that tip too. A checkout the target's pin already reaches brings nothing to land, so its pin lands as the source committed it: a pin put back by `rwv member pin` lands as named. For an `owned` or `fork` member the source adds, a pin put back by `rwv member pin <m> <rev> --commit` lands as named where the source's commits had pinned the checkout's commit, or one that contains it, before that; its receiving branch fast-forwards to the pin, and one that does not refuses as `pin` `not on declared branch`. Commits there the source's lock never pinned are recorded with what they are built on, wherever else they are held. A `dependency` or `reference` member's pin lands as committed whatever its checkout holds, since it moves only by name; `rwv status` reports that checkout as `pin` `ahead`. That commit, where it is not a merge commit, reads:
 
 ```
 lock: relock for the landing of <feature>

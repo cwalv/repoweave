@@ -3,9 +3,15 @@
 
 use super::change::{CheckoutChange, Edits, Shown, Stand, Stop, StoreChange};
 use super::hold::Hold;
-use super::present::{config, converting, dotjj, head, index, merges, sparse, stops, unsupported};
+use super::present::names::{self, Names};
+use super::present::{
+    config, converting, dotjj, head, index, merges, modes, sparse, status, stops, unsupported,
+};
 use super::write::Said;
-use super::{changed_history, commit_id, failed, gix_at, oid, pending, refit, write, OrFailed};
+use super::{
+    changed_history, commit_id, failed, gix_at, oid, other_versions, pending, reach, refit, write,
+    OrFailed,
+};
 use crate::vcs::{CommitId, Held, HeldWhy, On, VcsError};
 use jj_lib::backend::{
     CopyId, FileId, MillisSinceEpoch, Signature, SymlinkId, Timestamp, TreeValue,
@@ -33,6 +39,7 @@ use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
 use pollster::FutureExt as _;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -153,7 +160,12 @@ pub(super) fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError>
             .set_value(key, value)
             .map_err(|e| failed("set jj up", e))?;
     }
-    for (key, value) in config::signing(repo) {
+    if modes::are_ignored(repo) {
+        layer
+            .set_value("working-copy.exec-bit-change", "ignore")
+            .map_err(|e| failed("set jj up", e))?;
+    }
+    for (key, value) in config::signing(repo)? {
         layer
             .set_value(key, value)
             .map_err(|e| failed("set jj up", e))?;
@@ -172,8 +184,10 @@ fn import_options() -> GitImportOptions {
 
 /// The checkout the store of `repo` lives in, which holds jj's own store.
 pub(super) fn home_of(repo: &gix::Repository) -> Result<PathBuf, VcsError> {
-    home_unless_bare(repo)?
-        .ok_or_else(|| failed("open the store's own checkout", "the store is bare"))
+    home_unless_bare(repo)?.ok_or_else(|| match config::marked_bare(repo) {
+        Some(home) => VcsError::marked_bare(home),
+        None => failed("open the store's own checkout", "the store is bare"),
+    })
 }
 
 /// [`home_of`]. A store that sits apart from its checkout does not name it:
@@ -250,6 +264,7 @@ impl Session {
         if !made || pending::is_half_made(git.common_dir()) {
             return Self::of_store(&home);
         }
+        other_versions::refuse_a_newer(&home)?;
         let git = gix_at(&home)?;
         let ws = load(&settings(&git)?, &home)?;
         let loader = ws.repo_loader();
@@ -288,6 +303,7 @@ impl Session {
         unsupported::at_open(&git, dir)?;
         let settings = settings(&git)?;
         let home = home_of(&git)?;
+        other_versions::refuse_a_newer(&home)?;
         let name = workspace_name(&git);
         pending::unmake_half_made(&hold, &home, git.common_dir())?;
         pending::unmake_half_made(&hold, dir, git.git_dir())?;
@@ -327,6 +343,7 @@ impl Session {
         let ws = load(&settings, dir)?;
         refit::record_place(ws.repo_loader(), &name, dir)?;
         let repo = latest(&ws, &git, &home)?;
+        let repo = other_versions::put_heads_back(repo, &git)?;
         Ok(Self {
             git,
             repo,
@@ -353,6 +370,7 @@ impl Session {
             .rebase_descendants()
             .block_on()
             .or_failed("take in git's refs")?;
+        self.hide_let_go(tx.repo_mut(), None)?;
         if tx.repo().has_changes() {
             self.repo = tx
                 .commit("rwv: take in git's refs")
@@ -439,6 +457,7 @@ impl Session {
         if let Some(copy) = &left_stop {
             hide(tx.repo_mut(), copy);
         }
+        self.hide_let_go(tx.repo_mut(), wc.as_ref().filter(|_| moved))?;
         if tx.repo().has_changes() {
             self.repo = tx
                 .commit(TAKE_IN)
@@ -709,12 +728,9 @@ pub(super) fn refuse_conflicted(
 ) -> Result<(), VcsError> {
     let mut brought = vec![oid(to)];
     if let Some(from) = from {
-        let walk = git.rev_walk([oid(to)]).with_hidden([oid(from)]).all();
-        brought = walk
-            .or_failed("walk history")?
-            .map(|info| info.map(|info| info.id))
-            .collect::<Result<_, _>>()
-            .or_failed("walk history")?;
+        brought = reach::beyond(git, [oid(to)], [oid(from)], reach::Parents::All)?
+            .map(|info| Ok(info?.id))
+            .collect::<Result<_, VcsError>>()?;
     }
     for id in brought {
         let commit = git.find_commit(id).or_failed("read a commit")?;
@@ -737,88 +753,42 @@ pub(super) fn label(tx: &mut Transaction, by: Option<String>) {
     }
 }
 
-/// The files among `gains`, new since `from`, that something git does not
-/// track stands in place of.
+/// What stands where a move from the files `have` to `gains` adds one, and is
+/// no file git tracks: jj would leave each as it is and say only how many.
 pub(super) fn in_the_way(
     git: &gix::Repository,
     state: &gix::index::File,
-    from: &index::Entries,
-    gains: index::Entries,
+    have: &index::Entries,
+    gains: &index::Entries,
 ) -> Result<Vec<Held>, VcsError> {
     let top = git.workdir().expect("a checkout has files");
     let staged = index::staged(state);
+    let added = |path: &&String| {
+        !have.contains_key(*path) && !staged.contains_key(*path) && names::occupied(top, path)
+    };
+    let added: Vec<&String> = gains.keys().filter(added).collect();
+    if added.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut files = index::Files::of(git, state)?;
-    let mut stands = Vec::new();
-    for (path, entry) in gains {
-        if from.contains_key(&path) || staged.contains_key(&path) {
+    let mut held = BTreeSet::new();
+    let names = Names::new(top, have.keys().chain(staged.keys()));
+    for path in added {
+        if files.entry(path)?.as_ref() == gains.get(path) {
             continue;
         }
-        let at = top.join(&path);
-        let standing: Vec<String> = match index::cut_off_by(top, &path) {
-            Some(above) if !from.contains_key(above) => vec![above.to_owned()],
-            Some(_) => Vec::new(),
-            None if at.is_dir() => index::files_under(top, &path)
-                .into_iter()
-                .filter(|file| !from.contains_key(file))
-                .collect(),
-            None if at.symlink_metadata().is_ok() && files.entry(&path)? != Some(entry) => {
-                vec![path.clone()]
+        held.extend(names.in_the_way(path));
+        // The path is to take the file of another that stays, whose edit nothing would hold.
+        if let Some(other) = names.owner(path).filter(|other| gains.contains_key(*other)) {
+            let edited = files.entry(other)?.as_ref() != have.get(other);
+            if names.is_spelled(path) && edited {
+                held.insert(path.clone());
             }
-            None => Vec::new(),
-        };
-        if !standing.is_empty() {
-            stands.push((path, standing));
         }
     }
-    let mut rules = match stands.is_empty() {
-        true => None,
-        false => git
-            .excludes(
-                state,
-                None,
-                gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
-            )
-            .ok(),
-    };
-    Ok(stands
-        .into_iter()
-        .map(|(path, standing)| {
-            let hidden = rules
-                .as_mut()
-                .is_some_and(|rules| standing.iter().all(|file| ignored(rules, top, file)));
-            Held {
-                path,
-                why: match hidden {
-                    true => HeldWhy::InTheWayIgnored,
-                    false => HeldWhy::InTheWay,
-                },
-            }
-        })
-        .collect())
-}
-
-/// Whether an ignore rule hides `file` or a directory above it; a rule that
-/// cannot be read hides nothing.
-fn ignored(rules: &mut gix::AttributeStack<'_>, top: &Path, file: &str) -> bool {
-    let parts: Vec<&str> = file.split('/').collect();
-    let mut walked = String::new();
-    for (n, part) in parts.iter().enumerate() {
-        if !walked.is_empty() {
-            walked.push('/');
-        }
-        walked.push_str(part);
-        let mode = match n + 1 == parts.len() && !top.join(file).is_dir() {
-            true => gix::index::entry::Mode::FILE,
-            false => gix::index::entry::Mode::DIR,
-        };
-        if rules
-            .at_entry(walked.as_str(), Some(mode))
-            .is_ok_and(|at| at.is_excluded())
-        {
-            return true;
-        }
-    }
-    false
+    let why = HeldWhy::InTheWay;
+    let held = held.into_iter().map(|path| Held { path, why });
+    status::telling_ignored(git, held.collect())
 }
 
 /// The files as they stand, tracked as in `on` and as git's index says, and
@@ -990,20 +960,25 @@ pub(super) fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, Vcs
         .or_failed("open jj's workspace")
 }
 
-/// Refuse what [`Session::open`] refuses of jj's store, for a verb that only
-/// reads. Where jj has no store yet, or a half-made one, the next write makes
-/// it.
-pub(super) fn refuse_a_store_ahead_of_git(git: &gix::Repository) -> Result<(), VcsError> {
+/// Refuse a store that lacks what jj names, as [`Session::open`] does, for a
+/// verb that only reads, and say what a write there would first put back or
+/// refuse over. Where jj has no store yet, or a half-made one, the next write
+/// makes it.
+pub(super) fn read_store(git: &gix::Repository) -> Result<Option<String>, VcsError> {
     let Some(home) = home_unless_bare(git)?.filter(|home| home.join(".jj").exists()) else {
-        return Ok(());
+        return Ok(None);
     };
     if pending::is_half_made(git.common_dir()) {
-        return Ok(());
+        return Ok(None);
     }
-    match load(&settings(git)?, &home) {
-        Ok(ws) => changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, &home),
-        Err(_) => Ok(()),
+    if let Some(newer) = other_versions::written_by_a_newer(&home) {
+        return Ok(Some(newer));
     }
+    let Ok(ws) = load(&settings(git)?, &home) else {
+        return Ok(None);
+    };
+    changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, &home)?;
+    other_versions::heads_to_put_back(ws.repo_loader(), git, &home)
 }
 
 /// The store of `ws`, whose checkout is `home`, at jj's latest operation.
@@ -1013,7 +988,7 @@ fn latest(
     home: &Path,
 ) -> Result<Arc<ReadonlyRepo>, VcsError> {
     changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, home)?;
-    ws.load_at_head().block_on().or_failed("open jj's store")
+    other_versions::load_at_head(ws.repo_loader(), Some(ws.workspace_name()), home)
 }
 
 /// The edits between `from` and `files`, on `to`; `None` where they overlap
@@ -1068,7 +1043,9 @@ pub(super) fn index_entry(value: &TreeValue) -> Option<(gix::index::entry::Mode,
     })
 }
 
-fn tree_value((mode, id): &(gix::index::entry::Mode, gix::ObjectId)) -> Option<TreeValue> {
+pub(super) fn tree_value(
+    (mode, id): &(gix::index::entry::Mode, gix::ObjectId),
+) -> Option<TreeValue> {
     use gix::index::entry::Mode;
     let file = |executable| TreeValue::File {
         id: FileId::from_bytes(id.as_bytes()),

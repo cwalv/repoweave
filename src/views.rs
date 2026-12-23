@@ -12,12 +12,12 @@ use crate::alignment::Departure;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     Annotation, BackupWitness, BringPlan, BringTo, Brought, Checkout, CheckoutView, CommitId,
-    CommitSummary, CommitWhat, Committed, ConflictOp, Effect, FoundBranch, HeldAlone, Integrated,
-    Integration, ListedBackup, MidOperation, Now, On, OpRecord, Operation, RawRefName, RecordKey,
-    RecoverHow, Recovered, RemoteTracking, ResolvedRevisionId, RestoreConsent, RestorePlan,
-    RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs, VcsError,
+    CommitSummary, CommitWhat, Committed, Effect, FoundBranch, HeldAlone, Integrated, Integration,
+    ListedBackup, Now, On, OpRecord, Operation, RawRefName, RecordKey, RecoverHow, Recovered,
+    RemoteTracking, ResolvedRevisionId, RestoreConsent, RestorePlan, RestoreWhat, Restored,
+    Resumed, Store, StoreId, StoreView, Vcs, VcsError,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -27,6 +27,8 @@ pub struct Views {
     /// The operation these views run a step of, once it has begun or been
     /// taken up again; a verb outside any operation has none.
     op: Mutex<Option<crate::op_state::OpId>>,
+    /// What was said of a store, which each of its checkouts would say again.
+    said: Mutex<HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -119,8 +121,14 @@ impl Views {
         if let Seen::Unread | Seen::AtRest(_) = checkout.seen {
             let view = checkout.handle.view()?;
             if crate::engine::names_what_waits_beside_its_output() {
-                if let Some(waiting) = crate::check::what_waits(dir, &view) {
+                if let Some(waiting) = crate::uncommitted::what_waits(dir, &view) {
                     eprintln!("rwv: {waiting}");
+                }
+            }
+            if let Some(of_the_store) = &view.store_waits {
+                let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+                if said.insert(of_the_store.clone()) {
+                    eprintln!("rwv: {of_the_store}");
                 }
             }
             checkout.seen = Seen::Read(Arc::new(view));
@@ -196,23 +204,6 @@ impl Views {
             Some(on) => Ok(on),
             None => Ok(self.checkout(vcs, dir)?.on.clone()),
         }
-    }
-
-    /// The operation the checkout at `dir` is stopped in; `None` too where
-    /// no checkout reads there.
-    pub fn mid_operation(&self, vcs: &dyn Vcs, dir: &Path) -> Option<MidOperation> {
-        self.checkout(vcs, dir)
-            .ok()?
-            .stopped
-            .as_ref()?
-            .kind
-            .mid_operation()
-    }
-
-    /// [`Views::mid_operation`] where it has a conflict-resume path.
-    pub fn mid_op(&self, vcs: &dyn Vcs, dir: &Path) -> Option<ConflictOp> {
-        self.mid_operation(vcs, dir)
-            .and_then(MidOperation::conflict)
     }
 
     /// Of `paths`, those the VCS does not compare with what the checkout at
@@ -318,17 +309,17 @@ impl Views {
         crate::vcs::held_by_no_remote(&store, &view)
     }
 
-    /// [`crate::vcs::refs_unreachable_from`]: what the store of `dir` names
+    /// [`crate::vcs::unreachable_from`]: what the store of `dir` names
     /// that the store of `other` does not reach.
-    pub fn refs_unreachable_from(
+    pub fn unreachable_from(
         &self,
         vcs: &dyn Vcs,
         dir: &Path,
         other: &Path,
     ) -> Result<Vec<HeldAlone>, VcsError> {
-        let (_, view) = self.store_and_view(vcs, dir)?;
+        let (store, view) = self.store_and_view(vcs, dir)?;
         let (other_store, other_view) = self.store_and_view(vcs, other)?;
-        crate::vcs::refs_unreachable_from(&view, &other_store, &other_view)
+        crate::vcs::unreachable_from(&store, &view, &other_store, &other_view)
     }
 
     /// Every restore point the store of `dir` holds, with the commits each keeps that

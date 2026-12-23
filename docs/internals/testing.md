@@ -189,8 +189,11 @@ those starts a process — usually this binary again, playing a child role — a
 passes what the child needs on its command line and environment. What a
 process of its own changes is what a static holds: a `OnceLock` caching the
 temp root, a listing check or a helper name is computed once per test instead
-of once per binary and shared with nothing, and a thread-local cleans up when
-its thread ends, which on the process's main thread may be never. The
+of once per binary and shared with nothing, and a thread-local's destructor may
+never run: not on the process's main thread, and not on a thread the process
+exits before, which `std::thread::scope` allows because it waits for its
+closures and not their destructors. A test home is therefore also removed at
+exit (`tests/common/test_home.rs`). The
 statics in `tests/common/` are all of that kind, caches that a test rebuilds
 for itself, and no test reads what another left in one; the suite passes with
 every test alone in its process and with tests sharing one. Two rules come with

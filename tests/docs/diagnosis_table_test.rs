@@ -56,6 +56,7 @@ fn samples() -> BTreeMap<&'static str, &'static str> {
         ("<resume>", "sync"),
         ("<abort>", "abort"),
         ("<landing>", "rwv land --history linear"),
+        ("<syncing>", "rwv sync --history linear"),
         ("<paths>", "NOTES.txt"),
         ("<file>", "README.md"),
         ("<ignored>", "build.log"),
