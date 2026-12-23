@@ -3,9 +3,11 @@
 //! as one git's commands continue and cancel.
 
 use super::head::{self, HEADS};
+use crate::git::shared::replay;
 use crate::jj::OrFailed;
+use crate::path_spelling::wire_path;
 use crate::vcs::{CommitId, RawRefName, StoppedKind, VcsError};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A stop as git's files tell it.
 #[derive(Debug, Clone)]
@@ -97,20 +99,110 @@ pub(in crate::jj) struct Pick {
     pub(in crate::jj) summary: String,
 }
 
+/// A line of a replay's plan: a commit to copy, or the command after it that
+/// adds to the replay's record what the last commit copied became.
+#[derive(Debug, Clone)]
+pub(in crate::jj) enum Step {
+    Pick(Pick),
+    Record,
+}
+
 /// A replay stopped at `at`, as `git rebase --interactive` leaves one.
 #[derive(Debug)]
 pub(in crate::jj) struct ReplayStop<'a> {
     pub(in crate::jj) branch: Option<&'a RawRefName>,
     pub(in crate::jj) start: &'a CommitId,
     pub(in crate::jj) onto: &'a CommitId,
-    pub(in crate::jj) done: &'a [Pick],
+    /// The steps run since the replay started or was last stopped.
+    pub(in crate::jj) done: &'a [Step],
     pub(in crate::jj) at: &'a Pick,
-    pub(in crate::jj) todo: &'a [Pick],
+    pub(in crate::jj) todo: &'a [Step],
+    pub(in crate::jj) keeps_emptied: bool,
     pub(in crate::jj) message: &'a str,
     /// Name, email and `<seconds> <zone>` of the commit stopped at.
     pub(in crate::jj) author: [String; 3],
-    /// Each commit copied, and what it became.
-    pub(in crate::jj) rewritten: &'a [(CommitId, CommitId)],
+    pub(in crate::jj) recorded: &'a Recorded,
+}
+
+/// What a replay keeps of which commit became which: a line for each pick
+/// done, and the plan it started with; `None` where someone removed it.
+#[derive(Debug, Clone, Default)]
+pub(in crate::jj) struct Recorded {
+    pub(in crate::jj) record: Option<String>,
+    pub(in crate::jj) plan: Option<String>,
+}
+
+impl Recorded {
+    fn files(git_dir: &Path, start: &CommitId, onto: &CommitId) -> [PathBuf; 2] {
+        [
+            replay::record_name(start, onto),
+            replay::todo_name(start, onto),
+        ]
+        .map(|name| git_dir.join(name))
+    }
+
+    pub(in crate::jj) fn read(
+        git_dir: &Path,
+        start: &CommitId,
+        onto: &CommitId,
+    ) -> Result<Self, VcsError> {
+        let [record, plan] = Self::files(git_dir, start, onto)
+            .map(|path| replay::text_of(&path, &path.display().to_string()));
+        Ok(Self {
+            record: record?,
+            plan: plan?,
+        })
+    }
+
+    fn write(&self, git_dir: &Path, start: &CommitId, onto: &CommitId) -> Result<(), VcsError> {
+        let files = Self::files(git_dir, start, onto);
+        for (path, text) in files.iter().zip([&self.record, &self.plan]) {
+            if let Some(text) = text {
+                std::fs::write(path, text).or_failed("write the stop")?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::jj) fn add(&mut self, was: &CommitId, stands: &CommitId) {
+        let record = self.record.get_or_insert_default();
+        record.push_str(&format!("{was} {stands}\n"));
+    }
+
+    /// Each commit recorded that was not dropped, and what it became.
+    pub(in crate::jj) fn rewritten(&self, onto: &CommitId) -> Vec<(CommitId, CommitId)> {
+        let mut kept: Vec<(CommitId, CommitId)> = Vec::new();
+        let pairs = self.record.as_deref().and_then(replay::pairs);
+        for (was, now) in pairs.unwrap_or_default() {
+            if now != *onto && kept.iter().all(|(_, known)| *known != now) {
+                kept.push((was, now));
+            }
+        }
+        kept
+    }
+}
+
+/// The plan of a replay of `start` onto `onto` as git reads one.
+pub(in crate::jj) fn plan(
+    git_dir: &Path,
+    start: &CommitId,
+    onto: &CommitId,
+    steps: &[Step],
+) -> String {
+    let at = |name: &str| wire_path(&git_dir.join(name));
+    let record = replay::record_step(
+        &at(&replay::record_name(start, onto)),
+        &at("rebase-merge/done"),
+        &at("HEAD"),
+        true,
+    );
+    steps
+        .iter()
+        .map(|step| match step {
+            Step::Pick(pick) => lines(std::slice::from_ref(pick)),
+            Step::Record => format!("exec {record}\n"),
+        })
+        .collect()
 }
 
 fn lines(picks: &[Pick]) -> String {
@@ -127,8 +219,11 @@ fn quoted(text: &str) -> String {
 pub(in crate::jj) fn write_replay(git_dir: &Path, stop: &ReplayStop<'_>) -> Result<(), VcsError> {
     let dir = git_dir.join("rebase-merge");
     std::fs::create_dir_all(&dir).or_failed("write the stop")?;
-    let mut done = stop.done.to_vec();
-    done.push(stop.at.clone());
+    let mut done = std::fs::read_to_string(dir.join("done")).unwrap_or_default();
+    done.push_str(&plan(git_dir, stop.start, stop.onto, stop.done));
+    done.push_str(&lines(std::slice::from_ref(stop.at)));
+    let todo = plan(git_dir, stop.start, stop.onto, stop.todo);
+    let (msgnum, left) = (done.lines().count(), todo.lines().count());
     let head_name = match stop.branch {
         Some(branch) => format!("{HEADS}{branch}"),
         None => "detached HEAD".to_owned(),
@@ -140,11 +235,17 @@ pub(in crate::jj) fn write_replay(git_dir: &Path, stop: &ReplayStop<'_>) -> Resu
         ("orig-head", format!("{}\n", stop.start)),
         ("interactive", String::new()),
         ("no-reschedule-failed-exec", String::new()),
-        ("drop_redundant_commits", String::new()),
-        ("done", lines(&done)),
-        ("git-rebase-todo", lines(stop.todo)),
-        ("msgnum", format!("{}\n", done.len())),
-        ("end", format!("{}\n", done.len() + stop.todo.len())),
+        (
+            match stop.keeps_emptied {
+                true => "keep_redundant_commits",
+                false => "drop_redundant_commits",
+            },
+            String::new(),
+        ),
+        ("done", done),
+        ("git-rebase-todo", todo),
+        ("msgnum", format!("{msgnum}\n")),
+        ("end", format!("{}\n", msgnum + left)),
         ("message", stop.message.to_owned()),
         ("stopped-sha", format!("{}\n", stop.at.commit)),
         (
@@ -158,7 +259,8 @@ pub(in crate::jj) fn write_replay(git_dir: &Path, stop: &ReplayStop<'_>) -> Resu
         ),
         (
             "rewritten-list",
-            stop.rewritten
+            stop.recorded
+                .rewritten(stop.onto)
                 .iter()
                 .map(|(was, now)| format!("{was} {now}\n"))
                 .collect(),
@@ -167,6 +269,7 @@ pub(in crate::jj) fn write_replay(git_dir: &Path, stop: &ReplayStop<'_>) -> Resu
     for (name, text) in files {
         std::fs::write(dir.join(name), text).or_failed("write the stop")?;
     }
+    stop.recorded.write(git_dir, stop.start, stop.onto)?;
     std::fs::write(git_dir.join("REBASE_HEAD"), format!("{}\n", stop.at.commit))
         .or_failed("write the stop")?;
     std::fs::write(git_dir.join("ORIG_HEAD"), format!("{}\n", stop.start))
@@ -174,14 +277,36 @@ pub(in crate::jj) fn write_replay(git_dir: &Path, stop: &ReplayStop<'_>) -> Resu
     std::fs::write(git_dir.join("MERGE_MSG"), stop.message).or_failed("write the stop")
 }
 
-/// What a stopped replay still has to copy, read from git's own list, which a
+/// What a stopped replay has left to do, read from git's own list, which a
 /// `git rebase --continue` of the operator's shortens.
-pub(in crate::jj) fn todo(git_dir: &Path) -> Vec<CommitId> {
-    picks(&git_dir.join("rebase-merge").join("git-rebase-todo"))
+pub(in crate::jj) fn todo(git: &gix::Repository) -> Result<Vec<Step>, VcsError> {
+    let list = git.git_dir().join("rebase-merge").join("git-rebase-todo");
+    let text = std::fs::read_to_string(list).unwrap_or_default();
+    let mut steps = Vec::new();
+    for line in text.lines() {
+        let (word, rest) = line.trim().split_once(' ').unwrap_or_default();
+        match word {
+            "pick" | "p" => {
+                let (commit, summary) = rest.split_once(' ').unwrap_or((rest, ""));
+                let commit = git
+                    .rev_parse_single(commit)
+                    .or_failed("read the rebase's plan")?;
+                steps.push(Step::Pick(Pick {
+                    commit: crate::jj::commit_id(commit.detach()),
+                    summary: summary.trim_start_matches("# ").to_owned(),
+                }));
+            }
+            "exec" | "x" if rest.starts_with(replay::OWN_EXEC) => steps.push(Step::Record),
+            _ => {}
+        }
+    }
+    Ok(steps)
 }
 
-pub(in crate::jj) fn done(git_dir: &Path) -> Vec<CommitId> {
-    picks(&git_dir.join("rebase-merge").join("done"))
+/// The commit a stopped replay last picked.
+pub(in crate::jj) fn last_picked(git_dir: &Path) -> Option<CommitId> {
+    let done = std::fs::read_to_string(git_dir.join("rebase-merge").join("done")).ok()?;
+    CommitId::parse(replay::scheduled(&done).last()?).ok()
 }
 
 fn picks(list: &Path) -> Vec<CommitId> {
@@ -192,17 +317,6 @@ fn picks(list: &Path) -> Vec<CommitId> {
             let mut words = line.split_whitespace();
             matches!(words.next()?, "pick" | "p").then_some(())?;
             CommitId::parse(words.next()?).ok()
-        })
-        .collect()
-}
-
-pub(in crate::jj) fn rewritten(git_dir: &Path) -> Vec<(CommitId, CommitId)> {
-    std::fs::read_to_string(git_dir.join("rebase-merge").join("rewritten-list"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let (was, now) = line.split_once(' ')?;
-            Some((CommitId::parse(was).ok()?, CommitId::parse(now).ok()?))
         })
         .collect()
 }

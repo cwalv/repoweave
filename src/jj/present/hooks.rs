@@ -123,11 +123,11 @@ pub(in crate::jj) fn after_move(
 pub(in crate::jj) fn after_replay(
     repo: &gix::Repository,
     dir: &Path,
-    map: &[(crate::vcs::CommitId, Option<crate::vcs::CommitId>)],
+    rewritten: &[(crate::vcs::CommitId, crate::vcs::CommitId)],
 ) {
-    let told: String = map
+    let told: String = rewritten
         .iter()
-        .filter_map(|(was, now)| Some(format!("{was} {}\n", now.as_ref()?)))
+        .map(|(was, now)| format!("{was} {now}\n"))
         .collect();
     let index = repo.index_path();
     let _ = run(

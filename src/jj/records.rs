@@ -633,6 +633,7 @@ pub(super) fn release(
             if let Some(at) = record_file(common_dir, key) {
                 let _ = std::fs::remove_file(at);
             }
+            super::integrate::forget_released(common_dir, key);
         }
         RecordKey::Checkout { dir, id } => {
             checkout_record::release(gix_at(dir)?.git_dir(), *id)?;
