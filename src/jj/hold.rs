@@ -372,7 +372,7 @@ impl Hold {
         let what = format!("lock {}", resource.display());
         // The lock appears at its name already named in the store's lock file.
         let staged = resource.with_file_name(format!(
-            "rwv-staged-{}",
+            "rwv-new-{}",
             at.file_name().expect("a lock is named").to_string_lossy()
         ));
         let _ = std::fs::remove_file(&staged);
