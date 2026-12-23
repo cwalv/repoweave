@@ -1167,6 +1167,7 @@ pub fn run() -> anyhow::Result<()> {
 
     if let Some((invoked, project, abandon)) = continued(cli.command.as_ref()) {
         let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
+        crate::op_state::hold_to_continue(ctx.active_path())?;
         crate::op_own_writes::finish_on_continue(
             views,
             &ctx,
@@ -1965,6 +1966,7 @@ pub fn run() -> anyhow::Result<()> {
             if discard_unreadable_record {
                 sync::run_discard_unreadable_record(&ctx, output)?;
             } else {
+                crate::op_state::refuse_while_running(ctx.active_path())?;
                 crate::op_own_writes::finish_on_abort(
                     views,
                     &ctx,

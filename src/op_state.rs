@@ -2485,9 +2485,99 @@ pub fn journal_carrying(
     })
 }
 
-/// Remove the `.rwv-op` owner record from `workspace_dir`. No-op if absent.
+/// Remove the `.rwv-op` owner record from `workspace_dir`, and the lock file
+/// beside it before the record, so a verb that starts once the record is gone
+/// makes a lock file of its own. No-op if absent.
 pub fn clear_owner(workspace_dir: &Path) {
-    let _ = OwnerRecord::path_in(workspace_dir).remove();
+    let record = OwnerRecord::path_in(workspace_dir);
+    let _ = std::fs::remove_file(crate::liveness::beside(&record.reported()));
+    let _ = record.remove();
+    runs_here().remove(&CanonicalPath::of(workspace_dir));
+}
+
+// ---------------------------------------------------------------------------
+// The process that runs an operation
+// ---------------------------------------------------------------------------
+
+/// The lock this process holds beside each record of an operation it runs,
+/// by the workspace holding the record: from before the record is written
+/// until [`clear_owner`] removes it, or until the process ends.
+static RUNS_HERE: std::sync::Mutex<BTreeMap<CanonicalPath, crate::liveness::Running>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+fn runs_here() -> std::sync::MutexGuard<'static, BTreeMap<CanonicalPath, crate::liveness::Running>>
+{
+    RUNS_HERE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Refuse while another process runs the operation whose record
+/// `owner_workspace` holds.
+fn refuse_beside_running(owner_workspace: &Path, verb: OpVerb) -> anyhow::Result<()> {
+    if runs_here().contains_key(&CanonicalPath::of(owner_workspace)) {
+        return Ok(());
+    }
+    let record = OwnerRecord::path_in(owner_workspace).reported();
+    if let crate::liveness::Runs::Yes(who) = crate::liveness::Running::asks_beside(&record) {
+        let named = who.map_or_else(String::new, |who| format!(" (its lock file names {who})"));
+        crate::refuse!(
+            RefusalKind::OpInProgress,
+            "`rwv {verb}` is still running the operation recorded at {dir}{named}, so nothing \
+             here touches it. Run this again once it has ended.",
+            verb = verb_words(verb),
+            dir = owner_workspace.display(),
+        );
+    }
+    Ok(())
+}
+
+/// Hold the operation whose record `owner_workspace` holds as one this
+/// process runs: refused while another process runs it.
+fn hold_running(owner_workspace: &Path, verb: OpVerb) -> anyhow::Result<()> {
+    refuse_beside_running(owner_workspace, verb)?;
+    let at = CanonicalPath::of(owner_workspace);
+    if runs_here().contains_key(&at) {
+        return Ok(());
+    }
+    let record = OwnerRecord::path_in(owner_workspace).reported();
+    match crate::liveness::Running::hold_beside(&record) {
+        Ok(held) => {
+            if let Some(held) = held {
+                runs_here().insert(at, held);
+            }
+            Ok(())
+        }
+        Err(e) => {
+            refuse_beside_running(owner_workspace, verb)?;
+            Err(anyhow::Error::new(e).context(format!(
+                "could not hold {}",
+                crate::liveness::beside(&record).display()
+            )))
+        }
+    }
+}
+
+/// Refuse `rwv abort` while a process runs the operation `workspace_dir`
+/// holds or leases to.
+pub fn refuse_while_running(workspace_dir: &Path) -> anyhow::Result<()> {
+    match resolve_to_owner(workspace_dir) {
+        Ok(Some(resolved)) => {
+            refuse_beside_running(resolved.owner_workspace.as_path(), resolved.record.verb)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Hold the operation `workspace_dir` holds or leases to as one this
+/// `--continue` runs: refused while another process runs it.
+pub fn hold_to_continue(workspace_dir: &Path) -> anyhow::Result<()> {
+    match resolve_to_owner(workspace_dir) {
+        Ok(Some(resolved)) => {
+            hold_running(resolved.owner_workspace.as_path(), resolved.record.verb)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Remove the owner record from `workspace_dir` only while it records `id`.
@@ -2909,7 +2999,12 @@ pub fn acquire_op(
     let owner_path = OwnerRecord::path_in(owner_workspace_dir);
     let owner_json = serde_json::to_string_pretty(owner_record)
         .context("failed to serialize owner record for acquisition")?;
-    match owner_path.create(owner_json.as_bytes()) {
+    hold_running(owner_workspace_dir, owner_record.verb)?;
+    let created = owner_path.create(owner_json.as_bytes());
+    if created.is_err() {
+        runs_here().remove(&CanonicalPath::of(owner_workspace_dir));
+    }
+    match created {
         Ok(()) => {}
         Err(CreateNewError::AlreadyExists) => {
             // Race: another op landed here. Read it back for the standard

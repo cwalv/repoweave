@@ -99,10 +99,6 @@ impl Running {
     /// this process. `state` may be replaced and removed while this is held.
     /// `None` where the filesystem has no advisory locks: the body is then
     /// what tells a reader the holder.
-    #[cfg_attr(
-        not(feature = "test-pause"),
-        expect(dead_code, reason = "held through by what holds a replaced state file")
-    )]
     pub fn hold_beside(state: &Path) -> std::io::Result<Option<Running>> {
         let at = beside(state);
         let mut file = std::fs::OpenOptions::new()
@@ -151,20 +147,12 @@ impl Running {
     }
 
     /// Whether the holder of the lock file beside `state` runs.
-    #[cfg_attr(
-        not(feature = "test-pause"),
-        expect(dead_code, reason = "held through by what holds a replaced state file")
-    )]
     pub fn asks_beside(state: &Path) -> Runs {
         Running::asks(&beside(state))
     }
 }
 
 /// The lock file [`Running::hold_beside`] keeps for `state`.
-#[cfg_attr(
-    not(feature = "test-pause"),
-    expect(dead_code, reason = "held through by what holds a replaced state file")
-)]
 pub fn beside(state: &Path) -> std::path::PathBuf {
     let mut name = state.file_name().unwrap_or_default().to_os_string();
     name.push(".running");
@@ -353,18 +341,22 @@ fn try_lock(file: &File) -> Result<(), std::fs::TryLockError> {
 
 /// What a holder's file says about its holder: this process and host.
 pub(crate) fn holder_body() -> String {
-    format!("pid {} host {}\n", std::process::id(), host())
+    body_of(std::process::id(), &host())
+}
+
+pub(crate) fn body_of(pid: u32, host: &str) -> String {
+    format!("pid {pid} host {host}\n")
 }
 
 #[cfg(unix)]
-fn host() -> String {
+pub(crate) fn host() -> String {
     nix::unistd::gethostname()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
 #[cfg(windows)]
-fn host() -> String {
+pub(crate) fn host() -> String {
     use windows::core::PWSTR;
     use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
     let mut len = 0u32;
@@ -385,7 +377,7 @@ fn host() -> String {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn host() -> String {
+pub(crate) fn host() -> String {
     String::new()
 }
 
@@ -517,7 +509,7 @@ pub(crate) fn path_names_another_file(file: &File, path: &Path) -> bool {
     )
 }
 
-type Identity = (u64, u128);
+pub(crate) type Identity = (u64, u128);
 
 /// The file identity of the directory at `path`, `None` on a filesystem that
 /// names none.
@@ -567,7 +559,7 @@ fn identity(file: &File) -> std::io::Result<Option<Identity>> {
 }
 
 #[cfg(unix)]
-fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
+pub(crate) fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).map(|m| Some((m.dev(), u128::from(m.ino()))))
 }
@@ -615,7 +607,7 @@ fn identity(file: &File) -> std::io::Result<Option<Identity>> {
 /// Stable Rust reads no file identity from a path on Windows, so the path is
 /// opened: a file deleted while still open refuses that, and reads as gone.
 #[cfg(windows)]
-fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
+pub(crate) fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
     identity(&File::open(path)?)
 }
 
@@ -625,7 +617,7 @@ fn identity(_file: &File) -> std::io::Result<Option<Identity>> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
+pub(crate) fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
     std::fs::metadata(path).map(|_| None)
 }
 

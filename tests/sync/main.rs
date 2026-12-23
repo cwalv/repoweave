@@ -1,6 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod abort_beside_running_verb_test;
 mod abort_either_workspace_test;
 mod abort_hardening_test;
 mod abort_project_resolution_test;

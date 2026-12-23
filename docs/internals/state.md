@@ -42,6 +42,14 @@ file (`src/liveness.rs`); where the filesystem has no advisory locks it is the
 file's existence, and a holder on another host is cleared by
 `rwv doctor --fix --release-unreachable-claims <path>`.
 
+`.rwv-op.running`, beside `.rwv-op`, is no `StateFile`: the process that runs
+the operation, a `--continue` included, holds a lock on it
+(`Running::hold_beside`, `src/liveness.rs`) from before it writes the record
+until it removes the record, which removes this file first. `rwv abort` and
+`--continue` refuse while it is held. A kill leaves the file with nobody holding
+its lock, which reads as ended; where the filesystem has no advisory locks, the
+pid and host it names stand in.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`

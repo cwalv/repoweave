@@ -943,19 +943,20 @@ that runs during it. Those
 are the verbs that only read (`rwv status`, `rwv log`, `rwv doctor`, `rwv
 restore-point list`, `rwv branch list`, `rwv workweave list`), `rwv doctor --fix`,
 whose repairs leave the operation's starting states and record as they stand, the
-operation's own `--continue`, and `rwv abort`. Every other verb refuses before
-it reads or writes anything.
+operation's own `--continue`, and `rwv abort`; those two refuse while a process
+still runs the operation. Every other verb refuses before it reads or writes
+anything.
 
 **Why.** An operation in flight is rewriting the very repos another verb would
 read or move, and saved where each of them stood. The op record persists across a crash — there is no
-auto-expiry, because a stale record and a live one are indistinguishable from
-outside.
+auto-expiry. Its `--continue` or `rwv abort` beside the process still running it
+would drive or undo what that process is doing, and it would go on.
 
 **Exits.** Two, and the message names both: resume with `--continue` from the
 owning workspace once the cause is resolved, or `rwv abort`, which rolls the
 whole operation back or, where it cannot, refuses before anything moves, naming
-what is in the way and the command that ends the operation. Waiting is only an exit if the operation is genuinely still
-running.
+what is in the way and the command that ends the operation. Where a process still
+runs the operation, the message says so instead, and the exit is to let it end.
 
 **Where this sits.** [Stops and abort](../explanation/joints/stops-and-abort.md).
 
