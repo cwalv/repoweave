@@ -4,7 +4,7 @@
 # a line, `lib` being the binary of a unit test. Runs on Linux and macOS.
 #
 # usage: jj-suite.sh [--engine jj|git] [--threads N] <nextest args, e.g. --test sync>
-#        jj-suite.sh [...] all          both halves, one after the other
+#        jj-suite.sh [...] all          every part, one after the other
 #
 # Exits 0 when no test failed that the list lacks. Prints those, and the listed ones
 # that ran and passed. Logs go to <seat>/.seat/. The git engine's list is empty.
@@ -62,6 +62,7 @@ P
 if [ "$1" = all ]; then
   run --test sync --test doctor --test vcs --test scenario; a=$?
   run --test docs --test integrations --test process --test weave --test kill_matrix; b=$?
-  exit $((a | b))
+  run --lib --test source; c=$?
+  exit $((a | b | c))
 fi
 run "$@"
