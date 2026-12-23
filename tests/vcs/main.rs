@@ -6,6 +6,8 @@ mod branch_model_test;
 mod clone_default_remote_name_test;
 mod disk_scan_names_test;
 mod git_stdout_fidelity_test;
+#[cfg(all(feature = "jj-engine", feature = "test-pause"))]
+mod jj_log_test;
 #[cfg(feature = "jj-engine")]
 mod jj_moved_checkout_test;
 #[cfg(all(feature = "jj-engine", feature = "test-pause"))]

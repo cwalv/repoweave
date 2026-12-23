@@ -1,11 +1,12 @@
 //! The cross-repo operation log: one JSON file per entry, kept beside the
 //! primary's other state. It names neither an engine nor a version control
 //! tool; ids, ref names, branch records and markers are plain values to it.
-#![expect(dead_code)]
 
 pub(crate) mod entry;
+pub(crate) mod running;
 
 use crate::durable_file::{self, CreateNewError};
+use crate::liveness::{beside, Running, Runs};
 use crate::refusal::RefusalKind;
 use anyhow::Context;
 use entry::{
@@ -38,6 +39,31 @@ pub(crate) struct New {
 pub(crate) struct Writing {
     path: PathBuf,
     entry: Entry,
+    running: Option<Held>,
+}
+
+/// Says that the verb writing the entry at `path` runs, until dropped.
+struct Held {
+    path: PathBuf,
+    lock: Option<Running>,
+}
+
+impl Held {
+    fn of(path: &Path) -> anyhow::Result<Held> {
+        let lock =
+            Running::hold_beside(path).with_context(|| format!("holding {}", path.display()))?;
+        Ok(Held {
+            path: path.to_path_buf(),
+            lock,
+        })
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.lock = None;
+        let _ = std::fs::remove_file(beside(&self.path));
+    }
 }
 
 /// The log as it stands.
@@ -49,6 +75,10 @@ struct Seeing {
 }
 
 /// What [`Log::write_again`] made of the parts it was given.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for the verbs that read the log")
+)]
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct WrittenAgain {
     pub(crate) ids: Vec<String>,
@@ -158,6 +188,10 @@ impl Log {
     /// Delete each file that cannot be read and counts as open in `workspace`,
     /// and give their names. What such an abort was taking back is looked at
     /// in its turn.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) fn discard_unreadable(&self, workspace: &str) -> anyhow::Result<Vec<PathBuf>> {
         let mut discarded = Vec::new();
         loop {
@@ -180,6 +214,10 @@ impl Log {
 
     /// Write each entry again that has no file, from what the repos keep of
     /// it: the text of an [`Entry::part`], under the entry's id.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) fn write_again(&self, kept: &[(String, String)]) -> anyhow::Result<WrittenAgain> {
         let here = self.ids()?;
         let mut parts: BTreeMap<&str, Vec<Result<Part, Why>>> = BTreeMap::new();
@@ -283,8 +321,16 @@ impl Log {
                 notes: Vec::new(),
             };
             let path = self.file_of(&entry.head.id);
+            // Held first: an open entry nobody holds is one a kill left.
+            let running = Some(Held::of(&path)?);
             match durable_file::create_new(&path, &to_bytes(&entry)?) {
-                Ok(()) => return Ok(Writing { path, entry }),
+                Ok(()) => {
+                    return Ok(Writing {
+                        path,
+                        entry,
+                        running,
+                    })
+                }
                 Err(CreateNewError::AlreadyExists) => continue,
                 Err(CreateNewError::Io(e)) => {
                     return Err(e).with_context(|| format!("writing {}", path.display()))
@@ -306,11 +352,14 @@ impl Log {
             Some(State::Open | State::Stopped) => Ok(Writing {
                 path: self.file_of(id),
                 entry,
+                running: None,
             }),
-            Some(State::GoingBack { by }) => Err(crate::untokened!(
-                InternalInvariant,
-                "log entry {id} is being taken back by {by}, which is not finished"
-            )),
+            Some(State::GoingBack { by }) => crate::refuse!(
+                RefusalKind::ResumeContradictsRecord,
+                "`rwv {}` (log entry {id}) is being taken back by log entry {by}, which is not \
+                 finished; run `rwv abort` to finish it",
+                entry.verb
+            ),
             _ => Err(crate::untokened!(
                 InternalInvariant,
                 "log entry {id} is not open"
@@ -318,9 +367,18 @@ impl Log {
         }
     }
 
+    /// Whether the verb that writes the entry `id` runs.
+    pub(crate) fn runs(&self, id: &str) -> Runs {
+        Running::asks_beside(&self.file_of(id))
+    }
+
     /// Remove entries older than the retention, except those open, stopped or
     /// going back, and what an unfinished entry takes back. A file whose head
     /// cannot be read is never removed. Returns the ids removed.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) fn prune(&self, may_go: &dyn Fn(&Head) -> bool) -> anyhow::Result<Vec<String>> {
         self.prune_at(now_ms(), may_go)
     }
@@ -369,6 +427,7 @@ impl Log {
             let file = self.file_of(id);
             durable_file::remove_named(&file)
                 .with_context(|| format!("removing {}", file.display()))?;
+            let _ = std::fs::remove_file(beside(&file));
             removed.push(id.to_owned());
         }
         Ok(removed)
@@ -384,7 +443,31 @@ impl Writing {
         &self.entry
     }
 
+    /// Say that this process goes on with an entry taken up again. It fails
+    /// where another does.
+    pub(crate) fn go_on(&mut self) -> anyhow::Result<()> {
+        if self.running.is_none() {
+            self.running = Some(Held::of(&self.path)?);
+        }
+        Ok(())
+    }
+
+    /// Name the workspaces no other verb may write in until the entry ends.
+    pub(crate) fn stand_in(&mut self, workspaces: Vec<String>) -> anyhow::Result<()> {
+        match self.entry.head.workspaces == workspaces {
+            true => Ok(()),
+            false => self.change(|entry| {
+                entry.head.workspaces = workspaces;
+                Ok(())
+            }),
+        }
+    }
+
     /// Add a round whole, before the first of its changes is made.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) fn plan(&mut self, changes: Vec<Change>, ends: Ends) -> anyhow::Result<()> {
         self.change(|entry| {
             let begun = entry.rounds.get(entry.written);
@@ -405,6 +488,10 @@ impl Writing {
     }
 
     /// Count the next planned round as written whole.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) fn wrote_round(&mut self) -> anyhow::Result<()> {
         self.change(|entry| {
             match entry.rounds.get(entry.written) {
@@ -439,6 +526,10 @@ impl Writing {
         })
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) fn add_note(&mut self, repo: &str, text: &str) -> anyhow::Result<()> {
         self.change(|entry| {
             entry.notes.push(Note {

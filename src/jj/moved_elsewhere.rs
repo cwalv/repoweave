@@ -213,6 +213,7 @@ impl Session {
         let settle = Settle {
             files_at: from.clone(),
             message: Some("rwv: follow a move jj made".to_owned()),
+            unlogged: true,
             ..Settle::at(to.clone())
         };
         let mut held: Vec<Held> = conflicts_of(&carried)

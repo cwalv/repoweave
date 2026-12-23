@@ -12,7 +12,7 @@ use crate::jj::integrate::At;
 use crate::jj::pending::{self, FileWas, Goes, Writes, Writing};
 use crate::jj::present::head::{self, RefMove};
 use crate::jj::present::index;
-use crate::jj::write;
+use crate::jj::{recording, write};
 use crate::test_pause::point;
 use crate::vcs::{CommitId, On, RawRefName, VcsError};
 
@@ -95,6 +95,7 @@ impl WholeWrite {
                 stop: Stop::Stays,
                 clears: Vec::new(),
             }],
+            unlogged: true,
             ..StoreChange::default()
         };
         let writes = Writes {
@@ -160,6 +161,7 @@ impl WholeWrite {
         }
         let (made, refs) = then(&out)?;
         write::step("store-recorded", at.dir)?;
+        recording::change(at.common_dir, &StoreChange::of_refs(&refs, &[]))?;
         writing.note.change.refs = refs;
         writing.mark()?;
         write::step("store-marked", at.dir)?;
@@ -184,6 +186,7 @@ pub(super) fn stand_whole(at: &At<'_>, backup: &BackupRef, end: &WholeEnd) -> Re
     }
     if on != there || head::last_brought_to(repo.git_dir()).as_ref() != Some(&end.detach_at) {
         let said = "rwv: restored a restore point whole";
+        recording::head_moves(at.dir, &on, &there)?;
         head::attach(&repo, &on, &there, Some(said))?;
     }
     match &end.set_back {

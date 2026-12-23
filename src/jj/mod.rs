@@ -16,9 +16,9 @@ mod moved_elsewhere_tests;
 mod pending;
 mod present;
 mod project;
+mod recording;
 mod records;
 mod restore;
-#[cfg_attr(not(test), expect(dead_code, reason = "no verb reverts yet"))]
 mod revert;
 mod store;
 #[cfg(test)]
@@ -31,6 +31,7 @@ use crate::vcs::{
     Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
     ToolReadiness, Vcs, VcsError,
 };
+pub(crate) use recording::{logged, Logs};
 use std::path::Path;
 use std::sync::OnceLock;
 

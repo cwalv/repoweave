@@ -547,7 +547,9 @@ fn an_open_or_stopped_entry_goes_back_by_an_abort_which_is_an_entry_too() {
             [by.clone()],
             "the abort is the one to finish"
         );
-        assert!(log.resume(&land).is_err());
+        let why = log.resume(&land).map(drop).unwrap_err();
+        assert_eq!(kind_of(&why), Some(RefusalKind::ResumeContradictsRecord));
+        assert!(why.to_string().contains("run `rwv abort` to finish it"));
         assert!(log.prune_at(u64::MAX, &keep_all).unwrap().is_empty());
 
         let back = finished(&log, undo_of("abort", &by));

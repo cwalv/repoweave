@@ -11,11 +11,6 @@
 //! the repo's part of the entry, from which a log that was deleted is written
 //! again.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the verbs that write an entry are its callers")
-)]
-
 use super::present::head::{self, RefMove};
 use super::{failed, gix_at, records, OrFailed};
 use crate::git::shared::{run_bytes, snapshot, RwvRef, Scratch};
@@ -92,6 +87,10 @@ pub(crate) struct Captured {
 #[derive(Debug)]
 pub(crate) struct Changed {
     pub(crate) path: String,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) what: &'static str,
 }
 
@@ -601,6 +600,10 @@ fn hold_saying(
 
 /// The part of each log entry the repo at `common_dir` keeps, by the entry's
 /// id; empty where it keeps commits or files of one and no part.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for the verbs that read the log")
+)]
 pub(crate) fn parts(common_dir: &Path) -> Result<Vec<(String, String)>, VcsError> {
     let root = RwvRef::Log.prefix();
     let refs = records::own_refs(&gix_at(common_dir)?, &root)?;

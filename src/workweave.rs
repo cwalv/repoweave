@@ -5895,7 +5895,8 @@ fn delete_workweave_inner_at(
     let rule = rule.map(|rule| rule.apply(views)).transpose()?;
 
     if workweave_dir.exists() {
-        remove_tree_outlasting_child_handles(&workweave_dir)?;
+        WorkweaveMarker::path_in(&workweave_dir)
+            .goes_with(|| Ok(remove_tree_outlasting_child_handles(&workweave_dir)?))?;
     }
 
     // Retire the registry entry. Best-effort: a delete that removes the

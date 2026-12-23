@@ -253,6 +253,20 @@ fn a_rename_carries_the_branch_its_settings_its_reflog_and_the_checkout_holding_
 }
 
 #[test]
+fn a_ref_a_log_entry_holds_is_no_unclaimed_one_on_either_engine() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, tip) = repo_with_commit(tmp.path(), "home");
+    git(&home, &["update-ref", "refs/rwv/log/one", tip.as_str()]);
+    git(&home, &["update-ref", "refs/rwv/stray", tip.as_str()]);
+    let by_git = crate::git::shared::GitVcs.open_store(&home).unwrap();
+    for store in [&store_at(&home), &by_git] {
+        let unclaimed = store.view().unwrap().kept.unclaimed;
+        let names: Vec<_> = unclaimed.iter().map(|u| u.spelled.as_str()).collect();
+        assert_eq!(names, ["refs/rwv/stray"]);
+    }
+}
+
+#[test]
 fn an_unclaimed_ref_is_dropped_and_what_only_it_reached_is_kept() {
     let tmp = crate::tempdir().unwrap();
     let (home, tip) = repo_with_commit(tmp.path(), "home");

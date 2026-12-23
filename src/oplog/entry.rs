@@ -310,6 +310,10 @@ impl Who {
 }
 
 impl Entry {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) fn holder_gone(&self) -> bool {
         crate::liveness::holder_is_gone(&crate::liveness::body_of(self.who.pid, &self.who.host))
     }
@@ -347,6 +351,10 @@ impl Entry {
 
     /// The rounds still to be written, for a run that goes on from the entry
     /// alone. A recorded one does not say what was still to come.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     pub(crate) fn to_do(&self) -> anyhow::Result<&[Round]> {
         match self.rounds.last() {
             Some(last) if last.how == How::Recorded => crate::refuse!(
@@ -410,6 +418,10 @@ pub(crate) struct Listed {
 #[derive(Debug)]
 pub(crate) enum OpenEntry {
     Entry(Box<Entry>),
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     Unreadable(Unreadable),
 }
 
@@ -535,6 +547,10 @@ impl Part {
     }
 
     /// A part written later says more: a change more, or a round more ended.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the verbs that read the log")
+    )]
     fn age(&self) -> (usize, usize, usize) {
         let changes = self.order.iter().map(Vec::len).sum();
         (changes, self.order.len(), self.entry.written)
@@ -542,6 +558,10 @@ impl Part {
 }
 
 /// The entry `parts` are of, or what is missing from it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "for the verbs that read the log")
+)]
 pub(crate) fn whole(parts: &[Part]) -> Result<Entry, String> {
     let newest = parts.iter().max_by_key(|part| part.age());
     let newest = newest.ok_or("no repo holds a part of it")?;

@@ -17,7 +17,7 @@ use crate::jj::change::Stand;
 use crate::jj::engine::{self, Session};
 use crate::jj::integrate::{paths_with_driver, resolve_derived, At, Side};
 use crate::jj::present::{head, index, status};
-use crate::jj::{failed, gix_at, oid, records, OrFailed};
+use crate::jj::{failed, gix_at, oid, recording, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BringPlan, BringTo, Brought, Carried, CheckoutView, CommitId,
     Conflict, ConflictKind, EditKind, EditsOutcome, EditsPolicy, Effect, Held, HeldWhy, Hold,
@@ -555,7 +555,9 @@ pub(super) fn stand_on(
     };
     let there = On::Detached { at: onto.clone() };
     let said = "rwv: the carried files stand on";
-    head::attach(&repo, &head::on(&repo)?, &there, Some(said))?;
+    let on = head::on(&repo)?;
+    recording::head_moves(at.dir, &on, &there)?;
+    head::attach(&repo, &on, &there, Some(said))?;
     Ok(Onward::Held(hold))
 }
 
@@ -570,12 +572,9 @@ fn attach_at(at: &At<'_>, branch: &RawRefName, files_at: &CommitId) -> Result<()
         name: branch.clone(),
         tip: Some(files_at.clone()),
     };
-    head::attach(
-        &repo,
-        &head::on(&repo)?,
-        &to,
-        Some("rwv: back on its branch"),
-    )
+    let on = head::on(&repo)?;
+    recording::head_moves(at.dir, &on, &to)?;
+    head::attach(&repo, &on, &to, Some("rwv: back on its branch"))
 }
 
 pub(super) fn record(

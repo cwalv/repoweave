@@ -41,6 +41,23 @@ file (`src/liveness.rs`); where the filesystem has no advisory locks it is the
 file's existence, and a holder on another host is cleared by
 `rwv doctor --fix --release-unreachable-claims <path>`.
 
+## The operation log
+
+Written by `src/oplog/` below `.rwv/log/` of the primary, for a verb that
+writes on the jj engine. They are not `StateFile`s: `Log` is their only writer.
+
+| File | Lifetime | A kill leaves |
+|---|---|---|
+| `<entry>.json` | 30 days, and as long as it is open | the entry, open: each change was published in it before it was made. `--continue` goes on in it and `rwv abort` takes it back; where no operation is recorded, the next verb that writes ends it if all its changes were made and takes them back if not |
+| `<entry>.json.running` | one run of the verb | the file, with nobody holding its lock, which is how the next verb knows the run is over |
+
+A change is recorded at one of three places: the start of a store's write
+(`src/jj/pending.rs`), the publish of a state file an undo puts back
+(`StatePath`), and the making or removal of a checkout. A write refused before
+it began is not recorded. One put back in the same run is followed by its
+reverse. One a kill cut short is put back or finished by the store's next open,
+and the next verb that writes adds the reverse of what was put back.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`
@@ -80,7 +97,7 @@ compare-and-swap and published like any branch.
 | `rwv-settled` | `src/settle.rs` | the checkout | the commit and role (`read-only` or `writable`) the checkout's files were last settled for. A settle after an operation that wrote nothing in the member skips it while the record names the member's role and commit; a missing, stale or unreadable record is a settle, so a kill between the permission changes and the record, or a hand edit of the record, costs one more settle. A hand change to a file's permission bits leaves the record matching, so only an operation that may have written in the member settles it again (`rwv doctor` reports it as `member-permissions`, and `--fix` settles it) |
 | `rwv-scratch-<pid>` and `rwv-scratch-<pid>-<name>` | `Scratch`, `src/git/scratch.rs`: the drift refresh's two indexes, the commit, records, backup and replay indexes, the merge checkout | one call | the files; the next call to start sweeps what no live process holds |
 | `rwv-store.lock`, in the store | `src/jj/hold.rs` | the store | the file; it is never removed. A writer of the store holds it exclusive, and the kernel lets go when the holder dies. It lists each lock file the holder made (`index.lock`, `HEAD.lock`, a ref's), with that file's identity; the next holder removes those still standing and no other |
-| `rwv-store-writing`, in the store | `src/jj/pending.rs` | one write | the note of the write under way: each ref, checkout and record with where it was and goes, and whether all but refs, HEAD and jj's operation is written. The next open puts the write back, or finishes one so marked |
+| `rwv-store-writing`, in the store | `src/jj/pending.rs` | one write | the note of the write under way: each ref, checkout and record with where it was and goes, and whether all but refs, HEAD and jj's operation is written, and the log entry it is part of. The next open puts the write back, or finishes one so marked |
 | `rwv-store-old/`, in each checkout the write moves | `src/jj/pending.rs` | one write | what the write replaces: a second name of each file and of the index, and copies of HEAD and the stop files. The open that settles the note removes it |
 | `rwv-jj-integration` | `src/jj/integrate.rs` | a stopped merge, rebase or copy the jj engine made | the integration's own record of what it was asked for and has made so far. An unreadable one refuses, naming the file, while the stop stands |
 | `rwv-jj-making` | `src/jj/pending.rs` | one call | the empty file: the checkout's `.jj` is half made, and the next open removes both |

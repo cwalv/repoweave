@@ -267,9 +267,12 @@ src/op_state.rs	unreadable-op-lease	tests/scenario/scenario_harness_test/scenari
 src/op_state.rs	unreadable-op-record	tests/doctor/unreadable_op_record_test.rs	1
 src/oplog/entry.rs	continue-goes-on	-	1
 src/oplog/mod.rs	(untokened:environment-passthrough)	-	1
-src/oplog/mod.rs	(untokened:internal-invariant)	-	7
+src/oplog/mod.rs	(untokened:internal-invariant)	-	6
+src/oplog/mod.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	1
 src/oplog/mod.rs	unfinished-verb	-	1
 src/oplog/mod.rs	unreadable-log-entry	-	2
+src/oplog/running.rs	(untokened:internal-invariant)	-	1
+src/oplog/running.rs	unfinished-verb	-	1
 src/owned_state.rs	derivation-inputs-moved	tests/integrations/derivation_inputs_moved_repair_test.rs	1
 src/owned_state.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/owned_state.rs	unreadable-owned-state	-	2

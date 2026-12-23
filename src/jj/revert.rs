@@ -44,6 +44,7 @@ pub(super) struct Undo<'a> {
 }
 
 /// What an undo changes in the store.
+#[cfg_attr(not(test), expect(dead_code, reason = "for the verb that undoes"))]
 #[derive(Debug, Default)]
 pub(super) struct Changes {
     pub(super) moved: Vec<Moved>,
@@ -98,6 +99,7 @@ pub(super) enum Kept {
     },
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "for the verb that undoes"))]
 #[derive(Debug)]
 pub(super) struct Reverted {
     /// jj's id of the operation; `None` where no ref or checkout moved.

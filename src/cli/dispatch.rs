@@ -865,6 +865,27 @@ fn destroys_workweave(command: Option<&Commands>) -> bool {
     )
 }
 
+#[cfg(feature = "jj-engine")]
+use crate::jj::{logged, Logs};
+
+#[cfg(not(feature = "jj-engine"))]
+enum Logs {
+    Nothing,
+    Fresh,
+    GoesOn,
+    TakesBack,
+}
+
+#[cfg(not(feature = "jj-engine"))]
+fn logged<T>(
+    _: &WorkspaceContext,
+    _: &'static str,
+    _: Logs,
+    verb: impl FnOnce() -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    verb()
+}
+
 /// Run the requested verb and render whatever it declined with.
 ///
 /// The single funnel every refusal leaves through, which is what lets a
@@ -1930,7 +1951,9 @@ pub fn run() -> anyhow::Result<()> {
             let commit = commit.then(|| lock::CommitMessage::from_flag(message));
             let acting = crate::selector::RepoFilter::parse(&[], &repos)?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &acting)?;
-            lock::lock(&ctx, &acting, dirty, commit)?;
+            logged(&ctx, "lock", Logs::Fresh, || {
+                lock::lock(&ctx, &acting, dirty, commit)
+            })?;
         }
         Some(Commands::Status {
             json,
@@ -1945,7 +1968,9 @@ pub fn run() -> anyhow::Result<()> {
             )?;
             let filter = selector.parse_filter()?;
             crate::member_selection::require_selector_names_a_repo(&ctx, &filter)?;
-            status::run_status(&ctx, OutputMode::from_flag(json), &filter)?;
+            logged(&ctx, "status", Logs::Nothing, || {
+                status::run_status(&ctx, OutputMode::from_flag(json), &filter)
+            })?;
         }
         Some(Commands::Log {
             range,
@@ -1977,15 +2002,17 @@ pub fn run() -> anyhow::Result<()> {
             if discard_unreadable_record {
                 sync::run_discard_unreadable_record(&ctx, output)?;
             } else {
-                crate::op_own_writes::finish_on_abort(
-                    views,
-                    &ctx,
-                    consent::AbandonInterruptedConsent::from_flag(abandon_interrupted),
-                )?;
-                let removed = crate::workweave::remake_own_removed(views, &ctx, "abort")?;
-                sync::run_abort(&ctx, leave_target, output)?;
-                views.waited();
-                crate::workweave::remake_removed(views, &ctx, &removed)?;
+                logged(&ctx, "abort", Logs::TakesBack, || {
+                    crate::op_own_writes::finish_on_abort(
+                        views,
+                        &ctx,
+                        consent::AbandonInterruptedConsent::from_flag(abandon_interrupted),
+                    )?;
+                    let removed = crate::workweave::remake_own_removed(views, &ctx, "abort")?;
+                    sync::run_abort(&ctx, leave_target, output)?;
+                    views.waited();
+                    crate::workweave::remake_removed(views, &ctx, &removed)
+                })?;
             }
         }
         Some(Commands::Branch { action }) => match action {
@@ -2324,7 +2351,13 @@ pub fn run() -> anyhow::Result<()> {
                     jobs: jobs.map_or(1, |n| crate::parallel::resolve_jobs(Some(n))),
                 }
             };
-            sync::run_land(&ctx, request, OutputMode::from_flag(json))?;
+            let logs = match do_continue {
+                true => Logs::GoesOn,
+                false => Logs::Fresh,
+            };
+            logged(&ctx, "land", logs, || {
+                sync::run_land(&ctx, request, OutputMode::from_flag(json))
+            })?;
         }
         Some(Commands::Push {
             project,

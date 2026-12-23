@@ -398,7 +398,9 @@ impl Session {
         step("store-head", &at)?;
         let change = &writing.note.change;
         let afters: Vec<_> = planned.iter().map(Planned::after).collect();
-        self.repo = self.publish(tx, said.what, |s, repo| s.view_of(repo, change, &afters))?;
+        self.repo = self.publish(tx, &writing.note, |s, repo| {
+            s.view_of(repo, change, &afters)
+        })?;
         step("store-published", &at).map_err(Unfinished::After)?;
         for ((store, mut ws), p) in locked.into_iter().zip(opened) {
             let after = p.after.as_ref().expect("an opened checkout has new files");
@@ -612,13 +614,13 @@ impl Session {
         Ok(tx)
     }
 
-    /// Publish `tx` as `what`. Where another operation came in since it was
+    /// Publish `tx` as what `note` says it is. Where another operation came in since it was
     /// built, `again` builds it on that one: git's side is held, so nothing
     /// that one did to it is lost.
     fn publish(
         &self,
         mut tx: Transaction,
-        what: &str,
+        note: &Note,
         again: impl Fn(&Self, &Arc<ReadonlyRepo>) -> Result<Transaction, VcsError>,
     ) -> Result<Arc<ReadonlyRepo>, VcsError> {
         const WHAT: &str = "commit jj's operation";
@@ -632,7 +634,8 @@ impl Session {
                     if !tx.repo().has_changes() {
                         return Ok(base);
                     }
-                    let made = tx.write(what).block_on().or_failed(WHAT)?;
+                    engine::label(&mut tx, note.by.clone());
+                    let made = tx.write(&note.what).block_on().or_failed(WHAT)?;
                     let made = made.leave_unpublished();
                     heads
                         .update_op_heads(&[base.op_id().clone()], made.op_id())
@@ -666,9 +669,7 @@ impl Session {
             afters.push((name, *c, was.after.as_ref().map(jj_id)));
         }
         let tx = session.view_of(&session.repo, &note.change, &afters)?;
-        let repo = session.publish(tx, &note.what, |s, repo| {
-            s.view_of(repo, &note.change, &afters)
-        })?;
+        let repo = session.publish(tx, note, |s, repo| s.view_of(repo, &note.change, &afters))?;
         for (was, _) in checkouts.iter().filter(there) {
             let Some(after) = &was.after else { continue };
             let mut ws = load(&engine::settings(&gix_at(&was.dir)?)?, &was.dir)?;

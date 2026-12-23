@@ -7,7 +7,7 @@ use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{config, stops};
 use super::write::Said;
-use super::{commit_id, failed, gix_at, integrate, records, OrFailed};
+use super::{commit_id, failed, gix_at, integrate, recording, records, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
 };
@@ -333,7 +333,8 @@ impl JjStore {
             kept.backups.push(shared::backup_named(below, tip.clone()));
             return;
         }
-        if name.starts_with(&RwvRef::Records.prefix()) {
+        let held = [RwvRef::Records, RwvRef::Log];
+        if held.iter().any(|ns| name.starts_with(&ns.prefix())) {
             return;
         }
         let below = name.strip_prefix(&RwvRef::PreOp.prefix());
@@ -918,15 +919,22 @@ impl crate::vcs::LinkedCheckouts for JjStore {
     ) -> Result<crate::vcs::Born, VcsError> {
         use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
         let mut session = self.session()?;
+        let at = on_commit(&on).clone();
+        let said = recording::makes_checkout(&self.common_dir, dir, &at)?;
         let made = std::process::Command::new("git")
             .envs(super::hold::told())
             .args(["worktree", "add", "--quiet", "--no-checkout", "--detach"])
             .arg(dir)
-            .arg(on_commit(&on).as_str())
+            .arg(at.as_str())
             .current_dir(&self.common_dir)
             .output()
             .or_failed("make a git worktree")?;
-        if !made.status.success() {
+        let known_as = match made.status.success() {
+            true => Some(super::revert::checkout_name(dir)?),
+            false => None,
+        };
+        recording::made_instead(&self.common_dir, &said, &at, known_as.as_deref())?;
+        if known_as.is_none() {
             return Err(failed(
                 "make a git worktree",
                 String::from_utf8_lossy(&made.stderr),
@@ -1007,11 +1015,13 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 _ => None,
             },
         };
-        if dir.join(".jj").exists() {
-            Session::open(&dir)?.forget_workspace()?;
-        }
-        std::fs::remove_dir_all(&dir).or_failed("remove a checkout")?;
-        std::fs::remove_dir_all(&private).or_failed("remove a checkout")?;
+        recording::removes_checkout(&self.common_dir, &private, || {
+            if dir.join(".jj").exists() {
+                Session::open(&dir)?.forget_workspace()?;
+            }
+            std::fs::remove_dir_all(&dir).or_failed("remove a checkout")?;
+            std::fs::remove_dir_all(&private).or_failed("remove a checkout")
+        })?;
         let kept = kept.map(|k| k.backup().clone());
         let mut effects = vec![Effect::Checkouts(registered(&gix_at(&self.common_dir)?)?)];
         effects.extend(kept.iter().map(|entry| Effect::Backup {

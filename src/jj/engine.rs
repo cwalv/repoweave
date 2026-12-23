@@ -80,6 +80,8 @@ pub(super) struct Settle {
     pub(super) edits: Edits,
     pub(super) stop: Stop,
     pub(super) clears: Vec<String>,
+    /// It follows a move the user made.
+    pub(super) unlogged: bool,
 }
 
 impl Settle {
@@ -95,6 +97,7 @@ impl Settle {
             edits: Edits::Carried,
             stop: Stop::Stays,
             clears: Vec::new(),
+            unlogged: false,
         }
     }
 
@@ -117,6 +120,7 @@ impl Settle {
             }],
             copies: self.copies,
             hides: self.leaves,
+            unlogged: self.unlogged,
         }
     }
 }
@@ -517,6 +521,7 @@ impl Session {
     pub(super) fn transaction(&self) -> Transaction {
         let mut tx = self.repo.start_transaction();
         tx.set_workspace_name(self.ws.workspace_name());
+        label(&mut tx, crate::oplog::running::label());
         tx
     }
 
@@ -595,6 +600,13 @@ impl Session {
         repo.set_local_bookmark_target(RefName::new(branch), target.clone());
         repo.set_git_ref_target(m.name.as_str().as_ref(), target);
         Ok(())
+    }
+}
+
+/// Have `tx` say which log entry and verb it is of.
+pub(super) fn label(tx: &mut Transaction, by: Option<String>) {
+    if let Some(by) = by {
+        tx.set_attribute("rwv".to_owned(), by);
     }
 }
 
