@@ -48,8 +48,9 @@ const REMOTE_VIEW: Message = Message {
     values: &[1],
     messages: &[(2, &REMOTE_REF), (3, &REMOTE_REF)],
 };
+/// 4 and 10 are of older releases: jj reads neither, and drops both itself.
 const VIEW: Message = Message {
-    values: &[1, 2, 7, 12],
+    values: &[1, 2, 4, 7, 10, 12],
     messages: &[
         (3, &GIT_REF),
         (5, &BOOKMARK),
@@ -196,6 +197,12 @@ mod tests {
         assert_eq!(unknown_in_view(&read("views", view_id.hex())), None);
         let operation = read("operations", operation.hex());
         assert_eq!(unknown_in_operation(&operation), None);
+    }
+
+    #[test]
+    fn a_view_as_a_jj_before_0_26_wrote_it_holds_no_unknown_field() {
+        let public_head_and_migrated = [4 << 3 | 2, 1, b'x', 10 << 3, 1];
+        assert_eq!(unknown_in_view(&public_head_and_migrated), None);
     }
 
     #[test]
