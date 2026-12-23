@@ -541,8 +541,6 @@ fn a_write_killed_at_any_step_leaves_jj_the_file_set_that_goes_with_the_files() 
         killed_at(step, &test, &serde_json::json!(s.dir));
         assert_eq!(held_by_jj(&s.dir), held, "killed at {step}");
 
-        drop(Session::open(&s.dir).unwrap());
-
         let view = JjVcs.open(&s.dir).unwrap().view().unwrap();
         assert_eq!(view.stopped.is_some(), finished, "{step}");
         assert_eq!(s.dir.join("dir2/d").exists(), finished, "{step}");
@@ -585,8 +583,18 @@ fn all_but_objects(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 
 #[test]
 fn a_filter_that_fails_leaves_refs_index_files_records_and_file_set_as_they_were() {
+    refuses_whole("dir/c");
+}
+
+#[test]
+fn a_filter_that_fails_on_a_conflict_leaves_all_as_it_was() {
+    refuses_whole("dir2/d");
+}
+
+/// A merge whose filter fails on `path`, and that is made once it does not.
+fn refuses_whole(path: &str) {
     let s = clashing_outside();
-    let declared = "dir2/d filter=odd\n";
+    let declared = format!("{path} filter=odd\n");
     std::fs::write(s.dir.join(".git/info/attributes"), declared).unwrap();
     for (key, value) in [("smudge", "exit 1"), ("clean", "cat"), ("required", "true")] {
         git(&s.dir, &["config", &format!("filter.odd.{key}"), value]);
@@ -596,7 +604,7 @@ fn a_filter_that_fails_leaves_refs_index_files_records_and_file_set_as_they_were
 
     let said = format!("{:#}", merge_other(&s.dir).unwrap_err());
 
-    assert!(said.contains("dir2/d"), "{said}");
+    assert!(said.contains(path), "{said}");
     let after = all_but_objects(&s.dir);
     let changed: Vec<_> = before
         .keys()
