@@ -4,7 +4,6 @@
 
 use crate::common;
 use crate::common::cleared_env::fresh_home;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 const APP: &str = "github/acme/app";
@@ -29,8 +28,7 @@ fn commit(repo: &Path, name: &str) {
 fn sign_in(app: &Path, signer: &Path) {
     std::fs::create_dir(signer).unwrap();
     let program = signer.join("sign");
-    std::fs::write(&program, SIGNER).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&program, SIGNER);
     std::fs::write(fresh_home().join("key.pub"), format!("{PUBLIC_KEY}\n")).unwrap();
     for (key, value) in [
         ("commit.gpgSign", "true"),
