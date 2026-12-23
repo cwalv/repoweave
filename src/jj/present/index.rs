@@ -2,7 +2,7 @@
 //! staged is lost when a checkout moves. jj-lib's own index writers are
 //! private, rebuild it from a tree, and list new files as intent-to-add.
 
-use super::filters;
+use super::{filters, modes};
 use crate::jj::{failed, oid, OrFailed};
 use crate::vcs::{CommitId, VcsError};
 use gix::bstr::{BStr, ByteSlice};
@@ -502,23 +502,9 @@ pub(in crate::jj) fn stored(
     let mut file = std::fs::File::open(&at).or_failed("read a file")?;
     let content = filters::Converter::beside(repo, index)?.to_git(path, &mut file)?;
     let id = repo.write_blob(content).or_failed("store a file")?.detach();
-    let mode = match executable(repo, &meta) {
-        true => Mode::FILE_EXECUTABLE,
-        false => Mode::FILE,
-    };
+    let entry = index.entry_by_path_and_stage(path.into(), Stage::Unconflicted);
+    let mode = modes::of_file(repo, &meta, entry.map(|entry| entry.mode));
     Ok(Some((mode, id)))
-}
-
-#[cfg(unix)]
-fn executable(repo: &gix::Repository, meta: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    repo.config_snapshot().boolean("core.fileMode") != Some(false)
-        && meta.permissions().mode() & 0o111 != 0
-}
-
-#[cfg(not(unix))]
-fn executable(_: &gix::Repository, _: &std::fs::Metadata) -> bool {
-    false
 }
 
 /// [`Staging`](crate::vcs::Staging), on git's index.

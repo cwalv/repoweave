@@ -198,6 +198,37 @@ impl Repo {
 }
 
 #[test]
+fn without_file_modes_a_bit_on_disk_is_no_edit_and_a_commits_bit_is_written() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let repo = Repo::configured(
+        &[("core.fileMode", "false")],
+        &[
+            &[("plain", "p"), ("run", "x:1")],
+            &[("new", "x:n"), ("plain", "p2"), ("run", "x:2")],
+            &[("new", "x:n"), ("run", "x:2")],
+        ],
+    );
+    let chmod = |path: &str, bits| {
+        let mode = std::fs::Permissions::from_mode(bits);
+        std::fs::set_permissions(repo.dir.join(path), mode).unwrap();
+    };
+    let runs = |path: &str| {
+        let meta = std::fs::metadata(repo.dir.join(path)).unwrap();
+        meta.permissions().mode() & 0o100 != 0
+    };
+    chmod("plain", 0o755);
+    chmod("run", 0o644);
+    repo.is_clean(0);
+    repo.advance(1).unwrap();
+    repo.is_clean(1);
+    assert!(runs("new") && runs("run") && !runs("plain"));
+    chmod("plain", 0o755);
+    repo.advance(2).unwrap();
+    repo.holds(&[("new", "n"), ("run", "2")]);
+    repo.is_clean(2);
+}
+
+#[test]
 fn a_commit_holding_a_name_of_gits_or_jjs_own_is_refused_before_anything_moves() {
     let jjs = [".jj/x", ".jJ/x", "sub/.JJ/x", ".j\u{200c}j/x", ".jj"];
     let gits = [".GIT/x", "sub/.Git/x", ".g\u{200c}it/x", "GIT~1/x"];

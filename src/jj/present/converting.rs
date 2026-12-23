@@ -3,7 +3,7 @@
 //! of the converted file, and `.jj` stays one the `jj` command reads.
 
 use super::filters::{self, Converter};
-use super::index;
+use super::{index, modes};
 use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
 use futures::stream::BoxStream;
@@ -17,7 +17,7 @@ use jj_lib::backend::{
 };
 use jj_lib::commit::Commit;
 use jj_lib::conflicts;
-use jj_lib::matchers::PrefixMatcher;
+use jj_lib::matchers::{EverythingMatcher, PrefixMatcher};
 use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::merged_tree_builder::MergedTreeBuilder;
@@ -413,6 +413,28 @@ impl Below {
         Ok(())
     }
 
+    /// jj leaves a file's executable bit as it was where git ignores the
+    /// disk's; git still writes the commit's.
+    fn set_ignored_modes(&self, from: &MergedTree, to: &MergedTree) -> Result<(), VcsError> {
+        let git = self.git()?;
+        if !modes::are_ignored(&git) {
+            return Ok(());
+        }
+        let mut moved = from.diff(to, &EverythingMatcher);
+        while let Some(entry) = moved.next().block_on() {
+            let path = entry.path.as_internal_file_string();
+            let after = entry.values.or_failed("compare two trees")?.after;
+            let Some(TreeValue::File { executable, .. }) = after.as_normal() else {
+                continue;
+            };
+            if stands_in(&self.dir, path) {
+                modes::set(&git, &self.dir.join(path), *executable)
+                    .or_failed(&format!("write {path}"))?;
+            }
+        }
+        Ok(())
+    }
+
     fn done(&self) -> Conversion {
         lock(&self.now).take().expect("a conversion is under way")
     }
@@ -645,13 +667,15 @@ impl LockedCopy {
         };
         let below = self.below.clone();
         let to = below.holding(&commit.tree());
-        below.write(&self.at, &to.tree()).map_err(other)?;
+        let from = self.at.clone();
+        below.write(&from, &to.tree()).map_err(other)?;
         let stats = self.inner.check_out(&to).await;
         let mut conversion = below.done();
         lock(&below.ready).clear();
         let stats = stats?;
         self.at = to.tree();
         self.convert_conflicts(&mut conversion).map_err(other)?;
+        below.set_ignored_modes(&from, &to.tree()).map_err(other)?;
         let_the_clock_step(&below.dir)
             .or_failed("date the files")
             .map_err(other)?;

@@ -2,7 +2,7 @@
 //! one transaction, and the checkout brought to what the transaction made.
 
 use super::present::merges::Stop;
-use super::present::{config, converting, dotjj, head, index, sparse, stops, unsupported};
+use super::present::{config, converting, dotjj, head, index, modes, sparse, stops, unsupported};
 use super::records::Stored;
 use super::{changed_history, commit_id, failed, gix_at, oid, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
@@ -101,6 +101,11 @@ pub(super) fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError>
     ] {
         layer
             .set_value(key, value)
+            .map_err(|e| failed("set jj up", e))?;
+    }
+    if modes::are_ignored(repo) {
+        layer
+            .set_value("working-copy.exec-bit-change", "ignore")
             .map_err(|e| failed("set jj up", e))?;
     }
     for (key, value) in config::signing(repo) {

@@ -9,7 +9,7 @@ use crate::git::shared::whole_state::{
 use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
 use crate::jj::present::filters::Converter;
 use crate::jj::present::merges::Left;
-use crate::jj::present::{config, index, sparse, status};
+use crate::jj::present::{config, index, modes, sparse, status};
 use crate::jj::{commit_id, failed, gix_at, oid, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BackupWitness, CommitId, EditKind, Effect, Held, HeldWhy, LeftWhy,
@@ -530,27 +530,5 @@ pub(super) fn write_file(
         _ => converter.to_file(path, &held)?,
     };
     crate::durable_file::replace(at, &bytes).or_failed(&what)?;
-    set_executable(repo, at, mode == Mode::FILE_EXECUTABLE).or_failed(&what)
-}
-
-#[cfg(unix)]
-fn set_executable(repo: &gix::Repository, at: &Path, wanted: bool) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    if repo.config_snapshot().boolean("core.fileMode") == Some(false) {
-        return Ok(());
-    }
-    let held = std::fs::metadata(at)?.permissions().mode();
-    let mode = match wanted {
-        true => held | (held & 0o444) >> 2,
-        false => held & !0o111,
-    };
-    match mode == held {
-        true => Ok(()),
-        false => std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)),
-    }
-}
-
-#[cfg(not(unix))]
-fn set_executable(_: &gix::Repository, _: &Path, _: bool) -> std::io::Result<()> {
-    Ok(())
+    modes::set(repo, at, mode == Mode::FILE_EXECUTABLE).or_failed(&what)
 }

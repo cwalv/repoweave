@@ -10,6 +10,7 @@ pub(super) mod head;
 pub(super) mod hooks;
 pub(super) mod index;
 pub(super) mod merges;
+pub(super) mod modes;
 pub(super) mod sparse;
 pub(super) mod status;
 pub(super) mod stops;
