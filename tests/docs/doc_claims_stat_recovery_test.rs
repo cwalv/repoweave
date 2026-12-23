@@ -88,7 +88,7 @@ fn set_mtime(path: &Path, at: SystemTime) {
 #[test]
 fn the_documented_recovery_makes_git_see_an_edit_its_stat_cache_hides() {
     let recovery = documented_recovery();
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = common::tempdir().unwrap();
     let repo = tmp.path().join("member");
     std::fs::create_dir(&repo).unwrap();
     common::git_in(&repo, &["init", "-q", "--initial-branch=main"]);
