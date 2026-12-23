@@ -7,7 +7,7 @@ use super::present::head::{self, RefMove};
 use super::present::merges::{self, Left, Merged, Merger, Stop};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
 use super::present::{blobs, config, index, unsupported};
-use super::{oid, records, OrFailed};
+use super::{oid, reach, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
 use crate::git::shared::{
     replay as replay_record, with_trailers, with_trailers_replaced, COPIED_FROM,
@@ -655,13 +655,8 @@ pub(super) fn merged_tree(
     let merged = jj_lib::rewrite::merge_commit_trees(repo, &[a.clone(), b.clone()])
         .block_on()
         .or_failed("merge")?;
-    let base = session
-        .git
-        .merge_base(oid(ours), oid(theirs))
-        .or_failed("find a merge base")?
-        .map(|id| super::commit_id(id.detach()));
-    let base = match base {
-        Some(base) => session.commit(&base)?.tree(),
+    let base = match reach::merge_bases(&session.git, ours, theirs)?.first() {
+        Some(base) => session.commit(base)?.tree(),
         None => repo.store().empty_merged_tree(),
     };
     resolve_derived(
@@ -1109,12 +1104,9 @@ fn dropped_derived(
     start: &CommitId,
     tip: &CommitId,
 ) -> Result<Vec<String>, VcsError> {
-    let base = git
-        .merge_base(oid(from), oid(start))
-        .or_failed("find a merge base")?
-        .map_or(from.clone(), |id| super::commit_id(id.detach()));
+    let bases = reach::merge_bases(git, from, start)?;
     let (base, start, now) = (
-        index::entries_of(git, &base)?,
+        index::entries_of(git, bases.first().unwrap_or(from))?,
         index::entries_of(git, start)?,
         index::entries_of(git, tip)?,
     );
@@ -1878,10 +1870,8 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
     let what = || format!("continue the {} jj moved the checkout off", state.label());
     let mut session = Session::open(at.dir)?;
     let mut taken = beyond(&session, &stood.tip, &tip)?;
-    let above = session
-        .git
-        .merge_base(oid(&stood.tip), oid(&tip))
-        .is_ok_and(|base| base.is_some_and(|base| base.detach() == oid(&stood.tip)));
+    let above = reach::merge_bases(&session.git, &stood.tip, &tip)
+        .is_ok_and(|bases| bases.first() == Some(&stood.tip));
     if taken.is_empty() || !above {
         let said = format!(
             "HEAD is at {}, which holds no resolution of the stop; `rwv abort` puts the \

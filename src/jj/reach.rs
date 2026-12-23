@@ -1,7 +1,7 @@
 //! What some commits reach and others do not.
 
-use super::OrFailed;
-use crate::vcs::VcsError;
+use super::{commit_id, oid, OrFailed};
+use crate::vcs::{CommitId, VcsError};
 use gix::revision::walk::Info;
 use gix::ObjectId;
 
@@ -24,11 +24,39 @@ pub(super) fn beyond<'r>(
     Ok(walked.map(|info| info.or_failed("walk history")))
 }
 
+/// Every commit `one` and `other` both reach that no other such commit
+/// reaches. gix finds each of them, but where commits were made in one second
+/// it may list, and first, one that another of them reaches.
+pub(super) fn merge_bases(
+    repo: &gix::Repository,
+    one: &CommitId,
+    other: &CommitId,
+) -> Result<Vec<CommitId>, VcsError> {
+    let listed = |one: ObjectId, other: ObjectId| -> Result<Vec<ObjectId>, VcsError> {
+        let found = repo
+            .merge_bases_many(one, &[other])
+            .or_failed("find a merge base")?;
+        Ok(found.into_iter().map(|id| id.detach()).collect())
+    };
+    let found = listed(oid(one), oid(other))?;
+    let mut bases = Vec::new();
+    for base in &found {
+        let mut reached = false;
+        for other in found.iter().filter(|other| *other != base) {
+            reached |= listed(*base, *other)?.contains(base);
+        }
+        if !reached {
+            bases.push(commit_id(base));
+        }
+    }
+    Ok(bases)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{commit_id, history::JjHistory};
+    use super::super::history::JjHistory;
     use super::*;
-    use crate::vcs::History as _;
+    use crate::vcs::{DerivedContentPolicy, History};
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::io::Write as _;
@@ -57,7 +85,8 @@ mod tests {
         String::from_utf8(out.stdout).expect("git writes text")
     }
 
-    /// Each of `commits` in a new repository at `dir`, on a branch of its own.
+    /// Each of `commits` in a new repository at `dir`, on a branch of its own, its
+    /// number in the file `value`.
     fn make(dir: &Path, commits: &[Made]) -> Vec<ObjectId> {
         git(dir, &["init", "-q", "-b", "main"], "");
         let mut stream = String::new();
@@ -73,7 +102,10 @@ mod tests {
                 let word = if which == 0 { "from" } else { "merge" };
                 stream.push_str(&format!("{word} :{}\n", parent + 1));
             }
-            stream.push('\n');
+            stream.push_str(&format!(
+                "M 100644 inline value\ndata {}\n{said}\n\n",
+                said.len() + 1
+            ));
         }
         git(
             dir,
@@ -252,56 +284,103 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_merge_base_is_the_one_git_finds_where_commits_are_of_one_second_and_a_second_apart() {
-        for step in [0, 1] {
-            let mut roll = Roll(7);
-            let commits = histories(&mut roll, |_, n| START + step * n as i64);
-            let tmp = crate::tempdir().unwrap();
-            let dir = tmp.path();
-            let ids = make(dir, &commits);
-            let history = JjHistory {
-                opened_at: dir.join(".git"),
-            };
-            let (mut asked, mut wrong) = (0, Vec::new());
-            for graph in [false, true] {
-                if graph {
-                    git(dir, &["commit-graph", "write", "--reachable"], "");
-                }
-                let repo = gix::open(dir).unwrap();
-                for first in (0..commits.len()).step_by(SIZE) {
-                    for _ in 0..6 {
-                        let mut one = || ids[first + roll.below(SIZE)];
-                        let (a, b) = (one(), one());
-                        let said = git(
-                            dir,
-                            &["merge-base", "--all", &a.to_string(), &b.to_string()],
-                            "",
-                        );
-                        let gits: BTreeSet<String> = said.lines().map(str::to_owned).collect();
-                        let ours: BTreeSet<String> = history
-                            .merge_bases(&commit_id(a), &commit_id(b))
+    /// The commits both `a` and `b` reach that no other such commit reaches.
+    fn bases_by_the_parents(commits: &[Made], a: usize, b: usize) -> BTreeSet<usize> {
+        let (a, b) = (reached(commits, &[a]), reached(commits, &[b]));
+        let both: Vec<usize> = a.intersection(&b).copied().collect();
+        let below = |n: &usize| reached(commits, &commits[*n].parents);
+        let lower: BTreeSet<usize> = both.iter().flat_map(below).collect();
+        both.into_iter().filter(|n| !lower.contains(n)).collect()
+    }
+
+    fn compare_merge_bases(dated: fn(&mut Roll, usize) -> i64, git_is_right: bool) {
+        let mut roll = Roll(7);
+        let commits = histories(&mut roll, dated);
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        let ids = make(dir, &commits);
+        let number = |id: &str| {
+            ids.iter()
+                .position(|known| known.to_string() == id)
+                .unwrap()
+        };
+        let (mut asked, mut wrong) = (0, Vec::new());
+        for graph in [false, true] {
+            if graph {
+                git(dir, &["commit-graph", "write", "--reachable"], "");
+            }
+            let repo = gix::open(dir).unwrap();
+            for first in (0..commits.len()).step_by(SIZE) {
+                for _ in 0..6 {
+                    let (a, b) = (first + roll.below(SIZE), first + roll.below(SIZE));
+                    let said = [ids[a].to_string(), ids[b].to_string()];
+                    let said = git(dir, &["merge-base", "--all", &said[0], &said[1]], "");
+                    let gits: BTreeSet<usize> = said.lines().map(number).collect();
+                    let ours: BTreeSet<usize> =
+                        merge_bases(&repo, &commit_id(ids[a]), &commit_id(ids[b]))
                             .unwrap()
                             .iter()
-                            .map(ToString::to_string)
+                            .map(|id| number(&id.to_string()))
                             .collect();
-                        let single = repo.merge_base(a, b).unwrap().map(|id| id.to_string());
-                        asked += 1;
-                        if ours != gits || !single.as_ref().is_some_and(|id| gits.contains(id)) {
-                            wrong.push(format!(
-                                "{a} {b}, commit-graph: {graph}: {ours:?}, first {single:?}, git {gits:?}"
-                            ));
-                        }
+                    let right = bases_by_the_parents(&commits, a, b);
+                    asked += 1;
+                    if ours != right && (git_is_right || ours != gits)
+                        || git_is_right && gits != right
+                    {
+                        wrong.push(format!(
+                            "{a} {b}, commit-graph: {graph}: {ours:?}, git {gits:?}, \
+                             by the parents {right:?}"
+                        ));
                     }
                 }
             }
-            assert!(
-                wrong.is_empty(),
-                "{step} s apart, {} of {asked}:\n{}",
-                wrong.len(),
-                wrong.join("\n")
-            );
         }
+        assert!(
+            wrong.is_empty(),
+            "{} of {asked}:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn merge_bases_are_gits_where_every_commit_is_of_one_second() {
+        compare_merge_bases(|_, _| START, true);
+    }
+
+    #[test]
+    fn merge_bases_are_gits_where_commits_are_a_second_apart() {
+        compare_merge_bases(|_, n| START + n as i64, true);
+    }
+
+    #[test]
+    fn merge_bases_are_right_or_gits_where_dates_run_backwards() {
+        compare_merge_bases(|_, n| START - n as i64, false);
+        compare_merge_bases(|roll, _| START + roll.below(SIZE) as i64, false);
+    }
+
+    /// Commit 1 is a base only until 3, which reaches it, is seen to be one.
+    /// Merged from 1, both sides changed the value.
+    #[test]
+    fn a_value_changed_again_above_the_other_side_merges_where_all_are_of_one_second() {
+        let commits = [vec![], vec![0], vec![0, 1], vec![2], vec![1, 3]]
+            .map(|parents| Made { at: START, parents });
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        let ids = make(dir, &commits);
+        git(dir, &["checkout", "-q", "c3"], "");
+        let history: &dyn History = &JjHistory {
+            opened_at: dir.join(".git"),
+        };
+        let (ours, theirs) = (commit_id(ids[3]), commit_id(ids[4]));
+        assert_eq!(history.merge_bases(&ours, &theirs).unwrap(), [ours.clone()]);
+        let derived = DerivedContentPolicy::keep_target_side();
+        let merged = history.merge(&ours, &theirs, &derived).unwrap();
+        assert!(merged.conflicts.is_empty(), "{merged:?}");
+        assert_eq!(
+            history.text(&merged.tree, "value").unwrap().as_deref(),
+            Some("4\n")
+        );
     }
 
     /// A limit git has as well. Without a commit-graph file the marking stops

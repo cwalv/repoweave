@@ -412,12 +412,7 @@ impl History for JjHistory {
     fn merge_bases(&self, a: &CommitId, b: &CommitId) -> Result<Vec<CommitId>, VcsError> {
         let repo = self.repo()?;
         self.held_by(&repo, &[a, b])?;
-        Ok(repo
-            .merge_bases_many(oid(a), &[oid(b)])
-            .or_failed("find a merge base")?
-            .into_iter()
-            .map(|id| commit_id(id.detach()))
-            .collect())
+        reach::merge_bases(&repo, a, b)
     }
 
     fn commits(&self, range: &Range) -> Result<Vec<CommitInfo>, VcsError> {

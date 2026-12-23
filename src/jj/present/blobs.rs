@@ -4,7 +4,7 @@
 
 use super::{index, sparse};
 use crate::jj::history::JjHistory;
-use crate::jj::{by_git, commit_id, failed, oid, OrFailed};
+use crate::jj::{by_git, commit_id, failed, oid, reach, OrFailed};
 use crate::vcs::{CommitId, History as _, Integration, Range, VcsError};
 use gix::index::entry::Mode;
 use index::Version;
@@ -311,11 +311,8 @@ fn merging<'a>(
     ours: &CommitId,
     theirs: &CommitId,
 ) -> Result<Reads<'a>, VcsError> {
-    let base = git
-        .merge_base(oid(ours), oid(theirs))
-        .or_failed("find a merge base")?
-        .map(|base| tree_of(git, &commit_id(base.detach())))
-        .transpose()?;
+    let base = reach::merge_bases(git, ours, theirs)?;
+    let base = base.first().map(|base| tree_of(git, base)).transpose()?;
     let stands = Some(tree_of(git, ours)?);
     let mut reads = Reads::of(git, stands, stands);
     reads.merge(base, tree_of(git, theirs)?)?;
