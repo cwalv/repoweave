@@ -9,6 +9,7 @@ mod concurrency_boundaries_test;
 mod exclusive_publish_test;
 mod ignore_surface_concurrency_test;
 mod landing_claim_contention_test;
+mod liveness_test;
 mod main_thread_stack_test;
 mod owned_ledger_concurrency_test;
 mod parallel_test;

@@ -102,33 +102,18 @@ pub struct LandingClaim {
     path: StatePath,
     op: OpId,
     held_before: bool,
-    running: Option<crate::liveness::LockedFile>,
+    running: Option<crate::liveness::Running>,
 }
 
-/// Lock the claim at `path` for as long as this process holds it. A waiter's
-/// probe holds the lock shared for an instant, so a busy lock is asked for
-/// again; none is held where the filesystem has no advisory locks.
-fn hold_while_running(path: &StatePath) -> Option<crate::liveness::LockedFile> {
-    let file = crate::liveness::LockedFile::new(path.open_existing().ok()?);
-    let deadline = Instant::now() + crate::durable_file::CLAIM_WAIT;
-    loop {
-        match crate::liveness::try_hold(&file, &path.reported()) {
-            crate::liveness::Hold::Taken => return Some(file),
-            crate::liveness::Hold::Unavailable => return None,
-            crate::liveness::Hold::Busy if Instant::now() >= deadline => return None,
-            crate::liveness::Hold::Busy => std::thread::sleep(crate::durable_file::CLAIM_POLL),
-        }
-    }
+fn hold_while_running(path: &StatePath) -> Option<crate::liveness::Running> {
+    crate::liveness::Running::hold_open(path.open_existing().ok()?, &path.reported())
 }
 
 /// Whether a process holds the claim at `path` locked: its op is running.
 fn holder_runs(path: &StatePath) -> bool {
-    let Ok(file) = std::fs::File::open(path.reported()) else {
-        return false;
-    };
     matches!(
-        crate::liveness::try_hold_shared(&crate::liveness::LockedFile::new(file), &path.reported()),
-        crate::liveness::Hold::Busy
+        crate::liveness::Running::asks(&path.reported()),
+        crate::liveness::Runs::Yes(_)
     )
 }
 

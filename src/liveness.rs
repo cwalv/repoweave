@@ -8,6 +8,16 @@
 //! names its pid and host, and a process on the same host reads the pid.
 //! A holder on another host cannot be shown gone from here, so its file
 //! counts as held.
+//!
+//! [`Running`] is the one way to hold a file while running, and [`Running::asks`]
+//! the one way to ask whether its holder runs. The lock is on one file, the
+//! lock file, and a lock is on a file, not on its name: a state file that is
+//! replaced while its holder runs (a new file renamed over it) is no longer the
+//! file the holder locked. A state file replaced that way is therefore held
+//! through a lock file of its own beside it, [`Running::hold_beside`], which
+//! nothing replaces and whose body names the holder. A file that is created
+//! once and removed only after its holder let go of it, as a landing claim is,
+//! is its own lock file.
 
 #![cfg_attr(
     not(windows),
@@ -28,6 +38,151 @@ pub(crate) enum Hold {
     Busy,
     /// The filesystem has no advisory locks, so nothing is learned.
     Unavailable,
+}
+
+/// The process a holder's file names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Who {
+    pub pid: u32,
+    pub host: String,
+}
+
+impl std::fmt::Display for Who {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "pid {} on {}", self.pid, self.host)
+    }
+}
+
+/// Whether the holder of a lock file runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runs {
+    /// It holds the lock, or this host cannot show it gone. The process is
+    /// named where the file names it.
+    Yes(Option<Who>),
+    /// Its lock can be taken, or it names a process on this host that ended.
+    No,
+    /// The filesystem has no advisory locks and the file names no holder:
+    /// nothing shows it gone, and nothing shows it running.
+    Unknown,
+}
+
+/// What a process holds while it runs: the lock on its lock file, let go when
+/// this drops or the process ends. A child this process starts holds none of
+/// it, so one it leaves running keeps nothing held.
+#[derive(Debug)]
+pub struct Running {
+    _held: LockedFile,
+}
+
+impl Running {
+    /// Hold the open file `file`, at `at`. A waiter's probe holds the lock
+    /// shared for an instant, so a busy lock is asked for again; none is held
+    /// where the filesystem has no advisory locks, or past the claim budget.
+    pub(crate) fn hold_open(file: File, at: &Path) -> Option<Running> {
+        Running::take(file, at).ok()
+    }
+
+    fn take(file: File, at: &Path) -> Result<Running, Hold> {
+        let file = LockedFile::new(file);
+        let deadline = std::time::Instant::now() + crate::durable_file::CLAIM_WAIT;
+        loop {
+            match try_hold(&file, at) {
+                Hold::Taken => return Ok(Running { _held: file }),
+                Hold::Busy if std::time::Instant::now() >= deadline => return Err(Hold::Busy),
+                Hold::Busy => std::thread::sleep(crate::durable_file::CLAIM_POLL),
+                Hold::Unavailable => return Err(Hold::Unavailable),
+            }
+        }
+    }
+
+    /// Hold the lock file beside `state`, made if absent, whose body names
+    /// this process. `state` may be replaced and removed while this is held.
+    /// `None` where the filesystem has no advisory locks: the body is then
+    /// what tells a reader the holder.
+    #[cfg_attr(
+        not(feature = "test-pause"),
+        expect(dead_code, reason = "held through by what holds a replaced state file")
+    )]
+    pub fn hold_beside(state: &Path) -> std::io::Result<Option<Running>> {
+        let at = beside(state);
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&at)?;
+        let held = match Running::take(file.try_clone()?, &at) {
+            Ok(held) => Some(held),
+            Err(Hold::Unavailable) => None,
+            Err(_) => {
+                return Err(std::io::Error::other(format!(
+                    "{} is held by a process that runs",
+                    at.display()
+                )))
+            }
+        };
+        file.set_len(0)?;
+        std::io::Write::write_all(&mut file, holder_body().as_bytes())?;
+        Ok(held)
+    }
+
+    /// Whether the holder of `lock_file` runs.
+    pub fn asks(lock_file: &Path) -> Runs {
+        let file = match File::open(lock_file) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Runs::No,
+            Err(_) => return Runs::Unknown,
+        };
+        match try_hold_shared(&LockedFile::new(file), lock_file) {
+            Hold::Busy => Runs::Yes(
+                std::fs::read_to_string(lock_file)
+                    .ok()
+                    .and_then(|b| who(&b)),
+            ),
+            Hold::Taken => Runs::No,
+            Hold::Unavailable => match std::fs::read_to_string(lock_file) {
+                Ok(body) => match who(&body) {
+                    Some(_) if holder_is_gone(&body) => Runs::No,
+                    Some(named) => Runs::Yes(Some(named)),
+                    None => Runs::Unknown,
+                },
+                Err(_) => Runs::Unknown,
+            },
+        }
+    }
+
+    /// Whether the holder of the lock file beside `state` runs.
+    #[cfg_attr(
+        not(feature = "test-pause"),
+        expect(dead_code, reason = "held through by what holds a replaced state file")
+    )]
+    pub fn asks_beside(state: &Path) -> Runs {
+        Running::asks(&beside(state))
+    }
+}
+
+/// The lock file [`Running::hold_beside`] keeps for `state`.
+#[cfg_attr(
+    not(feature = "test-pause"),
+    expect(dead_code, reason = "held through by what holds a replaced state file")
+)]
+pub fn beside(state: &Path) -> std::path::PathBuf {
+    let mut name = state.file_name().unwrap_or_default().to_os_string();
+    name.push(".running");
+    state.with_file_name(name)
+}
+
+/// The process `body`, as [`holder_body`] wrote it, names.
+fn who(body: &str) -> Option<Who> {
+    let mut words = body.split_whitespace();
+    let (Some("pid"), Some(pid), Some("host"), Some(host)) =
+        (words.next(), words.next(), words.next(), words.next())
+    else {
+        return None;
+    };
+    Some(Who {
+        pid: pid.parse().ok()?,
+        host: host.to_owned(),
+    })
 }
 
 /// A file that may hold a lock on its open description: every lock rwv takes
@@ -240,13 +395,9 @@ pub(crate) fn host() -> String {
 
 /// The pid in `body`, as [`holder_body`] wrote it, when it names this host.
 fn local_pid(body: &str) -> Option<i32> {
-    let mut words = body.split_whitespace();
-    let (Some("pid"), Some(pid), Some("host"), Some(host_name)) =
-        (words.next(), words.next(), words.next(), words.next())
-    else {
-        return None;
-    };
-    (host_name == host()).then(|| pid.parse().ok()).flatten()
+    who(body)
+        .filter(|named| named.host == host())
+        .and_then(|named| i32::try_from(named.pid).ok())
 }
 
 /// Whether `body`, as [`holder_body`] wrote it, names a process on this host.
