@@ -334,12 +334,15 @@ fn ws_holds_its_own_two_beyond_main() -> Step {
         .claim(Claim::OutputLine("2"))
 }
 
-fn wx_commit_is_kept() -> Claim {
-    Claim::BackedUp {
-        repo: Repo::App,
-        mark: "wx-app",
-        marked: None,
-    }
+/// A restore point of the seat's own app branch holds the sibling's commit;
+/// one of the sibling's branch, which its deletion kept, does not count.
+fn ws_keeps_the_wx_commit() -> Step {
+    Step::git(
+        &a(),
+        Repo::App,
+        &["log", "--format=%s", "--glob=refs/rwv/backup/proj--ws"],
+    )
+    .claim(Claim::OutputLine("wx-app"))
 }
 
 fn green(name: &'static str, steps: Vec<Step>) {
@@ -422,15 +425,13 @@ fn a_squashed_branch_taken_in_is_left_behind_once_stated_landed() {
         carries(Step::rwv_printed_exactly(&ww("ws"), SYNC_LANDED))
             .claim(Claim::OutputContains("carrying its 2 own commit(s)"))
             .claim(Claim::OutputContains("is kept in restore point proj--ws/"))
-            .claim(Claim::OutputLacks("which was rewritten under it"))
-            .claim(wx_commit_is_kept()),
+            .claim(Claim::OutputLacks("which was rewritten under it")),
         ws_holds_its_own_two_beyond_main(),
         Step::git(&ww("ws"), Repo::App, &["show", "HEAD:wx-app.txt"])
             .claim(Claim::OutputLine("wx-app, squashed")),
         holds_no_take(),
-        lands(&["land", "--retire"])
-            .claim(Claim::WorkweaveGone(ww("ws")))
-            .claim(wx_commit_is_kept()),
+        lands(&["land", "--retire"]).claim(Claim::WorkweaveGone(ww("ws"))),
+        ws_keeps_the_wx_commit(),
     ]);
     green("a one-run take of a squashed branch, stated landed", steps);
 }
@@ -461,8 +462,8 @@ fn a_branch_stated_landed_that_is_not_loses_nothing() {
         carries(Step::rwv(
             &ww("ws"),
             &["sync", "--taken-landed", "proj--wx"],
-        ))
-        .claim(wx_commit_is_kept()),
+        )),
+        ws_keeps_the_wx_commit(),
         ws_holds_its_own_two_beyond_main(),
         lands(&["land"]),
     ]);
@@ -482,8 +483,8 @@ fn a_seat_holding_only_what_it_took_follows_once_stated_landed() {
             &ww("ws"),
             &["sync", "--taken-landed", "proj--wx"],
         ))
-        .claim(Claim::OutputContains("has no new work, so it follows"))
-        .claim(wx_commit_is_kept()),
+        .claim(Claim::OutputContains("has no new work, so it follows")),
+        ws_keeps_the_wx_commit(),
         Step::git(&ww("ws"), Repo::App, &["rev-list", "--count", "main.."])
             .claim(Claim::OutputLine("0")),
         holds_no_take(),
@@ -621,7 +622,8 @@ fn a_sync_stated_landed_stops_aborts_and_continues() {
         "is kept in restore point proj--ws/",
     );
     steps.extend([
-        ws_holds_its_own_two_beyond_main().claim(wx_commit_is_kept()),
+        ws_holds_its_own_two_beyond_main(),
+        ws_keeps_the_wx_commit(),
         lands(&["land"]),
     ]);
     green("a sync stated landed, stopped", steps);
