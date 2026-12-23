@@ -3,6 +3,8 @@
 
 pub(super) mod config;
 pub(super) mod dotjj;
+pub(super) mod encoding;
+pub(super) mod filters;
 pub(super) mod head;
 pub(super) mod hooks;
 pub(super) mod index;
