@@ -40,7 +40,12 @@ fn stopped(history: &str) -> Stopped {
     let branch = common::git_in(&app, &["branch", "--show-current"]);
     let stood = common::git_in(&app, &["rev-parse", "HEAD"]);
 
-    let out = common::cli::run(&["land", "--history", history], &seat);
+    let set_history = ["branch", "set-history", history];
+    common::cli::succeed(&set_history, &weave.workspace);
+    let of_the_member = [&set_history[..], &["--repo", APP]].concat();
+    common::cli::succeed(&of_the_member, &weave.workspace);
+
+    let out = common::cli::run(&["land"], &seat);
 
     let said = common::cli::describe(&out);
     assert!(!out.status.success(), "{said}");
