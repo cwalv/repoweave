@@ -181,7 +181,7 @@ pub fn run_pin(
 
     if let Some(message) = commit {
         let pending = lock::PendingLockCommit::new(project_name, dir_of_project, new, message)
-            .by_name("member pin", [path]);
+            .by_name(crate::repin::MEMBER_PIN, [path]);
         lock::commit_project_lock(views, &pending, &BTreeSet::new())?;
     }
     Ok(())

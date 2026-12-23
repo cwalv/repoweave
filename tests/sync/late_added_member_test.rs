@@ -730,3 +730,156 @@ fn a_dependency_the_feature_adds_off_its_declared_branch_refuses_before_anything
         "nothing moves; {text}"
     );
 }
+
+fn ok(cmd: &[&str], dir: &Path) {
+    let out = run(cmd, dir);
+    assert!(out.status.success(), "{cmd:?}: {}", describe(&out));
+}
+
+impl Added {
+    fn pin_back(&self, rev: &str) {
+        ok(&["member", "pin", &self.path, rev, "--commit"], &self.seat);
+    }
+
+    /// The seat's checkout of the member fast-forwards to the upstream's new
+    /// commit, `file`, and the seat's lock pins it there.
+    fn lock_published(&self, file: &str) -> String {
+        let commit = self.advance_upstream(file);
+        common::git_in(self.member(), &["merge", "--ff-only", "origin/main"]);
+        ok(&["lock", "--commit"], &self.seat);
+        commit
+    }
+
+    fn landed_pin(&self) -> String {
+        let lock: serde_json::Value = serde_json::from_str(&self.primary_lock()).unwrap();
+        lock["repositories"][&self.path]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn main(&self) -> String {
+        common::git_in(self.canonical(), &["rev-parse", "refs/heads/main"])
+    }
+}
+
+/// A pin moved back by name, in one step or two, off commits the upstream
+/// holds lands where it was put, and the declared branch does not move.
+#[test]
+fn a_pin_put_back_by_name_on_a_member_the_feature_adds_lands_there() {
+    let added = seat_adding_a_member("owned");
+    let base = common::git_in(added.member(), &["rev-parse", "HEAD"]);
+    added.lock_published("FIRST");
+    let tip = added.commit_on(&added._tmp.path().join("other"), "SECOND");
+    common::git_in(added._tmp.path().join("other"), &["push", "origin", "main"]);
+    common::git_in(added.member(), &["pull", "--ff-only", "origin", "main"]);
+    ok(&["lock", "--commit"], &added.seat);
+    added.pin_back("HEAD~1");
+    added.pin_back("HEAD~2");
+
+    let landed = run(&["land"], &added.seat);
+    let text = describe(&landed);
+    assert!(landed.status.success(), "{text}");
+    assert!(!text.contains("the landing records"), "{text}");
+    assert_eq!(added.landed_pin(), base, "{text}");
+    assert_eq!(
+        common::git_in(added.member(), &["rev-parse", "HEAD"]),
+        tip,
+        "the seat's checkout stays at its tip; {text}"
+    );
+}
+
+/// Work committed after the pin was put back was never locked: the landing
+/// records it, and with it the commit it is built on.
+#[test]
+fn work_made_after_a_pin_was_put_back_is_landed_with_what_it_is_built_on() {
+    let added = seat_adding_a_member("owned");
+    let published = added.lock_published("PUBLISHED");
+    added.pin_back("HEAD~1");
+    let work = added.commit_on(&added.member(), "WORK");
+    assert_eq!(
+        common::git_in(added.member(), &["rev-parse", "HEAD~1"]),
+        published
+    );
+
+    let landed = run(&["land"], &added.seat);
+    assert!(
+        describe(&landed).contains("lock behind the checkout by 2 commits"),
+        "the landing says what it records in place of the pin; {}",
+        describe(&landed)
+    );
+    assert_landed_on_main(&added, &landed, &work);
+}
+
+/// A tip the feature's lock never pinned was never put back, though a pin by
+/// name was made below it and a remote branch holds it.
+#[test]
+fn work_never_locked_is_landed_over_a_pin_by_name_though_a_remote_branch_holds_it() {
+    let added = seat_adding_a_member("owned");
+    added.commit_on(&added.member(), "FIRST");
+    let work = added.commit_on(&added.member(), "SECOND");
+    common::git_in(
+        added.member(),
+        &["push", "origin", "HEAD:refs/heads/review"],
+    );
+    added.pin_back("HEAD~1");
+
+    let landed = run(&["land"], &added.seat);
+    assert_landed_on_main(&added, &landed, &work);
+}
+
+/// The feature locked two commits of its own and put the pin back on the
+/// first: the declared branch fast-forwards to that pin, in the primary's
+/// checkout or as a ref, and an abandoned second commit stays in the seat.
+#[test]
+fn a_declared_branch_fast_forwards_to_a_pin_put_back_behind_the_checkout() {
+    for detached in [false, true] {
+        let added = seat_adding_a_member("owned");
+        if detached {
+            common::git_in(added.canonical(), &["checkout", "--detach"]);
+        }
+        let first = added.commit_on(&added.member(), "FIRST");
+        let second = added.commit_on(&added.member(), "SECOND");
+        ok(&["lock", "--commit"], &added.seat);
+        added.pin_back("HEAD~1");
+
+        let landed = run(&["land"], &added.seat);
+        assert_landed_on_main(&added, &landed, &first);
+        assert_eq!(added.landed_pin(), first);
+        assert_eq!(
+            common::git_in(added.member(), &["rev-parse", "HEAD"]),
+            second,
+            "detached {detached}: {}",
+            describe(&landed)
+        );
+    }
+}
+
+/// The declared branch gained a commit a pin put back behind the checkout
+/// lacks: composing the checkout would land what was put back, so the
+/// landing refuses before anything moves.
+#[test]
+fn a_pin_put_back_that_the_declared_branch_diverged_from_refuses_before_anything_moves() {
+    let added = seat_adding_a_member("owned");
+    let first = added.commit_on(&added.member(), "FIRST");
+    added.commit_on(&added.member(), "SECOND");
+    ok(&["lock", "--commit"], &added.seat);
+    added.pin_back("HEAD~1");
+    added.advance_upstream("THEIRS");
+    let main = added.main();
+    let before = common::git_in(added.weave.project_dir(), &["rev-parse", "HEAD"]);
+
+    let landed = run(&["land"], &added.seat);
+    let text = describe(&landed);
+    assert!(!landed.status.success(), "{text}");
+    assert!(
+        text.contains("pin not on declared branch") && text.contains(&first[..12]),
+        "{text}"
+    );
+    assert_eq!(added.main(), main, "{text}");
+    assert_eq!(
+        common::git_in(added.weave.project_dir(), &["rev-parse", "HEAD"]),
+        before,
+        "{text}"
+    );
+}

@@ -5264,6 +5264,7 @@ fn guard_and_mark<'a>(
                         branch: receiving.branch.as_str().to_owned(),
                         tip: receiving.tip.clone(),
                         moves: receiving.moves.clone(),
+                        pinned: receiving.pinned.clone(),
                     },
                 )
             })
@@ -5493,6 +5494,7 @@ fn guard_and_mark<'a>(
             } else {
                 op_state::Moves::AsRef { create: false }
             },
+            pinned: None,
         },
     );
     for (path, receiving) in &plan.receiving {
@@ -5502,6 +5504,7 @@ fn guard_and_mark<'a>(
                 branch: receiving.branch.as_str().to_owned(),
                 tip: receiving.tip.clone(),
                 moves: receiving.moves.clone(),
+                pinned: receiving.pinned.clone(),
             },
         );
     }
@@ -7113,7 +7116,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         let RepoKey::Member(repo_path) = key else {
             continue;
         };
-        if receiving.moves == op_state::Moves::Enters {
+        if receiving.moves == op_state::Moves::Enters || receiving.pinned.is_some() {
             continue;
         }
         let source = &receiving.tip;
@@ -8145,12 +8148,16 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     let mut member_merges: std::collections::BTreeMap<RepoPath, CommitId> =
         std::collections::BTreeMap::new();
     for (path, entry) in manifest.iter_entries() {
-        if !ctx
+        let Some(receiving) = ctx
             .take_in
             .receiving
             .get(&RepoKey::Member(path.clone()))
-            .is_some_and(|r| r.moves != op_state::Moves::Enters)
-        {
+            .filter(|r| r.moves != op_state::Moves::Enters)
+        else {
+            continue;
+        };
+        if let Some(pin) = &receiving.pinned {
+            member_merges.insert(path.clone(), pin.clone());
             continue;
         }
         let checkout = ctx.cwd_workspace_dir.join(path.as_path());
@@ -8430,8 +8437,9 @@ pub(crate) fn journal_relock(
 }
 
 /// Each repo's tip as the landing's relock left it, once the op is past its
-/// relock: each member as the relock read it, and the project at the commit
-/// the relock made, else where the relock found it.
+/// relock: each member as the relock read it, or at the pin the landing moves
+/// its branch to, and the project at the commit the relock made, else where
+/// the relock found it.
 fn converged_tips(
     views: &crate::views::Views,
     record: &op_state::OwnerRecord,
@@ -8454,6 +8462,11 @@ fn converged_tips(
         .into_iter()
         .map(|(path, tip)| (RepoKey::Member(path), tip))
         .collect();
+    for (repo, receiving) in record.take_in.iter().flat_map(|t| &t.receiving) {
+        if let Some(pin) = &receiving.pinned {
+            tips.insert(repo.clone(), pin.clone());
+        }
+    }
     tips.insert(RepoKey::Project, project);
     Some(tips)
 }

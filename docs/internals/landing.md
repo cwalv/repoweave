@@ -98,6 +98,9 @@ for each member:
 - an `owned` or `fork` member with unlanded commits is **moved**: it lands
   into its receiving branch `U`, which is `T`'s branch of the same name when
   the record's `as` is `feature`, else the branch the merged entries declare;
+  one the target does not list, pinned behind its checkout by name, is not
+  composed: `U` fast-forwards to the pin (`Receiving::pinned`) or the landing
+  refuses;
 - a member whose declared branch the landing changes and that has no new work
   **follows**: it takes `U`'s tip as its pin, merging nothing;
 - a `dependency` or `reference` member is never moved: it takes the feature's
@@ -115,7 +118,9 @@ merged manifest.
 The source's pins are `W`'s committed lock overlaid with `Plan::relocked`,
 which `Sides::relocks` selects before any judgment from the checkouts ahead of
 their pins (`CheckoutAhead`): an `owned` or `fork` member whose checkout `T`'s
-pin does not reach. `Sides::our_pin` reads the overlay, so `entry_changes`, the
+pin does not reach, or, for a member `T` does not pin, that no pin
+`rwv member pin` moved it off reaches (`repin::moved_off`, read from the
+[re-pin records](./repin-record.md) of the feature's commits). `Sides::our_pin` reads the overlay, so `entry_changes`, the
 carried-pin and lineage judgments and `plan_realigned` read the same pins; the
 op record journals the overlay as `take_in.relocked`, which `relock_landing`
 overlays on the source's lock before the three-way merge. Each entry is

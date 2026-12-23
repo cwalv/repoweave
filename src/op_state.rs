@@ -1198,6 +1198,10 @@ pub struct Receiving {
     pub branch: String,
     pub tip: CommitId,
     pub moves: Moves,
+    /// The feature's pin, which the branch fast-forwards to with nothing
+    /// composed, where the member's checkout in the source is beyond it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<CommitId>,
 }
 
 /// How a landing moves a receiving branch.
@@ -3542,7 +3546,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (11, "8061c74fa0874ad1");
+    const PINNED_SHAPE: (u32, &str) = (11, "5e039932f1f53125");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 
@@ -3870,6 +3874,7 @@ mod tests {
                     branch: "main".into(),
                     tip: tip.clone(),
                     moves: Moves::Follows { create: false },
+                    pinned: None,
                 },
             )]),
             planned_reports: vec![LandingReport::BeyondPin {
@@ -5206,6 +5211,7 @@ mod tests {
                 moves: Moves::InPlace {
                     workspace: workspace.clone(),
                 },
+                pinned: None,
             },
         );
         take_in.journal(Intent::AdvanceInTarget {

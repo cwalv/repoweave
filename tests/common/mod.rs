@@ -1846,6 +1846,7 @@ pub fn land_plan_json(source: &std::path::Path, target: &std::path::Path, projec
         branch: git_in(dir, &["rev-parse", "--abbrev-ref", "HEAD"]),
         tip: repoweave::vcs::CommitId::parse(&git_in(dir, &["rev-parse", "HEAD"])).unwrap(),
         moves: repoweave::op_state::Moves::InCheckout,
+        pinned: None,
     };
     let mut plan = repoweave::op_state::TakeInRecord::default();
     plan.sync_from = Some(repoweave::op_state::SyncFrom::Target(branch));

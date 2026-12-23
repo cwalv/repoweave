@@ -294,7 +294,7 @@ the landing.
 | `pin` | `unpinned` | in the target's workspace, or for a branch the target declares and nothing has checked out |
 | `pin` | `none` | for a member of the workspace it runs in |
 | `pin` | `off lineage` | for a repo it would move, and for one whose recorded take-in the target no longer holds |
-| `pin` | `not on declared branch` | for a receiving branch that does not reach the target's pin, or a `dependency` or `reference` member's branch that does not reach the feature's pin |
+| `pin` | `not on declared branch` | for a receiving branch that does not reach the target's pin, a `dependency` or `reference` member's branch that does not reach the feature's pin, or a receiving branch that does not fast-forward to the pin of a member the feature adds and put back behind its checkout |
 | `pin` | `unreachable` | for a pin of the target's lock, or its upstream's as last fetched, naming `rwv fetch` |
 | `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
 | `pin` | `unmerged` | for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other, before anything moves |
@@ -566,8 +566,8 @@ rwv abort
 ```
 
 The landing writes no relock commit of the source's own. Where an `owned` or `fork` member's checkout is ahead of the pin the source's lock commits and holds commits the target's pin lacks, it prints
-`<member>: lock behind HEAD by <count> — the landing records <tip> in place of the pin <pin>`, the count spelled `1 commit` or `3 commits`,
-and the one project commit it lands records that tip; the refusals and the member changes it reports are judged against that tip too. A checkout the target's pin already reaches brings nothing to land, so its pin lands as the source committed it: a pin put back by `rwv member pin` lands as named. A `dependency` or `reference` member's pin lands as committed whatever its checkout holds, since it moves only by name; `rwv status` reports that checkout as `pin` `ahead`. That commit, where it is not a merge commit, reads:
+`<member>: lock behind the checkout by <count> — the landing records <tip> in place of the pin <pin>`, the count spelled `1 commit` or `3 commits`,
+and the one project commit it lands records that tip; the refusals and the member changes it reports are judged against that tip too. A checkout the target's pin already reaches brings nothing to land, so its pin lands as the source committed it: a pin put back by `rwv member pin` lands as named. For an `owned` or `fork` member the source adds, a pin put back by `rwv member pin <m> <rev> --commit` lands as named where the source's commits had pinned the checkout's commit, or one that contains it, before that; its receiving branch fast-forwards to the pin, and one that does not refuses as `pin` `not on declared branch`. Commits there the source's lock never pinned are recorded with what they are built on, wherever else they are held. A `dependency` or `reference` member's pin lands as committed whatever its checkout holds, since it moves only by name; `rwv status` reports that checkout as `pin` `ahead`. That commit, where it is not a merge commit, reads:
 
 ```
 lock: relock for the landing of <feature>

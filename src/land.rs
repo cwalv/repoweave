@@ -117,12 +117,14 @@ pub struct Plan {
 
 /// A receiving branch `U`, its tip as the landing read it (the newer of it
 /// and its upstream; for a branch the landing creates, where it starts), and
-/// how the landing moves it.
+/// how the landing moves it: to the member's composed checkout, or to `pinned`
+/// where the feature pins it behind that checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receiving {
     pub branch: RawRefName,
     pub tip: CommitId,
     pub moves: Moves,
+    pub pinned: Option<CommitId>,
 }
 
 /// A source checkout whose commit descends from the pin `W`'s lock commits
@@ -682,46 +684,67 @@ impl Sides {
     }
 
     /// The checkouts the landing records over `W`'s committed pins: an
-    /// `owned` or `fork` member's, where it holds commits `T`'s pin lacks.
-    /// A checkout `T`'s pin already reaches brings nothing, and a
-    /// `dependency` or `reference` member's pin moves only by name.
+    /// `owned` or `fork` member's, where it holds commits `T`'s pin lacks,
+    /// or, for a member `T` does not list, commits beyond every pin `W` moved
+    /// it off by name to reach the one it commits. Any other checkout brings
+    /// nothing, and a `dependency` or `reference` member's pin moves only by
+    /// name.
     fn relocks(
         &self,
         views: &crate::views::Views,
         ahead: &[CheckoutAhead],
         source_root: &Path,
-    ) -> Vec<Relock> {
-        ahead
-            .iter()
-            .filter_map(|ahead| {
-                let entry = self.ours.get_entry(&ahead.repo)?;
-                if !matches!(entry.role, Role::Owned | Role::Fork) {
-                    return None;
-                }
-                let vcs = vcs_for(entry.vcs_type);
-                let dir = source_root.join(ahead.repo.as_path());
-                let brought = self.their_pin(&ahead.repo).is_none_or(|theirs| {
-                    !views
-                        .store_handle(&*vcs, &dir)
-                        .and_then(|store| store.history().is_ancestor(&ahead.checkout, &theirs))
-                        .unwrap_or(false)
-                });
-                brought.then(|| Relock {
-                    repo: ahead.repo.clone(),
-                    was: ahead.pin.clone(),
-                    now: ahead.checkout.clone(),
-                    commits: views
-                        .store_handle(&*vcs, &dir)
-                        .and_then(|store| {
-                            store
-                                .history()
-                                .commits(&Range::beyond(&ahead.checkout, &ahead.pin))
-                        })
-                        .map(|commits| commits.len())
-                        .ok(),
-                })
-            })
-            .collect()
+        records: &Path,
+        feature: &Range,
+    ) -> anyhow::Result<Vec<Relock>> {
+        let mut relocks = Vec::new();
+        for ahead in ahead {
+            let Some(entry) = self
+                .ours
+                .get_entry(&ahead.repo)
+                .filter(|entry| matches!(entry.role, Role::Owned | Role::Fork))
+            else {
+                continue;
+            };
+            let settled = match self.their_pin(&ahead.repo) {
+                Some(theirs) => vec![theirs],
+                None if self.theirs.get_entry(&ahead.repo).is_some() => Vec::new(),
+                None => crate::repin::moved_off(
+                    project_vcs().as_ref(),
+                    views,
+                    records,
+                    feature,
+                    &ahead.repo,
+                    &ahead.pin,
+                )?,
+            };
+            let vcs = vcs_for(entry.vcs_type);
+            let dir = source_root.join(ahead.repo.as_path());
+            let reached = |pin: &CommitId| {
+                views
+                    .store_handle(&*vcs, &dir)
+                    .and_then(|store| store.history().is_ancestor(&ahead.checkout, pin))
+                    .unwrap_or(false)
+            };
+            if settled.iter().any(reached) {
+                continue;
+            }
+            relocks.push(Relock {
+                repo: ahead.repo.clone(),
+                was: ahead.pin.clone(),
+                now: ahead.checkout.clone(),
+                commits: views
+                    .store_handle(&*vcs, &dir)
+                    .and_then(|store| {
+                        store
+                            .history()
+                            .commits(&Range::beyond(&ahead.checkout, &ahead.pin))
+                    })
+                    .map(|commits| commits.len())
+                    .ok(),
+            });
+        }
+        Ok(relocks)
     }
 
     fn their_pin(&self, path: &RepoPath) -> Option<CommitId> {
@@ -956,7 +979,13 @@ pub fn judge(
                 .judge(vcs),
         );
     }
-    let relocks = sides.relocks(views, source.ahead, source_root);
+    let relocks = sides.relocks(
+        views,
+        source.ahead,
+        source_root,
+        &dir,
+        &Range::beyond(&head, &landing.target_tip),
+    )?;
     for relock in &relocks {
         sides
             .relocked
@@ -1795,6 +1824,7 @@ fn plan_added_member(
                 branch: receiving,
                 tip: pin,
                 moves: Moves::Enters,
+                pinned: None,
             },
         );
         return Ok(true);
@@ -2050,7 +2080,9 @@ struct Judging<'a> {
 /// Judge one `owned` or `fork` member and plan it: its receiving branch
 /// (created where it exists nowhere), whether it follows that branch or is
 /// composed onto it, the lineage rule when it moves, whether `U` reaches
-/// `T`'s pin, and where `U` moves.
+/// `T`'s pin, and where `U` moves. A member `T` does not list is judged at
+/// `W`'s pin: where its checkout is beyond that, `U` fast-forwards to the pin
+/// or the landing refuses.
 fn judge_member(
     views: &crate::views::Views,
     judging: &Judging<'_>,
@@ -2090,7 +2122,14 @@ fn judge_member(
         .map(|e| e.branch.local_counterpart().as_str().to_owned())
         .filter(|was| was != receiving.as_str());
     let declared_changed = declared_was.is_some();
-    let head = views.head(vcs, dir)?.id().clone();
+    let checkout = views.head(vcs, dir)?.id().clone();
+    let pinned = match their_entry {
+        Some(_) => None,
+        None => sides
+            .our_pin(path)
+            .filter(|pin| *pin != checkout && holds_pin(vcs, views, dir, pin.as_str())),
+    };
+    let head = pinned.clone().unwrap_or(checkout);
     let pin = pin_of(sides.their_lock.as_ref(), path);
     let store = views.store_handle(vcs, dir)?;
     let history = store.history();
@@ -2227,6 +2266,20 @@ fn judge_member(
             head: &head,
             onto: &tip,
         };
+        if pinned.is_some() && !composing.fast_forwards(views)? {
+            report.add(
+                scoped(State::PinNotOnDeclaredBranch)
+                    .subject(format!(
+                        "this feature pins {}, behind its checkout, and '{receiving}' ({}) does \
+                         not fast-forward to it",
+                        head.short(),
+                        tip.short()
+                    ))
+                    .only_forms(&[Form::C25, Form::C11SetBranch])
+                    .judge(vcs),
+            );
+            return Ok(());
+        }
         if let Composed::By(how, merged) = composing.judge(views, scoped, true, report)? {
             if how == Integration::Merge {
                 plan.merged.insert(RepoKey::Member(path.clone()));
@@ -2270,6 +2323,7 @@ fn judge_member(
             branch: receiving,
             tip,
             moves,
+            pinned,
         },
     );
     Ok(())
@@ -2433,6 +2487,21 @@ enum Composed {
 }
 
 impl Composing<'_> {
+    fn fast_forwards(&self, views: &crate::views::Views) -> Result<bool, VcsError> {
+        let store = views.store_handle(self.vcs, self.dir)?;
+        let history = store.history();
+        Ok(history.is_ancestor(self.head, self.onto)?
+            || history.is_ancestor(self.onto, self.head)?
+                && history
+                    .commits(&Range {
+                        to: vec![self.head.clone()],
+                        first_parent: true,
+                        ..Range::default()
+                    })?
+                    .iter()
+                    .any(|c| c.id == *self.onto))
+    }
+
     /// Judge how the repo lands by the history setting, adding its refusal
     /// where the setting is unset, contradicted, or `ff-only` and the landing
     /// is no fast-forward.
@@ -2457,25 +2526,13 @@ impl Composing<'_> {
             report.add(judged);
             return Ok(Composed::FastForward);
         }
-        let store = views.store_handle(vcs, dir)?;
-        let history = store.history();
-        if history.is_ancestor(head, onto)? {
+        if self.fast_forwards(views)? {
             return Ok(Composed::FastForward);
         }
-        let contained = history.is_ancestor(onto, head)?;
-        let on_first_parents = || -> Result<bool, VcsError> {
-            Ok(history
-                .commits(&Range {
-                    to: vec![head.clone()],
-                    first_parent: true,
-                    ..Range::default()
-                })?
-                .iter()
-                .any(|c| c.id == *onto))
-        };
-        if contained && on_first_parents()? {
-            return Ok(Composed::FastForward);
-        }
+        let contained = views
+            .store_handle(vcs, dir)?
+            .history()
+            .is_ancestor(onto, head)?;
         let history =
             match crate::set_history::governing(recorded, one_run, member, &scoped, vcs, views) {
                 Ok(history) => history,

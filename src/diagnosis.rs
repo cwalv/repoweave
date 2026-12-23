@@ -2239,9 +2239,10 @@ impl State {
                     ),
                     When(
                         "land",
-                        "for a receiving branch that does not reach the target's pin, or a \
+                        "for a receiving branch that does not reach the target's pin, a \
                          `dependency` or `reference` member's branch that does not reach the \
-                         feature's pin",
+                         feature's pin, or a receiving branch that does not fast-forward to the \
+                         pin of a member the feature adds and put back behind its checkout",
                     ),
                     Meets(&["update", "status"], "report it"),
                 ],

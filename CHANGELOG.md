@@ -21,6 +21,16 @@ A `record-drift` or `working-tree-drift` finding carries `moved`: the commit the
 files stand at (`from`), the branch's tip (`to`) and how many commits the tip is
 ahead (`ahead`), or `null` where the branch did not move under the checkout.
 
+### Fixed: a pin put back by name lands for a member the feature adds
+
+`rwv land` recorded a member the feature adds at its checkout even where
+`rwv member pin <m> <rev> --commit` had put the pin back behind it, and moved
+the member's declared branch to that checkout too. The pin now lands at `<rev>`
+where the feature had pinned the checkout's commits before, and the declared
+branch fast-forwards to `<rev>`; one that has diverged from it refuses as `pin`
+`not on declared branch`. Work the feature never locked is still recorded. The
+operation record's receiving branches carry the pin, in record schema 11.
+
 ### Fixed: a checkout whose status cannot be read is no longer called dirty edits
 
 `rwv land` over a checkout it could not read (a clone marked bare, an index

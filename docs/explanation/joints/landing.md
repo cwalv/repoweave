@@ -40,8 +40,8 @@ The feature's lock is what lands, with one addition: a checkout holding work
 that was never locked. Where an `owned` or `fork` member's checkout is ahead of
 the pin the feature's lock commits, and holds commits the target's pin lacks,
 the landing records that checkout in place of the committed pin, printing
-`<member>: lock behind HEAD by <n> commits — the landing records <tip> in place
-of the pin <pin>`. Every judgment the landing makes reads that tip: the member
+`<member>: lock behind the checkout by <n> commits — the landing records <tip>
+in place of the pin <pin>`. Every judgment the landing makes reads that tip: the member
 changes it refuses or reports, the lineage rule, and the lock it commits, so
 what the refusal shows, what `--allow-member-change` consents to and what lands
 are one pin.
@@ -50,8 +50,20 @@ A checkout the target's pin already reaches brings nothing to land, and its pin
 lands as the feature committed it. So a pin put back by name, with
 `rwv member pin <m> <rev> --commit`, lands at `<rev>` while the checkout stays at
 its branch's tip; where `<rev>` is behind the target's pin, that is a backward
-pin the landing names. A `dependency` or `reference` member's pin lands as the
-feature committed it whatever its checkout holds: it moves only by name or by
+pin the landing names.
+
+A member the feature adds has no pin in the target to compare with, so the
+feature's own commits say which commits were put back. `rwv member pin` records
+the pin it moves the member off; where that pin holds everything the checkout
+does, the operator had locked those commits and took them out by name, and the
+new pin lands. The checkout is then not composed: the receiving branch
+fast-forwards to the pin, or, where it has diverged from it, the landing refuses
+(`pin` `not on declared branch`). A commit the lock never pinned is work nobody
+has decided about, so it is recorded, together with what it is built on. Which
+branches or remotes also hold the commits decides nothing: work pushed for
+review is still this feature's work.
+
+A `dependency` or `reference` member's pin lands as the feature committed it whatever its checkout holds: it moves only by name or by
 `rwv update --remote`. The landing prints nothing for such a checkout;
 `rwv status` and `rwv doctor` report it as `pin` `ahead`, and `rwv lock --commit`
 records it.

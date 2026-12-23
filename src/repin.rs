@@ -9,6 +9,9 @@ use std::path::Path;
 
 pub(crate) const KEY: &str = "Rwv-Repin";
 
+/// The verb a record of `rwv member pin` names.
+pub(crate) const MEMBER_PIN: &str = "member pin";
+
 const NO_PIN: &str = "none";
 
 /// Whether a lock commit re-pins members by name.
@@ -358,6 +361,34 @@ pub(crate) fn recorded(
         .flat_map(|info| info.annotation_values(KEY))
         .filter_map(Repin::parse)
         .collect())
+}
+
+/// The pins `rwv member pin` moved `member` off, one after another, to reach
+/// `pin`, newest first, as the commits of `range` record them.
+pub(crate) fn moved_off(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    range: &Range,
+    member: &RepoPath,
+    pin: &CommitId,
+) -> Result<Vec<CommitId>, VcsError> {
+    let mut reached = pin.clone();
+    let mut off = Vec::new();
+    for commit in views.store_handle(vcs, dir)?.history().commits(range)? {
+        let from = commit
+            .annotation_values(KEY)
+            .filter_map(Repin::parse)
+            .find(|repin| {
+                repin.member == *member && repin.to == reached && repin.verb == MEMBER_PIN
+            })
+            .and_then(|repin| repin.from);
+        if let Some(from) = from {
+            reached = from.clone();
+            off.push(from);
+        }
+    }
+    Ok(off)
 }
 
 /// A copy of the replayed `commit` on `parent` whose `rwv.lock` is `lock`,
