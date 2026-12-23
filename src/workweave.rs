@@ -2989,7 +2989,8 @@ fn record_forked_at(
 }
 
 /// What the parent holds uncommitted, which the new workweave does not carry:
-/// it starts from commits.
+/// it starts from commits. A checkout that does not read is named too, since
+/// it may hold some.
 fn parent_leftovers(
     project_vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -2998,24 +2999,29 @@ fn parent_leftovers(
     source_project: &Path,
     manifest: &Manifest,
 ) -> Vec<String> {
-    let mut held: Vec<String> = Vec::new();
-    for name in views
-        .checkout(project_vcs, source_project)
-        .map(|view| view.reported_paths())
-        .unwrap_or_default()
-    {
-        held.push(format!("{}/{name}", project_rel_path(project)));
-    }
+    let unread = |path: &dyn std::fmt::Display, e: VcsError| {
+        format!("{path} (what it holds could not be read: {e:#})")
+    };
+    let project_path = project_rel_path(project);
+    let mut held: Vec<String> = match views.checkout(project_vcs, source_project) {
+        Ok(seen) => seen
+            .reported()
+            .map(|edit| format!("{project_path}/{}", edit.path))
+            .collect(),
+        Err(e) => vec![unread(&project_path, e)],
+    };
     for (path, entry) in manifest.iter_entries() {
         let vcs = vcs_for(entry.vcs_type);
         let dir = source_root.join(path.as_path());
-        if views.handle(vcs.as_ref(), &dir).is_ok()
-            && views
-                .checkout(vcs.as_ref(), &dir)
-                .map(|view| view.reports_edits())
-                .unwrap_or(false)
-        {
-            held.push(format!("{path} (uncommitted changes)"));
+        if views.handle(vcs.as_ref(), &dir).is_err() {
+            continue;
+        }
+        match views.checkout(vcs.as_ref(), &dir) {
+            Ok(seen) if seen.reports_edits() => {
+                held.push(format!("{path} (uncommitted changes)"));
+            }
+            Ok(_) => {}
+            Err(e) => held.push(unread(path, e)),
         }
     }
     held

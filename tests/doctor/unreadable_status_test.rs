@@ -297,6 +297,20 @@ fn sync_reset_to_target_over_a_checkout_that_does_not_read_moves_nothing() {
     }
 }
 
+#[test]
+fn workweave_create_says_a_parent_checkout_did_not_read() {
+    let tmp = common::tempdir().unwrap();
+    let weave = weave_with_a_seat(tmp.path());
+    status_no_longer_reads(&weave.clone);
+
+    let (_, said) = all_said(&weave.primary, &["workweave", "create", "second"]);
+
+    assert!(
+        said.contains(&format!("{MEMBER} (what it holds could not be read")),
+        "{said}"
+    );
+}
+
 /// `rwv doctor --fix` refreshes only what a manifest lists, so a checkout no
 /// manifest lists is offered the set-aside, which runs there.
 #[test]
