@@ -148,6 +148,7 @@ impl Session {
         if !dir.join(".jj").exists() {
             let at_home = load(&settings, &home)?;
             let repo = at_home.load_at_head().block_on().or_failed("open jj's store")?;
+            let repo = forget_gone(repo, &name)?;
             Workspace::init_workspace_with_existing_repo(
                 dir,
                 &home.join(".jj").join("repo"),
@@ -634,6 +635,29 @@ fn hide(repo: &mut jj_lib::repo::MutableRepo, left: &JjId) {
     if !held {
         repo.remove_head(left);
     }
+}
+
+/// `repo` without a workspace `name` left by a worktree git removed: jj-lib
+/// panics on making a workspace of a name it holds.
+fn forget_gone(
+    repo: Arc<ReadonlyRepo>,
+    name: &WorkspaceName,
+) -> Result<Arc<ReadonlyRepo>, VcsError> {
+    if repo.view().get_wc_commit_id(name).is_none() {
+        return Ok(repo);
+    }
+    let mut tx = repo.start_transaction();
+    tx.repo_mut()
+        .remove_workspace(name)
+        .block_on()
+        .or_failed("forget a gone workspace")?;
+    tx.repo_mut()
+        .rebase_descendants()
+        .block_on()
+        .or_failed("forget a gone workspace")?;
+    tx.commit("rwv: forget a gone checkout")
+        .block_on()
+        .or_failed("forget a gone workspace")
 }
 
 fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, VcsError> {
