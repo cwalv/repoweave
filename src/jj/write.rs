@@ -764,9 +764,7 @@ impl Session {
         if !note.concerns_jj() || !has_jj(hold) {
             return Ok(());
         }
-        let Some(home) = hold.home() else {
-            return Ok(());
-        };
+        let home = hold.home().expect("a store of jj's has a checkout");
         let session = Self::of_store(home)?;
         let mut afters = Vec::new();
         let there = |was: &&(&super::pending::Was, &CheckoutChange)| was.0.dir.exists();

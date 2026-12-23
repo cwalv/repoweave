@@ -1,5 +1,6 @@
 use super::engine::{jj_id, rwv_id, Session, Settle};
 use super::write::Said;
+use super::write_tests::meanwhile;
 use crate::vcs::{CommitId, On, VcsError};
 use futures::StreamExt as _;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
@@ -587,6 +588,8 @@ fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
         assert_eq!(repo.git_status(), "", "{point}");
         let name = "a_repair_killed_at_any_point_is_finished_by_the_next_open";
         Opening::held_at(point, &repo, name).kill();
+        let note = repo.dir.join(".git/rwv-store-writing");
+        assert!(note.exists(), "{point}");
         assert_eq!(
             repo.read("f.lfs").starts_with(b"pointer "),
             point != "repair-index-told"
@@ -594,8 +597,42 @@ fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
 
         Session::open(&repo.dir).unwrap();
 
+        assert!(!note.exists(), "{point}");
+        assert!(!repo.dir.join(".jj/rwv-repaired").exists(), "{point}");
         repo.assert_holds("two");
         assert_eq!(repo.users_jj().st(), [""; 0], "{point}");
+    }
+}
+
+#[test]
+fn a_repair_whose_filter_or_write_fails_changes_nothing_and_is_made_by_the_next_open() {
+    for fails_at in ["filter", "repair-file-replaced", "repair-index-told"] {
+        let repo = Repo::new(&[], ATTRIBUTES);
+        repo.go(&repo.one);
+        repo.users_jj().new_on(&repo.two);
+        let stands = || {
+            let mut all: Vec<Vec<u8>> = files("").iter().map(|(name, _)| repo.read(name)).collect();
+            all.push(repo.read(".git/index"));
+            all.push(repo.read(".jj/working_copy/tree_state"));
+            all.push(git(&repo.dir, &["for-each-ref"]).into_bytes());
+            all
+        };
+        let before = stands();
+        match fails_at {
+            "filter" => repo.break_the_filter(true),
+            step => meanwhile(step, || Err(super::failed("repair", "a test fails it"))),
+        }
+
+        assert!(Session::open(&repo.dir).is_err(), "{fails_at}");
+
+        assert!(stands() == before, "{fails_at} left something written");
+        assert!(!repo.dir.join(".git/rwv-store-writing").exists());
+        if fails_at == "filter" {
+            repo.break_the_filter(false);
+        }
+        Session::open(&repo.dir).unwrap();
+        repo.assert_holds("two");
+        assert_eq!(repo.users_jj().st(), [""; 0], "{fails_at}");
     }
 }
 
