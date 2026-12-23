@@ -5684,6 +5684,9 @@ impl Judged {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     lines: Vec<Judged>,
+    /// Each checkout that did not read, and why: it is judged on no axis, and
+    /// the verb refuses with it.
+    unread: Vec<String>,
     notes: Vec<String>,
     /// Lines a joining choice's command carries beyond those its judged
     /// repos offer: the flags the refused run was already given.
@@ -5717,7 +5720,22 @@ impl Report {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
+        self.lines.is_empty() && self.unread.is_empty()
+    }
+
+    /// Refuse over the checkout of `repo`, in the workspace `elsewhere` where
+    /// that is not the one the verb runs in, which did not read for `why`.
+    pub fn add_unread(
+        &mut self,
+        repo: impl fmt::Display,
+        elsewhere: Option<&Path>,
+        why: impl fmt::Display,
+    ) {
+        let at = elsewhere.map_or_else(String::new, |at| format!(" in {}", at.display()));
+        let line = format!("{repo}{at}: its checkout could not be read: {why:#}");
+        if !self.unread.contains(&line) {
+            self.unread.push(line);
+        }
     }
 
     /// Every line as a fact alone: where a stopped operation holds the
@@ -5740,6 +5758,7 @@ impl Report {
                 .into_iter()
                 .map(|line| line.for_project(project))
                 .collect(),
+            unread: self.unread,
             notes: self.notes,
             joined_also: self.joined_also,
         }
@@ -5812,6 +5831,7 @@ impl Report {
                 for judged in report.lines {
                     self.add(judged);
                 }
+                self.unread.extend(report.unread);
                 self.notes.extend(report.notes);
                 for line in report.joined_also {
                     self.join_also(line);
@@ -5841,6 +5861,15 @@ impl Report {
             }
         }
         kinds
+    }
+
+    /// What `rwv explain` serves for this report: each axis judged, then the
+    /// refusal of what did not read.
+    pub fn routes(&self) -> Vec<String> {
+        let unread = (!self.unread.is_empty())
+            .then(|| crate::refusal::RefusalKind::UnreadableStatus.token());
+        let judged = self.kinds().into_iter().map(|kind| kind.token());
+        judged.chain(unread).collect()
     }
 
     /// Lines grouped by repo in the order repos were judged, each repo's
@@ -5903,6 +5932,9 @@ impl Report {
                 out.push_str(&format!("    {detail}\n"));
             }
         }
+        for unread in &self.unread {
+            out.push_str(&format!("{prefix}{unread}\n"));
+        }
         for note in &self.notes {
             out.push_str(&format!("{note}\n"));
         }
@@ -5939,8 +5971,8 @@ impl Report {
         };
         let mut out = self.body(&prefix);
         out.push('\n');
-        for kind in self.kinds() {
-            out.push_str(&format!("rwv explain {}\n", kind.token()));
+        for route in self.routes() {
+            out.push_str(&format!("rwv explain {route}\n"));
         }
         out
     }
@@ -5955,8 +5987,8 @@ impl Report {
         };
         let mut out = self.body_listing(&prefix, false);
         out.push('\n');
-        for kind in self.kinds() {
-            out.push_str(&format!("rwv explain {}\n", kind.token()));
+        for route in self.routes() {
+            out.push_str(&format!("rwv explain {route}\n"));
         }
         out
     }

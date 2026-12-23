@@ -591,7 +591,7 @@ fn ref_name_kind(e: &crate::naming::RefNameError) -> Option<RefusalKind> {
 /// judged, else the one kind it carries, else none.
 pub fn routes(err: &anyhow::Error) -> Vec<String> {
     match crate::diagnosis::report_of(err) {
-        Some(report) => report.kinds().into_iter().map(|k| k.token()).collect(),
+        Some(report) => report.routes(),
         None => kind_of(err).map(RefusalKind::token).into_iter().collect(),
     }
 }
@@ -703,7 +703,7 @@ pub fn report(
     project: Option<&crate::manifest::ProjectName>,
 ) {
     if let Some(report) = spelled_report(err, project) {
-        if output.is_json() && !crate::stdout::written() {
+        if output.is_json() && !crate::stdout::written() && !report.lines().is_empty() {
             let envelope = crate::diagnosis::RefusalJsonOutput {
                 schema: crate::diagnosis::REFUSAL_SCHEMA_URL.to_owned(),
                 refused: report.output(),

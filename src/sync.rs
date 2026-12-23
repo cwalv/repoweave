@@ -1617,8 +1617,13 @@ fn manifest_repo_failure_message(
                      conflict to edit, and `rwv status` shows what the VCS said\n"
                 );
             }
+            if conflict.files.is_empty() {
+                return format!(
+                    "  {checkout}: no file there is in conflict; do what its line above says\n"
+                );
+            }
             match conflict.op {
-                ConflictOp::Rebase if !conflict.files.is_empty() => format!(
+                ConflictOp::Rebase => format!(
                     "  edit {} in {checkout}, then mark them resolved:\n    {}\n",
                     conflict.files.join(", "),
                     crate::vcs::spelled(
@@ -1654,6 +1659,17 @@ fn manifest_repo_failure_message(
              \n\
              Resume, which finishes the interrupted write{s} (repos already composed are left as \
              they are):\n\
+               {resume}\n\
+             \n\
+             If you'd rather roll everything back: `{abort}`."
+        );
+    }
+    if conflicts.iter().all(|conflict| conflict.files.is_empty()) {
+        return format!(
+            "{verb} stopped in {many} with no file in conflict (see per-repo lines above).\n\
+             \n\
+             {steps}\
+             then resume (repos already composed are left as they are):\n\
                {resume}\n\
              \n\
              If you'd rather roll everything back: `{abort}`."
@@ -4315,6 +4331,9 @@ fn judge_source_relations(
     verb: &'static str,
     report: &mut Report,
 ) {
+    for (repo_path, why) in &class.unopened {
+        report.add_unread(repo_path, None, why);
+    }
     for (repo_path, raw, vcs_type) in &class.unresolvable {
         let dir = root.join(repo_path.as_path());
         let vcs = vcs_for(*vcs_type);
@@ -4409,6 +4428,7 @@ pub(crate) fn judge_source_pins(
     class
         .unresolvable
         .retain(|(path, _, _)| !named.contains(path));
+    class.unopened.retain(|(path, _)| !named.contains(path));
     judge_source_relations(views, &class, root, &source.manifest, verb, report);
 }
 
@@ -4416,6 +4436,9 @@ pub(crate) fn judge_source_pins(
 /// that this clone lacks: the landing would compose against it or leave it
 /// pinned, so it refuses (`pin` unreachable).
 fn judge_unreachable_target_pins(class: &LockClassification, root: &Path, report: &mut Report) {
+    for (repo_path, why) in &class.unopened {
+        report.add_unread(repo_path, Some(root), why);
+    }
     for (repo_path, raw, vcs_type) in &class.unresolvable {
         let dir = root.join(repo_path.as_path());
         let vcs = vcs_for(*vcs_type);
@@ -6424,7 +6447,8 @@ pub(crate) struct JudgedCheckout {
 /// Judge the checkout's edits on what a drift refresh would leave: shared-ref drift
 /// is classified first, so a path drift explains is neither refused as an
 /// edit nor listed under the choice that commits edits. A checkout stopped
-/// in an operation, or one whose reading fails, is judged on all its dirt.
+/// in an operation is judged on all its dirt, and one that does not read
+/// refuses the landing for that.
 /// `keep` narrows the dirt judged, as the source's project repo does for its
 /// lock. Without `drifted` no drift is read, and every difference is judged
 /// an edit: a judgment that can only end in a refusal reports drift as the
@@ -6439,9 +6463,15 @@ fn judge_edits_beside_drift(
     report: &mut Report,
     drifted: Option<&mut Vec<DriftedCheckout>>,
 ) {
+    let tracked = match views.checkout(&*vcs, &at.dir) {
+        Ok(view) => view.tracked_paths(),
+        Err(e) => {
+            report.add_unread(&at.repo, at.elsewhere.as_deref(), e);
+            return;
+        }
+    };
     let reading = match crate::check::read_drift(vcs.as_ref(), views, &at.dir) {
         Ok(reading) => reading,
-        Err(_) if !views.handle(&*vcs, &at.dir).is_ok() => crate::check::DriftReading::default(),
         Err(e) => {
             let mut judging =
                 crate::diagnosis::drift_unread(vcs.as_ref(), views, &at.repo, &at.dir, &e);
@@ -6452,7 +6482,7 @@ fn judge_edits_beside_drift(
             return;
         }
     };
-    let edits: Vec<String> = keep(tracked_or_unreadable(vcs.as_ref(), views, &at.dir))
+    let edits: Vec<String> = keep(tracked)
         .into_iter()
         .filter(|file| !reading.refreshes(file))
         .collect();
@@ -6614,13 +6644,23 @@ fn settle_drift(
     Ok(reports)
 }
 
-/// A repo's tracked dirt, or a status that could not be read standing in as
-/// dirt, so the scan fails closed rather than moving over an unknown state.
-fn tracked_or_unreadable(vcs: &dyn Vcs, views: &crate::views::Views, repo: &Path) -> Vec<String> {
-    views
+/// The tracked dirt of the checkout of `label` at `repo`, refused where it
+/// does not read, so nothing moves over an unknown state.
+fn tracked_dirt(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    label: impl std::fmt::Display,
+    repo: &Path,
+) -> anyhow::Result<Vec<String>> {
+    let mut report = Report::default();
+    let tracked = views
         .checkout(vcs, repo)
         .map(|view| view.tracked_paths())
-        .unwrap_or_else(|_| vec!["(status unreadable)".to_string()])
+        .unwrap_or_else(|e| {
+            report.add_unread(label, None, e);
+            Vec::new()
+        });
+    report.into_result().map(|()| tracked)
 }
 
 /// [`crate::diagnosis::judge_edits`] into `report`, the repo named in the
@@ -6754,6 +6794,35 @@ struct RepoRelation {
 struct LockClassification {
     relations: Vec<RepoRelation>,
     unresolvable: Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
+    /// Checkouts that did not open, and why: nothing says where they stand.
+    unopened: Vec<(RepoPath, String)>,
+}
+
+/// `unresolvable` less the entries of the checkouts under `root` that did not
+/// open, whose pins were not looked for, and each of those with why.
+#[allow(clippy::type_complexity)]
+fn apart_from_unopened(
+    views: &crate::views::Views,
+    root: &Path,
+    unresolvable: Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
+) -> (
+    Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
+    Vec<(RepoPath, String)>,
+) {
+    let mut unopened = Vec::new();
+    let looked_for = unresolvable
+        .into_iter()
+        .filter(|(repo, _, vcs_type)| {
+            match views.handle(&*vcs_for(*vcs_type), &root.join(repo.as_path())) {
+                Ok(_) => true,
+                Err(e) => {
+                    unopened.push((repo.clone(), format!("{e:#}")));
+                    false
+                }
+            }
+        })
+        .collect();
+    (looked_for, unopened)
 }
 
 /// Classify every manifest repo's committed lock SHA against its on-disk HEAD.
@@ -6772,11 +6841,16 @@ fn classify_lock_relations(
     resolved_lock: Option<&crate::manifest::ResolvedLockFile>,
     unresolvable: Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
 ) -> LockClassification {
+    let (unresolvable, mut unopened) = apart_from_unopened(views, workspace_dir, unresolvable);
     let mut out = Vec::new();
     for (repo_path, entry) in manifest.iter_entries() {
         let vcs = vcs_for(entry.vcs_type);
         let repo_abs = workspace_dir.join(repo_path.as_path());
-        if !repo_abs.exists() {
+        if !repo_abs.exists() || unopened.iter().any(|(path, _)| path == repo_path) {
+            continue;
+        }
+        if let Err(e) = views.handle(&*vcs, &repo_abs) {
+            unopened.push((repo_path.clone(), format!("{e:#}")));
             continue;
         }
         let tip = views.head(&*vcs, &repo_abs).ok();
@@ -6800,6 +6874,7 @@ fn classify_lock_relations(
     LockClassification {
         relations: out,
         unresolvable,
+        unopened,
     }
 }
 
@@ -7874,10 +7949,15 @@ fn pin_source_snapshot(
             Some(&source_lock),
             source_lock_unresolvable,
         )),
-        ClassifySource::Refs => Some(LockClassification {
-            relations: Vec::new(),
-            unresolvable: source_lock_unresolvable,
-        }),
+        ClassifySource::Refs => {
+            let (unresolvable, unopened) =
+                apart_from_unopened(views, source_workspace_root, source_lock_unresolvable);
+            Some(LockClassification {
+                relations: Vec::new(),
+                unresolvable,
+                unopened,
+            })
+        }
     };
 
     let source_tips = match &source_class {
@@ -15201,7 +15281,7 @@ fn ff_advance_repo(
     // doesn't: a fast-forward only clobbers an untracked path that collides
     // with one the incoming tree writes, and `views.bring_to` below
     // catches that collision natively and re-mints it as a named refusal.
-    let tracked = tracked_or_unreadable(vcs, views, target_repo);
+    let tracked = tracked_dirt(vcs, views, &label, target_repo)?;
     let mut edits = Report::default();
     judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
     edits.into_result()?;
@@ -15253,7 +15333,7 @@ fn ff_advance_repo(
     );
     crate::test_pause::point("target-fast-forwarded");
     if let Err(VcsError::Refused { .. }) = &advanced {
-        let tracked = tracked_or_unreadable(vcs, views, target_repo);
+        let tracked = tracked_dirt(vcs, views, &label, target_repo)?;
         let mut edits = Report::default();
         judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
         edits.into_result()?;
@@ -17105,6 +17185,33 @@ mod tests {
             "must NOT hardcode a workspace to sync from: {msg}"
         );
         assert_resolution_first_abort_last(&msg);
+    }
+
+    /// A continue refused where the operator had resolved every file, over a
+    /// line of the plan only the VCS runs.
+    #[test]
+    fn manifest_repo_failure_message_with_no_file_in_conflict_offers_no_file_to_edit() {
+        let vcs = git_vcs();
+        let msg = manifest_repo_failure_message(
+            OpVerb::Land,
+            Path::new("/ws"),
+            &[ConflictedRepo {
+                vcs: vcs.as_ref(),
+                checkout: PathBuf::from("/ws/github/o/lib"),
+                op: ConflictOp::Rebase,
+                files: Vec::new(),
+                interrupted: false,
+            }],
+        );
+        assert!(!msg.contains("hit conflicts"), "{msg}");
+        assert!(!msg.contains(" add "), "{msg}");
+        assert!(!msg.contains("<files>"), "{msg}");
+        assert!(
+            msg.contains("/ws/github/o/lib: no file there is in conflict"),
+            "{msg}"
+        );
+        assert!(msg.contains("rwv land --continue"), "{msg}");
+        assert!(msg.contains("rwv abort"), "{msg}");
     }
 
     // Site 1 — NO live conflict (e.g. fetch/head-unreadable failures): the

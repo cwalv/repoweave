@@ -300,7 +300,8 @@ pub struct RepoStatus {
     pub relation: LockRelation,
     pub mid_op: Option<MidOperation>,
     /// The checkout's uncommitted files, counted; all zero for a clean
-    /// checkout or one not on disk. Ignored files are not counted, nor are
+    /// checkout, or one not on disk or that could not be read (`unread`).
+    /// Ignored files are not counted, nor are
     /// those left behind when its branch moved (`holds`, `moved`).
     pub edits: EditCounts,
     pub role: Role,
@@ -654,6 +655,47 @@ pub fn run_status(
                 continue;
             }
 
+            if let Err(e) = views
+                .checkout(&*vcs, &repo_abs)
+                .map_err(anyhow::Error::from)
+            {
+                eprintln!("rwv status: {repo_path}: could not judge its alignment: {e:#}");
+                unread.push(UnreadReading::new(repo_path, Reading::MemberAlignment, &e));
+                let tip = views.named_head(&*vcs, &repo_abs).ok();
+                let pin = lock
+                    .as_ref()
+                    .and_then(|(_, resolved)| resolved.get_entry(repo_path))
+                    .map(|e| e.version.clone());
+                entries.push(RepoStatus {
+                    path: repo_path.to_string(),
+                    branch: checkout_branch(vcs.as_ref(), views, &repo_abs),
+                    relation: match &tip {
+                        Some(_) => compute_relation(vcs.as_ref(), views, &repo_abs, &tip, &pin),
+                        None => LockRelation::Unknown,
+                    },
+                    tip: tip.map(|r| r.display_str().to_owned()),
+                    lock_sha: pin.map(|r| r.display_str().to_owned()).or_else(|| {
+                        let (raw, _) = lock.as_ref()?;
+                        Some(raw.get_entry(repo_path)?.version.as_str().to_owned())
+                    }),
+                    mid_op: None,
+                    edits: EditCounts::default(),
+                    role: entry.role,
+                    url: entry.url.to_string(),
+                    project: pname.clone(),
+                    absolute_path: WirePath::of(&repo_abs),
+                    parent: recorded_parent.as_ref().map(|parent_path| ParentInfo {
+                        path: WirePath::of(parent_path),
+                        tip: parent_tip(
+                            &*vcs,
+                            views,
+                            &repo_abs,
+                            &parent_path.join(repo_path.as_path()),
+                        ),
+                    }),
+                });
+                continue;
+            }
             let set_back = crate::vcs::carry_holds(&*vcs, views, &repo_abs);
             let mid_operation = views.mid_operation(&*vcs, &repo_abs).is_some();
             let drift = (!mid_operation && !set_back)

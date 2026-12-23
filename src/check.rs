@@ -4669,7 +4669,10 @@ fn copy_of_another(
                 .map(|view| view.reported_paths())
             {
                 Ok(paths) => held.extend(paths),
-                Err(_) => held.push(format!("{} (status unreadable)", here.display())),
+                Err(e) => held.push(format!(
+                    "{} (its status could not be read: {e:#})",
+                    here.display()
+                )),
             }
         }
         let Ok(entries) = std::fs::read_dir(&here) else {

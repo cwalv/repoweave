@@ -761,7 +761,7 @@ fn a_dirty_repo_outranks_an_unreadable_one_in_the_same_refusal() {
     );
     assert!(
         stderr.contains(&format!(
-            "rwv land: {SERVER_PATH}: edits dirty\n    (status unreadable)\n"
+            "rwv land: {SERVER_PATH}: its checkout could not be read: "
         )),
         "precondition: the unreadable half is present too:\n{stderr}"
     );

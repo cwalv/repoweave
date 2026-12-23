@@ -8,6 +8,8 @@ mod disk_scan_names_test;
 mod git_stdout_fidelity_test;
 #[cfg(feature = "jj-engine")]
 mod jj_moved_checkout_test;
+#[cfg(feature = "jj-engine")]
+mod jj_unopened_checkout_test;
 mod porcelain_columns_test;
 mod remote_roles_test;
 mod settle_record_test;
