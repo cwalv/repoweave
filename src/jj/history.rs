@@ -566,9 +566,9 @@ impl History for JjHistory {
         theirs: &CommitId,
         derived: &DerivedContentPolicy,
     ) -> Result<Merged, VcsError> {
-        let session = Session::open(&engine::home_of(&self.repo()?)?)?;
+        let session = Session::to_read(&self.common_dir)?;
         let tree = integrate::merged_tree(&session, ours, theirs, derived)?;
-        let (mut merged, conflicts) = engine::split(&session.git, &tree, session.repo.as_ref())?;
+        let (mut merged, conflicts) = engine::split(&session.git, &tree)?;
         for (path, [_, ours, theirs]) in &conflicts {
             if let Some(entry) = ours.or(*theirs) {
                 merged.insert(path.clone(), entry);

@@ -3,8 +3,9 @@
 //! commit it stood on, and leaves the files and the index for whoever opens
 //! the checkout next.
 
-use super::engine::{jj_id, rwv_id, Session, Settle};
-use super::present::{head, stops};
+use super::engine::{in_the_way, index_entries, jj_id, rwv_id, Session, Settle};
+use super::present::{head, index, stops};
+use super::write::Said;
 use super::{commit_id, failed, gix_at, OrFailed};
 use crate::git::shared::checkout_record;
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, Why};
@@ -212,7 +213,7 @@ impl Session {
         let settle = Settle {
             files_at: from.clone(),
             message: Some("rwv: follow a move jj made".to_owned()),
-            ..Settle::at(to)
+            ..Settle::at(to.clone())
         };
         let mut held: Vec<Held> = conflicts_of(&carried)
             .into_iter()
@@ -221,7 +222,12 @@ impl Session {
                 why: HeldWhy::EditedAndMoved,
             })
             .collect();
-        held.extend(self.in_the_way(&from, &settle)?);
+        held.extend(in_the_way(
+            &self.git,
+            &index::open(&self.git)?,
+            &index_entries(&self.git, from.as_ref())?,
+            index_entries(&self.git, to.commit())?,
+        )?);
         if !held.is_empty() {
             return Err(VcsError::refused(self.dir(), Why::EditsHeld(held)));
         }
@@ -239,10 +245,6 @@ impl Session {
                 .or_failed("make the checkout a jj workspace again")?;
         }
         self.snapshot()?;
-        let mut tx = self.transaction();
-        tx.repo_mut().record_abandoned_commit(&self.wc()?);
-        self.settle(tx, "rwv: follow a move jj made", settle, None)?;
-        super::pending::end(self.git.git_dir());
-        Ok(())
+        self.settle(settle, Said::of("rwv: follow a move jj made"))
     }
 }

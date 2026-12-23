@@ -1,5 +1,4 @@
 use super::carry::{self, Onward};
-use super::unfinished::{Then, WholeWrite};
 use super::whole;
 use crate::cli::consent::DroppingKeptVersionsConsent;
 use crate::git::shared::carry_plan::CarryDone;
@@ -7,7 +6,7 @@ use crate::git::shared::BackupRef;
 use crate::git::{git_command_in_test, GitVcs};
 use crate::jj::integrate::At;
 use crate::jj::moved_elsewhere_tests::jj_command;
-use crate::jj::present::head;
+use crate::jj::write_tests::{killed_at, part, STEPS};
 use crate::jj::{gix_at, JjVcs};
 use crate::op_state::OpId;
 use crate::vcs::{
@@ -487,66 +486,72 @@ fn a_carry_whose_branch_another_checkout_took_waits() {
     assert_eq!(hold, Hold::BranchElsewhere(f.other.clone()));
 }
 
-/// `f`'s carry as a call killed before it wrote a file left it.
-fn killed(f: &Fixture) {
-    let before = whole::now(&gix_at(&f.seat).unwrap()).unwrap();
-    let brought = f.carry();
-    let repo = gix_at(&f.seat).unwrap();
-    let after = whole::now(&repo).unwrap();
-    let backup = f.backup_of(&brought);
-    let kept = whole::backup_tip(&repo, &backup).unwrap();
-    let onto = f.tip();
-    let write = WholeWrite {
-        target: whole::commit(&repo, Some(&onto), &after, whole::Beside::Nothing).unwrap(),
-        then: Then::Carried {
-            branch: RawRefName::new("main"),
-            from: f.from.clone(),
-            onto: onto.clone(),
-            carries: vec![CarryDone {
-                backup: BackupRef {
-                    name: backup.as_str().to_owned(),
-                    commit: kept.as_str().to_owned(),
-                },
-                plan: whole::read(&repo, &kept).unwrap().plan.unwrap().to_string(),
-                finish_backup: None,
-            }],
-        },
-        kept,
+/// `f`'s carry, in a process of its own that is killed at `step`.
+fn killed(f: &Fixture, test: &str, step: &str) {
+    let part = serde_json::json!(f.seat);
+    killed_at(step, &format!("jj::checkout::tests::{test}"), &part);
+}
+
+fn is_the_killed_one() -> bool {
+    let Some(part) = part() else {
+        return false;
     };
-    let mut out = Default::default();
-    whole::write(&f.seat, (&after, &before), &mut out, || {}).unwrap();
-    head::log_head(&repo, Some(&onto), Some(&f.from), "back").unwrap();
-    std::fs::remove_file(f.seat.join(".git/rwv-record")).unwrap();
-    let writing = serde_json::json!({
-        "pid": 0, "checkout": null, "moves": [], "stops": false, "record": null,
-        "whole": write,
-    });
-    std::fs::write(f.seat.join(".git/rwv-jj-writing"), writing.to_string()).unwrap();
+    let seat = PathBuf::from(part.as_str().unwrap());
+    bring(&JjVcs, &seat, EditsPolicy::Carry, None).unwrap();
+    true
+}
+
+/// The steps a write of a checkout's whole state has.
+fn whole_steps() -> impl Iterator<Item = (&'static str, bool)> {
+    let not_there = ["store-checked", "store-head", "store-published"];
+    STEPS
+        .into_iter()
+        .filter(move |(step, _)| !not_there.contains(step))
 }
 
 #[test]
-fn a_carry_a_kill_cut_short_is_finished_by_the_next_open() {
+fn a_carry_killed_at_any_step_is_put_back_or_finished_whole_by_the_next_open() {
+    if is_the_killed_one() {
+        return;
+    }
+    let test = "a_carry_killed_at_any_step_is_put_back_or_finished_whole_by_the_next_open";
+    for (step, finished) in whole_steps() {
+        let f = Fixture::new();
+        let (_, edit, moved) = CASES[0];
+        edit(&f.seat);
+        let was = f.status();
+        f.move_with(moved);
+        killed(&f, test, step);
+        let view = f.open().view().unwrap();
+        assert!(view.busy.is_none(), "after {step}");
+        if finished {
+            assert!(matches!(view.standing, Standing::Current { .. }), "{step}");
+        } else {
+            let files_at = f.from.clone();
+            assert_eq!(view.standing, Standing::Behind { files_at }, "after {step}");
+            assert!(f.records().is_empty(), "after {step}");
+            let back = git(&f.seat, &["stash", "create"]);
+            assert_eq!(text(&f.seat, "a").as_deref(), Some("a one\na two\n"));
+            assert!(!was.is_empty() && !back.is_empty());
+            f.carry();
+        }
+        assert_eq!(f.status(), "A  added\nMM b\n M c\n D d\n?? new");
+        assert_eq!(text(&f.seat, "a").as_deref(), Some("a moved\n"));
+        assert_eq!(f.records().len(), 1);
+    }
+}
+
+#[test]
+fn a_carry_put_back_after_a_kill_keeps_an_edit_made_since() {
+    if is_the_killed_one() {
+        return;
+    }
     let f = Fixture::new();
     let (_, edit, moved) = CASES[0];
     edit(&f.seat);
     f.move_with(moved);
-    killed(&f);
-    assert_eq!(text(&f.seat, "a").as_deref(), Some("a one\na two\n"));
-    let view = f.open().view().unwrap();
-    assert!(matches!(view.standing, Standing::Current { .. }));
-    assert_eq!(f.status(), "A  added\nMM b\n M c\n D d\n?? new");
-    assert_eq!(text(&f.seat, "a").as_deref(), Some("a moved\n"));
-    assert_eq!(f.records().len(), 1);
-    assert!(!f.seat.join(".git/rwv-jj-writing").exists());
-}
-
-#[test]
-fn a_cut_short_carry_over_a_later_edit_is_put_back_and_keeps_the_edit() {
-    let f = Fixture::new();
-    let (_, edit, moved) = CASES[0];
-    edit(&f.seat);
-    f.move_with(moved);
-    killed(&f);
+    let test = "a_carry_put_back_after_a_kill_keeps_an_edit_made_since";
+    killed(&f, test, "store-files");
     put_file(&f.seat, "a", "typed since\n");
     let view = f.open().view().unwrap();
     assert_eq!(
@@ -560,7 +565,6 @@ fn a_cut_short_carry_over_a_later_edit_is_put_back_and_keeps_the_edit() {
         text(&f.seat, "gone").as_deref(),
         Some("gone one\ngone two\n")
     );
-    assert!(!f.seat.join(".git/rwv-jj-writing").exists());
     assert!(f.records().is_empty());
 }
 
@@ -802,7 +806,7 @@ fn a_restore_leaves_a_path_changed_since_it_kept_what_stood() {
     put_file(&f.seat, "a", "typed since\n");
     git(&f.seat, &["checkout", "-q", "c"]);
     let mut out = crate::git::shared::restore_backup::Wrote::default();
-    whole::write(&f.seat, (&from, &to), &mut out, || {}).unwrap();
+    whole::write(&f.seat, (&from, &to), &mut out, || Ok(())).unwrap();
     assert_eq!(out.left.get("a"), Some(&LeftWhy::ChangedSince));
     assert_eq!(text(&f.seat, "a").as_deref(), Some("typed since\n"));
     assert_eq!(text(&f.seat, "c").as_deref(), Some("wanted\n"));
@@ -823,6 +827,7 @@ fn a_restore_leaves_a_path_staged_while_it_wrote_the_files() {
     whole::write(&f.seat, (&from, &to), &mut out, || {
         put_file(&f.seat, "a", "staged since\n");
         git(&f.seat, &["add", "a"]);
+        Ok(())
     })
     .unwrap();
     assert_eq!(out.left.get("a"), Some(&LeftWhy::ChangedSince));
@@ -1031,7 +1036,7 @@ fn a_directory_linked_away_once_a_write_is_planned_is_written_through_by_none_of
     std::fs::remove_file(f.seat.join("dir/new")).unwrap();
     let away = LinkedAway::of(&f);
     let mut out = crate::git::shared::restore_backup::Wrote::default();
-    whole::write(&f.seat, (&from, &to), &mut out, || {}).unwrap();
+    whole::write(&f.seat, (&from, &to), &mut out, || Ok(())).unwrap();
     away.assert_untouched(&f, "written");
     assert_eq!(text(&f.seat, "a").as_deref(), Some("wanted\n"));
     let left: Vec<_> = out.left.iter().map(|(p, why)| (p.as_str(), *why)).collect();
@@ -1125,7 +1130,7 @@ fn a_write_that_fails_is_put_back_and_leaves_the_checkout_usable() {
         for _ in 0..2 {
             let failed = f.onto_tip(edits).unwrap_err();
             assert!(!matches!(failed, VcsError::Refused { .. }), "{failed:?}");
-            assert!(!f.seat.join(".git/rwv-jj-writing").exists());
+            assert!(!f.seat.join(".git/rwv-store-writing").exists());
             assert_eq!((standing(&f), f.status()), before, "{edits:?}");
         }
         assert!(f.open().view().unwrap().stopped.is_none());

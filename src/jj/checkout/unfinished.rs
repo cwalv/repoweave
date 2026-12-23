@@ -1,57 +1,43 @@
-//! A write of a checkout's whole state (a carry, a set-aside, a restore):
-//! written down first, so that whoever opens the checkout after a kill
-//! finishes it, and put back where it cannot be.
+//! A write of a checkout's whole state (a carry, a set-aside, a restore), under
+//! the same locks and the same note as every other write.
 
-use super::carry::{self, Onward};
+use super::carry::Onward;
 use super::whole;
-use crate::git::shared::carry_plan::CarryDone;
 use crate::git::shared::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
-use crate::git::shared::restore_backup::Wrote;
-use crate::git::shared::{BackupRef, RwvRef};
+use crate::git::shared::restore_backup::{differing, Rec, State, Wrote};
+use crate::git::shared::BackupRef;
+use crate::jj::change::{CheckoutChange, Edits, NotWritten, Stand, Stop, StoreChange};
+use crate::jj::gix_at;
 use crate::jj::integrate::At;
+use crate::jj::pending::{self, FileWas, Goes, Writes, Writing};
 use crate::jj::present::head::{self, RefMove};
-use crate::jj::records::{self, Stored};
-use crate::jj::{gix_at, pending};
-use crate::vcs::{BackupName, CommitId, On, RawRefName, RecordKey, VcsError};
-use serde::{Deserialize, Serialize};
+use crate::jj::present::index;
+use crate::jj::write;
+use crate::test_pause::point;
+use crate::vcs::{CommitId, On, RawRefName, VcsError};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::jj) struct WholeWrite {
+#[derive(Debug, Clone)]
+pub(super) struct WholeWrite {
     /// The restore point holding what stood before.
     pub(super) kept: CommitId,
     /// What the write leaves, kept the same way.
     pub(super) target: CommitId,
-    pub(super) then: Then,
+    pub(super) kind: Kind,
+    /// Where the files stand once written.
+    pub(super) to: Stand,
 }
 
-/// What is left to do once the files and the index are written.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub(super) enum Then {
-    Carried {
-        branch: RawRefName,
-        from: CommitId,
-        onto: CommitId,
-        carries: Vec<CarryDone>,
-    },
-    SetAside {
-        from: CommitId,
-        onto: CommitId,
-        backup: BackupRef,
-        wrote: Vec<String>,
-        key: Option<RecordKey>,
-    },
-    Restored {
-        backup: BackupRef,
-        taken_back: Option<String>,
-        whole: Option<WholeEnd>,
-    },
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Carry,
+    SetAside,
+    /// It leaves a path changed since it was kept as it stands, and writes the
+    /// rest; the others are put back then.
+    Restore,
 }
 
 /// Where a restore of a whole state leaves HEAD.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub(super) struct WholeEnd {
     pub(super) was_on: Option<RawRefName>,
     pub(super) detach_at: CommitId,
@@ -59,155 +45,135 @@ pub(super) struct WholeEnd {
 }
 
 impl WholeWrite {
-    /// Write the files and the index; `None` where something changed since it
-    /// was kept, and what was written is put back. A restore leaves such a
-    /// path as it stands and writes the rest.
-    pub(super) fn run(&self, at: &At<'_>) -> Result<Option<Wrote>, VcsError> {
-        pending::begin_whole(at.private_dir, self)?;
-        crate::test_pause::point(match self.then {
-            Then::Carried { .. } => "carry-marked",
-            Then::SetAside { .. } => "setaside-marked",
-            Then::Restored { .. } => "restorebackup-marked",
-        });
-        self.write(at)
-    }
-
-    fn write(&self, at: &At<'_>) -> Result<Option<Wrote>, VcsError> {
-        let (kept, target) = {
-            let repo = gix_at(at.dir)?;
-            (
-                whole::read(&repo, &self.kept)?.state,
-                whole::read(&repo, &self.target)?.state,
-            )
-        };
-        let mut out = Wrote::default();
-        let restores = matches!(self.then, Then::Restored { .. });
-        let written = whole::write(at.dir, (&kept, &target), &mut out, || {
-            if restores {
-                crate::test_pause::point("restorebackup-files");
-            }
-        });
-        crate::test_pause::point(match self.then {
-            Then::Carried { .. } => "carry-written",
-            Then::SetAside { .. } => "setaside-moved",
-            Then::Restored { .. } => "restorebackup-index",
-        });
-        let whole = out.left.is_empty() || restores;
-        if written.is_ok() && whole {
-            return Ok(Some(out));
-        }
-        whole::write(at.dir, (&target, &kept), &mut Wrote::default(), || {})?;
-        pending::end(at.private_dir);
-        written.map(|()| None)
-    }
-
-    /// Finish what a killed call left of this write.
-    pub(in crate::jj) fn finish(&self, at: &At<'_>) -> Result<(), VcsError> {
-        let readable = {
-            let repo = gix_at(at.dir)?;
-            whole::read(&repo, &self.kept).is_ok() && whole::read(&repo, &self.target).is_ok()
-        };
-        if !readable {
-            return Ok(());
-        }
-        let Some(out) = self.write(at)? else {
-            return Ok(());
-        };
-        match &self.then {
-            Then::Carried {
-                branch,
-                from,
-                onto,
-                carries,
-            } => {
-                let onward = carry::stand_on(at, branch, (from, onto))?;
-                carry::record(at, branch, onto, carries, onward.hold())
-            }
-            Then::SetAside { .. } => self.set_aside(at),
-            Then::Restored { .. } => self.restored(at, &out).map(drop),
-        }
-    }
-
-    /// Record a set-aside whose files are written.
-    pub(super) fn set_aside(&self, at: &At<'_>) -> Result<(), VcsError> {
-        let Then::SetAside {
-            from,
-            onto,
-            backup,
-            wrote,
-            key,
-        } = &self.then
-        else {
-            unreachable!("a set-aside's write");
-        };
-        brought_to(at, from, onto, "rwv: set aside and brought up")?;
-        match key {
-            Some(key) => records::write_stored(
-                at.common_dir,
-                key,
-                &Stored::Brought {
-                    stands_on: onto.clone(),
-                    wrote: wrote.clone(),
-                    set_aside: Some(backup.name.clone()),
-                },
-            ),
-            None => checkout_record::write(
-                at.private_dir,
-                &CheckoutRecord {
-                    id: checkout_record::fresh_id(),
-                    stop: None,
-                    body: RecordBody::SetAside {
-                        backup: backup.clone(),
-                        stands_on: onto.clone(),
-                    },
-                },
-            ),
-        }
-    }
-
-    /// Name the restored set-aside taken back where every edit it holds is,
-    /// and stand HEAD where a whole restore's files stood. The name taken.
-    pub(super) fn restored(
+    /// Write the files and the index, then what `then` records of it, and last
+    /// the refs it names. `None` where something changed since the state was
+    /// kept, and what was written is put back.
+    pub(super) fn run<T>(
         &self,
         at: &At<'_>,
-        out: &Wrote,
-    ) -> Result<Option<BackupName>, VcsError> {
-        let Then::Restored {
-            backup,
-            taken_back,
-            whole,
-        } = &self.then
-        else {
-            unreachable!("a restore's write");
+        then: impl FnOnce(&Wrote) -> Result<(T, Vec<RefMove>), VcsError>,
+    ) -> Result<Option<(Wrote, T)>, VcsError> {
+        let hold = pending::enter(at.common_dir)?;
+        let repo = gix_at(at.dir)?;
+        let kept = whole::read(&repo, &self.kept)?.state;
+        let target = whole::read(&repo, &self.target)?.state;
+        let files: Vec<FileWas> = differing(&kept.files, &target.files)
+            .into_iter()
+            .map(|path| {
+                let goes = target.files.get(&path).map(whole::entry).transpose()?;
+                let conflict = matches!(target.recs.get(&path), Some(Rec::Stages(_)));
+                let stands = index::cut_off_by(at.dir, &path).is_none()
+                    && at
+                        .dir
+                        .join(&path)
+                        .symlink_metadata()
+                        .is_ok_and(|m| !m.is_dir());
+                Ok(FileWas {
+                    had: stands,
+                    goes: match goes {
+                        None if conflict => Goes::Conflict,
+                        goes => Goes::to(goes),
+                    },
+                    path,
+                })
+            })
+            .collect::<Result<_, VcsError>>()?;
+        let locks = write::patiently(&hold, || {
+            let locks = (
+                write::lock_index(&hold, at.dir)?,
+                write::try_jj_files(at.dir)?,
+            );
+            write::refuse_unreplaceable(at.dir, files.iter().map(|file| &file.path))?;
+            Ok(locks)
+        })?;
+        let change = StoreChange {
+            checkouts: vec![CheckoutChange {
+                dir: at.dir.to_path_buf(),
+                from: Stand::of(&head::on(&repo)?),
+                to: self.to.clone(),
+                edits: Edits::Carried,
+                stop: Stop::Stays,
+                clears: Vec::new(),
+            }],
+            ..StoreChange::default()
         };
-        let mut renamed = None;
-        if let (Some(name), true) = (taken_back, out.left.is_empty()) {
-            let named = |name: &str| format!("{}{name}", RwvRef::Backup.prefix());
-            let tip = CommitId::parse(&backup.commit).ok();
-            if head::tip(&gix_at(at.dir)?, &named(&backup.name))? == tip {
-                let step = |name: &str, from: &Option<CommitId>, to: &Option<CommitId>| RefMove {
-                    name: named(name),
-                    from: from.clone(),
-                    to: to.clone(),
-                };
-                head::move_refs_marked(
-                    at.common_dir,
-                    &[step(name, &None, &tip), step(&backup.name, &tip, &None)],
-                    "rwv: taken back",
-                )?;
+        let writes = Writes {
+            dir: at.dir.to_path_buf(),
+            git_dir: at.private_dir.to_path_buf(),
+            files,
+            after: None,
+        };
+        let what = (self.said(), None);
+        let mut writing = Writing::begin(&hold, change, what, vec![writes], None)?;
+        let done = self.steps(at, &mut writing, (&kept, &target), then);
+        let settled = match done {
+            Ok(Some(done)) => {
+                writing.end();
+                Ok(Some(done))
             }
-            crate::test_pause::point("restorebackup-renamed");
-            renamed = Some(BackupName::new(name.as_str()));
+            Ok(None) => writing.put_back().map(|()| None),
+            Err(e) => Err(NotWritten::into(write::taken_back(writing, e))),
+        };
+        drop(locks);
+        settled
+    }
+
+    fn said(&self) -> &'static str {
+        match self.kind {
+            Kind::Carry => "rwv: carry the edits",
+            Kind::SetAside => "rwv: set the edits aside",
+            Kind::Restore => "rwv: restore a restore point",
         }
-        if let Some(end) = whole {
-            stand_whole(at, backup, end)?;
-            crate::test_pause::point("restorebackup-recorded");
+    }
+
+    fn steps<T>(
+        &self,
+        at: &At<'_>,
+        writing: &mut Writing<'_>,
+        (kept, target): (&State, &State),
+        then: impl FnOnce(&Wrote) -> Result<(T, Vec<RefMove>), VcsError>,
+    ) -> Result<Option<(Wrote, T)>, VcsError> {
+        write::step("store-noted", at.dir)?;
+        point(match self.kind {
+            Kind::Carry => "carry-marked",
+            Kind::SetAside => "setaside-marked",
+            Kind::Restore => "restorebackup-marked",
+        });
+        if self.kind == Kind::Carry {
+            point("carry-writing");
         }
-        Ok(renamed)
+        let mut out = Wrote::default();
+        whole::write(at.dir, (kept, target), &mut out, || {
+            if self.kind == Kind::Restore {
+                point("restorebackup-files");
+            }
+            write::step("store-files", at.dir)
+        })?;
+        write::step("store-index", at.dir)?;
+        point(match self.kind {
+            Kind::Carry => "carry-written",
+            Kind::SetAside => "setaside-moved",
+            Kind::Restore => "restorebackup-index",
+        });
+        if !out.left.is_empty() && self.kind != Kind::Restore {
+            return Ok(None);
+        }
+        let (made, refs) = then(&out)?;
+        write::step("store-recorded", at.dir)?;
+        writing.note.change.refs = refs;
+        writing.mark()?;
+        write::step("store-marked", at.dir)?;
+        writing.move_refs()?;
+        write::step("store-refs", at.dir)?;
+        if self.kind == Kind::Restore {
+            point("restorebackup-renamed");
+        }
+        Ok(Some((out, made)))
     }
 }
 
-fn stand_whole(at: &At<'_>, backup: &BackupRef, end: &WholeEnd) -> Result<(), VcsError> {
+/// Stand HEAD where the files of `backup`, restored whole, stood.
+pub(super) fn stand_whole(at: &At<'_>, backup: &BackupRef, end: &WholeEnd) -> Result<(), VcsError> {
     let repo = gix_at(at.dir)?;
     let on = head::on(&repo)?;
     let there = On::Detached {

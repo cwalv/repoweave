@@ -1,5 +1,6 @@
 use super::engine::Session;
 use super::jj_vcs;
+use super::write_tests::{killed_at, part, STEPS};
 use jj_command::{colocate, commit_at, jj, jj_workspace, rebase};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
@@ -379,34 +380,24 @@ fn of_two_moved_branches_the_one_last_switched_to_is_the_checkouts() {
 }
 
 #[test]
-fn a_move_killed_part_way_is_finished_by_the_next_opening() {
-    for head_moved in [false, true] {
+fn a_move_killed_at_any_step_is_finished_by_the_next_opening() {
+    if let Some(side) = part() {
+        jj_vcs().open(Path::new(side.as_str().unwrap())).unwrap();
+        return;
+    }
+    let test =
+        "jj::moved_elsewhere_tests::a_move_killed_at_any_step_is_finished_by_the_next_opening";
+    for (step, _) in STEPS {
         let at = two_checkouts();
         write(&at.side, "k", &numbered("1", "edited"));
-        let old = tip(&at, "HEAD");
         rebase_b_onto_main(&at);
         let new = tip(&at, "refs/heads/b");
-        let private = PathBuf::from(git(&at.side, &["rev-parse", "--absolute-git-dir"]));
-        let note = serde_json::json!({
-            "pid": 0,
-            "checkout": [{"branch": null, "at": old}, {"branch": "b", "at": new}],
-            "moves": [],
-            "stops": false,
-            "record": null,
-        });
-        std::fs::write(private.join("rwv-jj-writing"), note.to_string()).unwrap();
-        if head_moved {
-            git(
-                &at.side,
-                &["symbolic-ref", "-m", "cut short", "HEAD", "refs/heads/b"],
-            );
-        }
+        killed_at(step, test, &serde_json::json!(at.side));
 
         jj_vcs().open(&at.side).unwrap();
 
-        assert!(!private.join("rwv-jj-writing").exists());
         assert_stands_on_b(&at, &new, " M k");
-        assert_eq!(read(&at.side, "f"), numbered("main", "9"));
+        assert_eq!(read(&at.side, "f"), numbered("main", "9"), "after {step}");
     }
 }
 

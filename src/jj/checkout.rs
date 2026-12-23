@@ -1,9 +1,11 @@
 //! One checkout: read through git's own files, moved through jj.
 
+use super::change::Edits;
 use super::engine::{Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::head::RefMove;
 use super::present::{config, head, hooks, index, status, stops};
+use super::write::{Recording, Said};
 use super::{gix_at, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
@@ -44,7 +46,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
         return Err(super::not_opened(dir));
     }
     let private_dir = repo.git_dir().to_path_buf();
-    super::pending::recover(dir, &private_dir, repo.common_dir())?;
+    super::pending::recover(repo.common_dir())?;
     let is_home = private_dir == repo.common_dir();
     Ok(std::sync::Arc::new(JjCheckout {
         dir: dir.to_path_buf(),
@@ -130,9 +132,9 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
     let stop = stops::read(git_dir)?;
     let replaying = stop.as_ref().is_some_and(|s| s.kind == StoppedKind::Replay);
     let mut edits = status::edits(&repo, on.commit(), replaying)?;
-    let stopped = stop.map(|stop| {
-        let ours = integrate::read_state(git_dir).filter(|state| state.is(&stop));
-        Stopped {
+    let stopped = stop.map(|stop| -> Result<Stopped, VcsError> {
+        let ours = integrate::read_state(git_dir)?.filter(|state| state.is(&stop));
+        Ok(Stopped {
             kind: stop.kind,
             label: stop.label.to_owned(),
             moves_when_done: stop.moves,
@@ -141,9 +143,9 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
             cut_short: false,
             at: stop.at,
             vcs_said: String::new(),
-        }
+        })
     });
-    let stopped = match stopped {
+    let stopped = match stopped.transpose()? {
         Some(stopped) => Some(stopped),
         None => recorded_stop(
             &Layout {
@@ -451,10 +453,12 @@ impl JjCheckout {
             return Err(self.refused(Why::Moved, &now));
         }
         let mut session = Session::open(&self.dir)?;
+        if !session.stood_on(&plan.seen.on) {
+            return Err(self.refused(Why::Moved, &self.view()?));
+        }
         let repo = gix_at(&self.dir)?;
         let state = index::open(&repo)?;
         config::refuse_unhonoured_attributes(&repo, &state, &plan.writes)?;
-        let tx = session.transaction();
         let what = match &plan.to {
             BringTo::BranchTip { .. } => "rwv: bring the files to the branch",
             BringTo::Advance { .. } => "rwv: advance",
@@ -469,15 +473,17 @@ impl JjCheckout {
             wrote: plan.writes.clone(),
             edits: EditsOutcome::None,
         };
-        let record = key
-            .filter(|_| !rewrites)
-            .map(|key| (key.clone(), records::stored(&outcome)));
-        session.settle(tx, what, settle, record.clone())?;
+        let said = Said {
+            key: key.filter(|_| !rewrites),
+            outcome: Some(records::stored(&outcome)),
+            then: plan.set_back.as_ref().map(|_| -> Recording<'_> {
+                Box::new(|_| unfinished::release_record(&self.at()?))
+            }),
+            ..Said::of(what)
+        };
+        session.settle(settle, said)?;
+        drop(session);
         hooks::after_move(&repo, &self.dir, &plan.to, plan.seen.on.commit(), &target);
-        if let Some((key, stored)) = &record {
-            records::write_stored(self.store.shared_dir(), key, stored)?;
-        }
-        super::pending::end(&self.private_dir);
         let view = self.view()?;
         let mut effects = vec![self.effect(&plan.seen.on, &view.on)];
         effects.extend(born);
@@ -550,6 +556,10 @@ impl JjCheckout {
         };
         let tree = index::write_tree(&repo, &hooked)?;
         let mut session = Session::open(&self.dir)?;
+        if !session.stood_on(&seen.on) {
+            let _ = std::fs::remove_file(&scratch);
+            return Err(self.refused(Why::Moved, &self.view()?));
+        }
         let id = integrate::write(
             &session,
             Fresh {
@@ -561,19 +571,29 @@ impl JjCheckout {
             },
         )?;
         let outcome = Outcome::Committed { id: id.clone() };
-        let record = key.map(|key| (key.clone(), records::stored(&outcome)));
-        session.committed(
-            &id,
-            &RefMove::branch(name, parent.as_ref(), Some(&id)),
-            &format!("commit: {}", message.lines().next().unwrap_or_default()),
-            record.clone(),
-        )?;
-        hooks::after_commit(&repo, &self.dir, &scratch);
-        let _ = std::fs::remove_file(&scratch);
-        if let Some((key, stored)) = &record {
-            records::write_stored(self.store.shared_dir(), key, stored)?;
+        let subject = message.lines().next().unwrap_or_default();
+        let made = session.settle(
+            Settle {
+                moves: vec![RefMove::branch(name, parent.as_ref(), Some(&id))],
+                message: Some(format!("commit: {subject}")),
+                edits: Edits::Stay,
+                ..Settle::at(On::Branch {
+                    name: name.clone(),
+                    tip: Some(id.clone()),
+                })
+            },
+            Said {
+                key,
+                outcome: Some(records::stored(&outcome)),
+                ..Said::of("rwv: commit")
+            },
+        );
+        drop(session);
+        if made.is_ok() {
+            hooks::after_commit(&repo, &self.dir, &scratch);
         }
-        super::pending::end(&self.private_dir);
+        let _ = std::fs::remove_file(&scratch);
+        made?;
         let view = self.view()?;
         let effect = self.effect(&seen.on, &view.on);
         Ok(Committed {
@@ -841,27 +861,13 @@ impl CheckoutOps for JjCheckout {
         let settle = match &plan.to {
             BringTo::BranchTip { .. } if plan.set_back.is_some() => {
                 let name = plan.set_back.clone().expect("a set-back names its branch");
-                let brought = self.brought(&plan, key, Settle::at(on(name)), None)?;
-                unfinished::release_record(&self.at()?)?;
-                return Ok(brought);
+                Settle::at(on(name))
             }
-            BringTo::BranchTip { .. } => {
-                let settle = Settle {
-                    files_at: plan.from.clone(),
-                    ..Settle::at(plan.seen.on.clone())
-                };
-                let brought = self.brought(&plan, key, settle, None)?;
-                head::log_head(
-                    &gix_at(&self.dir)?,
-                    plan.from.as_ref(),
-                    Some(&target),
-                    "rwv: files brought to the branch",
-                )?;
-                return Ok(Brought {
-                    view: self.view()?,
-                    ..brought
-                });
-            }
+            BringTo::BranchTip { .. } => Settle {
+                files_at: plan.from.clone(),
+                message: Some("rwv: files brought to the branch".to_owned()),
+                ..Settle::at(plan.seen.on.clone())
+            },
             BringTo::Advance {
                 warrant: MoveWarrant::Kept(_),
                 ..

@@ -1,4 +1,5 @@
 use crate::git::git_command_in_test;
+use crate::jj::write_tests::{killed_at, part, STEPS};
 use crate::op_state::OpId;
 use crate::vcs::{
     Checkout, CommitId, CommitWhat, Conclude, DerivedContentPolicy, Effect, Integrated,
@@ -424,29 +425,6 @@ fn git_continues_and_aborts_a_stopped_copy_of_one_commit() {
 }
 
 #[test]
-fn a_stop_cut_short_puts_the_branch_back_where_the_copy_began() {
-    let f = Fixture::new();
-    let d = f.dir();
-    let k = key();
-    stopped(&f, &k);
-    let tip = id(d, "main");
-    let stand = |at: &CommitId| serde_json::json!({"branch": "main", "at": at});
-    let writing = serde_json::json!({
-        "pid": 0,
-        "checkout": [stand(&f.start), stand(&tip)],
-        "moves": [{"name": "refs/heads/main", "from": f.start, "to": tip}],
-        "stops": true,
-        "record": null,
-    });
-    std::fs::write(d.join(".git/rwv-jj-writing"), writing.to_string()).unwrap();
-    let view = f.open().view().unwrap();
-    assert!(view.stopped.is_none(), "{:?}", view.stopped);
-    assert!(view.edits.is_empty(), "{:?}", view.edits);
-    assert_eq!(id(d, "main"), f.start);
-    clean(d);
-}
-
-#[test]
 fn a_copy_core_concludes_stands_composed_and_takes_its_message() {
     let f = Fixture::new();
     let d = f.dir();
@@ -595,4 +573,180 @@ fn an_abort_removes_nothing_through_a_link_the_operation_put_for_a_directory() {
     assert_eq!(id(&d, "main"), start);
     assert_eq!(std::fs::read_to_string(d.join("dir/e")).unwrap(), "e\n");
     assert!(!d.join("dir").is_symlink());
+}
+
+/// `topic` with two commits that each change the line `main` changed, and one
+/// apart, being replayed onto `main`: it stops on each of the two.
+struct TwoStops {
+    root: tempfile::TempDir,
+    start: CommitId,
+    onto: CommitId,
+    key: RecordKey,
+    saved: crate::op_state::SavepointKey,
+}
+
+impl TwoStops {
+    fn new() -> Self {
+        use crate::vcs::SavepointFiling;
+        let root = crate::tempdir().unwrap();
+        let d = root.path();
+        git(d, &["init", "-q", "-b", "main"]);
+        commit(d, "a", "base\n", "base");
+        git(d, &["switch", "-q", "-c", "topic"]);
+        commit(d, "a", "one\n", "one");
+        commit(d, "a", "two\n", "two");
+        let start = commit(d, "c", "c\n", "apart");
+        git(d, &["switch", "-q", "main"]);
+        let onto = commit(d, "a", "main\n", "main changes a");
+        git(d, &["switch", "-q", "topic"]);
+        let checkout = crate::jj::JjVcs.open(d).unwrap();
+        let seen = checkout.view().unwrap();
+        let saved = OpId::new_now().to_string().parse().unwrap();
+        let filing = SavepointFiling::Checkout {
+            dir: d.to_path_buf(),
+            on: seen.on.clone(),
+            standing: seen.standing.clone(),
+        };
+        checkout.store().file_savepoints(&saved, &[filing]).unwrap();
+        let key = key();
+        let replay = Integration::Replay {
+            onto: onto.clone(),
+            from: id(d, "main~1"),
+            derived: DerivedContentPolicy::keep_target_side(),
+            key: key.clone(),
+        };
+        let stopped = checkout.integrate(&seen, replay).unwrap();
+        assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
+        Self {
+            root,
+            start,
+            onto,
+            key,
+            saved,
+        }
+    }
+
+    fn resolve(&self, text: &str) {
+        std::fs::write(self.root.path().join("a"), text).unwrap();
+        git(self.root.path(), &["add", "a"]);
+    }
+
+    fn resume(&self) -> Integrated {
+        go_on(self.root.path())
+    }
+
+    /// The rebase killed at `step` once its first stop is resolved.
+    fn killed(&self, test: &str, step: &str) {
+        self.resolve("main, one\n");
+        let part = serde_json::json!(self.root.path());
+        killed_at(step, &format!("jj::integrate::tests::{test}"), &part);
+        let view = crate::jj::JjVcs
+            .open(self.root.path())
+            .unwrap()
+            .view()
+            .unwrap();
+        let stopped = view.stopped.unwrap_or_else(|| panic!("no rebase, {step}"));
+        assert_eq!(stopped.kind, StoppedKind::Replay, "{step}");
+        assert_eq!(stopped.record.as_ref(), Some(&self.key), "{step}");
+        assert_eq!(id(self.root.path(), "topic"), self.start, "{step}");
+    }
+}
+
+fn go_on(dir: &Path) -> Integrated {
+    let checkout = crate::jj::JjVcs.open(dir).unwrap();
+    match checkout.resume(&checkout.view().unwrap()).unwrap() {
+        Resumed::Integration(integrated) => integrated,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Each step of the two writes a resumed replay makes: the resolution taken in,
+/// and the stop after it.
+fn steps_of_a_second_stop() -> impl Iterator<Item = String> {
+    let steps = STEPS.map(|(step, _)| step);
+    (1..=2).flat_map(move |write| steps.map(|step| format!("{step}#{write}")))
+}
+
+#[test]
+fn a_replay_killed_on_its_way_to_a_second_stop_goes_on() {
+    if let Some(dir) = part() {
+        go_on(Path::new(dir.as_str().unwrap()));
+        return;
+    }
+    for step in steps_of_a_second_stop() {
+        let f = TwoStops::new();
+        f.killed("a_replay_killed_on_its_way_to_a_second_stop_goes_on", &step);
+        let d = f.root.path();
+        if git(d, &["diff", "--name-only", "--diff-filter=U"]).is_empty() {
+            assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "main, one\n");
+            assert!(matches!(f.resume(), Integrated::Stopped { .. }), "{step}");
+        }
+        f.resolve("main, one, two\n");
+        let done = f.resume();
+        assert!(matches!(done, Integrated::Done { .. }), "{step}: {done:?}");
+        assert_eq!(git(d, &["symbolic-ref", "--short", "HEAD"]), "topic");
+        assert_eq!(id(d, "topic~3"), f.onto, "{step}");
+        assert_eq!(git(d, &["show", "topic~2:a"]), "main, one", "{step}");
+        assert_eq!(git(d, &["show", "topic:a"]), "main, one, two", "{step}");
+        assert_eq!(git(d, &["status", "--porcelain"]), "", "{step}");
+    }
+}
+
+#[test]
+fn a_replay_killed_on_its_way_to_a_second_stop_is_aborted() {
+    use crate::vcs::{RestoreConsent, RestoreTarget, RestoreWhat};
+    if let Some(dir) = part() {
+        go_on(Path::new(dir.as_str().unwrap()));
+        return;
+    }
+    for step in steps_of_a_second_stop() {
+        let f = TwoStops::new();
+        f.killed(
+            "a_replay_killed_on_its_way_to_a_second_stop_is_aborted",
+            &step,
+        );
+        let d = f.root.path();
+        let checkout = crate::jj::JjVcs.open(d).unwrap();
+        let target = RestoreTarget {
+            what: RestoreWhat::Checkout {
+                seen: Box::new(checkout.view().unwrap()),
+                checkout: checkout.clone(),
+                left: None,
+            },
+            key: f.saved.clone(),
+            wrote: Vec::new(),
+            own_stop: Some(f.key.clone()),
+        };
+        let store = checkout.store();
+        let plan = store.plan_restore(vec![target]).unwrap();
+        store.restore(plan, &RestoreConsent::default()).unwrap();
+        assert_eq!(git(d, &["symbolic-ref", "--short", "HEAD"]), "topic");
+        assert_eq!(id(d, "topic"), f.start, "{step}");
+        assert_eq!(git(d, &["status", "--porcelain"]), "", "{step}");
+        assert!(!d.join(".git/rebase-merge").exists(), "{step}");
+    }
+}
+
+#[test]
+fn a_stop_whose_record_is_cut_short_does_not_read_as_standing_free() {
+    let f = Fixture::new();
+    let k = key();
+    stopped(&f, &k);
+    let at = f.dir().join(".git/rwv-jj-integration");
+    let whole = std::fs::read(&at).unwrap();
+    std::fs::write(&at, &whole[..whole.len() / 2]).unwrap();
+    let before = git(f.dir(), &["status", "--porcelain"]);
+    let checkout = crate::jj::JjVcs.open(f.dir()).unwrap();
+    let said = format!("{:#}", checkout.view().unwrap_err());
+    assert!(said.contains("rwv-jj-integration"), "{said}");
+    assert_eq!(git(f.dir(), &["status", "--porcelain"]), before);
+
+    std::fs::write(&at, &whole).unwrap();
+    let seen = checkout.view().unwrap();
+    std::fs::write(&at, "").unwrap();
+    let said = format!("{:#}", checkout.resume(&seen).unwrap_err());
+    assert!(said.contains("rwv-jj-integration"), "{said}");
+
+    git(f.dir(), &["cherry-pick", "--abort"]);
+    assert!(checkout.view().unwrap().stopped.is_none());
 }

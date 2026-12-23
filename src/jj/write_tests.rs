@@ -1,0 +1,650 @@
+//! What a write leaves when something else moves, holds or fails part of it,
+//! and what the next open makes of a write killed at each of its steps.
+
+use super::change::{NotWritten, StoreChange};
+use super::engine::{Session, Settle};
+use super::hold::{self, Hold};
+use super::present::head::{self, RefMove};
+use super::write::Said;
+use super::{gix_at, jj_vcs, pending};
+use crate::vcs::{CommitId, On, RawRefName, VcsError, Why};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The step a child process dies at, and what it was started to do.
+const DIE_AT: &str = "RWV_TEST_DIE_AT";
+const PART: &str = "RWV_TEST_PART";
+
+/// Every step of a write, and whether a kill there is finished by the next
+/// open; before that it is put back.
+pub(super) const STEPS: [(&str, bool); 9] = [
+    ("store-checked", false),
+    ("store-noted", false),
+    ("store-files", false),
+    ("store-index", false),
+    ("store-recorded", false),
+    ("store-marked", true),
+    ("store-refs", true),
+    ("store-head", true),
+    ("store-published", true),
+];
+
+type Meanwhile = (String, Box<dyn FnOnce() -> Result<(), VcsError>>);
+
+thread_local! {
+    static MEANWHILE: RefCell<Vec<Meanwhile>> = const { RefCell::new(Vec::new()) };
+    static PASSED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn at_step(name: &str) -> Result<(), VcsError> {
+    let pass = PASSED.with_borrow_mut(|all| {
+        all.push(name.to_owned());
+        all.iter().filter(|passed| *passed == name).count()
+    });
+    if std::env::var(DIE_AT).is_ok_and(|at| at == name || at == format!("{name}#{pass}")) {
+        die();
+    }
+    let due = MEANWHILE.with_borrow_mut(|all| {
+        let n = all.iter().position(|(at, _)| at == name)?;
+        Some(all.remove(n).1)
+    });
+    due.map_or(Ok(()), |run| run())
+}
+
+#[cfg(unix)]
+fn die() -> ! {
+    use nix::sys::signal::{kill, Signal};
+    kill(nix::unistd::getpid(), Signal::SIGKILL).unwrap();
+    loop {
+        std::thread::park();
+    }
+}
+
+#[cfg(not(unix))]
+fn die() -> ! {
+    std::process::abort()
+}
+
+/// Have the next write on this thread do `what` when it comes to `step`; an
+/// error fails the write there.
+pub(super) fn meanwhile(step: &str, what: impl FnOnce() -> Result<(), VcsError> + 'static) {
+    MEANWHILE.with_borrow_mut(|all| all.push((step.to_owned(), Box::new(what))));
+}
+
+/// What this process was started to do by [`killed_at`], in a test run again.
+pub(super) fn part() -> Option<serde_json::Value> {
+    let text = std::env::var(PART).ok()?;
+    Some(serde_json::from_str(&text).unwrap())
+}
+
+/// Run the test `test` again in a process of its own, there to do `part` and
+/// be killed at `step`, or where it is `<step>#<n>` the nth time it comes there.
+pub(super) fn killed_at(step: &str, test: &str, part: &serde_json::Value) {
+    let out = crate::test_env::command(std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture"])
+        .env(DIE_AT, step)
+        .env(PART, part.to_string())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "nothing was killed at {step}: {said}"
+    );
+    assert!(!said.contains("panicked"), "at {step}: {said}");
+}
+
+const FILES: [&str; 3] = ["a", "dir/b", "z"];
+
+/// A checkout on `main` at `old`, and `next`, a commit on it that changes three
+/// files and adds one.
+struct Fixture {
+    _root: tempfile::TempDir,
+    dir: PathBuf,
+    old: CommitId,
+    next: CommitId,
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = crate::test_env::command("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "git {args:?}: {said}");
+    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+}
+
+fn put(dir: &Path, path: &str, text: &str) {
+    let at = dir.join(path);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, text).unwrap();
+}
+
+fn id(dir: &Path, name: &str) -> CommitId {
+    CommitId::parse(&git(dir, &["rev-parse", name])).unwrap()
+}
+
+fn on_main(tip: &CommitId) -> On {
+    On::Branch {
+        name: RawRefName::new("main"),
+        tip: Some(tip.clone()),
+    }
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = crate::tempdir().unwrap();
+        let dir = root.path().canonical();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        for path in FILES.into_iter().chain(["mine"]) {
+            put(&dir, path, "old\n");
+        }
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", "old"]);
+        let old = id(&dir, "main");
+        for path in FILES.into_iter().chain(["new/c"]) {
+            put(&dir, path, "next\n");
+        }
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-qm", "next"]);
+        let next = id(&dir, "main");
+        git(&dir, &["update-ref", "refs/heads/next", next.as_str()]);
+        git(&dir, &["reset", "-q", "--hard", old.as_str()]);
+        Self {
+            _root: root,
+            dir,
+            old,
+            next,
+        }
+    }
+
+    fn moves(&self) -> Vec<RefMove> {
+        let main = RawRefName::new("main");
+        vec![RefMove::branch(&main, Some(&self.old), Some(&self.next))]
+    }
+
+    fn advance(&self) -> Result<(), VcsError> {
+        let settle = Settle {
+            moves: self.moves(),
+            message: Some("advance".to_owned()),
+            ..Settle::at(on_main(&self.next))
+        };
+        Session::open(&self.dir)?.settle(settle, Said::of("rwv: advance"))
+    }
+
+    fn stands(&self) -> Vec<String> {
+        let mut all = vec![
+            git(&self.dir, &["for-each-ref", "refs/heads"]),
+            git(&self.dir, &["symbolic-ref", "HEAD"]),
+            git(&self.dir, &["ls-files", "--stage"]),
+            git(&self.dir, &["status", "--porcelain"]),
+        ];
+        let read = |path| std::fs::read_to_string(self.dir.join(path)).unwrap_or_default();
+        all.extend(["a", "dir/b", "z", "mine", "new/c"].map(read));
+        all
+    }
+
+    fn lock(&self) -> PathBuf {
+        self.dir.join(".git/index.lock")
+    }
+}
+
+/// Fail where `run` is not done in a minute, as one that waits for itself never
+/// is.
+pub(super) fn in_time<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(run()));
+    ended
+        .recv_timeout(Duration::from_secs(60))
+        .expect("it ends within a minute")
+}
+
+/// A shell command that has this test, run again, write to the store at `dir`
+/// and leave in `out` what came of it. The first process to come to it runs it
+/// and no other does: what it starts may run the hook or filter it stands in.
+fn writing_rwv(test: &str, dir: &Path, out: &Path) -> String {
+    let part = serde_json::json!({"dir": dir, "out": out}).to_string();
+    let exe = std::env::current_exe().unwrap();
+    format!(
+        "if mkdir '{}' 2>/dev/null; then {PART}='{part}' '{}' 'jj::write_tests::{test}' --exact >'{}' 2>&1; fi",
+        out.with_extension("ran").display(),
+        exe.display(),
+        out.with_extension("log").display()
+    )
+}
+
+fn write_as_a_program(part: &serde_json::Value) {
+    let dir = Path::new(part["dir"].as_str().unwrap());
+    let said = match Session::open(dir) {
+        Ok(_) => "it was let in".to_owned(),
+        Err(e) => format!("{e:#}"),
+    };
+    std::fs::write(part["out"].as_str().unwrap(), said).unwrap();
+}
+
+fn assert_refused_by_its_caller(out: &Path, dir: &Path) {
+    let said = std::fs::read_to_string(out).expect("the program ran");
+    assert!(said.contains(&std::process::id().to_string()), "{said}");
+    assert!(said.contains(dir.join(".git").to_str().unwrap()), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_rwv_a_filter_starts_under_the_locks_refuses_and_the_write_is_done() {
+    if let Some(part) = part() {
+        return write_as_a_program(&part);
+    }
+    let test = "an_rwv_a_filter_starts_under_the_locks_refuses_and_the_write_is_done";
+    for direction in ["smudge", "clean"] {
+        let f = Fixture::new();
+        std::fs::write(f.dir.join(".git/info/attributes"), "a filter=asks\n").unwrap();
+        let out = f.dir.join(".git/said");
+        let asks = format!("{}; cat", writing_rwv(test, &f.dir, &out));
+        git(
+            &f.dir,
+            &["config", &format!("filter.asks.{direction}"), &asks],
+        );
+        put(&f.dir, "a", "old\n");
+        let store = f.dir.join(".git");
+        let dir = f.dir.clone();
+        in_time(move || {
+            let hold = pending::enter(&store).unwrap();
+            let repo = gix_at(&dir).unwrap();
+            let (mut filters, _) = repo.filter_pipeline(None).unwrap();
+            let _ = filters
+                .convert_to_worktree(b"next\n", "a".into(), Default::default())
+                .map(|out| std::io::copy(&mut { out }, &mut std::io::sink()));
+            let state = super::present::index::open(&repo).unwrap();
+            let mut files = super::present::index::Files::of(&repo).unwrap();
+            files.entry(&state, "a").unwrap();
+            drop(hold);
+        });
+        assert_refused_by_its_caller(&out, &f.dir);
+        assert!(hold::told().is_none(), "nothing is held");
+        f.advance().unwrap();
+        assert_eq!(id(&f.dir, "HEAD"), f.next);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_rwv_a_merge_driver_starts_under_the_locks_refuses_and_the_merge_is_done() {
+    if let Some(part) = part() {
+        return write_as_a_program(&part);
+    }
+    let test = "an_rwv_a_merge_driver_starts_under_the_locks_refuses_and_the_merge_is_done";
+    let f = Fixture::new();
+    std::fs::write(f.dir.join(".git/info/attributes"), "a merge=asks\n").unwrap();
+    put(&f.dir, "a", "mine\n");
+    git(&f.dir, &["commit", "-qam", "mine"]);
+    let out = f.dir.join(".git/said");
+    let asks = format!("{}; echo merged > %A", writing_rwv(test, &f.dir, &out));
+    git(&f.dir, &["config", "merge.asks.driver", &asks]);
+    let trees = ["main", "next", "main~1"].map(|at| {
+        let tree = git(&f.dir, &["rev-parse", &format!("{at}^{{tree}}")]);
+        gix::ObjectId::from_hex(tree.as_bytes()).unwrap()
+    });
+    let dir = f.dir.clone();
+    let merged = in_time(move || {
+        let session = Session::open(&dir).unwrap();
+        let [ours, theirs, base] = trees;
+        super::present::merges::clean_as_git(&session.git, base, ours, theirs).unwrap()
+    });
+    let merged = merged.expect("the driver merged it").to_string();
+    assert_eq!(git(&f.dir, &["show", &format!("{merged}:a")]), "merged");
+    assert_refused_by_its_caller(&out, &f.dir);
+}
+
+/// The hook `name` of `f`, running an rwv that writes to its store and a git
+/// that commits, and where the first says what came of it.
+#[cfg(unix)]
+fn writing_hook(f: &Fixture, test: &str, name: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let hook = f.dir.join(".git/hooks").join(name);
+    let out = f.dir.join(".git/said");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let text = format!(
+        "#!/bin/sh\nmkdir '{}' 2>/dev/null || exit 0\nunset GIT_DIR GIT_INDEX_FILE\n{}\ngit commit -q --allow-empty -m hook\n",
+        out.with_extension("hook").display(),
+        writing_rwv(test, &f.dir, &out)
+    );
+    std::fs::write(&hook, text).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    out
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_after_a_commit_or_a_move_writes_to_the_store_with_rwv_and_git() {
+    use crate::vcs::{BringTo, CommitWhat, MoveWarrant};
+    if let Some(part) = part() {
+        return write_as_a_program(&part);
+    }
+    let test = "a_hook_after_a_commit_or_a_move_writes_to_the_store_with_rwv_and_git";
+    for name in ["post-commit", "post-merge"] {
+        let f = Fixture::new();
+        put(&f.dir, "mine", "mine\n");
+        let said = writing_hook(&f, test, name);
+        let (dir, next) = (f.dir.clone(), f.next.clone());
+        in_time(move || {
+            let checkout = jj_vcs().open(&dir).unwrap();
+            let seen = checkout.view().unwrap();
+            if name == "post-commit" {
+                let all = CommitWhat::AllEdits;
+                checkout.commit(&seen, all, "mine", &[], None).unwrap();
+            } else {
+                let to = BringTo::Advance {
+                    to: next,
+                    warrant: MoveWarrant::FastForward,
+                };
+                let plan = checkout.plan_bring(&seen, to).unwrap();
+                checkout.bring(plan, None).unwrap();
+            }
+        });
+        let said = std::fs::read_to_string(said).expect("the hook ran");
+        assert_eq!(said, "it was let in", "{name}");
+        let subjects = git(&f.dir, &["log", "--format=%s"]);
+        assert_eq!(subjects.lines().next(), Some("hook"), "{name}");
+    }
+}
+
+trait Canonical {
+    fn canonical(&self) -> PathBuf;
+}
+
+impl Canonical for Path {
+    fn canonical(&self) -> PathBuf {
+        crate::path_spelling::CanonicalPath::of(self).into_path_buf()
+    }
+}
+
+fn refused(e: &VcsError) -> Option<&Why> {
+    e.why()
+}
+
+#[test]
+fn a_write_that_fails_at_any_step_leaves_nothing_behind() {
+    for (step, _) in STEPS
+        .into_iter()
+        .filter(|(step, _)| *step != "store-published")
+    {
+        let f = Fixture::new();
+        put(&f.dir, "mine", "mine\n");
+        let before = f.stands();
+        meanwhile(step, || Err(super::failed("write", "the disk is full")));
+        let e = f.advance().unwrap_err();
+        assert!(
+            format!("{e:#}").contains("the disk is full"),
+            "{step}: {e:#}"
+        );
+        assert_eq!(f.stands(), before, "at {step}");
+        let git_dir = f.dir.join(".git");
+        for left in [
+            "rwv-store-writing",
+            "rwv-store-old",
+            "index.lock",
+            "HEAD.lock",
+        ] {
+            assert!(!git_dir.join(left).exists(), "{left}, at {step}");
+        }
+        jj_vcs().open(&f.dir).unwrap();
+        assert_eq!(f.stands(), before, "opened after {step}");
+        f.advance().unwrap();
+        assert_eq!(git(&f.dir, &["status", "--porcelain"]), " M mine");
+        assert_eq!(id(&f.dir, "HEAD"), f.next);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_write_that_cannot_be_put_back_says_where_and_is_by_the_next_open() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |at: &Path, mode| {
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let f = Fixture::new();
+    let before = f.stands();
+    let dir = f.dir.join("dir");
+    let locked = dir.clone();
+    meanwhile("store-index", move || {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        Err(super::failed("write", "the disk is full"))
+    });
+    let said = format!("{:#}", f.advance().unwrap_err());
+    assert!(said.contains("dir/b"), "{said}");
+    assert!(f.dir.join(".git/rwv-store-writing").exists());
+    mode(&dir, 0o755);
+    jj_vcs().open(&f.dir).unwrap();
+    assert_eq!(f.stands(), before);
+    assert!(!f.dir.join(".git/rwv-store-writing").exists());
+}
+
+#[test]
+fn a_branch_moved_under_the_locks_is_left_and_the_files_are_put_back() {
+    let f = Fixture::new();
+    let elsewhere = git(&f.dir, &["commit-tree", "-m", "else", "main^{tree}"]);
+    let before = f.stands();
+    let (dir, to) = (f.dir.clone(), elsewhere.clone());
+    meanwhile("store-marked", move || {
+        git(&dir, &["update-ref", "refs/heads/main", &to]);
+        Ok(())
+    });
+    let e = f.advance().unwrap_err();
+    assert_eq!(refused(&e), Some(&Why::Moved), "{e:#}");
+    assert_eq!(id(&f.dir, "main").as_str(), elsewhere);
+    git(&f.dir, &["update-ref", "refs/heads/main", f.old.as_str()]);
+    assert_eq!(f.stands(), before);
+}
+
+#[test]
+fn an_index_lock_someone_else_holds_refuses_the_write_and_stays() {
+    let f = Fixture::new();
+    let before = f.stands();
+    std::fs::write(f.lock(), "git's").unwrap();
+    let started = Instant::now();
+    let e = f.advance().unwrap_err();
+    assert!(matches!(refused(&e), Some(Why::Busy(_))), "{e:#}");
+    assert!(format!("{e:?}").contains(f.dir.to_str().unwrap()));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(std::fs::read_to_string(f.lock()).unwrap(), "git's");
+    std::fs::remove_file(f.lock()).unwrap();
+    assert_eq!(f.stands(), before);
+}
+
+#[test]
+fn an_index_lock_made_since_a_kill_is_not_taken_for_the_killed_calls() {
+    if let Some(dir) = part() {
+        return advance_in(&dir);
+    }
+    let f = Fixture::new();
+    f.killed(
+        "an_index_lock_made_since_a_kill_is_not_taken_for_the_killed_calls",
+        "store-files",
+    );
+    std::fs::remove_file(f.lock()).unwrap();
+    std::fs::write(f.lock(), "git's").unwrap();
+    let said = format!("{:#}", jj_vcs().open(&f.dir).map(drop).unwrap_err());
+    assert!(said.contains("index.lock"), "{said}");
+    assert_eq!(std::fs::read_to_string(f.lock()).unwrap(), "git's");
+    std::fs::remove_file(f.lock()).unwrap();
+    jj_vcs().open(&f.dir).unwrap();
+    assert_eq!(git(&f.dir, &["status", "--porcelain"]), "");
+    assert_eq!(id(&f.dir, "HEAD"), f.old);
+}
+
+fn advance_in(part: &serde_json::Value) {
+    let text = |name: &str| part[name].as_str().unwrap().to_owned();
+    let dir = PathBuf::from(text("dir"));
+    let next = CommitId::parse(&text("next")).unwrap();
+    let main = RawRefName::new("main");
+    let settle = Settle {
+        moves: vec![RefMove::branch(&main, Some(&id(&dir, "main")), Some(&next))],
+        ..Settle::at(on_main(&next))
+    };
+    let mut session = Session::open(&dir).unwrap();
+    session.settle(settle, Said::of("rwv: advance")).unwrap();
+}
+
+impl Fixture {
+    fn killed(&self, test: &str, step: &str) {
+        let part = serde_json::json!({"dir": self.dir, "next": self.next.as_str()});
+        killed_at(step, &format!("jj::write_tests::{test}"), &part);
+    }
+}
+
+#[test]
+fn an_edit_made_since_a_kill_is_kept_whichever_way_the_write_goes() {
+    if let Some(dir) = part() {
+        return advance_in(&dir);
+    }
+    let test = "an_edit_made_since_a_kill_is_kept_whichever_way_the_write_goes";
+    for (step, finished) in STEPS {
+        let f = Fixture::new();
+        f.killed(test, step);
+        put(&f.dir, "z", "typed since\n");
+        jj_vcs().open(&f.dir).unwrap();
+        let at = if finished { &f.next } else { &f.old };
+        assert_eq!(id(&f.dir, "HEAD"), *at, "after {step}");
+        assert_eq!(
+            git(&f.dir, &["status", "--porcelain"]),
+            " M z",
+            "after {step}"
+        );
+        let z = std::fs::read_to_string(f.dir.join("z")).unwrap();
+        assert_eq!(z, "typed since\n", "after {step}");
+    }
+}
+
+#[test]
+fn one_thread_takes_a_store_once_and_no_second_one() {
+    let (f, other) = (Fixture::new(), Fixture::new());
+    let store = |f: &Fixture| f.dir.join(".git");
+    let held = Hold::take(&store(&f)).unwrap();
+    assert!(Hold::take(&store(&f)).is_err());
+    assert!(Hold::take(&store(&other)).is_err());
+    assert!(Hold::try_take(&store(&f)).unwrap().is_none());
+    let joined = Hold::of(&store(&f)).unwrap();
+    drop(held);
+    assert!(hold::stands_here(&store(&f)), "the nested hold keeps it");
+    drop(joined);
+    drop(Hold::take(&store(&other)).unwrap());
+}
+
+#[test]
+fn a_session_opened_inside_another_shares_its_locks() {
+    let f = Fixture::new();
+    let outer = Session::open(&f.dir).unwrap();
+    f.advance().unwrap();
+    assert!(hold::stands_here(&f.dir.join(".git")));
+    drop(outer);
+    assert!(!hold::stands_here(&f.dir.join(".git")));
+    assert_eq!(id(&f.dir, "HEAD"), f.next);
+}
+
+#[test]
+fn a_write_waiting_for_an_index_lock_lets_others_have_the_store() {
+    let f = Fixture::new();
+    drop(Session::open(&f.dir).unwrap());
+    std::fs::write(f.lock(), "git's").unwrap();
+    std::thread::scope(|scope| {
+        let write = scope.spawn(|| f.advance().map_err(|e| format!("{e:#}")));
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        drop(Hold::take(&f.dir.join(".git")).unwrap());
+        assert!(started.elapsed() < Duration::from_millis(1000));
+        assert!(!write.is_finished(), "the write is still trying");
+        std::fs::remove_file(f.lock()).unwrap();
+        write.join().unwrap().unwrap();
+    });
+    assert_eq!(id(&f.dir, "HEAD"), f.next);
+}
+
+#[test]
+fn a_change_of_refs_alone_looks_at_no_checkout() {
+    let f = Fixture::new();
+    drop(Session::open(&f.dir).unwrap());
+    put(&f.dir, "mine", "mine\n");
+    std::fs::write(f.lock(), "git's").unwrap();
+    let common_dir = f.dir.join(".git");
+    let mut session = Session::of_store(&common_dir).unwrap();
+    let wc = session.wc().unwrap().id().clone();
+    let next = RawRefName::new("next");
+    let moves = [RefMove::branch(&next, Some(&f.next), Some(&f.old))];
+    let change = StoreChange::of_refs(&moves, &[]);
+    session.write(&change, Said::of("rwv: move")).unwrap();
+    assert_eq!(session.wc().unwrap().id(), &wc, "no snapshot was taken");
+    assert_eq!(id(&f.dir, "next"), f.old);
+
+    let stale = StoreChange::of_refs(&moves, &[]);
+    let e = session.write(&stale, Said::of("rwv: move")).unwrap_err();
+    assert!(matches!(e, NotWritten::Moved { .. }), "{e:?}");
+}
+
+#[test]
+fn a_store_opened_to_be_read_is_not_written_and_not_waited_for() {
+    let f = Fixture::new();
+    drop(Session::open(&f.dir).unwrap());
+    put(&f.dir, "mine", "mine\n");
+    let common_dir = f.dir.join(".git");
+    let heads = || {
+        let at = f.dir.join(".jj/repo/op_heads/heads");
+        let names = std::fs::read_dir(at).unwrap();
+        names.map(|e| e.unwrap().file_name()).collect::<Vec<_>>()
+    };
+    let before = heads();
+    std::thread::scope(|scope| {
+        let held = Hold::take(&common_dir).unwrap();
+        let read = scope.spawn(|| Session::to_read(&common_dir).map(drop).is_ok());
+        assert!(read.join().unwrap());
+        drop(held);
+    });
+    assert_eq!(heads(), before);
+}
+
+#[test]
+fn refs_are_moved_with_their_reason_logged_and_no_checkout_looked_at() {
+    let f = Fixture::new();
+    let common_dir = f.dir.join(".git");
+    let hold = pending::enter(&common_dir).unwrap();
+    pending::write_refs(&hold, &f.moves(), "move").unwrap();
+    drop(hold);
+    assert_eq!(id(&f.dir, "main"), f.next);
+    let log = std::fs::read_to_string(common_dir.join("logs/refs/heads/main")).unwrap();
+    assert_eq!(log.trim_end().rsplit('\t').next(), Some("move"));
+    assert!(head::on(&gix_at(&f.dir).unwrap()).unwrap() == on_main(&f.next));
+}
+
+/// Whatever writes the index: a file that does not hold its entry is shown as
+/// edited, though it is as long as the entry and older than the index.
+#[test]
+fn an_index_never_calls_a_file_clean_that_does_not_hold_its_entry() {
+    use super::present::index::{self, Versions};
+    let writers: [fn(&gix::Repository, &index::Entries, &index::Entries); 3] = [
+        |repo, from, to| index::bring(repo, from, to).unwrap(),
+        |repo, _, to| index::reset(repo, to).unwrap(),
+        |repo, _, to| {
+            let all = to
+                .iter()
+                .map(|(path, e)| (path.clone(), Versions::Merged(*e)));
+            index::put_versions(repo, &all.collect::<Vec<_>>()).unwrap();
+        },
+    ];
+    for write in writers {
+        let f = Fixture::new();
+        for path in ["a", "dir/b", "new/c"] {
+            put(&f.dir, path, "next\n");
+        }
+        put(&f.dir, "z", "mine\n");
+        put(&f.dir, "mine", "odd\n");
+        let repo = gix_at(&f.dir).unwrap();
+        let of = |id| index::entries_of(&repo, id).unwrap();
+        write(&repo, &of(&f.old), &of(&f.next));
+        let index = std::fs::File::options().write(true).open(repo.index_path());
+        let later = std::time::SystemTime::now() + Duration::from_secs(3);
+        index.unwrap().set_modified(later).unwrap();
+        assert_eq!(git(&f.dir, &["diff", "--name-only"]), "mine\nz");
+    }
+}

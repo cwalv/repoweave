@@ -3,7 +3,7 @@
 //! says where the files stand, so between two writes the checkout reads as
 //! one whose branch moved on without it.
 
-use super::unfinished::{brought_to, release_record, Then, WholeWrite};
+use super::unfinished::{brought_to, release_record, Kind, WholeWrite};
 use super::whole::{self, Beside};
 use super::JjCheckout;
 use crate::git::shared::carry_plan::{
@@ -13,10 +13,11 @@ use crate::git::shared::carry_plan::{
 use crate::git::shared::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
 use crate::git::shared::restore_backup::{checkouts, put, Blob, Rec, State};
 use crate::git::shared::{seam_conflict_kind, BackupRef, DERIVED_CONTENT_DRIVER_NAME};
+use crate::jj::change::Stand;
 use crate::jj::engine::{self, Session};
 use crate::jj::integrate::{paths_with_driver, resolve_derived, At, Side};
 use crate::jj::present::{head, index, status};
-use crate::jj::{failed, gix_at, oid, pending, records, OrFailed};
+use crate::jj::{failed, gix_at, oid, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BringPlan, BringTo, Brought, Carried, CheckoutView, CommitId,
     Conflict, ConflictKind, EditKind, EditsOutcome, EditsPolicy, Effect, Held, HeldWhy, Hold,
@@ -114,7 +115,7 @@ pub(super) fn merge_onto(
         declared_in,
         |driver| (driver == DERIVED_CONTENT_DRIVER_NAME).then_some(Side::Ours),
     )?;
-    let (mut files, conflicts) = engine::split(git, &merged, session.repo.as_ref())?;
+    let (mut files, conflicts) = engine::split(git, &merged)?;
     let mut stages = BTreeMap::new();
     let mut conflict_types = BTreeMap::new();
     for (path, sides) in conflicts {
@@ -769,22 +770,24 @@ impl JjCheckout {
                         &planned.target,
                         Beside::Nothing,
                     )?,
-                    then: Then::Carried {
-                        branch: branch.clone(),
-                        from: from.clone(),
-                        onto: planned.onto.clone(),
-                        carries: carries.clone(),
+                    kind: Kind::Carry,
+                    to: Stand {
+                        branch: Some(branch.clone()),
+                        at: Some(planned.onto.clone()),
+                        files: None,
                     },
                 }
             };
             crate::test_pause::point("carry-backup");
-            if write.run(&at)?.is_none() {
+            let written = write.run(&at, |_| {
+                let onward = stand_on(&at, &branch, (&from, &planned.onto))?;
+                record(&at, &branch, &planned.onto, &carries, onward.hold())?;
+                Ok((onward, Vec::new()))
+            })?;
+            let Some((_, onward)) = written else {
                 let now = super::read(&self.dir)?;
                 return Err(self.after(self.refused(Why::Moved, &now), before, &effects));
-            }
-            let onward = stand_on(&at, &branch, (&from, &planned.onto))?;
-            record(&at, &branch, &planned.onto, &carries, onward.hold())?;
-            pending::end(&self.private_dir);
+            };
             from = planned.onto;
             match onward {
                 Onward::Done => break None,
@@ -968,27 +971,29 @@ impl JjCheckout {
             let write = WholeWrite {
                 kept: kept.backup().tip.id().clone(),
                 target: whole::commit(&repo, Some(&onto), &target, Beside::Nothing)?,
-                then: Then::SetAside {
-                    from: from.clone(),
-                    onto,
-                    backup: BackupRef::of(kept.backup()),
-                    wrote: plan.writes.clone(),
-                    key: key.cloned(),
+                kind: Kind::SetAside,
+                to: Stand {
+                    branch: Some(branch.clone()),
+                    at: Some(onto.clone()),
+                    files: None,
                 },
             };
-            (write, kept.backup().name.clone())
+            (write, kept.backup().clone())
         };
-        if plan.set_back.is_some() {
-            attach_at(&at, &branch, &from)?;
-            release_record(&at)?;
-        }
         crate::test_pause::point("setaside-backup");
-        if write.run(&at)?.is_none() {
+        let written = write.run(&at, |_| {
+            if plan.set_back.is_some() {
+                attach_at(&at, &branch, &from)?;
+                release_record(&at)?;
+            }
+            brought_to(&at, &from, &onto, "rwv: set aside and brought up")?;
+            self.record_set_aside(&at, &onto, &wrote, &plan.writes, key)?;
+            Ok(((), Vec::new()))
+        })?;
+        if written.is_none() {
             let stands = super::read(&self.dir)?;
             return Err(self.after(self.refused(Why::Moved, &stands), &now, &effects));
         }
-        write.set_aside(&at)?;
-        pending::end(&self.private_dir);
         drop(Session::open(&self.dir)?);
         let view = super::read(&self.dir)?;
         effects.insert(0, self.effect(&now.on, &view.on));
@@ -996,8 +1001,40 @@ impl JjCheckout {
             view,
             effect: Effect::Many(effects),
             wrote: plan.writes,
-            edits: EditsOutcome::SetAside { backup: wrote },
+            edits: EditsOutcome::SetAside { backup: wrote.name },
         })
+    }
+
+    fn record_set_aside(
+        &self,
+        at: &At<'_>,
+        onto: &CommitId,
+        backup: &crate::vcs::Backup,
+        wrote: &[String],
+        key: Option<&RecordKey>,
+    ) -> Result<(), VcsError> {
+        match key {
+            Some(key) => records::write_stored(
+                at.common_dir,
+                key,
+                &records::Stored::Brought {
+                    stands_on: onto.clone(),
+                    wrote: wrote.to_vec(),
+                    set_aside: Some(backup.name.as_str().to_owned()),
+                },
+            ),
+            None => checkout_record::write(
+                at.private_dir,
+                &CheckoutRecord {
+                    id: checkout_record::fresh_id(),
+                    stop: None,
+                    body: RecordBody::SetAside {
+                        backup: BackupRef::of(backup),
+                        stands_on: onto.clone(),
+                    },
+                },
+            ),
+        }
     }
 }
 

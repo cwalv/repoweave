@@ -1,10 +1,12 @@
 //! A store: its refs, remotes, checkouts and settings read from git's files,
 //! its branches moved as jj operations.
 
+use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
 use super::engine::{home_of, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{config, stops};
+use super::write::Said;
 use super::{commit_id, failed, gix_at, integrate, records, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
@@ -33,7 +35,7 @@ pub(super) struct JjStore {
 pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
     let common_dir = repo.common_dir().to_path_buf();
     let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
-    super::pending::recover(&common_dir, &common_dir.join("rwv-jj-refs"), &common_dir)?;
+    super::pending::recover(&common_dir)?;
     Ok(std::sync::Arc::new(JjStore {
         id: StoreId::of(&common_dir)?,
         history: JjHistory {
@@ -352,7 +354,7 @@ impl JjStore {
     }
 
     pub(super) fn session(&self) -> Result<Session, VcsError> {
-        Session::open(&home_of(&gix_at(&self.common_dir)?)?)
+        Session::of_store(&self.common_dir)
     }
 
     /// The checkout the store lives in; the store's own directory where it is bare.
@@ -405,10 +407,21 @@ impl JjStore {
             .into_iter()
             .filter(|reg| !reg.gone && reg.holds.as_ref() == Some(from))
             .collect();
-        for reg in &held {
-            let private = reg.private_dir.as_deref().unwrap_or(&self.common_dir);
-            super::pending::begin(private, Some((&was, &now)), &moves, false, None)?;
-        }
+        let change = StoreChange {
+            refs: moves.to_vec(),
+            checkouts: held
+                .iter()
+                .map(|reg| CheckoutChange {
+                    dir: reg.dir.clone(),
+                    from: Stand::of(&was),
+                    to: Stand::of(&now),
+                    edits: Edits::Stay,
+                    stop: Stop::Stays,
+                    clears: Vec::new(),
+                })
+                .collect(),
+            ..StoreChange::default()
+        };
         let logs = self.common_dir.join("logs");
         let (old_log, new_log) = (
             logs.join(format!("{HEADS}{from}")),
@@ -421,26 +434,20 @@ impl JjStore {
             }
             std::fs::write(&new_log, log).or_failed("carry the reflog")?;
         }
-        let end = || {
-            for reg in &held {
-                super::pending::end(reg.private_dir.as_deref().unwrap_or(&self.common_dir));
-            }
+        let said = Said {
+            log: Some(message.clone()),
+            ..Said::of(&message)
         };
         let moved = self
             .session()
-            .and_then(|mut session| session.move_refs(&message, &moves, &[]));
-        if let Err(cause) = moved {
-            if carried_log.is_some() && head::tip(repo, &format!("{HEADS}{to}"))?.is_none() {
-                let _ = std::fs::remove_file(&new_log);
-            }
-            end();
-            return Err(cause);
+            .and_then(|mut session| session.write(&change, said).map_err(VcsError::from));
+        if moved.is_err()
+            && carried_log.is_some()
+            && head::tip(repo, &format!("{HEADS}{to}"))?.is_none()
+        {
+            let _ = std::fs::remove_file(&new_log);
         }
-        for reg in &held {
-            head::attach(&gix_at(&reg.dir)?, &was, &now, Some(&message))?;
-        }
-        end();
-        Ok(())
+        moved
     }
 
     fn drop_gone(&self, checkout: &Path) -> Result<crate::vcs::Repaired, VcsError> {
@@ -912,6 +919,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
         let mut session = self.session()?;
         let made = std::process::Command::new("git")
+            .envs(super::hold::told())
             .args(["worktree", "add", "--quiet", "--no-checkout", "--detach"])
             .arg(dir)
             .arg(on_commit(&on).as_str())

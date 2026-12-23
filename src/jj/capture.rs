@@ -1242,7 +1242,7 @@ pub(crate) fn only(checkout: &Path, path: &str, files: &[String]) -> Result<bool
 
 /// Remove `files`, and the directories that empties. Each is to be held by a
 /// capture first.
-pub(crate) fn clear(checkout: &Path, files: &[String]) -> Result<(), VcsError> {
+fn clear(checkout: &Path, files: &[String]) -> Result<(), VcsError> {
     for file in files {
         let full = checkout.join(file);
         std::fs::remove_file(&full)
@@ -1251,22 +1251,6 @@ pub(crate) fn clear(checkout: &Path, files: &[String]) -> Result<(), VcsError> {
             if std::fs::remove_dir(above).is_err() {
                 break;
             }
-        }
-    }
-    Ok(())
-}
-
-/// Write back what [`clear`] removed, from the capture `entry` holds.
-pub(crate) fn unclear(
-    checkout: &Path,
-    name: &str,
-    entry: &str,
-    files: &[String],
-) -> Result<(), VcsError> {
-    let saved = read_saved(checkout, name, entry)?;
-    for file in files {
-        if let Some((mode, id)) = saved.files.get(file) {
-            write_file(checkout, file, *mode, id)?;
         }
     }
     Ok(())

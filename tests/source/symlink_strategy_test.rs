@@ -18,9 +18,8 @@
 //!     Windows' two constructors;
 //!   - no call site hardcodes a file link, which is the shape of the bug that
 //!     was live at the surfacing site;
-//!   - `hard_link` stays confined to its two owners, `durable_file.rs`'s
-//!     atomic-publish path and `share.rs`, whose second name survives on
-//!     purpose (see `HARDLINK_OWNERS`).
+//!   - `hard_link` stays confined to its owners, each with why a second name
+//!     is safe there (see `HARDLINK_OWNERS`).
 //!
 //! Residue, and it is the interesting half. This reads lines, so it cannot
 //! see a caller that wraps the link creation in a recovery — a
@@ -45,8 +44,12 @@ const OWNER: &str = "symlink.rs";
 /// into another workspace, and that second name survives on purpose: it is
 /// made only where the backend declares that an update replaces a file rather
 /// than writing into it (tests/vcs/shared_file_conformance_test.rs proves it), so
-/// neither workspace's update reaches the other's copy.
-const HARDLINK_OWNERS: &[&str] = &["durable_file.rs", "share.rs"];
+/// neither workspace's update reaches the other's copy. A store's hold links an
+/// empty lock file into place as the exclusive publish does. A write to a store
+/// under way keeps a second name of each file and index it replaces, so that
+/// one it does not replace is known by its identity; the write removes the
+/// names when it is done.
+const HARDLINK_OWNERS: &[&str] = &["durable_file.rs", "share.rs", "jj/hold.rs", "jj/pending.rs"];
 
 /// The platform constructors, each of which is a place a link's kind is
 /// decided — implicitly on Unix, explicitly on Windows.

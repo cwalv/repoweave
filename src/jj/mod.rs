@@ -4,9 +4,11 @@
 //! every other verb runs on the git backend.
 
 mod capture;
+mod change;
 mod checkout;
 mod engine;
 mod history;
+mod hold;
 mod integrate;
 mod moved_elsewhere;
 #[cfg(test)]
@@ -21,6 +23,9 @@ mod revert;
 mod store;
 #[cfg(test)]
 mod store_tests;
+mod write;
+#[cfg(test)]
+mod write_tests;
 
 use crate::vcs::{
     Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
@@ -75,9 +80,11 @@ impl<T, E: Into<anyhow::Error>> OrFailed<T> for Result<T, E> {
 }
 
 pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
-    gix::open(dir).map_err(|e| {
+    let mut repo = gix::open(dir).map_err(|e| {
         VcsError::unreadable(dir.to_path_buf(), format!("{:#}", anyhow::Error::from(e)))
-    })
+    })?;
+    hold::tell_programs_of(&mut repo)?;
+    Ok(repo)
 }
 
 pub(super) fn oid(id: &CommitId) -> gix::ObjectId {

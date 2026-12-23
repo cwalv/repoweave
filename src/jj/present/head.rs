@@ -3,18 +3,21 @@
 //! HEAD of every worktree standing on a branch it moves, so branches are moved
 //! here and jj is told they already moved.
 
-use crate::jj::{commit_id, failed, gix_at, oid, OrFailed};
+use crate::jj::hold::Hold;
+use crate::jj::{commit_id, failed, gix_at, oid, pending, OrFailed};
 use crate::vcs::{CommitId, On, RawRefName, VcsError, Why};
+use gix::lock::acquire::Fail;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use gix::refs::{FullName, Target};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub(in crate::jj) const HEADS: &str = "refs/heads/";
 
 /// One ref moved from where it was read: `from` `None` where it must not
 /// exist, `to` `None` where it goes.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::jj) struct RefMove {
     pub(in crate::jj) name: String,
     pub(in crate::jj) from: Option<CommitId>,
@@ -39,7 +42,7 @@ fn full_name(name: &str) -> Result<FullName, VcsError> {
     FullName::try_from(name).map_err(|e| failed(format!("read the ref name {name}"), e))
 }
 
-fn edit(m: &RefMove, name: &str, deref: bool, message: &str) -> Result<RefEdit, VcsError> {
+fn edit(m: &RefMove, message: &str) -> Result<RefEdit, VcsError> {
     let expected = match &m.from {
         Some(from) => PreviousValue::MustExistAndMatch(Target::Object(oid(from))),
         None => PreviousValue::MustNotExist,
@@ -60,44 +63,59 @@ fn edit(m: &RefMove, name: &str, deref: bool, message: &str) -> Result<RefEdit, 
                 log: RefLog::AndReference,
             },
         },
-        name: full_name(name)?,
-        deref,
+        name: full_name(&m.name)?,
+        deref: false,
     })
 }
 
-/// Move `moves` all or none. A move of the branch the checkout at `dir` is on
-/// goes through its HEAD, so HEAD's own log records it.
+/// Move `moves`, each from where it was read. The log of a HEAD on one of them
+/// is the caller's to write.
 pub(in crate::jj) fn move_refs(
-    dir: &Path,
+    hold: &Hold,
     moves: &[RefMove],
     message: &str,
 ) -> Result<(), VcsError> {
-    let repo = with_committer(gix_at(dir)?);
-    let on = symbolic(&head_text(repo.git_dir())?).map(|b| format!("{HEADS}{b}"));
+    let common_dir = hold.common_dir();
+    let repo = with_committer(gix_at(common_dir)?);
     let edits = moves
         .iter()
         .filter(|m| m.from != m.to)
-        .map(|m| match on.as_ref() == Some(&m.name) && m.to.is_some() {
-            true => edit(m, "HEAD", true, message),
-            false => edit(m, &m.name, false, message),
-        })
+        .map(|m| edit(m, message))
         .collect::<Result<Vec<_>, _>>()?;
     if edits.is_empty() {
         return Ok(());
     }
-    repo.edit_references(edits).map(drop).map_err(|e| {
+    let mut locks: Vec<PathBuf> = edits
+        .iter()
+        .map(|e| common_dir.join(format!("{}.lock", e.name.as_bstr())))
+        .collect();
+    if moves.iter().any(|m| m.to.is_none()) {
+        locks.push(common_dir.join("packed-refs.lock"));
+    }
+    let waits = |ms| Fail::AfterDurationWithBackoff(Duration::from_millis(ms));
+    let refused = |e: anyhow::Error| {
         let moved = moves
             .iter()
             .any(|m| tip(&repo, &m.name).ok().flatten() != m.from);
         match moved {
-            true => VcsError::refused(dir, Why::Moved),
-            false => failed("move a ref", anyhow::Error::from(e)),
+            true => VcsError::refused(common_dir, Why::Moved),
+            false => failed("move a ref", e),
         }
-    })
+    };
+    let prepared = repo
+        .refs
+        .transaction()
+        .prepare(edits, waits(100), waits(1000))
+        .map_err(|e| refused(e.into()))?;
+    hold.name(&locks)?;
+    let who = repo.committer().transpose().or_failed("move a ref")?;
+    prepared
+        .commit(who)
+        .map(drop)
+        .map_err(|e| refused(e.into()))
 }
 
-/// [`move_refs`] on a store with no checkout to settle, written down first so
-/// that the locks a kill leaves are known to be nobody's.
+/// Move refs that no checkout stands on and jj knows nothing of.
 pub(in crate::jj) fn move_refs_marked(
     dir: &Path,
     moves: &[RefMove],
@@ -106,13 +124,8 @@ pub(in crate::jj) fn move_refs_marked(
     if moves.iter().all(|m| m.from == m.to) {
         return Ok(());
     }
-    let common_dir = gix_at(dir)?.common_dir().to_path_buf();
-    let mark = common_dir.join("rwv-jj-refs");
-    std::fs::create_dir_all(&mark).or_failed("write a move down")?;
-    crate::jj::pending::begin(&mark, None, moves, false, None)?;
-    let moved = move_refs(dir, moves, message);
-    crate::jj::pending::end(&mark);
-    moved
+    let hold = pending::enter(gix_at(dir)?.common_dir())?;
+    pending::write_refs(&hold, moves, message).map_err(Into::into)
 }
 
 fn with_committer(mut repo: gix::Repository) -> gix::Repository {
@@ -176,21 +189,25 @@ pub(in crate::jj) fn attach(
         On::Branch { name, .. } => format!("ref: {HEADS}{name}\n"),
         On::Detached { at } => format!("{at}\n"),
     };
-    let git_dir = repo.git_dir();
-    let mut lock = gix::lock::File::acquire_to_update_resource(
-        git_dir.join("HEAD"),
-        gix::lock::acquire::Fail::Immediately,
-        None,
-        0,
-    )
-    .or_failed("lock HEAD")?;
-    lock.write_all(text.as_bytes()).or_failed("write HEAD")?;
-    lock.commit().map_err(|e| failed("write HEAD", e.error))?;
+    write_head(repo.git_dir(), repo.common_dir(), text.as_bytes())?;
     let message = message.map_or_else(
         || format!("checkout: moving from {} to {}", spelled(was), spelled(to)),
         str::to_owned,
     );
     log_head(repo, was.commit(), to.commit(), &message)
+}
+
+pub(in crate::jj) fn write_head(
+    git_dir: &Path,
+    common_dir: &Path,
+    text: &[u8],
+) -> Result<(), VcsError> {
+    let head = git_dir.join("HEAD");
+    let hold = pending::enter(common_dir)?;
+    let Some(_lock) = hold.lock(&head)? else {
+        return Err(failed("write HEAD", "another git command holds HEAD.lock"));
+    };
+    crate::durable_file::replace(&head, text).or_failed("write HEAD")
 }
 
 /// Append an entry to HEAD's own log, unless logging is off.

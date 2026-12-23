@@ -69,7 +69,20 @@ pub enum StateFile {
     /// Replaced, in a checkout's private state, by the settle that brings the
     /// checkout's files to their role's permissions, and read by the next.
     Settled,
+    /// Created on first use in a store's own directory and never removed: held
+    /// by whoever writes the store, who names in it each lock file it makes.
+    StoreLock,
+    /// Replaced, in a store's own directory, by a write to the store as it
+    /// advances, and removed when the write is done or put back.
+    StoreNote,
+    /// Replaced, in a checkout's private directory, by an integration jj made
+    /// that stops there, and removed when it ends.
+    JjIntegration,
 }
+
+const STORE_LOCK_FILE: &str = "rwv-store.lock";
+const STORE_NOTE_FILE: &str = "rwv-store-writing";
+const JJ_INTEGRATION_FILE: &str = "rwv-jj-integration";
 
 /// Files in rwv's namespace that rwv reads and rewrites but does not own: an
 /// operator authors them and may hold the only copy of what they mean. They
@@ -77,7 +90,7 @@ pub enum StateFile {
 pub const OPERATOR_AUTHORED: [&str; 1] = [crate::manifest::Manifest::FILE_NAME];
 
 impl StateFile {
-    pub const ALL: [StateFile; 19] = [
+    pub const ALL: [StateFile; 22] = [
         StateFile::OwnedDigests,
         StateFile::ActiveProject,
         StateFile::WorkweaveMarker,
@@ -97,6 +110,9 @@ impl StateFile {
         StateFile::CheckoutRecord,
         StateFile::Integration,
         StateFile::Settled,
+        StateFile::StoreLock,
+        StateFile::StoreNote,
+        StateFile::JjIntegration,
     ];
 
     pub fn file_name(self) -> &'static str {
@@ -120,6 +136,9 @@ impl StateFile {
             StateFile::CheckoutRecord => crate::git::RECORD_FILE,
             StateFile::Integration => crate::git::INTEGRATION_FILE,
             StateFile::Settled => crate::settle::SETTLED_FILE,
+            StateFile::StoreLock => STORE_LOCK_FILE,
+            StateFile::StoreNote => STORE_NOTE_FILE,
+            StateFile::JjIntegration => JJ_INTEGRATION_FILE,
         }
     }
 

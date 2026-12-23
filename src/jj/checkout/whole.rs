@@ -338,7 +338,7 @@ pub(super) fn write(
     dir: &Path,
     (from, to): (&State, &State),
     out: &mut Wrote,
-    between: impl FnOnce(),
+    between: impl FnOnce() -> Result<(), VcsError>,
 ) -> Result<(), VcsError> {
     let repo = gix_at(dir)?;
     let files = differing(&from.files, &to.files);
@@ -356,7 +356,7 @@ pub(super) fn write(
         out,
     );
     write_files(&repo, dir, &files, to, out)?;
-    between();
+    between()?;
     let stands = now(&repo)?;
     let recs = classify(&recs, &uncompared, &stands.recs, &from.recs, &to.recs, out);
     let mut changes = Vec::new();
@@ -370,11 +370,7 @@ pub(super) fn write(
                 index::Versions::Unmerged([stage(base)?, stage(ours)?, stage(theirs)?])
             }
         };
-        let as_the_file = match to.recs.get(&path) {
-            Some(Rec::Entry(blob)) => to.files.get(&path) == Some(blob),
-            _ => false,
-        } && !out.left.contains_key(&path);
-        changes.push((path, versions, as_the_file));
+        changes.push((path, versions));
     }
     index::put_versions(&gix_at(dir)?, &changes)
 }
@@ -397,6 +393,7 @@ fn write_files(
     let is_attributes = |path: &str| path.rsplit('/').next() == Some(".gitattributes");
     present.sort_by_key(|path| !is_attributes(path));
     let attributes = present.iter().take_while(|p| is_attributes(p)).count();
+    let mut written = 0;
     for some in [&present[..attributes], &present[attributes..]] {
         if some.is_empty() {
             continue;
@@ -408,6 +405,8 @@ fn write_files(
                 out.left.insert((*path).clone(), LeftWhy::ChangedSince);
                 continue;
             }
+            written += 1;
+            crate::test_pause::point(&format!("carry-file-{written}"));
             let (mode, id) = entry(&to.files[*path])?;
             write_file(repo, &mut filters, &dir.join(path), path, mode, id)?;
         }

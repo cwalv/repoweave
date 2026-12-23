@@ -1,10 +1,12 @@
 //! Abort. jj could revert the operation; the seam as built asks for each
 //! checkout and branch put back to a starting state, and an account of each.
 
+use super::change::{Edits, Stop};
 use super::engine::{Session, Settle};
 use super::present::head::{self, RefMove};
-use super::present::{index, stops};
+use super::present::index;
 use super::store::{holders, JjStore};
+use super::write::Said;
 use super::{gix_at, integrate, records};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
@@ -58,7 +60,7 @@ fn checkout_line(
                 name: name.clone(),
                 tip: head::tip(repo, &format!("{}{name}", head::HEADS))?,
             },
-            None => match integrate::read_state(repo.git_dir()) {
+            None => match integrate::read_state(repo.git_dir())? {
                 Some(state) => On::Detached { at: state.start },
                 None => seen.on.clone(),
             },
@@ -132,7 +134,10 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
     for mut target in checkouts.into_iter().chain(branches) {
         if let (RestoreWhat::Checkout { checkout, .. }, Some(_)) = (&target.what, &target.own_stop)
         {
-            let state = checkout.private_dir().ok().and_then(integrate::read_state);
+            let state = match checkout.private_dir() {
+                Ok(private_dir) => integrate::read_state(private_dir)?,
+                Err(_) => None,
+            };
             target.wrote.extend(
                 state
                     .iter()
@@ -261,13 +266,16 @@ fn in_the_way(
         let parts: Vec<&str> = path.split('/').collect();
         for n in 1..=parts.len() {
             let at = parts[..n].join("/");
-            match top.join(&at).symlink_metadata() {
+            let stands = match top.join(&at).symlink_metadata() {
                 Err(_) => break,
-                Ok(meta) if n < parts.len() && meta.is_dir() => continue,
-                Ok(_) => {}
-            }
-            if !have.contains_key(&at) && !found.contains(&at) {
-                found.push(at);
+                Ok(meta) if meta.is_dir() && n < parts.len() => continue,
+                Ok(meta) if meta.is_dir() => index::files_under(top, &at),
+                Ok(_) => vec![at],
+            };
+            for at in stands {
+                if !have.contains_key(&at) && !found.contains(&at) {
+                    found.push(at);
+                }
             }
             break;
         }
@@ -285,6 +293,7 @@ fn put_back(
     wrote: &[CommitId],
     kept: &mut Vec<BackupWitness>,
 ) -> Result<LineOutcome, VcsError> {
+    let mut session = Session::open(dir)?;
     let now = super::checkout::read(dir)?;
     let same_stop = now.stopped.as_ref().map(|s| s.kind) == seen.stopped.as_ref().map(|s| s.kind);
     if now.on != seen.on || !same_stop {
@@ -341,29 +350,19 @@ fn put_back(
             kept.push(store.keep(&source, tip, mark)?.0);
         }
     }
-    for path in &in_the_way {
-        let at = dir.join(path);
-        let _ = std::fs::remove_file(&at).or_else(|_| std::fs::remove_dir_all(&at));
-    }
-    let mut session = Session::open(dir)?;
-    session.discard_edits()?;
-    stops::clear(git.git_dir())?;
-    integrate::forget_state(git.git_dir());
-    let tx = session.transaction();
     session.settle(
-        tx,
-        "rwv: abort",
         Settle {
             leaves: moved.iter().map(|(_, tip)| tip.clone()).collect(),
             moves: moved.into_iter().map(|(m, _)| m).collect(),
             message: Some(format!("reset: moving to {to}")),
+            edits: Edits::Dropped,
+            clears: in_the_way,
+            stop: Stop::Ends,
             ..Settle::at(saved)
         },
-        None,
+        Said::of("rwv: abort"),
     )?;
-    let git = gix_at(dir)?;
-    index::reset(&git, &index::entries_of(&git, &to)?)?;
-    super::pending::end(git.git_dir());
+    drop(session);
     records::drop_picked(&store.common_dir, key, |e| {
         matches!(e, SavepointEntry::Checkout { .. })
     })?;

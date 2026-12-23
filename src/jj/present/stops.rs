@@ -316,23 +316,30 @@ pub(in crate::jj) fn write_merge(
     Ok(())
 }
 
+/// Every name git keeps a stopped operation's state under.
+pub(in crate::jj) const NAMES: [&str; 12] = [
+    "MERGE_HEAD",
+    "MERGE_MODE",
+    "MERGE_MSG",
+    "MERGE_RR",
+    "AUTO_MERGE",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "REBASE_HEAD",
+    "SQUASH_MSG",
+    "rebase-merge",
+    "rebase-apply",
+    "sequencer",
+];
+
 /// End every stopped operation's state.
 pub(in crate::jj) fn clear(git_dir: &Path) -> Result<(), VcsError> {
-    for name in [
-        "MERGE_HEAD",
-        "MERGE_MODE",
-        "MERGE_MSG",
-        "MERGE_RR",
-        "AUTO_MERGE",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "REBASE_HEAD",
-        "SQUASH_MSG",
-    ] {
-        gone(std::fs::remove_file(git_dir.join(name)))?;
-    }
-    for name in ["rebase-merge", "rebase-apply", "sequencer"] {
-        gone(std::fs::remove_dir_all(git_dir.join(name)))?;
+    for name in NAMES {
+        let at = git_dir.join(name);
+        gone(match at.is_dir() {
+            true => std::fs::remove_dir_all(at),
+            false => std::fs::remove_file(at),
+        })?;
     }
     Ok(())
 }

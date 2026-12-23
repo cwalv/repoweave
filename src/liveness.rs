@@ -521,7 +521,7 @@ pub(crate) fn path_names_another_file(file: &File, path: &Path) -> bool {
     )
 }
 
-type Identity = (u64, u128);
+pub(crate) type Identity = (u64, u128);
 
 /// The file identity of the directory at `path`, `None` on a filesystem that
 /// names none.
@@ -571,7 +571,7 @@ fn identity(file: &File) -> std::io::Result<Option<Identity>> {
 }
 
 #[cfg(unix)]
-fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
+pub(crate) fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).map(|m| Some((m.dev(), u128::from(m.ino()))))
 }
@@ -619,7 +619,7 @@ fn identity(file: &File) -> std::io::Result<Option<Identity>> {
 /// Stable Rust reads no file identity from a path on Windows, so the path is
 /// opened: a file deleted while still open refuses that, and reads as gone.
 #[cfg(windows)]
-fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
+pub(crate) fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
     identity(&File::open(path)?)
 }
 
@@ -629,7 +629,7 @@ fn identity(_file: &File) -> std::io::Result<Option<Identity>> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
+pub(crate) fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
     std::fs::metadata(path).map(|_| None)
 }
 

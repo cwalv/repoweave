@@ -17,6 +17,9 @@
 //! the point's name to `<file>`, one per line, so a test can learn which
 //! points a run reaches without holding it at each.
 //!
+//! `RWV_TEST_PAUSE_IN=<checkout>` narrows the points a verb passes once for each
+//! checkout it writes to that one; the trace says `<point>@<checkout>` for them.
+//!
 //! `RWV_TEST_GIT_TRACE=<file>` makes every git the process starts append the
 //! directory it runs in, a tab and its arguments to `<file>`, one start per
 //! line, so a test can count them and say where they ran.
@@ -36,6 +39,20 @@ pub(crate) fn point(name: &str) {
     }
     #[cfg(not(feature = "test-pause"))]
     let _ = name;
+}
+
+/// [`point`], for a step one verb takes in several checkouts:
+/// `RWV_TEST_PAUSE_IN`, where set, names the one it is held in.
+pub(crate) fn point_in(name: &str, checkout: &std::path::Path) {
+    #[cfg(feature = "test-pause")]
+    {
+        armed::trace(&format!("{name}@{}", checkout.display()));
+        if std::env::var_os("RWV_TEST_PAUSE_IN").is_none_or(|only| only == checkout.as_os_str()) {
+            armed::wait_at(name);
+        }
+    }
+    #[cfg(not(feature = "test-pause"))]
+    let _ = (name, checkout);
 }
 
 pub(crate) fn git_started(command: &std::process::Command) {

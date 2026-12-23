@@ -58,6 +58,7 @@ const TRACKED: &[&str] = &[
     "\"update-ref\"",            // ref surgery
     "\"stash\"",                 // stash flows hide work; drop and clear lose it
     "\"read-tree\", \"-m\"",     // a merge into the real index, rewriting files with -u
+    "\"clean\"",                 // git clean: deletes untracked files
 ];
 
 /// Patterns that must not appear at all. Each introduces a destruction
@@ -71,7 +72,6 @@ const TRACKED: &[&str] = &[
 /// since git stops refusing. The lowercase `-m` refuses, which is what makes
 /// a leftover in the way a reported obstacle instead of a casualty.
 const FORBIDDEN: &[&str] = &[
-    "\"clean\"",            // git clean: deletes untracked files
     "\"filter-branch\"",    // history rewrite
     "\"checkout\", \"-f\"", // force-checkout bypasses git's dirty refusal
     "\"reflog\"",           // expire/delete cuts the last recovery path
@@ -1257,6 +1257,146 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "A unit test removes the entry file it just wrote in \
             its own temporary directory, to write it again from its text. No \
             production site.",
+    },
+    Allowed {
+        file: "jj/hold.rs",
+        pattern: "remove_file",
+        count: 6,
+        callers: &[],
+        justification: "only names rwv made: each is written, with its file identity, \
+            into the store's lock file, which this process holds, before \
+            it appears. (1) a ref's or HEAD's lock a killed holder left, \
+            only where the file at that name is still the one written \
+            down. (2) and (3) the staged file a lock is linked from. (4) \
+            to (6) the locks in this holder's own list, on settling a \
+            kill, on the last let-go and on one lock's. A lock someone \
+            else made is in no list and stays.",
+    },
+    Allowed {
+        file: "jj/pending.rs",
+        pattern: "remove_dir_all",
+        count: 2,
+        callers: &[],
+        justification: "(1) rwv's own: the directory beside an index where a write \
+            keeps what it replaces, once its note is gone, and a .jj a \
+            killed call left half made, which its mark names and the \
+            store's lock says no other call is making. (2) git's stop \
+            directories in a checkout's git dir, put back from the copy \
+            the note's write kept of them.",
+    },
+    Allowed {
+        file: "jj/pending.rs",
+        pattern: "remove_file",
+        count: 5,
+        callers: &[],
+        justification: "under the store's lock. (1) a git stop file put back from the \
+            copy kept of it. (2) the staged index about to be renamed over \
+            the index. (3) an index a write that is put back made where \
+            there was none, under that index's lock. (4) and (5) the mark \
+            of a .jj under way, rwv's own.",
+    },
+    Allowed {
+        file: "jj/write.rs",
+        pattern: "remove_file",
+        count: 2,
+        callers: &[],
+        justification: "both run under the store's, git's and jj's locks after the \
+            note that puts them back. (1) the files the change names to \
+            clear, each held by a capture first and refused where a link \
+            stands above it. (2) an untracked file the change adds, only \
+            where the plan found it to hold the very bytes about to be \
+            written; the note keeps a second name of it.",
+    },
+    Allowed {
+        file: "jj/checkout.rs",
+        pattern: "remove_file",
+        count: 4,
+        callers: &[],
+        justification: "(1) to (3) the scratch index a commit's hooks run on, rwv's \
+            own, made by this call in the git dir. (4) a file HEAD's \
+            commit does not hold, only where it still holds the bytes the \
+            caller captured of it and nothing of it is staged.",
+    },
+    Allowed {
+        file: "jj/write_tests.rs",
+        pattern: "remove_file",
+        count: 4,
+        callers: &[],
+        justification: "test-only: an index.lock the test itself made in its own temp \
+            dir, removed as the git command that held it would.",
+    },
+    Allowed {
+        file: "jj/write_tests.rs",
+        pattern: "\"update-ref\"",
+        count: 3,
+        callers: &[],
+        justification: "test-only: moves a branch of a fixture repository the test \
+            made in its own temp dir, as a git user beside rwv does.",
+    },
+    Allowed {
+        file: "jj/write_tests.rs",
+        pattern: "\"--hard\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: takes a fixture repository in the test's own temp \
+            dir back to its first commit, before anything under test runs.",
+    },
+    Allowed {
+        file: "jj/hold.rs",
+        pattern: "\"clean\"",
+        count: 1,
+        callers: &[],
+        justification: "names git's setting filter.<name>.clean, whose command is told \
+            of the held store; no git clean is run.",
+    },
+    Allowed {
+        file: "jj/write_tests.rs",
+        pattern: "\"clean\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: names git's setting filter.<name>.clean in a \
+            fixture repository's config; no git clean is run.",
+    },
+    Allowed {
+        file: "jj/checkout/tests.rs",
+        pattern: "\"stash\"",
+        count: 1,
+        callers: &[],
+        justification: "test-only: `stash create` in a fixture repository the test \
+            made, which writes a commit and changes no file.",
+    },
+    Allowed {
+        file: "jj/checkout/whole.rs",
+        pattern: "remove_file",
+        count: 5,
+        callers: &[],
+        justification: "a checkout's file, under the store's lock and after the note \
+            that says what each file held. (1) to (3) one deletion, its \
+            wrapper and that wrapper's only caller: a path the write \
+            leaves without a file, never a directory and never through a \
+            link. (4) and (5) a link, or what stands where a link goes, \
+            about to be written again with what the write gives it.",
+    },
+    Allowed {
+        file: "jj/present/stops.rs",
+        pattern: "remove_dir_all",
+        count: 2,
+        callers: &[],
+        justification: "git's own stop directories in the checkout's git dir, never a \
+            file of the user's: (1) sequencer, about to be written anew \
+            for a copy that stops; (2) each of the names git keeps a \
+            stopped operation under, once that operation is ended or taken \
+            back. A write that fails puts them back from its copy.",
+    },
+    Allowed {
+        file: "jj/present/stops.rs",
+        pattern: "remove_file",
+        count: 2,
+        callers: &[],
+        justification: "git's own stop files in the checkout's git dir: (1) \
+            CHERRY_PICK_HEAD and MERGE_MSG once the stopped commit is \
+            copied, as git's commit does; (2) each of the names git keeps \
+            a stopped operation under, as for the directories above.",
     },
 ];
 

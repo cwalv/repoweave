@@ -5,10 +5,12 @@
 mod recorded;
 mod refused;
 
-use super::engine::{self, home_of, index_entries, jj_id, rwv_id, workspace_name, Session};
+use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
+use super::engine::{self, home_of, index_entries, rwv_id, workspace_name, Session};
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{config, index, stops};
 use super::store::registered;
+use super::write::{self, Said};
 use super::{capture, commit_id, failed, gix_at, integrate, oid, pending, records, OrFailed};
 use crate::oplog::Change;
 use crate::vcs::{
@@ -17,18 +19,13 @@ use crate::vcs::{
 use jj_lib::commit::Commit;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::op_store::RefTarget;
-use jj_lib::ref_name::WorkspaceName;
-use jj_lib::repo::{ReadonlyRepo, Repo as _};
-use jj_lib::transaction::Transaction;
-use jj_lib::view::View;
+use jj_lib::repo::Repo as _;
 use pollster::FutureExt as _;
 pub(super) use recorded::{commits_of, ways_of};
 use recorded::{put_record_back, records_to_put_back, Recorded, Recordings, States};
 pub(super) use refused::{NotReverted, Refused};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 /// What to take back in one store, and for which entry.
 #[derive(Debug, Clone, Copy)]
@@ -135,14 +132,11 @@ pub(super) fn checkout_name(dir: &Path) -> Result<String, VcsError> {
     Ok(workspace_name(&gix_at(dir)?).as_str().to_owned())
 }
 
-/// A session on the store's own checkout, every write a kill cut short in any
-/// of its checkouts finished first.
+/// A session on the store's own checkout, a write a kill cut short in any of
+/// its checkouts settled first.
 fn at_home(store: &dyn StoreOps) -> Result<Session, VcsError> {
     let store = gix_at(store.shared_dir())?;
-    for reg in registered(&store)?.iter().filter(|reg| !reg.gone) {
-        let git = gix_at(&reg.dir)?;
-        pending::recover(&reg.dir, git.git_dir(), git.common_dir())?;
-    }
+    pending::recover(store.common_dir())?;
     Session::open(&home_of(&store)?)
 }
 
@@ -418,7 +412,7 @@ fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
     let state = index::open(&git)?;
     config::refuse_unhonoured_attributes(&git, &state, &writes)?;
     let mut in_the_way = Vec::new();
-    for held in b.session.in_the_way_of(&b.was.commit().cloned(), gains)? {
+    for held in engine::in_the_way(&git, &state, &left, gains)? {
         if !capture::only(&b.dir, &held.path, &b.clears)? {
             in_the_way.push(held);
         }
@@ -702,31 +696,23 @@ fn top_of(home: &Session) -> &Path {
     home.git.workdir().expect("a checkout has files")
 }
 
-/// An undo in jj's view, unpublished.
-struct Made {
-    tx: Transaction,
-    refs: Vec<RefMove>,
-    /// The commits carried along, with the copies made of them.
-    replays: capture::Replays,
-    /// Each brought checkout's new working-copy commit, in `bring`'s order.
-    files: Vec<Commit>,
-}
-
 impl Survey<'_> {
-    /// What is lost sight of is kept first, then refs, jj's operation, each
-    /// checkout's files and index, and last what no commit holds. A failure
-    /// once the refs moved leaves the note, so the rest is finished as after a
-    /// kill.
+    /// What is lost sight of is kept first, then all that moves is written as
+    /// one change, and last what no commit holds is put back. Nothing notes
+    /// that last part: a kill in it leaves it to this undo run again, which an
+    /// entry not yet done asks for, and no open does it alone.
     fn run(mut self) -> Result<Reverted, NotReverted> {
         self.keep()?;
         let op = match self.moves.is_empty() && self.bring.is_empty() {
             true => None,
             false => Some(self.move_all()?),
         };
+        write::step("undo-written", self.home.dir())?;
         for p in &self.put_back {
             capture::put_back(&p.dir, &p.name, self.undo.of, p.to.as_deref())
                 .map_err(|e| failed("put files back", not_put_back(&p.dir, e)))?;
         }
+        write::step("undo-put-back", self.home.dir())?;
         for (branch, states) in &self.records {
             put_record_back(top_of(&self.home), branch, states, self.undo.unfinished)?;
         }
@@ -767,58 +753,20 @@ impl Survey<'_> {
         Ok(())
     }
 
-    fn move_all(&mut self) -> Result<String, VcsError> {
+    fn move_all(&mut self) -> Result<String, NotReverted> {
         let what = format!("rwv: undo {}, as {}", self.undo.of, self.undo.by);
-        for b in self.bring.iter_mut().filter(|b| b.stopped) {
-            b.session.discard_edits()?;
-        }
-        if self.bring.iter().any(|b| b.stopped) {
-            reload(&mut self.home)?;
-        }
-        let made = self.made()?;
-        capture::replayed(&self.common_dir, self.undo.by, &made.replays)?;
-        for b in &self.bring {
-            capture::clear(&b.dir, &b.clears)?;
-        }
-        self.write_down(&made)?;
-        if let Err(e) = head::move_refs(&self.common_dir, &made.refs, &what) {
-            pending::end_revert(&self.common_dir);
-            for b in self.bring.iter().filter(|b| !b.clears.is_empty()) {
-                let of = self.put_back.iter().find(|p| p.dir == b.dir);
-                let of = of.expect("only what is captured is cleared");
-                capture::unclear(&b.dir, &of.name, self.undo.by, &b.clears)?;
-            }
-            return Err(e);
-        }
-        let repo = record(made.tx, &what)?;
-        for (b, wc) in self.bring.iter_mut().zip(&made.files) {
-            b.write_files(&repo, wc, &what)?;
-        }
-        pending::end_revert(&self.common_dir);
-        Ok(repo.op_id().hex())
+        let (change, replays) = self.change()?;
+        capture::replayed(&self.common_dir, self.undo.by, &replays)?;
+        self.home
+            .write(&change, Said::of(&what))
+            .map_err(VcsError::from)?;
+        Ok(self.home.repo.op_id().hex())
     }
 
-    fn write_down(&self, made: &Made) -> Result<(), VcsError> {
-        let checkouts: Vec<_> = self
-            .bring
-            .iter()
-            .map(|b| pending::Bringing {
-                git_dir: b.session.git.git_dir(),
-                was: &b.was,
-                to: &b.to,
-                moved: b.to.branch().and_then(|name| {
-                    let name = format!("{HEADS}{name}");
-                    made.refs.iter().find(|m| m.name == name)
-                }),
-            })
-            .collect();
-        pending::begin_revert(&self.common_dir, &made.refs, &checkouts)
-    }
-
-    fn made(&mut self) -> Result<Made, VcsError> {
-        const WHAT: &str = "undo in jj's view";
+    /// The undo as a change of the store, the commits it carries along copied.
+    fn change(&mut self) -> Result<(StoreChange, capture::Replays), VcsError> {
         let home = &self.home;
-        let mut refs = Vec::new();
+        let mut change = StoreChange::default();
         let mut replays = capture::Replays::default();
         for m in &self.moves {
             let Move { moved, trees } = m;
@@ -842,152 +790,42 @@ impl Survey<'_> {
                 let branch = m.branch().map(RawRefName::new);
                 replays.add(branch.as_ref().zip(moved.from.as_ref()), &copies);
             }
-            refs.push(RefMove {
+            change.copies.extend(copies);
+            change.hides.extend(moved.from.clone());
+            change.refs.push(RefMove {
                 name: moved.name.clone(),
                 from: moved.from.clone(),
                 to,
             });
         }
-        for b in &mut self.bring {
-            if let On::Branch { name, tip } = &mut b.to {
+        for b in &self.bring {
+            let mut to = Stand::of(&b.to);
+            if let Some(name) = &to.branch {
                 let name = format!("{HEADS}{name}");
-                if let Some(m) = refs.iter().find(|m| m.name == name) {
-                    tip.clone_from(&m.to);
+                if let Some(m) = change.refs.iter().find(|m| m.name == name) {
+                    to.at.clone_from(&m.to);
                 }
             }
+            change.hides.extend(b.was.commit().cloned());
+            change.checkouts.push(CheckoutChange {
+                dir: b.dir.clone(),
+                from: Stand {
+                    files: b.was.commit().cloned(),
+                    ..Stand::of(&head::on(&gix_at(&b.dir)?)?)
+                },
+                to,
+                edits: match b.stopped {
+                    true => Edits::Dropped,
+                    false => Edits::Carried,
+                },
+                stop: match b.stopped {
+                    true => Stop::Ends,
+                    false => Stop::Stays,
+                },
+                clears: b.clears.clone(),
+            });
         }
-        let mut tx = home.repo.start_transaction();
-        let repo = tx.repo_mut();
-        for m in &refs {
-            home.tell_jj(repo, m)?;
-        }
-        let mut files = Vec::new();
-        for b in &self.bring {
-            let name = b.session.ws.workspace_name().to_owned();
-            let onto = home.commit(b.to.commit().expect("a checkout goes to a commit"))?;
-            let before = files_of(home, &b.session)?;
-            let wc = if b.files.tree_ids() == onto.tree_ids() {
-                repo.check_out(name.clone(), &onto)
-                    .block_on()
-                    .or_failed(WHAT)?
-            } else {
-                let mut wc = repo
-                    .new_commit(vec![onto.id().clone()], b.files.clone())
-                    .detach();
-                wc.set_change_id(before.change_id().clone());
-                wc.set_predecessors(vec![before.id().clone()]);
-                let wc = wc.write_hidden().block_on().or_failed(WHAT)?;
-                repo.add_head(&wc).block_on().or_failed(WHAT)?;
-                repo.set_wc_commit(name.clone(), wc.id().clone())
-                    .or_failed(WHAT)?;
-                wc
-            };
-            if wc.id() != before.id() {
-                repo.record_abandoned_commit(&before);
-            }
-            repo.set_git_head_target(&name, RefTarget::normal(onto.id().clone()));
-            files.push(wc);
-        }
-        repo.rebase_descendants().block_on().or_failed(WHAT)?;
-        let left = self.moves.iter().map(|m| m.moved.from.as_ref());
-        for left in left.chain(self.bring.iter().map(|b| b.was.commit())) {
-            left.into_iter()
-                .for_each(|at| engine::hide(repo, &jj_id(at)));
-        }
-        // A head hidden takes the branches below it out of jj's sight.
-        let branches: Vec<_> = repo
-            .view()
-            .local_bookmarks()
-            .map(|(name, target)| (name.to_owned(), target.clone()))
-            .collect();
-        for (name, target) in branches {
-            repo.set_local_bookmark_target(&name, target);
-        }
-        repo.rebase_descendants().block_on().or_failed(WHAT)?;
-        refuse_strays(home.repo.view(), repo.view(), &refs, &self.bring)?;
-        Ok(Made {
-            tx,
-            refs,
-            replays,
-            files,
-        })
-    }
-}
-
-/// Whether jj moved a branch or a checkout that nothing planned to.
-fn refuse_strays(
-    now: &View,
-    then: &View,
-    refs: &[RefMove],
-    bring: &[Bring],
-) -> Result<(), VcsError> {
-    let planned = |name: &str| {
-        refs.iter()
-            .any(|m| m.name.strip_prefix(HEADS) == Some(name))
-    };
-    let own = |name: &WorkspaceName| bring.iter().any(|b| b.session.ws.workspace_name() == name);
-    let others = |view: &View| {
-        let branches = view.local_bookmarks();
-        let branches: Vec<_> = branches
-            .filter(|(name, _)| !planned(name.as_str()))
-            .map(|(name, target)| (name.to_owned(), target.clone()))
-            .collect();
-        let mut checkouts = view.wc_commit_ids().clone();
-        checkouts.retain(|name, _| !own(name));
-        (branches, checkouts)
-    };
-    match others(now) == others(then) {
-        true => Ok(()),
-        false => Err(failed(
-            "undo in jj's view",
-            "it would move a branch or a checkout the entry did not",
-        )),
-    }
-}
-
-fn record(tx: Transaction, what: &str) -> Result<Arc<ReadonlyRepo>, VcsError> {
-    tx.commit(what)
-        .block_on()
-        .or_failed("commit jj's operation")
-}
-
-impl Bring {
-    fn write_files(
-        &mut self,
-        repo: &Arc<ReadonlyRepo>,
-        wc: &Commit,
-        what: &str,
-    ) -> Result<(), VcsError> {
-        let git = gix_at(&self.dir)?;
-        if self.was.branch() != self.to.branch() || self.to.branch().is_none() {
-            head::attach(&git, &self.was, &self.to, None)?;
-        }
-        let wc = self.session.commit(&rwv_id(wc.id()))?;
-        let stats = self
-            .session
-            .ws
-            .check_out(repo.op_id().clone(), None, &wc)
-            .block_on()
-            .or_failed("write the files")?;
-        if stats.skipped_files > 0 {
-            return Err(failed(
-                "write the files",
-                format!("{} files stand in the way", stats.skipped_files),
-            ));
-        }
-        let entries = |on: &On| index_entries(&git, on.commit());
-        match self.stopped {
-            true => index::reset(&git, &entries(&self.to)?)?,
-            false => index::bring(&git, &entries(&self.was)?, &entries(&self.to)?)?,
-        }
-        if head::last_brought_to(git.git_dir()).as_ref() != self.to.commit() {
-            head::log_head(&git, self.was.commit(), self.to.commit(), what)?;
-        }
-        if self.stopped {
-            stops::clear(git.git_dir())?;
-            integrate::forget_state(git.git_dir());
-        }
-        Ok(())
+        Ok((change, replays))
     }
 }
 
@@ -995,6 +833,7 @@ impl Bring {
 mod tests {
     use super::*;
     use crate::jj::engine::Settle;
+    use crate::jj::write_tests::{killed_at, part, STEPS};
     use crate::oplog::entry::{
         inverse, Ends, Head, How, OpenEntry, Rewrite, Round, Stands, State, Who, VERSION,
     };
@@ -1012,7 +851,7 @@ mod tests {
     }
 
     /// One verb's entry, as far as one store sees it.
-    #[derive(Clone)]
+    #[derive(Clone, serde::Serialize, serde::Deserialize)]
     struct Entry {
         id: String,
         changes: Vec<Change>,
@@ -1344,7 +1183,6 @@ mod tests {
 
     fn settle(dir: &Path, branch: &str, from: &CommitId, to: &CommitId) {
         let mut session = Session::open(dir).expect("open a session");
-        let tx = session.transaction();
         let name = RawRefName::new(branch);
         let settle = Settle {
             moves: vec![RefMove::branch(&name, Some(from), Some(to))],
@@ -1352,9 +1190,8 @@ mod tests {
             ..Settle::at(on(branch, to))
         };
         session
-            .settle(tx, "rwv: advance", settle, None)
+            .settle(settle, Said::of("rwv: advance"))
             .expect("advance");
-        pending::end(session.git.git_dir());
     }
 
     /// Read by git with an index newer than every file, which then trusts the
@@ -1810,10 +1647,8 @@ mod tests {
 
     fn detach(dir: &Path, to: &CommitId) {
         let mut session = Session::open(dir).unwrap();
-        let tx = session.transaction();
         let to = Settle::at(On::Detached { at: to.clone() });
-        session.settle(tx, "rwv: detach", to, None).unwrap();
-        pending::end(session.git.git_dir());
+        session.settle(to, Said::of("rwv: detach")).unwrap();
     }
 
     #[test]
@@ -2612,53 +2447,82 @@ mod tests {
         assert_eq!(read(&seat, "out.log"), "added\n");
     }
 
-    fn die(common_dir: &Path) {
-        let mut child = crate::test_env::command("git")
-            .arg("--version")
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        child.wait().unwrap();
-        let note = common_dir.join("rwv-jj-reverting");
-        let own = format!("\"pid\":{}", std::process::id());
-        let text = std::fs::read_to_string(&note).unwrap();
-        assert!(text.contains(&own));
-        std::fs::write(
-            &note,
-            text.replace(&own, &format!("\"pid\":{}", child.id())),
-        )
-        .unwrap();
-    }
-
-    /// Do `undo` as far as `killed_after`, and leave it as a kill there does.
-    fn killed(f: &Fixture, undo: Undo<'_>, killed_after: &str) {
-        let store = f.store();
-        let mut planned = survey(&*store, undo).unwrap_or_else(|e| panic!("{e:#}"));
-        planned.keep().unwrap();
-        let made = planned.made().unwrap();
-        for b in &planned.bring {
-            capture::clear(&b.dir, &b.clears).unwrap();
-        }
-        planned.write_down(&made).unwrap();
-        if killed_after != "noting" {
-            head::move_refs(&planned.common_dir, &made.refs, "undo").unwrap();
-        }
-        if ["operation", "first checkout"].contains(&killed_after) {
-            let repo = record(made.tx, "undo").unwrap();
-            if killed_after == "first checkout" {
-                planned.bring[0]
-                    .write_files(&repo, &made.files[0], "undo")
-                    .unwrap();
+    #[cfg(unix)]
+    #[test]
+    fn an_undo_that_cannot_write_one_file_of_three_leaves_all_as_it_was() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        std::fs::create_dir(seat.join("dir")).unwrap();
+        let paths = ["a", "dir/b", "z"];
+        let all_say = |text: &str| {
+            for path in paths {
+                write(&seat, path, text);
             }
-        }
-        die(store.shared_dir());
+            git(&seat, &["add", "."]);
+            git(&seat, &["commit", "-q", "-m", "three files"]);
+            id(&seat, "HEAD")
+        };
+        let (one, two) = (all_say("one\n"), all_say("two\n"));
+        head_op(&seat);
+        let entry = f.entry(vec![
+            ref_change("seat", Some(&one), Some(&two)),
+            checkout_change("seat", Some("seat"), Some(&one), Some(&two)),
+        ]);
+        let writable = |mode| {
+            let to = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(seat.join("dir"), to).unwrap();
+        };
+        let but_jjs_own = || {
+            let mut all = whole(&seat);
+            all.3.retain(|path, _| !path.starts_with(".jj/"));
+            all
+        };
+        writable(0o555);
+        let was = but_jjs_own();
+        let failed = revert(&*f.store(), undo(&f.undoing(&entry), &entry)).map(drop);
+        let after = but_jjs_own();
+        crate::jj::checkout::open(&seat).unwrap();
+        let after_the_next_open = but_jjs_own();
+        writable(0o755);
+        assert!(matches!(failed, Err(NotReverted::Failed(_))), "{failed:?}");
+        assert_eq!(after, was);
+        assert_eq!(after_the_next_open, was);
+        git(
+            &seat,
+            &["commit", "-q", "-a", "--allow-empty", "-m", "mine"],
+        );
+        assert_eq!(git(&seat, &["diff", two.as_str(), "HEAD"]), "");
+        git(&seat, &["reset", "-q", "--soft", two.as_str()]);
+        f.undo(&entry);
+        assert_eq!(id(&seat, "HEAD"), one);
+        assert_eq!(paths.map(|path| read(&seat, path)), ["one\n"; 3]);
     }
 
-    const KILLS: [&str; 4] = ["noting", "refs", "operation", "first checkout"];
+    /// Do an undo in a process of its own that is killed at `step`.
+    fn killed(f: &Fixture, test: &str, by: &Entry, of: &Entry, step: &str) {
+        let part = serde_json::json!({"home": f.home, "by": by, "of": of});
+        killed_at(step, &format!("jj::revert::tests::{test}"), &part);
+    }
+
+    /// Whether this process is one [`killed`] started, its undo then done.
+    fn is_the_killed_one() -> bool {
+        let Some(part) = part() else {
+            return false;
+        };
+        let read = |name: &str| serde_json::from_value::<Entry>(part[name].clone()).unwrap();
+        let store = crate::jj::store::open(Path::new(part["home"].as_str().unwrap())).unwrap();
+        revert(&*store, undo(&read("by"), &read("of"))).unwrap_or_else(|e| panic!("{e:#}"));
+        true
+    }
 
     #[test]
-    fn an_undo_killed_anywhere_is_finished_by_whoever_opens_each_checkout_next() {
-        for killed_after in KILLS {
+    fn an_undo_killed_at_any_step_is_put_back_or_finished_whole_by_the_next_open() {
+        if is_the_killed_one() {
+            return;
+        }
+        let test = "an_undo_killed_at_any_step_is_put_back_or_finished_whole_by_the_next_open";
+        for (step, finished) in STEPS {
             let f = Fixture::new();
             git(&f.home, &["branch", "unheld", f.next.as_str()]);
             let first = f.checkout("first");
@@ -2669,39 +2533,45 @@ mod tests {
             write(&second, "kept", "mine\n");
             let entry = one.and(&unheld).and(&two);
             let by = f.undoing(&entry);
-            killed(&f, undo(&by, &entry), killed_after);
+            killed(&f, test, &by, &entry, step);
 
+            let at = if finished { &f.base } else { &f.next };
             crate::jj::checkout::open(&first).unwrap();
-            stands(&first, "first", &f.base, "");
-            assert_eq!(id(&f.home, "unheld"), f.base, "after {killed_after}");
+            assert_eq!(id(&f.home, "unheld"), *at, "after {step}");
+            stands(&first, "first", at, "");
+            assert_eq!(read(&second, "kept"), "mine\n", "after {step}");
+            stands(&second, "second", at, " M kept");
             let later = commit(&first, "later");
             crate::jj::checkout::open(&second).unwrap();
-            assert_eq!(read(&second, "kept"), "mine\n", "after {killed_after}");
-            stands(&second, "second", &f.base, " M kept");
-            assert_eq!(read(&second, "kept"), "mine\n");
-            crate::jj::checkout::open(&first).unwrap();
             stands(&first, "first", &later, "");
+            assert_eq!(read(&second, "kept"), "mine\n");
         }
     }
 
     #[test]
     fn an_undo_killed_and_run_again_puts_back_the_files_too_and_then_says_it_is_undone() {
-        for killed_after in KILLS {
+        if is_the_killed_one() {
+            return;
+        }
+        let test =
+            "an_undo_killed_and_run_again_puts_back_the_files_too_and_then_says_it_is_undone";
+        let steps = STEPS.map(|(step, _)| step);
+        for step in steps.into_iter().chain(["undo-written"]) {
             let f = Fixture::new();
             let seat = f.checkout("seat");
             let entry = untracked_file_replaced(&f, &seat);
             let by = f.undoing(&entry);
-            killed(&f, undo(&by, &entry), killed_after);
-            revert(&*f.store(), undo(&by, &entry)).unwrap_or_else(|e| panic!("{e:#}"));
-            assert_eq!(id(&seat, "HEAD"), f.base, "after {killed_after}");
+            killed(&f, test, &by, &entry, step);
+            revert(&*f.store(), undo(&by, &entry)).unwrap_or_else(|e| panic!("{step}: {e:#}"));
+            assert_eq!(id(&seat, "HEAD"), f.base, "after {step}");
             assert_eq!(read(&seat, "added"), "the user's\n");
             assert_eq!(read(&seat, "own"), "before\n");
             assert_eq!(f.refusal(&entry), Refused::AlreadyUndone);
 
             let again = f.undoing(&by);
-            killed(&f, undo(&again, &by), killed_after);
-            revert(&*f.store(), undo(&again, &by)).unwrap_or_else(|e| panic!("{e:#}"));
-            assert_eq!(id(&seat, "HEAD"), f.next, "after {killed_after}");
+            killed(&f, test, &again, &by, step);
+            revert(&*f.store(), undo(&again, &by)).unwrap_or_else(|e| panic!("{step}: {e:#}"));
+            assert_eq!(id(&seat, "HEAD"), f.next, "after {step}");
             assert_eq!(read(&seat, "added"), "added\n");
             assert_eq!(read(&seat, "own"), "after\n");
         }
