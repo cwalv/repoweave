@@ -489,16 +489,23 @@ the stop state after its last commit), so a kill falls between or
   taken tip, the taken branch's landing (a fast-forward, or a rebase that
   resolves conflicts, so its result is no patch-equivalent of the seat's
   copy) and the stamp it leaves, a landing killed once it landed and
-  aborted, the taken branch's retire, the target's moves, the seat's own
-  work, and the seat's syncs, plain or of the taken branch again, which take
-  the recorded tip as base where the branch taken in holds a stamped tip and
-  refuse while it does not. It checks `LOSS` (the seat's own work, or the
-  taken branch's work its target lacks, gone from the seat), `WRONG-WRITE`
-  (one piece of work held twice: an old copy replayed onto what landed) and
-  `RECORD-UNTRUTHFUL` (the took-in record naming a commit the target never
+  aborted, a landing rwv did not see (squashed or rebase-merged on a host,
+  or made on another machine), which stamps nothing, the taken branch retired
+  or abandoned, the target's moves, the seat's own work, and the seat's syncs,
+  plain or of the taken branch again, which take the recorded tip as base
+  where the branch taken in holds a stamped tip and refuse while it does not.
+  The seat's sync is also told what became of the taken branch, true or
+  false: `--taken-own` lets the take go and replays its commits, and
+  `--taken-landed` carries the seat's own work from the taken tip and keeps
+  the tip it leaves. It checks `LOSS` (gone from the seat: its own work, what
+  it was told is its own, or the taken branch's work its target lacks, unless
+  a kept tip holds it), `WRONG-WRITE` (one piece of work held twice: an old
+  copy replayed onto what landed, but for work the seat was told is its own)
+  and `RECORD-UNTRUTHFUL` (the took-in record naming a commit the target never
   was). Its mutants: the take recorded nowhere, the take written as the
-  took-in record, a stamp counted whether or not the branch still holds it,
-  and a carry whether or not the taken branch landed.
+  took-in record, a stamp counted whether or not the branch still holds it, a
+  carry whether or not the taken branch landed, a stated landing that keeps
+  nothing, and a stated ownership that carries past the commits.
 - `threaded.rs`: one verb's run of writes in one store (advance a checkout's
   branch, move a branch no checkout holds, write a file in the checkout and
   commit it, advance again), planned from one store view and one checkout
@@ -707,7 +714,7 @@ The bounds each explorer reaches there:
 | `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |
 | `seats` | 8 operator moves | 16.3M states, 1.0 GB |
-| `one-run` | 9 steps | 2.6M states, 712 MB, 5 s |
+| `one-run` | 9 steps | 5.3M states, 1.8 GB, 8 s |
 
 Fifteen is the most a budget count holds; where an explorer reaches it,
 its reduced space has stopped growing with the budget, so the bound covers

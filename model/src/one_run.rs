@@ -1,8 +1,12 @@
 //! A seat S whose record lands into T takes another branch X in for one run
 //! (`rwv sync --target X`), beside X's work, T's moves, X's landing into T
 //! (a fast-forward, or a rebase that resolves conflicts, so what lands is no
-//! copy of what S holds), a landing killed once it landed and aborted, X's
-//! retire, S's own work, and S's plain sync. One repo, linear history.
+//! copy of what S holds), a landing killed once it landed and aborted, a
+//! landing rwv never saw (a squash or a rebase-merge on a host, or another
+//! machine's), which stamps nothing, X retired or abandoned, S's own work,
+//! S's plain sync, and S's sync told what became of X: that what it took of X
+//! is its own now, or that X landed, said whether or not it is true. One
+//! repo, linear history.
 //!
 //! A commit carries a piece of work and a variant: a replay that resolved
 //! conflicts writes a new variant, and a rebase drops a commit only where the
@@ -10,12 +14,16 @@
 //! patch-equivalence does. The one-run take records X's tip; the landing
 //! stamps it with the tip it left; S's sync, plain or of X again, takes the
 //! recorded tip as base where the branch it takes in still holds the stamped
-//! tip, and refuses while it does not.
+//! tip, and refuses while it does not. Told the commits are S's own, it lets
+//! the take go and replays them; told X landed, it carries S's own work from
+//! the taken tip, letting the take go, and keeps the tip it leaves.
 //!
-//! Checked on every state: S never loses its own work, nor X's work while T
-//! lacks it (`LOSS`); S never holds one piece of work twice, as a replay of an
-//! old copy onto the copy that landed makes it (`WRONG-WRITE`); S's took-in
-//! record names only a commit T held (`RECORD-UNTRUTHFUL`).
+//! Checked on every state: S never loses its own work, nor what it took of X
+//! and was told is its own, nor X's work while T lacks it, unless a tip it kept
+//! holds it (`LOSS`); S never holds one piece of work twice, as a replay of an
+//! old copy onto the copy that landed makes it, but for what it was told is
+//! its own (`WRONG-WRITE`); S's took-in record names only a commit T held
+//! (`RECORD-UNTRUTHFUL`).
 
 use std::collections::BTreeSet;
 
@@ -31,6 +39,10 @@ pub struct Mutants {
     pub stamp_unchecked: bool,
     /// The plain sync carries beyond the taken tip whether or not X landed.
     pub carry_unlanded: bool,
+    /// A sync told X landed keeps nothing of the tip it leaves.
+    pub landed_keeps_nothing: bool,
+    /// A sync told X's commits are S's own carries past them instead.
+    pub own_carries_past: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +83,10 @@ pub struct St {
     own: BTreeSet<u8>,
     /// Every work of X's S has taken in.
     taken: BTreeSet<u8>,
+    /// Every work of X's S was told is its own.
+    claimed: BTreeSet<u8>,
+    /// Every work of X's a tip S kept holds.
+    kept: BTreeSet<u8>,
     /// Every commit T's tip has been.
     t_was: BTreeSet<u8>,
     next_work: u8,
@@ -159,6 +175,14 @@ fn works(s: &St, tip: u8) -> Vec<(Owner, u8)> {
         .collect()
 }
 
+fn x_works(s: &St, tip: u8) -> Vec<u8> {
+    works(s, tip)
+        .into_iter()
+        .filter(|w| w.0 == Owner::X)
+        .map(|w| w.1)
+        .collect()
+}
+
 pub struct OneRunModel {
     pub cfg: Cfg,
 }
@@ -184,6 +208,42 @@ impl OneRunModel {
             }
             _ => Ok(None),
         }
+    }
+
+    /// S's sync told that what it took of X is its own: the take is let go,
+    /// and the sync is a plain one.
+    fn sync_told_own(&self, s: &St, take: Take) -> St {
+        let mut told = s.clone();
+        told.take = None;
+        told.claimed.extend(x_works(s, take.tip));
+        if self.cfg.mutants.own_carries_past {
+            return self.carry_past(&told, take);
+        }
+        self.plain_sync(&told)
+    }
+
+    /// S's sync told that X landed: S's own work is carried from the taken
+    /// tip, the take let go, and the tip S leaves kept.
+    fn sync_told_landed(&self, s: &St, take: Take) -> St {
+        if !ancestor(s, take.tip, s.s) || ancestor(s, take.tip, s.t) {
+            let mut told = s.clone();
+            told.take = None;
+            return self.plain_sync(&told);
+        }
+        let mut t = self.carry_past(s, take);
+        if !self.cfg.mutants.landed_keeps_nothing {
+            t.kept.extend(x_works(s, s.s));
+        }
+        t
+    }
+
+    fn carry_past(&self, s: &St, take: Take) -> St {
+        let mut t = s.clone();
+        let commits = beyond(s, s.s, take.tip);
+        t.s = replay(&mut t, &commits, s.t, None);
+        t.took_in = s.t;
+        t.take = None;
+        t
     }
 
     fn plain_sync(&self, s: &St) -> St {
@@ -222,12 +282,7 @@ impl OneRunModel {
         let base = carry_base.unwrap_or_else(|| merge_base(s, s.s, x));
         let commits = beyond(s, s.s, base);
         t.s = replay(&mut t, &commits, x, None);
-        t.taken.extend(
-            works(&t, x)
-                .into_iter()
-                .filter(|w| w.0 == Owner::X)
-                .map(|w| w.1),
-        );
+        t.taken.extend(x_works(&t, x));
         if self.cfg.mutants.take_as_took_in {
             t.took_in = x;
         } else if !self.cfg.mutants.no_take {
@@ -262,6 +317,18 @@ impl OneRunModel {
         }
         t
     }
+
+    /// X lands into T where rwv does not see it, its branch deleted there:
+    /// new copies of its commits on T, and no stamp.
+    fn land_x_unseen(&self, s: &St, x: u8) -> St {
+        let mut t = s.clone();
+        let commits = beyond(s, x, merge_base(s, x, s.t));
+        let variant = t.commits.len() as u8;
+        t.t = replay(&mut t, &commits, s.t, Some(variant));
+        t.t_was.insert(t.t);
+        t.x = None;
+        t
+    }
 }
 
 impl Model for OneRunModel {
@@ -283,6 +350,8 @@ impl Model for OneRunModel {
                 take: None,
                 own: BTreeSet::new(),
                 taken: BTreeSet::new(),
+                claimed: BTreeSet::new(),
+                kept: BTreeSet::new(),
                 t_was: BTreeSet::from([0]),
                 next_work: 1,
                 steps: self.cfg.steps,
@@ -325,11 +394,21 @@ impl Model for OneRunModel {
                     self.land_x(s, x, true),
                     "X lands into T, killed once landed, aborted".into(),
                 ));
-            } else {
-                let mut t = s.clone();
-                t.x = None;
-                out.push((t, "X retires".into()));
+                out.push((
+                    self.land_x_unseen(s, x),
+                    "X lands into T unseen, its branch deleted".into(),
+                ));
             }
+            let mut t = s.clone();
+            t.x = None;
+            out.push((t, "X retires, or is abandoned".into()));
+        }
+        if let Some(take) = s.take {
+            out.push((self.sync_told_own(s, take), "S: sync --taken-own X".into()));
+            out.push((
+                self.sync_told_landed(s, take),
+                "S: sync --taken-landed X".into(),
+            ));
         }
         out.push((self.plain_sync(s), "S: sync".into()));
         out
@@ -350,7 +429,8 @@ impl Model for OneRunModel {
         }
         let mut seen = BTreeSet::new();
         for w in &held {
-            if !seen.insert(*w) {
+            let told = matches!(w, (Owner::X, w) if t.claimed.contains(w));
+            if !seen.insert(*w) && !told {
                 found.push(Violation {
                     kind: "WRONG-WRITE",
                     key: "S holds a piece of work twice: an old copy replayed onto what landed"
@@ -361,10 +441,19 @@ impl Model for OneRunModel {
         }
         for w in &t.taken {
             let w = (Owner::X, *w);
-            if !on_t.contains(&w) && !held.contains(&w) {
+            if !on_t.contains(&w) && !held.contains(&w) && !t.kept.contains(&w.1) {
                 found.push(Violation {
                     kind: "LOSS",
                     key: "S dropped X's work T lacks".into(),
+                    recovery: None,
+                });
+            }
+        }
+        for w in &t.claimed {
+            if !held.contains(&(Owner::X, *w)) && !t.kept.contains(w) {
+                found.push(Violation {
+                    kind: "LOSS",
+                    key: "S lost work of X's it was told is its own".into(),
                     recovery: None,
                 });
             }
