@@ -135,8 +135,9 @@ rwv lock --merge-driver <BASE> <OURS> <THEIRS>
 
 - `--merge-driver <BASE> <OURS> <THEIRS>` — plumbing that git runs as the lock
   merge driver: it merges the pins of the three files three ways and writes the
-  result over OURS. A merge it cannot settle writes both locks between conflict
-  markers over OURS and exits 1.
+  result over OURS. A merge it has to ask about writes both locks between
+  conflict markers over OURS and exits 3; after any other status git merges the
+  text of the lock.
 
 - `--dirty` — skip the uncommitted-changes check. By default, `lock` refuses
   to record any repo with uncommitted changes to tracked files (recorded

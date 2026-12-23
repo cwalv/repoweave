@@ -3,6 +3,7 @@
 
 use super::encoding::Utf;
 use super::index;
+use super::modes;
 use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
 use futures::StreamExt as _;
@@ -404,7 +405,7 @@ impl<'r> Converter<'r> {
             return Ok(None);
         }
         let was_executable = entry.mode == Mode::FILE_EXECUTABLE;
-        if executable(&self.git, &meta).is_some_and(|now| now != was_executable) {
+        if modes::on_disk(&self.git, &meta).is_some_and(|now| now != was_executable) {
             return Ok(Some(false));
         }
         let mut file = std::fs::File::open(&at).or_failed(&format!("read {path}"))?;
@@ -481,18 +482,6 @@ fn line_ends(
 pub(in crate::jj) fn stat_of(at: &Path) -> Option<Stat> {
     let meta = gix::index::fs::Metadata::from_path_no_follow(at).ok()?;
     Stat::from_fs(&meta).ok()
-}
-
-#[cfg(unix)]
-fn executable(git: &gix::Repository, meta: &std::fs::Metadata) -> Option<bool> {
-    use std::os::unix::fs::PermissionsExt as _;
-    (git.config_snapshot().boolean("core.fileMode") != Some(false))
-        .then(|| meta.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn executable(_: &gix::Repository, _: &std::fs::Metadata) -> Option<bool> {
-    None
 }
 
 fn is_file(mode: Mode) -> bool {

@@ -52,8 +52,8 @@ pub use integrate::{
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
 pub use reach::{
-    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote,
-    refs_unreachable_from, stray_commits, summaries, unpushed_on, unpushed_on_each,
+    held_by_no_remote, listed_backups, reached_by_no_branch, reached_by_remote, stray_commits,
+    summaries, unpushed_on, unpushed_on_each, unreachable_from,
 };
 pub(crate) use restore::RestoreStep;
 pub use restore::{
@@ -924,7 +924,12 @@ impl From<&VcsError> for VcsErrorOutput {
             VcsError::Refused { repo, .. } if e.in_the_way().is_some() => {
                 Self::UntrackedCollision {
                     repo: crate::path_spelling::WirePath::of(repo),
-                    paths: e.in_the_way().unwrap_or_default(),
+                    paths: e
+                        .held_in_the_way()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|h| h.path.clone())
+                        .collect(),
                 }
             }
             VcsError::Refused { repo, refusal } => Self::Refused {
@@ -1060,14 +1065,16 @@ impl VcsError {
     }
 
     /// The untracked files in the way, where this write refused for those
-    /// alone.
+    /// alone, each as a refusal lists it.
     pub fn in_the_way(&self) -> Option<Vec<String>> {
+        let held = self.held_in_the_way()?;
+        Some(held.iter().map(Held::to_string).collect())
+    }
+
+    fn held_in_the_way(&self) -> Option<&[Held]> {
+        let in_the_way = |h: &Held| matches!(h.why, HeldWhy::InTheWay | HeldWhy::IgnoredInTheWay);
         match self.why()? {
-            Why::EditsHeld(held)
-                if !held.is_empty() && held.iter().all(|h| h.why == HeldWhy::InTheWay) =>
-            {
-                Some(held.iter().map(|h| h.path.clone()).collect())
-            }
+            Why::EditsHeld(held) if !held.is_empty() && held.iter().all(in_the_way) => Some(held),
             _ => None,
         }
     }
@@ -1491,7 +1498,18 @@ pub enum HeldKind {
     CheckedOut,
     /// A ref in rwv's namespace that no key or restore point names.
     Unclaimed,
+    /// A commit no ref holds, which the VCS lists to its user all the same.
+    Listed,
     Other,
+}
+
+/// A commit the VCS lists to its user though no ref holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedCommit {
+    pub id: CommitId,
+    /// The name the VCS lists it by, beside its id.
+    pub listed_as: String,
+    pub subject: String,
 }
 
 impl fmt::Display for HeldAlone {
@@ -1505,6 +1523,7 @@ impl fmt::Display for HeldAlone {
             HeldKind::SetAsideEdits => f.write_str("edits set aside"),
             HeldKind::Savepoint => write!(f, "an operation's starting state {name}"),
             HeldKind::CheckedOut => write!(f, "the checked-out commit {name}"),
+            HeldKind::Listed => write!(f, "commit {name}"),
             HeldKind::Unclaimed | HeldKind::Other => f.write_str(name),
         }
     }

@@ -314,7 +314,7 @@ the landing.
 | `pin` | `not on declared branch` | for a receiving branch that does not reach the target's pin, a `dependency` or `reference` member's branch that does not reach the feature's pin, or a receiving branch that does not fast-forward to the pin of a member the feature adds and put back behind its checkout |
 | `pin` | `unreachable` | for a pin of the target's lock, or its upstream's as last fetched, naming `rwv fetch` |
 | `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
-| `pin` | `unmerged` | for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other, before anything moves |
+| `pin` | `unmerged` | for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other or one of them taken back, before anything moves |
 | `target` | `no target` | since a declared branch lands nowhere |
 | `target` | `unrecorded` | for the project repo's checked-out branch |
 | `target` | `gone` | for the target its record names, before anything moves |

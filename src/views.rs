@@ -301,17 +301,17 @@ impl Views {
         crate::vcs::held_by_no_remote(&store, &view)
     }
 
-    /// [`crate::vcs::refs_unreachable_from`]: what the store of `dir` names
+    /// [`crate::vcs::unreachable_from`]: what the store of `dir` names
     /// that the store of `other` does not reach.
-    pub fn refs_unreachable_from(
+    pub fn unreachable_from(
         &self,
         vcs: &dyn Vcs,
         dir: &Path,
         other: &Path,
     ) -> Result<Vec<HeldAlone>, VcsError> {
-        let (_, view) = self.store_and_view(vcs, dir)?;
+        let (store, view) = self.store_and_view(vcs, dir)?;
         let (other_store, other_view) = self.store_and_view(vcs, other)?;
-        crate::vcs::refs_unreachable_from(&view, &other_store, &other_view)
+        crate::vcs::unreachable_from(&store, &view, &other_store, &other_view)
     }
 
     /// Every restore point the store of `dir` holds, with the commits each keeps that

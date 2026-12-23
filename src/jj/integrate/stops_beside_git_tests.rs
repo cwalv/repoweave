@@ -354,6 +354,54 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
         },
     ),
     (
+        "a name changed only in case by them, changed by both",
+        |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| put(d, "f", "ours\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "F", "theirs\n2\n3\n4\n5\n6\n7\n8\n");
+        },
+    ),
+    (
+        "a name changed only in case by us, changed by both",
+        |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "F", "ours\n2\n3\n4\n5\n6\n7\n8\n");
+        },
+        |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
+    ),
+    (
+        "renamed two ways, only in case by us, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "theirs\n");
+        },
+    ),
+    (
+        "renamed two ways, only in case by them, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "z", "theirs\n");
+        },
+    ),
+    (
         "a line like a marker",
         |d| put(d, "f", "==========\nbase\n"),
         |d| put(d, "f", "==========\nours\n"),
@@ -389,6 +437,174 @@ fn a_merge_stops_on_each_kind_of_conflict_as_git_does() {
 #[test]
 fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
     assert_stops_alike(Twins::copy);
+}
+
+/// `n/a` is added by theirs, where `n` is an ignored file of the operator's.
+fn holds_for_an_ignored_file(ours: Change, how: fn(&Twins) -> Result<Integrated, VcsError>) {
+    let twins = Twins::new(
+        |d| {
+            put(d, ".gitignore", "n\n");
+            put(d, "f", "base\n");
+        },
+        ours,
+        |d| {
+            put(d, "f", "theirs\n");
+            put(d, "n/a", "added\n");
+            git(d, &["add", "-f", "n/a"]);
+        },
+    );
+    let dir = &twins.by_jj;
+    put(dir, "n", "mine\n");
+    let before = (id(dir, "main"), id(dir, "HEAD"), stands(dir));
+    let refused = how(&twins).unwrap_err();
+    assert_eq!(refused.in_the_way().unwrap(), ["n (ignored)"]);
+    assert_eq!((id(dir, "main"), id(dir, "HEAD"), stands(dir)), before);
+    assert_eq!(std::fs::read_to_string(dir.join("n")).unwrap(), "mine\n");
+    std::fs::rename(dir.join("n"), dir.with_file_name("away")).unwrap();
+    how(&twins).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("n/a")).unwrap(), "added\n");
+}
+
+/// The commits of theirs replayed over ours, HEAD on ours.
+fn copy_theirs(twins: &Twins) -> Result<Integrated, VcsError> {
+    twins.integrate(Integration::Copy {
+        commits: vec![id(&twins.by_jj, "topic~1")],
+        mainline: None,
+        conclude: Conclude::ByVcs,
+        key: key(),
+    })
+}
+
+#[test]
+fn a_merge_and_a_copy_hold_for_an_ignored_file_until_it_is_moved_away() {
+    let in_conflict: Change = |d| put(d, "f", "ours\n");
+    let clean: Change = |d| put(d, "kept", "ours\n");
+    for ours in [clean, in_conflict] {
+        holds_for_an_ignored_file(ours, |twins| twins.merge_with(key()));
+        holds_for_an_ignored_file(ours, copy_theirs);
+    }
+}
+
+#[test]
+fn an_ignored_file_at_the_path_in_conflict_holds_the_merge_that_would_stop_there() {
+    let (_, base, ours, theirs) = DELETED_BY_US;
+    let renamed: [Change; 3] = [
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "g"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "theirs\n");
+        },
+    ];
+    let merge = |t: &Twins| t.merge_with(key());
+    for (how, [base, ours, theirs], left) in [
+        (
+            merge as fn(&Twins) -> _,
+            [base, ours, theirs],
+            Some("theirs\n"),
+        ),
+        (copy_theirs, [base, ours, theirs], Some("theirs\n")),
+        (merge, renamed, None),
+        (copy_theirs, renamed, None),
+    ] {
+        let twins = Twins::new(base, ours, theirs);
+        let dir = &twins.by_jj;
+        std::fs::write(dir.join(".git/info/exclude"), "f\n").unwrap();
+        put(dir, "f", "mine\n");
+        let before = (id(dir, "main"), stands(dir));
+        let refused = how(&twins).unwrap_err();
+        assert_eq!(refused.in_the_way().unwrap(), ["f (ignored)"]);
+        assert_eq!((id(dir, "main"), stands(dir)), before);
+        std::fs::rename(dir.join("f"), dir.with_file_name("away")).unwrap();
+        let made = how(&twins).unwrap();
+        assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("f")).ok().as_deref(), left);
+    }
+}
+
+#[test]
+fn a_replay_holds_for_an_ignored_file_until_it_is_moved_away() {
+    for ours in ["base\n", "ours\n"] {
+        let twins = Twins::new(
+            |d| {
+                put(d, ".gitignore", "n\n");
+                put(d, "f", "base\n");
+            },
+            match ours {
+                "ours\n" => |d| {
+                    put(d, "f", "ours\n");
+                    put(d, "n", "added\n");
+                    git(d, &["add", "-f", "n"]);
+                },
+                _ => |d| {
+                    put(d, "n", "added\n");
+                    git(d, &["add", "-f", "n"]);
+                },
+            },
+            |d| put(d, "f", "theirs\n"),
+        );
+        let dir = &twins.by_jj;
+        git(dir, &["switch", "-q", "topic"]);
+        put(dir, "n", "mine\n");
+        let before = (id(dir, "topic"), stands(dir));
+        let replay = || {
+            twins.integrate(Integration::Replay {
+                onto: id(dir, "main"),
+                from: id(dir, "topic~2"),
+                derived: DerivedContentPolicy::vcs_default(),
+                key: key(),
+            })
+        };
+        let refused = replay().unwrap_err();
+        assert_eq!(refused.in_the_way().unwrap(), ["n (ignored)"], "{ours}");
+        assert_eq!((id(dir, "topic"), stands(dir)), before, "{ours}");
+        std::fs::rename(dir.join("n"), dir.with_file_name("away")).unwrap();
+        let made = replay().unwrap();
+        let stopped = matches!(made, Integrated::Stopped { .. });
+        assert_eq!(stopped, ours == "ours\n", "{made:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("n")).unwrap(), "added\n");
+    }
+}
+
+#[test]
+fn a_file_in_conflict_that_the_disk_spells_otherwise_stays_so_until_it_is_added() {
+    let twins = two_texts();
+    twins.merge();
+    let dir = &twins.by_jj;
+    if !dir.join("KEPT").exists() {
+        crate::report_skip("this disk tells the spellings apart");
+        return;
+    }
+    let unmerged = git(dir, &["ls-files", "-u"]);
+    std::fs::rename(dir.join("f"), dir.join("F")).unwrap();
+    put(dir, "kept", "edited\n");
+    for _ in 0..2 {
+        drop(crate::jj::engine::Session::open(dir).unwrap());
+        assert!(in_jj(dir).1, "jj lost the conflict");
+        assert_eq!(git(dir, &["ls-files", "-u"]), unmerged);
+    }
+    std::fs::write(dir.join("F"), "both\n").unwrap();
+    git(dir, &["add", "f"]);
+    let done = twins.resume().unwrap();
+    assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
+    assert_eq!(git(dir, &["show", "main:f"]), "both");
+    assert_eq!(git(dir, &["status", "--porcelain"]), "M kept");
+}
+
+#[test]
+fn a_merge_takes_an_untracked_file_that_holds_what_it_adds() {
+    let twins = Twins::new(none, |d| put(d, "f", "ours\n"), |d| put(d, "n", "added\n"));
+    put(&twins.by_jj, "n", "added\n");
+    let made = twins.merge_with(key()).unwrap();
+    assert!(matches!(made, Integrated::Done { .. }), "{made:?}");
+    assert_eq!(git(&twins.by_jj, &["status", "--porcelain"]), "");
+    assert_eq!(git(&twins.by_jj, &["show", "main:n"]), "added");
 }
 
 fn two_texts() -> Twins {

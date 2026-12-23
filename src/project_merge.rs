@@ -8,13 +8,15 @@
 //! project commit is written last, carrying the relock.
 
 use crate::activate::ActivateOptions;
-use crate::lock_merge::{merge_pins, Held, Parent, PinFinding, PinMerge, Reach};
+use crate::diagnosis::{ChoiceId, Form, Report, State};
+use crate::lock_merge::{merge_pins, Held, MergedPins, Parent, PinFinding, PinMerge, Reach};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::DerivedContentPolicy;
 use crate::vcs::{project_vcs, vcs_for, CommitId, RawRefName, ResolvedRevisionId, Vcs, VcsError};
+use crate::verbs::meaning::Why;
 use crate::workspace::{project_dir, WorkspaceContext};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -503,10 +505,108 @@ impl Reach for MemberReach<'_> {
                 &self.root.join(member.as_path()),
             )
             .ok()?;
-        match store.history().is_ancestor(ancestor, of) {
-            Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
-            reached => reached.ok(),
+        store.history().is_ancestor(ancestor, of).ok()
+    }
+}
+
+/// The pins a merge of the branch checked out here and `other` joins, before
+/// anything is merged.
+pub(crate) struct PinsToMerge<'a> {
+    pub(crate) root: &'a Path,
+    /// What the branch checked out here lists.
+    pub(crate) manifest: &'a Manifest,
+    pub(crate) base: Option<Held>,
+    pub(crate) ours: Held,
+    pub(crate) theirs: Held,
+    pub(crate) other: &'a str,
+    pub(crate) verb: &'static str,
+}
+
+impl PinsToMerge<'_> {
+    /// Refuse each member `refuses` holds the merge would have to ask about:
+    /// one whose pin both sides changed, or that `other` removed.
+    pub(crate) fn judge(
+        &self,
+        views: &crate::views::Views,
+        refuses: &dyn Fn(&RepoPath, &RepoEntry, Why) -> bool,
+        report: &mut Report,
+    ) {
+        let reach = MemberReach {
+            views,
+            root: self.root,
+            manifest: self.manifest,
+        };
+        for (path, entry) in self.manifest.iter_entries() {
+            let sides = (self.base.as_ref(), &self.ours, &self.theirs);
+            let Some(question) = crate::lock_merge::asked(path, sides, &reach) else {
+                continue;
+            };
+            let Some(mine) = self.ours.pins.get(path) else {
+                continue;
+            };
+            if !refuses(path, entry, question.why) {
+                continue;
+            }
+            let judging = State::PinUnmerged
+                .of(path)
+                .member()
+                .checkout(&self.root.join(path.as_path()))
+                .bind("<m>", path)
+                .by_verb(self.verb);
+            let judging = match self.theirs.pins.get(path) {
+                None => judging
+                    .subject(format!(
+                        "this branch pins {}, moved since '{}' removed the member",
+                        mine.short(),
+                        self.other
+                    ))
+                    .only_forms(&[Form::C11MemberRemove]),
+                Some(theirs) => {
+                    let judging = judging
+                        .bind("<pin>", theirs)
+                        .bind("<rev>", theirs)
+                        .subject(self.both_changed(path, question.why, (mine, theirs), &reach));
+                    match question.why {
+                        Why::Apart => judging,
+                        _ => judging.only(&[ChoiceId::C25]),
+                    }
+                }
+            };
+            report.add(judging.judge(&*vcs_for(entry.vcs_type)));
         }
+    }
+
+    fn both_changed(
+        &self,
+        path: &RepoPath,
+        why: Why,
+        (mine, theirs): (&CommitId, &CommitId),
+        reach: &dyn Reach,
+    ) -> String {
+        let pins = format!(
+            "this branch pins {} and '{}' pins {}",
+            mine.short(),
+            self.other,
+            theirs.short()
+        );
+        let was = self.base.as_ref().and_then(|held| held.pins.get(path));
+        let why = match (why, was) {
+            (Why::TakenBack, Some(was)) => {
+                let kept = |pin| reach.reaches(path, was, pin) == Some(true);
+                let back = match (kept(mine), kept(theirs)) {
+                    (false, true) => "this branch".to_owned(),
+                    (true, false) => format!("'{}'", self.other),
+                    _ => "each".to_owned(),
+                };
+                format!(
+                    ", and {back} took back {}, which both pinned before",
+                    was.short()
+                )
+            }
+            (Why::Unseen, _) => ", and this clone lacks a commit needed to compare them".to_owned(),
+            _ => ", neither containing the other".to_owned(),
+        };
+        pins + &why
     }
 }
 
@@ -688,7 +788,7 @@ impl ProjectMerge<'_> {
             },
             &reach,
         );
-        self.report(&pins.findings);
+        report_unsettled(self.verb, &pins);
         let resolved: Vec<(RepoPath, ResolvedRevisionId)> = pins
             .pins
             .iter()
@@ -966,42 +1066,6 @@ impl ProjectMerge<'_> {
             .is_some_and(|take_in| take_in.merges().any(|held| held == &merging)))
     }
 
-    fn report(&self, findings: &[PinFinding]) {
-        for finding in findings {
-            match finding {
-                PinFinding::Unmerged {
-                    member,
-                    first,
-                    second,
-                } => eprintln!(
-                    "rwv {}: {member}: both sides moved the pin under one branch and neither \
-                     contains the other ({} and {}); the pin of the first parent is kept, and \
-                     `rwv push` refuses until a commit holds both",
-                    self.verb,
-                    first.short(),
-                    second.short()
-                ),
-                PinFinding::DeclaredDiffer {
-                    member,
-                    kept,
-                    kept_pin,
-                    other_pin,
-                    ..
-                } => eprintln!(
-                    "rwv {}: {member}: the parents declare it differently; kept the pin {} of \
-                     the {} parent, which the other parent's {} does not reach",
-                    self.verb,
-                    kept_pin.short(),
-                    match kept {
-                        Parent::First => "first",
-                        Parent::Second => "second",
-                    },
-                    other_pin.short()
-                ),
-            }
-        }
-    }
-
     fn settle(
         &self,
         vcs: &dyn Vcs,
@@ -1030,6 +1094,50 @@ impl ProjectMerge<'_> {
             views.stage(vcs, dir, crate::vcs::Staging::Add(&carried))?;
         }
         Ok(())
+    }
+}
+
+/// Print what the merge of the pins could not settle, and what it kept.
+pub(crate) fn report_unsettled(verb: &str, merged: &MergedPins) {
+    for question in &merged.questions {
+        let finding = merged.findings.iter().find(|finding| {
+            let (PinFinding::Unmerged { member, .. } | PinFinding::DeclaredDiffer { member, .. }) =
+                finding;
+            question.member() == Some(member.as_str())
+        });
+        match finding {
+            Some(PinFinding::Unmerged {
+                member,
+                first,
+                second,
+            }) if question.why == Why::Apart => eprintln!(
+                "rwv {verb}: {member}: both sides moved the pin under one branch and neither \
+                 contains the other ({} and {}); the pin of the first parent is kept, and \
+                 `rwv push` refuses until a commit holds both",
+                first.short(),
+                second.short()
+            ),
+            Some(PinFinding::Unmerged { .. }) => {
+                eprintln!("rwv {verb}: {question}; the pin of the first parent is kept")
+            }
+            Some(PinFinding::DeclaredDiffer {
+                member,
+                kept,
+                kept_pin,
+                other_pin,
+                ..
+            }) => eprintln!(
+                "rwv {verb}: {member}: the parents declare it differently; kept the pin {} of \
+                 the {} parent, which the other parent's {} does not reach",
+                kept_pin.short(),
+                match kept {
+                    Parent::First => "first",
+                    Parent::Second => "second",
+                },
+                other_pin.short()
+            ),
+            None => eprintln!("rwv {verb}: {question}; it goes where the merged rwv.toml says"),
+        }
     }
 }
 

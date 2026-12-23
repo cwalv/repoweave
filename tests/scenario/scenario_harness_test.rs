@@ -445,6 +445,78 @@ fn a_carried_dependency_pin_must_be_on_its_receiving_branch_and_merge_with_the_t
 }
 
 #[test]
+fn a_pin_taken_back_in_the_feature_and_moved_on_across_it_asks_at_land() {
+    runner::run(scenarios::a_pin_taken_back_and_moved_on_asks(
+        scenarios::TakenBack::InTheFeature,
+        &["land", "--history", "linear"],
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pin_taken_back_in_the_target_and_moved_on_across_it_asks_at_land() {
+    runner::run(scenarios::a_pin_taken_back_and_moved_on_asks(
+        scenarios::TakenBack::InTheTarget,
+        &["land", "--history", "linear"],
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pin_taken_back_in_the_feature_and_moved_on_across_it_asks_at_sync() {
+    runner::run(scenarios::a_pin_taken_back_and_moved_on_asks(
+        scenarios::TakenBack::InTheFeature,
+        &["sync", "--history", "linear"],
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pin_taken_back_in_the_target_and_moved_on_across_it_asks_at_sync() {
+    runner::run(scenarios::a_pin_taken_back_and_moved_on_asks(
+        scenarios::TakenBack::InTheTarget,
+        &["sync", "--history", "linear"],
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pin_taken_back_in_the_feature_and_moved_on_across_it_asks_at_sync_by_merge() {
+    runner::run(scenarios::a_pin_taken_back_and_moved_on_asks(
+        scenarios::TakenBack::InTheFeature,
+        &["sync", "--history", "merge"],
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pin_taken_back_in_the_target_and_moved_on_across_it_asks_at_sync_by_merge() {
+    runner::run(scenarios::a_pin_taken_back_and_moved_on_asks(
+        scenarios::TakenBack::InTheTarget,
+        &["sync", "--history", "merge"],
+    ))
+    .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pin_taken_back_is_kept_by_taking_the_others_in_and_pinning_it_again() {
+    runner::run(scenarios::a_pin_taken_back_is_kept_once_the_others_is_taken_in())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_pull_merging_a_pin_taken_back_here_asks_before_it_merges() {
+    runner::run(scenarios::a_pull_merging_a_pin_taken_back_here_asks())
+        .assert_fully_decided_green();
+}
+
+#[test]
+fn a_member_the_target_removed_and_the_feature_moved_asks_at_sync() {
+    runner::run(scenarios::a_member_the_target_removed_and_the_feature_moved_asks())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn a_landing_creates_a_receiving_branch_that_exists_nowhere_and_composes_an_unpinned_member() {
     runner::run(scenarios::landing_creates_a_receiving_branch_that_exists_nowhere())
         .assert_fully_decided_green();

@@ -1753,11 +1753,31 @@ fn refuse_unless_replaceable(
     }
 
     if canonical_is_clone {
-        let unreached: Vec<String> = views
-            .refs_unreachable_from(vcs, standalone, canonical)?
-            .iter()
-            .map(ToString::to_string)
-            .collect();
+        let (on_no_branch, refs): (Vec<_>, Vec<_>) = views
+            .unreachable_from(vcs, standalone, canonical)?
+            .into_iter()
+            .partition(|held| held.kind == crate::vcs::HeldKind::Listed);
+        let shown = |held: Vec<crate::vcs::HeldAlone>| -> Vec<String> {
+            held.iter().map(ToString::to_string).collect()
+        };
+        let (on_no_branch, unreached) = (shown(on_no_branch), shown(refs));
+        if !on_no_branch.is_empty() {
+            let onto_a_branch = crate::vcs::spelled_in(
+                vcs,
+                crate::vcs::Action::CreateBranch {
+                    name: "<name>",
+                    at: "<commit>",
+                },
+                standalone,
+            );
+            reasons.push(format!(
+                "it holds commits on no branch that no ref of the canonical clone at {} \
+                 reaches; put each you keep on a branch (`{onto_a_branch}`) and land it \
+                 there:{}",
+                canonical.display(),
+                listed(&on_no_branch)
+            ));
+        }
         if !unreached.is_empty() {
             reasons.push(format!(
                 "these refs hold commits no ref of the canonical clone at {} reaches; land \

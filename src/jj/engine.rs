@@ -2,7 +2,10 @@
 //! one transaction, and the checkout brought to what the transaction made.
 
 use super::present::merges::Stop;
-use super::present::{config, converting, dotjj, head, index, sparse, stops, unsupported};
+use super::present::names::{self, Names};
+use super::present::{
+    config, converting, dotjj, head, index, modes, sparse, status, stops, unsupported,
+};
 use super::records::Stored;
 use super::{changed_history, commit_id, failed, gix_at, oid, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
@@ -32,7 +35,7 @@ use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
 use pollster::FutureExt as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -101,6 +104,11 @@ pub(super) fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError>
     ] {
         layer
             .set_value(key, value)
+            .map_err(|e| failed("set jj up", e))?;
+    }
+    if modes::are_ignored(repo) {
+        layer
+            .set_value("working-copy.exec-bit-change", "ignore")
             .map_err(|e| failed("set jj up", e))?;
     }
     for (key, value) in config::signing(repo) {
@@ -299,6 +307,7 @@ impl Session {
         if let Some(copy) = &left_stop {
             hide(tx.repo_mut(), copy);
         }
+        self.hide_let_go(tx.repo_mut(), wc.as_ref().filter(|_| moved))?;
         if tx.repo().has_changes() {
             self.repo = tx
                 .commit(TAKE_IN)
@@ -614,7 +623,7 @@ impl Session {
                     &split(&self.git, &files.tree(), self.repo.as_ref())?.0,
                 ),
                 Some(stop) => {
-                    super::checkout::leave(&self.git, &self.dir, &stop.left)?;
+                    super::checkout::leave(&self.git, &self.dir, stop)?;
                     let merged = index::entries_of_tree(&self.git, stop.tree)?;
                     index::reset_unmerged(&self.git, &merged, &stop.stages)
                 }
@@ -624,18 +633,27 @@ impl Session {
 
     /// Have jj write, of the files `settle` brings, those git would write.
     pub(super) fn hold_file_set(&mut self, settle: &Settle) -> Result<(), VcsError> {
-        let (gains, conflicts) = match (&settle.files, &settle.stop) {
-            (Some(_), Some(stop)) => (
+        let (gains, conflicts) = self.brought(settle)?;
+        self.hold_files(&gains, &conflicts)
+    }
+
+    /// What `settle` leaves in the checkout: the files that are merged, and
+    /// the versions of each path in conflict.
+    fn brought(
+        &self,
+        settle: &Settle,
+    ) -> Result<(index::Entries, BTreeMap<String, index::Stages>), VcsError> {
+        match (&settle.files, &settle.stop) {
+            (Some(_), Some(stop)) => Ok((
                 index::entries_of_tree(&self.git, stop.tree)?,
                 stop.stages.clone(),
-            ),
-            (Some(files), None) => split(&self.git, &files.tree(), self.repo.as_ref())?,
-            (None, _) => (
+            )),
+            (Some(files), None) => split(&self.git, &files.tree(), self.repo.as_ref()),
+            (None, _) => Ok((
                 index_entries(&self.git, settle.to.commit())?,
                 Default::default(),
-            ),
-        };
-        self.hold_files(&gains, &conflicts)
+            )),
+        }
     }
 
     fn hold_files(
@@ -667,10 +685,11 @@ impl Session {
         from: &Option<CommitId>,
         settle: &Settle,
     ) -> Result<Vec<Held>, VcsError> {
-        match (&settle.files, settle.to.commit()) {
-            (None, Some(at)) => self.in_the_way_of(from, index_entries(&self.git, Some(at))?),
-            _ => Ok(Vec::new()),
-        }
+        let (mut gains, conflicts) = self.brought(settle)?;
+        // No file that stands there holds what a stop leaves.
+        let written = (gix::index::entry::Mode::FILE, self.git.object_hash().null());
+        gains.extend(conflicts.into_keys().map(|path| (path, written)));
+        self.in_the_way_of(from, gains)
     }
 
     /// [`Session::in_the_way`], of a move to the files `gains`.
@@ -682,32 +701,33 @@ impl Session {
         let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
         let staged = index::staged(&state);
-        let mut held = Vec::new();
-        for (path, entry) in gains {
-            if have.contains_key(&path) || staged.contains_key(&path) {
+        let added = |path: &&String| {
+            !have.contains_key(*path)
+                && !staged.contains_key(*path)
+                && names::occupied(&self.dir, path)
+        };
+        let added: Vec<&String> = gains.keys().filter(added).collect();
+        if added.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut held = BTreeSet::new();
+        let names = Names::new(&self.dir, have.keys().chain(staged.keys()));
+        for path in added {
+            if index::stored(&self.git, &state, path)?.as_ref() == gains.get(path) {
                 continue;
             }
-            let at = self.dir.join(&path);
-            let stands = match index::cut_off_by(&self.dir, &path) {
-                Some(above) => !have.contains_key(above),
-                None => {
-                    let replaced_whole = at.is_dir()
-                        && index::files_under(&self.dir, &path)
-                            .iter()
-                            .all(|file| have.contains_key(file));
-                    at.symlink_metadata().is_ok()
-                        && !replaced_whole
-                        && index::stored(&self.git, &state, &path)? != Some(entry)
+            held.extend(names.in_the_way(path));
+            // The path is to take the file of another that stays, whose edit nothing would hold.
+            if let Some(other) = names.owner(path).filter(|other| gains.contains_key(*other)) {
+                let edited = index::stored(&self.git, &state, other)?.as_ref() != have.get(other);
+                if names.is_spelled(path) && edited {
+                    held.insert(path.clone());
                 }
-            };
-            if stands {
-                held.push(Held {
-                    path,
-                    why: HeldWhy::InTheWay,
-                });
             }
         }
-        Ok(held)
+        let why = HeldWhy::InTheWay;
+        let held = held.into_iter().map(|path| Held { path, why });
+        status::telling_ignored(&self.git, held.collect())
     }
 
     /// Advance the branch the checkout is on to `id`, a commit of what it
@@ -1156,7 +1176,9 @@ fn index_entry(value: &TreeValue) -> Option<(gix::index::entry::Mode, gix::Objec
     })
 }
 
-fn tree_value((mode, id): &(gix::index::entry::Mode, gix::ObjectId)) -> Option<TreeValue> {
+pub(super) fn tree_value(
+    (mode, id): &(gix::index::entry::Mode, gix::ObjectId),
+) -> Option<TreeValue> {
     use gix::index::entry::Mode;
     let file = |executable| TreeValue::File {
         id: FileId::from_bytes(id.as_bytes()),

@@ -13,9 +13,15 @@ mod converting_tests;
 mod engine;
 mod history;
 mod integrate;
+mod let_go;
+mod listed;
+#[cfg(test)]
+mod listed_tests;
 mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;
+#[cfg(test)]
+mod names_tests;
 mod pending;
 #[cfg(test)]
 mod pointer_tests;

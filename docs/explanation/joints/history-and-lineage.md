@@ -192,14 +192,49 @@ member the target's lock adds starts at the target's pin; one the feature added 
 the feature's; one the merged `rwv.toml` drops leaves.
 
 Where no member merge ran (a raw merge, a `dependency` or `reference` member, a member
-only one side changed), pins merge three ways per member against the merge base's
-lock: a side that changed the pin wins; both changing it alike keeps that pin; both
-changing it under one declared branch keeps the pin containing the other, and diverged
-pins print `pin` `unmerged`; the two sides declaring the member differently keep the
-pin of the side whose declared branch the merge keeps, listing the commits the other
-side's pin added that the kept branch lacks. The lock merge driver applies the same
-rule in merges rwv does not make, reading both sides' `rwv.toml` at the commits
-being merged.
+only one side changed), pins merge three ways per member against the merge base's lock.
+Where a member comes from, the branch it is on and its commit are one value, so a merge
+never puts one side's commit on the other side's branch:
+
+- a side that changed the member wins, a removal and a pin moved backward included, and
+  both changing it alike keeps that;
+- both moving the pin under one declared branch keeps the pin containing the other, where
+  both contain the merge base's pin.
+
+Whatever else both sides decided about one member is a question, because taking either
+side would undo the other's decision without a word:
+
+| One side | The other side |
+|---|---|
+| moved the pin | moved it to a commit neither of the two contains |
+| took the pin back, to a commit that lacks the merge base's | changed the pin |
+| removed the member | changed its pin |
+| set another branch | changed the pin |
+
+Who asks depends on what runs the merge:
+
+- `rwv sync` and `rwv land` refuse the first two as `pin` `unmerged`, before anything
+  moves, and `rwv pull --merge-upstream` refuses the second. Where neither pin contains
+  the other, the pull keeps the first parent's and prints both, and `rwv push` refuses
+  until a commit holds both.
+- `rwv sync` refuses a `dependency` or `reference` member the target removed and the
+  branch moved the same way. A landing takes the target's removal and names the checkout
+  it leaves, so sync first to be asked. A member the feature removed is dropped by the
+  sync, which says so, and lands only where `rwv land --allow-member-change` names it.
+- Two sides on different branches keep the pin of the side whose declared branch the merge
+  keeps, and the verb lists the other side's: a landing lists the commits that pin added
+  that the kept branch lacks.
+- The lock merge driver, which runs in merges rwv does not make, leaves `rwv.lock`
+  conflicted for all four, both locks marked. It runs only where both sides changed
+  `rwv.lock`, so a branch one side set without moving any pin is not asked about there. It
+  reads both sides' `rwv.toml` at the commits being merged; where the VCS does not name
+  them (for git, a rebase, cherry-pick or revert) it asks about every member both sides
+  changed differently. Where git finds no `rwv` to run, git merges the lock's text, and
+  marks what conflicts.
+
+The answer to a refused pin is a pin: `rwv member pin <m> <rev> --commit` at the other
+side's commit settles the member on it. To keep this side's instead, pin the other's, take
+the other side in, then pin this side's again: it is then one side's change.
 
 ## Related
 

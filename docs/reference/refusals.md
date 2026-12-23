@@ -906,9 +906,9 @@ there.
 
 ### `pin/unmerged`
 
-**Means.** a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. At a landing: the feature and the target each changed a `dependency` or `reference` member's pin since their merge base, and neither pin contains the other
+**Means.** a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. Before a merge: both sides changed a member's pin since their merge base, and neither pin contains the other, or one of them took back a commit both pinned; or the target removed a member whose pin the branch changed
 
-**Refused by.** `rwv push`; `rwv land`, for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other, before anything moves
+**Refused by.** `rwv push`; `rwv land`, for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other or one of them taken back, before anything moves; `rwv sync`, for a member it would not move whose pin the branch and the target each changed, neither containing the other or one of them taken back, and for a `dependency` or `reference` member whose pin the branch changed and the target removed, before anything moves; `rwv pull --merge-upstream`, for a member whose pin one side took back and the other changed, before anything moves
 
 **Choices.**
 
@@ -916,6 +916,7 @@ there.
 |---|---|---|---|
 | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`) | the checkout | a merge adds only |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| C11: declare a branch for it, or keep, restore or port the entry's value (for `rwv sync`) | `rwv member remove <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 
 ### `pin/waived`
 
@@ -1924,8 +1925,9 @@ member remove --delete`, carries work no other clone reaches. In the primary
 weave, where the clone is the repo's only store, that is anything the store
 holds whose commits no remote-tracking branch of a remote it has reaches,
 each named: a branch, a tag, a [restore point](../explanation/destructive-operations.md),
-an operation's starting state, edits the VCS set aside, or a checked-out commit on
-no branch. Every submodule store the removal removes is asked the same,
+an operation's starting state, edits the VCS set aside, a checked-out commit on
+no branch, or a commit on no branch that the VCS lists all the same (jj: one on no
+bookmark). Every submodule store the removal removes is asked the same,
 checked out or not: each inside the clone, and each a workweave's checkout
 keeps, which `rwv workweave delete` and `rwv land --retire` remove too. What
 it holds is named with the submodule's path, or, for a store with no
@@ -1940,7 +1942,8 @@ never anywhere else. A restore point and a set-aside edit are the only copy by
 construction, so they count.
 
 **Exits.** Push the commits to their remote, or merge them somewhere that
-survives; take back edits set aside and commit them; then re-run `rwv member
+survives; take back edits set aside and commit them; put a commit on no branch
+on one with the VCS's own line, which the refusal prints; then re-run `rwv member
 remove --delete`. Where the project lists the repo, `rwv push` publishes its
 branches; where it no longer does (a member dropped from the lock, or a clone
 `rwv member remove --delete` names that the project does not list), `rwv push`

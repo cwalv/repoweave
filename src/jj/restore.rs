@@ -3,6 +3,7 @@
 
 use super::engine::{Session, Settle};
 use super::present::head::{self, RefMove};
+use super::present::names::Names;
 use super::present::{index, stops};
 use super::store::{holders, JjStore};
 use super::{gix_at, integrate, records};
@@ -241,21 +242,25 @@ pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<Resto
     Ok(RestorePlan { lines, steps })
 }
 
-/// The files `to` has and `from` lacks that something untracked stands in
-/// place of, ignored or not.
+/// The files `to` has, and `from` or the index lacks, that something
+/// untracked stands in place of, ignored or not. A merge that stopped took
+/// what it deletes out of the index and leaves HEAD at `from`.
 fn in_the_way(
     git: &gix::Repository,
     from: Option<&CommitId>,
     to: &CommitId,
 ) -> Result<Vec<String>, VcsError> {
-    let have = match from {
+    let mut have = match from {
         Some(from) => index::entries_of(git, from)?,
         None => index::Entries::new(),
     };
+    let state = index::open(git)?;
+    have.retain(|path, _| state.entry_range(path.as_str().into()).is_some());
     let top = git.workdir().expect("a checkout has files");
+    let names = Names::new(top, have.keys());
     let mut found = Vec::new();
     for path in index::entries_of(git, to)?.into_keys() {
-        if have.contains_key(&path) {
+        if have.contains_key(&path) || names.strangers(&path).is_empty() {
             continue;
         }
         let parts: Vec<&str> = path.split('/').collect();

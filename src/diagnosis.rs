@@ -2415,20 +2415,33 @@ impl State {
                         reaching neither pin the merge left unmerged, waives it (`pin` \
                         waived); a commit made outside rwv records none, and a record whose old \
                         pin no parent's lock holds, or whose new pin its own lock does not, \
-                        waives nothing and is listed. At a landing: the feature and the target each changed a \
-                        `dependency` or `reference` member's pin since their merge base, and \
-                        neither pin contains the other",
+                        waives nothing and is listed. Before a merge: both sides changed a member's pin \
+                        since their merge base, and neither pin contains the other, or one of \
+                        them took back a commit both pinned; or the target removed a member \
+                        whose pin the branch changed",
                 refused_by: &[
                     By("push"),
                     When(
                         "land",
                         "for a `dependency` or `reference` member whose pin the feature and the \
-                         target each changed, neither containing the other, before anything \
-                         moves",
+                         target each changed, neither containing the other or one of them \
+                         taken back, before anything moves",
+                    ),
+                    When(
+                        "sync",
+                        "for a member it would not move whose pin the branch and the target each \
+                         changed, neither containing the other or one of them taken back, and \
+                         for a `dependency` or `reference` member whose pin the branch changed \
+                         and the target removed, before anything moves",
+                    ),
+                    When(
+                        "pull --merge-upstream",
+                        "for a member whose pin one side took back and the other changed, before \
+                         anything moves",
                     ),
                 ],
                 offers: &[Form::C26, Form::C25],
-                verb_offers: &[],
+                verb_offers: &[("sync", Form::C11MemberRemove)],
             },
             Self::ProtectedDeclared => &StateRow {
                 axis: Axis::Protected,

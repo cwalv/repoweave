@@ -4,6 +4,7 @@ use super::engine::{self, Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
+use super::present::names::{self, Names};
 use super::present::{config, head, hooks, index, sparse, status, stops, unsupported};
 use super::{gix_at, moved_elsewhere, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
@@ -280,6 +281,7 @@ fn path_standings(
             .map(|e| e.path.clone()),
     );
     let top = repo.workdir().expect("a checkout has files");
+    let names = Names::new(top, staged.keys());
     paths
         .into_iter()
         .map(|path| {
@@ -292,32 +294,22 @@ fn path_standings(
                     Holds::Other
                 }
             };
-            let file = index::stored(repo, &state, &path)?;
+            let shadowed = names.is_shadowed(&path);
+            let file = match shadowed {
+                true => staged.get(&path).copied(),
+                false => index::stored(repo, &state, &path)?,
+            };
             Ok(PathStanding {
                 moved: moved.contains(&path),
                 index: holds(staged.get(&path)),
                 file: holds(file.as_ref()),
-                compared: staged.contains_key(&path) || top.join(&path).symlink_metadata().is_err(),
+                compared: shadowed
+                    || staged.contains_key(&path)
+                    || top.join(&path).symlink_metadata().is_err(),
                 path,
             })
         })
         .collect()
-}
-
-/// Whether anything that does not go by `goes` stands at `path`, or as a file
-/// where one of its directories would be.
-fn occupied(dir: &Path, path: &str, goes: impl Fn(&String) -> bool) -> bool {
-    let parts: Vec<&str> = path.split('/').collect();
-    (1..=parts.len()).any(|n| {
-        let at = parts[..n].join("/");
-        match dir.join(&at).symlink_metadata() {
-            Err(_) => false,
-            Ok(meta) if n == parts.len() => {
-                !meta.is_dir() || !index::files_under(dir, &at).iter().all(&goes)
-            }
-            Ok(meta) => !meta.is_dir() && !goes(&at),
-        }
-    })
 }
 
 impl JjCheckout {
@@ -346,7 +338,7 @@ impl JjCheckout {
         seen: &CheckoutView,
         start: &index::Entries,
         writes: &[String],
-    ) -> Vec<Held> {
+    ) -> Result<Vec<Held>, VcsError> {
         let had = |e: &Edit| e.kind != EditKind::Removed || start.contains_key(&e.path);
         let mut held: Vec<Held> = seen
             .edits
@@ -361,18 +353,19 @@ impl JjCheckout {
                 },
             })
             .collect();
-        for path in writes.iter().filter(|p| !start.contains_key(*p)) {
-            let goes = |at: &String| start.contains_key(at) && writes.contains(at);
-            if occupied(&self.dir, path, goes) {
-                held.push(Held {
-                    path: path.clone(),
-                    why: HeldWhy::InTheWay,
-                });
-            }
+        let added = |p: &&String| !start.contains_key(*p) && names::occupied(&self.dir, p);
+        let added: Vec<&String> = writes.iter().filter(added).collect();
+        if !added.is_empty() {
+            let names = Names::new(&self.dir, start.keys());
+            let in_the_way = added.into_iter().flat_map(|path| names.in_the_way(path));
+            held.extend(in_the_way.map(|path| Held {
+                path,
+                why: HeldWhy::InTheWay,
+            }));
         }
         held.sort_by(|a, b| a.path.cmp(&b.path));
         held.dedup_by(|a, b| a.path == b.path);
-        held
+        status::telling_ignored(&gix_at(&self.dir)?, held)
     }
 
     fn planned(
@@ -388,7 +381,7 @@ impl JjCheckout {
             None => index::Entries::new(),
         };
         let writes = index::differing(&start, &index::entries_of(&repo, target)?);
-        let held = self.blocking(seen, &start, &writes);
+        let held = self.blocking(seen, &start, &writes)?;
         Ok(BringPlan {
             seen: seen.clone(),
             to,
@@ -467,7 +460,7 @@ impl JjCheckout {
             target: Some(tip.clone()),
             set_back: None,
             writes,
-            held,
+            held: status::telling_ignored(&gix_at(&self.dir)?, held)?,
         })
     }
 

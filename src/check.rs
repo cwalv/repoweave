@@ -2139,9 +2139,10 @@ impl MissingLockMergeDriverKind {
                  travel with a clone, so a clone rwv did not make has none; every workweave \
                  shares its clone's.\n\n\
                  **What to do:** `rwv doctor --fix`. It sets `merge.rwv-lock.driver` to \
-                 `rwv lock --merge-driver %O %A %B`, which git runs by finding `rwv` on `PATH`; a \
-                 configuration scope that outranks the clone's own and defines it otherwise is \
-                 named and left for you to remove. A definition an earlier release wrote is \
+                 the command that runs `rwv lock --merge-driver`, which git runs by finding `rwv` \
+                 on `PATH`, and `git merge-file` where that did not run; a configuration \
+                 scope that outranks the clone's own and defines it otherwise is named and left \
+                 for you to remove. A definition an earlier release wrote is \
                  `unmigrated` `lock-driver`, which `rwv doctor --migrate` replaces."
             }
         }

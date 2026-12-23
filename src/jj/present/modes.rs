@@ -1,0 +1,56 @@
+//! The executable bit, which git leaves to its index where `core.fileMode` is
+//! false: the disk's bit then says nothing, and git still writes a commit's.
+
+use gix::index::entry::Mode;
+use std::fs::Metadata;
+use std::path::Path;
+
+/// Whether the disk is not asked for a file's bit.
+pub(in crate::jj) fn are_ignored(repo: &gix::Repository) -> bool {
+    repo.config_snapshot().boolean("core.fileMode") == Some(false)
+}
+
+/// The bit of the file `meta` is of, where the disk is asked for it.
+#[cfg(unix)]
+pub(in crate::jj) fn on_disk(repo: &gix::Repository, meta: &Metadata) -> Option<bool> {
+    use std::os::unix::fs::PermissionsExt as _;
+    (!are_ignored(repo)).then(|| meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+pub(in crate::jj) fn on_disk(_: &gix::Repository, _: &Metadata) -> Option<bool> {
+    None
+}
+
+/// The mode git gives a file whose index entry holds `held`.
+pub(in crate::jj) fn of_file(repo: &gix::Repository, meta: &Metadata, held: Option<Mode>) -> Mode {
+    match on_disk(repo, meta).unwrap_or(held == Some(Mode::FILE_EXECUTABLE)) {
+        true => Mode::FILE_EXECUTABLE,
+        false => Mode::FILE,
+    }
+}
+
+/// Give the file at `at` the bit a commit has for it. A disk that keeps none
+/// may refuse, which matters only where git asks it.
+#[cfg(unix)]
+pub(in crate::jj) fn set(repo: &gix::Repository, at: &Path, wanted: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let held = std::fs::metadata(at)?.permissions().mode();
+    let mode = match wanted {
+        true => held | (held & 0o444) >> 2,
+        false => held & !0o111,
+    };
+    if mode == held {
+        return Ok(());
+    }
+    let set = std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode));
+    match are_ignored(repo) {
+        true => Ok(()),
+        false => set,
+    }
+}
+
+#[cfg(not(unix))]
+pub(in crate::jj) fn set(_: &gix::Repository, _: &Path, _: bool) -> std::io::Result<()> {
+    Ok(())
+}

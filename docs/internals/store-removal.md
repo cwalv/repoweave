@@ -21,9 +21,35 @@ The one question is `vcs::reach::held_by_no_remote` (asked through
 `Views::held_by_no_remote`): what a store holds whose commits
 no remote-tracking branch of a remote it has reaches, as a list of
 `HeldAlone` (`HeldKind`: a branch, a tag, a backup, edits set aside, a
-savepoint, a commit a checkout stands on with no branch, or other). Empty means
+savepoint, a commit a checkout stands on with no branch, a commit no ref holds
+that the VCS lists all the same, or other). Empty means
 every commit the store holds is on a remote as last fetched. The answer is only
 as good as "as last fetched", so the judgment fetches first.
+
+### What the VCS lists on no ref
+
+`StoreOps::listed_beyond` answers with the commits the VCS shows its user that
+none of the store's refs reaches. On git there are none. On jj a commit on no
+bookmark is ordinary work (`src/jj/listed.rs`): every latest operation's view is
+read and nothing is written, and a view that cannot be read refuses as a store
+that cannot be read does. Each commit is named by its id, its change id and its
+subject. A ref inside the store decides only how a commit is named, since it goes
+with the store; the refs of rwv's own log (`refs/rwv/log/`) name nothing, so a
+commit only they reach is asked about as if no ref held it.
+
+Not on the list, because no work goes with them:
+
+- what jj itself discards: no change and no description;
+- the undescribed working-copy commit of a checkout that stands, whose files are
+  newer and are judged as edits;
+- an undescribed commit beside one with its parents and tree that a ref holds or
+  the list names;
+- commits jj hides, which are to jj what the reflog is to git;
+- what git let go (`src/jj/let_go.rs`): the last ref that named the commit was
+  moved or deleted by git, as an amend does, and not by a jj command. Taking in
+  what git did hides these from jj's log, with the undescribed working-copy commit
+  that git's move of HEAD replaced. The question recognizes them too, from jj's
+  operations, so it answers the same before git's changes are taken in.
 
 ## Which stores a removal removes
 
@@ -81,7 +107,8 @@ nothing has established that its objects exist anywhere else.
    rather than being assumed empty.
 4. **Refuse what is held.** Anything held refuses as
    `dropped-repo-has-unique-commits`, naming each item (and the nested store it
-   is in) and the ways to keep it: publish it, commit what was set aside, drop
+   is in) and the ways to keep it: publish it, commit what was set aside, put a
+   commit on no branch on one, drop
    the backups it names (`rwv restore-point drop`), or remove with
    `--discard-unpublished`.
 5. **`--discard-unpublished` removes both**, and a list of stores that could not

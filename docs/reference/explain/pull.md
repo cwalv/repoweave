@@ -167,6 +167,7 @@ rwv pull --repo github/acme/server
 | `name` | `taken` | for a url remote |
 | `unparseable-project` | `mid-operation` | with `--merge-upstream`, when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse |
 | `pin` | `off lineage` | with `--merge-upstream`, for a feature's member |
+| `pin` | `unmerged` | with `--merge-upstream`, for a member whose pin one side took back and the other changed, before anything moves |
 | `target` | `unrecorded` | for the project repo's checked-out branch |
 | `target` | `dependents` | with `--reset-to-upstream`, where another weave branch lands into the branch it resets |
 | `alignment` | `on branch` | for a member of a project the weave root does not present |

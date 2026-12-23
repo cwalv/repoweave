@@ -13829,6 +13829,180 @@ pub fn carried_pin_judged_against_the_receiving_branch() -> Scenario {
     }
 }
 
+/// Which side of a merge took a member's pin back; the other moved it on.
+#[derive(Debug, Clone, Copy)]
+pub enum TakenBack {
+    InTheFeature,
+    InTheTarget,
+}
+
+/// `lib`, a `dependency`, pinned back a commit on one side of `w` and its
+/// target and on to `lib-on` on the other, with work of `w`'s own.
+fn lib_taken_back_and_moved_on(by: TakenBack) -> Vec<Step> {
+    let (back, on) = match by {
+        TakenBack::InTheFeature => (ww("w"), a()),
+        TakenBack::InTheTarget => (a(), ww("w")),
+    };
+    vec![
+        create("w"),
+        Step::rwv(&back, &["member", "pin", LIB, "HEAD~1", "--commit"])
+            .expect(Exit::Succeeds)
+            .may_rewind(&[Repo::Lib]),
+        Step::forge(Forge::Commit {
+            repo: Repo::Lib,
+            branch: "main",
+            mark: "lib-on",
+        }),
+        Step::rwv(&on, &["fetch"]).expect(Exit::Succeeds),
+        Step::rwv(&on, &["member", "pin", LIB, "origin/main", "--commit"]).expect(Exit::Succeeds),
+        Step::commit(&ww("w"), Repo::App, "w-app"),
+    ]
+}
+
+/// A pin taken back on one side and moved on on the other: `verb` asks before
+/// it moves anything, and the pin it prints, run as printed, settles the
+/// member on the target's.
+pub fn a_pin_taken_back_and_moved_on_asks(
+    by: TakenBack,
+    verb: &'static [&'static str],
+) -> Scenario {
+    let mut steps = lib_taken_back_and_moved_on(by);
+    let landed = match verb[0] {
+        "land" => LockSite::Checkout(a(), Repo::Proj, "main".to_owned()),
+        _ => LockSite::Checkout(ww("w"), Repo::Proj, "proj--w".to_owned()),
+    };
+    let (member, mark) = (Repo::Lib, "lib-on");
+    steps.extend([
+        Step::rwv(&ww("w"), verb)
+            .expect(Exit::refuses(Repo::Lib, State::PinUnmerged))
+            .claim(Claim::LocalStateUnchanged(a()))
+            .claim(Claim::LocalStateUnchanged(ww("w"))),
+        Step::rwv_printed(&ww("w"), "rwv member pin local/remotes/lib ")
+            .expect(Exit::Succeeds)
+            .may_rewind(&[Repo::Lib]),
+        Step::rwv(&ww("w"), verb)
+            .expect(Exit::Succeeds)
+            .claim(match by {
+                TakenBack::InTheFeature => Claim::PinContains {
+                    site: landed,
+                    member,
+                    mark,
+                },
+                TakenBack::InTheTarget => Claim::PinLacks {
+                    site: landed,
+                    member,
+                    mark,
+                },
+            }),
+    ]);
+    Scenario {
+        name: "a pin taken back and moved on asks",
+        seed: Seed::default().role(Repo::Lib, Role::Dependency),
+        steps,
+    }
+}
+
+/// The feature that took `lib` back keeps it back: it takes the target's pin
+/// in, pins its own again, and that is then its change alone, which the
+/// landing names.
+pub fn a_pin_taken_back_is_kept_once_the_others_is_taken_in() -> Scenario {
+    let mut steps = lib_taken_back_and_moved_on(TakenBack::InTheFeature);
+    let sync = || Step::rwv(&ww("w"), &["sync", "--history", "linear"]);
+    steps.extend([
+        sync()
+            .expect(Exit::refuses(Repo::Lib, State::PinUnmerged))
+            .claim(Claim::OutputContains("this branch took back")),
+        Step::rwv_printed(&ww("w"), "rwv member pin local/remotes/lib ").expect(Exit::Succeeds),
+        sync().expect(Exit::Succeeds),
+        Step::rwv(
+            &ww("w"),
+            &["member", "pin", LIB, "origin/main~2", "--commit"],
+        )
+        .expect(Exit::Succeeds)
+        .may_rewind(&[Repo::Lib]),
+        sync().expect(Exit::Succeeds).claim(Claim::PinLacks {
+            site: LockSite::Checkout(ww("w"), Repo::Proj, "proj--w".to_owned()),
+            member: Repo::Lib,
+            mark: "lib-on",
+        }),
+        Step::rwv(&ww("w"), &["land"])
+            .expect(Exit::refuses(Repo::Lib, State::TargetMemberChanges))
+            .claim(Claim::OutputContains("pin: ")),
+    ]);
+    Scenario {
+        name: "a pin taken back is kept once the other's is taken in",
+        seed: Seed::default().role(Repo::Lib, Role::Dependency),
+        steps,
+    }
+}
+
+/// `pull --merge-upstream` over a pin this machine took back and the
+/// published branch moved on asks before it merges.
+pub fn a_pull_merging_a_pin_taken_back_here_asks() -> Scenario {
+    let pull = || Step::rwv(&b(), &["pull", "--merge-upstream"]);
+    Scenario {
+        name: "a pull merging a pin taken back here asks",
+        seed: Seed::default().role(Repo::Lib, Role::Dependency),
+        steps: vec![
+            Step::new_machine(Machine::B),
+            Step::rwv(&b(), &["member", "pin", LIB, "HEAD~1", "--commit"])
+                .expect(Exit::Succeeds)
+                .may_rewind(&[Repo::Lib]),
+            Step::forge(Forge::Commit {
+                repo: Repo::Lib,
+                branch: "main",
+                mark: "lib-on",
+            }),
+            Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "pin", LIB, "origin/main", "--commit"])
+                .expect(Exit::Succeeds),
+            Step::git(&a(), Repo::Proj, &["push", "origin", "main"])
+                .pushes(Remote::origin(Repo::Proj), "main"),
+            pull().expect(Exit::refuses(Repo::Lib, State::PinUnmerged)),
+            Step::git(&b(), Repo::Proj, &["rev-parse", "--verify", "-q", "HEAD^2"])
+                .expect(Exit::Code(1)),
+            Step::rwv_printed(&b(), "rwv member pin local/remotes/lib ").expect(Exit::Succeeds),
+            pull().expect(Exit::Succeeds).claim(Claim::PinContains {
+                site: LockSite::Checkout(b(), Repo::Proj, "main".to_owned()),
+                member: Repo::Lib,
+                mark: "lib-on",
+            }),
+        ],
+    }
+}
+
+/// A `dependency` the target removed while the feature moved its pin: the
+/// sync asks before it moves anything, and the removal it prints settles it.
+pub fn a_member_the_target_removed_and_the_feature_moved_asks() -> Scenario {
+    let sync = || Step::rwv(&ww("w"), &["sync", "--history", "linear"]);
+    Scenario {
+        name: "a member the target removed and the feature moved asks",
+        seed: Seed::default().role(Repo::Lib, Role::Dependency),
+        steps: vec![
+            create("w"),
+            Step::forge(Forge::Commit {
+                repo: Repo::Lib,
+                branch: "main",
+                mark: "lib-on",
+            }),
+            Step::rwv(&ww("w"), &["fetch"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w"), &["member", "pin", LIB, "origin/main", "--commit"])
+                .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["member", "remove", LIB]).expect(Exit::Succeeds),
+            Step::commit(&ww("w"), Repo::App, "w-app"),
+            sync()
+                .expect(Exit::refuses(Repo::Lib, State::PinUnmerged))
+                .claim(Claim::LocalStateUnchanged(a()))
+                .claim(Claim::LocalStateUnchanged(ww("w"))),
+            Step::rwv_printed(&ww("w"), "rwv member remove local/remotes/lib")
+                .expect(Exit::Succeeds),
+            sync().expect(Exit::Succeeds),
+            Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.lock"])
+                .claim(Claim::OutputLacks(LIB)),
+        ],
+    }
+}
+
 /// A receiving branch that exists nowhere is created by the landing, at the
 /// target's pin, and the member's work lands on it; a member the target lists
 /// without a pin is composed and pinned at its landed tip.

@@ -2,7 +2,6 @@
 //! merge rwv does not make, the setup that has it run, and the refusals that
 //! hold every verb off a project whose setup or lock it leaves unsettled.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -10,9 +9,9 @@ use anyhow::Context;
 
 use crate::check::MissingLockMergeDriverKind;
 use crate::diagnosis::{ChoiceId, Report, State};
-use crate::lock_merge::{merge_pins, Held, PinFinding, PinMerge, Reach};
-use crate::manifest::{LockEntry, LockFile, Manifest, RepoPath};
+use crate::manifest::{LockFile, Manifest, RepoPath};
 use crate::vcs::{vcs_for, Checkout, CommitId, DeclareIn, LockDriverPart, MergeDriver, Vcs};
+use crate::verbs::meaning::{self, Reach, Side, Terms};
 
 /// How the lock merge driver stands in the project repo `dir`; `None` where
 /// its backend runs none, so the lock merges as text.
@@ -228,13 +227,12 @@ pub enum DriverOutcome {
 /// merge driver, writing the result over `yours`, from the project repo
 /// checkout `dir` the VCS runs the driver in.
 ///
-/// Pins merge three-way by [`merge_pins`]. Which branch each side declares a
-/// member on is read from each side's `rwv.toml` at its commit, where the VCS
-/// names both commits; where it does not, any member the two sides moved
-/// differently is left for the operator, because the rule that settles it
-/// turns on what each side declares. A member left unsettled leaves the whole
-/// file conflicted: both locks, between conflict markers, which no verb reads
-/// as a lock.
+/// Both files merge by [`meaning::merge`], each side's `rwv.toml` read at its
+/// commit where the VCS names both commits. Where it does not, no side's
+/// branch is known, and any member the two sides moved differently is left
+/// for the operator. A member the merge asks about leaves the whole file
+/// conflicted: both locks, between conflict markers, which no verb reads as a
+/// lock.
 pub fn run(
     base: &Path,
     yours: &Path,
@@ -261,12 +259,7 @@ pub fn run(
         [&base_text, &yours_text, &incoming_text],
     );
     let (written, outcome) = match decided {
-        Ok(lock) => {
-            let mut json =
-                serde_json::to_string_pretty(&lock).context("failed to serialize lock file")?;
-            json.push('\n');
-            (json, DriverOutcome::Merged)
-        }
+        Ok(lock) => (lock, DriverOutcome::Merged),
         Err(unsettled) => {
             for line in &unsettled {
                 eprintln!("rwv lock --merge-driver: {line}");
@@ -294,241 +287,119 @@ fn conflicted(yours: &str, incoming: &str) -> String {
     text
 }
 
-/// A lock's pins, or why it does not read: it does not parse, pins a member by
-/// anything but a commit id, or a newer rwv wrote it.
-fn pins_of(dir: &Path, text: &str) -> anyhow::Result<(Held, BTreeMap<RepoPath, LockEntry>)> {
-    if let Some(refusal) =
-        crate::migrate::earlier_lock(text, &PathBuf::from(LockFile::path_in(dir).to_string()))
-    {
-        return Err(refusal);
-    }
-    let lock = LockFile::from_json_str(text)?;
-    let mut held = Held::default();
-    for (path, entry) in lock.iter_entries() {
-        held.pins.insert(path.clone(), entry.version.clone());
-    }
-    Ok((held, lock.repo_map().clone()))
-}
-
 fn decide(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
     texts: [&str; 3],
-) -> Result<LockFile, Vec<String>> {
-    let [base, yours, incoming] = texts.map(|text| pins_of(dir, text));
-    let (base, yours, incoming) = match (base, yours, incoming) {
-        (Ok(base), Ok(yours), Ok(incoming)) => (base, yours, incoming),
-        (base, yours, incoming) => {
-            return Err([("base", base), ("yours", yours), ("incoming", incoming)]
-                .into_iter()
-                .filter_map(|(side, read)| read.err().map(|e| (side, e)))
-                .map(|(side, e)| {
-                    format!(
-                        "the {side} rwv.lock does not read: {}; left conflicted",
-                        e.chain()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join(": ")
-                    )
-                })
-                .collect());
-        }
-    };
-    let (mut base_held, base_entries) = base;
-    let (mut yours_held, yours_entries) = yours;
-    let (mut incoming_held, incoming_entries) = incoming;
+) -> Result<String, Vec<String>> {
+    let at = PathBuf::from(LockFile::path_in(dir).to_string());
+    let earlier: Vec<String> = texts
+        .iter()
+        .zip(["base", "yours", "incoming"])
+        .filter_map(|(text, side)| {
+            let refusal = crate::migrate::earlier_lock(text, &at)?;
+            Some(format!(
+                "the {side} rwv.lock does not read: {refusal:#}; left conflicted"
+            ))
+        })
+        .collect();
+    if !earlier.is_empty() {
+        return Err(earlier);
+    }
 
-    let sides = vcs
+    let manifests = manifests_merged(vcs, views, dir);
+    let reach = MemberReach {
+        views,
+        root: crate::workspace::enclosing_weaves(dir, crate::workspace::WeaveSearch::AbovePath)
+            .next(),
+        manifests: manifests
+            .iter()
+            .flatten()
+            .filter_map(|text| Manifest::from_toml_str(text).ok())
+            .collect(),
+    };
+    let [base, yours, incoming] = {
+        let mut locks = texts.into_iter();
+        manifests.map(|manifest| Side {
+            manifest,
+            lock: locks.next().unwrap_or_default().to_owned(),
+        })
+    };
+    let merged = meaning::merge(&Terms::three_way(base, yours, incoming), &reach).map_err(
+        |unread| -> Vec<String> {
+            unread
+                .iter()
+                .map(|unread| format!("{unread}; left conflicted"))
+                .collect()
+        },
+    )?;
+    let unsettled: Vec<String> = merged
+        .questions
+        .iter()
+        .filter(|question| question.member().is_some())
+        .map(|question| format!("{question}; left conflicted with both pins marked"))
+        .collect();
+    match unsettled.is_empty() {
+        true => Ok(merged.lock),
+        false => Err(unsettled),
+    }
+}
+
+/// `rwv.toml` as the merge's base and its two sides hold it, each `None`
+/// where the VCS does not name its commit. A base this release does not read
+/// is not known either: it is history nobody can mend.
+fn manifests_merged(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> [Option<String>; 3] {
+    let Some((ours, theirs)) = vcs
         .open(dir)
         .ok()
         .zip(vcs.project_store().and_then(|p| p.merge_driver()))
         .and_then(|(checkout, driver): (Checkout, &dyn MergeDriver)| {
             driver.merging_commits(&checkout)
-        });
-    let mut ours_manifest = None;
-    if let Some((ours_commit, theirs_commit)) = &sides {
-        yours_held.declared = declared_at(vcs, views, dir, ours_commit);
-        incoming_held.declared = declared_at(vcs, views, dir, theirs_commit);
-        if let Ok([only]) = <[CommitId; 1]>::try_from(
-            views
-                .store_handle(vcs, dir)
-                .and_then(|store| store.history().merge_bases(ours_commit, theirs_commit))
-                .unwrap_or_default(),
-        ) {
-            base_held.declared = declared_at(vcs, views, dir, &only);
-        }
-        ours_manifest = manifest_at(vcs, views, dir, ours_commit);
-    }
-
-    let members: BTreeSet<&RepoPath> = base_held
-        .pins
-        .keys()
-        .chain(yours_held.pins.keys())
-        .chain(incoming_held.pins.keys())
-        .collect();
-    let mut merged_declared = BTreeMap::new();
-    let mut undecided = BTreeSet::new();
-    for member in members {
-        let branch = three_way(
-            base_held.declared.get(member),
-            yours_held.declared.get(member),
-            incoming_held.declared.get(member),
-        );
-        match branch {
-            Some(Some(branch)) => {
-                merged_declared.insert(member.clone(), branch.clone());
-            }
-            Some(None) | None => {
-                undecided.insert(member.clone());
-                merged_declared.insert(member.clone(), String::new());
-            }
-        }
-    }
-
-    let reach = MemberReach {
-        views,
-        root: crate::workspace::enclosing_weaves(dir, crate::workspace::WeaveSearch::AbovePath)
-            .next(),
-        manifest: ours_manifest.as_ref(),
-    };
-    let merged = merge_pins(
-        &PinMerge {
-            base: Some(&base_held),
-            first: &yours_held,
-            second: &incoming_held,
-            merged_declared: &merged_declared,
-            member_merges: &BTreeMap::new(),
-        },
-        &reach,
-    );
-
-    let mut unsettled = Vec::new();
-    for finding in &merged.findings {
-        match finding {
-            PinFinding::Unmerged {
-                member,
-                first,
-                second,
-            } => unsettled.push(format!(
-                "{member}: both sides moved the pin under one branch and neither contains the \
-                 other ({} and {}); left conflicted with both pins marked",
-                first.short(),
-                second.short()
-            )),
-            PinFinding::DeclaredDiffer {
-                member,
-                kept_pin,
-                other_pin,
-                ..
-            } if undecided.contains(member) => unsettled.push(format!(
-                "{member}: the sides pin {} and {}, and which branch the merge keeps for it is \
-                 not known here; left conflicted with both pins marked",
-                kept_pin.short(),
-                other_pin.short()
-            )),
-            PinFinding::DeclaredDiffer {
-                member,
-                kept_pin,
-                other_pin,
-                ..
-            } => eprintln!(
-                "rwv lock --merge-driver: {member}: the sides declare it differently; kept the \
-                 pin {} of the branch the merge keeps; the other side's {} is not carried",
-                kept_pin.short(),
-                other_pin.short()
-            ),
-        }
-    }
-    if !unsettled.is_empty() {
-        return Err(unsettled);
-    }
-
-    let mut lock = LockFile {
-        repositories: BTreeMap::new(),
-    };
-    for (member, pin) in &merged.pins {
-        let entry = [&yours_entries, &incoming_entries, &base_entries]
-            .into_iter()
-            .filter_map(|entries| entries.get(member))
-            .find(|entry| &entry.version == pin)
-            .expect("a merged pin is one a side holds");
-        lock.insert_entry(member.clone(), entry.clone());
-    }
-    Ok(lock)
-}
-
-/// The three-way merge of one value: `Some` with the merged value, `None`
-/// when both sides changed it differently.
-fn three_way<'a, T: PartialEq>(
-    base: Option<&'a T>,
-    yours: Option<&'a T>,
-    incoming: Option<&'a T>,
-) -> Option<Option<&'a T>> {
-    if yours == incoming || incoming == base {
-        Some(yours)
-    } else if yours == base {
-        Some(incoming)
-    } else {
-        None
-    }
-}
-
-fn manifest_at(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    commit: &CommitId,
-) -> Option<Manifest> {
-    let text = views
-        .store_handle(vcs, dir)
-        .ok()?
-        .history()
-        .text(commit, Manifest::FILE_NAME)
-        .ok()??;
-    Manifest::reads_at_commit(&text)
-}
-
-fn declared_at(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    commit: &CommitId,
-) -> BTreeMap<RepoPath, String> {
-    manifest_at(vcs, views, dir, commit)
-        .map(|manifest| {
-            manifest
-                .iter_entries()
-                .map(|(path, entry)| {
-                    (
-                        path.clone(),
-                        entry.branch.local_counterpart().as_str().to_owned(),
-                    )
-                })
-                .collect()
         })
-        .unwrap_or_default()
+    else {
+        return [None, None, None];
+    };
+    let text = |commit: &CommitId| {
+        let text = views
+            .store_handle(vcs, dir)
+            .ok()?
+            .history()
+            .text(commit, Manifest::FILE_NAME)
+            .ok()??;
+        Some(crate::migrate::historical(&text).into_owned())
+    };
+    let bases = views
+        .store_handle(vcs, dir)
+        .and_then(|store| store.history().merge_bases(&ours, &theirs))
+        .unwrap_or_default();
+    let base = <[CommitId; 1]>::try_from(bases)
+        .ok()
+        .and_then(|[only]| text(&only))
+        .filter(|text| Manifest::from_toml_str(text).is_ok());
+    [base, text(&ours), text(&theirs)]
 }
 
 struct MemberReach<'a> {
     views: &'a crate::views::Views,
     root: Option<&'a Path>,
-    manifest: Option<&'a Manifest>,
+    manifests: Vec<Manifest>,
 }
 
 impl Reach for MemberReach<'_> {
     fn reaches(&self, member: &RepoPath, ancestor: &CommitId, of: &CommitId) -> Option<bool> {
-        let entry = self.manifest?.get_entry(member)?;
-        let store = self
-            .views
+        let entry = self
+            .manifests
+            .iter()
+            .find_map(|manifest| manifest.get_entry(member))?;
+        self.views
             .store_handle(
                 &*vcs_for(entry.vcs_type),
                 &self.root?.join(member.as_path()),
             )
-            .ok()?;
-        match store.history().is_ancestor(ancestor, of) {
-            Err(crate::vcs::VcsError::NotInStore { .. }) => Some(false),
-            reached => reached.ok(),
-        }
+            .ok()?
+            .history()
+            .is_ancestor(ancestor, of)
+            .ok()
     }
 }

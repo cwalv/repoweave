@@ -81,6 +81,11 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// The store as it stands now: read afresh on every call.
     fn view(&self) -> Result<StoreView, VcsError>;
 
+    /// The commits the VCS lists to its user that none of `held` reaches,
+    /// newest first, less those that only stand for a checkout's files. Empty
+    /// where the VCS lists no commit but through a ref. Writes nothing.
+    fn listed_beyond(&self, held: &[CommitId]) -> Result<Vec<super::ListedCommit>, VcsError>;
+
     /// Move or delete a branch only from where `m` says it is. A move off a
     /// tip refuses while a checkout holds the branch: it moves through that
     /// checkout.
