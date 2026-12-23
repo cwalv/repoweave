@@ -1322,7 +1322,7 @@ fn abort_names_an_unlisted_checkout_it_does_not_make_again_and_its_restore_point
         .unwrap_or_else(|| panic!("{said}"));
     let name = shows.rsplit(' ').next().unwrap();
     let kept = common::git_in(
-        &common::under(&weave.root, LIB),
+        common::under(&weave.root, LIB),
         &["rev-list", &format!("refs/rwv/backup/{name}")],
     );
     assert!(kept.lines().any(|held| held == commit), "{said}");
@@ -1343,7 +1343,7 @@ fn abort_names_an_unlisted_checkout_holding_nothing_to_keep_without_a_restore_po
     let s1 = weave.seat("s1");
     let linked = common::under(&s1, "local/owner/linked");
     common::git_in(
-        &common::under(&weave.root, LIB),
+        common::under(&weave.root, LIB),
         &["worktree", "add", "--detach", &linked.to_string_lossy()],
     );
     stop_the_retire_past_the_unlisted_removal(
