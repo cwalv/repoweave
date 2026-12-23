@@ -24,6 +24,14 @@ seat="$(cd "$repo/../../.." && pwd -P)"; out=$seat/.seat; mkdir -p "$out"
 export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=$out/target-$engine # jj-lib needs a newer rustc than the pin
 nextest="$("$repo/scripts/nextest-pinned.sh")" || exit 1
 [ -n "$nextest" ] && PATH=$nextest:$PATH
+# macOS's /usr/bin/git is a launcher that finds the real git each time: 34 ms a start
+# against 8, which made end-to-end tests take over a minute each. Put the real one first,
+# in a prefix of its own, since beside it stand python3 and others nobody asked for.
+if [ "$(uname -s)" = Darwin ] && [ "$(command -v git)" = /usr/bin/git ]; then
+  real="$(xcrun -f git)" && prefix="$(dirname "$(dirname "$real")")" && mkdir -p "$out/git/bin" &&
+    ln -sfn "$real" "$out/git/bin/git" && ln -sfn "$prefix/libexec" "$out/git/libexec" &&
+    ln -sfn "$prefix/share" "$out/git/share" && PATH=$out/git/bin:$PATH
+fi
 # By its real path, outside every weave: a fixture under a seat would resolve to the seat.
 tmp="$(cd "${TMPDIR:-/tmp}" && pwd -P)/rwv-suite-$(basename "$seat")-$engine"; mkdir -p "$tmp"; export TMPDIR=$tmp
 features=test-pause; [ "$engine" = jj ] && features=jj-engine,test-pause
