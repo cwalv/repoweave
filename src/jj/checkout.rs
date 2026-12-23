@@ -6,7 +6,7 @@ use super::present::filters::Converter;
 use super::present::head::RefMove;
 use super::present::names::{self, Names};
 use super::present::{config, head, hooks, index, sparse, status, stops, unsupported};
-use super::{gix_at, moved_elsewhere, other_versions, records, OrFailed};
+use super::{gix_at, moved_elsewhere, other_versions, records, set_aside, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
@@ -54,7 +54,10 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     let private_dir = repo.git_dir().to_path_buf();
     let mut store_waits = None;
     if crate::engine::only_reads() {
-        store_waits = engine::read_store(&repo)?;
+        store_waits = match engine::read_store(&repo)? {
+            None => set_aside::store_to_make(dir)?,
+            named => named,
+        };
     } else {
         if let Some(home) = engine::home_unless_bare(&repo)? {
             other_versions::refuse_a_newer(&home)?;

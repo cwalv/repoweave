@@ -97,3 +97,16 @@ pub(super) fn lost_its_store(dir: &Path) -> Result<bool, VcsError> {
         Err(_) => Ok(false),
     }
 }
+
+/// What a verb that only reads says of the checkout at `dir`, where the next
+/// that may write makes its store again.
+pub(super) fn store_to_make(dir: &Path) -> Result<Option<String>, VcsError> {
+    Ok(lost_its_store(dir)?.then(|| {
+        format!(
+            "jj's store no longer has the checkout at {}, as after `.jj` was moved aside, so `jj` \
+             does not work there. Run `rwv doctor --fix` in the workspace that holds it, which \
+             makes it again from the repository",
+            dir.display()
+        )
+    }))
+}

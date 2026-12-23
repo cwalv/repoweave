@@ -51,6 +51,24 @@ Not on the list, because no work goes with them:
   that git's move of HEAD replaced. The question recognizes them too, from jj's
   operations, so it answers the same before git's changes are taken in.
 
+### A repository put back under its jj store
+
+A clone's git repository restored from an older copy leaves a jj store beside it
+that names commits the repository lacks. Every verb refuses it, and the refusal
+(`src/jj/set_aside.rs`) prints the way out, which loses nothing:
+
+- it names each commit jj lists on no ref that the repository still holds, from
+  jj's last operation whose commits are all there, with the line that puts it on
+  a branch; where that list cannot be read, it says so;
+- `.jj` is moved to `.jj-set-aside-<n>` beside it, `<n>` the first free number,
+  and never removed: it holds jj's log of operations. It is not moved into
+  `.git`, which the next restore replaces. The `.gitignore` inside it keeps it out
+  of what git and jj show, so `git clean -x` deletes it, as it does `.jj`;
+- `rwv doctor --fix` in each workspace makes the store again. Any verb that may
+  write does so as it opens a checkout whose store is gone or no longer has it
+  (`lost_its_store`), before it judges the edits there. A verb that only reads
+  names the checkout and that command.
+
 ## Which stores a removal removes
 
 `StoresRemoved` says it:

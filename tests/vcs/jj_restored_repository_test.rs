@@ -10,6 +10,7 @@ use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
 use jj_lib::repo::Repo as _;
 use pollster::FutureExt as _;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 const APP: &str = "github/acme/app";
@@ -233,16 +234,75 @@ fn the_way_out_is_followed_a_second_time_beside_what_the_first_set_aside() {
     at.assert_works(&["again"]);
 }
 
-/// jj alone knew it, and a person who made no branch of it finds it in what
-/// was set aside and in the refs that keep it.
-#[test]
-fn a_commit_no_branch_was_made_of_is_still_in_the_repository_after_the_way_out() {
+/// Moves jj's store aside, as printed, and stops before the last step.
+fn set_aside() -> Restored {
     let at = restored();
-    let home = at.members()[0].clone();
     let (_, commands) = at.printed(at.places()[0]);
     for line in commands.iter().filter(|line| line.starts_with("mv ")) {
         run_as_printed(line, at.places()[0]);
     }
+    at
+}
+
+#[test]
+fn a_verb_that_reads_between_the_move_and_the_last_step_writes_nothing_and_names_that_step() {
+    let at = set_aside();
+    let root = at.weave.workspace.parent().unwrap();
+    let before = everything(root);
+    for (place, dir) in at.places().into_iter().zip(at.members()) {
+        let said = common::cli::describe(&common::cli::run(&["status"], place));
+        assert_unchanged(&before, root, &said);
+        let named = said
+            .lines()
+            .filter(|line| line.contains("`rwv doctor --fix`"));
+        let named: Vec<&str> = named.collect();
+        assert_eq!(named.len(), 1, "{said}");
+        assert!(named[0].contains(&dir.display().to_string()), "{said}");
+    }
+}
+
+/// Every file of the checkout at `dir`, and what its index holds.
+fn files_and_index(dir: &Path) -> (BTreeMap<PathBuf, Vec<u8>>, String) {
+    let mut files = everything(dir);
+    files.retain(|path, _| {
+        let below = path.strip_prefix(dir).unwrap();
+        let first = below.iter().next().unwrap().to_string_lossy();
+        first != ".git" && !first.starts_with(".jj")
+    });
+    (files, common::git_in(dir, &["ls-files", "--stage", "-v"]))
+}
+
+#[test]
+fn the_last_step_leaves_every_uncommitted_edit_and_the_index_as_they_were() {
+    let at = set_aside();
+    let held = at.members().map(|dir| {
+        std::fs::write(dir.join("staged"), "staged\n").unwrap();
+        common::git_in(&dir, &["add", "staged"]);
+        std::fs::write(dir.join("staged"), "staged, then edited\n").unwrap();
+        std::fs::remove_file(dir.join("README")).unwrap();
+        let tracked = ["ahead.txt", "two.txt"].map(|file| dir.join(file));
+        let tracked = tracked.iter().find(|file| file.exists()).unwrap();
+        std::fs::write(tracked, "edited\n").unwrap();
+        files_and_index(&dir)
+    });
+    for place in at.places() {
+        run_as_printed("rwv doctor --fix", place);
+    }
+    for (dir, held) in at.members().iter().zip(held) {
+        assert!(files_and_index(dir) == held, "{}", dir.display());
+        assert_jj_stands_where_git_does(
+            dir,
+            &["README", "ahead.txt", "since", "staged", "two.txt"],
+        );
+    }
+}
+
+/// jj alone knew it, and a person who made no branch of it finds it in what
+/// was set aside and in the refs that keep it.
+#[test]
+fn a_commit_no_branch_was_made_of_is_still_in_the_repository_after_the_way_out() {
+    let at = set_aside();
+    let home = at.members()[0].clone();
     for place in at.places() {
         run_as_printed("rwv doctor --fix", place);
     }
