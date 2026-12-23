@@ -80,16 +80,38 @@ member where that commit is off the receiving tip, written by `workweave
 create` and at each sync's end, and the lineage base otherwise.
 
 A branch's takes of others for one run (`src/one_run_take.rs`) bound its work
-the same way. `Reading::standing` judges one repo by them: a taken commit the
-work reaches and the receiving tip lacks is a base where the taken branch
-landed there, by a stamp the landing left whose project tip the target still
-holds or by `--taken-landed`, and otherwise refuses (`pin` taken for one run).
+the same way. A commit it took in of another branch (`Take::tips`), reached by
+the work and lacked by the receiving tip, is a base where that branch landed
+there, by a stamp the landing left whose project tip the receiving tip still
+holds or by `--taken-landed`; otherwise the repo refuses (`pin` taken for one
+run). A stamp stands while a later landing holds it, so an abort of the later
+one leaves the earlier true, and a take made after a stamp clears it, since the
+stamped landing may not hold what the take names.
+
+What it landed into another branch (`Take::given`) is judged by the commits
+alone, repo by repo: a commit the branch made is left behind only where the
+receiving tip's content came from it. Each landing's work is a set, the commit
+as the landing left it and every commit a replay or a dependent's carry made of
+one of them, on any branch, which `one_run_take::follow` adds from the
+operation's own rebasings before it ends. The work bounds where the receiving
+tip holds a member of the set, and is otherwise the branch's own, which moves
+with a line saying so (`Reading::moves_as_own`). An aborted replay's commits are
+reached by no branch, so the set needs no undoing. A taken tip that holds such
+own work is no base either.
+
+The other branch's lock pinned that work, and its landing brings the pin into
+the target's history, where the lineage rule would read it as a base the target
+rewrote. `Reading::own_beside` names the commits that are the branch's own, and
+`PinHistory::less` leaves them out for that member. Work stated `--taken-own`
+stays in `Take::own` for that reason alone, until the target holds it.
 Only a repo integrated by a rebase whose own commits hold no merge is carried
 from such a base, whether or not it already contains the receiving tip. A carry
 over a stated landing first keeps the tip it leaves in an unmarked restore
 point, since no commit on either side is known to hold that work and a
 `rebased` one goes with the branch. `one_run_take::settle` lets takes go before
-the op ends, and an abort puts back what the op record held. Pins this clone lacks do not decide the base; they are kept in
+the op ends, and an abort puts back what the op record held.
+
+Pins this clone lacks do not decide the base; they are kept in
 `Verdict::Passes::absent` and named, because the verdict is only as good as the
 history this clone holds, and the refusal says whether the verb fetched first
 (`Fetch`).

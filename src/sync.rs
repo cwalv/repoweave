@@ -3677,6 +3677,14 @@ impl OpContext<'_> {
         }
         let target = target_name(self);
         let label = repo.to_string();
+        let recorded_target = crate::alignment::recorded_target(
+            self.project_vcs.as_ref(),
+            views,
+            &self.cwd_project_dir,
+            landing_feature(self)?.as_str(),
+        )?;
+        let syncing =
+            crate::land::syncing(&target, recorded_target.as_deref() == Some(target.as_str()));
         let scoped = |state: State| {
             let judging = state.of(&label);
             let judging = match repo {
@@ -3687,6 +3695,7 @@ impl OpContext<'_> {
                 .checkout(dir)
                 .bind_path("<records>", &self.cwd_project_dir)
                 .bind("<T>", &target)
+                .bind_list("<syncing>", syncing.clone())
                 .by_verb("land")
         };
         let theirs = self
@@ -5568,6 +5577,18 @@ fn guard_and_mark<'a>(
         });
     for relock in &plan.relocks {
         emit_relock(handler, relock);
+    }
+    if handler.emit_text() {
+        for into in &plan.as_own {
+            eprintln!(
+                "  {}",
+                crate::one_run_take::as_own_line(
+                    landing.feature.as_str(),
+                    into,
+                    landing.target.as_str()
+                )
+            );
+        }
     }
     for report in plan
         .absent_pins
@@ -8729,6 +8750,15 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         report_landing(ctx, taken_in)?;
     }
     report_target_ahead(ctx)?;
+    if let Some(owner) = op_state::read_owner(&ctx.owner_workspace_dir)? {
+        crate::one_run_take::follow(
+            ctx.project_vcs.as_ref(),
+            views,
+            &ctx.cwd_project_dir,
+            &owner,
+            &ctx.cwd_workspace_dir,
+        )?;
+    }
     crate::one_run_take::landed(
         ctx.project_vcs.as_ref(),
         views,
@@ -8737,7 +8767,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         target_branch,
         cwd_project_tip.id(),
     )?;
-    let_go_of_stated_takes(ctx)?;
+    settle_takes(ctx, &composed, cwd_project_tip.id())?;
 
     if let (Some((dest_workspace_dir, target_ctx)), Some(dest_project_dir)) =
         (in_checkouts, &ctx.dest_project_dir)
@@ -8781,27 +8811,47 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Let go of each take `--taken-own` named, whose commits have landed as the
-/// feature's own.
-fn let_go_of_stated_takes(ctx: &OpContext<'_>) -> anyhow::Result<()> {
+/// Settle the feature's takes once `T` holds the landing: let go of each
+/// `--taken-own` named, whose commits have landed as the feature's own; and
+/// where `T` is not the record's target, record on it each repo's commit the
+/// landing left there.
+fn settle_takes(
+    ctx: &OpContext<'_>,
+    composed: &std::collections::BTreeMap<RepoKey, CommitId>,
+    project_tip: &CommitId,
+) -> anyhow::Result<()> {
+    use crate::alignment::took_in_key;
+    use crate::one_run_take as takes;
     let Some(recorded) = &ctx.take_in.one_run else {
         return Ok(());
     };
-    crate::one_run_take::settle(
-        ctx.project_vcs.as_ref(),
-        &ctx.views,
-        &ctx.cwd_project_dir,
-        &recorded.branch,
-        crate::one_run_take::Settling {
-            let_go: recorded.stated.own.iter().cloned().collect(),
-            ..crate::one_run_take::Settling::default()
-        },
-    )?;
+    let views = &ctx.views;
+    let project_vcs = ctx.project_vcs.as_ref();
+    let dir = &ctx.cwd_project_dir;
+    let project = &ctx.cwd_project_name;
+    let target = target_name(ctx);
+    let mut settling = takes::Settling {
+        let_go: recorded.stated.own.iter().cloned().collect(),
+        ..takes::Settling::default()
+    };
+    if crate::alignment::recorded_target(project_vcs, views, dir, &recorded.branch)?.as_deref()
+        != Some(target.as_str())
+    {
+        let at = |repo: &RepoKey| match repo {
+            RepoKey::Project => Some(project_tip.clone()),
+            member => composed.get(member).cloned(),
+        };
+        let receiving = ctx.take_in.receiving.keys();
+        settling.gave = Some((
+            target.clone(),
+            receiving
+                .filter_map(|repo| Some((took_in_key(repo, project), at(repo)?)))
+                .collect(),
+        ));
+    }
+    takes::settle(project_vcs, views, dir, &recorded.branch, settling)?;
     if ctx.handler.emit_text() {
-        for line in recorded
-            .stated
-            .settled_lines(&recorded.branch, &target_name(ctx))
-        {
+        for line in recorded.settled_lines(&target) {
             outln!("  {line}");
         }
     }

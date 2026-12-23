@@ -156,14 +156,19 @@ that commit are old copies of commits landed anew, and `rwv sync` first
 carries the work onto the rewritten target. It refuses the same way where the
 source took in a commit of a repo from another branch `<b>` for one run (`rwv
 sync --target <b>`) that the target lacks, and the target holds a landing of
-`<b>`: `rwv sync` first carries only the source's own commits. Where the target
-holds no landing of `<b>`, it refuses as `pin` `taken for one run`, listing
-`<b>`'s commits the source holds. A landing of `<b>` records where it landed
-for each workspace that took it in so. Where none is recorded, because `<b>`
-was abandoned or landed by a way rwv did not see, say which is true: `rwv land
---taken-own <b>` lands what the source took in of `<b>` as the source's own
-work and lets the take go, and `rwv sync --taken-landed <b>` first carries only
-the source's own commits onto the target, keeping the rest in a restore point.
+`<b>`: `rwv sync` first carries only the source's own commits. So it does where
+the source landed into `<b>` for one run (`rwv land --target <b>`) and the target
+holds what a replay made of that commit: what the source holds of it is an old
+copy. While the target holds nothing made of it, because `<b>` has not landed or
+gave the work up before it did, those commits are the source's own and land as
+its work, which the landing says. Where the target holds no landing of a `<b>`
+the source took in, it refuses as `pin` `taken for one run`, listing `<b>`'s
+commits the source holds. A landing of `<b>` records where it landed for each
+branch that took it in so. Where none is recorded, because `<b>` was abandoned or
+landed by a way rwv did not see, say which is true: `rwv land --taken-own <b>`
+lands what the source took in of `<b>` as the source's own work and lets the take
+go, and `rwv sync --taken-landed <b>` first carries only the source's own commits
+onto the target, keeping the rest in a restore point.
 A pin
 this clone lacks does not decide the base, and the landing contacts no remote
 for it. Where a lock commit of the target's history that the source's project
@@ -409,12 +414,15 @@ rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|te
 ```
 
 - `--target <T>` — land into `T` instead of the record's target, for one run.
+  What each repo landed is recorded, so once `T` lands in the record's target
+  the next `rwv sync` carries only the work made since.
 - `--allow-member-change <repo>` — let the landing change the target's entry
   for this member, or with `projects/<p>` its top-level `history`. Repeat per
   repo. With `--continue`, adds to the names the landing started with.
 - `--taken-own <branch>` — what this feature took in of `<branch>` for one run,
-  by `rwv sync --target <branch>`, is its own now, and lands as its work. Repeat
-  per branch; one this feature holds no take of is refused
+  by `rwv sync --target <branch>`, or landed into it, by `rwv land --target
+  <branch>`, is its own now, and lands as its work. Repeat
+  per branch; one it neither took in nor landed into so, or has let go, is refused
   (`inapplicable-flag`). The op record keeps it for `--continue`, and `rwv
   abort` puts the take back.
 - `--history` — how a repo holding work its receiving branch lacks lands, for

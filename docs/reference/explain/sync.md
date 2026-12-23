@@ -152,25 +152,43 @@ commit that the branch it takes in lacks:
   with `rwv sync --from <T>`, which rewrites nothing, or to reset the repo to
   the target with `--reset-to-target`.
 
+**A `rwv land --target <b>` for one run** is recorded beside those: each repo's
+commit the landing left on `<b>`, and what each replay of it by `rwv sync` or
+`rwv land`, on either branch or a branch between them, makes of it. A repo is
+judged by what the branch it takes in holds:
+
+- where that branch holds the commit or something made of it, because `<b>`
+  landed there, directly or by way of another branch, it is the base as one
+  taken in is, so the sync carries only what this branch made since.
+- otherwise it is this branch's own work still, and the sync replays it and says
+  so. That holds where `<b>` has not landed, and where `<b>` gave the work up
+  (`rwv sync --reset-to-target`) before it landed.
+
+rwv does not see what a rewrite by hand or a host's squash makes of the commit.
+Where `<b>` landed it so, the replay repeats what landed and may stop on a
+conflict with it: `rwv abort`, then `rwv sync --taken-landed <b>` (below), which
+the line names.
+
 **What became of `<b>`, where rwv did not see it.** A landing is recorded only
 by `rwv land` in this weave, and a branch that is gone may have been abandoned
 or have landed, so rwv infers neither: two flags state it.
 
-- `--taken-own <b>`: what this branch took in of `<b>` is its own now. The take
-  is let go, and those commits are replayed as this branch's own. `rwv land`
-  takes the flag too.
+- `--taken-own <b>`: what this branch took in of `<b>`, or landed into it, is its
+  own now, whatever `<b>` lands later. The take is let go, and those commits are
+  replayed as this branch's own. `rwv land` takes the flag too.
 - `--taken-landed <b>`: `<b>` has landed in the branch taken in by a way rwv did
   not see: squashed or rebase-merged on a host, or landed from another machine.
-  The commit taken of it is the base, and only this branch's own commits are
-  carried, even where the branch taken in has not moved. The tip that held the
-  others is kept in a restore point, which the output names (`taken-kept` under
-  `--json`) and which stays: said of a branch that has not landed, nothing is
-  lost. A repo whose setting merges, or whose own commits hold a merge, is not
-  replayed: the merge keeps both, and the take is let go.
+  The commit taken of it, or landed into it, is the base, and only this branch's
+  own commits beyond that are carried, even where the branch taken in has not
+  moved. The tip that held the others is kept in a restore point, which the
+  output names (`taken-kept` under `--json`) and which stays: said of a branch
+  that has not landed, nothing is lost. A repo whose setting merges, or whose
+  own commits hold a merge, is not replayed: the merge keeps both, and the take
+  is let go.
 
 Each repeats per branch, and refuses (`inapplicable-flag`) a branch this one
-holds no take of, one branch stated both ways, and a run with `--from`, which
-replays nothing. Where a run refuses over several takes, each command it prints
+neither took in nor landed into for one run, or has let go, one branch stated
+both ways, and a run with `--from`, which replays nothing. Where a run refuses over several takes, each command it prints
 states all of them. The op record keeps what was stated, so `--continue` needs
 no flag, and `rwv abort` puts the take back.
 
@@ -287,10 +305,10 @@ rwv sync --continue [--keep <yours|incoming|text-merge|working>]
   The record is unchanged.
 - `--reset-to-target <repo>` — move this repo's branch to its merge source
   after a restore point; repeat per repo. `projects/<name>` names the project branch.
-- `--taken-own <branch>` — what this branch took in of `<branch>` for one run is
-  its own now; repeat per branch (above).
-- `--taken-landed <branch>` — `<branch>`, taken in for one run, has landed by a
-  way rwv did not see; repeat per branch (above).
+- `--taken-own <branch>` — what this branch took in of `<branch>`, or landed into
+  it, for one run is its own now; repeat per branch (above).
+- `--taken-landed <branch>` — `<branch>`, taken in or landed into for one run, has
+  landed by a way rwv did not see; repeat per branch (above).
 - `--history` — how a repo holding new work takes in, for this run, where the
   target records no `history` for it: `linear`, `merge` or `ff-only`. A value
   differing from a recorded one is refused.

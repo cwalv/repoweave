@@ -2318,7 +2318,9 @@ impl State {
                         lacks: its base, the newest commit of its first-parent chain that a \
                         lock in the target's history pins or built on, or the commit its \
                         workspace recorded taking in from the target where the target was \
-                        rewritten since, listed with the receiving branch",
+                        rewritten since, or one its branch took in of another branch, or \
+                        landed into it, for one run, where that branch has landed in the \
+                        target rewritten since, listed with the receiving branch",
                 refused_by: &[
                     When(
                         "sync",
@@ -4513,7 +4515,7 @@ impl Form {
             },
             Self::C36 => &FormRow {
                 choice: C::C36,
-                steps: &[Rwv("rwv sync")],
+                steps: &[Step::Recorded("<syncing>")],
                 at: W::WithFeature,
                 shipped: true,
             },

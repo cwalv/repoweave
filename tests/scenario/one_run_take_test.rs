@@ -146,7 +146,9 @@ fn after_the_taken_branch_lands_rewritten_the_landing_waits_for_the_sync() {
     steps.extend([
         Step::rwv(&ww("ws"), &["land"])
             .expect(Exit::refuses(Repo::App, State::PinOffLineage))
-            .claim(Claim::OutputContains("what it took in for one run"))
+            .claim(Claim::OutputContains(
+                "what it took in of 'proj--wx' for one run",
+            ))
             .claim(Claim::LocalStateUnchanged(ww("ws"))),
         Step::rwv(&ww("ws"), &["sync"])
             .expect(Exit::Succeeds)
@@ -226,6 +228,46 @@ fn a_landing_of_the_taken_branch_aborted_after_it_landed_leaves_it_unlanded() {
         steps,
     ))
     .assert_green();
+}
+
+/// The sibling landed rewritten, and a second landing of it was aborted: the
+/// first still stands on `main`, so the seat's plain sync still carries its
+/// own commit alone.
+#[test]
+fn a_second_landing_of_the_taken_branch_aborted_leaves_the_first_one_standing() {
+    let mut steps = ws_on_unlanded_wx("x.txt");
+    steps.extend(wx_lands_rewritten(false));
+    steps.extend([
+        Step::commit(&ww("wx"), Repo::App, "wx-later"),
+        Step::rwv_paused(&ww("wx"), &["land"], "landed", "landing"),
+        Step::kill("landing"),
+        Step::rwv(&ww("wx"), &["abort"])
+            .expect(Exit::Succeeds)
+            .may_rewind(&[Repo::App])
+            .may_restore(&[Repo::App, Repo::Proj]),
+    ]);
+    steps.extend(ws_syncs_only_its_own_commit());
+    runner::run(scenario(
+        "a one-run take, the taken branch landed, then a landing of it aborted",
+        steps,
+    ))
+    .assert_green();
+}
+
+/// The sibling landed, then committed more, which the seat took in for one
+/// run: its earlier landing holds none of that, so the seat's plain sync
+/// refuses.
+#[test]
+fn a_take_made_since_the_taken_branch_landed_is_unlanded() {
+    let mut steps = ws_on_unlanded_wx("m.txt");
+    steps.extend([
+        carries(Step::rwv(&ww("wx"), &["land"])),
+        Step::commit(&ww("wx"), Repo::App, "wx-later"),
+        carries(Step::rwv(&ww("ws"), &["sync", "--target", "proj--wx"])),
+    ]);
+    steps.extend(main_adds("other.txt", "main\n"));
+    steps.push(refused(&["sync"]));
+    green("a one-run take made since the taken branch landed", steps);
 }
 
 const LAND_OWN: &str = "rwv land --taken-own proj--wx";
@@ -792,4 +834,26 @@ fn a_take_made_again_and_aborted_is_back_at_the_first() {
         refused(&["sync"]).claim(Claim::OutputLacks("wx-later")),
     ]);
     runner::run(scenario("a take made again, killed and aborted", steps)).assert_green();
+}
+
+/// The seat's app checkout is away while a plain sync settles its takes: its
+/// head does not read, so the sync lets go of nothing it names there, and the
+/// next one refuses over the sibling's commit as before.
+#[test]
+fn a_take_whose_checkout_does_not_read_is_kept() {
+    let moved = |from: &str, to: &str| {
+        let mv = format!("alias.away=!mv '{from}' '{to}'");
+        Step::git(&ww("ws"), Repo::Proj, &["-c", &mv, "away"])
+    };
+    let mut steps = ws_on_wx();
+    steps.extend([
+        moved("../../local/remotes/app", "../../local/remotes/away"),
+        Step::rwv(&ww("ws"), &["sync"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("already contains main")),
+        moved("../../local/remotes/away", "../../local/remotes/app"),
+    ]);
+    steps.extend(main_adds("other.txt", "main\n"));
+    steps.push(refused(&["sync"]).claim(Claim::OutputContains("wx-app")));
+    green("a one-run take whose checkout is away", steps);
 }

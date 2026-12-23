@@ -145,34 +145,44 @@ files stand at, the branch's tip and how far ahead the tip is. A
 lines say the branch moved "without its files" where they said "outside this
 checkout".
 
-### Fixed: a plain sync after a one-run `--target` replayed the taken branch's commits as its own
+### Fixed: a sync or landing after a one-run `--target` replayed what another branch had landed
 
-A seat that took in another, unlanded weave branch for one run, with `rwv sync
---target <b>`, recorded nothing of it, so once `<b>` landed into the seat's
-target rewritten, by a rebase that resolved conflicts, the seat's next plain
-`rwv sync` replayed `<b>`'s old commits as the seat's own and stopped on
-conflicts in `<b>`'s files. A one-run `--target` now records each repo's commit
-it took in of `<b>`, apart from the record of what the seat took in from its
-target, which stays a record of that target alone. The record is kept with the
-project clone, and a landing of `<b>` records there where it landed. Once `<b>`
-has landed into the target, and the target still holds what that landing left,
-the plain sync carries only the seat's own commits, those beyond what it took
-in, and so does a later `--target <b>` onto what `<b>` landed. While `<b>` has
-not landed there, the plain sync and `rwv land` refuse as
-`pin` `taken for one run`, listing `<b>`'s commits. While `<b>` stands they offer
-landing it first, and the sync offers taking it in again with `rwv sync --target
-<b>`; the sync also offers merging the target in with `rwv sync --from <T>`, and
-both `--reset-to-target`. A plain sync that before replayed `<b>`'s unlanded
-commits onto the target refuses instead.
+`rwv sync --target <b>` takes in another, unlanded weave branch for one run, and
+`rwv land --target <b>` lands into one. Neither recorded anything of it, so once
+`<b>` landed into the seat's target rewritten, by a rebase that resolved
+conflicts, the seat's next plain `rwv sync` or `rwv land` replayed the old copies
+as the seat's own and stopped on conflicts in files it had settled. Both now
+record each repo's commit, apart from the record of what the seat took in from
+its target. The record is kept with the project clone.
 
-rwv sees only the landings `rwv land` makes in this weave. Where `<b>` was
-abandoned, squashed or rebase-merged on a host, or landed from another machine,
-two new flags say which is true, and the refusals print both. `--taken-own <b>`,
-on `rwv sync` and `rwv land`, makes what the seat took in of `<b>` the seat's own
+- **Taken in**, with `rwv sync --target <b>`: a landing of `<b>` records where it
+  landed. Once the target holds what that landing left, the sync carries only the
+  seat's own commits, those beyond what it took in, and so does a later
+  `--target <b>` onto what `<b>` landed. Until then the plain sync and `rwv land`
+  refuse as `pin` `taken for one run`, listing `<b>`'s commits. While `<b>` stands
+  they offer landing it first, and the sync offers taking it in again with `rwv
+  sync --target <b>`; the sync also offers merging the target in with `rwv sync
+  --from <T>`, and both `--reset-to-target`. A plain sync that before replayed
+  `<b>`'s unlanded commits onto the target refuses instead.
+- **Landed into**, with `rwv land --target <b>`: the record follows what each
+  later replay makes of the commit, on whichever branch. Once the target holds one
+  of those, the sync carries only what the seat made since, and `rwv land` refuses
+  as `pin` `off lineage` until it has. Until then, and where `<b>` gave the work
+  up before it landed, it is the seat's own: a sync replays it and a landing lands
+  it, each saying so, and nothing refuses.
+
+rwv sees only the replays and landings its own verbs make in this weave. Where
+`<b>` was abandoned, rewritten by git, squashed or rebase-merged on a host, or
+landed from another machine, two new flags say which is true. `--taken-own <b>`,
+on `rwv sync` and `rwv land`, makes what the seat shares with `<b>` the seat's own
 work. `rwv sync --taken-landed <b>` takes `<b>` as landed: it carries only the
 seat's own commits and keeps the tip that held the rest in a restore point the
 output names (`taken-kept` in the `--json` `reports`). `rwv abort` puts the take
 back.
+
+`rwv land --target <T>` that refuses as `pin` `off lineage` or as `history` `not
+fast-forward` now prints `rwv sync --target <T>`, which takes in the branch it
+lands into, where it printed `rwv sync`.
 
 ## 0.28.1
 

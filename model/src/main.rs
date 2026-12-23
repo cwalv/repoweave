@@ -82,7 +82,10 @@ const USAGE: &str = "usage:
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
   rwv-model one-run [--steps N] [--mut-no-take] [--mut-take-as-took-in]
                   [--mut-stamp-unchecked] [--mut-carry-unlanded]
-                  [--mut-landed-keeps-nothing] [--mut-own-carries-past] [COMMON]
+                  [--mut-landed-keeps-nothing] [--mut-own-carries-past]
+                  [--mut-no-give] [--mut-own-replay-not-followed] [--mut-x-replay-not-followed]
+                  [--mut-give-survives-abort] [--mut-every-pin-bounds] [--mut-tip-over-give]
+                  [--mut-own-forgotten] [COMMON]
   rwv-model housekeep [--moves N] [--kills N] [--mut-no-compare] [--mut-records-not-compared]
                   [--mut-fails-the-verb] [COMMON]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
@@ -675,6 +678,13 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                     carry_unlanded: a.has("--mut-carry-unlanded"),
                     landed_keeps_nothing: a.has("--mut-landed-keeps-nothing"),
                     own_carries_past: a.has("--mut-own-carries-past"),
+                    no_give: a.has("--mut-no-give"),
+                    own_replay_not_followed: a.has("--mut-own-replay-not-followed"),
+                    x_replay_not_followed: a.has("--mut-x-replay-not-followed"),
+                    give_survives_abort: a.has("--mut-give-survives-abort"),
+                    every_pin_bounds: a.has("--mut-every-pin-bounds"),
+                    own_forgotten: a.has("--mut-own-forgotten"),
+                    tip_over_give: a.has("--mut-tip-over-give"),
                 },
             };
             println!("one-run {cfg:?}");
@@ -906,6 +916,13 @@ const RELEASE: &[&str] = &[
     "one-run --steps 6 --mut-carry-unlanded --expect LOSS",
     "one-run --steps 6 --mut-landed-keeps-nothing --expect LOSS",
     "one-run --steps 6 --mut-own-carries-past --expect LOSS",
+    "one-run --steps 6 --mut-no-give --expect WRONG-WRITE",
+    "one-run --steps 7 --mut-own-replay-not-followed --expect WRONG-WRITE",
+    "one-run --steps 6 --mut-x-replay-not-followed --expect WRONG-WRITE",
+    "one-run --steps 6 --mut-give-survives-abort --expect LOSS",
+    "one-run --steps 6 --mut-every-pin-bounds --expect LOSS",
+    "one-run --steps 7 --mut-own-forgotten --expect LOSS",
+    "one-run --steps 7 --mut-tip-over-give --expect LOSS",
     "restore whole --edits 1 --moves 1 --kills 1",
     "restore whole-detached --edits 1 --moves 1 --kills 1",
     "restore merge --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
