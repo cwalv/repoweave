@@ -5787,7 +5787,7 @@ fn delete_workweave_inner_at(
             &worktree_path,
             crate::vcs::RecoverHow::Resolve,
         )?;
-        if worktree_path.exists() {
+        if worktree_path.exists() && checkout.in_manifest {
             require_saved(vcs.as_ref(), views, &worktree_path, step.as_ref())?;
         }
         match remove_checkout(

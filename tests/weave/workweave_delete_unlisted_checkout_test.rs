@@ -1104,16 +1104,44 @@ fn retire_names_only_flags_land_accepts_over_a_detached_linked_checkout() {
 }
 
 #[test]
-fn land_continue_discard_unlanded_consents_where_retire_stopped_over_unlanded_commits() {
+fn land_continue_discard_unlanded_retires_a_detached_linked_checkout_keeping_its_commit() {
     let weave = weave();
     let s1 = seat_with_a_detached_linked_checkout(&weave);
+    let linked = common::under(&s1, "local/owner/linked");
+    let commit = common::git_in(&linked, &["rev-parse", "HEAD"]);
     run(&s1, &["land", "--retire"]);
 
     let out = run(&s1, &["land", "--continue", "--discard-unlanded"]);
+
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+    let kept = common::git_in(
+        &common::under(&weave.root, LIB),
+        &["for-each-ref", "--contains", &commit],
+    );
     assert!(
-        !String::from_utf8_lossy(&out.stderr).contains("alignment detached"),
-        "{}",
-        cli::describe(&out)
+        !kept.trim().is_empty(),
+        "the commit is in a restore point, not lost"
+    );
+}
+
+#[test]
+fn retire_removes_a_clean_linked_checkout_the_manifest_does_not_name() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let linked = common::under(&s1, "local/owner/linked");
+    common::git_in(
+        &common::under(&weave.root, LIB),
+        &["worktree", "add", "--detach", &linked.to_string_lossy()],
+    );
+
+    let out = run(&s1, &["land", "--retire"]);
+
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+    assert!(
+        !worktree_list(&common::under(&weave.root, LIB)).contains("local/owner/linked"),
+        "the clone no longer registers the removed checkout"
     );
 }
 
