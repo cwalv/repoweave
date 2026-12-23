@@ -190,30 +190,29 @@ impl StoreView {
         }
         refs
     }
+
+    /// Every commit a ref names, or a checkout on no branch stands on.
+    pub(crate) fn named_commits(&self) -> Vec<CommitId> {
+        commits_of(&self.every_ref())
+    }
+}
+
+fn commits_of(held: &[(HeldAlone, Named)]) -> Vec<CommitId> {
+    held.iter()
+        .filter_map(|(_, named)| match named {
+            Named::Commit(tip) => Some(tip.clone()),
+            Named::Object { .. } => None,
+        })
+        .collect()
 }
 
 /// Every ref of `store`, every checkout of it on no branch, and every commit
 /// it lists that none of them reaches, with what each names.
 fn everything_held(store: &Store, view: &StoreView) -> Result<Vec<(HeldAlone, Named)>, VcsError> {
     let mut held = view.every_ref();
-    let named: Vec<CommitId> = held
-        .iter()
-        .filter_map(|(_, named)| match named {
-            Named::Commit(tip) => Some(tip.clone()),
-            Named::Object { .. } => None,
-        })
-        .collect();
-    let listed = store.listed_beyond(&named)?;
+    let listed = store.listed_beyond(&commits_of(&held))?;
     held.extend(listed.into_iter().map(|commit| {
-        let subject = match commit.subject.is_empty() {
-            true => "no description",
-            false => commit.subject.as_str(),
-        };
-        let name = format!(
-            "{} on no branch ({}: {subject})",
-            commit.id.short(),
-            commit.listed_as
-        );
+        let name = commit.to_string();
         let kind = HeldKind::Listed;
         (HeldAlone { kind, name }, Named::Commit(commit.id))
     }));

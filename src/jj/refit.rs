@@ -5,7 +5,7 @@ use super::OrFailed;
 use crate::vcs::VcsError;
 use jj_lib::file_util::{canonicalize, path_from_bytes, path_to_bytes, relative_path, slash_path};
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::op_store::OpStoreError;
+use jj_lib::op_store::{OpStoreError, OperationId};
 use jj_lib::ref_name::WorkspaceName;
 use jj_lib::repo::{ReadonlyRepo, Repo as _, RepoLoader};
 use jj_lib::workspace::Workspace;
@@ -49,6 +49,14 @@ pub(super) fn record_place(
     places.add(name, &checkout).or_failed(RELINK)
 }
 
+pub(super) fn holds(store: &RepoLoader, operation: &OperationId) -> Result<bool, VcsError> {
+    match store.load_operation(operation).block_on() {
+        Ok(_) => Ok(true),
+        Err(OpStoreError::ObjectNotFound { .. }) => Ok(false),
+        Err(e) => Err(e).or_failed(RENEW),
+    }
+}
+
 /// Where jj's record of the files names an operation or a tree the store does
 /// not hold, start it again from the commit the store has the checkout on. A
 /// snapshot builds on the tree in that record, so it would commit the hole.
@@ -63,11 +71,7 @@ pub(super) fn renew_unheld_record(
         .block_on()
         .or_failed(RENEW)?;
     let operation = locked.locked_wc().old_operation_id().clone();
-    let operation_held = match repo.loader().load_operation(&operation).block_on() {
-        Ok(_) => true,
-        Err(OpStoreError::ObjectNotFound { .. }) => false,
-        Err(e) => return Err(e).or_failed(RENEW),
-    };
+    let operation_held = holds(repo.loader(), &operation)?;
     let tree_held = locked
         .locked_wc()
         .old_tree()

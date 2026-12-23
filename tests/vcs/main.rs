@@ -12,6 +12,8 @@ mod git_stdout_fidelity_test;
 mod jj_moved_checkout_test;
 #[cfg(feature = "jj-engine")]
 mod jj_other_versions_test;
+#[cfg(all(feature = "jj-engine", unix))]
+mod jj_restored_repository_test;
 #[cfg(feature = "jj-engine")]
 mod jj_stop_ended_by_git_test;
 #[cfg(feature = "jj-engine")]

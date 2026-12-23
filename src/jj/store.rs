@@ -39,11 +39,18 @@ pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
     if !crate::engine::only_reads() {
         super::pending::recover(&common_dir, &common_dir.join("rwv-jj-refs"), &common_dir)?;
     }
+    Ok(std::sync::Arc::new(as_it_stands(repo)?))
+}
+
+/// [`of`], where a write a kill cut short stays as it is.
+pub(super) fn as_it_stands(repo: &gix::Repository) -> Result<JjStore, VcsError> {
+    let common_dir = repo.common_dir().to_path_buf();
+    let common_dir = std::fs::canonicalize(&common_dir).unwrap_or(common_dir);
     let opened_at = match home_unless_bare(repo)? {
         Some(home) if home.join(".git").is_file() => home,
         _ => common_dir.clone(),
     };
-    Ok(std::sync::Arc::new(JjStore {
+    Ok(JjStore {
         id: StoreId::of(&common_dir)?,
         history: JjHistory {
             opened_at: opened_at.clone(),
@@ -51,7 +58,7 @@ pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
         opened_at,
         nested: std::sync::OnceLock::new(),
         common_dir,
-    }))
+    })
 }
 
 pub(super) fn open(at: &Path) -> Result<Store, VcsError> {

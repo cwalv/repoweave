@@ -118,7 +118,7 @@ fn what_a_store_a_newer_jj_wrote_to_lists_is_not_told_before_its_removal() {
 }
 
 /// The bookmark `z` on a target of a kind that jj-lib panics on.
-const UNKNOWN_TARGET: &[u8] = &[
+pub(super) const UNKNOWN_TARGET: &[u8] = &[
     5 << 3 | 2,
     8,
     1 << 3 | 2,

@@ -2,17 +2,19 @@
 //! bookmark is ordinary work.
 
 use super::engine::{home_unless_bare, jj_id, linked_workspace_name, load, rwv_id, settings};
-use super::{changed_history, let_go, other_versions, OrFailed};
-use crate::vcs::{CommitId, CommitInfo, History, ListedCommit, Range, VcsError};
+use super::{changed_history, failed, let_go, other_versions, OrFailed};
+use crate::vcs::{CommitId, CommitInfo, History, ListedCommit, Range, StoreOps as _, VcsError};
+use futures::StreamExt as _;
 use jj_lib::backend::TreeId;
 use jj_lib::commit::Commit;
 use jj_lib::merge::Merge;
+use jj_lib::op_walk;
 use jj_lib::operation::Operation;
 use jj_lib::ref_name::{WorkspaceName, WorkspaceNameBuf};
 use jj_lib::repo::{Repo as _, RepoLoader};
 use pollster::FutureExt as _;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const READ: &str = "read the commits jj lists";
 
@@ -27,6 +29,8 @@ struct Log {
     heads: BTreeSet<CommitId>,
     /// What jj keeps of the files of each checkout that stands.
     copies: BTreeSet<CommitId>,
+    /// Whether jj's index of `latest` may be asked, which writes one it lacks.
+    indexed: bool,
 }
 
 impl Log {
@@ -40,28 +44,40 @@ impl Log {
         let ws = load(&settings(git)?, &home)?;
         let jj = ws.repo_loader().clone();
         changed_history::refuse_commits_git_lacks(&jj, git, &home)?;
+        let heads = jj.op_heads_store().get_op_heads().block_on();
+        let mut latest = Vec::new();
+        for id in heads.or_failed(READ)? {
+            latest.push(jj.load_operation(&id).block_on().or_failed(READ)?);
+        }
+        Self::by(jj, git, home, latest, true).map(Some)
+    }
+
+    fn by(
+        jj: RepoLoader,
+        git: &gix::Repository,
+        home: PathBuf,
+        latest: Vec<Operation>,
+        indexed: bool,
+    ) -> Result<Self, VcsError> {
         let standing = standing(git)?;
-        let mut log = Self {
-            latest: Vec::new(),
-            heads: BTreeSet::new(),
-            copies: BTreeSet::new(),
-            jj,
-            home,
-        };
-        let latest = log.jj.op_heads_store().get_op_heads().block_on();
-        for id in latest.or_failed(READ)? {
-            let operation = log.jj.load_operation(&id).block_on().or_failed(READ)?;
+        let (mut heads, mut copies) = (BTreeSet::new(), BTreeSet::new());
+        for operation in &latest {
             let view = operation.view().block_on().or_failed(READ)?;
-            log.heads.extend(view.heads().iter().map(rwv_id));
-            let copies = view.wc_commit_ids().iter();
-            log.copies.extend(
-                copies
-                    .filter(|(name, _)| standing.contains(*name))
+            heads.extend(view.heads().iter().map(rwv_id));
+            let kept = view.wc_commit_ids().iter();
+            copies.extend(
+                kept.filter(|(name, _)| standing.contains(*name))
                     .map(|(_, id)| rwv_id(id)),
             );
-            log.latest.push(operation);
         }
-        Ok(Some(log))
+        Ok(Self {
+            jj,
+            home,
+            latest,
+            heads,
+            copies,
+            indexed,
+        })
     }
 
     fn commit(&self, id: &CommitId) -> Result<Commit, VcsError> {
@@ -102,7 +118,7 @@ impl Log {
             let parent = self.jj.store().get_commit(parent).or_failed(READ)?;
             return Ok(parent.tree_ids() == commit.tree_ids());
         }
-        let Some(latest) = self.latest.first() else {
+        let Some(latest) = self.latest.first().filter(|_| self.indexed) else {
             return Ok(false);
         };
         let repo = self.jj.load_at(latest).block_on().or_failed(READ)?;
@@ -160,9 +176,67 @@ pub(super) fn beyond(
     history: &dyn History,
     held: &[CommitId],
 ) -> Result<Vec<ListedCommit>, VcsError> {
-    let Some(log) = Log::read(git)? else {
-        return Ok(Vec::new());
-    };
+    match Log::read(git)? {
+        Some(log) => listed_in(&log, history, held),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The last operation up to `latest` whose commits git holds, all of them.
+fn last_held_whole(
+    jj: &RepoLoader,
+    git: &gix::Repository,
+    home: &Path,
+    latest: Operation,
+) -> Result<Operation, VcsError> {
+    let mut operations = std::pin::pin!(op_walk::walk_ancestors(&[latest]));
+    while let Some(operation) = operations.next().block_on() {
+        let operation = operation.or_failed(READ)?;
+        if !other_versions::knows(home, &operation) {
+            return Err(failed(READ, "a newer jj wrote one of its operations"));
+        }
+        let view = operation.view().block_on().or_failed(READ)?;
+        if changed_history::lacked_by(git, jj, &view).is_none() {
+            return Ok(operation);
+        }
+    }
+    Err(failed(
+        READ,
+        "git holds the commits of none of its operations",
+    ))
+}
+
+/// [`beyond`] for a store that names commits git lacks, since git's repository
+/// was put back from an older copy: what jj listed when that copy was made.
+/// Nothing is written.
+pub(super) fn still_held(
+    jj: &RepoLoader,
+    git: &gix::Repository,
+    home: &Path,
+) -> Result<Vec<ListedCommit>, VcsError> {
+    let mut whole: Vec<Operation> = Vec::new();
+    for id in jj
+        .op_heads_store()
+        .get_op_heads()
+        .block_on()
+        .or_failed(READ)?
+    {
+        let latest = jj.load_operation(&id).block_on().or_failed(READ)?;
+        let found = last_held_whole(jj, git, home, latest)?;
+        if whole.iter().all(|other| other.id() != found.id()) {
+            whole.push(found);
+        }
+    }
+    let log = Log::by(jj.clone(), git, home.to_path_buf(), whole, false)?;
+    let store = super::store::as_it_stands(git)?;
+    listed_in(&log, store.history(), &store.view()?.named_commits())
+}
+
+fn listed_in(
+    log: &Log,
+    history: &dyn History,
+    held: &[CommitId],
+) -> Result<Vec<ListedCommit>, VcsError> {
     let reached_from = |tips: &BTreeSet<CommitId>| {
         history.commits(&Range {
             to: tips.iter().cloned().collect(),

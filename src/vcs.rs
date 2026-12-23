@@ -1526,6 +1526,17 @@ pub struct ListedCommit {
     pub subject: String,
 }
 
+impl fmt::Display for ListedCommit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let subject = match self.subject.is_empty() {
+            true => "no description",
+            false => &self.subject,
+        };
+        let (id, listed_as) = (self.id.short(), &self.listed_as);
+        write!(f, "{id} on no branch ({listed_as}: {subject})")
+    }
+}
+
 impl fmt::Display for HeldAlone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = &self.name;

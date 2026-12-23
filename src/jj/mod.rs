@@ -37,6 +37,9 @@ mod refit_tests;
 mod restore;
 #[cfg_attr(not(test), expect(dead_code, reason = "no verb reverts yet"))]
 mod revert;
+mod set_aside;
+#[cfg(test)]
+mod set_aside_tests;
 #[cfg(test)]
 mod sparse_tests;
 mod store;
@@ -117,7 +120,9 @@ impl Vcs for JjVcs {
 
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
         let checkout = checkout::open(dir)?;
-        if !crate::engine::only_reads() && moved_elsewhere::branch_let_go(dir)?.is_some() {
+        if !crate::engine::only_reads()
+            && (moved_elsewhere::branch_let_go(dir)?.is_some() || set_aside::lost_its_store(dir)?)
+        {
             engine::Session::open(dir)?;
         }
         Ok(checkout)
