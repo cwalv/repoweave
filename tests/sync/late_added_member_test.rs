@@ -883,3 +883,33 @@ fn a_pin_put_back_that_the_declared_branch_diverged_from_refuses_before_anything
         "{text}"
     );
 }
+
+/// The checkout holds the declared branch's tip only through a merge's second
+/// parent, so composing it would write a merge there: a pin put back lands
+/// without the checkout being composed.
+#[test]
+fn a_checkout_a_pin_was_put_back_behind_is_not_composed() {
+    let added = seat_adding_a_member("owned");
+    let member = added.member();
+    let start = common::git_in(&member, &["rev-parse", "HEAD"]);
+    added.commit_on(&member, "PUBLISHED");
+    common::git_in(&member, &["push", "origin", "HEAD:main"]);
+    let work = added.commit_on(&member, "WORK");
+    common::git_in(&member, &["reset", "--hard", &start]);
+    common::git_in(
+        &member,
+        &["merge", "--no-ff", "-m", "merge the work", &work],
+    );
+    let merge = common::git_in(&member, &["rev-parse", "HEAD"]);
+    ok(&["lock", "--commit"], &added.seat);
+    added.pin_back(&work);
+
+    let landed = run(&["land"], &added.seat);
+    assert_landed_on_main(&added, &landed, &work);
+    assert_eq!(
+        common::git_in(&member, &["rev-parse", "HEAD"]),
+        merge,
+        "{}",
+        describe(&landed)
+    );
+}
