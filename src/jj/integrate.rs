@@ -1389,22 +1389,38 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
     if let What::Copy { .. } = &state.what {
         return resume_copy(at, seen, state).map(Resumed::Integration);
     }
-    let head = seen.on.commit().cloned();
+    if let What::Replay { .. } = &state.what {
+        return resume_replay(at, seen, state).map(Resumed::Integration);
+    }
+    let What::Merge { message, .. } = &state.what else {
+        unreachable!("only a merge is left");
+    };
+    let message = message.clone();
     let mut session = Session::open(at.dir)?;
     let tree = staged_tree(&session)?;
-    if let What::Merge { message, .. } = &state.what {
-        let message = message.clone();
-        let tip = conclude_merge(&at, &mut session, &state, tree, message)?;
-        return Ok(Resumed::Integration(Integrated::Done {
-            view: at.view()?,
-            effect: effect(&state, &tip),
-        }));
-    }
+    let tip = conclude_merge(&at, &mut session, &state, tree, message)?;
+    Ok(Resumed::Integration(Integrated::Done {
+        view: at.view()?,
+        effect: effect(&state, &tip),
+    }))
+}
+
+/// Commit the resolution standing where a replay stopped, unless the operator
+/// committed it or it holds no change, and run the steps left.
+fn resume_replay(at: At<'_>, seen: &CheckoutView, state: State) -> Result<Integrated, VcsError> {
     let What::Replay { onto, .. } = &state.what else {
-        unreachable!("only a replay is left");
+        unreachable!("a replay's state is one");
     };
-    let mut tip = head.expect("a stopped replay stands on a commit");
-    if let Some(at_commit) = stopped.at.clone() {
+    let left = stops::todo(&super::gix_at(at.dir)?, at.dir)?;
+    let recorded = Recorded::read(at.private_dir, &state.start, onto)?;
+    let mut tip = seen
+        .on
+        .commit()
+        .cloned()
+        .expect("a stopped replay stands on a commit");
+    let mut session = Session::open(at.dir)?;
+    if let Some(at_commit) = seen.stopped.as_ref().and_then(|s| s.at.clone()) {
+        let tree = staged_tree(&session)?;
         if tree.tree_ids() != session.commit(&tip)?.tree_ids() {
             let message = match message_at_stop(at.private_dir) {
                 Some(message) => message,
@@ -1422,14 +1438,14 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
             )?;
         }
     }
+    stand_clean(&mut session, &tip)?;
     let progress = Progress {
         last: stops::last_picked(at.private_dir),
-        recorded: Recorded::read(at.private_dir, &state.start, onto)?,
-        left: stops::todo(&session.git)?,
+        recorded,
+        left,
         tip,
     };
-    stand_clean(&mut session, &progress.tip)?;
-    replay(at, session, state, progress).map(Resumed::Integration)
+    replay(at, session, state, progress)
 }
 
 fn message_at_stop(private_dir: &Path) -> Option<String> {

@@ -5,7 +5,7 @@
 use super::head::{self, HEADS};
 use crate::git::shared::replay;
 use crate::jj::OrFailed;
-use crate::path_spelling::wire_path;
+use crate::path_spelling::{command_word, wire_path};
 use crate::vcs::{CommitId, RawRefName, StoppedKind, VcsError};
 use std::path::{Path, PathBuf};
 
@@ -277,14 +277,16 @@ pub(in crate::jj) fn write_replay(git_dir: &Path, stop: &ReplayStop<'_>) -> Resu
     std::fs::write(git_dir.join("MERGE_MSG"), stop.message).or_failed("write the stop")
 }
 
-/// What a stopped replay has left to do, read from git's own list, which a
-/// `git rebase --continue` of the operator's shortens.
-pub(in crate::jj) fn todo(git: &gix::Repository) -> Result<Vec<Step>, VcsError> {
+/// What a stopped replay of the checkout at `dir` has left to do, read from
+/// git's own list, which a `git rebase --continue` of the operator's shortens.
+/// A line only git runs is refused.
+pub(in crate::jj) fn todo(git: &gix::Repository, dir: &Path) -> Result<Vec<Step>, VcsError> {
     let list = git.git_dir().join("rebase-merge").join("git-rebase-todo");
-    let text = std::fs::read_to_string(list).unwrap_or_default();
+    let text = std::fs::read(list).unwrap_or_default();
     let mut steps = Vec::new();
-    for line in text.lines() {
-        let (word, rest) = line.trim().split_once(' ').unwrap_or_default();
+    for line in String::from_utf8_lossy(&text).lines().map(str::trim) {
+        let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim_start();
         match word {
             "pick" | "p" => {
                 let (commit, summary) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -297,7 +299,18 @@ pub(in crate::jj) fn todo(git: &gix::Repository) -> Result<Vec<Step>, VcsError> 
                 }));
             }
             "exec" | "x" if rest.starts_with(replay::OWN_EXEC) => steps.push(Step::Record),
-            _ => {}
+            "" | "drop" | "d" | "noop" => {}
+            _ if word.starts_with('#') => {}
+            _ => {
+                return Err(crate::jj::failed(
+                    format!("rwv did not continue the rebase in {}", dir.display()),
+                    format!(
+                        "its plan holds a line only git runs, `{line}`; run it with `git -C {} \
+                         rebase --continue`, then continue with rwv",
+                        command_word(dir)
+                    ),
+                ))
+            }
         }
     }
     Ok(steps)

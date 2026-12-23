@@ -515,3 +515,129 @@ fn a_replay_of_an_empty_commit_alone_is_whole() {
         assert_eq!(replaying.told(), Told::whole(&[("empty", None)]));
     }
 }
+
+fn everything_under(dir: &Path, found: &mut Vec<(PathBuf, Vec<u8>)>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        match path.is_dir() {
+            true => everything_under(&path, found),
+            false => found.push((path.clone(), std::fs::read(&path).unwrap())),
+        }
+    }
+}
+
+/// The branch, HEAD, the index, the files and each stop's state.
+fn standing(replaying: &Replaying) -> (CommitId, Vec<(PathBuf, Vec<u8>)>) {
+    let private_dir = PathBuf::from(replaying.git(&["rev-parse", "--absolute-git-dir"]));
+    let mut found = Vec::new();
+    everything_under(&private_dir, &mut found);
+    for name in ["a", "b", "c"] {
+        let path = replaying.dir.join(name);
+        found.push((path.clone(), std::fs::read(path).unwrap_or_default()));
+    }
+    (id(&replaying.dir, "topic"), found)
+}
+
+fn refused(replaying: &Replaying, line: &str) {
+    let checkout = replaying.vcs.open(&replaying.dir).unwrap();
+    let seen = checkout.view().unwrap();
+    let before = standing(replaying);
+    let said = checkout.resume(&seen).unwrap_err().to_string();
+    assert!(said.contains(&format!("`{line}`")), "{said}");
+    assert!(said.contains("rebase --continue`"), "{said}");
+    assert!(
+        standing(replaying) == before,
+        "{line}: something was written"
+    );
+}
+
+#[test]
+fn a_plan_holding_a_line_only_git_runs_is_refused_with_nothing_written() {
+    let replaying = Replaying::stopped(&JjVcs);
+    let last = replaying.f.last.clone();
+    replaying.resolve();
+    let mut added = String::new();
+    for line in [
+        format!("fixup {last}"),
+        format!("f -C {last}"),
+        format!("squash {last}"),
+        format!("reword {last}"),
+        format!("edit {last}"),
+        "break".to_owned(),
+        "b".to_owned(),
+        "exec true".to_owned(),
+        "x true".to_owned(),
+        "label here".to_owned(),
+        "reset here".to_owned(),
+        format!("merge -C {last} here"),
+        "update-ref refs/heads/main".to_owned(),
+    ] {
+        replaying.edit_plan(|plan| {
+            let own = plan.strip_suffix(added.as_str()).unwrap();
+            format!("{own}{line}\n")
+        });
+        added = format!("{line}\n");
+        refused(&replaying, &line);
+    }
+}
+
+#[test]
+fn a_plan_with_lines_that_do_nothing_is_continued() {
+    let all = ["add b", "change a", "add c"].map(|s| (s, Some(s)));
+    on_each_engine(
+        |replaying| {
+            replaying.edit_plan(|plan| format!("\n# said by hand\nnoop\n{plan}"));
+            replaying.finish_with_rwv();
+        },
+        &Told::whole(&all),
+    );
+    on_each_engine(
+        |replaying| {
+            replaying.edit_plan(|plan| plan.replace("pick ", "drop "));
+            replaying.finish_with_rwv();
+        },
+        &Told::nothing_of(&["add b", "change a"]),
+    );
+}
+
+/// Continued with rwv, and on the jj engine with git once rwv refused `line`.
+fn continued(replaying: &Replaying, line: &str) {
+    if replaying.vcs.identity().name != "jj" {
+        return replaying.finish_with_rwv();
+    }
+    replaying.resolve();
+    refused(replaying, line);
+    replaying.finish_rest();
+}
+
+#[test]
+fn a_refused_plan_git_then_ran_reads_as_the_git_engine_reads_it() {
+    let all = ["add b", "change a", "add c"].map(|s| (s, Some(s)));
+    for (line, told) in [
+        ("exec true", Told::whole(&all)),
+        (
+            "exec git commit -q --allow-empty -m by-hand",
+            Told::nothing_of(&["add b", "change a", "add c", "by-hand"]),
+        ),
+    ] {
+        on_each_engine(
+            |replaying| {
+                replaying.edit_plan(|plan| format!("{plan}{line}\n"));
+                continued(replaying, line);
+            },
+            &told,
+        );
+    }
+    on_each_engine(
+        |replaying| {
+            replaying.edit_plan(|plan| plan.replace("pick ", "fixup "));
+            continued(replaying, &format!("fixup {} # add c", replaying.f.last));
+            assert_eq!(replaying.git(&["show", "topic:c"]), "c");
+        },
+        &Told::nothing_of(&["add b", "change a"]),
+    );
+}
