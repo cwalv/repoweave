@@ -9,7 +9,7 @@ use crate::vcs::VcsError;
 use futures::stream::BoxStream;
 use futures::{AsyncRead, AsyncReadExt as _, StreamExt as _};
 use gix::bstr::BStr;
-use gix::index::entry::{Flags, Stage};
+use gix::index::entry::{Flags, Stage, Stat};
 use jj_lib::backend::{
     Backend, BackendError, BackendResult, ChangeId, Commit as CommitData, CommitId, CopyHistory,
     CopyId, CopyRecord, FileId, MergedTreeValueExt as _, RelatedCopy, SigningFn, SymlinkId, Tree,
@@ -835,12 +835,18 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
                 std::fs::write(&whole, converted).or_failed(&what)?;
                 let mode = std::fs::metadata(&at).or_failed(&what)?.permissions();
                 std::fs::set_permissions(&whole, mode).or_failed(&what)?;
+                let wrote = filters::stat_of(&whole);
                 std::fs::rename(&whole, &at).or_failed(&what)?;
-                rewritten.push((path, id));
+                let stands = filters::stat_of(&at).filter(|now| {
+                    wrote.is_some_and(|wrote| {
+                        (wrote.mtime, wrote.size, wrote.ino) == (now.mtime, now.size, now.ino)
+                    })
+                });
+                rewritten.push((path, id, stands.unwrap_or_default()));
             }
         }
     }
-    tell_the_index(&git, dir, &rewritten)?;
+    tell_the_index(&git, &rewritten)?;
     let mut locked = ws
         .start_working_copy_mutation()
         .block_on()
@@ -855,18 +861,17 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
 /// reading it, so the entries of files written anew take their stat data.
 fn tell_the_index(
     git: &gix::Repository,
-    dir: &Path,
-    rewritten: &[(String, gix::ObjectId)],
+    rewritten: &[(String, gix::ObjectId, Stat)],
 ) -> Result<(), VcsError> {
     if rewritten.is_empty() {
         return Ok(());
     }
     let mut state = index::open(git)?;
-    for (path, id) in rewritten {
+    for (path, id, stat) in rewritten {
         let at = state.entry_index_by_path_and_stage(BStr::new(path), Stage::Unconflicted);
         let entry = at.map(|n| &mut state.entries_mut()[n]);
         if let Some(entry) = entry.filter(|entry| entry.id == *id) {
-            entry.stat = filters::stat_of(&dir.join(path)).unwrap_or_default();
+            entry.stat = *stat;
         }
     }
     index::write_to(&mut state, &git.index_path())
