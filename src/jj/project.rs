@@ -4,9 +4,8 @@
 use super::present::{config, head, stops};
 use super::{gix_at, integrate, JjVcs, OrFailed};
 use crate::git::shared::{
-    self, declare_lock_driver_in, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY,
-    RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME,
-    SUPERSEDED_LOCK_DRIVERS,
+    declare_lock_driver_in, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND,
+    RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME, SUPERSEDED_LOCK_DRIVERS,
 };
 use crate::vcs::{
     Checkout, CommitId, Declaration, DeclareIn, Effect, FileChange, LockDriverPart,
