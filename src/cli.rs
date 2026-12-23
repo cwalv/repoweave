@@ -423,6 +423,12 @@ pub enum Commands {
         /// Move this repo's branch to the branch it lands on, keeping a restore point and listing the new work it drops; repeat per repo (`projects/<project>` for the project branch, to the target's tip with its lock)
         #[arg(long = "reset-to-target", value_name = "REPO")]
         reset_to_target: Vec<crate::manifest::RepoOperand>,
+        /// What this branch took in of BRANCH by `rwv sync --target <BRANCH>`, or landed into it by `rwv land --target <BRANCH>`, for one run, is this branch's own now: the take is let go, and its commits are replayed as this branch's own. For a branch abandoned, or to land its work with this one's. Repeat per branch; refused for a branch this one shares nothing with so
+        #[arg(long = "taken-own", value_name = "BRANCH")]
+        taken_own: Vec<String>,
+        /// BRANCH, taken in by `rwv sync --target <BRANCH>` or landed into by `rwv land --target <BRANCH>` for one run, has landed in the branch taken in by a way rwv did not see: squashed or rebase-merged on a host, or landed from another machine. Only this branch's own commits beyond what the two share are carried, and the tip that held the others is kept in a restore point. Repeat per branch; refused for a branch this one shares nothing with so
+        #[arg(long = "taken-landed", value_name = "BRANCH")]
+        taken_landed: Vec<String>,
         /// How a repo holding new work takes in, for this run, where the target records no `history` for it: linear, merge or ff-only. A value differing from a recorded one is refused
         #[arg(long, value_name = "HISTORY", value_enum)]
         history: Option<crate::manifest::History>,
@@ -445,7 +451,7 @@ pub enum Commands {
         #[arg(long = "continue")]
         do_continue: bool,
         /// Then sync each workspace whose branch lands into this one, depth first, a branch before those landing into it; one that refuses or stops is reported and the branches beneath it are skipped, the rest go on. Each is that workspace's own sync, continued or aborted there
-        #[arg(long, conflicts_with_all = ["from", "target", "reset_to_target", "history", "do_continue", "json", "keep", "take_as_finished"])]
+        #[arg(long, conflicts_with_all = ["from", "target", "reset_to_target", "taken_own", "taken_landed", "history", "do_continue", "json", "keep", "take_as_finished"])]
         recurse: bool,
         #[command(flatten)]
         consent: ContinueConsent,
@@ -590,6 +596,9 @@ pub enum Commands {
         /// Let the landing change the target's entry for this member: any field, its removal, or a backward pin; `projects/<project>` names the target's top-level `history`. Repeat per repo. A name the landing changes nothing for is refused. With `--continue`, adds to the names the landing started with
         #[arg(long = "allow-member-change", value_name = "REPO")]
         allow_member_change: Vec<crate::manifest::RepoOperand>,
+        /// What this feature took in of BRANCH by `rwv sync --target <BRANCH>`, or landed into it by `rwv land --target <BRANCH>`, for one run, is this feature's own now, and lands as its own work. Repeat per branch; refused for a branch this one shares nothing with so. Where the branch has landed already by a way rwv did not see, `rwv sync --taken-landed <BRANCH>` first
+        #[arg(long = "taken-own", value_name = "BRANCH")]
+        taken_own: Vec<String>,
         /// How a repo holding work the branch it lands on lacks lands, for this run, where the
         /// target records no `history` for it: linear, merge or ff-only. A value differing
         /// from a recorded one is refused
@@ -613,6 +622,11 @@ pub enum Commands {
         /// With `--continue`, how to settle the `rwv.toml` the stop left, marking it resolved; refused where it was edited since
         #[arg(long, value_name = "SIDE", value_enum, requires = "do_continue")]
         keep: Option<crate::manifest_conflict::Side>,
+        /// With `--continue`, retire the workweave even if a checkout of it is detached
+        /// holding commits no branch reaches, or a branch of it has not landed, as `rwv
+        /// workweave delete --discard-unlanded` does: each is kept as a restore point first
+        #[arg(long)]
+        discard_unlanded: bool,
         /// With `--continue`, retire the workweave even if a store nested in one of its
         /// checkouts holds what no remote is confirmed to have, as `rwv workweave delete
         /// --discard-unpublished` does

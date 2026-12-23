@@ -148,7 +148,11 @@ pub(super) fn pending_in(
     locate::checkouts(views, primary, &crate::reach::Reach::Weave)
         .into_iter()
         .filter(|checkout| checkout.workspace == workspace)
-        .filter(|checkout| views.mid_operation(vcs.as_ref(), &checkout.dir).is_none())
+        .filter(|checkout| {
+            !views
+                .checkout(vcs.as_ref(), &checkout.dir)
+                .is_ok_and(|seen| seen.mid_operation().is_some())
+        })
         .find_map(|checkout| {
             ARMS.into_iter()
                 .find(|arm| holding(views, &checkout.dir, *arm))

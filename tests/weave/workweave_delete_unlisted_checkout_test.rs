@@ -1002,3 +1002,369 @@ fn the_removed_setter_refuses_naming_the_per_run_flag() {
         "{said}"
     );
 }
+
+/// A checkout the manifest does not name that links into a clone the weave
+/// keeps, detached on a commit of its own.
+fn seat_with_a_detached_linked_checkout(weave: &Weave) -> PathBuf {
+    let s1 = weave.seat("s1");
+    let linked = common::under(&s1, "local/owner/linked");
+    common::git_in(
+        common::under(&weave.root, LIB),
+        &["worktree", "add", "--detach", &linked.to_string_lossy()],
+    );
+    std::fs::write(linked.join("only-here.txt"), "only here\n").unwrap();
+    common::git_in(&linked, &["add", "only-here.txt"]);
+    common::git_in(&linked, &["commit", "-m", "only here"]);
+    s1
+}
+
+/// A clone placed in the workweave by hand, on a detached HEAD holding a
+/// commit no branch reaches.
+fn seat_with_a_detached_stray_clone(weave: &Weave) -> (PathBuf, PathBuf) {
+    let s1 = weave.seat("s1");
+    let stray = common::under(&s1, "local/owner/stray");
+    common::git_in(
+        &s1,
+        &["clone", &weave.url("added"), &stray.to_string_lossy()],
+    );
+    common::git_in(&stray, &["checkout", "--detach"]);
+    std::fs::write(stray.join("only-here.txt"), "only here\n").unwrap();
+    common::git_in(&stray, &["add", "only-here.txt"]);
+    common::git_in(&stray, &["commit", "-m", "only here"]);
+    (s1, stray)
+}
+
+/// Every `rwv` command a refusal prints, as a line of its own or between
+/// backticks, with the commands that only explain aside.
+fn printed_rwv_commands(stderr: &str) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    for line in stderr.lines() {
+        let line = line.trim();
+        let spans = line
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .chain(std::iter::once(line));
+        for span in spans {
+            let words: Vec<String> = span.split_whitespace().map(str::to_owned).collect();
+            if words.first().map(String::as_str) != Some("rwv")
+                || words.get(1).is_none_or(|word| word.ends_with(':'))
+                || words[1] == "explain"
+                || !words.iter().any(|word| word.starts_with("--"))
+            {
+                continue;
+            }
+            if !found.contains(&words) {
+                found.push(words);
+            }
+        }
+    }
+    found
+}
+
+/// Each command the refusal prints with a flag in it parses: the parser
+/// answers `--help` only to a line whose every flag it accepts.
+fn assert_every_printed_flag_parses(weave: &Weave, stderr: &str) {
+    let commands = printed_rwv_commands(stderr);
+    for words in &commands {
+        let mut args: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+        args.push("--help");
+        let out = run(&weave.root, &args);
+        assert!(
+            out.status.success(),
+            "`{}` is printed by a refusal and the parser rejects it:\n{}",
+            words.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn retire_names_only_flags_land_accepts_over_a_detached_linked_checkout() {
+    let weave = weave();
+    let s1 = seat_with_a_detached_linked_checkout(&weave);
+
+    let out = run(&s1, &["land", "--retire"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "rwv land: local/owner/linked: alignment detached with unpushed commits {OUTSIDE}"
+        )) || stderr.contains("local/owner/linked (not a manifest member): alignment detached"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "`rwv land --continue --discard-unlanded` keeps these commits as a restore point"
+        ),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("`--discard-unlanded` keeps"), "{stderr}");
+    assert_every_printed_flag_parses(&weave, &stderr);
+}
+
+#[test]
+fn land_continue_discard_unlanded_retires_a_detached_linked_checkout_keeping_its_commit() {
+    let weave = weave();
+    let s1 = seat_with_a_detached_linked_checkout(&weave);
+    let linked = common::under(&s1, "local/owner/linked");
+    let commit = common::git_in(&linked, &["rev-parse", "HEAD"]);
+    run(&s1, &["land", "--retire"]);
+
+    let out = run(&s1, &["land", "--continue", "--discard-unlanded"]);
+
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+    let kept = common::git_in(
+        common::under(&weave.root, LIB),
+        &["for-each-ref", "--contains", &commit],
+    );
+    assert!(
+        !kept.trim().is_empty(),
+        "the commit is in a restore point, not lost"
+    );
+}
+
+#[test]
+fn retire_removes_a_clean_linked_checkout_the_manifest_does_not_name() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let linked = common::under(&s1, "local/owner/linked");
+    common::git_in(
+        common::under(&weave.root, LIB),
+        &["worktree", "add", "--detach", &linked.to_string_lossy()],
+    );
+
+    let out = run(&s1, &["land", "--retire"]);
+
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+    assert!(
+        !worktree_list(&common::under(&weave.root, LIB)).contains("local/owner/linked"),
+        "the clone no longer registers the removed checkout"
+    );
+}
+
+#[test]
+fn land_refuses_discard_unlanded_outside_a_continue() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let out = run(&s1, &["land", "--retire", "--discard-unlanded"]);
+    cli::refused(&out, RefusalKind::InapplicableFlag);
+    assert!(s1.exists());
+}
+
+/// A detached HEAD in a clone that is its own store holds commits no restore
+/// point written there could keep: both verbs refuse, and no flag waives it.
+#[test]
+fn a_detached_stray_clone_holding_a_commit_refuses_retire_and_delete_alike() {
+    let weave = weave();
+    let (s1, stray) = seat_with_a_detached_stray_clone(&weave);
+
+    let out = run(&s1, &["land", "--retire"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("\n\nrwv explain standalone-in-workweave\n")
+            && stderr.contains(&format!(
+                "local/owner/stray {OUTSIDE}: detached HEAD (1 commit(s))"
+            )),
+        "{stderr}"
+    );
+    assert!(stray.join("only-here.txt").is_file(), "{stderr}");
+    assert_every_printed_flag_parses(&weave, &stderr);
+    run(&s1, &["abort"]);
+
+    let out = delete(&weave, &["--discard-uncommitted", "--discard-unlanded"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("\n\nrwv explain standalone-in-workweave\n"),
+        "{stderr}"
+    );
+    assert!(stray.join("only-here.txt").is_file(), "{stderr}");
+}
+
+#[test]
+fn every_flag_a_retire_refusal_prints_is_one_the_parser_accepts() {
+    let weave = weave();
+    let s1 = seat_root_holds_notes(&weave);
+    let lib = common::under(&s1, LIB);
+    std::fs::write(lib.join("landed.txt"), "landed\n").unwrap();
+    common::git_in(&lib, &["add", "landed.txt"]);
+    common::git_in(&lib, &["commit", "-qm", "seat work"]);
+    let stderr = refused_unrecognized(&run(&s1, &["land", "--retire"]));
+    assert!(
+        printed_rwv_commands(&stderr).len() >= 2,
+        "the refusal prints its ways out: {stderr}"
+    );
+    assert_every_printed_flag_parses(&weave, &stderr);
+}
+
+/// A test run left generated output in a member: the refusal lists the path
+/// and says where generated output goes, and ignoring it in the member lets the
+/// retire through.
+#[test]
+fn retire_over_untracked_generated_output_names_the_path_and_the_gitignore_way_out() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let lib = common::under(&s1, LIB);
+    std::fs::create_dir_all(lib.join("docs/__pycache__")).unwrap();
+    std::fs::write(lib.join("docs/__pycache__/x.pyc"), "bytes\n").unwrap();
+
+    let out = run(&s1, &["land", "--retire"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("local/owner/lib: edits dirty\n    docs/__pycache__/x.pyc\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("goes in that repo's `.gitignore`, and work to keep is committed"),
+        "{stderr}"
+    );
+    assert_every_printed_flag_parses(&weave, &stderr);
+
+    std::fs::write(lib.join(".gitignore"), "__pycache__/\n").unwrap();
+    common::git_in(&lib, &["add", ".gitignore"]);
+    common::git_in(&lib, &["commit", "-qm", "ignore generated output"]);
+    let out = run(&s1, &["land", "--retire"]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
+/// What the landing's own preflight does not judge, the project repo's
+/// untracked files, stops the retire after the landing, and that stop says
+/// the same.
+#[test]
+fn a_retire_stopped_after_the_landing_over_an_untracked_file_says_where_it_goes() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let lib = common::under(&s1, LIB);
+    std::fs::write(lib.join("landed.txt"), "landed\n").unwrap();
+    common::git_in(&lib, &["add", "landed.txt"]);
+    common::git_in(&lib, &["commit", "-qm", "seat work"]);
+    std::fs::write(project_dir(&s1).join("generated.out"), "bytes\n").unwrap();
+
+    let out = run(&s1, &["land", "--retire"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        common::under(&weave.root, LIB).join("landed.txt").exists(),
+        "the landing completed: {stderr}"
+    );
+    assert!(
+        stderr.contains("projects/app: edits dirty\n    generated.out\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("the landing is done and the workweave was not deleted; generated output a repo should never hold goes in that repo's `.gitignore`, and work to keep is committed, then `rwv land --continue` re-runs the retire check"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("once these are clean"), "{stderr}");
+    assert_every_printed_flag_parses(&weave, &stderr);
+}
+
+/// Stops the retire once it has removed the checkout the manifest does not
+/// name. Each run is held at the first removal it makes and killed there, and
+/// the next finishes that removal, so the third one's is the unlisted
+/// checkout's.
+#[cfg(feature = "test-pause")]
+fn stop_the_retire_past_the_unlisted_removal(
+    weave: &Weave,
+    s1: &Path,
+    first: &[&str],
+    resume: &[&str],
+) {
+    for (n, args) in [first, resume, resume].into_iter().enumerate() {
+        let mut cmd = common::rwv_std();
+        cmd.args(args).current_dir(s1);
+        let pause = weave.root.parent().unwrap().join(format!("pause{n}"));
+        common::pause::Paused::spawn(cmd, "remove-deleted", &pause)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .kill();
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn abort_names_an_unlisted_checkout_it_does_not_make_again_and_its_restore_point() {
+    let weave = weave();
+    let s1 = seat_with_a_detached_linked_checkout(&weave);
+    let linked = common::under(&s1, "local/owner/linked");
+    let commit = common::git_in(&linked, &["rev-parse", "HEAD"]);
+    run(&s1, &["land", "--retire"]);
+    stop_the_retire_past_the_unlisted_removal(
+        &weave,
+        &s1,
+        &["land", "--continue", "--discard-unlanded"],
+        &["land", "--continue", "--discard-unlanded"],
+    );
+    assert!(!linked.exists(), "the retire removed the unlisted checkout");
+    assert!(
+        project_dir(&s1).is_dir(),
+        "the retire stopped before the project checkout"
+    );
+
+    let out = run(&s1, &["abort"]);
+    let said = cli::describe(&out);
+
+    assert!(out.status.success(), "{said}");
+    assert!(!said.contains("everything"), "{said}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let named = stderr
+        .lines()
+        .find(|line| line.contains("did not make again the checkout"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(named.contains("linked"), "{said}");
+    let shows = stderr
+        .lines()
+        .find_map(|line| line.split_once("this shows it: ").map(|(_, cmd)| cmd))
+        .unwrap_or_else(|| panic!("{said}"));
+    let name = shows.rsplit(' ').next().unwrap();
+    let kept = common::git_in(
+        common::under(&weave.root, LIB),
+        &["rev-list", &format!("refs/rwv/backup/{name}")],
+    );
+    assert!(kept.lines().any(|held| held == commit), "{said}");
+    let mut command = crate::common::cleared_env::command("sh");
+    command
+        .args(["-c", shows])
+        .current_dir(&weave.root)
+        .envs(common::git_config_env(&[]))
+        .env("PATH", common::path_finding_this_rwv());
+    let ran = command.output().unwrap();
+    assert!(ran.status.success(), "{shows}: {}", cli::describe(&ran));
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn abort_names_an_unlisted_checkout_holding_nothing_to_keep_without_a_restore_point() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let linked = common::under(&s1, "local/owner/linked");
+    common::git_in(
+        common::under(&weave.root, LIB),
+        &["worktree", "add", "--detach", &linked.to_string_lossy()],
+    );
+    stop_the_retire_past_the_unlisted_removal(
+        &weave,
+        &s1,
+        &["land", "--retire"],
+        &["land", "--continue"],
+    );
+    assert!(!linked.exists(), "the retire removed the unlisted checkout");
+
+    let out = run(&s1, &["abort"]);
+    let said = cli::describe(&out);
+
+    assert!(out.status.success(), "{said}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.lines().any(
+            |line| line.contains("did not make again the checkout") && line.contains("linked")
+        ),
+        "{said}"
+    );
+    assert!(!stderr.contains("restore point"), "{said}");
+}

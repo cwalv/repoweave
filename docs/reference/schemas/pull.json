@@ -442,6 +442,7 @@
       "required": [
         "absolute_path",
         "moved",
+        "moved_tags",
         "path",
         "pins_off_remote",
         "status"
@@ -462,6 +463,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/BranchMoveOutput"
+          }
+        },
+        "moved_tags": {
+          "description": "Each tag the remote moved to another commit, and whether the fetch took it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TagMoveOutput"
           }
         },
         "path": {
@@ -955,6 +963,59 @@
         },
         "remedy": {
           "description": "The command that performs the effect.",
+          "type": "string"
+        }
+      }
+    },
+    "TagMoveKind": {
+      "description": "What a fetch did with a tag its remote moved.",
+      "oneOf": [
+        {
+          "description": "No live lock pins the commit the repo held the tag at, so the tag now reads what the remote has.",
+          "type": "string",
+          "enum": [
+            "taken"
+          ]
+        },
+        {
+          "description": "A live lock pins the commit the repo holds the tag at, so the tag stays; `rwv member pin` moves the pin.",
+          "type": "string",
+          "enum": [
+            "held"
+          ]
+        }
+      ]
+    },
+    "TagMoveOutput": {
+      "description": "One tag its remote moved to another commit, in `rwv fetch --json`.",
+      "type": "object",
+      "required": [
+        "from",
+        "held_by",
+        "move",
+        "tag",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "description": "The commit the repo held the tag at.",
+          "type": "string"
+        },
+        "held_by": {
+          "description": "The live locks that pin `from`, for a `held` tag.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "move": {
+          "$ref": "#/definitions/TagMoveKind"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "to": {
+          "description": "The commit the remote has the tag at.",
           "type": "string"
         }
       }

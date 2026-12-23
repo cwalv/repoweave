@@ -20,9 +20,10 @@ use crate::op_state::{MemberPick, OpVerb, PickRecord, SavepointKey, TakeInRecord
 use crate::parallel::OutputMode;
 use crate::records::Record;
 use crate::refusal::RefusalKind;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
-    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Range, ResolvedRevisionId, Spelled,
-    Vcs, VcsError,
+    project_vcs, vcs_for, Annotation, CommitId, CommitInfo, Edit, Range, ResolvedRevisionId,
+    Spelled, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, WorkspaceContext};
 use anyhow::Context;
@@ -535,7 +536,7 @@ fn fresh(
     let dir = &here.dir;
     let label = here.label();
     let views = here.views;
-    crate::diagnosis::settle_project_drift(views, &here.project, dir)?;
+    crate::uncommitted::settle_project_drift(views, &here.project, dir)?;
     let Some(branch) = crate::branch::checked_out(vcs, views, dir)? else {
         return Err(
             crate::alignment::detached_project(vcs, views, dir, &here.project)
@@ -772,29 +773,24 @@ fn plan(here: &Here<'_>, args: &Args) -> anyhow::Result<Plan> {
     let our_pins = pins_of(our_lock.as_ref());
 
     let authored = crate::activate::authored_paths(ctx.active_path(), &here.project, &ours);
-    let dirty: Vec<String> = views
-        .checkout(vcs, dir)
-        .map(|view| view.tracked_paths())?
-        .into_iter()
-        .filter(|path| !authored.contains(path))
-        .collect();
+    let not_authored = |edit: &Edit| edit.is_tracked() && !authored.contains(&edit.path);
+    let at = JudgedCheckout::here(&label, dir);
+    let edits = at.read(vcs, views, Counting::Where(&not_authored))?.edits();
     let lock_files = [Manifest::FILE_NAME, LockFile::FILE_NAME];
-    if views.mid_operation(vcs, dir).is_none()
-        && !dirty.is_empty()
-        && dirty.iter().all(|p| lock_files.contains(&p.as_str()))
-    {
+    if let Some(busy) = at.held_by_operation(vcs, views)? {
+        report.add(busy.judge(vcs));
+    } else if !edits.is_empty() && edits.iter().all(|p| lock_files.contains(&p.as_str())) {
         report.add(
             State::EditsLockFilesUncommitted
                 .of(&label)
                 .project_repo()
-                .listing(dirty)
+                .listing(edits)
                 .checkout(dir)
                 .judge(vcs),
         );
     } else {
-        report.extend(crate::diagnosis::judge_edits(
-            vcs, views, &label, dir, dirty, None,
-        ));
+        let held = at.held_by_edits(vcs, views, Counting::Where(&not_authored))?;
+        report.extend(held.map(|held| held.judge(vcs)));
     }
 
     let moved: BTreeSet<RepoPath> = p0s
@@ -1245,16 +1241,8 @@ fn plan_copies(
         report.add(off);
         return Ok(None);
     }
-    report.extend(crate::diagnosis::judge_edits(
-        mvcs,
-        views,
-        path,
-        mdir,
-        views
-            .checkout(mvcs, mdir)
-            .map(|view| view.tracked_paths())?,
-        None,
-    ));
+    let held = JudgedCheckout::here(path, mdir).held_by_edits(mvcs, views, Counting::Tracked)?;
+    report.extend(held.map(|held| held.judge(mvcs)));
     if views.on(mvcs, mdir)?.attached().is_none() {
         return Err(crate::untokened!(
             Owed,
@@ -1331,17 +1319,10 @@ fn judge_excepted(
         return Ok(None);
     }
     let mvcs = mvcs.as_ref();
-    if let Some(busy) = crate::diagnosis::judge_edits(
-        mvcs,
-        views,
-        path,
-        &mdir,
-        views
-            .checkout(mvcs, &mdir)
-            .map(|view| view.tracked_paths())?,
-        None,
-    ) {
-        report.add(busy);
+    if let Some(busy) =
+        JudgedCheckout::here(path, &mdir).held_by_edits(mvcs, views, Counting::Tracked)?
+    {
+        report.add(busy.judge(mvcs));
         return Ok(None);
     }
     let member = Member {
@@ -1705,10 +1686,8 @@ fn recheck(
         let own =
             copy_step(op, pick)?.is_some_and(|key| crate::take_in::stopped_under(&seen, &key));
         if !own {
-            if let Some(busy) =
-                crate::diagnosis::judge_edits(vcs, views, path, &dir, Vec::new(), None)
-            {
-                return Err(busy.refused());
+            if let Some(busy) = JudgedCheckout::here(path, &dir).held_by_operation(vcs, views)? {
+                return Err(busy.judge(vcs).refused());
             }
         }
     }
@@ -1723,9 +1702,9 @@ fn recheck(
     if step_of(op, project_copying(record))?.is_none() {
         let vcs = here.vcs.as_ref();
         if let Some(busy) =
-            crate::diagnosis::judge_edits(vcs, views, here.label(), &here.dir, Vec::new(), None)
+            JudgedCheckout::here(here.label(), &here.dir).held_by_operation(vcs, views)?
         {
-            return Err(busy.refused());
+            return Err(busy.judge(vcs).refused());
         }
         record.head = views.head(vcs, &here.dir)?.id().clone();
     }
@@ -1812,17 +1791,15 @@ fn ensure_savepoints(
         let head = views.head(vcs.as_ref(), &dir)?.id().clone();
         let on = crate::branch::checked_out(vcs.as_ref(), views, &dir)?;
         let off_branch = branch.is_some_and(|b| on.as_deref() != Some(b));
-        if head != *start || off_branch || views.mid_operation(vcs.as_ref(), &dir).is_some() {
+        let seen = views.checkout(vcs.as_ref(), &dir)?;
+        if head != *start || off_branch || seen.mid_operation().is_some() {
             return Err(crate::untokened!(
                 Owed,
                 "{repo}: the op's starting state of it is gone and it has moved since the port began, so \
                  nothing would put it back; run `rwv abort` and port again"
             ));
         }
-        let filing = [crate::vcs::SavepointFiling::checkout(
-            &dir,
-            &*views.checkout(vcs.as_ref(), &dir)?,
-        )];
+        let filing = [crate::vcs::SavepointFiling::checkout(&dir, &seen)];
         if let Err(e) = views.store_write(vcs.as_ref(), &dir, |store, _| {
             Ok(((), store.file_savepoints(&key, &filing)?))
         }) {
@@ -2029,23 +2006,21 @@ fn start_project_copy(
         if let Some(done) = crate::take_in::integrated(vcs, views, dir, &key)? {
             return Ok(ProjectCopy::Made(done.tip));
         }
+        let at = JudgedCheckout::here(&label, dir);
         let seen = views.checkout(vcs, dir)?;
         if crate::take_in::stopped_under(&seen, &key) {
             return Ok(ProjectCopy::Conflicted(seen.unresolved_paths()));
         }
         if seen.stopped.is_some() {
-            let busy = crate::diagnosis::judge_edits(vcs, views, &label, dir, Vec::new(), None)
+            let busy = at
+                .held_by_operation(vcs, views)?
                 .context("a checkout in an operation is judged busy")?;
-            return Err(busy.refused());
+            return Err(busy.judge(vcs).refused());
         }
         let authored = crate::activate::authored_paths(here.ctx.active_path(), &here.project, ours);
-        let dirty: Vec<String> = seen
-            .tracked_paths()
-            .into_iter()
-            .filter(|path| !authored.contains(path))
-            .collect();
-        if let Some(busy) = crate::diagnosis::judge_edits(vcs, views, &label, dir, dirty, None) {
-            return Err(busy.refused());
+        let not_authored = |edit: &Edit| edit.is_tracked() && !authored.contains(&edit.path);
+        if let Some(busy) = at.held_by_edits(vcs, views, Counting::Where(&not_authored))? {
+            return Err(busy.judge(vcs).refused());
         }
     }
     let authored = crate::activate::authored_paths(here.ctx.active_path(), &here.project, ours);

@@ -12,6 +12,7 @@ use crate::lock_merge::{merge_pins, Held, Parent, PinFinding, PinMerge, Reach};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::DerivedContentPolicy;
 use crate::vcs::{project_vcs, vcs_for, CommitId, RawRefName, ResolvedRevisionId, Vcs, VcsError};
 use crate::workspace::{project_dir, WorkspaceContext};
@@ -258,14 +259,11 @@ pub(crate) fn merge_member(
         )?;
         return Ok(Joined::Moved(source.clone()));
     }
-    let tracked = views
-        .checkout(vcs.as_ref(), dir)
-        .map(|view| view.tracked_paths())?;
-    if let Some(edits) =
-        crate::diagnosis::judge_edits(vcs.as_ref(), views, repo, dir, tracked, None)
+    if let Some(held) =
+        JudgedCheckout::here(repo, dir).held_by_edits(vcs.as_ref(), views, Counting::Tracked)?
     {
         let mut report = crate::diagnosis::Report::default();
-        report.add(edits);
+        report.add(held.judge(vcs.as_ref()));
         return Err(MemberStop::Refused(
             report.into_result().expect_err("a judged edit refuses"),
         ));
@@ -831,12 +829,13 @@ impl ProjectMerge<'_> {
             }
             return Err(stop(unmerged, false));
         }
-        let tracked = views.checkout(vcs, dir).map(|view| view.tracked_paths())?;
-        if let Some(edits) = crate::diagnosis::judge_edits(vcs, views, repo, dir, tracked, None) {
-            let mut report = crate::diagnosis::Report::default();
-            report.add(edits);
-            report.into_result()?;
-        }
+        let mut report = crate::diagnosis::Report::default();
+        report.extend(
+            JudgedCheckout::here(repo, dir)
+                .held_by_edits(vcs, views, Counting::Tracked)?
+                .map(|held| held.judge(vcs)),
+        );
+        report.into_result()?;
         let held = sides.held(self.head);
         let incoming = sides.incoming(self.head);
         let tree = views.store_handle(vcs, dir)?.history().merge(
@@ -1360,7 +1359,7 @@ pub(crate) fn replayed_tip_differs(
     let Some((rebase, false)) = project_rebase(workspace)? else {
         return Ok(None);
     };
-    if views.mid_op(vcs, dir).is_some() {
+    if views.checkout(vcs, dir)?.stopped_in_conflict().is_some() {
         return Ok(None);
     }
     let Some(tip) = manifest_text_at(vcs, views, dir, views.head(vcs, dir)?.id()) else {

@@ -437,3 +437,31 @@ fn member_pin_refuses_before_it_writes_or_moves_anything() {
         before
     );
 }
+
+/// `rwv member pin` at a commit `main` does not reach refuses, and the copy it
+/// offers names the commits it would copy, oldest first.
+#[test]
+fn member_pin_off_the_declared_branch_names_the_commits_its_copy_takes() {
+    let w = two_members();
+    let app = member(&w, APP);
+    git_in(&app, &["checkout", "-q", "-b", "side"]);
+    let first = commit_in(&app, "side-one");
+    let second = commit_in(&app, "side-two");
+    git_in(&app, &["checkout", "-q", "main"]);
+
+    let text = refused(&run(&w, &["member", "pin", APP, &second]));
+    assert!(text.contains("not on declared branch"), "{text}");
+    assert!(
+        !text.contains("<ids>"),
+        "the copy names its commits:\n{text}"
+    );
+    let copy = text
+        .lines()
+        .find(|l| l.contains("cherry-pick"))
+        .unwrap_or_else(|| panic!("the copy is offered:\n{text}"));
+    let (one, two) = (copy.find(&first[..12]), copy.find(&second[..12]));
+    assert!(
+        matches!((one, two), (Some(one), Some(two)) if one < two),
+        "both commits, oldest first:\n{text}"
+    );
+}

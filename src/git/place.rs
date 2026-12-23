@@ -4,16 +4,9 @@
 
 use super::linked::{branch_of, head_of, source_of};
 use super::{executable_bit_matches, nul_terminated, whole_state, GitVcs, IndexEntry};
-use crate::vcs::{Placed, Placer, Placing, TrackedFile, TrackedFileKind, VcsError};
+use crate::vcs::{Placed, Placer, Placing, ShareableFile, TrackedFile, VcsError};
 use std::collections::BTreeSet;
 use std::path::Path;
-
-/// What a checkout's index recorded when a placement began, with each entry
-/// described, so one read serves every step of the placement.
-struct Recorded {
-    entries: Vec<IndexEntry>,
-    tracked: Vec<TrackedFile>,
-}
 
 /// Whether a placement runs inside a create's bracket, passing its pause
 /// points.
@@ -25,84 +18,54 @@ pub(super) enum Within {
 
 impl GitVcs {
     pub(super) fn tracked_in(workspace: &Path) -> Result<Vec<TrackedFile>, VcsError> {
-        Self::describe(workspace, &Self::index_entries(workspace)?)
+        Ok(Self::listed(&Self::index_entries(workspace)?))
     }
 
-    fn recorded_in(workspace: &Path) -> Result<Recorded, VcsError> {
+    #[cfg(test)]
+    pub(super) fn shareable_in(workspace: &Path) -> Result<Vec<ShareableFile>, VcsError> {
         let entries = Self::index_entries(workspace)?;
-        let tracked = Self::describe(workspace, &entries)?;
-        Ok(Recorded { entries, tracked })
+        Self::shareable(workspace, &entries.iter().collect::<Vec<_>>())
     }
 
     /// Of `paths`, the files in `workspace` holding exactly the bytes and the
-    /// executable bit a checkout writes for them, right now: each candidate
-    /// hashed unfiltered and compared with the index's blob, since a view's
-    /// edits compare after normalizing line endings.
+    /// executable bit a checkout writes for them, right now.
     #[cfg(test)]
     pub(super) fn holding(
         workspace: &Path,
         paths: &[String],
-    ) -> Result<Vec<TrackedFile>, VcsError> {
-        Self::holding_of(workspace, &Self::recorded_in(workspace)?, paths)
-    }
-
-    fn holding_of(
-        workspace: &Path,
-        recorded: &Recorded,
-        paths: &[String],
-    ) -> Result<Vec<TrackedFile>, VcsError> {
+    ) -> Result<Vec<ShareableFile>, VcsError> {
         let asked: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-        let candidates: Vec<(String, TrackedFile)> = recorded
-            .entries
+        let entries = Self::index_entries(workspace)?;
+        let offered: Vec<&IndexEntry> = entries
             .iter()
-            .zip(&recorded.tracked)
-            .filter(|(entry, _)| asked.contains(entry.path.as_str()))
-            .map(|(entry, file)| (entry, file.clone()))
-            .filter(|(_, file)| match &file.kind {
-                TrackedFileKind::File {
-                    executable,
-                    identity: Some(_),
-                } => std::fs::symlink_metadata(workspace.join(&file.path)).is_ok_and(|meta| {
-                    meta.file_type().is_file() && executable_bit_matches(&meta, *executable)
-                }),
-                _ => false,
-            })
-            .map(|(entry, file)| (entry.blob.clone(), file))
+            .filter(|e| asked.contains(e.path.as_str()))
             .collect();
-        if candidates.is_empty() {
-            return Ok(Vec::new());
-        }
-        let paths: Vec<&str> = candidates.iter().map(|(_, f)| f.path.as_str()).collect();
-        let hashes = Self::unfiltered_hashes(workspace, &paths)?;
-        Ok(candidates
-            .into_iter()
-            .zip(hashes)
-            .filter(|((blob, _), hash)| blob == hash)
-            .map(|((_, file), _)| file)
-            .collect())
+        let shareable = Self::shareable(workspace, &offered)?;
+        Self::holding_wanted(workspace, &shareable.iter().collect::<Vec<_>>())
     }
 
     /// Of `wanted`, the files in `workspace` holding exactly the bytes and
     /// the executable bit a checkout writes for them: each file hashed
-    /// unfiltered and compared with the blob its identity was minted from.
-    /// `wanted` carries an identity only where a checkout writes the blob
-    /// verbatim, so the comparison needs nothing from `workspace`'s own index.
+    /// unfiltered and compared with the blob its identity was minted from,
+    /// since a view's edits compare after normalizing line endings. That blob
+    /// is one a checkout writes verbatim, so the comparison needs nothing from
+    /// `workspace`'s own index.
     pub(super) fn holding_wanted(
         workspace: &Path,
-        wanted: &[&TrackedFile],
-    ) -> Result<Vec<TrackedFile>, VcsError> {
-        let candidates: Vec<(&str, &TrackedFile)> = wanted
+        wanted: &[&ShareableFile],
+    ) -> Result<Vec<ShareableFile>, VcsError> {
+        let candidates: Vec<(&str, &ShareableFile)> = wanted
             .iter()
-            .filter_map(|file| match &file.kind {
-                TrackedFileKind::File {
-                    executable,
-                    identity: Some(identity),
-                } => std::fs::symlink_metadata(workspace.join(&file.path))
-                    .is_ok_and(|meta| {
-                        meta.file_type().is_file() && executable_bit_matches(&meta, *executable)
-                    })
-                    .then(|| (identity.minted().split(' ').next().unwrap_or(""), *file)),
-                _ => None,
+            .filter(|file| {
+                std::fs::symlink_metadata(workspace.join(&file.path)).is_ok_and(|meta| {
+                    meta.file_type().is_file() && executable_bit_matches(&meta, file.executable)
+                })
+            })
+            .map(|file| {
+                (
+                    file.identity.minted().split(' ').next().unwrap_or(""),
+                    *file,
+                )
             })
             .collect();
         if candidates.is_empty() {
@@ -125,12 +88,11 @@ impl GitVcs {
     /// from a failed write.
     #[cfg(test)]
     pub(super) fn write_missing(workspace: &Path) -> Result<(), VcsError> {
-        Self::write_missing_of(workspace, &Self::recorded_in(workspace)?)
+        Self::write_missing_of(workspace, &Self::index_entries(workspace)?)
     }
 
-    fn write_missing_of(workspace: &Path, recorded: &Recorded) -> Result<(), VcsError> {
-        let missing: Vec<String> = recorded
-            .entries
+    fn write_missing_of(workspace: &Path, entries: &[IndexEntry]) -> Result<(), VcsError> {
+        let missing: Vec<String> = entries
             .iter()
             .map(|e| e.path.clone())
             .filter(|p| std::fs::symlink_metadata(workspace.join(p)).is_err())
@@ -173,36 +135,27 @@ impl GitVcs {
         within: Within,
     ) -> Result<Placed, VcsError> {
         let in_create = within == Within::Create;
-        let recorded = Self::recorded_in(dir)?;
-        let tracked = &recorded.tracked;
-        let offered: Vec<&TrackedFile> = match only {
-            None => tracked.iter().collect(),
+        let entries = Self::index_entries(dir)?;
+        let offered: Vec<&IndexEntry> = match only {
+            None => entries.iter().collect(),
             Some(only) => {
                 let only: BTreeSet<&str> = only.iter().map(String::as_str).collect();
-                tracked
+                entries
                     .iter()
-                    .filter(|f| only.contains(f.path.as_str()))
+                    .filter(|e| only.contains(e.path.as_str()))
                     .collect()
             }
         };
-        let shareable: Vec<String> = offered
-            .iter()
-            .filter(|f| f.identity().is_some())
-            .map(|f| f.path.clone())
-            .collect();
-        let wanted: Vec<&TrackedFile> = match placing {
-            Placing::IntoEmpty => offered
-                .iter()
-                .copied()
-                .filter(|f| f.identity().is_some())
-                .collect(),
-            Placing::OverIntact if shareable.is_empty() => Vec::new(),
+        let shareable = Self::shareable(dir, &offered)?;
+        let shareable: Vec<&ShareableFile> = shareable.iter().collect();
+        let wanted: Vec<&ShareableFile> = match placing {
+            Placing::IntoEmpty => shareable.clone(),
             Placing::OverIntact => {
-                let intact: BTreeSet<String> = Self::holding_of(dir, &recorded, &shareable)?
+                let intact: BTreeSet<String> = Self::holding_wanted(dir, &shareable)?
                     .into_iter()
                     .map(|f| f.path)
                     .collect();
-                offered
+                shareable
                     .iter()
                     .copied()
                     .filter(|f| intact.contains(&f.path))
@@ -222,18 +175,21 @@ impl GitVcs {
             }
         }
         if placing == Placing::IntoEmpty {
-            Self::write_missing_of(dir, &recorded)?;
+            Self::write_missing_of(dir, &entries)?;
         }
         if in_create {
             crate::test_pause::point("create-filled");
         }
-        let holding: BTreeSet<String> = match placed.is_empty() {
-            true => BTreeSet::new(),
-            false => Self::holding_of(dir, &recorded, &placed)?
-                .into_iter()
-                .map(|f| f.path)
-                .collect(),
-        };
+        let placed_paths: BTreeSet<&str> = placed.iter().map(String::as_str).collect();
+        let placed_files: Vec<&ShareableFile> = wanted
+            .iter()
+            .copied()
+            .filter(|f| placed_paths.contains(f.path.as_str()))
+            .collect();
+        let holding: BTreeSet<String> = Self::holding_wanted(dir, &placed_files)?
+            .into_iter()
+            .map(|f| f.path)
+            .collect();
         let (kept, mismatched): (Vec<String>, Vec<String>) =
             placed.into_iter().partition(|path| holding.contains(path));
         let backup = match mismatched.is_empty() {

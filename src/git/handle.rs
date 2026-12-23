@@ -151,6 +151,14 @@ impl StoreOps for GitStore {
         GitVcs::fetch_pruning(&self.run_in(), only, superseded)
     }
 
+    fn take_tags(
+        &self,
+        _claim: &crate::fetch_claim::FetchClaim,
+        tags: &[crate::vcs::MovedTag],
+    ) -> Result<Effect, VcsError> {
+        GitVcs::take_tags(&self.run_in(), tags)
+    }
+
     fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError> {
         if from.id() == &self.id || tips.is_empty() {
             return Ok(());
@@ -328,7 +336,10 @@ impl crate::vcs::LinkedCheckouts for GitStore {
             return Ok((recovered, Effect::Many(Vec::new())));
         }
         let mut effects = vec![self.checkouts_now()?];
-        if let crate::vcs::LinkedRecovered::Finished { kept: Some(entry) } = &recovered {
+        if let crate::vcs::LinkedRecovered::Finished {
+            kept: Some(entry), ..
+        } = &recovered
+        {
             effects.push(Effect::Backup {
                 entry: entry.clone(),
                 kept: true,
@@ -644,6 +655,7 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     };
     let topology = super::topology::of(dir).map_err(|e| match e {
         VcsError::Failed { ran: false, .. } => e,
+        _ if marked_bare(dir, &link) => VcsError::marked_bare(dir),
         e => unreadable(format!("{e:#}")),
     })?;
     let Some(top) = &topology.top else {
@@ -670,12 +682,25 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     }))
 }
 
+fn marked_bare(dir: &Path, link: &super::GitDirLink) -> bool {
+    matches!(link, super::GitDirLink::Owned(_))
+        && super::GitVcs::run_trimmed_or_absent(
+            ["config", "--local", "--type=bool", "--get", "core.bare"],
+            dir,
+            super::Absent::ConfigKey,
+        )
+        .is_ok_and(|value| value.as_deref() == Some("true"))
+}
+
 pub(in crate::git) fn open_store(at: &Path) -> Result<Store, VcsError> {
     let run_in = GitVcs::work_dir_for_store(at);
     let common_dir = super::topology::of(&run_in)
         .map(|topology| topology.common_dir.clone())
         .map_err(|e| match (e, at.exists()) {
             (e @ VcsError::Failed { ran: false, .. }, _) => e,
+            (_, true) if git_dir_link(&run_in).is_some_and(|link| marked_bare(&run_in, &link)) => {
+                VcsError::marked_bare(&run_in)
+            }
             (e, true) => VcsError::unreadable(at.to_path_buf(), format!("{e:#}")),
             (_, false) => VcsError::not_a_checkout(at.to_path_buf()),
         })?;
@@ -730,6 +755,27 @@ mod tests {
             ],
         );
         (main, linked)
+    }
+
+    #[test]
+    fn a_clone_recorded_bare_with_a_working_copy_opens_as_marked_bare_and_its_linked_checkout_opens(
+    ) {
+        let tmp = crate::tempdir().unwrap();
+        let (main, linked) = clone_with_linked(tmp.path());
+        git(&main, &["config", "core.bare", "true"]);
+
+        assert!(open(&main).unwrap_err().is_marked_bare());
+        assert!(open_store(&main).unwrap_err().is_marked_bare());
+        assert!(open(&linked).is_ok());
+    }
+
+    #[test]
+    fn a_clone_that_fails_to_open_for_another_reason_is_not_marked_bare() {
+        let tmp = crate::tempdir().unwrap();
+        let (main, _) = clone_with_linked(tmp.path());
+        std::fs::write(main.join(".git").join("HEAD"), "garbage\n").unwrap();
+
+        assert!(!open(&main).unwrap_err().is_marked_bare());
     }
 
     #[test]

@@ -359,6 +359,7 @@
       "required": [
         "absolute_path",
         "moved",
+        "moved_tags",
         "path",
         "pins_off_remote",
         "status"
@@ -379,6 +380,13 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/BranchMoveOutput"
+          }
+        },
+        "moved_tags": {
+          "description": "Each tag the remote moved to another commit, and whether the fetch took it.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TagMoveOutput"
           }
         },
         "path": {
@@ -504,6 +512,59 @@
         "workweave_unregistered": {
           "description": "`true` when the invocation resolved into a workweave whose directory no registry entry names, so `workweave` above is absent for a reason that is not \"this is the primary\".\n\nSerialized only in that state, so the primary and a registered workweave emit exactly the bytes they emitted before this field existed. `rwv doctor --fix` registers such a directory, after which this is absent and `workweave` carries the identity.",
           "type": "boolean"
+        }
+      }
+    },
+    "TagMoveKind": {
+      "description": "What a fetch did with a tag its remote moved.",
+      "oneOf": [
+        {
+          "description": "No live lock pins the commit the repo held the tag at, so the tag now reads what the remote has.",
+          "type": "string",
+          "enum": [
+            "taken"
+          ]
+        },
+        {
+          "description": "A live lock pins the commit the repo holds the tag at, so the tag stays; `rwv member pin` moves the pin.",
+          "type": "string",
+          "enum": [
+            "held"
+          ]
+        }
+      ]
+    },
+    "TagMoveOutput": {
+      "description": "One tag its remote moved to another commit, in `rwv fetch --json`.",
+      "type": "object",
+      "required": [
+        "from",
+        "held_by",
+        "move",
+        "tag",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "description": "The commit the repo held the tag at.",
+          "type": "string"
+        },
+        "held_by": {
+          "description": "The live locks that pin `from`, for a `held` tag.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "move": {
+          "$ref": "#/definitions/TagMoveKind"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "to": {
+          "description": "The commit the remote has the tag at.",
+          "type": "string"
         }
       }
     },

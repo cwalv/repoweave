@@ -1240,6 +1240,7 @@ mod tests {
                 branch: member_branch.to_owned(),
                 tip: crate::vcs::CommitId::parse(&"a".repeat(40)).unwrap(),
                 moves: crate::op_state::Moves::AsRef { create: false },
+                pinned: None,
             },
         );
         record.take_in = Some(take_in);

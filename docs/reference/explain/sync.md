@@ -130,7 +130,72 @@ branch it takes in checked out stands in an operation, naming that operation's
 `--continue` and `rwv abort` there: a landing moves the project branch before
 its members, so until it ends that branch is part rewritten. What a workspace
 records it took in is only what it took from the branch its record lands it
-into; a `--target` or `--from` for one run records nothing.
+into; a `--from` for one run records nothing.
+
+**A `--target <b>` for one run** records, apart from that record, each repo's
+commit it took in of `<b>`. It is kept with the project clone, so it outlives
+the workspaces of both branches, and a landing of `<b>` records on it the
+branch it landed into and the project tip it left there. A later sync, plain
+or for one run, but not a `--from`, judges each repo whose branch holds such a
+commit that the branch it takes in lacks:
+
+- where the branch it takes in holds a tip a landing of `<b>` left (a landing
+  into it, or into a branch it took in since), that commit is the base, and
+  the sync carries only the repo's own commits, those beyond it, onto the
+  branch's tip, as onto a branch rewritten under it: what it holds below the
+  base is an old copy of what `<b>` landed.
+- otherwise a sync that would replay the repo refuses as `pin` `taken for one
+  run`, listing `<b>`'s commits it holds. A landing of `<b>` that `rwv abort`
+  undid has not landed. The choices, where `<b>` stands, are to land it first
+  or to take its new work in again with `rwv sync --target <b>`; and always to
+  say which of the two facts below is true of `<b>`, to merge the target in
+  with `rwv sync --from <T>`, which rewrites nothing, or to reset the repo to
+  the target with `--reset-to-target`.
+
+**A `rwv land --target <b>` for one run** is recorded beside those: each repo's
+commit the landing left on `<b>`, and what each replay of it by `rwv sync` or
+`rwv land`, on either branch or a branch between them, makes of it. A repo is
+judged by what the branch it takes in holds:
+
+- where that branch holds the commit or something made of it, because `<b>`
+  landed there, directly or by way of another branch, it is the base as one
+  taken in is, so the sync carries only what this branch made since.
+- otherwise it is this branch's own work still, and the sync replays it and says
+  so. That holds where `<b>` has not landed, and where `<b>` gave the work up
+  (`rwv sync --reset-to-target`) before it landed.
+
+rwv does not see what a rewrite by hand or a host's squash makes of the commit.
+Where `<b>` landed it so, the replay repeats what landed and may stop on a
+conflict with it: `rwv abort`, then `rwv sync --taken-landed <b>` (below), which
+the line names.
+
+**What became of `<b>`, where rwv did not see it.** A landing is recorded only
+by `rwv land` in this weave, and a branch that is gone may have been abandoned
+or have landed, so rwv infers neither: two flags state it.
+
+- `--taken-own <b>`: what this branch took in of `<b>`, or landed into it, is its
+  own now, whatever `<b>` lands later. The take is let go, and those commits are
+  replayed as this branch's own. `rwv land` takes the flag too.
+- `--taken-landed <b>`: `<b>` has landed in the branch taken in by a way rwv did
+  not see: squashed or rebase-merged on a host, or landed from another machine.
+  The commit taken of it, or landed into it, is the base, and only this branch's
+  own commits beyond that are carried, even where the branch taken in has not
+  moved. The tip that held the others is kept in a restore point, which the
+  output names (`taken-kept` under `--json`) and which stays: said of a branch
+  that has not landed, nothing is lost. A repo whose setting merges, or whose
+  own commits hold a merge, is not replayed: the merge keeps both, and the take
+  is let go.
+
+Each repeats per branch, and refuses (`inapplicable-flag`) a branch this one
+neither took in nor landed into for one run, or has let go, one branch stated
+both ways, and a run with `--from`, which replays nothing. Where a run refuses over several takes, each command it prints
+states all of them. The op record keeps what was stated, so `--continue` needs
+no flag, and `rwv abort` puts the take back.
+
+A take is let go by a plain sync once `<b>`'s landing is on the target, whether
+the sync carried this branch's commits past it or merged with it, and so is a
+commit the repo no longer holds or that the target holds. A later
+`--target <b>` records the commits it took in afresh.
 
 Sync runs no install hooks. Where the take-in changed an input of the project
 the weave root presents — the project's `rwv.toml` or `rwv.lock`, or a member's
@@ -171,6 +236,7 @@ regenerating from their source of record.
 | `unparseable-project` | `mid-operation` | when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse |
 | `pin` | `none` | for a member of the workspace it runs in |
 | `pin` | `off lineage` | for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead) |
+| `pin` | `taken for one run` | for a repo it would replay onto the branch it takes in, which holds no landing of the take's branch |
 | `pin` | `not on declared branch` | with `--from` on a declared branch, for a member the named branch declares on another branch |
 | `pin` | `unreachable` | for a pin of the target's lock as last fetched, naming `rwv fetch` |
 | `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
@@ -228,6 +294,7 @@ sync --continue`. `rwv abort` puts every repo back from any of them.
 
 ```
 rwv sync [--from <branch>] [--target <T>] [--reset-to-target <repo>]...
+         [--taken-own <branch>]... [--taken-landed <branch>]...
          [--history <linear|merge|ff-only>] [--json] [-j <N>] [--project <name>]
 rwv sync --recurse [-j <N>] [--project <name>]
 rwv sync --continue [--keep <yours|incoming|text-merge|working>]
@@ -238,6 +305,10 @@ rwv sync --continue [--keep <yours|incoming|text-merge|working>]
   The record is unchanged.
 - `--reset-to-target <repo>` — move this repo's branch to its merge source
   after a restore point; repeat per repo. `projects/<name>` names the project branch.
+- `--taken-own <branch>` — what this branch took in of `<branch>`, or landed into
+  it, for one run is its own now; repeat per branch (above).
+- `--taken-landed <branch>` — `<branch>`, taken in or landed into for one run, has
+  landed by a way rwv did not see; repeat per branch (above).
 - `--history` — how a repo holding new work takes in, for this run, where the
   target records no `history` for it: `linear`, `merge` or `ff-only`. A value
   differing from a recorded one is refused.
@@ -302,13 +373,16 @@ Under `--json`, output is one pretty-printed envelope:
   "complete": true,
   "refused": [ ... ],
   "advisories": [ ... ],
-  "reports": [ { "kind": "merged" | "rebased", "path": "...", ... }, ... ]
+  "reports": [ { "kind": "merged" | "rebased" | "taken-kept", "path": "...", ... }, ... ]
 }
 ```
 
 `outcomes` is empty: `rwv land` fills it. `reports` lists each range the sync
 integrated by a merge commit (`merged`, with the `merge`) and each branch it
-rebased (`rebased`, with the tip it `was` and the `restore_point` holding it); a
+rebased (`rebased`, with the tip it `was` and the `restore_point` holding it),
+and each repo whose commits of a branch stated landed were left behind
+(`taken-kept`, with the branch `taken`, the tip it `was` and the
+`restore_point` that stays); a
 resumed sync reports the ones its earlier runs made as well. Each checkout whose files the sync
 moved gets a placement record under `placements`: `path`, `absolute_path` (the
 checkout the files are in), and `files` (`reflinked`, `hardlinked`, `written`).

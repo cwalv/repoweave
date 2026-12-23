@@ -15,7 +15,10 @@ use crate::diagnosis::{Fact, FactKind, Form, Judged, Judging, State};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::records::{BranchName, Lookup, Record, Store};
 use crate::state_file::StateFile;
-use crate::vcs::{project_vcs, CommitSummary, On, RawRefName, ResolvedRevisionId, Upstream, Vcs};
+use crate::uncommitted::{Counting, JudgedCheckout};
+use crate::vcs::{
+    project_vcs, CommitSummary, Edit, On, RawRefName, ResolvedRevisionId, Upstream, Vcs,
+};
 
 pub const WORKSPACE_STATE_FILE: &str = "rwv-workspace-state";
 
@@ -805,6 +808,48 @@ pub(crate) fn declared_nowhere(
         .checkout(dir)
 }
 
+/// The member `m` is detached at `pin`, which neither `branch` nor its
+/// upstream reaches: the commits of `pin` both lack are listed, oldest first,
+/// as the ones a copy onto `branch` takes.
+pub(crate) fn not_on_declared_branch(
+    views: &crate::views::Views,
+    m: &Member<'_>,
+    repo: impl std::fmt::Display,
+    branch: &str,
+    pin: &ResolvedRevisionId,
+) -> anyhow::Result<crate::diagnosis::Judging> {
+    let name = RawRefName::new(branch);
+    let view = views.store(m.vcs, m.dir)?;
+    let excluding = view
+        .resolved_tip(&name)
+        .into_iter()
+        .chain(view.copies_of(&name).into_iter().map(|copy| copy.tip))
+        .map(|tip| tip.id().clone())
+        .collect();
+    let mut commits = views
+        .store_handle(m.vcs, m.dir)?
+        .history()
+        .commits(&crate::vcs::Range {
+            to: vec![pin.id().clone()],
+            excluding,
+            ..crate::vcs::Range::default()
+        })?;
+    commits.reverse();
+    Ok(State::PinNotOnDeclaredBranch
+        .of(&repo)
+        .member()
+        .subject(branch)
+        .checkout(m.dir)
+        .bind("<m>", m.path)
+        .bind("<b>", branch)
+        .bind_list("<ids>", commits.iter().map(|c| c.id.short()))
+        .listing(
+            commits
+                .iter()
+                .map(|c| format!("{} {}", c.id.short(), c.summary)),
+        ))
+}
+
 /// How a member is expected to sit, and why it sits there.
 #[derive(Debug, Clone)]
 pub enum Target {
@@ -960,18 +1005,10 @@ pub fn project_detached(
     project: &ProjectName,
 ) -> anyhow::Result<crate::diagnosis::Judging> {
     let vcs = project_vcs();
-    if let Ok(Some(back)) = crate::vcs::set_back_in(&*vcs, views, project_dir) {
-        return Ok(crate::diagnosis::set_back(
-            vcs.as_ref(),
-            views,
-            crate::workspace::project_rel_path(project),
-            project_dir,
-            &back,
-            None,
-            None,
-        )
-        .project_repo()
-        .checkout(project_dir));
+    let held = JudgedCheckout::here(crate::workspace::project_rel_path(project), project_dir)
+        .held_by_operation(&*vcs, views)?;
+    if let Some(back) = held.filter(|held| held.judged_state() == State::EditsSetBack) {
+        return Ok(back.project_repo());
     }
     let head = views.head(&*vcs, project_dir)?;
     let held = views.stray_commits(&*vcs, project_dir, head.id(), None, None)?;
@@ -1483,7 +1520,7 @@ impl Aligner {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
         };
-        let mut notes = self.notes(m, plan, repo);
+        let mut notes = self.notes(views, m, plan, repo)?;
         notes.extend(Self::pin_note(m, plan, repo));
         if let Target::Branch {
             found: Found::Foreign { upstream },
@@ -1595,28 +1632,29 @@ impl Aligner {
             _ => Vec::new(),
         };
         let off = self.standing_of(views, m, plan)?;
-        let mut dirty = views
-            .checkout(m.vcs, m.dir)
-            .map(|view| view.tracked_paths())?;
-        if self.carry_edits {
-            dirty = self.overwritten(views, m, plan, dirty)?;
+        let at = JudgedCheckout::here(repo, m.dir);
+        if let Some(stopped) = at.held_by_operation(m.vcs, views)? {
+            return Ok(vec![stopped.judge(m.vcs)]);
         }
-        if views.mid_operation(m.vcs, m.dir).is_some()
-            || crate::vcs::carry_holds(m.vcs, views, m.dir)
-        {
-            return Ok(
-                crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, dirty, None)
-                    .into_iter()
-                    .collect(),
-            );
+        let written = std::cell::OnceCell::new();
+        let at_risk = |edit: &Edit| {
+            edit.is_tracked()
+                && (!self.carry_edits
+                    || match written.get_or_init(|| self.written(views, m, plan)) {
+                        Ok(Some(written)) => written.contains(&edit.path),
+                        Ok(None) => true,
+                        Err(_) => false,
+                    })
+        };
+        let edits = at.held_by_edits(m.vcs, views, Counting::Where(&at_risk))?;
+        if let Some(Err(e)) = written.into_inner() {
+            return Err(e);
         }
-        if dirty.is_empty() && self.may_leave(m, &off) {
+        if edits.is_none() && self.may_leave(m, &off) {
             return Ok(Vec::new());
         }
         let mut judged = vec![self.judge_off(views, m, &off, repo, &facts)];
-        if let Some(edits) = crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, dirty, None) {
-            judged.push(edits);
-        }
+        judged.extend(edits.map(|edits| edits.judge(m.vcs)));
         Ok(judged)
     }
 
@@ -1649,30 +1687,24 @@ impl Aligner {
         })
     }
 
-    /// The edited files the move to the plan's commit would overwrite: all of
-    /// them where the destination is not known.
-    fn overwritten(
+    /// The files the move to the plan's commit writes; `None` where that
+    /// commit is not known, so any file may be one.
+    fn written(
         &self,
         views: &crate::views::Views,
         m: &Member<'_>,
         plan: &Plan,
-        dirty: Vec<String>,
-    ) -> anyhow::Result<Vec<String>> {
-        if dirty.is_empty() {
-            return Ok(dirty);
-        }
+    ) -> anyhow::Result<Option<Vec<String>>> {
         let Some(to) = Self::destination(views, m, plan)? else {
-            return Ok(dirty);
+            return Ok(None);
         };
         let from = views.head(m.vcs, m.dir)?;
-        let changed = views
-            .store_handle(m.vcs, m.dir)?
-            .history()
-            .changed_paths(from.id(), to.id())?;
-        Ok(dirty
-            .into_iter()
-            .filter(|file| changed.contains(file))
-            .collect())
+        Ok(Some(
+            views
+                .store_handle(m.vcs, m.dir)?
+                .history()
+                .changed_paths(from.id(), to.id())?,
+        ))
     }
 
     /// The refusal for a member that is not where its plan puts it, `None`
@@ -1702,10 +1734,9 @@ impl Aligner {
         if matches!(plan.target, Target::AsFound) || self.is_aligned(views, m, plan)? {
             return Ok(None);
         }
-        if let Some(busy) =
-            crate::diagnosis::judge_edits(m.vcs, views, repo, m.dir, Vec::new(), workspace)
-        {
-            return Ok(Some(busy));
+        let at = JudgedCheckout::here(repo, m.dir).elsewhere(workspace);
+        if let Some(busy) = at.held_by_operation(m.vcs, views)? {
+            return Ok(Some(busy.judge(m.vcs)));
         }
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
@@ -1735,32 +1766,31 @@ impl Aligner {
         )
     }
 
-    fn notes(&self, m: &Member<'_>, plan: &Plan, repo: &dyn std::fmt::Display) -> Vec<Judged> {
+    fn notes(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+        repo: &dyn std::fmt::Display,
+    ) -> anyhow::Result<Vec<Judged>> {
         if let Some(branch) = &plan.unfound {
-            return vec![declared_nowhere(repo, m.dir, branch).judge(m.vcs)];
+            return Ok(vec![declared_nowhere(repo, m.dir, branch).judge(m.vcs)]);
         }
         if plan.unaligned {
-            return vec![State::AlignmentUnaligned
+            return Ok(vec![State::AlignmentUnaligned
                 .of(repo)
                 .member()
                 .checkout(m.dir)
                 .bind("<m>", m.path)
-                .judge(m.vcs)];
+                .judge(m.vcs)]);
         }
-        match &plan.target {
+        Ok(match &plan.target {
             Target::Detached {
+                at,
                 why: DetachedBecause::NotOnDeclaredBranch { branch },
-                ..
-            } => vec![State::PinNotOnDeclaredBranch
-                .of(repo)
-                .member()
-                .subject(branch)
-                .checkout(m.dir)
-                .bind("<m>", m.path)
-                .bind("<b>", branch)
-                .judge(m.vcs)],
+            } => vec![not_on_declared_branch(views, m, repo, branch, at)?.judge(m.vcs)],
             _ => Vec::new(),
-        }
+        })
     }
 
     fn finish_in_place(
@@ -1995,7 +2025,7 @@ impl Aligner {
         lock: Option<&LockFile>,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
-        if crate::vcs::carry_holds(m.vcs, views, m.dir) {
+        if views.checkout(m.vcs, m.dir)?.carry_holds() {
             return Ok(Vec::new());
         }
         let plan = self.plan(views, m, lock)?;
@@ -2008,7 +2038,7 @@ impl Aligner {
             let off = self.standing_of(views, m, &plan)?;
             lines.push(self.judge_off(views, m, &off, repo, &facts));
         }
-        lines.extend(self.notes(m, &plan, repo));
+        lines.extend(self.notes(views, m, &plan, repo)?);
         Ok(lines)
     }
 

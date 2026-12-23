@@ -7,7 +7,9 @@ changes exactly one member (project p0, member m0, in the seat p0--w1). Each
 verb runs from a fresh copy of the same prepared state under
 GIT_TRACE2_EVENT, and its git processes, network contacts and writes are
 counted by what they touched: the changed member, the unchanged members of the
-seat and of the primary, the sibling seats, and the other projects.
+seat and of the primary, the sibling seats, and the other projects. A git fed
+a list of paths to read the attributes or the bytes of is counted again as a
+scan: a scan of an unchanged member is work that grows with its files.
 
 Every assertion is a count. Wall time is printed per verb and never asserted.
 A count above its target must be listed in EXCEPTIONS with the most it may be
@@ -44,20 +46,28 @@ ALL_WRITES = ("refs_unch", "reflog_unch", "objects_unch", "files_unch", "index_u
 
 NET_COMMANDS = {"fetch", "ls-remote", "push", "clone", "pull", "fetch-pack", "send-pack"}
 
+# A git fed its paths on stdin reads the attributes or the bytes of each, work
+# that grows with the files of the checkout rather than with what changed.
+PER_FILE_COMMANDS = {"check-attr", "hash-object"}
+
+
+def scans_files(argv):
+    return len(argv) > 1 and argv[1] in PER_FILE_COMMANDS and any(a.startswith("--stdin") for a in argv[2:])
+
 # (verb, metric, most the count may be today)
 EXCEPTIONS = [
     ("status", "procs_unch", 174),
     ("log --against main", "procs_unch", 145),
-    ("doctor", "procs_unch", 290),
+    ("doctor", "procs_unch", 232),
     ("doctor", "procs_other_proj", 16),
-    ("doctor --all", "procs_unch", 435),
-    ("doctor (primary)", "procs_unch", 261),
+    ("doctor --all", "procs_unch", 319),
+    ("doctor (primary)", "procs_unch", 203),
     ("doctor (primary)", "procs_other_proj", 44),
-    ("doctor --all (primary)", "procs_unch", 261),
-    ("doctor --fix", "procs_unch", 464),
+    ("doctor --all (primary)", "procs_unch", 203),
+    ("doctor --fix", "procs_unch", 348),
     ("doctor --fix", "procs_other_proj", 16),
     ("doctor --migrate", "procs_unch", 203),
-    ("each --shell true", "procs_unch", 261),
+    ("each --shell true", "procs_unch", 174),
     ("each --shell true", "procs_other_proj", 4),
     ("fetch", "procs_unch", 406),
     ("pull", "procs_unch", 493),
@@ -78,7 +88,7 @@ EXCEPTIONS = [
     ("workweave create", "procs_unch", 290),
     ("workweave delete", "procs_unch", 493),
     ("member pin", "procs_unch", 8),
-    ("member set-role", "procs_unch", 4),
+    ("member set-role", "procs_unch", 2),
 ]
 
 # (verb, most the grown weave's git processes may exceed the small one's today)
@@ -102,6 +112,7 @@ METRICS = [
     "procs_unch",
     "procs_sibling",
     "procs_other_proj",
+    "scans_unch",
 ]
 
 
@@ -378,19 +389,24 @@ def trace_counts(fx, run_dir, snap, trace_path):
                 continue
             proc = procs.setdefault(event.get("sid"), {})
             kind = event.get("event")
-            if kind == "cmd_name":
+            if kind == "start":
+                proc["argv"] = event.get("argv") or []
+            elif kind == "cmd_name":
                 proc["name"] = event.get("name")
             elif kind == "def_repo" and "worktree" not in proc:
                 proc["worktree"] = event.get("worktree")
     groups = collections.Counter()
     net = collections.Counter()
+    scans = collections.Counter()
     for sid, proc in procs.items():
         worktree = proc.get("worktree")
         group = by_path.get(os.path.realpath(worktree), "outside") if worktree else "outside"
         groups[group] += 1
         if proc.get("name") in NET_COMMANDS and "/" not in sid:
             net[group] += 1
-    return groups, net
+        if scans_files(proc.get("argv", [])):
+            scans[group] += 1
+    return groups, net, scans
 
 
 def write_counts(fx, run_dir, before, after, files, marker_ns):
@@ -413,10 +429,12 @@ def write_counts(fx, run_dir, before, after, files, marker_ns):
 
 
 class Verb:
-    def __init__(self, name, state, where, argv, reads, net="none", writes=(), wide=False, prep=(), focus=None):
+    def __init__(self, name, state, where, argv, reads, net="none", writes=(), wide=False, prep=(), focus=None,
+                 places=False):
         self.name, self.state, self.where, self.argv = name, state, where, argv
         self.reads, self.net, self.writes, self.wide, self.prep = reads, net, writes, wide, prep
         self.focus = focus
+        self.places = places
 
 
 def verbs(fx):
@@ -461,7 +479,8 @@ def verbs(fx):
         Verb("branch rename", "B", "seat", ["branch", "rename", "feat-renamed"], reads=True, writes=("refs_unch", "reflog_unch", "files_unch")),
         Verb("branch set-mode", "B", "seat", ["branch", "set-mode", "p0--w1", "feature", "--target", "main"], reads=False),
         Verb("cherry-pick", "B", "seat", ["cherry-pick", "{pmain}"], reads=True, prep=[lock_first]),
-        Verb("workweave create", "B", "primary", ["workweave", "create", "wnew", "--project", "p0", "--basedir", "{ww}", "--no-materialize"], reads=True, writes=("refs_unch", "reflog_unch", "files_unch", "index_unch")),
+        Verb("workweave create", "B", "primary", ["workweave", "create", "wnew", "--project", "p0", "--basedir", "{ww}", "--no-materialize"], reads=True, writes=("refs_unch", "reflog_unch", "files_unch", "index_unch"),
+             places=True),
         Verb("workweave delete", "B", "primary", ["workweave", "delete", "w%d" % fx.W, "--project", "p0"], reads=True, writes=("refs_unch", "files_unch"),
              focus="%s/p0--w%d" % (fx.ww, fx.W)),
         Verb("member pin", "B", "seat", ["member", "pin", "local/p0/m1", "HEAD"], reads=False),
@@ -512,12 +531,13 @@ def measure(fx, base, verb):
     wall = time.time() - started
     files = written_files(fx, marker_ns)
     after = snapshot(fx)
-    groups, net = trace_counts(fx, own, before, trace) if os.path.exists(trace) else ({}, {})
+    groups, net, scans = trace_counts(fx, own, before, trace) if os.path.exists(trace) else ({}, {}, {})
     counts = write_counts(fx, own, before, after, files, marker_ns)
     counts["net_unch"] = net["own-unch"] + net["primary-unch"] + net["sibling-unch"] + net["other-proj"]
     counts["procs_unch"] = groups["own-unch"] + groups["primary-unch"]
     counts["procs_sibling"] = groups["sibling-unch"]
     counts["procs_other_proj"] = groups["other-proj"]
+    counts["scans_unch"] = sum(scans.get(g, 0) for g in ("own-unch", "primary-unch", "sibling-unch", "other-proj"))
     counts["procs_changed"] = groups["changed"]
     counts["procs_total"] = sum(groups.values())
     counts["net_total"] = sum(net.values())
@@ -536,6 +556,10 @@ def targets(fx, verb):
     if verb.wide:
         t["procs_sibling"] = None
         t["procs_other_proj"] = None
+    if verb.places:
+        # A file cloned from another workspace is first hashed there, where
+        # the filesystem can clone it at all: the scan follows what is placed.
+        t["scans_unch"] = None
     return t
 
 

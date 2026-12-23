@@ -6,7 +6,9 @@
 //! starting states.
 
 use crate::check::UnparseableProjectKind;
-use crate::cli::consent::{DiscardUnpublishedConsent, DiscardUnrecognizedConsent};
+use crate::cli::consent::{
+    DiscardUnlandedConsent, DiscardUnpublishedConsent, DiscardUnrecognizedConsent,
+};
 use crate::diagnosis::{Report, State};
 use crate::manifest::{
     LockFile, Manifest, Project, ProjectName, RepoKey, RepoOperand, RepoPath, WorkweaveName,
@@ -18,6 +20,7 @@ use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::status::{compute_relation, LockRelation};
+use crate::uncommitted::{Counting, JudgedCheckout, Uncommitted};
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, ConflictOp, DerivedContentPolicy, InTheWay, On, Range,
     RefSavepoint, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
@@ -741,6 +744,16 @@ pub enum LandingReportOutput {
         #[serde(rename = "restore_point")]
         backup: String,
     },
+    /// What `path`'s branch held of `taken`, a branch it took in for one run
+    /// and `--taken-landed` stated landed, is not carried; the tip `was` it
+    /// left is kept in the restore point `restore_point`, which stays.
+    TakenKept {
+        path: String,
+        taken: String,
+        was: CommitId,
+        #[serde(rename = "restore_point")]
+        backup: String,
+    },
     /// A dependent's branch `branch` carried along the landing's rebase, from
     /// `was`, kept in the `rebased` restore point `restore_point`, to `now`.
     Carried {
@@ -867,6 +880,17 @@ impl LandingReportOutput {
             },
             op_state::LandingReport::Rebased { repo, was, backup } => Self::Rebased {
                 path: repo.to_string(),
+                was: was.clone(),
+                backup: backup.clone(),
+            },
+            op_state::LandingReport::TakenKept {
+                repo,
+                taken,
+                was,
+                backup,
+            } => Self::TakenKept {
+                path: repo.to_string(),
+                taken: taken.clone(),
                 was: was.clone(),
                 backup: backup.clone(),
             },
@@ -1021,6 +1045,17 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                     was.short()
                 );
             }
+            op_state::LandingReport::TakenKept {
+                repo,
+                taken,
+                was,
+                backup,
+            } => {
+                outln!(
+                    "  {}",
+                    crate::one_run_take::kept_line(repo, taken, was, backup)
+                );
+            }
             op_state::LandingReport::Carried {
                 repo,
                 branch,
@@ -1117,7 +1152,7 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                 to,
                 wrote,
             } => {
-                let refreshed = crate::check::Refreshed {
+                let refreshed = crate::uncommitted::Refreshed {
                     moved_from: from.clone(),
                     moved_to: to.clone(),
                     wrote: wrote.clone(),
@@ -1834,8 +1869,9 @@ pub(crate) fn refresh_drift_after(
     if views.files_stand_at_head(vcs, dir) {
         return;
     }
-    let refreshed = crate::check::read_drift(vcs, views, dir).and_then(|reading| {
-        crate::check::refresh_drift(vcs, views, dir, &reading).map_err(crate::cause::Cause::from)
+    let refreshed = crate::uncommitted::read_drift(vcs, views, dir).and_then(|reading| {
+        crate::uncommitted::refresh_drift(vcs, views, dir, &reading)
+            .map_err(crate::cause::Cause::from)
     });
     match refreshed {
         Ok(outcome) => {
@@ -2305,31 +2341,32 @@ pub(crate) struct CheckoutRemoval(Removal, PathBuf);
 pub(crate) struct JudgedTree {
     head: Option<CommitId>,
     tips: Vec<(String, CommitId)>,
-    alone: Vec<crate::vcs::HeldAlone>,
+    /// `None` where it did not read, which only `--discard-unpublished`
+    /// removes past.
+    alone: Option<Vec<crate::vcs::HeldAlone>>,
     edits: Vec<String>,
 }
 
 impl JudgedTree {
     /// `dir` as it stands, read afresh.
-    pub(crate) fn read(vcs: &dyn Vcs, dir: &Path) -> Option<Self> {
+    pub(crate) fn read(vcs: &dyn Vcs, dir: &Path) -> Result<Self, VcsError> {
         let views = crate::views::Views::new();
         let mut tips: Vec<(String, CommitId)> = views
-            .store(vcs, dir)
-            .ok()?
+            .store(vcs, dir)?
             .branch_tips()
             .into_iter()
             .map(|tip| (tip.label, tip.tip.id().clone()))
             .collect();
         tips.sort();
-        let mut alone = views.held_by_no_remote(vcs, dir).unwrap_or_default();
-        alone.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut edits = views
-            .checkout(vcs, dir)
-            .map(|view| view.reported_paths())
-            .unwrap_or_default();
+        let mut alone = views.held_by_no_remote(vcs, dir).ok();
+        if let Some(alone) = &mut alone {
+            alone.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        let seen = views.checkout(vcs, dir)?;
+        let mut edits = seen.reported_paths();
         edits.sort();
-        Some(Self {
-            head: views.head(vcs, dir).ok().map(|head| head.id().clone()),
+        Ok(Self {
+            head: seen.on.commit().cloned(),
             tips,
             alone,
             edits,
@@ -2345,13 +2382,19 @@ const CHANGED_AFTER_JUDGED: &str =
 pub(crate) fn refuse_changed_since_judged(
     vcs: &dyn Vcs,
     dir: &Path,
-    judged: Option<&JudgedTree>,
+    judged: &JudgedTree,
     rerun: &str,
 ) -> anyhow::Result<()> {
-    let Some(judged) = judged else {
-        return Ok(());
-    };
-    if JudgedTree::read(vcs, dir).as_ref() == Some(judged) {
+    let now = JudgedTree::read(vcs, dir)
+        .with_context(|| {
+            format!(
+                "{} could not be read again just before it was removed, so nothing of it was \
+                 removed; {rerun} judges it as it stands",
+                dir.display()
+            )
+        })
+        .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
+    if now == *judged {
         return Ok(());
     }
     crate::refuse!(
@@ -2372,12 +2415,12 @@ enum Removal {
     /// A workspace linked into a store elsewhere; only its working tree goes.
     LinkedWorkspace {
         dest: PathBuf,
-        judged: Option<JudgedTree>,
+        judged: JudgedTree,
     },
     /// The canonical store itself.
     Store {
         dest: PathBuf,
-        judged: Option<JudgedTree>,
+        judged: JudgedTree,
     },
 }
 
@@ -2411,12 +2454,13 @@ impl CheckoutRemoval {
                             dir: checkout.path().to_path_buf(),
                             kind: op_state::LinkedKind::Remove,
                             done: false,
+                            kept: Vec::new(),
                         },
                     )?,
                     None => None,
                 };
                 crate::workweave::require_saved(vcs, views, checkout.path(), step.as_ref())?;
-                crate::workweave::release_checkout(
+                let kept = crate::workweave::release_checkout(
                     vcs,
                     views,
                     &checkout,
@@ -2439,16 +2483,11 @@ impl CheckoutRemoval {
                         .context(format!("removing the checkout of {repo_path} failed")),
                 })?;
                 if let (Some(workspace), Some(step)) = (journal_in, &step) {
-                    crate::op_state::linked_done(workspace, step)?;
+                    crate::op_state::linked_done(workspace, step, kept.as_slice())?;
                 }
             }
             Removal::LinkedWorkspace { dest, judged } | Removal::Store { dest, judged } => {
-                refuse_changed_since_judged(
-                    vcs,
-                    &dest,
-                    judged.as_ref(),
-                    "running the removal again",
-                )?;
+                refuse_changed_since_judged(vcs, &dest, &judged, "running the removal again")?;
                 let removed = crate::trash::move_out_and_delete(&dest)
                     .with_context(|| format!("failed to remove {}", dest.display()));
                 views.deleted(&dest);
@@ -2475,9 +2514,8 @@ pub(crate) fn plan_checkout_removal(
         return Ok(CheckoutRemoval(Removal::Absent, dest));
     }
     let mut report = Report::default();
-    let dirty = views
-        .checkout(vcs, &dest)
-        .map(|view| view.reported_paths())
+    let held = JudgedCheckout::here(repo_path, &dest)
+        .held_by_edits_alone(vcs, views, Counting::Reported)
         .with_context(|| format!("{repo_path}: {dropped}, but its status could not be read"))
         .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
     let removes_store = match &ctx.checkout {
@@ -2489,15 +2527,12 @@ pub(crate) fn plan_checkout_removal(
                     == CanonicalPath::of(&dest)
         }
     };
-    if let Some(judging) = (!dirty.is_empty())
-        .then(|| crate::diagnosis::dirty_beside_drift(vcs, views, repo_path, &dest, dirty))
-        .flatten()
-    {
+    if let Some(judging) = held {
         let judging = match removes_store {
             true => judging.removing_store(),
             false => judging,
         };
-        report.add(judging.checkout(&dest).judge(vcs));
+        report.add(judging.judge(vcs));
     }
     if removes_store {
         judge_store_checkouts(
@@ -2595,7 +2630,7 @@ pub(crate) fn plan_checkout_removal(
                 if removes_store {
                     return Ok(CheckoutRemoval(
                         Removal::Store {
-                            judged: JudgedTree::read(vcs, &dest),
+                            judged: JudgedTree::read(vcs, &dest)?,
                             dest: dest.clone(),
                         },
                         dest,
@@ -2626,7 +2661,7 @@ pub(crate) fn plan_checkout_removal(
                 // directory removes a working tree only.
                 Ok(CheckoutRemoval(
                     Removal::LinkedWorkspace {
-                        judged: JudgedTree::read(vcs, &dest),
+                        judged: JudgedTree::read(vcs, &dest)?,
                         dest: dest.clone(),
                     },
                     dest,
@@ -2639,7 +2674,7 @@ pub(crate) fn plan_checkout_removal(
             // of this repo is registered in. Its checkouts were judged above.
             Ok(CheckoutRemoval(
                 Removal::Store {
-                    judged: JudgedTree::read(vcs, &dest),
+                    judged: JudgedTree::read(vcs, &dest)?,
                     dest: dest.clone(),
                 },
                 dest,
@@ -2769,9 +2804,10 @@ fn judge_stores(
         if !views.handle(vcs, store).is_ok() {
             continue;
         }
-        let files = views
-            .checkout(vcs, store)
-            .map(|view| view.reported_paths())
+        let held = JudgedCheckout::here(in_submodule(repo, nested), store)
+            .unlisted()
+            .read(vcs, views, Counting::Reported)
+            .and_then(|found| found.held(vcs, views))
             .with_context(|| {
                 format!(
                     "{repo}: {situation}, but the status of {} could not be read",
@@ -2779,12 +2815,7 @@ fn judge_stores(
                 )
             })
             .map_err(|e| crate::refusal::refusing(RefusalKind::UnreadableStatus, e))?;
-        let label = in_submodule(repo, nested);
-        if let Some(judged) =
-            crate::diagnosis::judge_edits_as_found(vcs, views, label, store, files, None)
-        {
-            dirty.add(judged);
-        }
+        dirty.extend(held.map(|held| held.judge(vcs)));
     }
     dirty.into_result()?;
     let stores: Vec<(Option<PathBuf>, PathBuf)> = stores
@@ -3469,6 +3500,7 @@ struct OpContext<'a> {
     /// Set when retire removed the workweave and the deletion rule kept
     /// branches of it.
     retire_left: std::sync::atomic::AtomicBool,
+    discard_unlanded: Option<DiscardUnlandedConsent>,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
     discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     jobs: usize,
@@ -3640,7 +3672,7 @@ impl OpContext<'_> {
         let Some(onto) = self.take_in.receiving.get(repo).map(|r| r.tip.clone()) else {
             return Ok(Integration::Rebase);
         };
-        if views.mid_op(vcs, dir).is_some() {
+        if views.checkout(vcs, dir)?.stopped_in_conflict().is_some() {
             return Ok(Integration::Rebase);
         }
         let head = views.head(vcs, dir)?.id().clone();
@@ -3661,6 +3693,14 @@ impl OpContext<'_> {
         }
         let target = target_name(self);
         let label = repo.to_string();
+        let recorded_target = crate::alignment::recorded_target(
+            self.project_vcs.as_ref(),
+            views,
+            &self.cwd_project_dir,
+            landing_feature(self)?.as_str(),
+        )?;
+        let syncing =
+            crate::land::syncing(&target, recorded_target.as_deref() == Some(target.as_str()));
         let scoped = |state: State| {
             let judging = state.of(&label);
             let judging = match repo {
@@ -3671,6 +3711,7 @@ impl OpContext<'_> {
                 .checkout(dir)
                 .bind_path("<records>", &self.cwd_project_dir)
                 .bind("<T>", &target)
+                .bind_list("<syncing>", syncing.clone())
                 .by_verb("land")
         };
         let theirs = self
@@ -3803,6 +3844,10 @@ pub enum SyncRequest {
         /// The repos `--allow-member-change` names, added to the consent the
         /// op recorded at its start.
         allow_member_change: Vec<RepoOperand>,
+        /// Consent to the retire removing a workweave whose detached HEAD
+        /// holds commits no branch reaches, or a branch that has not landed,
+        /// after a restore point, for this run.
+        discard_unlanded: Option<DiscardUnlandedConsent>,
         /// Consent to the retire removing stores with what no remote is
         /// confirmed to hold, for this run.
         discard_unpublished: Option<DiscardUnpublishedConsent>,
@@ -3834,14 +3879,16 @@ fn run_machine(
     request: SyncRequest,
     handler: &dyn OutputHandler,
 ) -> anyhow::Result<()> {
-    let (discard_unpublished, discard_unrecognized) = match &request {
+    let (discard_unlanded, discard_unpublished, discard_unrecognized) = match &request {
         SyncRequest::Continue {
+            discard_unlanded,
             discard_unpublished,
             discard_unrecognized,
             op,
             ..
         } => {
             for (flag, given) in [
+                ("--discard-unlanded", discard_unlanded.is_some()),
                 ("--discard-unpublished", discard_unpublished.is_some()),
                 ("--discard-unrecognized", discard_unrecognized.is_some()),
             ] {
@@ -3856,9 +3903,13 @@ fn run_machine(
                     );
                 }
             }
-            (*discard_unpublished, *discard_unrecognized)
+            (
+                *discard_unlanded,
+                *discard_unpublished,
+                *discard_unrecognized,
+            )
         }
-        SyncRequest::Fresh { .. } => (None, None),
+        SyncRequest::Fresh { .. } => (None, None, None),
     };
     let mut ctx = match request {
         SyncRequest::Fresh {
@@ -3906,6 +3957,7 @@ fn run_machine(
             handler,
         )?,
     };
+    ctx.discard_unlanded = discard_unlanded;
     ctx.discard_unpublished = discard_unpublished;
     ctx.discard_unrecognized = discard_unrecognized;
 
@@ -4330,10 +4382,7 @@ fn judge_source_relations(
     manifest: &Manifest,
     verb: &'static str,
     report: &mut Report,
-) {
-    for (repo_path, why) in &class.unopened {
-        report.add_unread(repo_path, None, why);
-    }
+) -> anyhow::Result<()> {
     for (repo_path, raw, vcs_type) in &class.unresolvable {
         let dir = root.join(repo_path.as_path());
         let vcs = vcs_for(*vcs_type);
@@ -4358,12 +4407,18 @@ fn judge_source_relations(
         };
         let vcs = vcs_for(entry.vcs_type);
         let state = match r.relation {
-            LockRelation::Ok | LockRelation::Ahead | LockRelation::Missing => continue,
+            LockRelation::Ok
+            | LockRelation::Ahead
+            | LockRelation::Missing
+            | LockRelation::NoWorkingCopy => continue,
             LockRelation::Behind | LockRelation::Diverged => State::PinBackwards,
             LockRelation::NoLock | LockRelation::Unknown => State::PinNone,
             LockRelation::Unreachable => State::PinUnreachable,
         };
-        if crate::vcs::carry_holds(&*vcs, views, &dir) {
+        if views
+            .checkout(&*vcs, &dir)
+            .is_ok_and(|view| view.carry_holds())
+        {
             continue;
         }
         report.add(
@@ -4378,6 +4433,7 @@ fn judge_source_relations(
                 .judge(vcs.as_ref()),
         );
     }
+    class.refuse_unopened(views, root)
 }
 
 /// The source's own refusals, which a landing owes whatever its target: edits
@@ -4393,9 +4449,8 @@ pub(crate) fn judge_landing_source(
     let root = ctx.active_path();
     let dir = project_dir(root, &project);
     let source = Project::from_dir(&dir, project)?;
-    judge_edits_source_preflight(views, &source, root, &dir, report, None);
-    judge_source_pins(views, root, &source, "land", &[], report);
-    Ok(())
+    let read = judge_edits_source_preflight(views, &source, root, &dir, report, None);
+    read.and(judge_source_pins(views, root, &source, "land", &[], report))
 }
 
 /// Where each member of `source` but those `named`, checked out under
@@ -4409,7 +4464,7 @@ pub(crate) fn judge_source_pins(
     verb: &'static str,
     named: &[RepoPath],
     report: &mut Report,
-) {
+) -> anyhow::Result<()> {
     let (resolved, unresolvable) = match source.lock.as_ref() {
         Some(raw) => {
             let (resolved, failures) = raw.clone().resolve_versions(views, root);
@@ -4429,16 +4484,18 @@ pub(crate) fn judge_source_pins(
         .unresolvable
         .retain(|(path, _, _)| !named.contains(path));
     class.unopened.retain(|(path, _)| !named.contains(path));
-    judge_source_relations(views, &class, root, &source.manifest, verb, report);
+    judge_source_relations(views, &class, root, &source.manifest, verb, report)
 }
 
 /// Each pin of a lock `T`'s landing reads, `T`'s tip's or its workspace's,
 /// that this clone lacks: the landing would compose against it or leave it
 /// pinned, so it refuses (`pin` unreachable).
-fn judge_unreachable_target_pins(class: &LockClassification, root: &Path, report: &mut Report) {
-    for (repo_path, why) in &class.unopened {
-        report.add_unread(repo_path, Some(root), why);
-    }
+fn judge_unreachable_target_pins(
+    views: &crate::views::Views,
+    class: &LockClassification,
+    root: &Path,
+    report: &mut Report,
+) -> anyhow::Result<()> {
     for (repo_path, raw, vcs_type) in &class.unresolvable {
         let dir = root.join(repo_path.as_path());
         let vcs = vcs_for(*vcs_type);
@@ -4457,6 +4514,7 @@ fn judge_unreachable_target_pins(class: &LockClassification, root: &Path, report
                 .judge(vcs.as_ref()),
         );
     }
+    class.refuse_unopened(views, root)
 }
 
 /// Where each checkout of `T`'s workspace stands to the lock that workspace
@@ -4476,7 +4534,7 @@ fn judge_target_pins(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let live = crate::pins::live_pins_sharing(views, primary, root, project)?;
-    judge_unreachable_target_pins(class, root, report);
+    let opened = judge_unreachable_target_pins(views, class, root, report);
     for r in class
         .relations
         .iter()
@@ -4514,7 +4572,7 @@ fn judge_target_pins(
             report.add(judged);
         }
     }
-    Ok(())
+    opened
 }
 
 /// Where `T`'s workspace (the primary, for a landing as refs) presents a
@@ -4610,7 +4668,7 @@ fn run_preconditions_after_acquire(
     };
     let cwd_project = Project::from_dir(cwd_project_dir, cwd_project_name.clone())
         .context("failed to load CWD project for guard preconditions")?;
-    judge_edits_source_preflight(
+    let read = judge_edits_source_preflight(
         views,
         &cwd_project,
         cwd_workspace_dir,
@@ -4618,15 +4676,17 @@ fn run_preconditions_after_acquire(
         &mut report,
         Some(&mut *drifted),
     );
+    hold(read, &mut report);
     if retire {
-        judge_retiring_checkouts(
+        let read = judge_retiring_checkouts(
             views,
             project_vcs,
             cwd_ctx,
             &cwd_project.manifest,
             drifted,
             &mut report,
-        )?;
+        );
+        hold(read, &mut report);
     }
     let primary = cwd_ctx.primary_path();
     let (read_in, read_root, classify) = match dest {
@@ -4662,7 +4722,8 @@ fn run_preconditions_after_acquire(
     let tip_manifest =
         manifest_at_revision(project_vcs, views, read_in, &snapshot.source_project_tip);
     if let (Some(tip_class), Ok(_)) = (snapshot.source_class.as_ref(), &tip_manifest) {
-        judge_unreachable_target_pins(tip_class, read_root, &mut report);
+        let opened = judge_unreachable_target_pins(views, tip_class, read_root, &mut report);
+        hold(opened, &mut report);
     }
     let cwd_class = {
         let (resolved, unresolvable) = match cwd_project.lock.as_ref() {
@@ -4680,7 +4741,7 @@ fn run_preconditions_after_acquire(
             unresolvable,
         )
     };
-    judge_source_relations(
+    let opened = judge_source_relations(
         views,
         &cwd_class,
         cwd_workspace_dir,
@@ -4688,6 +4749,7 @@ fn run_preconditions_after_acquire(
         "land",
         &mut report,
     );
+    hold(opened, &mut report);
     let checked_out_target = match dest {
         Some((dest_project_dir, dest_workspace_dir)) => {
             let checked_out = pin_source_snapshot(
@@ -4776,30 +4838,33 @@ fn run_preconditions_after_acquire(
         }
     }
     match dest {
-        Some((dest_project_dir, dest_workspace_dir)) => judge_edits_target_preflight(
-            views,
-            &cwd_project,
-            {
-                let others = crate::shared_members::held_by_presented(
-                    views,
-                    dest_workspace_dir,
-                    &landing.project,
-                );
-                plan.moving()
-                    .filter(|path| {
-                        !others.contains(path)
-                            || plan
-                                .receiving
-                                .get(*path)
-                                .is_some_and(|r| r.moves == op_state::Moves::InCheckout)
-                    })
-                    .collect::<Vec<_>>()
-            },
-            dest_workspace_dir,
-            dest_project_dir,
-            &mut report,
-            drifted,
-        ),
+        Some((dest_project_dir, dest_workspace_dir)) => {
+            let read = judge_edits_target_preflight(
+                views,
+                &cwd_project,
+                {
+                    let others = crate::shared_members::held_by_presented(
+                        views,
+                        dest_workspace_dir,
+                        &landing.project,
+                    );
+                    plan.moving()
+                        .filter(|path| {
+                            !others.contains(path)
+                                || plan
+                                    .receiving
+                                    .get(*path)
+                                    .is_some_and(|r| r.moves == op_state::Moves::InCheckout)
+                        })
+                        .collect::<Vec<_>>()
+                },
+                dest_workspace_dir,
+                dest_project_dir,
+                &mut report,
+                drifted,
+            );
+            hold(read, &mut report);
+        }
         None => {
             if let (Ok(tip_manifest), Some(raw)) = (&tip_manifest, Some(&snapshot.raw_source_lock))
             {
@@ -4823,19 +4888,16 @@ fn run_preconditions_after_acquire(
         else {
             continue;
         };
-        judge_edits_beside_drift(
+        let read = judge_edits_beside_drift(
             views,
             vcs_for(entry.vcs_type),
-            JudgedCheckout {
-                key: RepoKey::Member(path.clone()),
-                repo: path.to_string(),
-                dir: workspace.join(path.as_path()),
-                elsewhere: Some(workspace.clone()),
-            },
-            |dirt| dirt,
+            RepoKey::Member(path.clone()),
+            JudgedCheckout::here(path, &workspace.join(path.as_path())).elsewhere(Some(workspace)),
+            Counting::Tracked,
             &mut report,
             Some(&mut *drifted),
         );
+        hold(read, &mut report);
     }
     let migrated_in = dest.map_or(cwd_project_dir, |(project_dir, _)| project_dir);
     hold(
@@ -4848,16 +4910,16 @@ fn run_preconditions_after_acquire(
         ),
         &mut report,
     );
-    let refusing =
-        unjudged.is_some() || !report.is_empty() || drifted.iter().any(|d| !d.edits.is_empty());
-    refreshed.extend(settle_drift(views, drifted, refusing, &mut report)?);
-    if let Some(e) = unjudged {
-        if report.is_empty() {
-            return Err(e);
-        }
-        report.note(format!("{e:#}"));
-    }
-    report.into_result()?;
+    let refusing = unjudged.is_some()
+        || !report.is_empty()
+        || drifted.iter().any(|d| !d.found.edits().is_empty());
+    refreshed.extend(settle_drift(
+        views,
+        std::mem::take(drifted),
+        refusing,
+        &mut report,
+    )?);
+    report.into_result_beside(unjudged.map_or(Ok(()), Err))?;
     if let Some((project_dir, workspace)) = dest {
         if let Ok(manifest) = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME)) {
             let mut checkouts: Vec<(PathBuf, Box<dyn Vcs>)> =
@@ -5024,6 +5086,12 @@ fn resume_before_the_plan<'a>(
         &owner_ctx,
         Some(target.as_str()),
         allow_member_change,
+        record
+            .take_in
+            .as_ref()
+            .and_then(|take_in| take_in.one_run.as_ref())
+            .map(|recorded| recorded.stated.clone())
+            .unwrap_or_default(),
         record.retire,
     )?;
     if handler.emit_text() {
@@ -5103,6 +5171,7 @@ fn guard_and_mark<'a>(
             .iter()
             .map(ToString::to_string)
             .collect(),
+        one_run: request.one_run().cloned(),
         ..op_state::TakeInRecord::default()
     });
     let source_manifest = cwd_project_dir.join(Manifest::FILE_NAME);
@@ -5269,6 +5338,7 @@ fn guard_and_mark<'a>(
                         branch: receiving.branch.as_str().to_owned(),
                         tip: receiving.tip.clone(),
                         moves: receiving.moves.clone(),
+                        pinned: receiving.pinned.clone(),
                     },
                 )
             })
@@ -5347,11 +5417,12 @@ fn guard_and_mark<'a>(
                 cwd_project_name.clone(),
             ) {
                 let moving: std::collections::BTreeSet<&RepoPath> = plan.moving().collect();
-                for (repo_path, entry) in tp
-                    .manifest
-                    .iter_entries()
-                    .filter(|(path, _)| moving.contains(path))
-                {
+                for (repo_path, entry) in moving.into_iter().filter_map(|path| {
+                    tp.manifest
+                        .get_entry(path)
+                        .or_else(|| cwd_project.manifest.get_entry(path))
+                        .map(|entry| (path, entry))
+                }) {
                     let abs = dest_workspace_dir.join(repo_path.as_path());
                     if abs.exists() {
                         let vcs = vcs_for(entry.vcs_type);
@@ -5485,6 +5556,7 @@ fn guard_and_mark<'a>(
             .map(ToString::to_string)
             .collect(),
         merged: plan.merged.iter().cloned().collect(),
+        one_run: landing.one_run.clone(),
         ..op_state::TakeInRecord::default()
     };
     take_in.receiving.insert(
@@ -5497,6 +5569,7 @@ fn guard_and_mark<'a>(
             } else {
                 op_state::Moves::AsRef { create: false }
             },
+            pinned: None,
         },
     );
     for (path, receiving) in &plan.receiving {
@@ -5506,6 +5579,7 @@ fn guard_and_mark<'a>(
                 branch: receiving.branch.as_str().to_owned(),
                 tip: receiving.tip.clone(),
                 moves: receiving.moves.clone(),
+                pinned: receiving.pinned.clone(),
             },
         );
     }
@@ -5528,6 +5602,18 @@ fn guard_and_mark<'a>(
         });
     for relock in &plan.relocks {
         emit_relock(handler, relock);
+    }
+    if handler.emit_text() {
+        for into in &plan.as_own {
+            eprintln!(
+                "  {}",
+                crate::one_run_take::as_own_line(
+                    landing.feature.as_str(),
+                    into,
+                    landing.target.as_str()
+                )
+            );
+        }
     }
     for report in plan
         .absent_pins
@@ -5575,6 +5661,7 @@ fn guard_and_mark<'a>(
         retire,
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
+        discard_unlanded: None,
         discard_unpublished: None,
         discard_unrecognized: None,
         jobs,
@@ -5859,7 +5946,7 @@ fn load_continuing_context<'a>(
                     .context("failed to load CWD project for the resumed op's dirt scan")?;
             let mut edits = Report::default();
             let mut drifted = Vec::new();
-            judge_edits_target_preflight(
+            let read = judge_edits_target_preflight(
                 views,
                 &cwd_project_preflight,
                 take_in
@@ -5877,14 +5964,16 @@ fn load_continuing_context<'a>(
                 &mut edits,
                 &mut drifted,
             );
-            let refusing = !edits.is_empty() || drifted.iter().any(|d| !d.edits.is_empty());
-            for report in settle_drift(views, &drifted, refusing, &mut edits)? {
+            let refusing = read.is_err()
+                || !edits.is_empty()
+                || drifted.iter().any(|d| !d.found.edits().is_empty());
+            for report in settle_drift(views, drifted, refusing, &mut edits)? {
                 if op_state::journal_planned(&owner_workspace_dir, &report)? {
                     emit_landing_report(handler, &report);
                 }
             }
             edits.note(parked_note(record.verb));
-            edits.into_result()?;
+            edits.into_result_beside(read)?;
         }
         Ok((take_in, snapshot))
     })();
@@ -5912,6 +6001,7 @@ fn load_continuing_context<'a>(
         retire: record.retire,
         started_as,
         retire_left: std::sync::atomic::AtomicBool::new(false),
+        discard_unlanded: None,
         discard_unpublished: None,
         discard_unrecognized: None,
         jobs: 1,
@@ -6291,6 +6381,9 @@ fn landing_as_started(
     {
         words.extend(["--allow-member-change".to_owned(), member.clone()]);
     }
+    if let Some(recorded) = take_in.and_then(|take_in| take_in.one_run.as_ref()) {
+        words.extend(recorded.stated.words());
+    }
     if record.retire {
         words.push("--retire".to_owned());
     }
@@ -6344,31 +6437,40 @@ pub(crate) fn judge_retiring_checkouts(
     let Checkout::Workweave { dir, project, .. } = &cwd_ctx.checkout else {
         return Ok(());
     };
-    let dirty = crate::workweave::judge_dirty_checkouts(
+    let mut dirty = Report::default();
+    let read = crate::workweave::judge_dirty_checkouts(
         project_vcs,
         views,
         dir.as_path(),
         project,
         manifest,
         None,
-    )?;
+        &mut dirty,
+    );
     let project_repo = project_rel_path(project);
+    let mut added = false;
     for line in dirty.lines() {
         let judged = report.lines().iter().any(|l| l.repo() == line.repo())
-            || drifted.iter().any(|d| {
-                d.at.elsewhere.is_none() && d.at.repo == line.repo() && !d.edits.is_empty()
+            || drifted.iter().map(|d| &d.found).any(|found| {
+                found.at().elsewhere.is_none()
+                    && found.at().repo == line.repo()
+                    && !found.edits().is_empty()
             });
-        let drift_alone = drifted.iter().any(|d| {
-            d.at.elsewhere.is_none()
-                && d.at.repo == line.repo()
-                && line.listed().iter().all(|f| d.reading.refreshes(f))
-        });
-        if !judged && !drift_alone && line.repo() != project_repo {
+        if !judged && line.repo() != project_repo {
             report.add(line.clone());
+            added = true;
         }
     }
-    Ok(())
+    if added {
+        report.note(format!(
+            "--retire: {RETIRE_DIRTY_WAY_OUT}, then run the landing again"
+        ));
+    }
+    read
 }
+
+const RETIRE_DIRTY_WAY_OUT: &str = "generated output a repo should never hold goes in that \
+    repo's `.gitignore`, and work to keep is committed";
 
 /// land dirty-target preflight: refuse if a repo of the target workspace that
 /// advance-target fast-forwards, the project repo and each `moving` member,
@@ -6389,296 +6491,121 @@ fn judge_edits_target_preflight<'m>(
     target_project_dir: &Path,
     report: &mut Report,
     drifted: &mut Vec<DriftedCheckout>,
-) {
+) -> anyhow::Result<()> {
+    let mut read = Ok(());
     for repo_path in moving {
         let Some(entry) = cwd_project.manifest.get_entry(repo_path) else {
             continue;
         };
         let target_repo = target_workspace_dir.join(repo_path.as_path());
         if target_repo.exists() {
-            judge_edits_beside_drift(
+            read = read.and(judge_edits_beside_drift(
                 views,
                 vcs_for(entry.vcs_type),
-                JudgedCheckout {
-                    key: RepoKey::Member(repo_path.clone()),
-                    repo: repo_path.to_string(),
-                    dir: target_repo,
-                    elsewhere: Some(target_workspace_dir.to_path_buf()),
-                },
-                |dirt| dirt,
+                RepoKey::Member(repo_path.clone()),
+                JudgedCheckout::here(repo_path, &target_repo).elsewhere(Some(target_workspace_dir)),
+                Counting::Tracked,
                 report,
                 Some(&mut *drifted),
-            );
+            ));
         }
     }
-    judge_edits_beside_drift(
+    read.and(judge_edits_beside_drift(
         views,
         project_vcs(),
-        JudgedCheckout {
-            key: RepoKey::Project,
-            repo: project_rel_path(&cwd_project.name),
-            dir: target_project_dir.to_path_buf(),
-            elsewhere: Some(target_workspace_dir.to_path_buf()),
-        },
-        |dirt| dirt,
+        RepoKey::Project,
+        JudgedCheckout::here(project_rel_path(&cwd_project.name), target_project_dir)
+            .elsewhere(Some(target_workspace_dir)),
+        Counting::Tracked,
         report,
         Some(drifted),
-    );
+    ))
 }
 
-/// A checkout a landing found drift in while judging its edits: what its
-/// edits are beside the drift, judged once the drift is settled.
+/// A checkout a landing found drift in, judged once the landing is known to
+/// proceed or refuse.
 pub(crate) struct DriftedCheckout {
     vcs: Box<dyn Vcs>,
-    at: JudgedCheckout,
-    reading: crate::check::DriftReading,
-    edits: Vec<String>,
-}
-
-/// A checkout whose edits a landing judges: its repo, the label its edits
-/// line names it by, and the workspace it is in when that is not this one.
-pub(crate) struct JudgedCheckout {
     key: RepoKey,
-    repo: String,
-    dir: PathBuf,
-    elsewhere: Option<PathBuf>,
+    found: Uncommitted,
 }
 
-/// Judge the checkout's edits on what a drift refresh would leave: shared-ref drift
-/// is classified first, so a path drift explains is neither refused as an
-/// edit nor listed under the choice that commits edits. A checkout stopped
-/// in an operation is judged on all its dirt, and one that does not read
-/// refuses the landing for that.
-/// `keep` narrows the dirt judged, as the source's project repo does for its
-/// lock. Without `drifted` no drift is read, and every difference is judged
-/// an edit: a judgment that can only end in a refusal reports drift as the
-/// dirt it looks like rather than set up a refresh it may not make. A
-/// checkout with drift goes into `drifted`, and [`settle_drift`] judges its
-/// edits.
+/// Judge the edits `counting` counts on what a drift refresh would leave. A
+/// checkout with drift goes into `drifted`, and [`settle_drift`] judges it;
+/// without `drifted`, for a judgment that can only end in a refusal, every
+/// checkout is judged here and none is set up for a refresh.
 fn judge_edits_beside_drift(
     views: &crate::views::Views,
     vcs: Box<dyn Vcs>,
+    key: RepoKey,
     at: JudgedCheckout,
-    keep: impl Fn(Vec<String>) -> Vec<String>,
+    counting: Counting<'_>,
     report: &mut Report,
     drifted: Option<&mut Vec<DriftedCheckout>>,
-) {
-    let tracked = match views.checkout(&*vcs, &at.dir) {
-        Ok(view) => view.tracked_paths(),
-        Err(e) => {
-            report.add_unread(&at.repo, at.elsewhere.as_deref(), e);
-            return;
-        }
-    };
-    let reading = match crate::check::read_drift(vcs.as_ref(), views, &at.dir) {
-        Ok(reading) => reading,
-        Err(e) => {
-            let mut judging =
-                crate::diagnosis::drift_unread(vcs.as_ref(), views, &at.repo, &at.dir, &e);
-            if let Some(workspace) = &at.elsewhere {
-                judging = judging.elsewhere(workspace);
-            }
-            report.add(judging.checkout(&at.dir).judge(vcs.as_ref()));
-            return;
-        }
-    };
-    let edits: Vec<String> = keep(tracked)
-        .into_iter()
-        .filter(|file| !reading.refreshes(file))
-        .collect();
-    let held = !reading.moved_and_edited().is_empty();
-    let conflicted = held
-        && views
-            .checkout(&*vcs, &at.dir)
-            .map(|view| view.unresolved_paths())
-            .is_ok_and(|u| !u.is_empty());
+) -> anyhow::Result<()> {
+    let found = at.read(vcs.as_ref(), views, counting)?;
     match drifted {
-        Some(drifted) if !conflicted && (reading.is_refreshable() || held) => {
-            drifted.push(DriftedCheckout {
-                vcs,
-                at,
-                reading,
-                edits,
-            })
+        Some(drifted) if found.drifted() => drifted.push(DriftedCheckout { vcs, key, found }),
+        _ => {
+            let held = found.held(vcs.as_ref(), views)?;
+            report.extend(held.map(|held| held.judge(vcs.as_ref())));
         }
-        None if !conflicted && !held && reading.is_refreshable() => {
-            if edits.is_empty() {
-                return;
-            }
-            let mut judging =
-                crate::diagnosis::edits_beside_unrefreshed_drift(&at.repo, &reading, &edits);
-            if let Some(workspace) = &at.elsewhere {
-                judging = judging.elsewhere(workspace);
-            }
-            report.add(judging.checkout(&at.dir).judge(vcs.as_ref()));
-        }
-        _ => judge_edits_in(
-            vcs.as_ref(),
-            views,
-            &at.repo,
-            &at.dir,
-            edits,
-            at.elsewhere.as_deref(),
-            report,
-        ),
     }
+    Ok(())
 }
 
-/// Refresh the drift `drifted` classified, judge each checkout's edits beside
-/// it into `report`, and return what each refresh replaced.
+/// Settle the drift `drifted` holds, judge each checkout's edits beside it
+/// into `report`, and return what each refresh replaced.
 ///
 /// A landing that proceeds refreshes every one. A landing that refuses
 /// refreshes only the checkouts whose own edits it refuses, so the commit or
 /// stash it offers there cannot carry the drift's stale content; every other
-/// checkout is left as the refusal found it. A checkout whose drift was left
-/// in place is judged in that state, whose one choice is to land again, and
-/// its other edits are listed with no choice of their own: committing there
-/// would commit the move's reverse with them.
+/// checkout is left as the refusal found it.
 fn settle_drift(
     views: &crate::views::Views,
-    drifted: &[DriftedCheckout],
+    drifted: Vec<DriftedCheckout>,
     refusing: bool,
     report: &mut Report,
 ) -> anyhow::Result<Vec<op_state::LandingReport>> {
     let mut reports = Vec::new();
-    for checkout in drifted {
-        if refusing && checkout.edits.is_empty() {
+    for DriftedCheckout { vcs, key, found } in drifted {
+        if refusing && found.edits().is_empty() {
             continue;
         }
-        let at = &checkout.at;
-        let vcs = checkout.vcs.as_ref();
-        let outcome =
-            crate::check::refresh_drift(vcs, views, &at.dir, &checkout.reading).map_err(|e| {
-                crate::untokened!(
-                    EnvironmentPassthrough,
-                    "refreshing the drift in {} failed: {e:#}",
-                    at.dir.display()
-                )
-            })?;
-        if let Some(unrecorded) = outcome.describe_unrecorded() {
+        let vcs = vcs.as_ref();
+        let at = found.at().clone();
+        let settled = found.settle(vcs, views)?;
+        if let Some(unrecorded) = settled.unrecorded {
             eprintln!("warning: rwv land: {}: {unrecorded}", at.repo);
         }
-        if let Some(refreshed) = outcome.refreshed {
+        if let Some(refreshed) = settled.refreshed {
             reports.push(op_state::LandingReport::Refreshed {
-                repo: at.key.clone(),
+                repo: key,
                 checkout: at.dir.clone(),
                 from: refreshed.moved_from,
                 to: refreshed.moved_to,
                 wrote: refreshed.wrote,
             });
         }
-        let elsewhere = |judging: crate::diagnosis::Judging| match &at.elsewhere {
-            Some(workspace) => judging.elsewhere(workspace),
-            None => judging,
-        };
-        if !outcome.held.is_empty() {
+        let held = settled.held.map(|held| match &settled.left {
+            Some(left) => held.only_forms(&[match left.why {
+                crate::uncommitted::LeftWhy::Unresolved => {
+                    crate::diagnosis::Form::DriftResolveThenLand
+                }
+                _ => crate::diagnosis::Form::DriftLandAgain,
+            }]),
+            None => held,
+        });
+        report.extend(held.map(|held| held.judge(vcs)));
+        if !settled.beside.is_empty() {
             report.add(
-                elsewhere(crate::diagnosis::held(
-                    vcs,
-                    views,
-                    &at.repo,
-                    &at.dir,
-                    &checkout.reading,
-                ))
-                .checkout(&at.dir)
-                .judge(vcs),
-            );
-            let others: Vec<String> = checkout
-                .edits
-                .iter()
-                .filter(|file| !outcome.held.contains(file))
-                .cloned()
-                .collect();
-            if !others.is_empty() {
-                report.add(
-                    elsewhere(State::EditsDirty.of(&at.repo).listing(others))
-                        .only(&[])
-                        .checkout(&at.dir)
-                        .judge(vcs),
-                );
-            }
-            continue;
-        }
-        let Some(left) = outcome.left_in_place else {
-            judge_edits_in(
-                vcs,
-                views,
-                &at.repo,
-                &at.dir,
-                checkout.edits.clone(),
-                at.elsewhere.as_deref(),
-                report,
-            );
-            continue;
-        };
-        let land_again = match left.why {
-            crate::check::LeftWhy::Unresolved => crate::diagnosis::Form::DriftResolveThenLand,
-            _ => crate::diagnosis::Form::DriftLandAgain,
-        };
-        report.add(
-            elsewhere(
-                State::EditsDriftLeftInPlace
-                    .of(&at.repo)
-                    .subject(left.describe(&at.dir))
-                    .listing(&left.paths),
-            )
-            .only_forms(&[land_again])
-            .checkout(&at.dir)
-            .judge(vcs),
-        );
-        let others: Vec<String> = checkout
-            .edits
-            .iter()
-            .filter(|file| !left.paths.contains(file))
-            .cloned()
-            .collect();
-        if !others.is_empty() {
-            report.add(
-                elsewhere(State::EditsDirty.of(&at.repo).listing(others))
+                at.placed(State::EditsDirty.of(&at.repo).listing(settled.beside))
                     .only(&[])
-                    .checkout(&at.dir)
                     .judge(vcs),
             );
         }
     }
     Ok(reports)
-}
-
-/// The tracked dirt of the checkout of `label` at `repo`, refused where it
-/// does not read, so nothing moves over an unknown state.
-fn tracked_dirt(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    label: impl std::fmt::Display,
-    repo: &Path,
-) -> anyhow::Result<Vec<String>> {
-    let mut report = Report::default();
-    let tracked = views
-        .checkout(vcs, repo)
-        .map(|view| view.tracked_paths())
-        .unwrap_or_else(|e| {
-            report.add_unread(label, None, e);
-            Vec::new()
-        });
-    report.into_result().map(|()| tracked)
-}
-
-/// [`crate::diagnosis::judge_edits`] into `report`, the repo named in the
-/// workspace `elsewhere` when that is not the one the verb runs in.
-fn judge_edits_in(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: impl std::fmt::Display,
-    dir: &Path,
-    dirty: Vec<String>,
-    elsewhere: Option<&Path>,
-    report: &mut Report,
-) {
-    if let Some(judged) =
-        crate::diagnosis::judge_edits_as_found(vcs, views, repo, dir, dirty, elsewhere)
-    {
-        report.add(judged);
-    }
 }
 
 /// land source-side cleanliness preflight.
@@ -6706,45 +6633,34 @@ fn judge_edits_source_preflight(
     cwd_project_dir: &Path,
     report: &mut Report,
     mut drifted: Option<&mut Vec<DriftedCheckout>>,
-) {
+) -> anyhow::Result<()> {
+    let mut read = Ok(());
     for (repo_path, entry) in cwd_project.manifest.iter_entries() {
         let repo = cwd_workspace_dir.join(repo_path.as_path());
         if repo.exists() {
-            judge_edits_beside_drift(
+            read = read.and(judge_edits_beside_drift(
                 views,
                 vcs_for(entry.vcs_type),
-                JudgedCheckout {
-                    key: RepoKey::Member(repo_path.clone()),
-                    repo: repo_path.to_string(),
-                    dir: repo,
-                    elsewhere: None,
-                },
-                |dirt| dirt,
+                RepoKey::Member(repo_path.clone()),
+                JudgedCheckout::here(repo_path, &repo),
+                Counting::Tracked,
                 report,
                 drifted.as_deref_mut(),
-            );
+            ));
         }
     }
 
     // Project repo: apply the rwv.lock carve-out. A project repo dirty ONLY in
     // rwv.lock is the auto-relock's expected input, not dirt.
-    judge_edits_beside_drift(
+    read.and(judge_edits_beside_drift(
         views,
         project_vcs(),
-        JudgedCheckout {
-            key: RepoKey::Project,
-            repo: project_rel_path(&cwd_project.name),
-            dir: cwd_project_dir.to_path_buf(),
-            elsewhere: None,
-        },
-        |dirt| {
-            dirt.into_iter()
-                .filter(|p| p.as_str() != LockFile::FILE_NAME)
-                .collect()
-        },
+        RepoKey::Project,
+        JudgedCheckout::here(project_rel_path(&cwd_project.name), cwd_project_dir),
+        Counting::Where(&|edit| edit.is_tracked() && edit.path != LockFile::FILE_NAME),
         report,
         drifted,
-    );
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -6794,12 +6710,23 @@ struct RepoRelation {
 struct LockClassification {
     relations: Vec<RepoRelation>,
     unresolvable: Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
-    /// Checkouts that did not open, and why: nothing says where they stand.
-    unopened: Vec<(RepoPath, String)>,
+    /// Checkouts that did not open: nothing says where they stand.
+    unopened: Vec<(RepoPath, crate::manifest::VcsType)>,
+}
+
+impl LockClassification {
+    /// Fails with why the first checkout under `root` that did not open does
+    /// not.
+    fn refuse_unopened(&self, views: &crate::views::Views, root: &Path) -> anyhow::Result<()> {
+        for (repo, vcs_type) in &self.unopened {
+            views.handle(&*vcs_for(*vcs_type), &root.join(repo.as_path()))?;
+        }
+        Ok(())
+    }
 }
 
 /// `unresolvable` less the entries of the checkouts under `root` that did not
-/// open, whose pins were not looked for, and each of those with why.
+/// open, whose pins were not looked for, and those checkouts.
 #[allow(clippy::type_complexity)]
 fn apart_from_unopened(
     views: &crate::views::Views,
@@ -6807,20 +6734,17 @@ fn apart_from_unopened(
     unresolvable: Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
 ) -> (
     Vec<(RepoPath, CommitId, crate::manifest::VcsType)>,
-    Vec<(RepoPath, String)>,
+    Vec<(RepoPath, crate::manifest::VcsType)>,
 ) {
-    let mut unopened = Vec::new();
-    let looked_for = unresolvable
+    let (looked_for, unopened): (Vec<_>, Vec<_>) =
+        unresolvable.into_iter().partition(|(repo, _, vcs_type)| {
+            views
+                .handle(&*vcs_for(*vcs_type), &root.join(repo.as_path()))
+                .is_ok()
+        });
+    let unopened = unopened
         .into_iter()
-        .filter(|(repo, _, vcs_type)| {
-            match views.handle(&*vcs_for(*vcs_type), &root.join(repo.as_path())) {
-                Ok(_) => true,
-                Err(e) => {
-                    unopened.push((repo.clone(), format!("{e:#}")));
-                    false
-                }
-            }
-        })
+        .map(|(repo, _, vcs_type)| (repo, vcs_type))
         .collect();
     (looked_for, unopened)
 }
@@ -6849,8 +6773,11 @@ fn classify_lock_relations(
         if !repo_abs.exists() || unopened.iter().any(|(path, _)| path == repo_path) {
             continue;
         }
-        if let Err(e) = views.handle(&*vcs, &repo_abs) {
-            unopened.push((repo_path.clone(), format!("{e:#}")));
+        if views
+            .handle(&*vcs, &repo_abs)
+            .is_err_and(|e| !e.is_marked_bare())
+        {
+            unopened.push((repo_path.clone(), entry.vcs_type));
             continue;
         }
         let tip = views.head(&*vcs, &repo_abs).ok();
@@ -6895,9 +6822,10 @@ pub(crate) fn hold_on_drift(
         return Ok(());
     }
     let mut report = Report::default();
-    if let Some(stopped) = views.mid_op(vcs, dir) {
+    let view = views.checkout(vcs, dir)?;
+    if let Some(stopped) = view.stopped_in_conflict() {
         let (crate::vcs::LeftBehind::At(from) | crate::vcs::LeftBehind::Rewritten(from)) =
-            crate::check::left_behind(vcs, views, dir, &*views.checkout(vcs, dir)?)?
+            crate::uncommitted::left_behind(vcs, views, dir, &view)?
         else {
             return Ok(());
         };
@@ -6905,10 +6833,10 @@ pub(crate) fn hold_on_drift(
             vcs, views, repo, dir, &stopped, &from, role,
         )?);
     }
-    let Some(held) = crate::diagnosis::drift_held(vcs, views, repo, dir) else {
+    let Some(held) = JudgedCheckout::here(repo, dir).held_by_drift(vcs, views)? else {
         return Ok(());
     };
-    report.add(role(held).checkout(dir).judge(vcs));
+    report.add(role(held).judge(vcs));
     report.note(parked_note(verb));
     report.into_result()
 }
@@ -6928,8 +6856,8 @@ pub(crate) fn moved_under_stop(
     let held = State::EditsDriftLeftInPlace
         .of(repo)
         .subject(format!(
-            "its branch moved from {} to {} outside this checkout while the {stopped} here \
-             was in progress, and concluding the {stopped} would record that move's reverse",
+            "its branch moved from {} to {} without its files while the {stopped} here was \
+             in progress, and concluding the {stopped} would record that move's reverse",
             from.short(),
             views.head(vcs, dir)?.id().short()
         ))
@@ -7100,7 +7028,9 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         // Only teach the VCS-native resume when the project repo is actually
         // left mid-op: a non-conflict rebase error leaves no in-flight VCS op.
         let live_conflict = views
-            .mid_op(&*ctx.project_vcs, &ctx.cwd_project_dir)
+            .checkout(&*ctx.project_vcs, &ctx.cwd_project_dir)
+            .ok()
+            .and_then(|view| view.stopped_in_conflict())
             .map(composed_conflict);
         if live_conflict.is_some() {
             return Err(e);
@@ -7164,7 +7094,7 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         let RepoKey::Member(repo_path) = key else {
             continue;
         };
-        if receiving.moves == op_state::Moves::Enters {
+        if receiving.moves == op_state::Moves::Enters || receiving.pinned.is_some() {
             continue;
         }
         let source = &receiving.tip;
@@ -7290,16 +7220,13 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         let conflicts: Vec<ConflictedRepo<'_>> = sync_tasks
             .iter()
             .filter_map(|t| {
-                let view = views.checkout(&*t.vcs, &t.abs).ok();
+                let view = views.checkout(&*t.vcs, &t.abs).ok()?;
                 Some(ConflictedRepo {
                     vcs: t.vcs.as_ref(),
                     checkout: t.abs.clone(),
-                    op: composed_conflict(views.mid_op(&*t.vcs, &t.abs)?),
-                    files: view
-                        .as_ref()
-                        .map(|view| view.unresolved_paths())
-                        .unwrap_or_default(),
-                    interrupted: view.is_some_and(|view| view.interrupted.is_some()),
+                    op: composed_conflict(view.stopped_in_conflict()?),
+                    files: view.unresolved_paths(),
+                    interrupted: view.interrupted.is_some(),
                 })
             })
             .collect();
@@ -7596,7 +7523,7 @@ fn checkout_moved_only_by_this_operation(
     dir: &Path,
 ) -> anyhow::Result<()> {
     let views = &ctx.views;
-    if views.mid_op(vcs, dir).is_some() {
+    if views.checkout(vcs, dir)?.stopped_in_conflict().is_some() {
         return Ok(());
     }
     let key = RepoKey::Member(repo_path.clone());
@@ -8201,12 +8128,16 @@ fn relock_landing(ctx: &OpContext<'_>, manifest: &Manifest) -> anyhow::Result<()
     let mut member_merges: std::collections::BTreeMap<RepoPath, CommitId> =
         std::collections::BTreeMap::new();
     for (path, entry) in manifest.iter_entries() {
-        if !ctx
+        let Some(receiving) = ctx
             .take_in
             .receiving
             .get(&RepoKey::Member(path.clone()))
-            .is_some_and(|r| r.moves != op_state::Moves::Enters)
-        {
+            .filter(|r| r.moves != op_state::Moves::Enters)
+        else {
+            continue;
+        };
+        if let Some(pin) = &receiving.pinned {
+            member_merges.insert(path.clone(), pin.clone());
             continue;
         }
         let checkout = ctx.cwd_workspace_dir.join(path.as_path());
@@ -8486,8 +8417,9 @@ pub(crate) fn journal_relock(
 }
 
 /// Each repo's tip as the landing's relock left it, once the op is past its
-/// relock: each member as the relock read it, and the project at the commit
-/// the relock made, else where the relock found it.
+/// relock: each member as the relock read it, or at the pin the landing moves
+/// its branch to, and the project at the commit the relock made, else where
+/// the relock found it.
 fn converged_tips(
     views: &crate::views::Views,
     record: &op_state::OwnerRecord,
@@ -8510,6 +8442,11 @@ fn converged_tips(
         .into_iter()
         .map(|(path, tip)| (RepoKey::Member(path), tip))
         .collect();
+    for (repo, receiving) in record.take_in.iter().flat_map(|t| &t.receiving) {
+        if let Some(pin) = &receiving.pinned {
+            tips.insert(repo.clone(), pin.clone());
+        }
+    }
     tips.insert(RepoKey::Project, project);
     Some(tips)
 }
@@ -8680,6 +8617,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                             dir: target_repo.clone(),
                             kind: op_state::LinkedKind::Create,
                             done: false,
+                            kept: Vec::new(),
                         },
                     )?
                 }
@@ -8706,7 +8644,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 }) {
                     Ok(born) => {
                         if let Some(step) = &step {
-                            op_state::linked_done(&ctx.owner_workspace_dir, step)?;
+                            op_state::linked_done(&ctx.owner_workspace_dir, step, &[])?;
                         }
                         if let Some(files) = born.files {
                             ctx.handler.record_placement(PlacementOutput::new(
@@ -8888,6 +8826,24 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         report_landing(ctx, taken_in)?;
     }
     report_target_ahead(ctx)?;
+    if let Some(owner) = op_state::read_owner(&ctx.owner_workspace_dir)? {
+        crate::one_run_take::follow(
+            ctx.project_vcs.as_ref(),
+            views,
+            &ctx.cwd_project_dir,
+            &owner,
+            &ctx.cwd_workspace_dir,
+        )?;
+    }
+    crate::one_run_take::landed(
+        ctx.project_vcs.as_ref(),
+        views,
+        &ctx.cwd_project_dir,
+        landing_feature(ctx)?.as_str(),
+        target_branch,
+        cwd_project_tip.id(),
+    )?;
+    settle_takes(ctx, &composed, cwd_project_tip.id())?;
 
     if let (Some((dest_workspace_dir, target_ctx)), Some(dest_project_dir)) =
         (in_checkouts, &ctx.dest_project_dir)
@@ -8928,6 +8884,55 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         switch_primary_to_target(ctx, target_branch)?;
     }
     crate::test_pause::point("landed");
+    Ok(())
+}
+
+/// Settle the feature's takes once `T` holds the landing: let go of each
+/// `--taken-own` named, whose commits have landed as the feature's own; and
+/// where `T` is not the record's target, record on it each repo's commit the
+/// landing left there.
+fn settle_takes(
+    ctx: &OpContext<'_>,
+    composed: &std::collections::BTreeMap<RepoKey, CommitId>,
+    project_tip: &CommitId,
+) -> anyhow::Result<()> {
+    use crate::alignment::took_in_key;
+    use crate::one_run_take as takes;
+    let Some(recorded) = &ctx.take_in.one_run else {
+        return Ok(());
+    };
+    let views = &ctx.views;
+    let project_vcs = ctx.project_vcs.as_ref();
+    let dir = &ctx.cwd_project_dir;
+    let project = &ctx.cwd_project_name;
+    let target = target_name(ctx);
+    let mut settling = takes::Settling {
+        let_go: recorded.stated.own.iter().cloned().collect(),
+        ..takes::Settling::default()
+    };
+    if crate::alignment::recorded_target(project_vcs, views, dir, &recorded.branch)?.as_deref()
+        != Some(target.as_str())
+    {
+        let at = |repo: &RepoKey| match repo {
+            RepoKey::Project => Some(project_tip.clone()),
+            member => composed.get(member).cloned(),
+        };
+        let receiving = ctx.take_in.receiving.iter();
+        settling.gave = Some((
+            target.clone(),
+            receiving
+                .filter_map(|(repo, found)| {
+                    Some((took_in_key(repo, project), (at(repo)?, found.tip.clone())))
+                })
+                .collect(),
+        ));
+    }
+    takes::settle(project_vcs, views, dir, &recorded.branch, settling)?;
+    if ctx.handler.emit_text() {
+        for line in recorded.settled_lines(&target) {
+            outln!("  {line}");
+        }
+    }
     Ok(())
 }
 
@@ -9869,6 +9874,7 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 project,
                 &ctx.cwd_project_dir,
                 landed_into(ctx, project)?,
+                ctx.discard_unlanded,
                 ctx.discard_unpublished,
                 ctx.discard_unrecognized,
                 || release_records(views, ctx),
@@ -10261,6 +10267,7 @@ fn retire_workweave_after_landing(
     project: &crate::manifest::ProjectName,
     cwd_project_dir: &Path,
     landed_into: crate::records::BranchName,
+    discard_unlanded: Option<DiscardUnlandedConsent>,
     discard_unpublished: Option<DiscardUnpublishedConsent>,
     discard_unrecognized: Option<DiscardUnrecognizedConsent>,
     before_delete: impl FnOnce(),
@@ -10273,20 +10280,23 @@ fn retire_workweave_after_landing(
         Manifest::from_path(&manifest_path).context("--retire: failed to reload manifest")?;
 
     // Reuse the shared dirty-path check. Any dirty worktree blocks retire.
-    let mut dirty = crate::workweave::judge_dirty_checkouts(
+    let mut dirty = Report::default();
+    let read = crate::workweave::judge_dirty_checkouts(
         project_vcs,
         views,
         workweave_dir,
         project,
         &manifest,
         None,
-    )?;
+        &mut dirty,
+    )
+    .context("--retire: the landing is done and the workweave was not deleted");
     dirty.note(format!(
-        "--retire: the landing is done and the workweave was not deleted; once these \
-         are clean, `{resume}` re-runs the retire check; or {abort}",
+        "--retire: the landing is done and the workweave was not deleted; {RETIRE_DIRTY_WAY_OUT}, \
+         then `{resume}` re-runs the retire check; or {abort}",
         abort = op_state::ABORT_ROLLS_BACK,
     ));
-    dirty.into_result()?;
+    dirty.into_result_beside(read)?;
 
     before_delete();
     let deletion = crate::workweave::delete_workweave_for_retire(
@@ -10296,6 +10306,7 @@ fn retire_workweave_after_landing(
         workweave_name,
         workweave_dir,
         landed_into,
+        discard_unlanded,
         discard_unpublished,
         discard_unrecognized,
     )
@@ -10362,6 +10373,23 @@ pub(crate) fn clear_for_project_move(
     judged.clear(views)?;
     crate::test_pause::point("cleared");
     Ok(())
+}
+
+/// Put back the takes of other branches for one run that the op's branch held
+/// as it began.
+fn put_back_takes(
+    views: &crate::views::Views,
+    record: &op_state::OwnerRecord,
+    project_dir: &Path,
+) -> anyhow::Result<()> {
+    let Some(recorded) = record
+        .take_in
+        .as_ref()
+        .and_then(|take_in| take_in.one_run.as_ref())
+    else {
+        return Ok(());
+    };
+    crate::one_run_take::put_back(project_vcs().as_ref(), views, project_dir, recorded)
 }
 
 /// Put back each file a journaled clear took out of a checkout and that is
@@ -10952,7 +10980,18 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                 if !views.handle(&*vcs, &repo).is_ok() {
                     continue;
                 }
-                if let Some(stopped) = views.mid_operation(&*vcs, &repo) {
+                let seen = match views.checkout(&*vcs, &repo) {
+                    Ok(seen) => Some(seen),
+                    Err(e) => {
+                        left.push(format!(
+                            "  {}: whether it is left stopped in an operation could not be \
+                             read: {e:#}",
+                            repo.display()
+                        ));
+                        None
+                    }
+                };
+                if let Some(stopped) = seen.and_then(|seen| seen.mid_operation()) {
                     left.push(format!(
                         "  {}: left stopped in a {}; `{}` ends it",
                         repo.display(),
@@ -11056,7 +11095,9 @@ fn project_to_abort(
     let vcs = vcs.as_ref();
     let read = views.handle(vcs, dir).is_ok().then(|| {
         let at_head = views
-            .mid_operation(vcs, dir)
+            .checkout(vcs, dir)
+            .ok()
+            .and_then(|view| view.mid_operation())
             .and_then(|_| views.head(vcs, dir).ok())
             .and_then(|head| {
                 let text = views
@@ -11494,6 +11535,7 @@ fn abort_op(
     // repo refused (foreign tip) or errored, retain op-state so the operator
     // can re-run `rwv abort` after manually reconciling the divergence.
     if tally.clean() {
+        put_back_takes(views, record, &cwd_project_dir)?;
         put_back_cleared(views, record)?;
         let mut released = std::collections::BTreeSet::new();
         for dir in std::iter::once(&workspace_dir).chain(&other_ws_dir) {
@@ -11540,7 +11582,7 @@ fn abort_op(
     if tally.any_failure {
         return Err(crate::untokened!(Tally, "abort completed with failures"));
     }
-    outln!("rwv abort: done: everything the operation moved is back as it was");
+    outln!("rwv abort: done: every repo the operation moved is back as it was");
     Ok(aborted(AbortHow::Restored))
 }
 
@@ -11621,7 +11663,7 @@ fn name_unreached_rebased_backups(
 
 /// The command that shows restore point `name` of the repo `named` names, checked
 /// out at `dir`, from the workspace that holds it.
-fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
+pub(crate) fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
     let depth = Path::new(&named.to_string()).components().count();
     let workspace = dir.ancestors().nth(depth).unwrap_or(dir);
     format!(
@@ -12074,6 +12116,7 @@ fn plan_abort_workspace(
                 RepoOperand::of(&RepoKey::Member(repo_path.clone()), &project.name)
             ));
         }
+        members.take_receiving(record);
     }
     let repos = members
         .0
@@ -12120,7 +12163,10 @@ fn plan_abort_workspace(
             on_target: matches!(side, AbortSide::LandTarget),
         };
         if unmoved_target {
-            let stopped = views.mid_op(&*at.vcs, &abs);
+            let stopped = views
+                .checkout(&*at.vcs, &abs)
+                .ok()
+                .and_then(|view| view.stopped_in_conflict());
             plan.steps.push(AbortStep::LeaveCheckout {
                 at,
                 key: restore_key.clone(),
@@ -12955,11 +13001,12 @@ fn made_holds(
     views: &crate::views::Views,
     dir: &Path,
 ) -> Result<Option<InTheWay>, VcsError> {
-    Ok(if views.mid_op(vcs, dir).is_some() {
+    let view = views.checkout(vcs, dir)?;
+    Ok(if view.stopped_in_conflict().is_some() {
         Some(InTheWay::Unresolved)
     } else if !views.handle(vcs, dir)?.ignored()?.is_empty() {
         Some(InTheWay::Ignored)
-    } else if views.checkout(vcs, dir).map(|view| view.reports_edits())? {
+    } else if view.reports_edits() {
         Some(InTheWay::Edits)
     } else {
         None
@@ -12977,12 +13024,15 @@ fn left_off_its_branch(
     wrote: &CommitId,
     key: &SavepointKey,
 ) -> bool {
-    if views.mid_op(vcs, dir).is_some() {
+    let Ok(view) = views.checkout(vcs, dir) else {
+        return false;
+    };
+    if view.stopped_in_conflict().is_some() {
         return false;
     }
     let on_branch = matches!(
-        views.checkout(vcs, dir).map(|view| view.on.clone()),
-        Ok(crate::vcs::On::Branch { name, tip: Some(_) }) if name.as_str() == branch
+        &view.on,
+        crate::vcs::On::Branch { name, tip: Some(_) } if name.as_str() == branch
     );
     let Ok(head) = views.head(vcs, dir) else {
         return false;
@@ -13121,6 +13171,17 @@ impl OpMembers {
             .and_then(|at| manifest_at_revision(vcs.as_ref(), views, project_dir, &at).ok())
         {
             self.take_manifest(&before);
+        }
+    }
+
+    fn take_receiving(&mut self, record: &op_state::OwnerRecord) {
+        let Some(take_in) = &record.take_in else {
+            return;
+        };
+        for key in take_in.receiving.keys() {
+            if let (RepoKey::Member(path), Some(vcs_type)) = (key, record.backends.get(key)) {
+                self.0.entry(path.clone()).or_insert(*vcs_type);
+            }
         }
     }
 
@@ -13876,6 +13937,7 @@ fn abort_leaving_target(
         print_abort_recovery_options(&tally, "rwv abort --leave-target");
     }
     if tally.clean() {
+        put_back_takes(views, record, &source_project_dir)?;
         drop_reached_rebased_backups(views, source_dir.as_path(), project);
         let mut released = std::collections::BTreeSet::new();
         for dir in std::iter::once(source_dir.as_path())
@@ -15214,17 +15276,13 @@ fn ff_advance_repo(
         });
     }
 
-    let mut parked = Report::default();
-    judge_edits_in(
-        vcs,
-        views,
-        &label,
-        target_repo,
-        Vec::new(),
-        None,
-        &mut parked,
-    );
-    parked.into_result()?;
+    let at = JudgedCheckout::here(&label, target_repo);
+    let refuse = |held: Option<crate::diagnosis::Judging>| {
+        let mut report = Report::default();
+        report.extend(held.map(|held| held.judge(vcs)));
+        report.into_result()
+    };
+    refuse(at.held_by_operation(vcs, views)?)?;
 
     // Landing must name the ref it lands on. `merge --ff-only` against a
     // detached HEAD moves HEAD alone and reports success, leaving the work on
@@ -15281,10 +15339,7 @@ fn ff_advance_repo(
     // doesn't: a fast-forward only clobbers an untracked path that collides
     // with one the incoming tree writes, and `views.bring_to` below
     // catches that collision natively and re-mints it as a named refusal.
-    let tracked = tracked_dirt(vcs, views, &label, target_repo)?;
-    let mut edits = Report::default();
-    judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
-    edits.into_result()?;
+    refuse(at.held_by_edits(vcs, views, Counting::Tracked)?)?;
 
     let target_store = views.store_handle(vcs, target_repo)?;
     views
@@ -15333,10 +15388,7 @@ fn ff_advance_repo(
     );
     crate::test_pause::point("target-fast-forwarded");
     if let Err(VcsError::Refused { .. }) = &advanced {
-        let tracked = tracked_dirt(vcs, views, &label, target_repo)?;
-        let mut edits = Report::default();
-        judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
-        edits.into_result()?;
+        refuse(at.read(vcs, views, Counting::Tracked)?.held(vcs, views)?)?;
     }
     if let Err(e) = advanced {
         if let (VcsError::Refused { repo, .. }, Some(paths)) = (&e, e.in_the_way()) {
@@ -15469,6 +15521,7 @@ mod tests {
             dir: dir.clone(),
             kind: op_state::LinkedKind::Create,
             done: false,
+            kept: Vec::new(),
         }));
         let removals = |record: &crate::op_state::OwnerRecord| {
             let mut plan = AbortPlan { steps: Vec::new() };
@@ -17690,7 +17743,10 @@ mod tests {
             "an authored conflict must stop the replay whatever the policy"
         );
         assert_eq!(
-            crate::views::Views::new().mid_op(&*git_vcs(), &repo),
+            crate::views::Views::new()
+                .checkout(&*git_vcs(), &repo)
+                .unwrap()
+                .stopped_in_conflict(),
             Some(ConflictOp::Rebase),
             "the replay must be left resumable"
         );
@@ -17712,7 +17768,9 @@ mod tests {
 
         assert!(
             crate::views::Views::new()
-                .mid_op(&*git_vcs(), &repo)
+                .checkout(&*git_vcs(), &repo)
+                .unwrap()
+                .stopped_in_conflict()
                 .is_none(),
             "the replay must be complete after a successful resume"
         );

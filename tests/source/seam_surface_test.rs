@@ -45,6 +45,13 @@ const SEAM: &[Trait] = &[
             ),
             ("clone_repo", Extra("the designed clone, by the name it was built under")),
             (
+                "mend_marked_bare",
+                Extra(
+                    "the repair of a clone `open` refuses as marked bare, which no handle \
+                     exists to make",
+                ),
+            ),
+            (
                 "has_commit_identity",
                 Extra(
                     "the VCS's settings, read before the repository a verb commits in exists, \
@@ -74,6 +81,10 @@ const SEAM: &[Trait] = &[
             ("record", Designed),
             ("release", Designed),
             ("fetch", Designed),
+            (
+                "take_tags",
+                Extra("the tag half of a fetch: moves the tags core judged no live lock pins"),
+            ),
             ("take_from", Designed),
             ("push", Designed),
             ("add_remote", Designed),

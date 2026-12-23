@@ -10,7 +10,8 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
-    member_move, migrate, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
+    member_move, migrate, one_run, partial_abort, restore, seats, threaded, trash, update,
+    workweave_delete,
 };
 
 const USAGE: &str = "usage:
@@ -79,6 +80,12 @@ const USAGE: &str = "usage:
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
+  rwv-model one-run [--steps N] [--mut-no-take] [--mut-take-as-took-in]
+                  [--mut-stamp-unchecked] [--mut-carry-unlanded]
+                  [--mut-landed-keeps-nothing] [--mut-own-carries-past]
+                  [--mut-no-give] [--mut-own-replay-not-followed] [--mut-x-replay-not-followed]
+                  [--mut-give-survives-abort] [--mut-every-pin-bounds] [--mut-tip-over-give]
+                  [--mut-own-forgotten] [COMMON]
   rwv-model housekeep [--moves N] [--kills N] [--mut-no-compare] [--mut-records-not-compared]
                   [--mut-fails-the-verb] [COMMON]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
@@ -661,6 +668,28 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("housekeep {cfg:?}");
             explore(&housekeep::HousekeepModel { cfg }, &limits)
         }
+        Some("one-run") => {
+            let cfg = one_run::Cfg {
+                steps: a.num("--steps", 6)? as u8,
+                mutants: one_run::Mutants {
+                    no_take: a.has("--mut-no-take"),
+                    take_as_took_in: a.has("--mut-take-as-took-in"),
+                    stamp_unchecked: a.has("--mut-stamp-unchecked"),
+                    carry_unlanded: a.has("--mut-carry-unlanded"),
+                    landed_keeps_nothing: a.has("--mut-landed-keeps-nothing"),
+                    own_carries_past: a.has("--mut-own-carries-past"),
+                    no_give: a.has("--mut-no-give"),
+                    own_replay_not_followed: a.has("--mut-own-replay-not-followed"),
+                    x_replay_not_followed: a.has("--mut-x-replay-not-followed"),
+                    give_survives_abort: a.has("--mut-give-survives-abort"),
+                    every_pin_bounds: a.has("--mut-every-pin-bounds"),
+                    own_forgotten: a.has("--mut-own-forgotten"),
+                    tip_over_give: a.has("--mut-tip-over-give"),
+                },
+            };
+            println!("one-run {cfg:?}");
+            explore(&one_run::OneRunModel { cfg }, &limits)
+        }
         Some("seats") => {
             let cfg = seats::Cfg {
                 compare: !a.has("--no-compare"),
@@ -879,6 +908,21 @@ const RELEASE: &[&str] = &[
     "checkouts remove --consent --mut-no-group-rule --edits 3 --commits 2 --concurrent --kills 4 --check-reduction",
     "checkouts remove --consent --mut-no-keep-first --edits 3 --commits 2 --concurrent --kills 4 --check-reduction",
     "seats --ops 8 --max-states 30000000",
+    "one-run --steps 9",
+    "one-run --steps 7 --check-reduction",
+    "one-run --steps 6 --mut-no-take --expect WRONG-WRITE",
+    "one-run --steps 6 --mut-take-as-took-in --expect RECORD-UNTRUTHFUL",
+    "one-run --steps 6 --mut-stamp-unchecked --expect LOSS",
+    "one-run --steps 6 --mut-carry-unlanded --expect LOSS",
+    "one-run --steps 6 --mut-landed-keeps-nothing --expect LOSS",
+    "one-run --steps 6 --mut-own-carries-past --expect LOSS",
+    "one-run --steps 6 --mut-no-give --expect WRONG-WRITE",
+    "one-run --steps 7 --mut-own-replay-not-followed --expect WRONG-WRITE",
+    "one-run --steps 6 --mut-x-replay-not-followed --expect WRONG-WRITE",
+    "one-run --steps 6 --mut-give-survives-abort --expect LOSS",
+    "one-run --steps 6 --mut-every-pin-bounds --expect LOSS",
+    "one-run --steps 7 --mut-own-forgotten --expect LOSS",
+    "one-run --steps 7 --mut-tip-over-give --expect LOSS",
     "restore whole --edits 1 --moves 1 --kills 1",
     "restore whole-detached --edits 1 --moves 1 --kills 1",
     "restore merge --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
@@ -1143,6 +1187,7 @@ const SMOKE: &[&str] = &[
     "restore whole --edits 1 --init0 30 --init1 51 --concurrent",
     "integrate replay --repos 2 --picks 1 --kills 1 --hand 1",
     "seats --ops 2",
+    "one-run --steps 5",
     "hold --hook-job",
     "threaded --ops 2",
     "birth --kills 2",

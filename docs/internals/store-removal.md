@@ -120,7 +120,7 @@ way to remove it.
 ## What it does not judge
 
 - Edits in the working tree: the checkout's view is read beside it, which refuses
-  with its own state (`dirty_beside_drift`), with the store variant of the
+  with its own state (`JudgedCheckout::held_by_edits_alone`), with the store variant of the
   choices where the removal removes a store.
 - Whether a branch's commits are landed. That is the deletion rule
   (`src/deletion.rs`), which judges branches, not stores.

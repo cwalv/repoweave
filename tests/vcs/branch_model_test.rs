@@ -320,12 +320,17 @@ fn mid_operation_sees_a_bisect_that_mid_op_cannot() {
     common::git_in(repo.path(), &["bisect", "good", base.id().as_str()]);
 
     assert_eq!(
-        repoweave::views::Views::new().mid_operation(&*git_vcs(), repo.path()),
+        repoweave::views::Views::new()
+            .checkout(&*git_vcs(), repo.path())
+            .unwrap()
+            .mid_operation(),
         Some(MidOperation::Bisect)
     );
     assert!(
         repoweave::views::Views::new()
-            .mid_op(&*git_vcs(), repo.path())
+            .checkout(&*git_vcs(), repo.path())
+            .unwrap()
+            .stopped_in_conflict()
             .is_none(),
         "a bisect has no conflict-resume path, so it is not a ConflictOp — \
          which is exactly why the precondition needs its own accessor"
@@ -336,7 +341,10 @@ fn mid_operation_sees_a_bisect_that_mid_op_cannot() {
 fn mid_operation_is_none_in_a_clean_repo() {
     let repo = repo_with_commit();
     assert_eq!(
-        repoweave::views::Views::new().mid_operation(&*git_vcs(), repo.path()),
+        repoweave::views::Views::new()
+            .checkout(&*git_vcs(), repo.path())
+            .unwrap()
+            .mid_operation(),
         None
     );
 }

@@ -96,6 +96,14 @@ pub fn commit() -> repoweave::vcs::CommitId {
     repoweave::vcs::CommitId::parse(&sha()).unwrap()
 }
 
+pub fn moved_under() -> repoweave::uncommitted::MovedUnder {
+    repoweave::uncommitted::MovedUnder {
+        from: repoweave::vcs::CommitId::parse(&"b".repeat(40)).unwrap(),
+        to: commit(),
+        ahead: 3,
+    }
+}
+
 pub fn rev() -> ResolvedRevisionId {
     ResolvedRevisionId::from_canonical(commit(), None)
 }
@@ -164,6 +172,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         },
         CheckViolation::LockMergeDriverUnreadable { .. } => "lock-merge-driver-unreadable".into(),
         CheckViolation::HeadUnreadable { .. } => "head-unreadable".into(),
+        CheckViolation::MarkedBare { .. } => "marked-bare".into(),
         CheckViolation::ProjectsDirUnreadable { .. } => "projects-dir-unreadable".into(),
         CheckViolation::ProjectlessDir { .. } => "projectless-dir".into(),
         CheckViolation::AbandonedTrash { .. } => "abandoned-trash".into(),
@@ -468,21 +477,25 @@ pub fn corpus() -> Vec<CheckViolation> {
             workweave: Some(workweave()),
             repo: repo(),
             kind: RecordDriftKind::SafeToFix,
+            moved: Some(moved_under()),
         },
         CheckViolation::RecordDrift {
             workweave: None,
             repo: repo(),
             kind: RecordDriftKind::LiveRecorded,
+            moved: None,
         },
         CheckViolation::WorkingTreeDrift {
             workweave: Some(workweave()),
             repo: repo(),
             kind: WorkingTreeDriftKind::SafeToFix,
+            moved: Some(moved_under()),
         },
         CheckViolation::WorkingTreeDrift {
             workweave: None,
             repo: repo(),
             kind: WorkingTreeDriftKind::LiveEdits,
+            moved: None,
         },
         CheckViolation::MissingLockMergeDriver {
             project: project(),
@@ -499,6 +512,10 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::HeadUnreadable {
             repo: repo(),
             error: "not a git repository".into(),
+        },
+        CheckViolation::MarkedBare {
+            repo: repoweave::manifest::RepoKey::Member(repo()),
+            clone: path("/ws/github/acme/lib"),
         },
         CheckViolation::ProjectsDirUnreadable {
             path: path("/ws/projects"),

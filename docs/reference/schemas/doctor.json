@@ -355,6 +355,11 @@
         }
       ]
     },
+    "CommitId": {
+      "description": "A full commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository.",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
     "DeadOpLeaseKind": {
       "description": "Discriminator for `CheckViolation::DeadOpLease` findings. Both shapes share the same `--fix` disposition (safe to remove the lease file) but name distinct root causes so the human-facing message can be specific.",
       "oneOf": [
@@ -692,6 +697,39 @@
           ]
         }
       ]
+    },
+    "MovedUnder": {
+      "description": "How a checkout's branch moved without its files: forward from `from`, which its files still hold, to `to`, by `ahead` commits.",
+      "type": "object",
+      "required": [
+        "ahead",
+        "from",
+        "to"
+      ],
+      "properties": {
+        "ahead": {
+          "description": "How many commits `to` is ahead of `from`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0.0
+        },
+        "from": {
+          "description": "The commit the branch moved from, which the files still hold.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CommitId"
+            }
+          ]
+        },
+        "to": {
+          "description": "The commit the branch moved to.",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CommitId"
+            }
+          ]
+        }
+      }
     },
     "OpOfWrite": {
       "description": "The operation a step of which an interrupted linked write is.",
@@ -1670,6 +1708,17 @@
                 "record-drift"
               ]
             },
+            "moved": {
+              "description": "Where the checkout's branch moved without its files; `null` when it did not.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/MovedUnder"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "path": {
               "type": "string"
             },
@@ -1701,6 +1750,17 @@
               "type": "string",
               "enum": [
                 "working-tree-drift"
+              ]
+            },
+            "moved": {
+              "description": "Where the checkout's branch moved without its files; `null` when it did not.",
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/MovedUnder"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "path": {
@@ -1781,6 +1841,28 @@
               "type": "string",
               "enum": [
                 "head-unreadable"
+              ]
+            },
+            "path": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "kind",
+            "path"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "marked-bare"
               ]
             },
             "path": {

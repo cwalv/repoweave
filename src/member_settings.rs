@@ -6,6 +6,7 @@ use crate::activate::ActivateOptions;
 use crate::add_remove::{find_project, settle_manifest};
 use crate::manifest::{Manifest, RepoPath, Role, SubmoduleRecursion};
 use crate::refusal::RefusalKind;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::vcs_for;
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
@@ -72,7 +73,7 @@ pub fn run_set_role(
 ) -> anyhow::Result<()> {
     let (project, project_dir) = find_project(ctx)?;
     let views = &crate::views::Views::new();
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let repo_path = RepoPath::new(repo)?;
     let mut manifest = Manifest::from_path(&manifest_path)
@@ -92,26 +93,12 @@ pub fn run_set_role(
     let member = ctx.active_path().join(repo_path.as_path());
     let checked_out = !member.is_symlink() && views.handle(vcs.as_ref(), &member).is_ok();
     if role == Role::Reference && checked_out {
-        let dirty = views
-            .checkout(vcs.as_ref(), &member)
-            .map(|view| view.tracked_paths())
+        let held = JudgedCheckout::here(&repo_path, &member)
+            .held_by_edits_alone(vcs.as_ref(), views, Counting::Tracked)
             .with_context(|| format!("failed to read the status of '{repo_path}'"))?;
-        if let Some(judging) = (!dirty.is_empty())
-            .then(|| {
-                crate::diagnosis::dirty_beside_drift(
-                    vcs.as_ref(),
-                    views,
-                    &repo_path,
-                    &member,
-                    dirty,
-                )
-            })
-            .flatten()
-        {
-            let mut report = crate::diagnosis::Report::default();
-            report.add(judging.checkout(&member).judge(vcs.as_ref()));
-            report.into_result()?;
-        }
+        let mut report = crate::diagnosis::Report::default();
+        report.extend(held.map(|held| held.judge(vcs.as_ref())));
+        report.into_result()?;
     }
 
     if was == role {
@@ -201,7 +188,7 @@ pub fn run_set_recurse_submodules(
 ) -> anyhow::Result<()> {
     let (project, project_dir) = find_project(ctx)?;
     let views = &crate::views::Views::new();
-    crate::diagnosis::settle_project_drift(views, &project, &project_dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
     let manifest_path = project_dir.join(Manifest::FILE_NAME);
     let repo_path = RepoPath::new(repo)?;
     let mut manifest = Manifest::from_path(&manifest_path)

@@ -184,11 +184,11 @@ fn an_operation_record_with_no_schema_prints_the_discard_line_and_the_verbs_refu
     assert!(migrate(&w.root).status.success());
 }
 
-/// Each schema an earlier release wrote a record in, 9 the one 0.27 wrote, is
-/// the same choice as a record with none.
+/// Each schema an earlier release wrote a record in is the same choice as a
+/// record with none.
 #[test]
 fn an_operation_record_in_an_earlier_releases_schema_is_the_same_choice() {
-    for schema in [8, 9] {
+    for schema in [8, 9, 10] {
         let w = weave();
         let record = w.seat.join(".rwv-op");
         let held = old_record("1779769917405921588").replacen(
@@ -219,6 +219,125 @@ fn an_operation_record_in_an_earlier_releases_schema_is_the_same_choice() {
         );
         assert!(record.exists());
     }
+}
+
+/// The record and lease rwv 0.28.1 left where `rwv land --retire` stopped on a
+/// conflict, the paths and commit ids aside.
+const STOPPED_LAND_0_28_1: &str = r#"{
+  "schema": 10,
+  "release": "0.28.1",
+  "id": "1798001637085033745",
+  "verb": "land",
+  "history": null,
+  "project": "web",
+  "source": "SEAT",
+  "target": "ROOT",
+  "retire": true,
+  "phase": "replay",
+  "backends": {
+    "(project)": "git"
+  },
+  "started_at": "2026-12-23T04:53:57Z",
+  "take_in": {
+    "merge_upstream": false,
+    "reset_to_upstream": [],
+    "roles": [],
+    "repos": [],
+    "dirty": false,
+    "commit": false,
+    "message": null,
+    "no_materialize": false,
+    "upstream_tips": {},
+    "sync_from": {
+      "kind": "target",
+      "branch": "main"
+    },
+    "reset_to_target": [],
+    "source_tip": "02e40c40884a4e096d2545af82227d923b3b9aeb",
+    "allow_member_change": [],
+    "receiving": {
+      "(project)": {
+        "branch": "main",
+        "tip": "deceed49e7504b36cccabd05bf4f2b2cfc48d931",
+        "moves": "in-checkout"
+      }
+    },
+    "realigned": [],
+    "left_behind": [],
+    "planned_reports": [],
+    "steps": [
+      {
+        "n": 0,
+        "intent": {
+          "replay": {
+            "repo": "(project)",
+            "branch": "web--w",
+            "base": "deceed49e7504b36cccabd05bf4f2b2cfc48d931",
+            "from": "02e40c40884a4e096d2545af82227d923b3b9aeb",
+            "onto": "deceed49e7504b36cccabd05bf4f2b2cfc48d931"
+          }
+        }
+      }
+    ],
+    "next_step": 1,
+    "pick": null,
+    "merged": [],
+    "abort_begun": false,
+    "retire_stopped": false,
+    "take_as_finished_consent": false
+  }
+}"#;
+
+const STOPPED_LEASE_0_28_1: &str = r#"{
+  "schema": 1,
+  "release": "0.28.1",
+  "id": "1798001637085033745",
+  "owner": "SEAT",
+  "created_at": "2026-12-23T04:53:57Z"
+}"#;
+
+#[test]
+fn a_land_rwv_0_28_1_left_stopped_is_the_same_choice_from_both_its_workspaces() {
+    let w = weave();
+    let record = w.seat.join(".rwv-op");
+    let lease = w.root.join(".rwv-op-lease");
+    let spelled = |text: &str| {
+        text.replace("SEAT", &common::json_escaped(&w.seat))
+            .replace("ROOT", &common::json_escaped(&w.root))
+    };
+    std::fs::write(&record, spelled(STOPPED_LAND_0_28_1)).unwrap();
+    std::fs::write(&lease, spelled(STOPPED_LEASE_0_28_1)).unwrap();
+
+    for held in [&w.seat, &w.root] {
+        let refused = rwv_at(held, &["abort"]);
+        let text = said(&refused);
+        assert!(
+            !refused.status.success()
+                && text.contains("unmigrated op-record-schema")
+                && text.contains("rwv doctor --migrate"),
+            "{}: {text}",
+            held.display()
+        );
+    }
+
+    let out = migrate(&w.root);
+    let text = said(&out);
+    let discard = format!(
+        "rwv -C {} abort --discard-unreadable-record",
+        repoweave::path_spelling::command_word(&w.seat)
+    );
+    assert!(
+        !out.status.success()
+            && text.contains("[choice] op-record-schema")
+            && text.contains(&discard),
+        "{text}"
+    );
+
+    let ran = common::run_advised(&discard, &w.root);
+    assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+    assert!(!record.exists() && !lease.exists(), "{}", said(&ran));
+    let again = migrate(&w.root);
+    assert!(again.status.success(), "{}", said(&again));
 }
 
 #[test]

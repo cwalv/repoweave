@@ -1,4 +1,4 @@
-use super::{git_command, newest_head_log_entry, Absent, GitVcs};
+use super::{git_command, head_log_newest_first, Absent, GitVcs};
 use crate::vcs::{
     Busy, BusyBy, CheckoutView, CommitId, ConflictKind, Edit, EditKind, NotCompared, On, Operation,
     RawRefName, Standing, Stopped, StoppedKind, Unknown, VcsError,
@@ -565,10 +565,7 @@ fn standing(
     else {
         return Ok(Standing::Current { recorded: true });
     };
-    let newest = match reftable {
-        true => newest_head_log_entry(at.dir)?,
-        false => newest_logged(&at.private_dir.join("logs").join("HEAD")),
-    };
+    let newest = files_last_brought_to(at, reftable, on)?;
     let merging = matches!(stopped, Some(s) if s.kind == StoppedKind::Merge);
     let recorded = match newest {
         Some(newest) => Some(newest),
@@ -616,21 +613,75 @@ pub(super) fn files_stand_at_head(at: &Layout) -> Result<bool, VcsError> {
     else {
         return Ok(true);
     };
-    let newest = match at.common_dir.join("reftable").is_dir() {
-        true => newest_head_log_entry(at.dir)?,
-        false => newest_logged(&at.private_dir.join("logs").join("HEAD")),
-    };
+    let newest = files_last_brought_to(at, at.common_dir.join("reftable").is_dir(), &on)?;
     Ok(newest.as_ref() == Some(head))
 }
 
-/// An entry whose new id is all zeros records the ref's removal, not a
-/// commit the files were brought to, so it is passed over as `log -g` does.
-fn newest_logged(log: &Path) -> Option<CommitId> {
-    let text = std::fs::read_to_string(log).ok()?;
+/// One entry of a checkout's `HEAD` log: the commit it moved from (`None`
+/// where it names none or the log does not say), the commit it moved to
+/// (`None` where it records the ref's removal), and whether git recorded it
+/// with no message.
+pub(crate) struct HeadLogged {
+    pub from: Option<CommitId>,
+    pub to: Option<CommitId>,
+    pub bare: bool,
+}
+
+/// The commit the files were last brought to, by the checkout's `HEAD` log.
+fn files_last_brought_to(
+    at: &Layout,
+    reftable: bool,
+    on: &On,
+) -> Result<Option<CommitId>, VcsError> {
+    let attached = matches!(on, On::Branch { .. });
+    let entries = match reftable {
+        true => head_log_newest_first(at.dir, attached)?,
+        false => logged_newest_first(&at.private_dir.join("logs").join("HEAD")),
+    };
+    Ok(brought_to_by(entries, attached))
+}
+
+/// The commit the files were last brought to, by the entries of the
+/// checkout's `HEAD` log, newest first. An entry recording the ref's removal is passed over,
+/// as `log -g` does. On a branch, an entry with no message that moves from a
+/// commit is passed over too, and the files stand where it moved from: git's
+/// own commands write a message with every move they make, so such an entry
+/// is a bare ref write made in this checkout (`git update-ref` or
+/// `git symbolic-ref` with no `-m`), which writes no file.
+pub(crate) fn brought_to_by(entries: Vec<HeadLogged>, attached: bool) -> Option<CommitId> {
+    let mut stood = None;
+    for entry in entries {
+        let Some(to) = entry.to else {
+            continue;
+        };
+        match (attached && entry.bare, entry.from) {
+            (true, Some(from)) => stood = Some(from),
+            _ => return Some(to),
+        }
+    }
+    stood
+}
+
+pub(crate) fn logged_newest_first(log: &Path) -> Vec<HeadLogged> {
+    let Ok(text) = std::fs::read_to_string(log) else {
+        return Vec::new();
+    };
+    let named = |id: CommitId| Some(id).filter(|id| !id.as_str().bytes().all(|b| b == b'0'));
     text.lines()
         .rev()
-        .filter_map(|line| CommitId::parse(line.split(' ').nth(1)?).ok())
-        .find(|id| !id.as_str().bytes().all(|b| b == b'0'))
+        .filter_map(|line| {
+            let (values, message) = line.split_once('\t').unwrap_or((line, ""));
+            let mut ids = values.split(' ').map(CommitId::parse);
+            let (Some(Ok(from)), Some(Ok(to))) = (ids.next(), ids.next()) else {
+                return None;
+            };
+            Some(HeadLogged {
+                from: named(from),
+                to: named(to),
+                bare: message.is_empty(),
+            })
+        })
+        .collect()
 }
 
 fn recording_off(dir: &Path) -> Result<bool, VcsError> {
@@ -1021,6 +1072,82 @@ mod tests {
             view(&linked).standing,
             Standing::Unknown(Unknown::RecordingOff)
         );
+    }
+
+    /// A repository on `storage` holding `main` at `base` and two commits
+    /// beyond it on `side`, made and left without moving `main`'s files.
+    fn with_side_branch(root: &Path, storage: &[&str]) -> (PathBuf, crate::vcs::CommitId) {
+        let dir = root.join("repo");
+        std::fs::create_dir(&dir).unwrap();
+        git(
+            &dir,
+            &[&["init", "-q", "--initial-branch=main"][..], storage].concat(),
+        );
+        std::fs::write(dir.join("a.txt"), "base\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-q", "-m", "base"]);
+        let base = crate::vcs::CommitId::parse(&git(&dir, &["rev-parse", "HEAD"])).unwrap();
+        git(&dir, &["switch", "-q", "-c", "side"]);
+        for content in ["side one\n", "side two\n"] {
+            std::fs::write(dir.join("a.txt"), content).unwrap();
+            std::fs::write(dir.join("b.txt"), content).unwrap();
+            git(&dir, &["add", "."]);
+            git(&dir, &["commit", "-q", "-m", content.trim()]);
+        }
+        git(&dir, &["switch", "-q", "main"]);
+        (dir, base)
+    }
+
+    #[test]
+    fn a_bare_ref_write_run_in_the_checkout_leaves_its_files_where_they_stood() {
+        for storage in super::super::ref_storages() {
+            let tmp = crate::tempdir().unwrap();
+            let (dir, base) = with_side_branch(tmp.path(), storage);
+            git(&dir, &["update-ref", "refs/heads/main", "side~1"]);
+            git(&dir, &["update-ref", "refs/heads/main", "side"]);
+            assert_eq!(
+                view(&dir).standing,
+                Standing::Behind {
+                    files_at: base.clone()
+                },
+                "{storage:?}"
+            );
+            assert!(!GitVcs.open(&dir).unwrap().files_stand_at_head().unwrap());
+
+            git(
+                &dir,
+                &["update-ref", "-m", "by hand", "refs/heads/main", "side"],
+            );
+            assert_eq!(
+                view(&dir).standing,
+                Standing::Current { recorded: true },
+                "{storage:?}: an entry with a message is the checkout's own move"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bare_symbolic_ref_write_leaves_the_files_on_the_branch_it_left() {
+        let tmp = crate::tempdir().unwrap();
+        let (dir, base) = with_side_branch(tmp.path(), &[]);
+        git(&dir, &["symbolic-ref", "HEAD", "refs/heads/side"]);
+        assert_eq!(view(&dir).standing, Standing::Behind { files_at: base });
+    }
+
+    #[test]
+    fn a_bare_entry_that_names_no_earlier_commit_or_moves_a_detached_head_is_not_behind() {
+        let tmp = crate::tempdir().unwrap();
+        let (dir, _) = with_side_branch(tmp.path(), &[]);
+        let linked = tmp.path().join("linked");
+        git(
+            &dir,
+            &["worktree", "add", "-q", linked.to_str().unwrap(), "side"],
+        );
+        assert_eq!(view(&linked).standing, Standing::Current { recorded: true });
+
+        git(&dir, &["switch", "-q", "--detach"]);
+        git(&dir, &["update-ref", "--no-deref", "HEAD", "side~1"]);
+        assert_eq!(view(&dir).standing, Standing::Current { recorded: true });
     }
 
     fn record_set_back(dir: &Path, body: super::super::checkout_record::RecordBody) {

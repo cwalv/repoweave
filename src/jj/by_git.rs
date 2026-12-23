@@ -6,7 +6,7 @@ use crate::fetch_claim::FetchClaim;
 use crate::git::shared::running_git::{self, GitVcs};
 use crate::registry::CloneUrl;
 use crate::vcs::{
-    Action, CloneCheckout, CommitId, CommitIn, Effect, Identity, PruningFetch, Publish,
+    Action, CloneCheckout, CommitId, CommitIn, Effect, Identity, MovedTag, PruningFetch, Publish,
     RecordsPublish, RegistrationRepair, RemoteHandle, Repaired, ResolvedRevisionId, Spelling,
     Store, StoreOps, Superseded, Vcs as _, VcsError,
 };
@@ -52,6 +52,14 @@ pub(super) fn fetch(
     superseded: Superseded,
 ) -> Result<(PruningFetch, Effect), VcsError> {
     running_git::fetch_pruning(at, only, superseded)
+}
+
+pub(super) fn take_tags(
+    at: &Path,
+    _claim: &FetchClaim,
+    tags: &[MovedTag],
+) -> Result<Effect, VcsError> {
+    running_git::take_tags(at, tags)
 }
 
 pub(super) fn push(at: &Path, publish: Publish) -> Result<Effect, VcsError> {

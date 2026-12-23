@@ -274,6 +274,7 @@ fn walk(
                 from: None,
                 target: None,
                 reset_to_target: Vec::new(),
+                stated: crate::one_run_take::Stated::default(),
                 history: None,
                 jobs,
             });

@@ -77,7 +77,46 @@ beyond the base onto the receiving tip (`Act::Carry`, journaled as a
 `Rebasing` whose `base` is that base, its range recorded in the op's
 `carried_from`). The base is the workspace state's `took_in` entry for the
 member where that commit is off the receiving tip, written by `workweave
-create` and at each sync's end, and the lineage base otherwise. Pins this clone lacks do not decide the base; they are kept in
+create` and at each sync's end, and the lineage base otherwise.
+
+A branch's takes of others for one run (`src/one_run_take.rs`) bound its work
+the same way. A commit it took in of another branch (`Take::tips`), reached by
+the work and lacked by the receiving tip, is a base where that branch landed
+there, by a stamp the landing left whose project tip the receiving tip still
+holds or by `--taken-landed`; otherwise the repo refuses (`pin` taken for one
+run). A stamp stands while a later landing holds it, so an abort of the later
+one leaves the earlier true, and a take made after a stamp clears it, since the
+stamped landing may not hold what the take names.
+
+What it landed into another branch (`Take::given`) is judged by the commits
+alone, repo by repo: a commit the branch made is left behind only where the
+receiving tip's content came from it. Each landing's work is a set, the commit
+as the landing left it and every commit a replay or a dependent's carry made of
+one of them, on any branch, which `one_run_take::follow` adds from the
+operation's own rebasings before it ends. The work bounds where the receiving
+tip holds a member of the set, and is otherwise the branch's own, which moves
+with a line saying so (`Reading::moves_as_own`). An aborted replay's commits are
+reached by no branch, so the set needs no undoing. A taken tip that holds such
+own work is no base either.
+
+The other branch's lock pinned that work, and its landing brings the pin into
+the target's history, where the lineage rule would read it as a base the target
+rewrote. `Reading::own_beside` names the commits that are the branch's own, and
+`PinHistory::less` leaves them out for that member. Below that work a pin still
+bounds: each landing's work keeps the tip the landing found, and what the
+branch's other takes were put on, as `Work::onto`, and a commit taken in keeps
+its base by the record's target's pins as they stood (`Take::bases`). What those
+reach is no work of the branch's, and a target that rewrites it leaves it
+behind. Work stated `--taken-own`
+stays in `Take::own` for that reason alone, until the target holds it.
+Only a repo integrated by a rebase whose own commits hold no merge is carried
+from such a base, whether or not it already contains the receiving tip. A carry
+over a stated landing first keeps the tip it leaves in an unmarked restore
+point, since no commit on either side is known to hold that work and a
+`rebased` one goes with the branch. `one_run_take::settle` lets takes go before
+the op ends, and an abort puts back what the op record held.
+
+Pins this clone lacks do not decide the base; they are kept in
 `Verdict::Passes::absent` and named, because the verdict is only as good as the
 history this clone holds, and the refusal says whether the verb fetched first
 (`Fetch`).
@@ -98,6 +137,9 @@ for each member:
 - an `owned` or `fork` member with unlanded commits is **moved**: it lands
   into its receiving branch `U`, which is `T`'s branch of the same name when
   the record's `as` is `feature`, else the branch the merged entries declare;
+  one the target does not list, pinned behind its checkout by name, is not
+  composed: `U` fast-forwards to the pin (`Receiving::pinned`) or the landing
+  refuses;
 - a member whose declared branch the landing changes and that has no new work
   **follows**: it takes `U`'s tip as its pin, merging nothing;
 - a `dependency` or `reference` member is never moved: it takes the feature's
@@ -115,7 +157,9 @@ merged manifest.
 The source's pins are `W`'s committed lock overlaid with `Plan::relocked`,
 which `Sides::relocks` selects before any judgment from the checkouts ahead of
 their pins (`CheckoutAhead`): an `owned` or `fork` member whose checkout `T`'s
-pin does not reach. `Sides::our_pin` reads the overlay, so `entry_changes`, the
+pin does not reach, or, for a member `T` does not pin, that no pin
+`rwv member pin` moved it off reaches (`repin::moved_off`, read from the
+[re-pin records](./repin-record.md) of the feature's commits). `Sides::our_pin` reads the overlay, so `entry_changes`, the
 carried-pin and lineage judgments and `plan_realigned` read the same pins; the
 op record journals the overlay as `take_in.relocked`, which `relock_landing`
 overlays on the source's lock before the three-way merge. Each entry is
