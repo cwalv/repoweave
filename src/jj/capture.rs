@@ -2,7 +2,7 @@
 //!
 //! Untracked files at paths the verb will write, and the index where it
 //! differs from both HEAD and the files, are stored as git blobs under one
-//! tree that `refs/rwv/log/<entry>` names. Ignored files are not kept; the
+//! commit that `refs/rwv/log/<entry>` names, one subtree per checkout. Ignored files are not kept; the
 //! capture names them. Before the verb writes, the caller states what the
 //! verb will leave at each path, and that is stored with the capture, so
 //! `put_back` can tell the verb's own result and a later edit apart.
@@ -22,6 +22,7 @@ const LOG_REF_ROOT: &str = "refs/rwv/log";
 const FILES: &str = "files";
 const INDEX: &str = "index";
 const MANIFEST: &str = "manifest";
+const CAPTURES: &str = "capture";
 const INTENT_TO_ADD: &str = "ita";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,20 +132,30 @@ fn utf8(bytes: &[u8]) -> Result<String, VcsError> {
     })
 }
 
-fn ref_name(entry: &str) -> Result<String, VcsError> {
-    let plain = !entry.is_empty()
-        && entry
+fn plain_name(name: &str, of: &str) -> Result<(), VcsError> {
+    let plain = !name.is_empty()
+        && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
-        && !entry.starts_with('.');
+        && !name.starts_with('.');
     if plain {
-        Ok(format!("{LOG_REF_ROOT}/{entry}"))
+        Ok(())
     } else {
         Err(failed(
             "keep what jj does not hold",
-            format!("{entry:?} cannot name a log entry"),
+            format!("{name:?} cannot name {of}"),
         ))
     }
+}
+
+fn ref_name(entry: &str) -> Result<String, VcsError> {
+    plain_name(entry, "a log entry")?;
+    Ok(format!("{LOG_REF_ROOT}/{entry}"))
+}
+
+fn standing_commit(dir: &Path, ref_name: &str) -> Result<Option<String>, VcsError> {
+    let listed = git_text(dir, &["for-each-ref", "--format=%(objectname)", ref_name])?;
+    Ok((!listed.is_empty()).then_some(listed))
 }
 
 fn tree_map(dir: &Path, tree: &str) -> Result<Tree, VcsError> {
@@ -425,14 +436,31 @@ fn index_info(entries: &[(String, Mode, &str)]) -> Vec<u8> {
 }
 
 /// Keep what jj does not hold of `checkout`, whose files stand on
-/// `files_at`, as the log entry `entry`. Nothing in the checkout changes.
+/// `files_at`, as the checkout `name` of the log entry `entry`; one entry
+/// holds one capture of each checkout, and `name` finds it again where the
+/// worktree was made anew. Nothing in the checkout changes.
 pub(crate) fn capture(
     checkout: &Path,
+    name: &str,
     files_at: Option<&CommitId>,
     entry: &str,
     expected: &Expected,
 ) -> Result<Captured, VcsError> {
-    let name = ref_name(entry)?;
+    plain_name(name, "a checkout")?;
+    let log_ref = ref_name(entry)?;
+    let standing = standing_commit(checkout, &log_ref)?;
+    if let Some(commit) = &standing {
+        let held = git(
+            checkout,
+            &["ls-tree", "-z", commit, &format!("{CAPTURES}/{name}")],
+        )?;
+        if !held.is_empty() {
+            return Err(failed(
+                "keep what jj does not hold",
+                format!("entry {entry} holds a capture of checkout {name} already"),
+            ));
+        }
+    }
     let now = snapshot(checkout, &[])?;
     let head = match files_at {
         Some(commit) => tree_map(checkout, commit.as_str())?,
@@ -503,10 +531,21 @@ pub(crate) fn capture(
     let scratch = Scratch::take(checkout)?;
     let at = scratch.path("log-index");
     let env = [("GIT_INDEX_FILE", at.as_str())];
+    let mut parents: Vec<String> = Vec::new();
+    let mut message = format!("rwv log entry {entry}");
+    if let Some(commit) = &standing {
+        run_bytes(&["read-tree", commit], checkout, &[], &env)?;
+        parents = git_text(checkout, &["rev-list", "--parents", "-n", "1", commit])?
+            .split(' ')
+            .skip(1)
+            .map(str::to_owned)
+            .collect();
+        message = git_text(checkout, &["show", "-s", "--format=%B", commit])?;
+    }
     let info = index_info(
         &tree_entries
             .iter()
-            .map(|(p, m, id)| (p.clone(), *m, id.as_str()))
+            .map(|(p, m, id)| (format!("{CAPTURES}/{name}/{p}"), *m, id.as_str()))
             .collect::<Vec<_>>(),
     );
     run_bytes(
@@ -518,7 +557,22 @@ pub(crate) fn capture(
     let tree = String::from_utf8_lossy(&run_bytes(&["write-tree"], checkout, &[], &env)?)
         .trim()
         .to_owned();
-    git(checkout, &["update-ref", &name, &tree, ""])?;
+    let mut args = vec!["commit-tree", tree.as_str()];
+    for parent in &parents {
+        args.extend(["-p", parent.as_str()]);
+    }
+    args.extend(["-m", message.as_str()]);
+    let identity = [
+        ("GIT_AUTHOR_NAME", "rwv"),
+        ("GIT_AUTHOR_EMAIL", "rwv@localhost"),
+        ("GIT_COMMITTER_NAME", "rwv"),
+        ("GIT_COMMITTER_EMAIL", "rwv@localhost"),
+    ];
+    let commit = String::from_utf8_lossy(&run_bytes(&args, checkout, &[], &identity)?)
+        .trim()
+        .to_owned();
+    let before = standing.as_deref().unwrap_or("");
+    git(checkout, &["update-ref", &log_ref, &commit, before])?;
 
     Ok(Captured {
         files: files.into_iter().collect(),
@@ -538,11 +592,16 @@ struct Saved {
     index_leaves: Leaves,
 }
 
-fn read_saved(checkout: &Path, entry: &str) -> Result<Saved, VcsError> {
-    let name = ref_name(entry)?;
+fn read_saved(checkout: &Path, name: &str, entry: &str) -> Result<Saved, VcsError> {
+    plain_name(name, "a checkout")?;
+    let log_ref = ref_name(entry)?;
     let tree = git_text(
         checkout,
-        &["rev-parse", "--verify", &format!("{name}^{{tree}}")],
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("{log_ref}^{{commit}}:{CAPTURES}/{name}"),
+        ],
     )?;
     let held = tree_map(checkout, &tree)?;
     let manifest = held.get(MANIFEST).ok_or_else(|| {
@@ -759,8 +818,8 @@ fn write_file(dir: &Path, rel: &str, mode: Mode, id: &str) -> Result<(), VcsErro
 /// Restore each kept file and index entry of `entry` that does not already
 /// stand as it was kept. A path that holds neither the kept version nor what
 /// the verb was to leave is refused by name, and then nothing is written.
-pub(crate) fn put_back(checkout: &Path, entry: &str) -> Result<(), PutBackError> {
-    let saved = read_saved(checkout, entry)?;
+pub(crate) fn put_back(checkout: &Path, name: &str, entry: &str) -> Result<(), PutBackError> {
+    let saved = read_saved(checkout, name, entry)?;
     let now = current_index(checkout)?;
     let mut changed = Vec::new();
     check_files(checkout, &saved, &mut changed)?;
@@ -895,7 +954,7 @@ mod tests {
     }
 
     fn put_back_ok(d: &Path, entry: &str) {
-        match put_back(d, entry) {
+        match put_back(d, "main", entry) {
             Ok(()) => {}
             Err(PutBackError::Changed(paths)) => panic!("{paths:?}"),
             Err(PutBackError::Vcs(e)) => panic!("{e:#}"),
@@ -923,7 +982,7 @@ mod tests {
         std::fs::write(d.join("with space\nand newline"), "odd").unwrap();
         std::fs::write(d.join("dir/deep"), "deep").unwrap();
 
-        let got = capture(d, Some(&head(d)), "e1", &will_remove(&names)).unwrap();
+        let got = capture(d, "main", Some(&head(d)), "e1", &will_remove(&names)).unwrap();
         assert_eq!(got.files.len(), names.len());
         for n in names {
             let p = d.join(n);
@@ -957,6 +1016,7 @@ mod tests {
         std::fs::write(d.join("plain"), "kept").unwrap();
         let got = capture(
             d,
+            "main",
             Some(&head(d)),
             "e2",
             &will_remove(&["ignored.log", "plain"]),
@@ -966,7 +1026,7 @@ mod tests {
         assert_eq!(got.files, vec!["plain".to_owned()]);
         let held = git_ok(d, &["ls-tree", "-r", "--name-only", "refs/rwv/log/e2"]);
         assert!(!held.contains("ignored.log"), "{held}");
-        assert!(held.contains("files/plain"), "{held}");
+        assert!(held.contains("capture/main/files/plain"), "{held}");
     }
 
     #[test]
@@ -974,7 +1034,7 @@ mod tests {
         let tmp = repo();
         let d = tmp.path();
         std::fs::write(d.join("tracked"), "edited\n").unwrap();
-        let got = capture(d, Some(&head(d)), "e3", &will_remove(&["tracked"])).unwrap();
+        let got = capture(d, "main", Some(&head(d)), "e3", &will_remove(&["tracked"])).unwrap();
         assert!(got.files.is_empty(), "{got:?}");
     }
 
@@ -994,7 +1054,7 @@ mod tests {
             )],
             index: Vec::new(),
         };
-        capture(d, Some(&head(d)), "e4", &expected).unwrap();
+        capture(d, "main", Some(&head(d)), "e4", &expected).unwrap();
         std::fs::write(d.join("plain"), "theirs").unwrap();
         put_back_ok(d, "e4");
         assert_eq!(std::fs::read(d.join("plain")).unwrap(), b"mine");
@@ -1007,11 +1067,11 @@ mod tests {
         let d = tmp.path();
         std::fs::write(d.join("a"), "a").unwrap();
         std::fs::write(d.join("b"), "b").unwrap();
-        capture(d, Some(&head(d)), "e5", &will_remove(&["a", "b"])).unwrap();
+        capture(d, "main", Some(&head(d)), "e5", &will_remove(&["a", "b"])).unwrap();
         std::fs::remove_file(d.join("a")).unwrap();
         std::fs::remove_file(d.join("b")).unwrap();
         std::fs::write(d.join("b"), "someone else").unwrap();
-        let Err(PutBackError::Changed(paths)) = put_back(d, "e5") else {
+        let Err(PutBackError::Changed(paths)) = put_back(d, "main", "e5") else {
             panic!("expected a refusal");
         };
         let named: Vec<&str> = paths.iter().map(|c| c.path.as_str()).collect();
@@ -1039,12 +1099,12 @@ mod tests {
             ],
             index: Vec::new(),
         };
-        capture(d, Some(&head(d)), "e6", &expected).unwrap();
+        capture(d, "main", Some(&head(d)), "e6", &expected).unwrap();
         std::fs::remove_file(d.join("x")).unwrap();
         std::fs::create_dir(d.join("x")).unwrap();
         std::fs::write(d.join("x/inner"), "inner").unwrap();
         std::fs::write(d.join("x/stray"), "later").unwrap();
-        let Err(PutBackError::Changed(paths)) = put_back(d, "e6") else {
+        let Err(PutBackError::Changed(paths)) = put_back(d, "main", "e6") else {
             panic!("expected a refusal");
         };
         assert_eq!(paths[0].path, "x/stray");
@@ -1073,7 +1133,7 @@ mod tests {
             ],
             index: Vec::new(),
         };
-        capture(d, Some(&head(d)), "e7", &expected).unwrap();
+        capture(d, "main", Some(&head(d)), "e7", &expected).unwrap();
         std::fs::remove_dir_all(d.join("x")).unwrap();
         std::fs::write(d.join("x"), "flat").unwrap();
         put_back_ok(d, "e7");
@@ -1101,7 +1161,7 @@ mod tests {
             ],
             files: Vec::new(),
         };
-        let got = capture(d, Some(&head(d)), "e8", &reset).unwrap();
+        let got = capture(d, "main", Some(&head(d)), "e8", &reset).unwrap();
         assert_eq!(got.index, vec!["staged".to_owned(), "tracked".to_owned()]);
         git_ok(d, &["reset", "-q"]);
         put_back_ok(d, "e8");
@@ -1130,14 +1190,14 @@ mod tests {
         git_ok(d, &["add", "staged"]);
         std::fs::write(d.join("staged"), "v2\n").unwrap();
         std::fs::write(d.join("file"), "mine").unwrap();
-        capture(d, Some(&head(d)), "e9", &will_remove(&["file"])).unwrap();
+        capture(d, "main", Some(&head(d)), "e9", &will_remove(&["file"])).unwrap();
         std::fs::remove_file(d.join("file")).unwrap();
         git_ok(d, &["reset", "-q"]);
         std::fs::write(d.join("staged"), "other\n").unwrap();
         git_ok(d, &["add", "staged"]);
         std::fs::write(d.join("staged"), "v2\n").unwrap();
         let before = index_state(d);
-        let Err(PutBackError::Changed(paths)) = put_back(d, "e9") else {
+        let Err(PutBackError::Changed(paths)) = put_back(d, "main", "e9") else {
             panic!("expected a refusal");
         };
         assert_eq!(paths[0].path, "staged");
@@ -1165,7 +1225,7 @@ mod tests {
             index: vec![("tracked".to_owned(), tracked_at_head(d))],
             files: Vec::new(),
         };
-        let got = capture(d, Some(&head(d)), "e10", &aborted).unwrap();
+        let got = capture(d, "main", Some(&head(d)), "e10", &aborted).unwrap();
         assert_eq!(got.index, vec!["tracked".to_owned()]);
         git_ok(d, &["merge", "--abort"]);
         assert_eq!(index_state(d).lines().count(), 2, "{}", index_state(d));
@@ -1186,7 +1246,7 @@ mod tests {
             index: vec![("later".to_owned(), Leave::Nothing)],
             files: Vec::new(),
         };
-        let got = capture(d, Some(&head(d)), "e11", &reset).unwrap();
+        let got = capture(d, "main", Some(&head(d)), "e11", &reset).unwrap();
         assert_eq!(got.index, vec!["later".to_owned()]);
         git_ok(d, &["reset", "-q"]);
         put_back_ok(d, "e11");
@@ -1198,8 +1258,61 @@ mod tests {
     fn an_entry_is_captured_once() {
         let tmp = repo();
         let d = tmp.path();
-        capture(d, Some(&head(d)), "e12", &Expected::default()).unwrap();
-        assert!(capture(d, Some(&head(d)), "e12", &Expected::default()).is_err());
-        assert!(capture(d, Some(&head(d)), "../x", &Expected::default()).is_err());
+        capture(d, "main", Some(&head(d)), "e12", &Expected::default()).unwrap();
+        assert!(capture(d, "main", Some(&head(d)), "e12", &Expected::default()).is_err());
+        assert_eq!(git_ok(d, &["cat-file", "-t", "refs/rwv/log/e12"]), "commit");
+        assert!(capture(d, "main", Some(&head(d)), "../x", &Expected::default()).is_err());
+    }
+
+    #[test]
+    fn two_worktrees_of_one_store_are_captured_under_one_entry_and_put_back_apart() {
+        let tmp = repo();
+        let d = tmp.path();
+        let other = crate::tempdir().unwrap();
+        let second = other.path().join("second");
+        git_ok(
+            d,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                second.to_str().unwrap(),
+            ],
+        );
+        std::fs::write(d.join("first-only"), "1").unwrap();
+        std::fs::write(second.join("second-only"), "2").unwrap();
+
+        capture(
+            d,
+            "source",
+            Some(&head(d)),
+            "e13",
+            &will_remove(&["first-only"]),
+        )
+        .unwrap();
+        let got = capture(
+            &second,
+            "target",
+            Some(&head(d)),
+            "e13",
+            &will_remove(&["second-only"]),
+        )
+        .unwrap();
+        assert_eq!(got.files, vec!["second-only".to_owned()]);
+        assert!(capture(&second, "target", None, "e13", &Expected::default()).is_err());
+
+        std::fs::remove_file(d.join("first-only")).unwrap();
+        std::fs::remove_file(second.join("second-only")).unwrap();
+        put_back(d, "source", "e13").unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(d.join("first-only").exists());
+        assert!(!second.join("second-only").exists());
+        put_back(&second, "target", "e13").unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(std::fs::read(second.join("second-only")).unwrap(), b"2");
+        assert!(!second.join("first-only").exists());
+        assert!(matches!(
+            put_back(d, "absent", "e13"),
+            Err(PutBackError::Vcs(_))
+        ));
     }
 }
