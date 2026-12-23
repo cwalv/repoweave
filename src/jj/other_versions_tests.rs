@@ -98,9 +98,7 @@ fn a_checkout_on_no_branch_reads_beside_a_ref_target_jj_lib_cannot_decode() {
     let at = two_checkouts();
     git(&at.side, &["checkout", "-q", "--detach"]);
     drop(Session::open(&at.side).unwrap());
-    let target = [2 << 3 | 2, 3, 4 << 3 | 2, 1, b'x'];
-    let bookmark = [&[5 << 3 | 2, 8, 1 << 3 | 2, 1, b'z'][..], &target].concat();
-    written_by_another_jj(&at.home, &last_view(&at), &bookmark, &[]);
+    written_by_another_jj(&at.home, &last_view(&at), UNKNOWN_TARGET, &[]);
     let said = refused(&at, &at.side);
     assert!(said.contains("view field 5.2.4"), "{said}");
 }
@@ -108,9 +106,7 @@ fn a_checkout_on_no_branch_reads_beside_a_ref_target_jj_lib_cannot_decode() {
 #[test]
 fn what_a_store_a_newer_jj_wrote_to_lists_is_not_told_before_its_removal() {
     let at = two_checkouts();
-    let target = [2 << 3 | 2, 3, 4 << 3 | 2, 1, b'x'];
-    let bookmark = [&[5 << 3 | 2, 8, 1 << 3 | 2, 1, b'z'][..], &target].concat();
-    written_by_another_jj(&at.home, &last_view(&at), &bookmark, &[]);
+    written_by_another_jj(&at.home, &last_view(&at), UNKNOWN_TARGET, &[]);
     let before = everything(&at);
     let store = jj_vcs().open_store(&at.home).unwrap();
 
@@ -119,6 +115,48 @@ fn what_a_store_a_newer_jj_wrote_to_lists_is_not_told_before_its_removal() {
     let said = told.unwrap_err().to_string();
     assert!(said.contains("view field 5.2.4"), "{said}");
     unchanged::assert_unchanged(&before, at.home.parent().unwrap(), &said);
+}
+
+/// The bookmark `z` on a target of a kind that jj-lib panics on.
+const UNKNOWN_TARGET: &[u8] = &[
+    5 << 3 | 2,
+    8,
+    1 << 3 | 2,
+    1,
+    b'z',
+    2 << 3 | 2,
+    3,
+    4 << 3 | 2,
+    1,
+    b'x',
+];
+
+/// A newer jj wrote the unknown target, then took it off again and dropped
+/// the ref of a commit it goes on listing.
+#[test]
+fn a_commit_stays_listed_where_who_let_it_go_lies_behind_what_our_jj_does_not_know() {
+    let at = two_checkouts();
+    let made = git(
+        &at.home,
+        &["commit-tree", "-p", "main", "-m", "on topic", "main^{tree}"],
+    );
+    git(&at.home, &["branch", "topic", &made]);
+    drop(Session::open(&at.home).unwrap());
+    let mut view = last_view(&at);
+    written_by_another_jj(&at.home, &view, UNKNOWN_TARGET, &[]);
+    view.git_refs
+        .retain(|name, _| name.as_str() != "refs/heads/topic");
+    view.local_bookmarks
+        .retain(|name, _| name.as_str() != "topic");
+    written_by_another_jj(&at.home, &view, &[], &[]);
+    git(&at.home, &["branch", "-q", "-D", "topic"]);
+
+    let store = jj_vcs().open_store(&at.home).unwrap();
+    let held = crate::vcs::held_by_no_remote(&store, &store.view().unwrap()).unwrap();
+
+    let held: Vec<String> = held.iter().map(ToString::to_string).collect();
+    let listed = |line: &String| line.starts_with(&format!("commit {}", &made[..12]));
+    assert!(held.iter().any(listed), "{held:?}");
 }
 
 #[test]

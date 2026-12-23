@@ -14,6 +14,7 @@ use jj_lib::backend::CommitId;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_heads_store::OpHeadsStore as _;
 use jj_lib::op_store::{OpStore as _, OperationId, RefTarget, RootOperationData, ViewId};
+use jj_lib::operation::Operation;
 use jj_lib::ref_name::{WorkspaceName, WorkspaceNameBuf};
 use jj_lib::repo::{ReadonlyRepo, Repo as _, RepoLoader};
 use jj_lib::simple_op_heads_store::SimpleOpHeadsStore;
@@ -139,6 +140,13 @@ pub(super) fn written_by_a_newer(home: &Path) -> Option<String> {
         home.display(),
         a_newer_wrote(&unknown),
     ))
+}
+
+/// Whether our jj knows all that `operation`, of the store in `home`, and its
+/// view hold. [`refuse_a_newer`] judges the latest operations alone, and
+/// jj-lib may panic on the view of an earlier one.
+pub(super) fn knows(home: &Path, operation: &Operation) -> bool {
+    unknown_in(home, operation.id(), operation.view_id()).is_none()
 }
 
 /// The store in `home` at its latest operation: the one read here, which is

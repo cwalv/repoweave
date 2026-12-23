@@ -12,6 +12,7 @@ use jj_lib::ref_name::{WorkspaceName, WorkspaceNameBuf};
 use jj_lib::repo::{Repo as _, RepoLoader};
 use pollster::FutureExt as _;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 const READ: &str = "read the commits jj lists";
 
@@ -21,6 +22,7 @@ type Content = (Vec<CommitId>, Merge<TreeId>);
 /// has merged yet.
 struct Log {
     jj: RepoLoader,
+    home: PathBuf,
     latest: Vec<Operation>,
     heads: BTreeSet<CommitId>,
     /// What jj keeps of the files of each checkout that stands.
@@ -44,6 +46,7 @@ impl Log {
             heads: BTreeSet::new(),
             copies: BTreeSet::new(),
             jj,
+            home,
         };
         let latest = log.jj.op_heads_store().get_op_heads().block_on();
         for id in latest.or_failed(READ)? {
@@ -170,7 +173,7 @@ pub(super) fn beyond(
     let mut tips = log.tips()?;
     let unheld: BTreeSet<CommitId> = reached_from(&tips)?.into_iter().map(|c| c.id).collect();
     for tip in tips.clone().intersection(&unheld) {
-        if let_go::by_git(&log.latest, &log.commit(tip)?)? {
+        if let_go::by_git(&log.home, &log.latest, &log.commit(tip)?)? {
             tips.remove(tip);
         }
     }

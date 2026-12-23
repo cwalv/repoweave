@@ -3,8 +3,8 @@
 //! goes on listing them until they are taken out of its view. What a jj
 //! command left on no bookmark is work its user still sees, and stays.
 
-use super::engine::{jj_id, rwv_id, JjId, Session, TAKE_IN};
-use super::{commit_id, oid, OrFailed};
+use super::engine::{home_of, jj_id, rwv_id, JjId, Session, TAKE_IN};
+use super::{commit_id, oid, other_versions, OrFailed};
 use crate::vcs::VcsError;
 use futures::StreamExt as _;
 use jj_lib::commit::Commit;
@@ -15,6 +15,7 @@ use jj_lib::repo::{MutableRepo, Repo as _};
 use jj_lib::view::View;
 use pollster::FutureExt as _;
 use std::collections::BTreeSet;
+use std::path::Path;
 
 const READ: &str = "read jj's operations";
 
@@ -45,9 +46,11 @@ fn lists(view: &View, commit: &Commit) -> Result<bool, VcsError> {
 }
 
 /// Whether git moved or deleted the last ref that named `commit`, by jj's
-/// operations up to `latest`. No ref may name it now. One that jj listed
-/// again after that was brought back with jj.
-pub(super) fn by_git(latest: &[Operation], commit: &Commit) -> Result<bool, VcsError> {
+/// operations up to `latest`, in the store in `home`. No ref may name it now.
+/// One that jj listed again after that was brought back with jj. Not so where
+/// the answer lies behind an operation our jj does not know whole: the commit
+/// then stays listed.
+pub(super) fn by_git(home: &Path, latest: &[Operation], commit: &Commit) -> Result<bool, VcsError> {
     for operation in latest {
         if names(&view_of(operation)?, commit.id()) {
             return Ok(true);
@@ -61,6 +64,9 @@ pub(super) fn by_git(latest: &[Operation], commit: &Commit) -> Result<bool, VcsE
             return Ok(false);
         }
         let before = operation.parents().block_on().or_failed(READ)?;
+        if !before.iter().all(|op| other_versions::knows(home, op)) {
+            return Ok(false);
+        }
         let mut left = !before.is_empty();
         for earlier in &before {
             left = left && names(&view_of(earlier)?, commit.id());
@@ -111,6 +117,7 @@ impl Session {
         }
         let left = before.git_head(&self.name());
         let latest = [self.repo.operation().clone()];
+        let home = home_of(&self.git)?;
         let mut let_go = Vec::new();
         let named = before.git_refs().values().chain([left]);
         for id in named
@@ -118,7 +125,7 @@ impl Session {
             .collect::<BTreeSet<_>>()
         {
             let stands_alone = !held.contains(id) && repo.view().heads().contains(id);
-            if stands_alone && by_git(&latest, &self.commit_by(repo, id)?)? {
+            if stands_alone && by_git(&home, &latest, &self.commit_by(repo, id)?)? {
                 let_go.push(id.clone());
             }
         }
