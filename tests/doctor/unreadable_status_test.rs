@@ -215,6 +215,40 @@ fn doctor_names_why_a_checkout_does_not_read_and_offers_no_set_aside() {
 }
 
 #[test]
+fn doctor_fix_writes_nothing_in_a_project_repo_that_does_not_read() {
+    for reads in [true, false] {
+        let tmp = common::tempdir().unwrap();
+        let weave = weave_with_a_seat(tmp.path());
+        let project = weave.seat.join("projects/app");
+        let files = || -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+            std::fs::read_dir(&project)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.is_file())
+                .map(|path| (path.clone(), std::fs::read(path).unwrap()))
+                .collect()
+        };
+        if !reads {
+            status_no_longer_reads(&project);
+        }
+        let before = files();
+
+        let (_, said) = all_said(&weave.seat, &["doctor", "--fix"]);
+
+        if reads {
+            assert!(files() != before, "nothing here to regenerate:\n{said}");
+            continue;
+        }
+        assert!(
+            said.contains("failed to regenerate integration content for `app`")
+                && said.contains("failed to read project repo status"),
+            "{said}"
+        );
+        assert!(files() == before, "a file was rewritten:\n{said}");
+    }
+}
+
+#[test]
 fn workweave_delete_over_a_member_that_does_not_read_refuses_whatever_it_discards() {
     for discard in [&[][..], &["--discard-uncommitted"]] {
         let tmp = common::tempdir().unwrap();

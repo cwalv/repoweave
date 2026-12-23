@@ -12942,37 +12942,33 @@ fn collect_doctor_issues(
                 let before: Vec<Option<Vec<u8>>> = owned.iter().map(bytes_of).collect();
                 let project_vcs = crate::vcs::project_vcs();
                 let dirty_before =
-                    crate::activate::changed_tracked(project_vcs.as_ref(), views, &project_dir)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default();
-                match crate::activate::activate_intent_at(&project.name, workspace_dir).and_then(
-                    |_| {
-                        let written: Vec<String> = owned
-                            .iter()
-                            .zip(&before)
-                            .filter(|(path, was)| bytes_of(path) != **was)
-                            .map(|(path, _)| path.clone())
-                            .collect();
-                        let repaired: Vec<String> = fixable_issues
-                            .iter()
-                            .map(|issue| format!("{}: {}", issue.kind.tag(), issue.source))
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .into_iter()
-                            .collect();
-                        crate::activate::commit_rwv_writes(
-                            project_vcs.as_ref(),
-                            views,
-                            &project_dir,
-                            &written,
-                            &dirty_before,
-                            &format!(
-                                "doctor --fix: regenerate integration content\n\nRepaired {}",
-                                repaired.join(", ")
-                            ),
-                        )
-                    },
-                ) {
+                    crate::activate::changed_tracked(project_vcs.as_ref(), views, &project_dir);
+                match dirty_before.and_then(|dirty_before| {
+                    crate::activate::activate_intent_at(&project.name, workspace_dir)?;
+                    let written: Vec<String> = owned
+                        .iter()
+                        .zip(&before)
+                        .filter(|(path, was)| bytes_of(path) != **was)
+                        .map(|(path, _)| path.clone())
+                        .collect();
+                    let repaired: Vec<String> = fixable_issues
+                        .iter()
+                        .map(|issue| format!("{}: {}", issue.kind.tag(), issue.source))
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    crate::activate::commit_rwv_writes(
+                        project_vcs.as_ref(),
+                        views,
+                        &project_dir,
+                        &written,
+                        &dirty_before.unwrap_or_default(),
+                        &format!(
+                            "doctor --fix: regenerate integration content\n\nRepaired {}",
+                            repaired.join(", ")
+                        ),
+                    )
+                }) {
                     Ok(writes) => {
                         outln!(
                         "[fixed] core: regenerated integration content for project `{}` (drift detected){}",
