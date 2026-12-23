@@ -23,6 +23,7 @@ pub mod src_scan;
 pub mod surfacing_invariants;
 pub mod test_home;
 pub mod unchanged;
+pub mod unreadable;
 
 use std::path::PathBuf;
 use std::process::Command;

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::common;
+use crate::common::unreadable::{corrupt_index, status_no_longer_reads, UNREAD_BY};
 use crate::marked_bare_test::{weave_with_a_seat, Weave, MEMBER};
 
 fn commit_in_seat(weave: &Weave) {
@@ -16,20 +17,6 @@ fn commit_in_seat(weave: &Weave) {
 
 fn tip(dir: &Path) -> String {
     common::git_in(dir, &["rev-parse", "HEAD"])
-}
-
-fn corrupt_index(dir: &Path) {
-    let index = PathBuf::from(common::git_in(dir, &["rev-parse", "--git-path", "index"]));
-    std::fs::write(dir.join(index), "not an index").unwrap();
-}
-
-/// A setting under which `git status` fails while the VCS still fetches,
-/// stages and resets.
-fn status_no_longer_reads(dir: &Path) {
-    common::git_in(
-        dir,
-        &["config", "status.showUntrackedFiles", "no-such-setting"],
-    );
 }
 
 fn edit_readme(dir: &Path) {
@@ -156,7 +143,7 @@ fn land_retire_over_an_unlisted_checkout_that_does_not_read_refuses_with_the_rea
 fn status_names_why_a_member_does_not_read_and_offers_no_set_aside() {
     for (break_it, cause) in [
         (corrupt_index as fn(&Path), "index"),
-        (status_no_longer_reads, "status.showuntrackedfiles"),
+        (status_no_longer_reads, UNREAD_BY),
     ] {
         let tmp = common::tempdir().unwrap();
         let weave = weave_with_a_seat(tmp.path());
@@ -263,8 +250,7 @@ fn workweave_delete_over_a_member_that_does_not_read_refuses_whatever_it_discard
         );
 
         assert!(
-            said.contains(&member.display().to_string())
-                && said.contains("status.showuntrackedfiles"),
+            said.contains(&member.display().to_string()) && said.contains(UNREAD_BY),
             "{said}"
         );
         assert_no_edits_judgement(&said);
@@ -289,7 +275,7 @@ fn sync_reset_to_target_over_a_checkout_that_does_not_read_moves_nothing() {
 
         let said = refusal(&weave.seat, &["sync", "--reset-to-target", named]);
 
-        assert!(said.contains("status.showuntrackedfiles"), "{said}");
+        assert!(said.contains(UNREAD_BY), "{said}");
         assert_no_edits_judgement(&said);
         assert_eq!(tip(&at), before);
         assert_eq!(readme(&at), EDITED);

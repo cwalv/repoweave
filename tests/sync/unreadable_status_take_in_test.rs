@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common;
 
+use common::unreadable::{status_no_longer_reads, UNREAD_BY};
 use common::{git_in, rwv, PushWorkspace};
 
 const PROJECT: &str = "p";
@@ -38,8 +39,7 @@ fn colleague_publishes(w: &PushWorkspace, bare: &Path, as_named: &str) {
 }
 
 /// Two members that each diverged from their upstream, the second holding an
-/// edit and a setting under which its status fails while fetches and resets
-/// still run.
+/// edit, its status failing while fetches and resets still run.
 fn diverged_with_an_unreadable_member() -> (PushWorkspace, [PathBuf; 2]) {
     let w = common::build_workspace(PROJECT, &[(APP, "owned"), (LIB, "owned")]);
     let members = [APP, LIB].map(|repo| w.workspace.join(repo));
@@ -49,10 +49,7 @@ fn diverged_with_an_unreadable_member() -> (PushWorkspace, [PathBuf; 2]) {
         colleague_publishes(&w, bare, &repo.replace('/', "-"));
     }
     std::fs::write(members[1].join("ours"), "an edit nobody committed").unwrap();
-    git_in(
-        &members[1],
-        &["config", "status.showUntrackedFiles", "no-such-setting"],
-    );
+    status_no_longer_reads(&members[1]);
     (w, members)
 }
 
@@ -62,7 +59,7 @@ fn refuses_and_leaves_nothing_begun(w: &PushWorkspace, args: &[&str], checkouts:
     let said = String::from_utf8_lossy(&out.stderr);
 
     assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains("status.showuntrackedfiles"), "{said}");
+    assert!(said.contains(UNREAD_BY), "{said}");
     assert!(!said.contains("edits dirty"), "{said}");
     assert!(
         !w.workspace.join(".rwv-op").exists(),
@@ -115,10 +112,7 @@ fn pull_reset_begins_nothing_over_a_project_repo_that_does_not_read() {
     colleague_publishes(&w, Path::new(&url), "project-colleague");
     commit_in(&project, "ours");
     std::fs::write(project.join("ours"), "an edit nobody committed").unwrap();
-    git_in(
-        &project,
-        &["config", "status.showUntrackedFiles", "no-such-setting"],
-    );
+    status_no_longer_reads(&project);
 
     refuses_and_leaves_nothing_begun(&w, &["pull", "--reset-to-upstream"], &[&project]);
     assert_eq!(
