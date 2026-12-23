@@ -46,6 +46,7 @@ fn utf16(text: &str) -> Vec<u8> {
 const LFS: &str = r#"#!/bin/sh
 kept=$(dirname "$0")/kept
 [ ! -e "$kept/broken" ] || exit 1
+echo "$1" >> "$kept/runs"
 in=$(mktemp) && cat > "$in"
 is_pointer() { [ "$(head -c 8 "$in")" = "pointer " ]; }
 case $1 in
@@ -307,7 +308,13 @@ fn a_filter_that_fails_stops_a_move_before_anything_moves() {
     assert_eq!(repo.head(), repo.two);
     repo.break_the_filter(false);
     repo.assert_holds("two");
+    let smudges = || {
+        let runs = std::fs::read_to_string(repo.tmp.path().join("kept").join("runs")).unwrap();
+        runs.lines().filter(|run| *run == "smudge").count()
+    };
+    let before = smudges();
     repo.go(&repo.one);
+    assert_eq!(smudges(), before + 1);
     repo.assert_holds("one");
 }
 
