@@ -2346,6 +2346,22 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_in_the_log_holds_what_it_made_and_leaves_what_is_held_beside_that() {
+        let f = Fixture::new();
+        let landing = f.advance(&f.home, "main", &f.unseen);
+        let tree = format!("{}^{{tree}}", f.base.as_str());
+        let beside = git(&f.home, &["commit-tree", &tree, "-m", "beside"]);
+        let beside = CommitId::parse(&beside).unwrap();
+        capture::hold(&f.home, &landing.id, std::slice::from_ref(&beside)).unwrap();
+        let held = format!("refs/rwv/log/{}", landing.id);
+        let made = f.unseen.as_str();
+        git(&f.home, &["merge-base", "--is-ancestor", made, &held]);
+
+        assert_eq!(expire(&f, &[&landing]).len(), 1);
+        git(&f.home, &["cat-file", "-e", beside.as_str()]);
+    }
+
+    #[test]
     fn an_entry_whose_part_cannot_be_read_counts_all_it_holds() {
         let f = Fixture::new();
         for part in ["", "\n{\"head\": 1}"] {
