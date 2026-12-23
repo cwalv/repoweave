@@ -354,28 +354,14 @@ pub(in crate::jj) fn stored(
             .and_then(|r| r.head_id().ok().map(|id| id.detach()));
         return Ok(nested.map(|id| (Mode::COMMIT, id)));
     }
-    let (mut pipeline, _) = repo.filter_pipeline(None).or_failed("open the filters")?;
-    let file = std::fs::File::open(&at).or_failed("read a file")?;
-    let converted = pipeline
-        .convert_to_git(file, Path::new(path), index)
-        .or_failed("store a file as git does")?;
-    let id = match converted {
-        gix::filter::plumbing::pipeline::convert::ToGitOutcome::Unchanged(mut plain) => {
-            repo.write_blob_stream(&mut plain)
-        }
-        gix::filter::plumbing::pipeline::convert::ToGitOutcome::Process(mut filtered) => {
-            repo.write_blob_stream(&mut filtered)
-        }
-        gix::filter::plumbing::pipeline::convert::ToGitOutcome::Buffer(bytes) => {
-            repo.write_blob(bytes)
-        }
-    }
-    .or_failed("store a file")?;
+    let mut file = std::fs::File::open(&at).or_failed("read a file")?;
+    let content = super::filters::Converter::beside(repo, index)?.to_git(path, &mut file)?;
+    let id = repo.write_blob(content).or_failed("store a file")?.detach();
     let mode = match executable(repo, &meta) {
         true => Mode::FILE_EXECUTABLE,
         false => Mode::FILE,
     };
-    Ok(Some((mode, id.detach())))
+    Ok(Some((mode, id)))
 }
 
 #[cfg(unix)]

@@ -3,7 +3,7 @@
 use super::engine::{Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::head::RefMove;
-use super::present::{config, head, hooks, index, status, stops};
+use super::present::{head, hooks, index, status, stops};
 use super::{gix_at, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
@@ -462,8 +462,6 @@ impl JjCheckout {
         }
         let mut session = Session::open(&self.dir)?;
         let repo = gix_at(&self.dir)?;
-        let state = index::open(&repo)?;
-        config::refuse_unhonoured_attributes(&repo, &state, &plan.writes)?;
         let tx = session.transaction();
         let what = match &plan.to {
             BringTo::BranchTip { .. } => "rwv: bring the files to the branch",

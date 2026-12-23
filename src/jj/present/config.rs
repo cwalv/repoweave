@@ -134,23 +134,6 @@ pub(in crate::jj) fn refuse_files_jj_stores_otherwise(
     }
 }
 
-/// Refuse a write of files jj would write otherwise than git does: a path a
-/// filter converts, or one an attribute gives line endings of its own.
-pub(in crate::jj) fn refuse_unhonoured_attributes(
-    repo: &gix::Repository,
-    index: &gix::index::State,
-    paths: &[String],
-) -> Result<(), VcsError> {
-    let paths = paths.iter().map(|path| path.as_str().into());
-    match first_unhonoured(repo, index, Source::IdMappingThenWorktree, paths)? {
-        Some((path, set)) => Err(failed(
-            format!("write {path}"),
-            format!("its attribute {set} is one jj does not apply"),
-        )),
-        None => Ok(()),
-    }
-}
-
 /// The first of `paths` an attribute has git convert as jj does not, and that
 /// attribute.
 fn first_unhonoured<'a>(
