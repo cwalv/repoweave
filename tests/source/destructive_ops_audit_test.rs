@@ -117,14 +117,6 @@ const ALLOWLIST: &[Allowed] = &[
             ignored ones included.",
     },
     Allowed {
-        file: "test_env.rs",
-        pattern: "remove_dir_all",
-        count: 1,
-        callers: &[],
-        justification: "ThreadHome's drop: removes the unit-test home its \
-            own thread made under the temp root, when the test ends.",
-    },
-    Allowed {
         file: "git/bracket.rs",
         pattern: "remove_file",
         count: 2,

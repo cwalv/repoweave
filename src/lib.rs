@@ -165,6 +165,9 @@ pub(crate) mod lineage;
 pub(crate) mod liveness;
 #[cfg(test)]
 pub(crate) mod test_env;
+#[cfg(test)]
+#[path = "../tests/common/test_home.rs"]
+pub(crate) mod test_home;
 #[cfg(feature = "test-pause")]
 pub use liveness::pid_reads_gone;
 pub mod lock;
