@@ -1795,6 +1795,28 @@ mod tests {
     }
 
     #[test]
+    fn an_undo_that_brings_a_file_where_an_untracked_one_stands_refuses_ignored_or_not() {
+        for rules in ["", "added\n"] {
+            let f = Fixture::new();
+            write(&f.home, ".git/info/exclude", rules);
+            let seat = f.checkout("seat");
+            let entry = untracked_files_taken(&f, &seat);
+            let (by, _) = f.undo(&entry);
+            write(&seat, "added", "the user's\n");
+            let Refused::EditsHeld { held, .. } = f.refusal(&by) else {
+                panic!("an untracked file in the way refuses");
+            };
+            let why = match rules.is_empty() {
+                true => HeldWhy::InTheWay,
+                false => HeldWhy::InTheWayIgnored,
+            };
+            assert_eq!((held[0].path.as_str(), held[0].why), ("added", why));
+            assert_eq!(read(&seat, "added"), "the user's\n");
+            assert_eq!(id(&seat, "HEAD"), f.base);
+        }
+    }
+
+    #[test]
     fn a_file_put_back_where_another_stands_refuses_and_writes_nothing() {
         let f = Fixture::new();
         let seat = f.checkout("seat");

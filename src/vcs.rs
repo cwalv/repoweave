@@ -917,7 +917,7 @@ impl From<&VcsError> for VcsErrorOutput {
             VcsError::Refused { repo, .. } if e.in_the_way().is_some() => {
                 Self::UntrackedCollision {
                     repo: crate::path_spelling::WirePath::of(repo),
-                    paths: e.in_the_way().unwrap_or_default(),
+                    paths: e.in_the_way_paths().unwrap_or_default(),
                 }
             }
             VcsError::Refused { repo, refusal } => Self::Refused {
@@ -1021,17 +1021,42 @@ impl VcsError {
         }
     }
 
-    /// The untracked files in the way, where this write refused for those
-    /// alone.
-    pub fn in_the_way(&self) -> Option<Vec<String>> {
+    /// The untracked files in the way, as plain paths, where this write
+    /// refused for those alone.
+    pub fn in_the_way_paths(&self) -> Option<Vec<String>> {
         match self.why()? {
             Why::EditsHeld(held)
-                if !held.is_empty() && held.iter().all(|h| h.why == HeldWhy::InTheWay) =>
+                if !held.is_empty()
+                    && held
+                        .iter()
+                        .all(|h| matches!(h.why, HeldWhy::InTheWay | HeldWhy::InTheWayIgnored)) =>
             {
                 Some(held.iter().map(|h| h.path.clone()).collect())
             }
             _ => None,
         }
+    }
+
+    /// The same files as words for a person: a path that an ignore rule
+    /// hides says so, since `git status` does not list it. Never for a
+    /// script, which reads [`Self::in_the_way_paths`].
+    pub fn in_the_way(&self) -> Option<Vec<String>> {
+        let paths = self.in_the_way_paths()?;
+        let Why::EditsHeld(held) = self.why()? else {
+            return None;
+        };
+        Some(
+            paths
+                .into_iter()
+                .zip(held)
+                .map(|(path, h)| match h.why {
+                    HeldWhy::InTheWayIgnored => {
+                        format!("{path} (ignored, so `git status` does not list it)")
+                    }
+                    _ => path,
+                })
+                .collect(),
+        )
     }
 
     /// Why a write refused, where this is a refusal.

@@ -648,3 +648,136 @@ fn an_index_never_calls_a_file_clean_that_does_not_hold_its_entry() {
         assert_eq!(git(&f.dir, &["diff", "--name-only"]), "mine\nz");
     }
 }
+
+fn ignoring(f: &Fixture, rules: &str) {
+    std::fs::write(f.dir.join(".git/info/exclude"), rules).unwrap();
+}
+
+fn read(f: &Fixture, path: &str) -> String {
+    std::fs::read_to_string(f.dir.join(path)).unwrap()
+}
+
+#[test]
+fn an_ignored_file_where_the_write_puts_one_refuses_says_so_and_changes_nothing() {
+    let cases: [(&str, &[(&str, &str)]); 3] = [
+        ("new/c\n", &[("new/c", "ignored\n")]),
+        (
+            "new/c\n",
+            &[("new/c/x", "ignored\n"), ("new/c/y/z", "ignored\n")],
+        ),
+        ("new\n", &[("new", "ignored\n")]),
+    ];
+    for (n, (rules, files)) in cases.into_iter().enumerate() {
+        let f = Fixture::new();
+        ignoring(&f, rules);
+        for (path, text) in files {
+            put(&f.dir, path, text);
+        }
+        let before = f.stands();
+        let refs = git(&f.dir, &["for-each-ref", "refs/heads"]);
+        let e = f.advance().unwrap_err();
+        let paths = e.in_the_way().unwrap_or_else(|| panic!("case {n}: {e:#}"));
+        assert!(
+            paths.iter().all(|p| p.contains("ignored")),
+            "case {n}: {paths:?}"
+        );
+        assert!(
+            format!("{e:#}").contains("new/c") || n == 2,
+            "case {n}: {e:#}"
+        );
+        assert_eq!(f.stands(), before, "case {n}");
+        assert_eq!(
+            git(&f.dir, &["for-each-ref", "refs/heads"]),
+            refs,
+            "case {n}"
+        );
+        assert_eq!(id(&f.dir, "HEAD"), f.old, "case {n}");
+        for (path, text) in files {
+            assert_eq!(read(&f, path), *text, "case {n}");
+        }
+    }
+}
+
+#[test]
+fn an_untracked_file_an_ignore_rule_does_not_hide_refuses_without_saying_ignored() {
+    let cases: [(&str, &[(&str, &str)]); 2] = [
+        ("", &[("new/c", "mine\n")]),
+        ("x\n", &[("new/c/x", "ignored\n"), ("new/c/y", "mine\n")]),
+    ];
+    for (n, (rules, files)) in cases.into_iter().enumerate() {
+        let f = Fixture::new();
+        ignoring(&f, rules);
+        for (path, text) in files {
+            put(&f.dir, path, text);
+        }
+        let before = f.stands();
+        let e = f.advance().unwrap_err();
+        let paths = e.in_the_way().unwrap_or_else(|| panic!("case {n}: {e:#}"));
+        assert_eq!(paths, vec!["new/c".to_owned()], "case {n}");
+        assert_eq!(f.stands(), before, "case {n}");
+        assert_eq!(id(&f.dir, "HEAD"), f.old, "case {n}");
+        for (path, text) in files {
+            assert_eq!(read(&f, path), *text, "case {n}");
+        }
+    }
+}
+
+#[test]
+fn a_tracked_file_an_ignore_rule_also_matches_is_tracked_and_its_edits_refuse() {
+    let f = Fixture::new();
+    ignoring(&f, "a\n");
+    put(&f.dir, "a", "edited\n");
+    let before = f.stands();
+    assert!(f.advance().is_err());
+    assert_eq!(f.stands(), before);
+    assert_eq!(read(&f, "a"), "edited\n");
+    assert_eq!(id(&f.dir, "HEAD"), f.old);
+}
+
+#[test]
+fn the_json_form_of_an_ignored_collision_has_exactly_the_path() {
+    let f = Fixture::new();
+    ignoring(&f, "new/c\n");
+    put(&f.dir, "new/c", "ignored\n");
+    let e = f.advance().unwrap_err();
+    assert_eq!(e.in_the_way_paths(), Some(vec!["new/c".to_owned()]));
+    assert!(e.in_the_way().unwrap()[0].contains("ignored"));
+    let wire = serde_json::to_value(crate::vcs::VcsErrorOutput::from(&e)).unwrap();
+    assert_eq!(wire["kind"], "untracked-collision");
+    assert_eq!(wire["paths"], serde_json::json!(["new/c"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn ignore_rules_that_cannot_be_read_change_the_wording_and_nothing_else() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for broken in ["directory", "unreadable"] {
+        let at = crate::tempdir().unwrap();
+        let rules = at.path().join("rules");
+        match broken {
+            "directory" => std::fs::create_dir(&rules).unwrap(),
+            _ => {
+                std::fs::write(&rules, "new/c\n").unwrap();
+                std::fs::set_permissions(&rules, std::fs::Permissions::from_mode(0)).unwrap();
+            }
+        }
+        let configured = |f: &Fixture| {
+            git(
+                &f.dir,
+                &["config", "core.excludesFile", rules.to_str().unwrap()],
+            );
+        };
+        let f = Fixture::new();
+        configured(&f);
+        f.advance().unwrap_or_else(|e| panic!("{broken}: {e:#}"));
+        assert_eq!(id(&f.dir, "HEAD"), f.next, "{broken}");
+
+        let f = Fixture::new();
+        configured(&f);
+        put(&f.dir, "new/c", "mine\n");
+        let e = f.advance().unwrap_err();
+        assert_eq!(e.in_the_way(), Some(vec!["new/c".to_owned()]), "{broken}");
+        assert_eq!(read(&f, "new/c"), "mine\n", "{broken}");
+        assert_eq!(id(&f.dir, "HEAD"), f.old, "{broken}");
+    }
+}

@@ -87,6 +87,8 @@ pub struct Held {
 pub enum HeldWhy {
     EditedAndMoved,
     InTheWay,
+    /// As `InTheWay`, where an ignore rule hides the file.
+    InTheWayIgnored,
     NotCompared,
     Unresolved,
     TakenInPart,

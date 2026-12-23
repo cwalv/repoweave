@@ -609,32 +609,77 @@ pub(super) fn in_the_way(
     let top = git.workdir().expect("a checkout has files");
     let staged = index::staged(state);
     let mut files = index::Files::of(git)?;
-    let mut held = Vec::new();
+    let mut stands = Vec::new();
     for (path, entry) in gains {
         if from.contains_key(&path) || staged.contains_key(&path) {
             continue;
         }
         let at = top.join(&path);
-        let stands = match index::cut_off_by(top, &path) {
-            Some(above) => !from.contains_key(above),
-            None => {
-                let replaced_whole = at.is_dir()
-                    && index::files_under(top, &path)
-                        .iter()
-                        .all(|file| from.contains_key(file));
-                at.symlink_metadata().is_ok()
-                    && !replaced_whole
-                    && files.entry(state, &path)? != Some(entry)
+        let standing: Vec<String> = match index::cut_off_by(top, &path) {
+            Some(above) if !from.contains_key(above) => vec![above.to_owned()],
+            Some(_) => Vec::new(),
+            None if at.is_dir() => index::files_under(top, &path)
+                .into_iter()
+                .filter(|file| !from.contains_key(file))
+                .collect(),
+            None if at.symlink_metadata().is_ok() && files.entry(state, &path)? != Some(entry) => {
+                vec![path.clone()]
             }
+            None => Vec::new(),
         };
-        if stands {
-            held.push(Held {
-                path,
-                why: HeldWhy::InTheWay,
-            });
+        if !standing.is_empty() {
+            stands.push((path, standing));
         }
     }
-    Ok(held)
+    let mut rules = match stands.is_empty() {
+        true => None,
+        false => git
+            .excludes(
+                state,
+                None,
+                gix::worktree::stack::state::ignore::Source::WorktreeThenIdMappingIfNotSkipped,
+            )
+            .ok(),
+    };
+    Ok(stands
+        .into_iter()
+        .map(|(path, standing)| {
+            let hidden = rules
+                .as_mut()
+                .is_some_and(|rules| standing.iter().all(|file| ignored(rules, top, file)));
+            Held {
+                path,
+                why: match hidden {
+                    true => HeldWhy::InTheWayIgnored,
+                    false => HeldWhy::InTheWay,
+                },
+            }
+        })
+        .collect())
+}
+
+/// Whether an ignore rule hides `file` or a directory above it; a rule that
+/// cannot be read hides nothing.
+fn ignored(rules: &mut gix::AttributeStack<'_>, top: &Path, file: &str) -> bool {
+    let parts: Vec<&str> = file.split('/').collect();
+    let mut walked = String::new();
+    for (n, part) in parts.iter().enumerate() {
+        if !walked.is_empty() {
+            walked.push('/');
+        }
+        walked.push_str(part);
+        let mode = match n + 1 == parts.len() && !top.join(file).is_dir() {
+            true => gix::index::entry::Mode::FILE,
+            false => gix::index::entry::Mode::DIR,
+        };
+        if rules
+            .at_entry(walked.as_str(), Some(mode))
+            .is_ok_and(|at| at.is_excluded())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn read_files(

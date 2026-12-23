@@ -891,13 +891,7 @@ impl Planned<'_> {
             None => index_entries(&self.git, change.to.at.as_ref())?,
         };
         let from = index_entries(&self.git, change.from.files())?;
-        let mut held = Vec::new();
-        for found in engine::in_the_way(&self.git, state, &from, onto)? {
-            if !super::capture::only(&change.dir, &found.path, &change.clears)? {
-                held.push(found);
-            }
-        }
-        Ok(held)
+        engine::in_the_way(&self.git, state, &from, onto)
     }
 
     fn write_files(
