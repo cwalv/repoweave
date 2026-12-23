@@ -706,6 +706,9 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         if private == self.common_dir {
             return Err(failed("remove a checkout", "the store lives in it"));
         }
+        if private.join("locked").exists() {
+            return Err(failed("remove a checkout", "git worktree lock holds it"));
+        }
         let detached = seen
             .on
             .branch()
