@@ -326,6 +326,11 @@ fn a_landing_killed_between_two_repos_reads_open_until_it_goes_on_or_is_aborted(
         run_ok(&run.l, end);
         let all = run.assert_said(&format!("{end:?}"));
         assert_eq!(all.last().map(stands), Some("ended"), "{end:?}");
+        assert_eq!(all[0]["head"]["id"], left[0]["head"]["id"]);
+        match end[0] {
+            "land" => assert_eq!(all.len(), 1, "it goes on in its entry"),
+            _ => assert_eq!(all[1]["head"]["takes_back"], all[0]["head"]["id"]),
+        }
     }
 }
 
