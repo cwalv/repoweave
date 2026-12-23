@@ -6,7 +6,7 @@
 use super::engine::{self, in_the_way, index_entries, jj_id, rwv_id, Session, Settle};
 use super::present::{head, index, stops};
 use super::write::Said;
-use super::{commit_id, failed, gix_at, OrFailed};
+use super::{commit_id, failed, gix_at, pending, OrFailed};
 use crate::git::shared::checkout_record;
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, Why};
 use gix::bstr::ByteSlice as _;
@@ -191,6 +191,12 @@ pub(super) fn moved_to(git: &gix::Repository, dir: &Path) -> Result<Option<On>, 
         return on_branch(git, name).map(Some);
     }
     if head::symbolic(&head::head_text(git.git_dir())?).is_some() || !dir.join(".jj").exists() {
+        return Ok(None);
+    }
+    if [git.common_dir(), git.git_dir()]
+        .into_iter()
+        .any(pending::is_half_made)
+    {
         return Ok(None);
     }
     let Ok(workspace) = engine::load(&engine::settings(git)?, dir) else {

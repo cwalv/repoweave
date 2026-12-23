@@ -697,13 +697,39 @@ fn two_landings_that_both_change_the_lock_end() {
     assert!(lock.contains(&tip), "{lock}");
 }
 
+/// What `rwv status` and `rwv doctor` come to in each of `workspaces`.
+#[cfg(unix)]
+fn readings(workspaces: &[&Path]) -> Vec<String> {
+    let mut all = Vec::new();
+    for at in workspaces {
+        for verb in ["status", "doctor"] {
+            let mut cmd = common::rwv_std();
+            cmd.args([verb]).current_dir(at);
+            all.push(common::cli::describe(&in_time(cmd)));
+        }
+    }
+    all
+}
+
+/// A primary and a seat of it whose member has no `.jj` in either.
+#[cfg(unix)]
+fn not_jjs_yet() -> (common::PushWorkspace, PathBuf) {
+    let w = common::build_workspace("proj", &[(APP, "owned")]);
+    let seat = seat_of(&w, "zero");
+    for member in [w.workspace.join(APP), seat.join(APP)] {
+        std::fs::remove_dir_all(member.join(".jj")).unwrap();
+    }
+    (w, seat)
+}
+
 /// A seat whose making is held as it makes jj's store: the making of another
-/// waits and succeeds too, and a verb that only reads does not wait.
+/// waits and succeeds too, and a verb that only reads neither waits nor fails,
+/// in the store's own checkout and in another.
+#[cfg(unix)]
 #[test]
 fn two_seats_made_at_once_are_both_made_and_a_reader_waits_for_neither() {
-    let w = common::build_workspace("proj", &[(APP, "owned")]);
+    let (w, seat) = not_jjs_yet();
     let app = w.workspace.join(APP);
-    let _ = std::fs::remove_dir_all(app.join(".jj"));
     let make = |name: &str| {
         let mut cmd = common::rwv_std();
         cmd.args(["workweave", "create", "--project", "proj", name])
@@ -716,9 +742,15 @@ fn two_seats_made_at_once_are_both_made_and_a_reader_waits_for_neither() {
     let first = first.unwrap_or_else(|e| panic!("{e}"));
     std::thread::scope(|scope| {
         let second = scope.spawn(|| make("two").output().unwrap());
-        let mut status = common::rwv_std();
-        status.args(["status"]).current_dir(&w.workspace);
-        ok(&status.output().unwrap());
+        for said in readings(&[&w.workspace, &seat]) {
+            assert!(!said.contains("only reads"), "{said}");
+            assert!(!said.contains("jj's"), "{said}");
+        }
+        for at in [&w.workspace, &seat] {
+            let mut status = common::rwv_std();
+            status.args(["status"]).current_dir(at);
+            ok(&in_time(status));
+        }
         assert!(!second.is_finished(), "the second did not wait");
         ok(&first.release());
         ok(&second.join().unwrap());
@@ -734,6 +766,35 @@ fn two_seats_made_at_once_are_both_made_and_a_reader_waits_for_neither() {
         let seat = w.workspace.parent().unwrap().join(".workweaves");
         let member = seat.join(format!("proj--{name}")).join(APP);
         assert_eq!(git(&member, &["status", "--porcelain"]), "", "{name}");
+    }
+}
+
+/// jj-lib makes `.jj` file by file. However far it came, a verb that only reads
+/// says what it says where there is none.
+#[cfg(unix)]
+#[test]
+fn a_store_part_made_reads_as_one_jj_does_not_know_yet() {
+    let (w, seat) = not_jjs_yet();
+    let app = w.workspace.join(APP);
+    git(&app, &["checkout", "-q", "--detach"]);
+    let workspaces = [w.workspace.as_path(), seat.as_path()];
+    let before = readings(&workspaces);
+    let dot = app.join(".jj");
+    for lacks in [
+        "repo/op_heads/heads",
+        "repo/op_store",
+        "repo/index",
+        "repo/store/type",
+    ] {
+        jj_command::colocate(&app);
+        std::fs::write(app.join(".git/rwv-jj-making"), "").unwrap();
+        let gone = dot.join(lacks);
+        match gone.is_dir() {
+            true => std::fs::remove_dir_all(gone).unwrap(),
+            false => std::fs::remove_file(gone).unwrap(),
+        }
+        assert_eq!(readings(&workspaces), before, "without {lacks}");
+        std::fs::remove_dir_all(&dot).unwrap();
     }
 }
 

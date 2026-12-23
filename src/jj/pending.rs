@@ -742,7 +742,7 @@ impl Note {
     }
 }
 
-pub(super) const MAKING: &str = "rwv-jj-making";
+const MAKING: &str = "rwv-jj-making";
 
 /// Held while a checkout's `.jj` is made, which jj-lib does file by file.
 pub(super) struct Making(PathBuf);
@@ -762,13 +762,20 @@ impl Drop for Making {
     }
 }
 
+/// Whether the `.jj` of the checkout whose git directory is `git_dir` is being
+/// made, or was left half made: to a verb that only reads it is not there yet.
+/// Asked once the `.jj` is seen, since the mark goes when that is whole.
+pub(super) fn is_half_made(git_dir: &Path) -> bool {
+    git_dir.join(MAKING).exists()
+}
+
 /// Remove the `.jj` a killed call left half made in `checkout`. The hold says
 /// that no other call is making it.
 pub(super) fn unmake_half_made(_: &Hold, checkout: &Path, git_dir: &Path) -> Result<(), VcsError> {
-    let mark = git_dir.join(MAKING);
-    if !mark.exists() {
+    if !is_half_made(git_dir) {
         return Ok(());
     }
+    let mark = git_dir.join(MAKING);
     remove_tree(&checkout.join(".jj"))?;
     std::fs::remove_file(&mark).or_failed("remove a half-made .jj")
 }

@@ -247,7 +247,7 @@ impl Session {
     pub(super) fn to_read(git: &gix::Repository) -> Result<Self, VcsError> {
         let home = home_of(git)?;
         let made = home.join(".jj").join("repo").exists();
-        if !made || git.common_dir().join(pending::MAKING).exists() {
+        if !made || pending::is_half_made(git.common_dir()) {
             return Self::of_store(&home);
         }
         let git = gix_at(&home)?;
@@ -997,6 +997,9 @@ pub(super) fn refuse_a_store_ahead_of_git(git: &gix::Repository) -> Result<(), V
     let Some(home) = home_unless_bare(git)?.filter(|home| home.join(".jj").exists()) else {
         return Ok(());
     };
+    if pending::is_half_made(git.common_dir()) {
+        return Ok(());
+    }
     match load(&settings(git)?, &home) {
         Ok(ws) => changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, &home),
         Err(_) => Ok(()),
