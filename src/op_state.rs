@@ -2999,12 +2999,7 @@ pub fn acquire_op(
     let owner_path = OwnerRecord::path_in(owner_workspace_dir);
     let owner_json = serde_json::to_string_pretty(owner_record)
         .context("failed to serialize owner record for acquisition")?;
-    hold_running(owner_workspace_dir, owner_record.verb)?;
-    let created = owner_path.create(owner_json.as_bytes());
-    if created.is_err() {
-        runs_here().remove(&CanonicalPath::of(owner_workspace_dir));
-    }
-    match created {
+    match owner_path.create(owner_json.as_bytes()) {
         Ok(()) => {}
         Err(CreateNewError::AlreadyExists) => {
             // Race: another op landed here. Read it back for the standard
@@ -3028,6 +3023,11 @@ pub fn acquire_op(
                 .context(format!("failed to acquire owner record at {owner_path}")));
         }
         Err(CreateNewError::NoExclusivePublish(e)) => return Err(e),
+    }
+
+    if let Err(e) = hold_running(owner_workspace_dir, owner_record.verb) {
+        clear_owner(owner_workspace_dir);
+        return Err(e);
     }
 
     let mut acquired_leases: Vec<PathBuf> = Vec::with_capacity(lease_workspaces.len());
