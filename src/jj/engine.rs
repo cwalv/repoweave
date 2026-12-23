@@ -699,11 +699,9 @@ impl Session {
         let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
         let staged = index::staged(&state);
-        let unmerged = index::unmerged(&state);
         let added = |path: &&String| {
             !have.contains_key(*path)
                 && !staged.contains_key(*path)
-                && !unmerged.contains_key(*path)
                 && names::occupied(&self.dir, path)
         };
         let added: Vec<&String> = gains.keys().filter(added).collect();
@@ -711,10 +709,7 @@ impl Session {
             return Ok(Vec::new());
         }
         let mut held = BTreeSet::new();
-        let names = Names::new(
-            &self.dir,
-            have.keys().chain(staged.keys()).chain(unmerged.keys()),
-        );
+        let names = Names::new(&self.dir, have.keys().chain(staged.keys()));
         for path in added {
             if index::stored(&self.git, &state, path)?.as_ref() == gains.get(path) {
                 continue;

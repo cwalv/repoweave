@@ -486,6 +486,25 @@ fn a_merge_and_a_copy_hold_for_an_ignored_file_until_it_is_moved_away() {
 }
 
 #[test]
+fn an_ignored_file_at_the_path_in_conflict_holds_the_merge_that_would_stop_there() {
+    let (_, base, ours, theirs) = DELETED_BY_US;
+    for how in [|t: &Twins| t.merge_with(key()), copy_theirs] {
+        let twins = Twins::new(base, ours, theirs);
+        let dir = &twins.by_jj;
+        std::fs::write(dir.join(".git/info/exclude"), "f\n").unwrap();
+        put(dir, "f", "mine\n");
+        let before = (id(dir, "main"), stands(dir));
+        let refused = how(&twins).unwrap_err();
+        assert_eq!(refused.in_the_way().unwrap(), ["f (ignored)"]);
+        assert_eq!((id(dir, "main"), stands(dir)), before);
+        std::fs::rename(dir.join("f"), dir.with_file_name("away")).unwrap();
+        let made = how(&twins).unwrap();
+        assert!(matches!(made, Integrated::Stopped { .. }), "{made:?}");
+        assert_eq!(std::fs::read_to_string(dir.join("f")).unwrap(), "theirs\n");
+    }
+}
+
+#[test]
 fn a_replay_holds_for_an_ignored_file_until_it_is_moved_away() {
     for ours in ["base\n", "ours\n"] {
         let twins = Twins::new(
