@@ -1557,6 +1557,22 @@ disposable = [
     }
 
     #[test]
+    fn comments_both_sides_wrote_in_one_place_all_stay() {
+        let said_by = |who: &str| {
+            let entry = "[repositories.\"github/a\"]";
+            let noted = PLAIN.replace(entry, &format!("# {who} on a\n{entry} # {who} beside a"));
+            format!("# {who} on top\n\n{noted}\n# {who} at the end\n")
+        };
+        let (text, questions) = merge_texts(PLAIN, &said_by("one"), &said_by("two"));
+        assert_eq!(questions, Vec::new());
+        for who in ["one", "two"] {
+            for at in ["on top", "on a", "beside a", "at the end"] {
+                assert!(text.contains(&format!("{who} {at}")), "{who} {at}\n{text}");
+            }
+        }
+    }
+
+    #[test]
     fn a_comment_inside_a_list_the_other_side_changed_stays() {
         let listed = PLAIN.replace(
             "[\"scratch\"]",
