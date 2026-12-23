@@ -996,6 +996,18 @@ fn two_paths_that_may_be_one_file_are_both_deleted_where_a_directory_stands() {
     assert_eq!((in_jj(&repo, "A"), in_jj(&repo, "a")), (None, None));
 }
 
+#[test]
+fn a_repository_without_a_commit_in_place_of_a_file_is_the_files_deletion() {
+    let repo = Repo::new(&[&[("a", "1"), ("keep", "k")]]);
+    let at = repo.dir.join("a");
+    std::fs::remove_file(&at).unwrap();
+    std::fs::create_dir(&at).unwrap();
+    git(&at, &["init", "-q"]);
+    repo.write("a/mine", "mine");
+    assert_eq!(repo.edited(), ["a"]);
+    assert_eq!(in_jj(&repo, "a"), None);
+}
+
 const TOLD_NOT_TO_ASK: [(&str, &str); 2] = [("core.fileMode", "false"), ("core.symlinks", "false")];
 
 fn drop_the_bit(repo: &Repo, path: &str) {
