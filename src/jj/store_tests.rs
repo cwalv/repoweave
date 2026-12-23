@@ -377,3 +377,157 @@ fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
     assert_eq!(repaired, Repaired::Done);
     Session::open(&moved).unwrap();
 }
+
+fn tree_bytes(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            match path.is_dir() {
+                true => pending.push(path),
+                false => found.push((path.clone(), std::fs::read(&path).unwrap())),
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn removing_a_copied_checkout_leaves_the_original_checkout_alone() {
+    let tmp = crate::tempdir().unwrap();
+    let original = tmp.path().join("original");
+    std::fs::create_dir(&original).unwrap();
+    let (home, _) = repo_with_commit(&original, "home");
+    let linked = original.join("linked");
+    git(
+        &home,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
+    );
+    Session::open(&linked).unwrap();
+    let copy = tmp.path().join("copy");
+    let copied = crate::test_env::command("cp")
+        .arg("-R")
+        .arg(&original)
+        .arg(&copy)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    std::fs::write(copy.join("linked").join("unsaved"), "work").unwrap();
+    let before = (
+        tree_bytes(&home),
+        tree_bytes(&linked),
+        git(&copy.join("home"), &["for-each-ref"]),
+    );
+
+    let copy_store = store_at(&copy.join("home"));
+    let copy_checkout = jj_vcs().open(&copy.join("linked")).unwrap();
+    let seen = copy_checkout.view().unwrap();
+    let refused = copy_store
+        .linked()
+        .unwrap()
+        .remove_checkout(copy_checkout, &seen, None)
+        .unwrap_err();
+
+    assert!(
+        refused.to_string().contains("is not this store's"),
+        "{refused}"
+    );
+    assert!(copy.join("linked").join("unsaved").exists());
+    assert_eq!(
+        (
+            tree_bytes(&home),
+            tree_bytes(&linked),
+            git(&copy.join("home"), &["for-each-ref"])
+        ),
+        before
+    );
+    assert!(home.join(".git/worktrees/linked/gitdir").exists());
+    Session::open(&linked).unwrap();
+    assert_eq!(
+        git(&home, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_checkout_whose_registration_names_another_directory_is_not_removed() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, _) = repo_with_commit(tmp.path(), "home");
+    let linked = tmp.path().join("linked");
+    git(
+        &home,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
+    );
+    Session::open(&linked).unwrap();
+    std::fs::write(
+        home.join(".git/worktrees/linked/gitdir"),
+        tmp.path().join("elsewhere/.git").to_str().unwrap(),
+    )
+    .unwrap();
+
+    let checkout = jj_vcs().open(&linked).unwrap();
+    let seen = checkout.view().unwrap();
+    let refused = store_at(&home)
+        .linked()
+        .unwrap()
+        .remove_checkout(checkout, &seen, None)
+        .unwrap_err();
+
+    assert!(
+        refused.to_string().contains("does not point back"),
+        "{refused}"
+    );
+    assert!(linked.exists());
+    assert!(home.join(".git/worktrees/linked").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_checkout_is_removed_through_a_store_reached_by_another_spelling() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, _) = repo_with_commit(tmp.path(), "home");
+    let linked = tmp.path().join("linked");
+    git(
+        &home,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
+    );
+    Session::open(&linked).unwrap();
+    let alias = tmp.path().join("alias");
+    std::os::unix::fs::symlink(&home, &alias).unwrap();
+
+    let checkout = jj_vcs().open(&linked).unwrap();
+    let seen = checkout.view().unwrap();
+    store_at(&alias)
+        .linked()
+        .unwrap()
+        .remove_checkout(checkout, &seen, None)
+        .unwrap();
+
+    assert!(!linked.exists());
+    assert!(!home.join(".git/worktrees/linked").exists());
+}

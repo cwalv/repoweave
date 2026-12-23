@@ -181,6 +181,38 @@ pub(super) fn holders(
 }
 
 impl JjStore {
+    fn require_registration_of(&self, dir: &Path, private: &Path) -> Result<(), VcsError> {
+        let registrations = CanonicalPath::of(&self.common_dir.join("worktrees"));
+        if !registrations.contains(&CanonicalPath::of(private)) {
+            return Err(failed(
+                "remove a checkout",
+                &format!(
+                    "its git directory {} is not this store's",
+                    private.display()
+                ),
+            ));
+        }
+        let points_back = std::fs::read_to_string(private.join("gitdir"))
+            .ok()
+            .and_then(|recorded| {
+                private
+                    .join(recorded.trim())
+                    .parent()
+                    .map(Path::to_path_buf)
+            })
+            .is_some_and(|recorded| CanonicalPath::of(&recorded).same_directory(dir));
+        if !points_back {
+            return Err(failed(
+                "remove a checkout",
+                &format!(
+                    "its git directory {} does not point back at it",
+                    private.display()
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     fn read(&self) -> Result<StoreView, VcsError> {
         let repo = gix_at(&self.common_dir)?;
         let config = repo.config_snapshot();
@@ -955,6 +987,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         if private == self.common_dir {
             return Err(failed("remove a checkout", "the store lives in it"));
         }
+        self.require_registration_of(&dir, &private)?;
         if private.join("locked").exists() {
             return Err(failed("remove a checkout", "git worktree lock holds it"));
         }
