@@ -304,6 +304,12 @@ fn put_back(
             kept.push(witness);
         }
     }
+    if let (On::Detached { at }, true) = (&now.on, kept.is_empty() || now.stopped.is_some()) {
+        if !wrote.contains(at) && records::unreached(&git, at)? && now.edits.is_empty() {
+            let mark = Some(RestorePointMark::AbortedWorkingCopy);
+            kept.push(store.keep(&now.backup_source(), at, mark)?.0);
+        }
+    }
     let moved = saved
         .branch()
         .map(|name| -> Result<Option<(RefMove, CommitId)>, VcsError> {

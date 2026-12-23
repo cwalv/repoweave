@@ -209,10 +209,10 @@ pub(in crate::jj) fn marker_lines(
             .lines()
             .enumerate()
             .filter(|(_, line)| {
-                [b"<<<<<<<", b"=======", b">>>>>>>", b"|||||||"]
-                    .iter()
-                    .any(|m| line.starts_with(*m) && matches!(line.get(7), None | Some(b' ')))
-                    && !had.contains(line)
+                let run = |mark: &u8| line.iter().take_while(|b| *b == mark).count();
+                b"<=>|".iter().any(|mark| {
+                    run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' '))
+                }) && !had.contains(line)
             })
             .map(|(n, _)| n as u32 + 1)
             .collect();

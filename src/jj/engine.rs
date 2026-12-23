@@ -3,7 +3,7 @@
 
 use super::present::{config, dotjj, head, index};
 use super::{failed, gix_at, OrFailed};
-use crate::vcs::{CommitId, On, VcsError, Why};
+use crate::vcs::{CommitId, Held, HeldWhy, On, VcsError, Why};
 use jj_lib::backend::{MillisSinceEpoch, Signature, Timestamp, TreeValue};
 use jj_lib::commit::Commit;
 use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
@@ -354,6 +354,10 @@ impl Session {
         let Some(carried) = carried else {
             return Err(VcsError::refused(&self.dir, Why::Moved));
         };
+        let in_the_way = self.in_the_way(&files_at, &settle)?;
+        if !in_the_way.is_empty() {
+            return Err(VcsError::refused(&self.dir, Why::EditsHeld(in_the_way)));
+        }
         let index_from = index_entries(&self.git, files_at.as_ref())?;
 
         let repo = tx.repo_mut();
@@ -433,6 +437,30 @@ impl Session {
                 index::mark_unmerged(&self.git, &conflicts)
             }
         }
+    }
+
+    /// The files the move adds that something git does not track stands in
+    /// place of: jj would leave each as it is and say only how many.
+    fn in_the_way(
+        &self,
+        from: &Option<CommitId>,
+        settle: &Settle,
+    ) -> Result<Vec<Held>, VcsError> {
+        let have = index_entries(&self.git, from.as_ref())?;
+        let staged = index::staged(&index::open(&self.git)?);
+        let gains = match (&settle.files, settle.to.commit()) {
+            (None, Some(at)) => index_entries(&self.git, Some(at))?,
+            _ => return Ok(Vec::new()),
+        };
+        Ok(gains
+            .into_keys()
+            .filter(|path| !have.contains_key(path) && !staged.contains_key(path))
+            .filter(|path| self.dir.join(path).symlink_metadata().is_ok())
+            .map(|path| Held {
+                path,
+                why: HeldWhy::InTheWay,
+            })
+            .collect())
     }
 
     /// Advance the branch the checkout is on to `id`, a commit of what it

@@ -386,7 +386,8 @@ impl JjCheckout {
         };
         session.settle(tx, what, settle)?;
         hooks::after_move(&repo, &self.dir, &plan.to, plan.seen.on.commit(), &target);
-        if let Some(key) = key {
+        let rewrites = matches!(plan.to, BringTo::Rewritten { .. });
+        if let Some(key) = key.filter(|_| !rewrites) {
             records::write_record(
                 self.store.shared_dir(),
                 key,
