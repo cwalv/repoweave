@@ -43,6 +43,7 @@ pub(crate) fn point(name: &str) {
 
 /// [`point`], for a step one verb takes in several checkouts:
 /// `RWV_TEST_PAUSE_IN`, where set, names the one it is held in.
+#[cfg(feature = "jj-engine")]
 pub(crate) fn point_in(name: &str, checkout: &std::path::Path) {
     #[cfg(feature = "test-pause")]
     {

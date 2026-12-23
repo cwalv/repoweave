@@ -851,7 +851,7 @@ mod tests {
     }
 
     /// One verb's entry, as far as one store sees it.
-    #[derive(Clone, serde::Serialize, serde::Deserialize)]
+    #[derive(Clone)]
     struct Entry {
         id: String,
         changes: Vec<Change>,
@@ -1696,13 +1696,12 @@ mod tests {
         assert_eq!(f.refusal(&entry), Refused::Stopped { dir: seat });
     }
 
-    #[test]
-    fn an_unfinished_entrys_own_stop_is_cancelled_and_its_files_kept() {
-        let f = Fixture::new();
-        let seat = f.checkout("seat");
-        write(&seat, "moved", &lines("mine", "end"));
-        git(&seat, &["commit", "-q", "-a", "-m", "mine"]);
-        let mine = id(&seat, "HEAD");
+    /// `seat` stopped in a rebase of its one commit, the conflict half resolved
+    /// and not staged, with the unfinished entry of the verb that began it.
+    fn stopped_and_half_resolved(f: &Fixture, seat: &Path) -> (CommitId, Entry) {
+        write(seat, "moved", &lines("mine", "end"));
+        git(seat, &["commit", "-q", "-a", "-m", "mine"]);
+        let mine = id(seat, "HEAD");
         let entry = f.entry(vec![checkout_change(
             "seat",
             Some("seat"),
@@ -1711,11 +1710,19 @@ mod tests {
         )]);
         let stopped = crate::test_env::command("git")
             .args(["rebase", "-q", f.next.as_str()])
-            .current_dir(&seat)
+            .current_dir(seat)
             .output()
             .unwrap();
         assert!(!stopped.status.success());
-        write(&seat, "moved", &lines("half resolved", "end"));
+        write(seat, "moved", &lines("half resolved", "end"));
+        (mine, entry)
+    }
+
+    #[test]
+    fn an_unfinished_entrys_own_stop_is_cancelled_and_its_files_kept() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let (mine, entry) = stopped_and_half_resolved(&f, &seat);
         let by = f.undoing(&entry);
         let undo = Undo {
             unfinished: true,
@@ -2500,8 +2507,14 @@ mod tests {
     }
 
     /// Do an undo in a process of its own that is killed at `step`.
-    fn killed(f: &Fixture, test: &str, by: &Entry, of: &Entry, step: &str) {
-        let part = serde_json::json!({"home": f.home, "by": by, "of": of});
+    fn killed(f: &Fixture, test: &str, undo: Undo<'_>, step: &str) {
+        let part = serde_json::json!({
+            "home": f.home,
+            "by": undo.by,
+            "of": undo.of,
+            "changes": undo.changes,
+            "unfinished": undo.unfinished,
+        });
         killed_at(step, &format!("jj::revert::tests::{test}"), &part);
     }
 
@@ -2510,9 +2523,16 @@ mod tests {
         let Some(part) = part() else {
             return false;
         };
-        let read = |name: &str| serde_json::from_value::<Entry>(part[name].clone()).unwrap();
-        let store = crate::jj::store::open(Path::new(part["home"].as_str().unwrap())).unwrap();
-        revert(&*store, undo(&read("by"), &read("of"))).unwrap_or_else(|e| panic!("{e:#}"));
+        let text = |name: &str| part[name].as_str().unwrap();
+        let changes: Vec<Change> = serde_json::from_value(part["changes"].clone()).unwrap();
+        let undo = Undo {
+            by: text("by"),
+            of: text("of"),
+            changes: &changes,
+            unfinished: part["unfinished"].as_bool().unwrap(),
+        };
+        let store = crate::jj::store::open(Path::new(text("home"))).unwrap();
+        revert(&*store, undo).unwrap_or_else(|e| panic!("{e:#}"));
         true
     }
 
@@ -2533,7 +2553,7 @@ mod tests {
             write(&second, "kept", "mine\n");
             let entry = one.and(&unheld).and(&two);
             let by = f.undoing(&entry);
-            killed(&f, test, &by, &entry, step);
+            killed(&f, test, undo(&by, &entry), step);
 
             let at = if finished { &f.base } else { &f.next };
             crate::jj::checkout::open(&first).unwrap();
@@ -2545,6 +2565,67 @@ mod tests {
             crate::jj::checkout::open(&second).unwrap();
             stands(&first, "first", &later, "");
             assert_eq!(read(&second, "kept"), "mine\n");
+        }
+    }
+
+    #[test]
+    fn an_undo_killed_as_it_clears_a_file_of_the_users_loses_it_to_no_open() {
+        if is_the_killed_one() {
+            return;
+        }
+        let test = "an_undo_killed_as_it_clears_a_file_of_the_users_loses_it_to_no_open";
+        for (step, finished) in STEPS {
+            let f = Fixture::new();
+            let seat = f.checkout("seat");
+            let (by, _) = f.undo(&untracked_file_replaced(&f, &seat));
+            assert_eq!(read(&seat, "added"), "the user's\n");
+            let again = f.undoing(&by);
+            killed(&f, test, undo(&again, &by), step);
+            crate::jj::checkout::open(&seat).unwrap();
+            let (at, added) = match finished {
+                true => (&f.next, "added\n"),
+                false => (&f.base, "the user's\n"),
+            };
+            assert_eq!(id(&seat, "HEAD"), *at, "after {step}");
+            assert_eq!(read(&seat, "added"), added, "after {step}");
+            let left = if finished {
+                "?? own"
+            } else {
+                "?? added\n?? own"
+            };
+            stands(&seat, "seat", at, left);
+        }
+    }
+
+    #[test]
+    fn an_undo_killed_as_it_cancels_a_stop_leaves_the_stop_or_none_of_it() {
+        if is_the_killed_one() {
+            return;
+        }
+        let test = "an_undo_killed_as_it_cancels_a_stop_leaves_the_stop_or_none_of_it";
+        for (step, finished) in STEPS {
+            let f = Fixture::new();
+            let seat = f.checkout("seat");
+            let (mine, entry) = stopped_and_half_resolved(&f, &seat);
+            let stop = || stops::kind(gix_at(&seat).unwrap().git_dir());
+            let index = || git(&seat, &["ls-files", "-s"]);
+            let was = (id(&seat, "HEAD"), index());
+            let by = f.undoing(&entry);
+            let undo = Undo {
+                unfinished: true,
+                ..undo(&by, &entry)
+            };
+            killed(&f, test, undo, step);
+            crate::jj::checkout::open(&seat).unwrap();
+            if finished {
+                stands(&seat, "seat", &mine, "");
+                assert_eq!(stop(), None, "after {step}");
+            } else {
+                let half = lines("half resolved", "end");
+                assert_eq!(read(&seat, "moved"), half, "after {step}");
+                assert_eq!((id(&seat, "HEAD"), index()), was, "after {step}");
+                assert!(stop().is_some(), "after {step}");
+            }
         }
     }
 
@@ -2561,7 +2642,7 @@ mod tests {
             let seat = f.checkout("seat");
             let entry = untracked_file_replaced(&f, &seat);
             let by = f.undoing(&entry);
-            killed(&f, test, &by, &entry, step);
+            killed(&f, test, undo(&by, &entry), step);
             revert(&*f.store(), undo(&by, &entry)).unwrap_or_else(|e| panic!("{step}: {e:#}"));
             assert_eq!(id(&seat, "HEAD"), f.base, "after {step}");
             assert_eq!(read(&seat, "added"), "the user's\n");
@@ -2569,7 +2650,7 @@ mod tests {
             assert_eq!(f.refusal(&entry), Refused::AlreadyUndone);
 
             let again = f.undoing(&by);
-            killed(&f, test, &again, &by, step);
+            killed(&f, test, undo(&again, &by), step);
             revert(&*f.store(), undo(&again, &by)).unwrap_or_else(|e| panic!("{step}: {e:#}"));
             assert_eq!(id(&seat, "HEAD"), f.next, "after {step}");
             assert_eq!(read(&seat, "added"), "added\n");

@@ -684,7 +684,7 @@ fn a_replay_killed_on_its_way_to_a_second_stop_goes_on() {
         f.resolve("main, one, two\n");
         let done = f.resume();
         assert!(matches!(done, Integrated::Done { .. }), "{step}: {done:?}");
-        assert_eq!(git(d, &["symbolic-ref", "--short", "HEAD"]), "topic");
+        assert_eq!(git(d, &["symbolic-ref", "HEAD"]), "refs/heads/topic");
         assert_eq!(id(d, "topic~3"), f.onto, "{step}");
         assert_eq!(git(d, &["show", "topic~2:a"]), "main, one", "{step}");
         assert_eq!(git(d, &["show", "topic:a"]), "main, one, two", "{step}");
@@ -720,7 +720,7 @@ fn a_replay_killed_on_its_way_to_a_second_stop_is_aborted() {
         let store = checkout.store();
         let plan = store.plan_restore(vec![target]).unwrap();
         store.restore(plan, &RestoreConsent::default()).unwrap();
-        assert_eq!(git(d, &["symbolic-ref", "--short", "HEAD"]), "topic");
+        assert_eq!(git(d, &["symbolic-ref", "HEAD"]), "refs/heads/topic");
         assert_eq!(id(d, "topic"), f.start, "{step}");
         assert_eq!(git(d, &["status", "--porcelain"]), "", "{step}");
         assert!(!d.join(".git/rebase-merge").exists(), "{step}");
