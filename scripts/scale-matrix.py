@@ -86,7 +86,6 @@ EXCEPTIONS = [
     ("branch create", "procs_unch", 580),
     ("branch rename", "procs_unch", 290),
     ("workweave create", "procs_unch", 290),
-    ("workweave create", "scans_unch", 29),
     ("workweave delete", "procs_unch", 493),
     ("member pin", "procs_unch", 8),
     ("member set-role", "procs_unch", 2),
@@ -430,10 +429,12 @@ def write_counts(fx, run_dir, before, after, files, marker_ns):
 
 
 class Verb:
-    def __init__(self, name, state, where, argv, reads, net="none", writes=(), wide=False, prep=(), focus=None):
+    def __init__(self, name, state, where, argv, reads, net="none", writes=(), wide=False, prep=(), focus=None,
+                 places=False):
         self.name, self.state, self.where, self.argv = name, state, where, argv
         self.reads, self.net, self.writes, self.wide, self.prep = reads, net, writes, wide, prep
         self.focus = focus
+        self.places = places
 
 
 def verbs(fx):
@@ -478,7 +479,8 @@ def verbs(fx):
         Verb("branch rename", "B", "seat", ["branch", "rename", "feat-renamed"], reads=True, writes=("refs_unch", "reflog_unch", "files_unch")),
         Verb("branch set-mode", "B", "seat", ["branch", "set-mode", "p0--w1", "feature", "--target", "main"], reads=False),
         Verb("cherry-pick", "B", "seat", ["cherry-pick", "{pmain}"], reads=True, prep=[lock_first]),
-        Verb("workweave create", "B", "primary", ["workweave", "create", "wnew", "--project", "p0", "--basedir", "{ww}", "--no-materialize"], reads=True, writes=("refs_unch", "reflog_unch", "files_unch", "index_unch")),
+        Verb("workweave create", "B", "primary", ["workweave", "create", "wnew", "--project", "p0", "--basedir", "{ww}", "--no-materialize"], reads=True, writes=("refs_unch", "reflog_unch", "files_unch", "index_unch"),
+             places=True),
         Verb("workweave delete", "B", "primary", ["workweave", "delete", "w%d" % fx.W, "--project", "p0"], reads=True, writes=("refs_unch", "files_unch"),
              focus="%s/p0--w%d" % (fx.ww, fx.W)),
         Verb("member pin", "B", "seat", ["member", "pin", "local/p0/m1", "HEAD"], reads=False),
@@ -554,6 +556,10 @@ def targets(fx, verb):
     if verb.wide:
         t["procs_sibling"] = None
         t["procs_other_proj"] = None
+    if verb.places:
+        # A file cloned from another workspace is first hashed there, where
+        # the filesystem can clone it at all: the scan follows what is placed.
+        t["scans_unch"] = None
     return t
 
 
