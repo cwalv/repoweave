@@ -831,3 +831,27 @@ fn a_stop_reads_beside_an_attribute_rwv_does_not_apply() {
     let f = seen.edits.iter().find(|e| e.path == "f").unwrap();
     assert_eq!(f.marker_lines, [1]);
 }
+
+#[test]
+fn a_replay_on_no_branch_that_jj_ended_has_no_outcome_until_every_commit_is_replayed() {
+    let twins = conflicts_twice();
+    let key = key();
+    git(&twins.by_jj, &["switch", "-q", "--detach", "topic"]);
+    twins.replay_in_jj(key.clone());
+    jj_new(&twins, "f", Some("both\n"));
+    let recorded = || twins.open().store().record(&key).unwrap().unwrap().done;
+
+    assert_eq!(recorded(), None);
+
+    let again = twins.resume().unwrap();
+    assert!(matches!(again, Integrated::Stopped { .. }), "{again:?}");
+    put(&twins.by_jj, "last", "both\n");
+    git(&twins.by_jj, &["add", "last"]);
+    twins.resume().unwrap();
+    let Some(Outcome::Integrated { rewrites, .. }) = recorded() else {
+        panic!("no outcome once it is done")
+    };
+    let news = ["HEAD~1", "HEAD"].map(|rev| Some(id(&twins.by_jj, rev)));
+    let made: Vec<_> = rewrites.map.into_iter().map(|(_, now)| now).collect();
+    assert_eq!(made, news);
+}

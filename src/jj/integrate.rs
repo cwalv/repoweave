@@ -1055,7 +1055,7 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
     let Some(tip) = tip.filter(|tip| *tip != state.start) else {
         return Ok(None);
     };
-    if state.kind() != StoppedKind::Replay && ended_by_jj(&git)?.is_some() {
+    if ended_by_jj(&git)?.is_some() {
         return Ok(None);
     }
     let session = Session::open(dir)?;
