@@ -12861,7 +12861,7 @@ fn finish_checkout_write(
 ) -> bool {
     let token = crate::wire_token::wire_token(&sub_kind);
     match views.recover_linked(vcs, store, checkout, crate::vcs::RecoverHow::Resolve) {
-        Ok(crate::vcs::LinkedRecovered::Finished { kept }) => {
+        Ok(crate::vcs::LinkedRecovered::Finished { kept, .. }) => {
             outln!(
                 "[fixed] core: interrupted-checkout-write {token} at {}: finished it",
                 checkout.display()

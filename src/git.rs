@@ -5346,7 +5346,10 @@ mod branch_model_tests {
         assert!(
             matches!(
                 recovered,
-                crate::vcs::LinkedRecovered::Finished { kept: None }
+                crate::vcs::LinkedRecovered::Finished {
+                    kept: None,
+                    held: None,
+                }
             ),
             "{recovered:?}"
         );

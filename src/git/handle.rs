@@ -336,7 +336,10 @@ impl crate::vcs::LinkedCheckouts for GitStore {
             return Ok((recovered, Effect::Many(Vec::new())));
         }
         let mut effects = vec![self.checkouts_now()?];
-        if let crate::vcs::LinkedRecovered::Finished { kept: Some(entry) } = &recovered {
+        if let crate::vcs::LinkedRecovered::Finished {
+            kept: Some(entry), ..
+        } = &recovered
+        {
             effects.push(Effect::Backup {
                 entry: entry.clone(),
                 kept: true,

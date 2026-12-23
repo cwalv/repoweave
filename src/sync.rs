@@ -2397,12 +2397,13 @@ impl CheckoutRemoval {
                             dir: checkout.path().to_path_buf(),
                             kind: op_state::LinkedKind::Remove,
                             done: false,
+                            kept: Vec::new(),
                         },
                     )?,
                     None => None,
                 };
                 crate::workweave::require_saved(vcs, views, checkout.path(), step.as_ref())?;
-                crate::workweave::release_checkout(
+                let kept = crate::workweave::release_checkout(
                     vcs,
                     views,
                     &checkout,
@@ -2425,7 +2426,7 @@ impl CheckoutRemoval {
                         .context(format!("removing the checkout of {repo_path} failed")),
                 })?;
                 if let (Some(workspace), Some(step)) = (journal_in, &step) {
-                    crate::op_state::linked_done(workspace, step)?;
+                    crate::op_state::linked_done(workspace, step, kept.as_slice())?;
                 }
             }
             Removal::LinkedWorkspace { dest, judged } | Removal::Store { dest, judged } => {
@@ -8623,6 +8624,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                             dir: target_repo.clone(),
                             kind: op_state::LinkedKind::Create,
                             done: false,
+                            kept: Vec::new(),
                         },
                     )?
                 }
@@ -8649,7 +8651,7 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 }) {
                     Ok(born) => {
                         if let Some(step) = &step {
-                            op_state::linked_done(&ctx.owner_workspace_dir, step)?;
+                            op_state::linked_done(&ctx.owner_workspace_dir, step, &[])?;
                         }
                         if let Some(files) = born.files {
                             ctx.handler.record_placement(PlacementOutput::new(
@@ -11556,7 +11558,7 @@ fn name_unreached_rebased_backups(
 
 /// The command that shows restore point `name` of the repo `named` names, checked
 /// out at `dir`, from the workspace that holds it.
-fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
+pub(crate) fn backup_show(named: &RepoOperand, dir: &Path, name: &dyn std::fmt::Display) -> String {
     let depth = Path::new(&named.to_string()).components().count();
     let workspace = dir.ancestors().nth(depth).unwrap_or(dir);
     format!(
@@ -15416,6 +15418,7 @@ mod tests {
             dir: dir.clone(),
             kind: op_state::LinkedKind::Create,
             done: false,
+            kept: Vec::new(),
         }));
         let removals = |record: &crate::op_state::OwnerRecord| {
             let mut plan = AbortPlan { steps: Vec::new() };

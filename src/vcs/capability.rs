@@ -241,8 +241,12 @@ pub enum LinkedRecovered {
     /// The interrupted call had written nothing; the verb plans again.
     NothingWritten,
     /// Finished: what stood after the kill and was neither where the call
-    /// started nor where it was going is kept in `kept`.
-    Finished { kept: Option<Backup> },
+    /// started nor where it was going is kept in `kept`, and what the
+    /// interrupted remove had kept of the checkout is `held`.
+    Finished {
+        kept: Option<Backup>,
+        held: Option<Backup>,
+    },
     /// The marker is removed and the checkout left as it stands.
     Abandoned,
 }

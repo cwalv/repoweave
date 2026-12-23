@@ -246,6 +246,7 @@ commit no branch reaches.
 | `dir` | The checkout's directory |
 | `kind` | `create` or `remove` |
 | `done` | Set once the write is seen through |
+| `kept` | For a `remove`: the restore points it kept of what the checkout held. Omitted while empty; absent reads as none |
 
 #### `ManifestStop`
 
@@ -457,7 +458,8 @@ is what turns one that holds the last reference to its commits into a backup.
 
 A `linked` step is each create or remove of a linked checkout the op makes
 while its record stands (`LinkedWrite`: repo, store, checkout dir, `kind`
-create or remove, and `done`, set once the write is seen through),
+create or remove, `done`, set once the write is seen through, and `kept`,
+the restore points a remove kept),
 journaled before the write; the write's marker in the store's shared state
 carries the step's `RecordKey::Op`. The op's `--continue` and `rwv abort`
 first take up every marker keyed to the op (`finish_own_linked_writes`):
@@ -465,12 +467,17 @@ each is finished by the per-path rule and its step marked done. An abort
 then makes again every checkout a done removal took, the seat's project
 checkout first, then each member, on the workweave's branch where it
 stands; a member the restored manifest lists only once the abort has run
-is made after it (`remake_removed`). Abort removes a checkout the op made
+is made after it (`remake_removed`). A removed checkout abort cannot make
+again, such as one no manifest names, is named with the restore points in
+`kept`. Abort removes a checkout the op made
 in the target only where a done create of the op names it, never by the
-journaled `MakeInTarget` alone. A removal under the op's key refuses a
-checkout the op filed no savepoint of under `SavepointKey::Op` on the
-branch it stands on (`require_saved`), so abort's restore always has the
-checkout's pre-op state to put back. A marker with no key, or another op's, is
+journaled `MakeInTarget` alone. A removal under the op's key of the project
+checkout, or of a member the manifest names, refuses a checkout the op filed
+no savepoint of under `SavepointKey::Op` on the branch it stands on
+(`require_saved`), so abort's restore has that checkout's pre-op state to put
+back. A retire's removal of a linked checkout the manifest does not name files
+none: abort does not make it again, and what only it held is in the restore
+points its removal kept. A marker with no key, or another op's, is
 left for the write that meets it to refuse and for `rwv doctor` to report
 as `interrupted-checkout-write`.
 

@@ -1264,3 +1264,106 @@ fn a_retire_stopped_after_the_landing_over_an_untracked_file_says_where_it_goes(
     assert!(!stderr.contains("once these are clean"), "{stderr}");
     assert_every_printed_flag_parses(&weave, &stderr);
 }
+
+/// Stops the retire once it has removed the checkout the manifest does not
+/// name. Each run is held at the first removal it makes and killed there, and
+/// the next finishes that removal, so the third one's is the unlisted
+/// checkout's.
+#[cfg(feature = "test-pause")]
+fn stop_the_retire_past_the_unlisted_removal(
+    weave: &Weave,
+    s1: &Path,
+    first: &[&str],
+    resume: &[&str],
+) {
+    for (n, args) in [first, resume, resume].into_iter().enumerate() {
+        let mut cmd = common::rwv_std();
+        cmd.args(args).current_dir(s1);
+        let pause = weave.root.parent().unwrap().join(format!("pause{n}"));
+        common::pause::Paused::spawn(cmd, "remove-deleted", &pause)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .kill();
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn abort_names_an_unlisted_checkout_it_does_not_make_again_and_its_restore_point() {
+    let weave = weave();
+    let s1 = seat_with_a_detached_linked_checkout(&weave);
+    let linked = common::under(&s1, "local/owner/linked");
+    let commit = common::git_in(&linked, &["rev-parse", "HEAD"]);
+    run(&s1, &["land", "--retire"]);
+    stop_the_retire_past_the_unlisted_removal(
+        &weave,
+        &s1,
+        &["land", "--continue", "--discard-unlanded"],
+        &["land", "--continue", "--discard-unlanded"],
+    );
+    assert!(!linked.exists(), "the retire removed the unlisted checkout");
+    assert!(
+        project_dir(&s1).is_dir(),
+        "the retire stopped before the project checkout"
+    );
+
+    let out = run(&s1, &["abort"]);
+    let said = cli::describe(&out);
+
+    assert!(out.status.success(), "{said}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let named = stderr
+        .lines()
+        .find(|line| line.contains("did not make again the checkout"))
+        .unwrap_or_else(|| panic!("{said}"));
+    assert!(named.contains("linked"), "{said}");
+    let shows = stderr
+        .lines()
+        .find_map(|line| line.split_once("this shows it: ").map(|(_, cmd)| cmd))
+        .unwrap_or_else(|| panic!("{said}"));
+    let name = shows.rsplit(' ').next().unwrap();
+    let kept = common::git_in(
+        &common::under(&weave.root, LIB),
+        &["rev-list", &format!("refs/rwv/backup/{name}")],
+    );
+    assert!(kept.lines().any(|held| held == commit), "{said}");
+    let mut command = crate::common::cleared_env::command("sh");
+    command
+        .args(["-c", shows])
+        .current_dir(&weave.root)
+        .envs(common::git_config_env(&[]))
+        .env("PATH", common::path_finding_this_rwv());
+    let ran = command.output().unwrap();
+    assert!(ran.status.success(), "{shows}: {}", cli::describe(&ran));
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn abort_names_an_unlisted_checkout_holding_nothing_to_keep_without_a_restore_point() {
+    let weave = weave();
+    let s1 = weave.seat("s1");
+    let linked = common::under(&s1, "local/owner/linked");
+    common::git_in(
+        &common::under(&weave.root, LIB),
+        &["worktree", "add", "--detach", &linked.to_string_lossy()],
+    );
+    stop_the_retire_past_the_unlisted_removal(
+        &weave,
+        &s1,
+        &["land", "--retire"],
+        &["land", "--continue"],
+    );
+    assert!(!linked.exists(), "the retire removed the unlisted checkout");
+
+    let out = run(&s1, &["abort"]);
+    let said = cli::describe(&out);
+
+    assert!(out.status.success(), "{said}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.lines().any(
+            |line| line.contains("did not make again the checkout") && line.contains("linked")
+        ),
+        "{said}"
+    );
+    assert!(!stderr.contains("restore point"), "{said}");
+}

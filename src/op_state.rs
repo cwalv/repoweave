@@ -669,6 +669,9 @@ pub struct LinkedWrite {
     pub kind: LinkedKind,
     #[serde(default)]
     pub done: bool,
+    /// The restore points a remove kept of what the checkout held.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2374,8 +2377,12 @@ pub fn journal_linked(
 }
 
 /// Record in the op `workspace_dir` holds or leases to that its linked
-/// write `key` is done.
-pub fn linked_done(workspace_dir: &Path, key: &crate::vcs::RecordKey) -> anyhow::Result<()> {
+/// write `key` is done, keeping what it held in the restore points `kept`.
+pub fn linked_done(
+    workspace_dir: &Path,
+    key: &crate::vcs::RecordKey,
+    kept: &[String],
+) -> anyhow::Result<()> {
     let crate::vcs::RecordKey::Op { op, n } = key else {
         return Ok(());
     };
@@ -2393,6 +2400,7 @@ pub fn linked_done(workspace_dir: &Path, key: &crate::vcs::RecordKey) -> anyhow:
     for step in &mut take_in.steps {
         if let (true, Intent::Linked(write)) = (step.n == *n, &mut step.intent) {
             write.done = true;
+            write.kept.extend_from_slice(kept);
         }
     }
     write_owner(&at, &record)

@@ -4311,8 +4311,8 @@ pub(crate) fn release_checkout(
     label: &str,
     releaser: Releaser,
     key: Option<&crate::vcs::RecordKey>,
-) -> Result<(), VcsError> {
-    let removed = remove_checkout(vcs, views, &checkout.store, &checkout.path, key).map(drop);
+) -> Result<Option<String>, VcsError> {
+    let removed = remove_checkout(vcs, views, &checkout.store, &checkout.path, key);
     retire_lineage_branch(
         vcs,
         views,
@@ -4430,6 +4430,14 @@ fn remove_through(
     }
 }
 
+/// A checkout an operation removed as a step: where it stood, the store it was
+/// linked to, and the restore points its removal kept.
+pub(crate) struct RemovedCheckout {
+    dir: PathBuf,
+    store: PathBuf,
+    kept: Vec<String>,
+}
+
 /// Make again each checkout the operation `ctx` runs inside had removed as a
 /// step, for its abort; return those it cannot make yet, which the abort
 /// makes once it has restored what they are made from.
@@ -4437,12 +4445,12 @@ pub(crate) fn remake_own_removed(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
     verb: &str,
-) -> anyhow::Result<Vec<PathBuf>> {
+) -> anyhow::Result<Vec<RemovedCheckout>> {
     let Some(owner) = crate::op_state::resolve_to_owner(ctx.active_path())? else {
         return Ok(Vec::new());
     };
     let owner_workspace = owner.owner_workspace.as_path().to_path_buf();
-    let removed: Vec<PathBuf> = crate::op_state::read_owner(&owner_workspace)?
+    let writes: Vec<crate::op_state::LinkedWrite> = crate::op_state::read_owner(&owner_workspace)?
         .and_then(|record| {
             let id = record.id.clone();
             record.take_in.map(|take_in| {
@@ -4451,13 +4459,24 @@ pub(crate) fn remake_own_removed(
                     .filter(|(_, write)| {
                         write.done && write.kind == crate::op_state::LinkedKind::Remove
                     })
-                    .map(|(_, write)| write.dir.clone())
+                    .map(|(_, write)| write.clone())
                     .collect()
             })
         })
         .unwrap_or_default();
+    let mut removed: Vec<RemovedCheckout> = Vec::new();
+    for write in writes {
+        match removed.iter_mut().find(|r| r.dir == write.dir) {
+            Some(seen) => seen.kept.extend(write.kept),
+            None => removed.push(RemovedCheckout {
+                dir: write.dir,
+                store: write.store,
+                kept: write.kept,
+            }),
+        }
+    }
     let mut pending = Vec::new();
-    for dir in &removed {
+    for RemovedCheckout { dir, .. } in &removed {
         if !dir.exists() && remake_project_checkout(views, ctx, dir)? {
             eprintln!(
                 "rwv {verb}: made again the checkout {} this operation had removed",
@@ -4465,16 +4484,17 @@ pub(crate) fn remake_own_removed(
             );
         }
     }
-    for dir in removed {
+    for checkout in removed {
+        let dir = &checkout.dir;
         if dir.exists() {
             continue;
         }
-        match crate::check::remake_member(views, ctx, &dir, true)? {
+        match crate::check::remake_member(views, ctx, dir, true)? {
             true => eprintln!(
                 "rwv {verb}: made again the checkout {} this operation had removed",
                 dir.display()
             ),
-            false => pending.push(dir),
+            false => pending.push(checkout),
         }
     }
     Ok(pending)
@@ -4529,22 +4549,56 @@ fn remake_project_checkout(
     Ok(true)
 }
 
-/// Make again each checkout in `dirs` an aborted operation had removed, once
-/// the abort has restored the manifest that lists it.
+/// Make again each checkout in `removed` an aborted operation had removed,
+/// once the abort has restored the manifest that lists it, and name each it
+/// cannot make, with the restore points holding what it held.
 pub(crate) fn remake_removed(
     views: &crate::views::Views,
     ctx: &crate::workspace::WorkspaceContext,
-    dirs: &[PathBuf],
+    removed: &[RemovedCheckout],
 ) -> anyhow::Result<()> {
-    for dir in dirs {
-        if !dir.exists() && crate::check::remake_member(views, ctx, dir, false)? {
+    for RemovedCheckout { dir, store, kept } in removed {
+        if dir.exists() {
+            continue;
+        }
+        if crate::check::remake_member(views, ctx, dir, false)? {
             eprintln!(
                 "rwv abort: made again the checkout {} the operation had removed",
                 dir.display()
             );
+            continue;
+        }
+        eprintln!(
+            "rwv abort: did not make again the checkout {} the operation had removed",
+            dir.display()
+        );
+        for name in kept {
+            eprintln!(
+                "  what it held is kept as restore point {name}; {}",
+                shows_kept(ctx, store, name)
+            );
         }
     }
     Ok(())
+}
+
+/// Where restore point `name` of the repo at `store` is read from.
+fn shows_kept(ctx: &crate::workspace::WorkspaceContext, store: &Path, name: &str) -> String {
+    let at = CanonicalPath::of(store);
+    let primary = CanonicalPath::of(ctx.primary_path());
+    let operand = at
+        .as_path()
+        .strip_prefix(primary.as_path())
+        .ok()
+        .and_then(|rel| rel.to_str())
+        .and_then(|rel| rel.parse::<crate::manifest::RepoOperand>().ok());
+    match operand {
+        Some(operand) => format!(
+            "this shows it: {}",
+            crate::sync::backup_show(&operand, store, &name)
+        ),
+        None => format!("it is in the repo at {}", store.display()),
+    }
 }
 
 /// Refuse a removal of the checkout at `dir` as a step `key` of an
@@ -4612,6 +4666,7 @@ fn removal_step(
                 dir: dir.to_path_buf(),
                 kind: crate::op_state::LinkedKind::Remove,
                 done: false,
+                kept: Vec::new(),
             },
         ),
         _ => Ok(None),
@@ -5800,7 +5855,7 @@ fn delete_workweave_inner_at(
         ) {
             Ok(backup) => {
                 if let Some(step) = &step {
-                    crate::op_state::linked_done(&workweave_dir, step)?;
+                    crate::op_state::linked_done(&workweave_dir, step, backup.as_slice())?;
                 }
                 kept.extend(backup.map(|name| (worktree_path.clone(), name)));
             }
@@ -5855,7 +5910,7 @@ fn delete_workweave_inner_at(
         ) {
             Ok(backup) => {
                 if let Some(step) = &step {
-                    crate::op_state::linked_done(&workweave_dir, step)?;
+                    crate::op_state::linked_done(&workweave_dir, step, backup.as_slice())?;
                 }
                 kept.extend(backup.map(|name| (project_worktree.clone(), name)));
             }
