@@ -6,7 +6,8 @@
 pub(crate) mod entry;
 
 use crate::durable_file::{self, CreateNewError};
-use anyhow::{bail, Context};
+use crate::refusal::RefusalKind;
+use anyhow::Context;
 use entry::{
     is_open, parse, whole, Ends, Head, How, Listed, Note, OpenEntry, Part, Read, Round, Seen,
     Stands, State, Unreadable, Who, Why,
@@ -125,7 +126,11 @@ impl Log {
         let bytes = std::fs::read(&file).with_context(|| format!("no log entry {id}"))?;
         match parse(&bytes).named(&file) {
             Read::Entry(entry) => Ok(*entry),
-            Read::Unreadable(why) => bail!("{}", Unreadable { file, why }),
+            Read::Unreadable(why) => crate::refuse!(
+                RefusalKind::UnreadableLogEntry,
+                "{}",
+                Unreadable { file, why }
+            ),
         }
     }
 
@@ -222,7 +227,7 @@ impl Log {
         for workspace in &new.workspaces {
             let mut unreadable = seeing.unreadable.iter();
             if let Some(open) = unreadable.find(|u| u.open_in(workspace, &seeing.states)) {
-                bail!("{open}");
+                crate::refuse!(RefusalKind::UnreadableLogEntry, "{open}");
             }
             let open = seeing.entries.iter().find(|e| {
                 is_open(&seeing.states[&e.head.id])
@@ -230,7 +235,8 @@ impl Log {
                     && new.takes_back.as_ref() != Some(&e.head.id)
             });
             if let Some(Entry { verb, head, .. }) = open {
-                bail!(
+                crate::refuse!(
+                    RefusalKind::UnfinishedVerb,
                     "`rwv {verb}` is not finished in {workspace} (log entry {})",
                     head.id
                 );
@@ -286,7 +292,11 @@ impl Log {
                 Err(CreateNewError::NoExclusivePublish(e)) => return Err(e),
             }
         }
-        bail!("no free name for a log entry in {}", self.dir.display())
+        Err(crate::untokened!(
+            EnvironmentPassthrough,
+            "no free name for a log entry in {}",
+            self.dir.display()
+        ))
     }
 
     /// Take up an open or stopped entry again, to add to it.
@@ -297,10 +307,14 @@ impl Log {
                 path: self.file_of(id),
                 entry,
             }),
-            Some(State::GoingBack { by }) => {
-                bail!("log entry {id} is being taken back by {by}, which is not finished")
-            }
-            _ => bail!("log entry {id} is not open"),
+            Some(State::GoingBack { by }) => Err(crate::untokened!(
+                InternalInvariant,
+                "log entry {id} is being taken back by {by}, which is not finished"
+            )),
+            _ => Err(crate::untokened!(
+                InternalInvariant,
+                "log entry {id} is not open"
+            )),
         }
     }
 
@@ -375,10 +389,11 @@ impl Writing {
         self.change(|entry| {
             let begun = entry.rounds.get(entry.written);
             if begun.is_some_and(|round| round.how == How::Recorded) {
-                bail!(
+                return Err(crate::untokened!(
+                    InternalInvariant,
                     "log entry {} has a round begun and not ended",
                     entry.head.id
-                );
+                ));
             }
             entry.rounds.push(Round {
                 how: How::Planned,
@@ -394,7 +409,13 @@ impl Writing {
         self.change(|entry| {
             match entry.rounds.get(entry.written) {
                 Some(round) if round.how == How::Planned => entry.written += 1,
-                _ => bail!("log entry {} has no planned round to write", entry.head.id),
+                _ => {
+                    return Err(crate::untokened!(
+                        InternalInvariant,
+                        "log entry {} has no planned round to write",
+                        entry.head.id
+                    ))
+                }
             }
             Ok(())
         })
@@ -433,18 +454,20 @@ impl Writing {
         edit: impl FnOnce(&mut Entry) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         if self.entry.reads() == Stands::Ended {
-            bail!(
+            return Err(crate::untokened!(
+                InternalInvariant,
                 "log entry {} has ended, and is not changed any more",
                 self.entry.head.id
-            );
+            ));
         }
         let stands = std::fs::read(&self.path)
             .with_context(|| format!("reading {}", self.path.display()))?;
         if stands != to_bytes(&self.entry)? {
-            bail!(
+            return Err(crate::untokened!(
+                InternalInvariant,
                 "log entry {} was changed by another process",
                 self.entry.head.id
-            );
+            ));
         }
         let mut next = self.entry.clone();
         edit(&mut next)?;
@@ -464,10 +487,11 @@ fn heads<'a>(entries: &'a [Entry], unreadable: &'a [Unreadable]) -> Vec<&'a Head
 fn being_recorded(entry: &mut Entry) -> anyhow::Result<&mut Round> {
     match entry.rounds.get(entry.written) {
         Some(round) if round.how == How::Planned => {
-            bail!(
+            return Err(crate::untokened!(
+                InternalInvariant,
                 "log entry {} has a planned round not yet written",
                 entry.head.id
-            )
+            ))
         }
         Some(_) => {}
         None => entry.rounds.push(Round {

@@ -177,7 +177,7 @@ pub(super) fn put_record_back(
                 record: record.clone(),
             }]),
             Some(Entry::Conflict(..) | Entry::Unreadable(_)) => Err(WriteError::Judging(
-                anyhow::anyhow!("the record {branch} had is not one value"),
+                crate::untokened!(Owed, "the record {branch} had is not one value"),
             )),
             _ => Ok(Vec::new()),
         }

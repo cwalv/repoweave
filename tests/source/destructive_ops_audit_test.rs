@@ -1191,6 +1191,73 @@ const ALLOWLIST: &[Allowed] = &[
             symlink does not follow it, and the `go work` commands have \
             already written through it into the canonical file.",
     },
+    Allowed {
+        file: "jj/capture.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "LogCommit::write: moves one log entry's own \
+            ref, refs/rwv/log/<entry>, from the commit it was read from to \
+            the commit just made, by compare-and-swap, so a ref another \
+            process moved meanwhile fails it and a ref that was absent is \
+            created only where still absent. The new commit's tree is the old \
+            one with a capture or the replays line added or replaced, its \
+            parents are the old ones reduced by merge-base --independent, \
+            which drops only a parent reachable from one that stays, and the \
+            old commit stays an object. No branch, HEAD or other ref moves.",
+    },
+    Allowed {
+        file: "jj/capture.rs",
+        pattern: "remove_file",
+        count: 12,
+        callers: &[],
+        justification: "Three sites in production. clear: removes the files \
+            its caller names, each already held by a capture of the undoing \
+            entry, and the directories that empties, by remove_dir, which \
+            refuses a directory with anything in it. clear_obstacle: removes \
+            the file standing at a directory a captured file is written below; \
+            put_back reaches it only where check_files found that file as the \
+            verb left it, the capture of that checkout having kept it under \
+            the undoing entry first. stage_file: removes the temporary name \
+            beside the target, `.<name>.rwv-put-back`, a name only rwv makes, \
+            left by an attempt cut short and holding only bytes of a blob \
+            the log keeps. Nine in the unit tests, each removing a file the \
+            test made in its own temporary directory to stage a state the \
+            code is then asserted against.",
+    },
+    Allowed {
+        file: "jj/capture.rs",
+        pattern: "remove_dir_all",
+        count: 4,
+        callers: &[],
+        justification: "One site in production, clear_obstacle: removes the \
+            directory standing where a captured file is written back. put_back \
+            reaches it only where check_files found every file beneath it \
+            standing as the verb left it, which the capture of that checkout \
+            kept under the undoing entry first; one holding any other file \
+            is refused by name and nothing is written. Three in the unit \
+            tests, each removing a directory the test made in its own \
+            temporary directory.",
+    },
+    Allowed {
+        file: "jj/capture.rs",
+        pattern: "\"checkout\"",
+        count: 2,
+        callers: &[],
+        justification: "Both in one unit test, which switches a branch of a \
+            repository it made in its own temporary directory, to leave the \
+            checkout on another branch than the one captured. No production \
+            site.",
+    },
+    Allowed {
+        file: "oplog/tests.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "A unit test removes the entry file it just wrote in \
+            its own temporary directory, to write it again from its text. No \
+            production site.",
+    },
 ];
 
 // Not built on tests/common/src_scan.rs: that scanner skips every

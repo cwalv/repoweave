@@ -1847,6 +1847,18 @@ keep the project's by deleting the file at the weave root. Then run `rwv doctor
 
 **Where this sits.** [Weave root](../explanation/joints/weave-root.md).
 
+### `continue-goes-on`
+
+**Condition.** A verb's operation-log entry lists what the verb did, not what is
+left to do, and a run was asked to go on from that entry alone.
+
+**Why.** A verb that records each change just before making it cannot say, when
+it is cut short, what it still meant to do. Only that verb's own `--continue`
+goes on with it, because it plans the rest again from the repos as they stand.
+
+**Exits.** Run the verb the message names with `--continue`, or end the
+operation with `rwv abort`.
+
 ### `cwd-in-inactive-project`
 
 **Condition.** A verb that writes into its project (`member add`, `member remove`, `member set-role`,
@@ -2971,6 +2983,32 @@ installs beside `rwv`; refused here, its `rwv-each` is not on `PATH` — see
 refuses names that *do* dispatch.
 
 **Where this sits.** [Plugin boundary](../explanation/joints/plugin-boundary.md).
+
+### `unfinished-verb`
+
+**Condition.** The operation log shows a verb begun and not finished in a
+workspace, and a verb that records its changes was started there.
+
+**Why.** An unfinished entry is the only record of what that verb moved. A
+second entry beside it would be taken back against repos it left half-changed.
+
+**Exits.** Finish the verb with its own `--continue`, or end it with `rwv abort`.
+The message names the verb and the log entry.
+
+### `unreadable-log-entry`
+
+**Condition.** A file in the operation log cannot be read as an entry: another
+release wrote it in a form this one does not know, or it is torn.
+
+**Why.** What an entry holds decides what an undo may take back, and a file
+that cannot be read cannot say. One whose head can be read says which
+workspaces it covers and whether it ended; one that cannot counts as open
+everywhere.
+
+**Exits.** The release that wrote the entry finishes or aborts it. An entry
+that had ended can only be taken back by a release that reads it. Where the
+message offers it, `rwv abort --discard-unreadable-record` ends the entry and
+removes it.
 
 ### `unreadable-op-lease`
 

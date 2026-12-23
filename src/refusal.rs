@@ -47,6 +47,14 @@ pub enum RefusalKind {
     /// An op-state lease this rwv cannot read: which operation holds the
     /// workspace cannot be told.
     UnreadableOpLease,
+    /// A log entry this rwv cannot read: another release wrote it, or it is
+    /// torn.
+    UnreadableLogEntry,
+    /// A verb the operation log shows begun and not finished in a workspace.
+    UnfinishedVerb,
+    /// The log entry lists what a verb did, not what is left: that verb's own
+    /// `--continue` goes on with it.
+    ContinueGoesOn,
     /// A name spells a character the flat rendering reserves.
     UnrenderableName,
     /// A name is not usable as a ref-name component.

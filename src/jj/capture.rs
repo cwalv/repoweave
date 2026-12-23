@@ -18,7 +18,7 @@
 
 use super::present::head::{self, RefMove};
 use super::{failed, gix_at, records, OrFailed};
-use crate::git::shared::{run_bytes, snapshot, Scratch};
+use crate::git::shared::{run_bytes, snapshot, RwvRef, Scratch};
 use crate::oplog::entry::Part;
 use crate::oplog::{Change, Entry};
 use crate::vcs::{
@@ -27,7 +27,6 @@ use crate::vcs::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-const LOG_REF_ROOT: &str = "refs/rwv/log";
 const FILES: &str = "files";
 const INDEX: &str = "index";
 const MANIFEST: &str = "manifest";
@@ -208,7 +207,7 @@ fn plain_name(name: &str, of: &str) -> Result<(), VcsError> {
 
 fn ref_name(entry: &str) -> Result<String, VcsError> {
     plain_name(entry, "a log entry")?;
-    Ok(format!("{LOG_REF_ROOT}/{entry}"))
+    Ok(format!("{}{entry}", RwvRef::Log.prefix()))
 }
 
 fn standing_commit(dir: &Path, ref_name: &str) -> Result<Option<String>, VcsError> {
@@ -774,7 +773,7 @@ fn hold_saying(
 /// The part of each log entry the repo at `common_dir` keeps, by the entry's
 /// id; empty where it keeps commits or files of one and no part.
 pub(crate) fn parts(common_dir: &Path) -> Result<Vec<(String, String)>, VcsError> {
-    let root = format!("{LOG_REF_ROOT}/");
+    let root = RwvRef::Log.prefix();
     let refs = records::own_refs(&gix_at(common_dir)?, &root)?;
     refs.into_iter()
         .map(|(name, held)| {
@@ -921,7 +920,7 @@ pub(crate) fn let_go(
     in_log: &dyn Fn() -> Result<BTreeSet<String>, VcsError>,
 ) -> Result<Vec<Backup>, VcsError> {
     let common_dir = store.shared_dir();
-    let root = format!("{LOG_REF_ROOT}/");
+    let root = RwvRef::Log.prefix();
     let mut refs = records::own_refs(&gix_at(common_dir)?, &root)?;
     let logged = in_log()?;
     let mut replays = Replays::default();
@@ -1409,17 +1408,22 @@ fn clear_obstacle(dir: &Path, rel: &str) -> Result<(), VcsError> {
 }
 
 #[cfg(unix)]
-fn make_link(target: &[u8], at: &Path) -> std::io::Result<()> {
+fn link_target(bytes: &[u8]) -> std::io::Result<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
-    std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(target), at)
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
 }
 
 #[cfg(not(unix))]
-fn make_link(_: &[u8], _: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "this platform makes no symlink here",
-    ))
+fn link_target(bytes: &[u8]) -> std::io::Result<PathBuf> {
+    String::from_utf8(bytes.to_vec())
+        .map(PathBuf::from)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+fn make_link(target: &[u8], at: &Path) -> std::io::Result<()> {
+    let target = link_target(target)?;
+    let kind = crate::symlink::LinkTarget::on_disk(&at.parent().unwrap_or(at).join(&target));
+    crate::symlink::create(&target, at, kind).map_err(std::io::Error::other)
 }
 
 #[cfg(unix)]

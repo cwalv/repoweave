@@ -1,3 +1,4 @@
+use crate::refusal::RefusalKind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -50,7 +51,7 @@ pub(crate) struct Round {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum How {
     /// Every change was in it before the first was made.
     Planned,
@@ -60,7 +61,7 @@ pub(crate) enum How {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum Ends {
     Whole,
     /// `waits_on` is what a person is to settle before the verb goes on.
@@ -98,7 +99,7 @@ pub(crate) struct Note {
 /// and [`Change::Capture`] have no such side, and their effects are read from
 /// the changes that move refs and checkouts beside them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
+#[serde(deny_unknown_fields, tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum Change {
     Ref {
         repo: String,
@@ -180,7 +181,7 @@ impl From<Bytes> for Spelled {
 
 /// How far an entry has come, by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Stands {
     /// To be finished or taken back.
     Open,
@@ -348,7 +349,8 @@ impl Entry {
     /// alone. A recorded one does not say what was still to come.
     pub(crate) fn to_do(&self) -> anyhow::Result<&[Round]> {
         match self.rounds.last() {
-            Some(last) if last.how == How::Recorded => anyhow::bail!(
+            Some(last) if last.how == How::Recorded => crate::refuse!(
+                RefusalKind::ContinueGoesOn,
                 "log entry {} lists what `rwv {verb}` did, not what is left to do: `rwv {verb} \
                  --continue` goes on with it",
                 self.head.id,
@@ -471,7 +473,7 @@ fn versioned<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Why> {
     let torn = |e: serde_json::Error| Why {
         head: None,
         release: None,
-        detail: e.to_string(),
+        detail: format!("{e:#}"),
     };
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(torn)?;
     let head = value.get("head").cloned().unwrap_or_default();
@@ -485,11 +487,11 @@ fn versioned<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Why> {
         detail,
     };
     let head: Head =
-        serde_json::from_value(head).map_err(|e| why(None, format!("its head: {e}")))?;
+        serde_json::from_value(head).map_err(|e| why(None, format!("its head: {e:#}")))?;
     if head.version != VERSION {
         return Err(why(Some(head), "another version's".to_owned()));
     }
-    serde_json::from_value(value).map_err(|e| why(Some(head), e.to_string()))
+    serde_json::from_value(value).map_err(|e| why(Some(head), format!("{e:#}")))
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Read {

@@ -1,5 +1,6 @@
 use super::entry::{inverse, Bytes, Rewrite};
 use super::*;
+use crate::refusal::kind_of;
 use std::time::Duration;
 
 const ROLE: &str = "RWV_TEST_OPLOG_ROLE";
@@ -349,8 +350,13 @@ fn a_planned_round_cut_short_says_what_is_left_and_a_recorded_one_refuses() {
     assert!(recorded.wrote_round().is_err());
     assert!(recorded.plan(kinds.clone(), Ends::Whole).is_err());
     let cut_short = log.entry(&recorded.entry().head.id).unwrap();
-    let why = cut_short.to_do().unwrap_err().to_string();
-    assert!(why.contains("`rwv land --continue`"), "{why}");
+    let refused = cut_short.to_do().unwrap_err();
+    assert_eq!(kind_of(&refused), Some(RefusalKind::ContinueGoesOn));
+    let why = refused.to_string();
+    assert!(
+        why.contains("`rwv land") && why.contains("--continue` goes on"),
+        "{why}"
+    );
     assert_eq!(cut_short.inverse(), inverse(&kinds));
 }
 
@@ -372,6 +378,11 @@ fn a_workspace_has_one_open_entry() {
     let why = refused(in_main("sync", None));
     assert!(why.contains("`rwv land` is not finished in main"), "{why}");
     assert!(why.contains(&land), "{why}");
+    let err = log
+        .begin(in_main("sync", None), &keep_all)
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(kind_of(&err), Some(RefusalKind::UnfinishedVerb));
     begin(&log, new("elsewhere"));
     let abort = begin(&log, in_main("abort", Some(&land)));
     refused(in_main("abort", Some(&land)));
@@ -615,6 +626,7 @@ fn a_file_with_no_head_to_read_is_open_everywhere_and_nothing_begins_beside_it()
     for new in [new("elsewhere"), undo_of("abort", &land)] {
         let why = log.begin(new, &keep_all).map(drop).unwrap_err();
         assert!(why.to_string().contains("torn0000"), "{why:#}");
+        assert_eq!(kind_of(&why), Some(RefusalKind::UnreadableLogEntry));
     }
     assert_eq!(log.discard_unreadable("elsewhere").unwrap().len(), 3);
     assert_eq!(open_ids(&log), [land.clone()]);

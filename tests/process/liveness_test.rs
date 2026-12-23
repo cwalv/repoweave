@@ -34,7 +34,7 @@ fn liveness_child() {
         "hold" => {
             let _held = Running::hold_beside(&state).expect("the holder holds its file");
             if let Ok(daemon) = std::env::var(CHILD_DAEMON) {
-                let left = std::process::Command::new("sleep")
+                let left = common::cleared_env::command("sleep")
                     .arg("600")
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
@@ -215,7 +215,7 @@ fn without_advisory_locks_a_holder_that_cannot_be_shown_gone_is_never_read_as_go
     let tmp = common::tempdir().unwrap();
     let state = state_in(tmp.path());
     let dead = {
-        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let mut child = common::cleared_env::command("true").spawn().unwrap();
         let pid = child.id();
         child.wait().unwrap();
         pid
