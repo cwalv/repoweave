@@ -400,6 +400,16 @@ impl JjCheckout {
                 Some(why) => held.push(Held { path: s.path, why }),
             }
         }
+        if seen
+            .edits
+            .iter()
+            .any(|e| matches!(e.kind, EditKind::Unresolved(_)))
+        {
+            held.extend(writes.drain(..).map(|path| Held {
+                path,
+                why: HeldWhy::Unresolved,
+            }));
+        }
         Ok(BringPlan {
             seen: seen.clone(),
             to,
