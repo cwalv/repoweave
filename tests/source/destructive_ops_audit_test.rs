@@ -1208,18 +1208,6 @@ const ALLOWLIST: &[Allowed] = &[
     },
     Allowed {
         file: "jj/capture.rs",
-        pattern: "remove_file",
-        count: 9,
-        callers: &[],
-        justification: "One site in production. stage_file: removes the \
-            temporary name beside the target, `.<name>.rwv-put-back`, a name \
-            only rwv makes, left by an attempt cut short and holding only \
-            bytes of a blob the log keeps. Eight in the unit tests, each \
-            removing a file the test made in its own temporary directory to \
-            stage a state the code is then asserted against.",
-    },
-    Allowed {
-        file: "jj/capture.rs",
         pattern: "remove_dir_all",
         count: 1,
         callers: &[],

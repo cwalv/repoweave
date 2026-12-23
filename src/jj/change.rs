@@ -29,7 +29,7 @@ pub(super) struct CheckoutChange {
     pub(super) to: Stand,
     pub(super) edits: Edits,
     pub(super) stop: Stop,
-    /// Files that stand in the way and go, which a capture holds.
+    /// Files that stand in the way and go, which a restore point holds.
     pub(super) clears: Vec<String>,
     /// The commit all it holds is kept as, where the change takes that away.
     pub(super) takes: Option<CommitId>,

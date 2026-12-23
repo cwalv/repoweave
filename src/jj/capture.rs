@@ -1,15 +1,15 @@
-//! What jj holds no version of, kept before a verb takes it away knowingly.
+//! The index entries no commit and no file holds, kept before a verb takes
+//! them away knowingly.
 //!
-//! The index where it differs from both HEAD and the files, and, of a checkout
-//! the verb removes, its untracked files, are stored as git blobs under one
-//! commit that `refs/rwv/log/<entry>` names, one subtree per checkout. Its
-//! parents are the commits the entry takes out of reach, and beside the captures
-//! it says which commits the verb made copies of. A checkout that stays keeps no
-//! untracked file: one in the way refuses the verb. Before the verb writes, the
-//! caller states what the verb will leave at each index path, so `put_back` can
-//! tell the verb's own result and a later edit apart. The commit's message is
-//! the repo's part of the entry, from which a log that was deleted is written
-//! again.
+//! Of a checkout that stays, the index where it differs from both HEAD and the
+//! files is stored as git blobs under one commit that `refs/rwv/log/<entry>`
+//! names, one subtree per checkout. Its parents are the commits the entry takes
+//! out of reach, and beside the captures it says which commits the verb made
+//! copies of. An untracked file is not kept: one in the way refuses the verb.
+//! Before the verb writes, the caller states what the verb will leave at each
+//! index path, so `put_back` can tell the verb's own result and a later edit
+//! apart. The commit's message is the repo's part of the entry, from which a
+//! log that was deleted is written again.
 
 use super::present::head::{self, RefMove};
 use super::{failed, gix_at, records, OrFailed};
@@ -20,9 +20,8 @@ use crate::vcs::{
     Backup, BackupSource, CommitId, RawRefName, RestorePointMark, StoreOps, StoreView, VcsError,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-const FILES: &str = "files";
 const INDEX: &str = "index";
 const MANIFEST: &str = "manifest";
 const CAPTURES: &str = "capture";
@@ -65,23 +64,6 @@ impl Mode {
 pub(crate) enum Leave {
     Nothing,
     Blob { mode: Mode, id: String },
-}
-
-/// What a capture is of, by the fate of the checkout.
-#[derive(Debug, Clone)]
-pub(crate) enum Taking {
-    /// The checkout stays: its index only. Each path names an index entry
-    /// (stage 0) the verb sets or drops, with what the verb leaves there; an
-    /// index path not listed is one the verb leaves as it stands.
-    Stays(Vec<(String, Leave)>),
-    /// The checkout is removed: its untracked files go too, and its index.
-    Goes,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Captured {
-    pub(crate) files: Vec<String>,
-    pub(crate) index: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -213,82 +195,6 @@ fn current_index(dir: &Path) -> Result<BTreeMap<String, Vec<IndexEntry>>, VcsErr
     Ok(map)
 }
 
-fn on_disk(dir: &Path, rel: &str) -> Result<Option<(Mode, PathBuf)>, VcsError> {
-    let full = dir.join(rel);
-    let meta = match std::fs::symlink_metadata(&full) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => {
-            return Err(VcsError::io(
-                format!("failed to read {}", full.display()),
-                e,
-            ))
-        }
-    };
-    let kind = meta.file_type();
-    let mode = if kind.is_symlink() {
-        Mode::Symlink
-    } else if kind.is_file() {
-        file_mode(&meta)
-    } else {
-        return Ok(None);
-    };
-    Ok(Some((mode, full)))
-}
-
-#[cfg(unix)]
-fn file_mode(meta: &std::fs::Metadata) -> Mode {
-    use std::os::unix::fs::PermissionsExt;
-    if meta.permissions().mode() & 0o111 != 0 {
-        Mode::Executable
-    } else {
-        Mode::Regular
-    }
-}
-
-#[cfg(not(unix))]
-fn file_mode(_: &std::fs::Metadata) -> Mode {
-    Mode::Regular
-}
-
-#[cfg(unix)]
-fn link_bytes(full: &Path) -> std::io::Result<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt;
-    Ok(std::fs::read_link(full)?.as_os_str().as_bytes().to_vec())
-}
-
-#[cfg(not(unix))]
-fn link_bytes(full: &Path) -> std::io::Result<Vec<u8>> {
-    Ok(std::fs::read_link(full)?
-        .to_string_lossy()
-        .into_owned()
-        .into_bytes())
-}
-
-/// The mode and raw blob of the file or symlink at `rel`, unconverted by any
-/// filter; `write` also stores the blob.
-fn hash_disk(dir: &Path, rel: &str, write: bool) -> Result<Option<(Mode, String)>, VcsError> {
-    let Some((mode, full)) = on_disk(dir, rel)? else {
-        return Ok(None);
-    };
-    let mut args = vec!["hash-object", "--no-filters"];
-    if write {
-        args.push("-w");
-    }
-    let id = if mode == Mode::Symlink {
-        let target = link_bytes(&full)
-            .map_err(|e| VcsError::io(format!("failed to read {}", full.display()), e))?;
-        args.extend(["-t", "blob", "--stdin"]);
-        String::from_utf8_lossy(&run_bytes(&args, dir, &target, &[])?)
-            .trim()
-            .to_owned()
-    } else {
-        args.extend(["--", rel]);
-        git_text(dir, &args)?
-    };
-    Ok(Some((mode, id)))
-}
-
 fn leave_text(leave: &Leave) -> String {
     match leave {
         Leave::Nothing => "-".to_owned(),
@@ -309,9 +215,9 @@ fn leave_parse(text: &str) -> Option<Leave> {
 
 type Leaves = BTreeMap<String, Leave>;
 
-fn manifest_of(index: &Leaves) -> Vec<u8> {
+fn manifest_of(leaves: &[(String, Leave)]) -> Vec<u8> {
     let mut out = Vec::new();
-    for (path, leave) in index {
+    for (path, leave) in leaves {
         for token in [&leave_text(leave), path] {
             out.extend_from_slice(token.as_bytes());
             out.push(0);
@@ -353,17 +259,20 @@ fn index_info(entries: &[(String, Mode, &str)]) -> Vec<u8> {
     out
 }
 
-/// Keep what jj does not hold of `checkout`, whose files stand on
-/// `files_at`, as the checkout `name` of the log entry `entry`; one entry
-/// holds one capture of each checkout, and `name` finds it again where the
-/// worktree was made anew. Nothing in the checkout changes.
+/// Keep the index of `checkout`, whose files stand on `files_at`, where only
+/// it holds what it does, as the checkout `name` of the log entry `entry`; one
+/// entry holds one capture of each checkout, and `name` finds it again where
+/// the worktree was made anew. Nothing in the checkout changes. `leaves` names
+/// each index entry (stage 0) the verb sets or drops, with what it leaves
+/// there; one not listed is one the verb leaves as it stands. What was kept is
+/// given by its paths.
 pub(crate) fn capture(
     checkout: &Path,
     name: &str,
     files_at: Option<&CommitId>,
     entry: &str,
-    taking: &Taking,
-) -> Result<Captured, VcsError> {
+    leaves: &[(String, Leave)],
+) -> Result<Vec<String>, VcsError> {
     plain_name(name, "a checkout")?;
     let mut log_commit = LogCommit::of(checkout, entry)?;
     if let Some(commit) = &log_commit.id {
@@ -384,15 +293,6 @@ pub(crate) fn capture(
         None => Tree::new(),
     };
     let working = tree_map(checkout, &now.working)?;
-
-    let files: BTreeSet<String> = match taking {
-        Taking::Stays(_) => BTreeSet::new(),
-        Taking::Goes => working
-            .iter()
-            .filter(|(path, (mode, _))| *mode != Mode::Gitlink && !head.contains_key(*path))
-            .map(|(path, _)| path.clone())
-            .collect(),
-    };
 
     let mut index: BTreeMap<String, (&'static str, Vec<(u8, Mode, String)>)> = BTreeMap::new();
     let staged = tree_map(checkout, &now.next_commit)?;
@@ -427,11 +327,6 @@ pub(crate) fn capture(
     }
 
     let mut tree_entries: Vec<(String, Mode, String)> = Vec::new();
-    for path in &files {
-        if let Some((mode, id)) = hash_disk(checkout, path, true)? {
-            tree_entries.push((format!("{FILES}/{path}"), mode, id));
-        }
-    }
     let empty = git_text_with_input(
         checkout,
         &["hash-object", "-w", "-t", "blob", "--stdin"],
@@ -454,14 +349,10 @@ pub(crate) fn capture(
             tree_entries.push((format!("{INDEX}/{dir}/{path}"), *mode, id.clone()));
         }
     }
-    let leaves: Leaves = match taking {
-        Taking::Stays(leaves) => leaves.iter().cloned().collect(),
-        Taking::Goes => index.keys().map(|p| (p.clone(), Leave::Nothing)).collect(),
-    };
     let manifest = git_text_with_input(
         checkout,
         &["hash-object", "-w", "-t", "blob", "--stdin"],
-        &manifest_of(&leaves),
+        &manifest_of(leaves),
     )?;
     tree_entries.push((MANIFEST.to_owned(), Mode::Regular, manifest));
 
@@ -488,10 +379,7 @@ pub(crate) fn capture(
         .to_owned();
     log_commit.write(checkout, entry)?;
 
-    Ok(Captured {
-        files: files.into_iter().collect(),
-        index: index.into_keys().collect(),
-    })
+    Ok(index.into_keys().collect())
 }
 
 /// The commit an entry's ref names, or the one it is to name first.
@@ -831,11 +719,11 @@ fn taken_away(
 }
 
 fn last_to_reach(common_dir: &Path, held: &CommitId, replays: &Replays) -> Result<bool, VcsError> {
-    let holds_files = tree_map(common_dir, held.as_str())?.keys().any(|path| {
+    let holds_index = tree_map(common_dir, held.as_str())?.keys().any(|path| {
         let mut parts = path.splitn(4, '/').skip(2);
-        matches!(parts.next(), Some(FILES | INDEX)) && parts.next().is_some()
+        parts.next() == Some(INDEX) && parts.next().is_some()
     });
-    if holds_files {
+    if holds_index {
         return Ok(true);
     }
     let repo = gix_at(common_dir)?;
@@ -864,7 +752,6 @@ fn git_text_with_input(dir: &Path, args: &[&str], input: &[u8]) -> Result<String
 }
 
 struct Saved {
-    files: Tree,
     index: BTreeMap<String, Kept>,
     index_leaves: Leaves,
 }
@@ -888,12 +775,9 @@ fn read_saved(checkout: &Path, name: &str, entry: &str) -> Result<Saved, VcsErro
         )
     })?;
     let index_leaves = manifest_read(&git(checkout, &["cat-file", "blob", &manifest.1])?)?;
-    let mut files = Tree::new();
     let mut index: BTreeMap<String, Kept> = BTreeMap::new();
     for (path, (mode, id)) in held {
-        if let Some(file) = path.strip_prefix(&format!("{FILES}/")) {
-            files.insert(file.to_owned(), (mode, id));
-        } else if let Some(rest) = path.strip_prefix(&format!("{INDEX}/")) {
+        if let Some(rest) = path.strip_prefix(&format!("{INDEX}/")) {
             let Some((tag, path)) = rest.split_once('/') else {
                 continue;
             };
@@ -916,7 +800,6 @@ fn read_saved(checkout: &Path, name: &str, entry: &str) -> Result<Saved, VcsErro
         kept.entries.sort_by_key(|e| e.stage);
     }
     Ok(Saved {
-        files,
         index,
         index_leaves,
     })
@@ -970,51 +853,6 @@ pub(crate) fn after_put_back(
     Ok(after)
 }
 
-enum Standing {
-    Absent,
-    Entry(Mode, String),
-    /// A directory, or a file where a directory is needed.
-    Elsewhere,
-}
-
-fn standing(dir: &Path, rel: &str) -> Result<Standing, VcsError> {
-    let mut walked = String::new();
-    let parts: Vec<&str> = rel.split('/').collect();
-    for part in &parts[..parts.len() - 1] {
-        if !walked.is_empty() {
-            walked.push('/');
-        }
-        walked.push_str(part);
-        match std::fs::symlink_metadata(dir.join(&walked)) {
-            Ok(m) if !m.is_dir() => return Ok(Standing::Elsewhere),
-            Ok(_) => {}
-            Err(_) => return Ok(Standing::Absent),
-        }
-    }
-    match std::fs::symlink_metadata(dir.join(rel)) {
-        Ok(m) if m.is_dir() => Ok(Standing::Elsewhere),
-        Ok(_) => Ok(match hash_disk(dir, rel, false)? {
-            Some((mode, id)) => Standing::Entry(mode, id),
-            None => Standing::Absent,
-        }),
-        Err(_) => Ok(Standing::Absent),
-    }
-}
-
-fn check_files(dir: &Path, saved: &Saved, changed: &mut Vec<Changed>) -> Result<(), VcsError> {
-    for (path, (mode, id)) in &saved.files {
-        match standing(dir, path)? {
-            Standing::Absent => {}
-            Standing::Entry(m, i) if (m, &i) == (*mode, id) => {}
-            _ => changed.push(Changed {
-                path: path.clone(),
-                what: "file",
-            }),
-        }
-    }
-    Ok(())
-}
-
 fn index_leave(leave: &Leave) -> Vec<(u8, Mode, String)> {
     match leave {
         Leave::Nothing => Vec::new(),
@@ -1050,8 +888,11 @@ fn check_index(
                 what: "index entry",
             });
         } else if here != ours && kept.intent_to_add {
-            let will_exist = saved.files.contains_key(path) || on_disk(dir, path)?.is_some();
-            if !will_exist {
+            let exists = dir
+                .join(path)
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_file() || meta.is_symlink());
+            if !exists {
                 changed.push(Changed {
                     path: path.clone(),
                     what: "file of an intent-to-add entry",
@@ -1062,99 +903,20 @@ fn check_index(
     Ok(())
 }
 
-#[cfg(unix)]
-fn link_target(bytes: &[u8]) -> std::io::Result<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
-}
-
-#[cfg(not(unix))]
-fn link_target(bytes: &[u8]) -> std::io::Result<PathBuf> {
-    String::from_utf8(bytes.to_vec())
-        .map(PathBuf::from)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-}
-
-fn make_link(target: &[u8], at: &Path) -> std::io::Result<()> {
-    let target = link_target(target)?;
-    let kind = crate::symlink::LinkTarget::on_disk(&at.parent().unwrap_or(at).join(&target));
-    crate::symlink::create(&target, at, kind).map_err(std::io::Error::other)
-}
-
-#[cfg(unix)]
-fn set_executable(at: &Path, on: bool) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let bits = if on { 0o755 } else { 0o644 };
-    std::fs::set_permissions(at, std::fs::Permissions::from_mode(bits))
-}
-
-#[cfg(not(unix))]
-fn set_executable(_: &Path, _: bool) -> std::io::Result<()> {
-    Ok(())
-}
-
-fn temp_beside(full: &Path) -> PathBuf {
-    let name = full.file_name().unwrap_or_default().to_string_lossy();
-    full.with_file_name(format!(".{name}.rwv-put-back"))
-}
-
-/// The kept bytes and mode at a temporary name beside `rel`, ready to be
-/// renamed over it; the target is not touched.
-fn stage_file(dir: &Path, rel: &str, mode: Mode, id: &str) -> Result<PathBuf, VcsError> {
-    let full = dir.join(rel);
-    let temp = temp_beside(&full);
-    let io = |e| VcsError::io(format!("failed to write {}", temp.display()), e);
-    if let Some(parent) = full.parent() {
-        std::fs::create_dir_all(parent).map_err(io)?;
-    }
-    match std::fs::remove_file(&temp) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
-        _ => {}
-    }
-    let bytes = git(dir, &["cat-file", "blob", id])?;
-    if mode == Mode::Symlink {
-        make_link(&bytes, &temp).map_err(io)?;
-    } else {
-        std::fs::write(&temp, &bytes).map_err(io)?;
-        set_executable(&temp, mode == Mode::Executable).map_err(io)?;
-    }
-    Ok(temp)
-}
-
-fn write_file(dir: &Path, rel: &str, mode: Mode, id: &str) -> Result<(), VcsError> {
-    let temp = stage_file(dir, rel, mode, id)?;
-    let full = dir.join(rel);
-    std::fs::rename(&temp, &full)
-        .map_err(|e| VcsError::io(format!("failed to write {}", full.display()), e))
-}
-
-/// What putting a capture back would write.
-struct Due<'a> {
-    files: Vec<(&'a String, &'a (Mode, String))>,
-    index: Vec<&'a String>,
-}
-
+/// The paths whose index entries putting a capture back would write.
 fn due<'a>(
     checkout: &Path,
     saved: &'a Saved,
     moved_to: Option<&str>,
-) -> Result<Due<'a>, PutBackError> {
+) -> Result<Vec<&'a String>, PutBackError> {
     let moved_to = moved_to.map(|at| tree_map(checkout, at)).transpose()?;
     let now = current_index(checkout)?;
     let mut changed = Vec::new();
-    check_files(checkout, saved, &mut changed)?;
     check_index(checkout, saved, moved_to.as_ref(), &now, &mut changed)?;
     if !changed.is_empty() {
         return Err(PutBackError::Changed(changed));
     }
-    let mut files = Vec::new();
-    for (path, kept) in &saved.files {
-        let stands = matches!(standing(checkout, path)?, Standing::Entry(m, i) if (m, &i) == (kept.0, &kept.1));
-        if !stands {
-            files.push((path, kept));
-        }
-    }
-    let index = saved
+    Ok(saved
         .index
         .iter()
         .filter(|(path, kept)| {
@@ -1162,8 +924,7 @@ fn due<'a>(
             saved.index_leaves.contains_key(*path) && here != stand(&kept.entries)
         })
         .map(|(path, _)| path)
-        .collect();
-    Ok(Due { files, index })
+        .collect())
 }
 
 /// Whether [`put_back`] has anything to write, or its refusal.
@@ -1174,15 +935,13 @@ pub(crate) fn is_due(
     moved_to: Option<&str>,
 ) -> Result<bool, PutBackError> {
     let saved = read_saved(checkout, name, entry)?;
-    let due = due(checkout, &saved, moved_to)?;
-    Ok(!(due.files.is_empty() && due.index.is_empty()))
+    Ok(!due(checkout, &saved, moved_to)?.is_empty())
 }
 
-/// Restore each kept file and index entry of `entry` that does not already
-/// stand as it was kept. A file to restore where something else stands, or an
-/// index entry that holds neither the kept version nor what the verb was to
-/// leave, is refused by name, and then nothing is written. An index entry the verb was to leave alone
-/// is left alone.
+/// Restore each kept index entry of `entry` that does not already stand as it
+/// was kept. One that holds neither the kept version nor what the verb was to
+/// leave is refused by name, and then nothing is written. One the verb was to
+/// leave alone is left alone.
 ///
 /// `moved_to` is the tree the checkout's files were brought to since the verb,
 /// where they were: its version of a path then counts as the verb's does.
@@ -1193,10 +952,7 @@ pub(crate) fn put_back(
     moved_to: Option<&str>,
 ) -> Result<(), PutBackError> {
     let saved = read_saved(checkout, name, entry)?;
-    let Due { files, index: redo } = due(checkout, &saved, moved_to)?;
-    for (path, (mode, id)) in files {
-        write_file(checkout, path, *mode, id)?;
-    }
+    let redo = due(checkout, &saved, moved_to)?;
     if redo.is_empty() {
         return Ok(());
     }
@@ -1247,7 +1003,6 @@ pub(crate) fn put_back(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{symlink, PermissionsExt};
 
     fn git_ok(dir: &Path, args: &[&str]) -> String {
         let out = crate::git::git_command_in_test()
@@ -1300,94 +1055,6 @@ mod tests {
     }
 
     #[test]
-    fn untracked_files_come_back_byte_for_byte_with_modes_and_symlinks() {
-        let tmp = repo();
-        let d = tmp.path();
-        let names = [
-            "plain",
-            "run.sh",
-            "link",
-            "empty",
-            "with space\nand newline",
-            "dir/deep",
-        ];
-        std::fs::create_dir(d.join("dir")).unwrap();
-        std::fs::write(d.join("plain"), b"bytes\r\n\0\xff").unwrap();
-        std::fs::write(d.join("run.sh"), "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(d.join("run.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        symlink("plain", d.join("link")).unwrap();
-        std::fs::write(d.join("empty"), "").unwrap();
-        std::fs::write(d.join("with space\nand newline"), "odd").unwrap();
-        std::fs::write(d.join("dir/deep"), "deep").unwrap();
-
-        let got = capture(d, "main", Some(&head(d)), "e1", &Taking::Goes).unwrap();
-        assert_eq!(got.files.len(), names.len());
-        for n in names {
-            let p = d.join(n);
-            std::fs::remove_file(&p).unwrap();
-        }
-        std::fs::remove_dir(d.join("dir")).unwrap();
-
-        put_back_ok(d, "e1");
-        assert_eq!(std::fs::read(d.join("plain")).unwrap(), b"bytes\r\n\0\xff");
-        assert_eq!(std::fs::read(d.join("empty")).unwrap(), b"");
-        assert_eq!(
-            std::fs::read(d.join("with space\nand newline")).unwrap(),
-            b"odd"
-        );
-        assert_eq!(std::fs::read(d.join("dir/deep")).unwrap(), b"deep");
-        assert_eq!(
-            std::fs::read_link(d.join("link")).unwrap(),
-            Path::new("plain")
-        );
-        let mode = |n: &str| std::fs::metadata(d.join(n)).unwrap().permissions().mode() & 0o111;
-        assert_ne!(mode("run.sh"), 0);
-        assert_eq!(mode("plain"), 0);
-        put_back_ok(d, "e1");
-    }
-
-    #[test]
-    fn the_ignored_files_of_a_removed_checkout_are_not_kept() {
-        let tmp = repo();
-        let d = tmp.path();
-        std::fs::write(d.join("ignored.log"), "secret").unwrap();
-        std::fs::write(d.join("plain"), "kept").unwrap();
-        let got = capture(d, "main", Some(&head(d)), "e2", &Taking::Goes).unwrap();
-        assert_eq!(got.files, vec!["plain".to_owned()]);
-        let held = git_ok(d, &["ls-tree", "-r", "--name-only", "refs/rwv/log/e2"]);
-        assert!(!held.contains("ignored.log"), "{held}");
-        assert!(held.contains("capture/main/files/plain"), "{held}");
-    }
-
-    #[test]
-    fn a_tracked_file_is_not_kept() {
-        let tmp = repo();
-        let d = tmp.path();
-        std::fs::write(d.join("tracked"), "edited\n").unwrap();
-        let got = capture(d, "main", Some(&head(d)), "e3", &Taking::Goes).unwrap();
-        assert!(got.files.is_empty(), "{got:?}");
-    }
-
-    #[test]
-    fn a_refused_put_back_names_the_path_and_writes_nothing() {
-        let tmp = repo();
-        let d = tmp.path();
-        std::fs::write(d.join("a"), "a").unwrap();
-        std::fs::write(d.join("b"), "b").unwrap();
-        capture(d, "main", Some(&head(d)), "e5", &Taking::Goes).unwrap();
-        std::fs::remove_file(d.join("a")).unwrap();
-        std::fs::remove_file(d.join("b")).unwrap();
-        std::fs::write(d.join("b"), "someone else").unwrap();
-        let Err(PutBackError::Changed(paths)) = put_back(d, "main", "e5", None) else {
-            panic!("expected a refusal");
-        };
-        let named: Vec<&str> = paths.iter().map(|c| c.path.as_str()).collect();
-        assert_eq!(named, vec!["b"]);
-        assert!(!d.join("a").exists());
-        assert_eq!(std::fs::read(d.join("b")).unwrap(), b"someone else");
-    }
-
-    #[test]
     fn the_index_where_it_differs_from_head_and_the_files_is_kept() {
         let tmp = repo();
         let d = tmp.path();
@@ -1401,12 +1068,12 @@ mod tests {
         git_ok(d, &["add", "same"]);
         let before = index_state(d);
 
-        let reset = Taking::Stays(vec![
+        let reset = [
             ("staged".to_owned(), Leave::Nothing),
             ("tracked".to_owned(), tracked_at_head(d)),
-        ]);
+        ];
         let got = capture(d, "main", Some(&head(d)), "e8", &reset).unwrap();
-        assert_eq!(got.index, vec!["staged".to_owned(), "tracked".to_owned()]);
+        assert_eq!(got, vec!["staged".to_owned(), "tracked".to_owned()]);
         git_ok(d, &["reset", "-q"]);
         put_back_ok(d, "e8");
         let after = index_state(d);
@@ -1433,10 +1100,8 @@ mod tests {
         std::fs::write(d.join("staged"), "v1\n").unwrap();
         git_ok(d, &["add", "staged"]);
         std::fs::write(d.join("staged"), "v2\n").unwrap();
-        std::fs::write(d.join("file"), "mine").unwrap();
-        let expected = Taking::Stays(vec![("staged".to_owned(), Leave::Nothing)]);
+        let expected = [("staged".to_owned(), Leave::Nothing)];
         capture(d, "main", Some(&head(d)), "e9", &expected).unwrap();
-        std::fs::remove_file(d.join("file")).unwrap();
         git_ok(d, &["reset", "-q"]);
         std::fs::write(d.join("staged"), "other\n").unwrap();
         git_ok(d, &["add", "staged"]);
@@ -1447,7 +1112,6 @@ mod tests {
         };
         assert_eq!(paths[0].path, "staged");
         assert_eq!(paths[0].what, "index entry");
-        assert!(!d.join("file").exists());
         assert_eq!(index_state(d), before);
     }
 
@@ -1466,9 +1130,9 @@ mod tests {
         assert!(before.contains("\t"), "{before}");
         assert_eq!(before.lines().count(), 4, "{before}");
 
-        let aborted = Taking::Stays(vec![("tracked".to_owned(), tracked_at_head(d))]);
+        let aborted = [("tracked".to_owned(), tracked_at_head(d))];
         let got = capture(d, "main", Some(&head(d)), "e10", &aborted).unwrap();
-        assert_eq!(got.index, vec!["tracked".to_owned()]);
+        assert_eq!(got, vec!["tracked".to_owned()]);
         git_ok(d, &["merge", "--abort"]);
         assert_eq!(index_state(d).lines().count(), 2, "{}", index_state(d));
         put_back_ok(d, "e10");
@@ -1484,9 +1148,9 @@ mod tests {
         let before = index_state(d);
         let status = git_ok(d, &["status", "--porcelain"]);
 
-        let reset = Taking::Stays(vec![("later".to_owned(), Leave::Nothing)]);
+        let reset = [("later".to_owned(), Leave::Nothing)];
         let got = capture(d, "main", Some(&head(d)), "e11", &reset).unwrap();
-        assert_eq!(got.index, vec!["later".to_owned()]);
+        assert_eq!(got, vec!["later".to_owned()]);
         git_ok(d, &["reset", "-q"]);
         put_back_ok(d, "e11");
         assert_eq!(index_state(d), before);
@@ -1497,17 +1161,10 @@ mod tests {
     fn an_entry_is_captured_once() {
         let tmp = repo();
         let d = tmp.path();
-        capture(d, "main", Some(&head(d)), "e12", &Taking::Stays(Vec::new())).unwrap();
-        assert!(capture(d, "main", Some(&head(d)), "e12", &Taking::Stays(Vec::new())).is_err());
+        capture(d, "main", Some(&head(d)), "e12", &[]).unwrap();
+        assert!(capture(d, "main", Some(&head(d)), "e12", &[]).is_err());
         assert_eq!(git_ok(d, &["cat-file", "-t", "refs/rwv/log/e12"]), "commit");
-        assert!(capture(
-            d,
-            "main",
-            Some(&head(d)),
-            "../x",
-            &Taking::Stays(Vec::new())
-        )
-        .is_err());
+        assert!(capture(d, "main", Some(&head(d)), "../x", &[]).is_err());
     }
 
     #[test]
@@ -1526,22 +1183,25 @@ mod tests {
                 second.to_str().unwrap(),
             ],
         );
-        std::fs::write(d.join("first-only"), "1").unwrap();
-        std::fs::write(second.join("second-only"), "2").unwrap();
+        for (dir, text) in [(d, "first\n"), (second.as_path(), "second\n")] {
+            std::fs::write(dir.join("tracked"), text).unwrap();
+            git_ok(dir, &["add", "tracked"]);
+            std::fs::write(dir.join("tracked"), "later\n").unwrap();
+        }
+        let leaves = [("tracked".to_owned(), tracked_at_head(d))];
 
-        capture(d, "source", Some(&head(d)), "e13", &Taking::Goes).unwrap();
-        let got = capture(&second, "target", Some(&head(d)), "e13", &Taking::Goes).unwrap();
-        assert_eq!(got.files, vec!["second-only".to_owned()]);
-        assert!(capture(&second, "target", None, "e13", &Taking::Stays(Vec::new())).is_err());
+        capture(d, "source", Some(&head(d)), "e13", &leaves).unwrap();
+        let got = capture(&second, "target", Some(&head(d)), "e13", &leaves).unwrap();
+        assert_eq!(got, vec!["tracked".to_owned()]);
+        assert!(capture(&second, "target", None, "e13", &[]).is_err());
 
-        std::fs::remove_file(d.join("first-only")).unwrap();
-        std::fs::remove_file(second.join("second-only")).unwrap();
+        git_ok(d, &["reset", "-q"]);
+        git_ok(&second, &["reset", "-q"]);
+        let staged = |dir: &Path| git_ok(dir, &["show", ":tracked"]);
         put_back(d, "source", "e13", None).unwrap_or_else(|e| panic!("{e:?}"));
-        assert!(d.join("first-only").exists());
-        assert!(!second.join("second-only").exists());
+        assert_eq!((staged(d), staged(&second)), ("first".into(), "one".into()));
         put_back(&second, "target", "e13", None).unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(std::fs::read(second.join("second-only")).unwrap(), b"2");
-        assert!(!second.join("first-only").exists());
+        assert_eq!(staged(&second), "second");
         assert!(matches!(
             put_back(d, "absent", "e13", None),
             Err(PutBackError::Vcs(_))
@@ -1555,9 +1215,9 @@ mod tests {
         git_ok(d, &["rm", "--cached", "-q", "tracked"]);
         let before = index_state(d);
         let status = git_ok(d, &["status", "--porcelain"]);
-        let reset = Taking::Stays(vec![("tracked".to_owned(), tracked_at_head(d))]);
+        let reset = [("tracked".to_owned(), tracked_at_head(d))];
         let got = capture(d, "main", Some(&head(d)), "e14", &reset).unwrap();
-        assert_eq!(got.index, vec!["tracked".to_owned()]);
+        assert_eq!(got, vec!["tracked".to_owned()]);
         git_ok(d, &["reset", "-q"]);
         put_back_ok(d, "e14");
         assert_eq!(index_state(d), before);
@@ -1571,9 +1231,9 @@ mod tests {
         let d = tmp.path();
         git_ok(d, &["rm", "--cached", "-q", "tracked"]);
         std::fs::write(d.join("tracked"), "a different file\n").unwrap();
-        let reset = Taking::Stays(vec![("tracked".to_owned(), tracked_at_head(d))]);
+        let reset = [("tracked".to_owned(), tracked_at_head(d))];
         let got = capture(d, "main", Some(&head(d)), "e15", &reset).unwrap();
-        assert_eq!(got.index, vec!["tracked".to_owned()]);
+        assert_eq!(got, vec!["tracked".to_owned()]);
         git_ok(d, &["reset", "-q"]);
         put_back_ok(d, "e15");
         assert!(!index_state(d).contains("tracked"));
@@ -1586,30 +1246,6 @@ mod tests {
         };
         assert_eq!(paths[0].path, "tracked");
         assert_eq!(index_state(d), before);
-    }
-
-    #[test]
-    fn a_put_back_stopped_between_its_files_finishes_when_run_again() {
-        let tmp = repo();
-        let d = tmp.path();
-        std::fs::write(d.join("a"), "kept a").unwrap();
-        std::fs::write(d.join("b"), "kept b").unwrap();
-        capture(d, "main", Some(&head(d)), "e16", &Taking::Goes).unwrap();
-        std::fs::remove_file(d.join("a")).unwrap();
-        std::fs::remove_file(d.join("b")).unwrap();
-
-        let saved = read_saved(d, "main", "e16").unwrap();
-        let (mode, id) = &saved.files["a"];
-        write_file(d, "a", *mode, id).unwrap();
-        let (mode, id) = &saved.files["b"];
-        let staged = stage_file(d, "b", *mode, id).unwrap();
-        assert!(staged.exists());
-        assert!(!d.join("b").exists());
-
-        put_back_ok(d, "e16");
-        assert_eq!(std::fs::read(d.join("a")).unwrap(), b"kept a");
-        assert_eq!(std::fs::read(d.join("b")).unwrap(), b"kept b");
-        assert!(!staged.exists());
     }
 
     #[test]
@@ -1643,14 +1279,7 @@ mod tests {
             writing.record(changes).unwrap();
             hold_part(dir, writing.entry(), repo).unwrap();
         }
-        capture(
-            b.path(),
-            "main",
-            None,
-            &writing.entry().head.id,
-            &Taking::Goes,
-        )
-        .unwrap();
+        capture(b.path(), "main", None, &writing.entry().head.id, &[]).unwrap();
         let waits_on = Vec::new();
         writing.end_round(Ends::AtAStop { waits_on }).unwrap();
         writing

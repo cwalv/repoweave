@@ -139,7 +139,7 @@ pub(crate) enum Change {
         old: Option<String>,
         new: Option<String>,
     },
-    /// Files the verb replaces, held under `name` for [`Change::PutBack`].
+    /// Index entries the verb replaces, held under `name` for [`Change::PutBack`].
     Capture {
         repo: String,
         checkout: String,
