@@ -161,6 +161,7 @@ impl Session {
             .block_on()
             .or_failed("make the store jj's too")?;
             dotjj::hide(&home)?;
+            dotjj::hide_keep_refs(git.common_dir())?;
         }
         if !dir.join(".jj").exists() {
             let _making = super::pending::Making::begin(git.git_dir())?;
@@ -1195,6 +1196,22 @@ mod tests {
                 text.lines().any(|l| l.ends_with(side) || l == side),
                 "{side}: {text}"
             );
+        }
+    }
+
+    #[test]
+    fn a_store_hides_jjs_keep_refs_from_decorations_and_transfers() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("f"), "base\n").unwrap();
+        git(dir, &["add", "f"]);
+        git(dir, &["commit", "-q", "-m", "base"]);
+
+        Session::open(dir).unwrap();
+
+        for key in ["log.excludeDecoration", "transfer.hideRefs"] {
+            assert_eq!(git(dir, &["config", "--get", key]), "refs/jj/keep");
         }
     }
 }
