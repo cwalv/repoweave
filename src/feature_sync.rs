@@ -3597,6 +3597,7 @@ fn remap(
         Some(text) => Manifest::in_checkout(text, &sync.dir)?,
         None => Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME))?,
     };
+    let root = sync.ctx.active_path();
     for moved in crate::remap::remapped_by_project_replay(
         sync.vcs.as_ref(),
         views,
@@ -3606,14 +3607,24 @@ fn remap(
         &rebases,
         &op.workspace,
     )? {
+        let dropped = match crate::remap::left_out(views, root, &manifest, &rebases, &moved) {
+            Some(subject) => format!(
+                "left out the commit it pinned, {} ({subject}), whose change is not on {}",
+                moved.was.short(),
+                sync.source_name()
+            ),
+            None => format!(
+                "dropped the commit it pinned, already on {}",
+                sync.source_name()
+            ),
+        };
         say(
             output,
             &format!(
-                "{}: re-pinned {} to {}: the rebase dropped the commit it pinned, already on {}",
+                "{}: re-pinned {} to {}: the rebase {dropped}",
                 moved.member,
                 moved.was.short(),
                 moved.now.short(),
-                sync.source_name()
             ),
         );
     }

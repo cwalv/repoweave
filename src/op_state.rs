@@ -963,10 +963,14 @@ pub enum LandingReport {
     },
     /// A pin a replayed project commit held on a commit the rebase dropped,
     /// moved to `now`, what the member's rebase made of the commits before it.
+    /// `left_out` holds the dropped commit's subject unless its change was
+    /// found on the commit the rebase replayed onto.
     Remapped {
         repo: RepoKey,
         was: CommitId,
         now: CommitId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left_out: Option<String>,
     },
     /// A pin moved backward by name.
     Repinned {

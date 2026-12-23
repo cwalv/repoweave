@@ -908,7 +908,7 @@ impl LandingReportOutput {
                 now: now.clone(),
                 backup: backup.clone(),
             },
-            op_state::LandingReport::Remapped { repo, was, now } => Self::Remapped {
+            op_state::LandingReport::Remapped { repo, was, now, .. } => Self::Remapped {
                 path: repo.to_string(),
                 was: was.clone(),
                 now: now.clone(),
@@ -1069,10 +1069,24 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
                     crate::stack::carried_line(branch, was, now, backup, *outlives_op)
                 );
             }
-            op_state::LandingReport::Remapped { repo, was, now } => {
+            op_state::LandingReport::Remapped {
+                repo,
+                was,
+                now,
+                left_out,
+            } => {
+                let dropped = match left_out {
+                    Some(subject) => format!(
+                        "left out the commit a replayed project commit pinned, {} ({subject}), \
+                         whose change is not on the target",
+                        was.short()
+                    ),
+                    None => "dropped the commit a replayed project commit pinned, already on the \
+                             target"
+                        .to_owned(),
+                };
                 eprintln!(
-                    "  {repo}: re-pinned {} -> {}: the rebase dropped the commit a replayed \
-                     project commit pinned, already on the target",
+                    "  {repo}: re-pinned {} -> {}: the rebase {dropped}",
                     was.short(),
                     now.short()
                 );
@@ -7295,6 +7309,7 @@ fn carried_reports(carried: crate::stack::Carried) -> Vec<op_state::LandingRepor
             repo: RepoKey::Member(moved.member),
             was: moved.was,
             now: moved.now,
+            left_out: None,
         });
     std::iter::once(op_state::LandingReport::Carried {
         repo: carried.repo,
@@ -7432,6 +7447,7 @@ fn landing_remapped(
     )?
     .into_iter()
     .map(|moved| op_state::LandingReport::Remapped {
+        left_out: crate::remap::left_out(views, &ctx.cwd_workspace_dir, manifest, rebases, &moved),
         repo: RepoKey::Member(moved.member),
         was: moved.was,
         now: moved.now,
