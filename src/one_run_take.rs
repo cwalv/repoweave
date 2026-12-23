@@ -183,11 +183,15 @@ impl Recorded {
     }
 }
 
-fn store_dir(vcs: &dyn Vcs, views: &crate::views::Views, project_dir: &Path) -> Option<PathBuf> {
-    views
-        .store_handle(vcs, project_dir)
-        .ok()
-        .map(|store| store.shared_dir().to_path_buf())
+fn store_dir(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> anyhow::Result<PathBuf> {
+    Ok(views
+        .store_handle(vcs, project_dir)?
+        .shared_dir()
+        .to_path_buf())
 }
 
 fn read_at(path: &StatePath) -> anyhow::Result<Takes> {
@@ -209,9 +213,7 @@ pub(crate) fn held_by(
     project_dir: &Path,
     branch: &str,
 ) -> anyhow::Result<BTreeMap<String, Take>> {
-    let Some(store) = store_dir(vcs, views, project_dir) else {
-        return Ok(BTreeMap::new());
-    };
+    let store = store_dir(vcs, views, project_dir)?;
     Ok(read_at(&StateFile::OneRunTakes.in_dir(&store))?
         .held
         .remove(branch)
@@ -226,9 +228,7 @@ fn edit(
     project_dir: &Path,
     edit: impl FnOnce(&mut Takes) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    let Some(store) = store_dir(vcs, views, project_dir) else {
-        return Ok(());
-    };
+    let store = store_dir(vcs, views, project_dir)?;
     let claim_path = StateFile::OneRunTakesClaim.in_dir(&store);
     let claim = match claim_path.claim() {
         Ok(claim) => claim,
@@ -371,9 +371,7 @@ pub(crate) fn landed(
     into: &str,
     tip: &CommitId,
 ) -> anyhow::Result<()> {
-    let Some(store) = store_dir(vcs, views, project_dir) else {
-        return Ok(());
-    };
+    let store = store_dir(vcs, views, project_dir)?;
     let held = read_at(&StateFile::OneRunTakes.in_dir(&store))?;
     if !held.held.values().any(|takes| takes.contains_key(landed)) {
         return Ok(());
@@ -401,9 +399,7 @@ pub(crate) fn rename(
     from: &str,
     to: &str,
 ) -> anyhow::Result<()> {
-    let Some(store) = store_dir(vcs, views, project_dir) else {
-        return Ok(());
-    };
+    let store = store_dir(vcs, views, project_dir)?;
     let held = read_at(&StateFile::OneRunTakes.in_dir(&store))?;
     let named = held.held.contains_key(from)
         || held.held.values().any(|takes| {

@@ -3453,7 +3453,7 @@ fn spent_takes(
             )
         };
         let Ok(head) = views.head(rvcs.as_ref(), &dir) else {
-            return Ok(false);
+            return Ok(true);
         };
         let store = views.store_handle(rvcs.as_ref(), &dir)?;
         let history = store.history();
