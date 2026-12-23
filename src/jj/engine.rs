@@ -24,7 +24,9 @@ use jj_lib::repo_path::{RepoPath, RepoPathBuf};
 use jj_lib::settings::UserSettings;
 use jj_lib::transaction::Transaction;
 use jj_lib::working_copy::SnapshotOptions;
-use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory};
+use jj_lib::workspace::{
+    DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
+};
 use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -188,7 +190,11 @@ impl Session {
         Ok(session)
     }
 
-    fn name(&self) -> WorkspaceNameBuf {
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    pub(super) fn name(&self) -> WorkspaceNameBuf {
         self.ws.workspace_name().to_owned()
     }
 
@@ -199,6 +205,19 @@ impl Session {
         git::import_refs(tx.repo_mut(), &import_options())
             .block_on()
             .or_failed("take in git's refs")?;
+        if let Some(to) = self.moved_elsewhere(tx.repo())? {
+            tx.repo_mut()
+                .rebase_descendants()
+                .block_on()
+                .or_failed("take in git's refs")?;
+            if tx.repo().has_changes() {
+                self.repo = tx
+                    .commit("rwv: take in git's refs")
+                    .block_on()
+                    .or_failed("take in git's refs")?;
+            }
+            return self.follow(to);
+        }
         git::import_head(tx.repo_mut(), &name, &self.dir)
             .block_on()
             .or_failed("take in git's HEAD")?;
@@ -265,40 +284,44 @@ impl Session {
         self.commit_by(self.repo.as_ref(), &jj_id(id))
     }
 
+    /// The files as they are now, tracked as in `from`; jj's own state of
+    /// them is left as it was unless `keep`.
+    pub(super) fn files_since(
+        &mut self,
+        from: &Commit,
+        keep: bool,
+    ) -> Result<MergedTree, VcsError> {
+        let mut locked = self
+            .ws
+            .start_working_copy_mutation()
+            .block_on()
+            .or_failed("lock jj's working copy")?;
+        locked
+            .locked_wc()
+            .reset(from)
+            .block_on()
+            .or_failed("snapshot the files")?;
+        let tree = read_files(&self.git, &mut locked)?;
+        if keep {
+            let op = locked.locked_wc().old_operation_id().clone();
+            locked
+                .finish(op)
+                .block_on()
+                .or_failed("snapshot the files")?;
+        }
+        Ok(tree)
+    }
+
     /// The files as jj tracks them: HEAD's, and those a git user staged.
-    fn snapshot(&mut self) -> Result<(), VcsError> {
+    pub(super) fn snapshot(&mut self) -> Result<(), VcsError> {
         let name = self.name();
-        let staged = index::staged(&index::open(&self.git)?);
-        let tracked: Vec<RepoPathBuf> = staged
-            .iter()
-            .filter(|(_, (mode, _))| *mode != gix::index::entry::Mode::COMMIT)
-            .filter_map(|(path, _)| RepoPathBuf::from_internal_string(path.as_str()).ok())
-            .collect();
-        let tracked = FilesMatcher::new(&tracked);
-        let base_ignores = GitIgnoreFile::empty()
-            .chain_with_file(
-                RepoPath::root(),
-                self.git.common_dir().join("info").join("exclude"),
-            )
-            .or_failed("read the ignore rules")?;
-        let options = SnapshotOptions {
-            base_ignores,
-            progress: None,
-            start_tracking_matcher: &tracked,
-            force_tracking_matcher: &NothingMatcher,
-            max_new_file_size: u64::MAX,
-        };
         let wc = self.wc()?;
         let mut locked = self
             .ws
             .start_working_copy_mutation()
             .block_on()
             .or_failed("lock jj's working copy")?;
-        let (tree, _) = locked
-            .locked_wc()
-            .snapshot(&options)
-            .block_on()
-            .or_failed("snapshot the files")?;
+        let tree = read_files(&self.git, &mut locked)?;
         if tree.tree_ids_and_labels() != wc.tree().tree_ids_and_labels() {
             let mut tx = self.repo.start_transaction();
             tx.set_is_snapshot(true);
@@ -489,7 +512,11 @@ impl Session {
 
     /// The files the move adds that something git does not track stands in
     /// place of: jj would leave each as it is and say only how many.
-    fn in_the_way(&self, from: &Option<CommitId>, settle: &Settle) -> Result<Vec<Held>, VcsError> {
+    pub(super) fn in_the_way(
+        &self,
+        from: &Option<CommitId>,
+        settle: &Settle,
+    ) -> Result<Vec<Held>, VcsError> {
         let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
         let staged = index::staged(&state);
@@ -694,6 +721,38 @@ impl Session {
         repo.set_git_ref_target(m.name.as_str().as_ref(), target);
         Ok(())
     }
+}
+
+fn read_files(
+    git: &gix::Repository,
+    locked: &mut LockedWorkspace<'_>,
+) -> Result<MergedTree, VcsError> {
+    let staged = index::staged(&index::open(git)?);
+    let tracked: Vec<RepoPathBuf> = staged
+        .iter()
+        .filter(|(_, (mode, _))| *mode != gix::index::entry::Mode::COMMIT)
+        .filter_map(|(path, _)| RepoPathBuf::from_internal_string(path.as_str()).ok())
+        .collect();
+    let tracked = FilesMatcher::new(&tracked);
+    let base_ignores = GitIgnoreFile::empty()
+        .chain_with_file(
+            RepoPath::root(),
+            git.common_dir().join("info").join("exclude"),
+        )
+        .or_failed("read the ignore rules")?;
+    let options = SnapshotOptions {
+        base_ignores,
+        progress: None,
+        start_tracking_matcher: &tracked,
+        force_tracking_matcher: &NothingMatcher,
+        max_new_file_size: u64::MAX,
+    };
+    let (tree, _) = locked
+        .locked_wc()
+        .snapshot(&options)
+        .block_on()
+        .or_failed("snapshot the files")?;
+    Ok(tree)
 }
 
 /// Take a commit nothing refers to any more out of jj's view, as an abandon

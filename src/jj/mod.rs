@@ -7,6 +7,7 @@ mod checkout;
 mod engine;
 mod history;
 mod integrate;
+mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;
 mod pending;
@@ -106,7 +107,11 @@ impl Vcs for JjVcs {
     }
 
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
-        checkout::open(dir)
+        let checkout = checkout::open(dir)?;
+        if moved_elsewhere::branch_let_go(dir)?.is_some() {
+            engine::Session::open(dir)?;
+        }
+        Ok(checkout)
     }
 
     fn open_store(&self, at: &Path) -> Result<Store, VcsError> {
