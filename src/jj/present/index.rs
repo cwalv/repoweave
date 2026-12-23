@@ -184,7 +184,7 @@ pub(in crate::jj) fn skipped(index: &File) -> std::collections::BTreeSet<String>
 
 fn outside_flags(outside: &std::collections::BTreeSet<String>, path: &str) -> Flags {
     match outside.contains(path) {
-        true => Flags::from_stage(Stage::Unconflicted) | Flags::SKIP_WORKTREE,
+        true => Flags::from_stage(Stage::Unconflicted) | Flags::EXTENDED | Flags::SKIP_WORKTREE,
         false => Flags::from_stage(Stage::Unconflicted),
     }
 }

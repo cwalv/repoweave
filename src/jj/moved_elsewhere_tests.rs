@@ -177,6 +177,29 @@ fn a_checkout_whose_branch_a_jj_rebase_elsewhere_moved_opens_on_the_new_commit()
 }
 
 #[test]
+fn a_sparse_checkout_moved_elsewhere_keeps_the_path_outside_its_set() {
+    let at = two_checkouts();
+    git(
+        &at.side,
+        &["sparse-checkout", "set", "--no-cone", "/*", "!/f"],
+    );
+    assert!(!at.side.join("f").exists());
+    rebase_b_onto_main(&at);
+
+    drop(Session::open(&at.side).unwrap());
+
+    let new = tip(&at, "refs/heads/b");
+    assert_stands_on_b(&at, &new, "");
+    assert!(!at.side.join("f").exists());
+    assert_eq!(read(&at.side, "new"), "new\n");
+    assert_eq!(
+        git(&at.side, &["show", "HEAD:f"]),
+        numbered("main", "9").trim_end()
+    );
+    assert!(git(&at.side, &["ls-files", "-t", "f"]).starts_with("S "));
+}
+
+#[test]
 fn a_checkout_with_no_edits_moved_elsewhere_opens_clean() {
     let at = two_checkouts();
     rebase_b_onto_main(&at);
