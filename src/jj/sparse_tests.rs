@@ -596,8 +596,12 @@ fn refuses_whole(path: &str) {
     let s = clashing_outside();
     let declared = format!("{path} filter=odd\n");
     std::fs::write(s.dir.join(".git/info/attributes"), declared).unwrap();
-    for (key, value) in [("smudge", "exit 1"), ("clean", "cat"), ("required", "true")] {
-        git(&s.dir, &["config", &format!("filter.odd.{key}"), value]);
+    for (key, value) in [
+        ("filter.odd.smudge", "exit 1"),
+        ("filter.odd.clean", "cat"),
+        ("filter.odd.required", "true"),
+    ] {
+        git(&s.dir, &["config", key, value]);
     }
     drop(Session::open(&s.dir).unwrap());
     let (before, held) = (all_but_objects(&s.dir), held_by_jj(&s.dir));

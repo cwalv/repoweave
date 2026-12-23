@@ -571,9 +571,9 @@ impl Opening {
     }
 }
 
-fn note_of(repo: &Repo) -> PathBuf {
+fn note_of(repo: &Repo) -> crate::state_file::StatePath {
     let git = super::gix_at(&repo.dir).unwrap();
-    git.common_dir().join("rwv-store-writing")
+    crate::state_file::StateFile::StoreNote.in_dir(git.common_dir())
 }
 
 #[cfg(feature = "test-pause")]
