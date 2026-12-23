@@ -379,3 +379,20 @@ pub(in crate::jj) fn next_commit_version(
         .map(Some)
         .map_err(|e| failed(format!("read {path} as staged"), e))
 }
+
+/// Every file below `dir` of the checkout at `top`, by its path there.
+pub(in crate::jj) fn files_under(top: &Path, dir: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(top.join(dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = format!("{dir}/{}", entry.file_name().to_string_lossy());
+        match entry.file_type().is_ok_and(|t| t.is_dir()) {
+            true => found.extend(files_under(top, &path)),
+            false => found.push(path),
+        }
+    }
+    found
+}

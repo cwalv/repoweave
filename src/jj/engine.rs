@@ -497,7 +497,12 @@ impl Session {
             let stands = !have.contains_key(&path)
                 && !staged.contains_key(&path)
                 && self.dir.join(&path).symlink_metadata().is_ok();
-            if stands && index::stored(&self.git, &state, &path)? != Some(entry) {
+            let replaced_whole = self.dir.join(&path).is_dir()
+                && index::files_under(&self.dir, &path)
+                    .iter()
+                    .all(|file| have.contains_key(file));
+            if stands && !replaced_whole && index::stored(&self.git, &state, &path)? != Some(entry)
+            {
                 held.push(Held {
                     path,
                     why: HeldWhy::InTheWay,
@@ -741,7 +746,8 @@ fn carry(
     from: &MergedTree,
     to: &MergedTree,
 ) -> Result<Option<MergedTree>, VcsError> {
-    if files.tree_ids() == from.tree_ids() {
+    let resolved_in_the_index = files.has_conflict() && !to.has_conflict();
+    if files.tree_ids() == from.tree_ids() || resolved_in_the_index {
         return Ok(Some(to.clone()));
     }
     let merged = MergedTree::merge(Merge::from_vec(vec![
