@@ -10,7 +10,7 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
-    member_move, migrate, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
+    member_move, migrate, one_run, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
 };
 
 const USAGE: &str = "usage:
@@ -79,6 +79,8 @@ const USAGE: &str = "usage:
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
+  rwv-model one-run [--steps N] [--mut-no-take] [--mut-take-as-took-in]
+                  [--mut-stamp-unchecked] [--mut-carry-unlanded] [COMMON]
   rwv-model housekeep [--moves N] [--kills N] [--mut-no-compare] [--mut-records-not-compared]
                   [--mut-fails-the-verb] [COMMON]
   rwv-model recovers [--calls N] [--mut-any-key] [--mut-op-finishes-keyless]
@@ -661,6 +663,19 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("housekeep {cfg:?}");
             explore(&housekeep::HousekeepModel { cfg }, &limits)
         }
+        Some("one-run") => {
+            let cfg = one_run::Cfg {
+                steps: a.num("--steps", 6)? as u8,
+                mutants: one_run::Mutants {
+                    no_take: a.has("--mut-no-take"),
+                    take_as_took_in: a.has("--mut-take-as-took-in"),
+                    stamp_unchecked: a.has("--mut-stamp-unchecked"),
+                    carry_unlanded: a.has("--mut-carry-unlanded"),
+                },
+            };
+            println!("one-run {cfg:?}");
+            explore(&one_run::OneRunModel { cfg }, &limits)
+        }
         Some("seats") => {
             let cfg = seats::Cfg {
                 compare: !a.has("--no-compare"),
@@ -879,6 +894,12 @@ const RELEASE: &[&str] = &[
     "checkouts remove --consent --mut-no-group-rule --edits 3 --commits 2 --concurrent --kills 4 --check-reduction",
     "checkouts remove --consent --mut-no-keep-first --edits 3 --commits 2 --concurrent --kills 4 --check-reduction",
     "seats --ops 8 --max-states 30000000",
+    "one-run --steps 9",
+    "one-run --steps 7 --check-reduction",
+    "one-run --steps 6 --mut-no-take --expect WRONG-WRITE",
+    "one-run --steps 6 --mut-take-as-took-in --expect RECORD-UNTRUTHFUL",
+    "one-run --steps 6 --mut-stamp-unchecked --expect LOSS",
+    "one-run --steps 6 --mut-carry-unlanded --expect LOSS",
     "restore whole --edits 1 --moves 1 --kills 1",
     "restore whole-detached --edits 1 --moves 1 --kills 1",
     "restore merge --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
@@ -1143,6 +1164,7 @@ const SMOKE: &[&str] = &[
     "restore whole --edits 1 --init0 30 --init1 51 --concurrent",
     "integrate replay --repos 2 --picks 1 --kills 1 --hand 1",
     "seats --ops 2",
+    "one-run --steps 5",
     "hold --hook-job",
     "threaded --ops 2",
     "birth --kills 2",

@@ -111,6 +111,32 @@ fn after_the_taken_branch_lands_rewritten_the_sync_carries_only_its_own() {
     .assert_fully_decided_green();
 }
 
+/// The sibling landed rewritten and kept its branch, which then moved on:
+/// taking it in again for one run carries only `ws-app` onto what it landed.
+#[test]
+fn after_the_taken_branch_lands_rewritten_taking_it_in_again_carries_only_its_own() {
+    let mut steps = ws_on_unlanded_wx("x.txt");
+    steps.extend(wx_lands_rewritten(false));
+    steps.extend([
+        Step::commit(&ww("wx"), Repo::App, "wx-later"),
+        Step::rwv(&ww("ws"), &["sync", "--target", "proj--wx"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Proj])
+            .may_rewind(&[Repo::App])
+            .may_strand(&[Repo::App])
+            .claim(Claim::OutputContains("carrying its 1 own commit(s)")),
+        Step::git(&ww("ws"), Repo::App, &["log", "--format=%s", "proj--wx.."])
+            .claim(Claim::OutputLine("ws-app")),
+        Step::git(&ww("ws"), Repo::App, &["show", "HEAD:x.txt"])
+            .claim(Claim::OutputLine("x and main")),
+    ]);
+    runner::run(scenario(
+        "a one-run take, the taken branch landed rewritten, then taken in again",
+        steps,
+    ))
+    .assert_fully_decided_green();
+}
+
 /// The sibling landed rewritten: the seat's landing refuses where its sync
 /// would carry, and lands once the sync has.
 #[test]

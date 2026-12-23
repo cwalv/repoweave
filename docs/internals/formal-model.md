@@ -484,6 +484,21 @@ the stop state after its last commit), so a kill falls between or
 - `seats.rs`: two seats landing into one checkout beside the operator's own
   git commands, each under the checkout's hold with a re-read and compare
   before the VCS write.
+- `one_run.rs`: a seat that takes another branch in for one run (`rwv sync
+  --target`), over one repo of linear history: the take's record of the
+  taken tip, the taken branch's landing (a fast-forward, or a rebase that
+  resolves conflicts, so its result is no patch-equivalent of the seat's
+  copy) and the stamp it leaves, a landing killed once it landed and
+  aborted, the taken branch's retire, the target's moves, the seat's own
+  work, and the seat's syncs, plain or of the taken branch again, which take
+  the recorded tip as base where the branch taken in holds a stamped tip and
+  refuse while it does not. It checks `LOSS` (the seat's own work, or the
+  taken branch's work its target lacks, gone from the seat), `WRONG-WRITE`
+  (one piece of work held twice: an old copy replayed onto what landed) and
+  `RECORD-UNTRUTHFUL` (the took-in record naming a commit the target never
+  was). Its mutants: the take recorded nowhere, the take written as the
+  took-in record, a stamp counted whether or not the branch still holds it,
+  and a carry whether or not the taken branch landed.
 - `threaded.rs`: one verb's run of writes in one store (advance a checkout's
   branch, move a branch no checkout holds, write a file in the checkout and
   commit it, advance again), planned from one store view and one checkout
@@ -692,6 +707,7 @@ The bounds each explorer reaches there:
 | `recovers` | 4 calls | |
 | `linked` | every plan and leftover marker at 15 edits, 15 kills, concurrent | 293K states, 46 MB |
 | `seats` | 8 operator moves | 16.3M states, 1.0 GB |
+| `one-run` | 9 steps | 2.6M states, 712 MB, 5 s |
 
 Fifteen is the most a budget count holds; where an explorer reaches it,
 its reduced space has stopped growing with the budget, so the bound covers

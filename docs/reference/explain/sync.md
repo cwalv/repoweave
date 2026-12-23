@@ -135,14 +135,15 @@ into; a `--from` for one run records nothing.
 **A `--target <b>` for one run** records, apart from that record, each repo's
 commit it took in of `<b>`. It is kept with the project clone, so it outlives
 the workspaces of both branches, and a landing of `<b>` records on it the
-branch it landed into and the project tip it left there. A later plain `rwv
-sync` judges each repo whose branch holds such a commit that the target lacks:
+branch it landed into and the project tip it left there. A later sync, plain
+or for one run, but not a `--from`, judges each repo whose branch holds such a
+commit that the branch it takes in lacks:
 
-- where `<b>` has landed into the target, and the target still holds the tip
-  that landing left, that commit is the base, and the sync carries only the
-  repo's own commits, those beyond it, onto the target's tip, as onto a target
-  rewritten under it: what it holds below the base is an old copy of what
-  `<b>` landed.
+- where the branch it takes in holds a tip a landing of `<b>` left (a landing
+  into it, or into a branch it took in since), that commit is the base, and
+  the sync carries only the repo's own commits, those beyond it, onto the
+  branch's tip, as onto a branch rewritten under it: what it holds below the
+  base is an old copy of what `<b>` landed.
 - otherwise a sync that would replay the repo refuses as `pin` `taken for one
   run`, listing `<b>`'s commits it holds. A landing of `<b>` that `rwv abort`
   undid has not landed. The choices are to land `<b>` first, to take its new
@@ -193,7 +194,7 @@ regenerating from their source of record.
 | `unparseable-project` | `mid-operation` | when it first reads what the merge or replay produced, and at its `--continue` while the resolved `rwv.toml` does not parse |
 | `pin` | `none` | for a member of the workspace it runs in |
 | `pin` | `off lineage` | for a member it would merge, or that would follow while the branch has dependents (one it would replay has its own commits beyond the base carried onto the branch instead) |
-| `pin` | `taken for one run` | for a repo it would replay onto its record's target, where the take's branch has not landed into it |
+| `pin` | `taken for one run` | for a repo it would replay onto the branch it takes in, which holds no landing of the take's branch |
 | `pin` | `not on declared branch` | with `--from` on a declared branch, for a member the named branch declares on another branch |
 | `pin` | `unreachable` | for a pin of the target's lock as last fetched, naming `rwv fetch` |
 | `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |

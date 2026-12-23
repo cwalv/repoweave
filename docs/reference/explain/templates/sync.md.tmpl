@@ -135,14 +135,15 @@ into; a `--from` for one run records nothing.
 **A `--target <b>` for one run** records, apart from that record, each repo's
 commit it took in of `<b>`. It is kept with the project clone, so it outlives
 the workspaces of both branches, and a landing of `<b>` records on it the
-branch it landed into and the project tip it left there. A later plain `rwv
-sync` judges each repo whose branch holds such a commit that the target lacks:
+branch it landed into and the project tip it left there. A later sync, plain
+or for one run, but not a `--from`, judges each repo whose branch holds such a
+commit that the branch it takes in lacks:
 
-- where `<b>` has landed into the target, and the target still holds the tip
-  that landing left, that commit is the base, and the sync carries only the
-  repo's own commits, those beyond it, onto the target's tip, as onto a target
-  rewritten under it: what it holds below the base is an old copy of what
-  `<b>` landed.
+- where the branch it takes in holds a tip a landing of `<b>` left (a landing
+  into it, or into a branch it took in since), that commit is the base, and
+  the sync carries only the repo's own commits, those beyond it, onto the
+  branch's tip, as onto a branch rewritten under it: what it holds below the
+  base is an old copy of what `<b>` landed.
 - otherwise a sync that would replay the repo refuses as `pin` `taken for one
   run`, listing `<b>`'s commits it holds. A landing of `<b>` that `rwv abort`
   undid has not landed. The choices are to land `<b>` first, to take its new

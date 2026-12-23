@@ -101,7 +101,8 @@ target, which stays a record of that target alone. The record is kept with the
 project clone, and a landing of `<b>` records there where it landed. Once `<b>`
 has landed into the target, and the target still holds what that landing left,
 the plain sync carries only the seat's own commits, those beyond what it took
-in. While `<b>` has not landed there, the plain sync and `rwv land` refuse as
+in, and so does a later `--target <b>` onto what `<b>` landed. While `<b>` has
+not landed there, the plain sync and `rwv land` refuse as
 `pin` `taken for one run`, listing `<b>`'s commits and the choices: land `<b>`
 first, take it in again with `rwv sync --target <b>`, merge the target in with
 `rwv sync --from <T>`, or `--reset-to-target`. A plain sync that before replayed

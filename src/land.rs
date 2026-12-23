@@ -2480,10 +2480,9 @@ fn rewritten_since_taken_in(
 }
 
 /// The refusal the source's one-run takes owe `repo`, whose work at `head`
-/// the landing would move onto `tip`, when the landing goes into the source's
-/// recorded target: a take of a branch that landed there rewritten bounds the
-/// work's own commits, which only a sync carries; one of a branch that has not
-/// holds work the target lacks.
+/// the landing would move onto `tip`: a take of a branch whose landing the
+/// target holds bounds the work's own commits, which only a sync carries; one
+/// of a branch whose landing it does not hold is work the target lacks.
 #[allow(clippy::too_many_arguments)]
 fn judge_one_run(
     views: &crate::views::Views,
@@ -2497,17 +2496,6 @@ fn judge_one_run(
 ) -> anyhow::Result<Option<crate::diagnosis::Judged>> {
     let project_vcs = project_vcs();
     let project_dir = project_dir(&landing.source, &landing.project);
-    if crate::alignment::recorded_target(
-        project_vcs.as_ref(),
-        views,
-        &project_dir,
-        landing.feature.as_str(),
-    )?
-    .as_deref()
-        != Some(landing.target.as_str())
-    {
-        return Ok(None);
-    }
     let takes = crate::one_run_take::held_by(
         project_vcs.as_ref(),
         views,
@@ -2517,9 +2505,8 @@ fn judge_one_run(
     if takes.is_empty() {
         return Ok(None);
     }
-    let landed = crate::one_run_take::landed_into(
+    let landed = crate::one_run_take::landed_on(
         &takes,
-        landing.target.as_str(),
         project_vcs.as_ref(),
         views,
         &project_dir,

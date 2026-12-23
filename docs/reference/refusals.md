@@ -845,7 +845,7 @@ there.
 
 **Means.** the repo's branch holds commits it took in for one run from another weave branch, `<b>`, by `rwv sync --target <b>`, which the branch it would move into lacks, and `<b>` has not landed there: moved onto that branch, they would become this branch's own, and once `<b>` lands they would be old copies of its work. The commits are listed. Once `<b>` has landed, `rwv sync` carries only this branch's own commits, those beyond what it took in, onto the branch it lands into
 
-**Refused by.** `rwv sync`, for a repo it would replay onto its record's target, where the take's branch has not landed into it; `rwv land`, for a repo it would move into its record's target, where the take's branch has not landed into it
+**Refused by.** `rwv sync`, for a repo it would replay onto the branch it takes in, which holds no landing of the take's branch; `rwv land`, for a repo it would move into its target, which holds no landing of the take's branch
 
 **Choices.**
 

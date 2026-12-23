@@ -255,11 +255,11 @@ pub(crate) fn rename(
     })
 }
 
-/// The branches of `takes` that landed into `into` by a landing whose project
-/// tip `onto`, the project tip of `into`, still holds.
-pub(crate) fn landed_into(
+/// The branches of `takes` whose work `onto`, the project tip of the branch
+/// taken in or landed into, holds: a landing of theirs left a tip it still
+/// holds, into it or into a branch it took in since.
+pub(crate) fn landed_on(
     takes: &BTreeMap<String, Take>,
-    into: &str,
     project_vcs: &dyn Vcs,
     views: &crate::views::Views,
     project_dir: &Path,
@@ -268,9 +268,10 @@ pub(crate) fn landed_into(
     let store = views.store_handle(project_vcs, project_dir)?;
     let mut landed = BTreeSet::new();
     for (taken, take) in takes {
-        if let Some(tip) = take.landed.get(into) {
+        for tip in take.landed.values() {
             if store.history().is_ancestor(tip, onto)? {
                 landed.insert(taken.clone());
+                break;
             }
         }
     }
@@ -284,7 +285,7 @@ pub(crate) enum Standing {
     /// No take recorded a commit of the repo that `head` reaches and `onto`
     /// lacks.
     Clear,
-    /// Each take that did is of a branch that landed into `onto`'s branch:
+    /// Each take that did is of a branch whose landing `onto`'s branch holds:
     /// `base`, the newest commit of `head`'s first-parent chain such a commit
     /// is or contains, bounds the work's own commits.
     Landed { base: CommitId },

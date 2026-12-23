@@ -2356,13 +2356,13 @@ impl State {
                 refused_by: &[
                     When(
                         "sync",
-                        "for a repo it would replay onto its record's target, where the take's \
-                         branch has not landed into it",
+                        "for a repo it would replay onto the branch it takes in, which holds no \
+                         landing of the take's branch",
                     ),
                     When(
                         "land",
-                        "for a repo it would move into its record's target, where the take's \
-                         branch has not landed into it",
+                        "for a repo it would move into its target, which holds no landing of the \
+                         take's branch",
                     ),
                 ],
                 offers: &[

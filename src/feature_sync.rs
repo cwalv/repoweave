@@ -3029,9 +3029,6 @@ fn project_took_in(
     head: &CommitId,
     source: &CommitId,
 ) -> anyhow::Result<Option<ProjectTook>> {
-    if !sync.takes_in_its_target() {
-        return Ok(None);
-    }
     let vcs = sync.vcs.as_ref();
     let store = sync.views.store_handle(vcs, &sync.dir)?;
     let history = store.history();
@@ -3040,9 +3037,11 @@ fn project_took_in(
     }
     let key = crate::alignment::took_in_key(&RepoKey::Project, &sync.project);
     let mut base = None;
-    if let Some(took_in) =
-        crate::alignment::took_in(vcs, sync.views, &sync.dir, &sync.branch)?.remove(&key)
-    {
+    let took_in = match sync.takes_in_its_target() {
+        true => crate::alignment::took_in(vcs, sync.views, &sync.dir, &sync.branch)?.remove(&key),
+        false => None,
+    };
+    if let Some(took_in) = took_in {
         if !history.is_ancestor(&took_in, source)? {
             if history.is_ancestor(head, &took_in)? {
                 return Ok(Some(ProjectTook::Follow));
@@ -3068,8 +3067,9 @@ fn project_took_in(
     }))
 }
 
-/// The branch's one-run takes, and which of their branches landed into the
-/// target it takes in, read only where it takes in its record's target.
+/// The branch's one-run takes, and which of their branches' landings the
+/// branch it takes in holds; none are read for a `--from`, which rewrites
+/// nothing.
 struct OneRun {
     takes: BTreeMap<String, crate::one_run_take::Take>,
     landed: BTreeSet<String>,
@@ -3091,7 +3091,7 @@ impl OneRun {
 }
 
 fn one_run(sync: &Sync<'_>, source: &CommitId) -> anyhow::Result<Option<OneRun>> {
-    if !sync.takes_in_its_target() {
+    if sync.merging() {
         return Ok(None);
     }
     let vcs = sync.vcs.as_ref();
@@ -3099,14 +3099,7 @@ fn one_run(sync: &Sync<'_>, source: &CommitId) -> anyhow::Result<Option<OneRun>>
     if takes.is_empty() {
         return Ok(None);
     }
-    let landed = crate::one_run_take::landed_into(
-        &takes,
-        sync.source_name(),
-        vcs,
-        sync.views,
-        &sync.dir,
-        source,
-    )?;
+    let landed = crate::one_run_take::landed_on(&takes, vcs, sync.views, &sync.dir, source)?;
     Ok(Some(OneRun { takes, landed }))
 }
 
