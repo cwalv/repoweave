@@ -14843,6 +14843,71 @@ mod shell_word_tests {
 }
 
 #[cfg(test)]
+mod fix_manifest_tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = crate::test_env::command("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// The status fails under this setting while staging still runs, so only
+    /// the read stands between the rewrite and the operator's file. A write
+    /// that fails puts the old text back in a file of its own, so the file is
+    /// watched through a second link to it.
+    #[test]
+    fn a_project_repo_that_does_not_read_has_no_manifest_written() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        let manifest = dir.join(Manifest::FILE_NAME);
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(&manifest, "old\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-q", "-m", "old"]);
+        let head = git(dir, &["rev-parse", "HEAD"]);
+        git(
+            dir,
+            &["config", "status.showUntrackedFiles", "no-such-setting"],
+        );
+
+        let link = tmp.path().join(".git/the-same-file");
+        std::fs::hard_link(&manifest, &link).unwrap();
+
+        let fixed = fix_manifest(
+            crate::vcs::project_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &manifest,
+            &|_| Ok(Some("new\n".to_owned())),
+            "nothing to rewrite",
+            "rewrite",
+            false,
+        );
+
+        let Err(e) = fixed else {
+            panic!("a failed read was taken for a checkout in no operation");
+        };
+        assert!(
+            format!("{e:#}").contains("status.showuntrackedfiles"),
+            "{e:#}"
+        );
+        std::fs::write(&link, "written through the link\n").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&manifest).unwrap(),
+            "written through the link\n",
+            "the manifest was replaced: {e:#}"
+        );
+        assert_eq!(git(dir, &["rev-parse", "HEAD"]), head);
+        assert_eq!(git(dir, &["diff", "--cached", "--name-only"]), "");
+    }
+}
+
+#[cfg(test)]
 mod verdict_tests {
     use super::*;
     use crate::integration::Severity::{Error, Warning};
