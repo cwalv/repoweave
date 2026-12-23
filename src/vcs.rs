@@ -655,6 +655,20 @@ pub enum ToolReadiness {
     },
 }
 
+/// A tool on `PATH` that people run beside rwv on the same stores, of a
+/// release that harms what they hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutdatedTool {
+    pub tool: &'static str,
+    /// The file the lookup on `PATH` found.
+    pub path: PathBuf,
+    pub installed: String,
+    /// The oldest release that harms nothing.
+    pub minimum: String,
+    /// What an older one does, as a clause.
+    pub harm: &'static str,
+}
+
 /// Refuse unless every backend this binary can resolve has a tool it runs on.
 ///
 /// Every backend, not only the ones a weave's manifests name: the project
@@ -3200,6 +3214,12 @@ pub trait Vcs: Send + Sync {
     /// The backend's name, its tool's floor and whether the installed tool
     /// reaches it, read once per process.
     fn identity(&self) -> &Identity;
+
+    /// The tool people run on this backend's stores beside rwv, where the one
+    /// on `PATH` harms them; `None` where there is none, or it says no version.
+    fn outdated_tool(&self) -> Option<OutdatedTool> {
+        None
+    }
 
     /// The checkout at `dir`, resolved once: its directory, the directory its
     /// VCS keeps its own state in, and its store.

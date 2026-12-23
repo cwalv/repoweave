@@ -38,7 +38,7 @@ use repoweave::manifest::{ProjectName, RepoPath, Role, WorkweaveId, WorkweaveNam
 use repoweave::migrate::{Arm, Earlier, Standing, Subject, Unmigrated};
 use repoweave::op_state::{OpVerb, SavepointKey};
 use repoweave::path_spelling::WirePath;
-use repoweave::vcs::ResolvedRevisionId;
+use repoweave::vcs::{OutdatedTool, ResolvedRevisionId};
 use repoweave::workspace::MarkerDefect;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -329,6 +329,7 @@ pub fn case_token(v: &CheckViolation) -> String {
             SubmoduleCommitKind::Unfetched => "uninitialized-submodule/unfetched".into(),
         },
         CheckViolation::PhantomMergeDriver { .. } => "phantom-merge-driver".into(),
+        CheckViolation::OutdatedVcsTool(_) => "outdated-vcs-tool".into(),
     }
 }
 
@@ -1153,6 +1154,13 @@ pub fn corpus() -> Vec<CheckViolation> {
             pattern: "rwv.lock".into(),
             driver: "rwv-nope".into(),
         },
+        CheckViolation::OutdatedVcsTool(OutdatedTool {
+            tool: "jj",
+            path: path("/usr/bin/jj"),
+            installed: "0.44.0".into(),
+            minimum: "0.45".into(),
+            harm: "it drops what a newer one keeps",
+        }),
     ]);
     v
 }

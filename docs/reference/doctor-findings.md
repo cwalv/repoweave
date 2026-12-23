@@ -142,6 +142,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`checkout-interrupted`](#checkout-interrupted) / `in-an-operation` | Error | Report-only |
 | [`cargo-version-skew`](#cargo-version-skew) | Warning | Report-only |
 | [`cargo-patch-shadowing`](#cargo-patch-shadowing) | Warning | Report-only |
+| [`outdated-vcs-tool`](#outdated-vcs-tool) | Warning | Report-only |
 
 The kinds on the `issues` array carry their severity and their `--fix`
 authority on each finding (`severity`, `safe_to_fix`) rather than per kind, as
@@ -2243,6 +2244,19 @@ preserves your ability to diagnose the real cause.
 
 **What to do:** remove the member-level key, or accept that the weave-level
 one is inert.
+
+### `outdated-vcs-tool`
+
+**Warning. Report-only.** A build of rwv with the jj engine keeps each clone's
+store as a jj store too, which you may use with `jj` yourself. The `jj` first
+on `PATH` is older than 0.45. Such a `jj`, run in a workweave, moves files
+without telling git. Each write it makes, wherever it is run, also drops from
+the store where the workweaves' HEADs stand, and a newer `jj` run in a
+workweave then starts a new commit there and leaves your work on the old one.
+rwv puts the HEADs back with its next write to the clone. Nothing is reported
+where no `jj` is on `PATH`.
+
+**What to do:** install jj 0.45 or newer, and put it first on `PATH`.
 
 ---
 

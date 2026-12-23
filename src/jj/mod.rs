@@ -111,6 +111,10 @@ impl Vcs for JjVcs {
         })
     }
 
+    fn outdated_tool(&self) -> Option<crate::vcs::OutdatedTool> {
+        other_versions::too_old_on_path()
+    }
+
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
         let checkout = checkout::open(dir)?;
         if !crate::engine::only_reads() && moved_elsewhere::branch_let_go(dir)?.is_some() {

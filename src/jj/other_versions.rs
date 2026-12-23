@@ -9,7 +9,7 @@ use super::engine::{self, JjId};
 use super::present::head;
 use super::{failed, OrFailed};
 use crate::tool_program::ToolProgram;
-use crate::vcs::VcsError;
+use crate::vcs::{OutdatedTool, VcsError};
 use jj_lib::backend::CommitId;
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::op_heads_store::OpHeadsStore as _;
@@ -33,9 +33,30 @@ fn version_in(said: &str) -> Option<&str> {
     said.trim().strip_prefix("jj ")
 }
 
+fn release_of(version: &str) -> Option<(u32, u32)> {
+    let mut numbers = version.split('.').map(str::parse);
+    Some((numbers.next()?.ok()?, numbers.next()?.ok()?))
+}
+
 fn version_of(jj: &ToolProgram) -> Option<String> {
     let out = jj.command().arg("--version").output().ok()?;
     version_in(&String::from_utf8_lossy(&out.stdout)).map(str::to_owned)
+}
+
+/// The `jj` on `PATH`, where it is older than [`OLDEST`].
+pub(super) fn too_old_on_path() -> Option<OutdatedTool> {
+    let jj = ToolProgram::find("jj")?;
+    let installed = version_of(&jj)?;
+    let (major, minor) = OLDEST;
+    (release_of(&installed)? < OLDEST).then(|| OutdatedTool {
+        tool: "jj",
+        path: jj.path().to_path_buf(),
+        installed,
+        minimum: format!("{major}.{minor}"),
+        harm: "run in a workweave it moves files without telling git, and each write of it \
+               drops from the store where the workweaves' HEADs stand, so that a newer jj then \
+               starts a new commit there and leaves the work on the old one",
+    })
 }
 
 /// Refuse the operation `id` of the store in `home`, whose view is `view`,
@@ -208,5 +229,14 @@ mod tests {
         let manifest: toml::Table = include_str!("../../Cargo.toml").parse().unwrap();
         let pinned = manifest["dependencies"]["jj-lib"]["version"].as_str();
         assert_eq!(pinned, Some(format!("={OURS}").as_str()));
+    }
+
+    #[test]
+    fn a_release_is_read_from_what_jj_says_of_itself() {
+        let release = |said| version_in(said).and_then(release_of);
+        assert_eq!(release("jj 0.44.0\n"), Some((0, 44)));
+        assert_eq!(release("jj 0.45.1-b0c1a2\n"), Some((0, 45)));
+        assert_eq!(release("jujube 0.44.0\n"), None);
+        assert_eq!(release("jj dev\n"), None);
     }
 }

@@ -792,6 +792,11 @@ pub enum CheckViolation {
         /// The `rwv-`-prefixed driver name that resolves to nothing.
         driver: String,
     },
+
+    /// The tool people run beside rwv on the same stores is of a release that
+    /// harms what they hold. Warning severity, report-only: rwv neither runs
+    /// it nor installs it.
+    OutdatedVcsTool(crate::vcs::OutdatedTool),
 }
 
 /// What `rwv doctor --fix` does about a finding.
@@ -873,6 +878,7 @@ impl CheckViolation {
             | CheckViolation::IgnoredManifestKey { .. }
             | CheckViolation::ListedKnownKey { .. }
             | CheckViolation::UnreadableOwnedState { .. }
+            | CheckViolation::OutdatedVcsTool(_)
             | CheckViolation::PhantomMergeDriver { .. } => ReportOnly,
 
             CheckViolation::ProjectlessDir { .. } | CheckViolation::AbandonedTrash { .. } => Auto,
@@ -1040,6 +1046,7 @@ impl CheckViolation {
             | CheckViolation::MissingCanonicalClone { .. }
             | CheckViolation::UninitializedSubmodule { .. }
             | CheckViolation::PhantomMergeDriver { .. }
+            | CheckViolation::OutdatedVcsTool(_)
             | CheckViolation::UnreadableHolder { .. } => Warning,
 
             CheckViolation::UnparseableProject { sub_kind, .. } => sub_kind.severity(),
@@ -1139,6 +1146,7 @@ impl CheckViolation {
             CheckViolation::MissingCanonicalClone { .. } => ViolationKind::MissingCanonicalClone,
             CheckViolation::UninitializedSubmodule { .. } => ViolationKind::UninitializedSubmodule,
             CheckViolation::PhantomMergeDriver { .. } => ViolationKind::PhantomMergeDriver,
+            CheckViolation::OutdatedVcsTool(_) => ViolationKind::OutdatedVcsTool,
         }
     }
 }
@@ -1203,6 +1211,7 @@ pub enum ViolationKind {
     MissingCanonicalClone,
     UninitializedSubmodule,
     PhantomMergeDriver,
+    OutdatedVcsTool,
 }
 
 impl ViolationKind {
@@ -1262,6 +1271,7 @@ impl ViolationKind {
         Self::MissingCanonicalClone,
         Self::UninitializedSubmodule,
         Self::PhantomMergeDriver,
+        Self::OutdatedVcsTool,
     ];
 }
 
@@ -3241,6 +3251,18 @@ pub enum ViolationOutput {
         /// The `rwv-`-prefixed driver name that resolves to nothing.
         driver: String,
     },
+
+    /// See [`CheckViolation::OutdatedVcsTool`].
+    OutdatedVcsTool {
+        /// The program, by the name it is found under on `PATH`.
+        tool: String,
+        /// The file that lookup finds.
+        absolute_path: WirePath,
+        /// The version it says it is.
+        installed: String,
+        /// The oldest release that harms nothing.
+        minimum: String,
+    },
 }
 
 /// One project's declared role for a member.
@@ -3854,6 +3876,12 @@ impl ViolationOutput {
                 path: repo.to_string(),
                 pattern,
                 driver,
+            },
+            CheckViolation::OutdatedVcsTool(found) => Self::OutdatedVcsTool {
+                tool: found.tool.to_owned(),
+                absolute_path: WirePath::of(&found.path),
+                installed: found.installed,
+                minimum: found.minimum,
             },
         }
     }
@@ -9015,6 +9043,7 @@ impl CheckViolation {
             | Self::ListedKnownKey { .. }
             | Self::Unmigrated { .. }
             | Self::Provenance { .. }
+            | Self::OutdatedVcsTool(_)
             | Self::PhantomMergeDriver { .. } => places.here.to_path_buf(),
         }
     }
@@ -10379,6 +10408,18 @@ impl CheckViolation {
                          textual merge). Use `merge={defined}` for a derived path \
                          whose target-side copy should win, or drop the line",
                     defined = crate::git::DERIVED_CONTENT_DRIVER_NAME,
+                )
+            }
+            CheckViolation::OutdatedVcsTool(found) => {
+                safe_to_fix = false;
+                format!(
+                    "{}: the `{tool}` on PATH is {}, older than {minimum}: {}. Install {tool} \
+                         {minimum} or newer and put it first on PATH",
+                    found.path.display(),
+                    found.installed,
+                    found.harm,
+                    tool = found.tool,
+                    minimum = found.minimum,
                 )
             }
         };
@@ -14349,6 +14390,11 @@ fn collect_doctor_violations(
     ));
     violations.extend(scan_provenance(views, ctx, workspace_dir, &input.projects));
     violations.extend(scan_phantom_merge_drivers(workspace_dir, &input.projects));
+    violations.extend(
+        crate::vcs::project_vcs()
+            .outdated_tool()
+            .map(CheckViolation::OutdatedVcsTool),
+    );
 
     // Warning severity throughout, so `--json` reports them while the default
     // exit status stays 0. The scan needs an `IntegrationContext`, which is

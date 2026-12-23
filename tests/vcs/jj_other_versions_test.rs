@@ -1,6 +1,7 @@
 //! A store that a `jj` of another release wrote to: what an old one dropped is
 //! named by a verb that only reads and put back by the next that writes, and
-//! what a newer one wrote is refused by both.
+//! what a newer one wrote is refused by both. Doctor names a `jj` on `PATH`
+//! that is too old.
 
 use crate::common;
 use crate::common::jj_command::{
@@ -10,6 +11,7 @@ use crate::common::unchanged::{assert_unchanged, everything};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
 use pollster::FutureExt as _;
+use serde_json::Value;
 use std::path::Path;
 
 const APP: &str = "github/acme/app";
@@ -83,4 +85,38 @@ fn a_store_a_newer_jj_wrote_to_is_refused_alike_by_verbs_that_read_and_that_writ
         assert!(said.contains("view field 14"), "rwv {args:?}: {said}");
         assert_unchanged(&before, &home, &format!("rwv {args:?}: {said}"));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_names_a_jj_on_path_older_than_0_45_and_no_other() {
+    let weave = common::build_workspace("proj", &[(APP, "owned")]);
+    let bin = weave.workspace.parent().unwrap().join("bin");
+    let path = common::cargo_stand_in_path(&bin);
+    let jj = bin.join("jj");
+    let found = |says: Option<&str>| {
+        match says {
+            Some(says) => common::write_executable(&jj, format!("#!/bin/sh\necho '{says}'\n")),
+            None => std::fs::remove_file(&jj).unwrap(),
+        }
+        let out = common::rwv()
+            .args(["doctor", "--json"])
+            .current_dir(&weave.workspace)
+            .env("PATH", &path)
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("{e}: {}", common::cli::describe(&out)));
+        let violations = report["violations"].as_array().unwrap().clone();
+        violations
+            .into_iter()
+            .find(|v| v["kind"] == "outdated-vcs-tool")
+    };
+
+    let old = found(Some("jj 0.44.0")).expect("an old jj is named");
+    assert_eq!(old["installed"], "0.44.0");
+    assert_eq!(old["absolute_path"], jj.display().to_string());
+    assert_eq!(found(Some("jj 0.45.0")), None);
+    assert_eq!(found(Some("no version")), None);
+    assert_eq!(found(None), None);
 }

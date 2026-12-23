@@ -1462,6 +1462,12 @@ mod doctor_json {
             pattern: String,
             driver: String,
         },
+        OutdatedVcsTool {
+            tool: String,
+            absolute_path: String,
+            installed: String,
+            minimum: String,
+        },
     }
 
     #[test]
