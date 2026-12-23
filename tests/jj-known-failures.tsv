@@ -103,6 +103,17 @@ sync lock_merge_driver_test::the_finding_reads_the_attribute_in_force_and_fix_pu
 sync sync_prune_direction_test::pruning_a_member_the_source_dropped_releases_the_primarys_clone	reads git state
 sync backup_restore_test::a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwhile	a killed restore is finished by whichever command writes there next
 sync backup_restore_test::a_take_back_killed_before_or_after_its_rename_is_finished_by_running_it_again	a killed restore is finished by whichever command writes there next
+sync backup_restore_test::a_version_staged_during_the_restore_is_left_and_named	the index is held from before the first file
+sync common_paths_test::a_cherry_pick_copies_another_features_commits_and_one_that_stops_is_aborted_or_continued	the log has git write an entry and read it back
+sync common_paths_test::a_doctor_makes_a_missing_checkout_again_and_then_finds_nothing	the log has git write an entry and read it back
+sync common_paths_test::a_fetch_takes_new_branches_and_drops_gone_ones_and_moves_no_checkout	the log has git write an entry and read it back
+sync common_paths_test::a_push_publishes_the_members_the_project_and_the_records	the log has git write an entry and read it back
+sync common_paths_test::a_restore_point_an_abort_kept_is_shown_restored_and_dropped	the log has git write an entry and read it back
+sync common_paths_test::a_sync_rebases_the_seats_commits_onto_the_targets_and_relocks	the log has git write an entry and read it back
+sync common_paths_test::a_sync_stopped_on_a_conflict_is_continued_and_another_aborted	the log has git write an entry and read it back
+sync land_drift_test::a_file_a_declined_refresh_never_wrote_is_held_after_a_hand_add	a refresh that fails is put back whole
+sync land_drift_test::a_refresh_runs_on_a_filesystem_with_no_file_locks	a write takes the store's lock
+sync land_drift_test::a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again	a killed carry is put back from what it set aside
 weave placement_json_test::land_places_a_member_it_creates_in_the_target_under_either_worker_count	reads git state
 weave placement_json_test::land_places_both_workspaces_each_under_its_own_path	reads git state
 weave placement_json_test::land_places_the_end_of_op_reshare_under_two_workers	reads git state

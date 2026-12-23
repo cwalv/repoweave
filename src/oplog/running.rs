@@ -135,8 +135,8 @@ pub(crate) fn record(changes: Vec<Change>) -> anyhow::Result<Option<Entry>> {
         }
         Running::Settles { .. } | Running::Unlogged => return Ok(None),
         Running::Reads(verb) => format!("`rwv {verb}` only reads"),
-        // A unit test calls the engine below any verb.
-        Running::Nothing if cfg!(test) => return Ok(None),
+        // A test calls the engine below any verb.
+        Running::Nothing if !crate::engine::is_chosen() => return Ok(None),
         Running::Nothing => "no verb runs".to_owned(),
     };
     match cfg!(feature = "test-pause") {

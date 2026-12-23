@@ -271,7 +271,6 @@ fn jj_beside(
 ) {
     for step in AROUND {
         let l = Landing::new();
-        jj_command::colocate(&l.app);
         jj(&l.app, |_| {});
         git(&l.app, &["checkout", "-q", "main"]);
         let held = l.held_at(step);
@@ -446,7 +445,6 @@ fn a_landing_that_fails_on_its_second_file_puts_the_first_back() {
 #[test]
 fn a_landing_beside_an_open_commit_editor_refuses_by_name_and_goes_on_after_it() {
     let l = Landing::new();
-    jj_command::colocate(&l.app);
     jj(&l.app, |_| {});
     git(&l.app, &["checkout", "-q", "main"]);
     let scratch = l.w.workspace.parent().unwrap();
@@ -535,7 +533,6 @@ fn a_landing_moves_no_branch_and_no_checkout_it_does_not_name() {
     let l = Landing::new();
     let other = seat_of(&l.w, "other").join(APP);
     let branch = git(&other, &["symbolic-ref", "--short", "HEAD"]);
-    jj_command::colocate(&l.app);
     jj(&l.app, |_| {});
     git(&l.app, &["checkout", "-q", "main"]);
     // jj's branch moves with git's left behind, as where jj could not write it.

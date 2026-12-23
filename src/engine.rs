@@ -45,6 +45,12 @@ pub fn running() -> Engine {
     CHOSEN.get().copied().unwrap_or_else(Engine::of_this_build)
 }
 
+/// Whether [`choose`] ran, as dispatch has it do for each verb.
+#[cfg(feature = "jj-engine")]
+pub(crate) fn is_chosen() -> bool {
+    CHOSEN.get().is_some()
+}
+
 /// What a verb does with the operation that holds its workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Takes {
