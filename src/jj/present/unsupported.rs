@@ -109,7 +109,10 @@ pub(in crate::jj) fn at_open(repo: &gix::Repository, dir: &Path) -> Result<(), V
             "info/grafts joins history jj does not see; `git replace --convert-graft-file` turns it into replace refs",
         ));
     }
-    let held = index::open(repo)?;
+    // An index that does not read refuses each read of what the checkout holds.
+    let Ok(held) = index::open(repo) else {
+        return Ok(());
+    };
     match first_unusable(&held) {
         Some((path, why)) => Err(refusal(
             dir,
