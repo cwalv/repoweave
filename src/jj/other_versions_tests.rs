@@ -106,6 +106,22 @@ fn a_checkout_on_no_branch_reads_beside_a_ref_target_jj_lib_cannot_decode() {
 }
 
 #[test]
+fn what_a_store_a_newer_jj_wrote_to_lists_is_not_told_before_its_removal() {
+    let at = two_checkouts();
+    let target = [2 << 3 | 2, 3, 4 << 3 | 2, 1, b'x'];
+    let bookmark = [&[5 << 3 | 2, 8, 1 << 3 | 2, 1, b'z'][..], &target].concat();
+    written_by_another_jj(&at.home, &last_view(&at), &bookmark, &[]);
+    let before = everything(&at);
+    let store = jj_vcs().open_store(&at.home).unwrap();
+
+    let told = crate::vcs::held_by_no_remote(&store, &store.view().unwrap());
+
+    let said = told.unwrap_err().to_string();
+    assert!(said.contains("view field 5.2.4"), "{said}");
+    unchanged::assert_unchanged(&before, at.home.parent().unwrap(), &said);
+}
+
+#[test]
 fn an_operation_with_a_field_of_a_newer_jj_is_refused() {
     let at = two_checkouts();
     written_by_another_jj(&at.home, &last_view(&at), &[], &[6 << 3, 1]);
