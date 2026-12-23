@@ -843,7 +843,7 @@ there.
 
 ### `pin/taken for one run`
 
-**Means.** the repo's branch holds commits it took in for one run from another weave branch, `<b>`, by `rwv sync --target <b>`, which the branch it would move into lacks, and `<b>` has not landed there: moved onto that branch, they would become this branch's own, and once `<b>` lands they would be old copies of its work. The commits are listed. Once `<b>` has landed, `rwv sync` carries only this branch's own commits, those beyond what it took in, onto the branch it lands into
+**Means.** the repo's branch holds commits it took in for one run from another weave branch, `<b>`, by `rwv sync --target <b>`, which the branch it would move into lacks, and `<b>` has not landed there: moved onto that branch, they would become this branch's own, and once `<b>` lands they would be old copies of its work. The commits are listed. Once `<b>` has landed, `rwv sync` carries only this branch's own commits, those beyond what it took in, onto the branch it lands into. rwv knows a landing of `<b>` that `rwv land` made in this weave, and no other: where `<b>` was squashed or rebase-merged on a host, or landed from another machine, or was abandoned, say which is true. `rwv sync --taken-landed <b>` states that it landed there, and `--taken-own <b>`, on `rwv sync` or `rwv land`, that what this branch took in of it is this branch's own
 
 **Refused by.** `rwv sync`, for a repo it would replay onto the branch it takes in, which holds no landing of the take's branch; `rwv land`, for a repo it would move into its target, which holds no landing of the take's branch
 
@@ -852,9 +852,12 @@ there.
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
 | land `<b>` into `<T>` first, then rerun: what this branch took in of it is then on `<T>`, and only its own commits are carried | — | nowhere | nothing changes |
-| keep building on `<b>` until it lands: take its new work in again for one run | `rwv sync --target <b>` | here | by the target's setting; `rwv abort` undoes it |
-| merge `<T>` in for this run instead: a merge commit rewrites nothing, so every dependent stays as it stands | `rwv sync --from <T>` | here | merges only; `rwv abort` undoes it |
+| `<b>` has landed in `<T>` by a way rwv did not see (squashed or rebase-merged on a host, or landed from another machine): carry only this branch's own commits onto `<T>` | `rwv sync --taken-landed <b>` | here | what this branch held of `<b>` is kept in a restore point, which the output names; `rwv abort` undoes it |
 | C22: squashed, rebase-merged or on another lineage: reset yours to the target's here | `rwv sync --reset-to-target <m>` | the workspace with that feature | restore point kept; local only |
+| what this branch took in of `<b>` is its own now: let the take go, and move those commits as this branch's own (for `rwv sync`) | `rwv sync --taken-own <b>` | here | every commit moves with the branch; `rwv abort` puts the take back |
+| what this branch took in of `<b>` is its own now: let the take go, and move those commits as this branch's own (for `rwv land`) | `rwv land` with the flags it was run with, and `--taken-own <b>` | here | every commit moves with the branch; `rwv abort` puts the take back |
+| keep building on `<b>` until it lands: take its new work in again for one run (for `rwv sync`) | `rwv sync --target <b>` | here | by the target's setting; `rwv abort` undoes it |
+| merge `<T>` in for this run instead: a merge commit rewrites nothing, so every dependent stays as it stands (for `rwv sync`) | `rwv sync --from <T>` | here | merges only; `rwv abort` undoes it |
 
 ### `pin/not on declared branch`
 

@@ -103,10 +103,20 @@ has landed into the target, and the target still holds what that landing left,
 the plain sync carries only the seat's own commits, those beyond what it took
 in, and so does a later `--target <b>` onto what `<b>` landed. While `<b>` has
 not landed there, the plain sync and `rwv land` refuse as
-`pin` `taken for one run`, listing `<b>`'s commits and the choices: land `<b>`
-first, take it in again with `rwv sync --target <b>`, merge the target in with
-`rwv sync --from <T>`, or `--reset-to-target`. A plain sync that before replayed
-`<b>`'s unlanded commits onto the target refuses instead.
+`pin` `taken for one run`, listing `<b>`'s commits. While `<b>` stands they offer
+landing it first, and the sync offers taking it in again with `rwv sync --target
+<b>`; the sync also offers merging the target in with `rwv sync --from <T>`, and
+both `--reset-to-target`. A plain sync that before replayed `<b>`'s unlanded
+commits onto the target refuses instead.
+
+rwv sees only the landings `rwv land` makes in this weave. Where `<b>` was
+abandoned, squashed or rebase-merged on a host, or landed from another machine,
+two new flags say which is true, and the refusals print both. `--taken-own <b>`,
+on `rwv sync` and `rwv land`, makes what the seat took in of `<b>` the seat's own
+work. `rwv sync --taken-landed <b>` takes `<b>` as landed: it carries only the
+seat's own commits and keeps the tip that held the rest in a restore point the
+output names (`taken-kept` in the `--json` `reports`). `rwv abort` puts the take
+back.
 
 ## 0.28.1
 

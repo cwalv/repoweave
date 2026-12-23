@@ -27,7 +27,7 @@ Each is a variant of `StateFile` (`src/state_file.rs`) and is written through
 | `.rwv-active` | primary weave root | the workspace | nothing: published whole |
 | `.rwv-workweave` | each workweave root | the workweave | nothing; restored from the index when missing or disagreeing |
 | `rwv-workweave-index` | store of the project clone | the project clone | nothing: published whole under its claim |
-| `rwv-one-run-takes` | store of the project clone | while a branch holds a take of another for one run (`rwv sync --target`): written by that sync, stamped by the taken branch's landing, let go by the taking branch's next plain sync once spent | nothing: published whole under its claim |
+| `rwv-one-run-takes` | store of the project clone | while a branch holds a take of another for one run (`rwv sync --target`): written by that sync, stamped by the taken branch's landing, let go by the taking branch's next plain sync once spent, or by the run `--taken-own` or `--taken-landed` states it to; `rwv abort` puts back what the op record holds of it | nothing: published whole under its claim |
 | `rwv-workspace-state` | private dir of the project checkout | the workspace | nothing; a file a newer rwv wrote refuses every reader as `newer-workspace-state`, and an unreadable one reads as absent and is rewritten by the next `update` or `switch` |
 | `rwv.lock` | project, tracked | history | nothing |
 | `.rwv-owned-digests` | project, machine-local | the workspace | nothing: published whole under its claim |

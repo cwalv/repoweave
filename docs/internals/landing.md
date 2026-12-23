@@ -77,7 +77,19 @@ beyond the base onto the receiving tip (`Act::Carry`, journaled as a
 `Rebasing` whose `base` is that base, its range recorded in the op's
 `carried_from`). The base is the workspace state's `took_in` entry for the
 member where that commit is off the receiving tip, written by `workweave
-create` and at each sync's end, and the lineage base otherwise. Pins this clone lacks do not decide the base; they are kept in
+create` and at each sync's end, and the lineage base otherwise.
+
+A branch's takes of others for one run (`src/one_run_take.rs`) bound its work
+the same way. `Reading::standing` judges one repo by them: a taken commit the
+work reaches and the receiving tip lacks is a base where the taken branch
+landed there, by a stamp the landing left whose project tip the target still
+holds or by `--taken-landed`, and otherwise refuses (`pin` taken for one run).
+Only a repo integrated by a rebase whose own commits hold no merge is carried
+from such a base, whether or not it already contains the receiving tip. A carry
+over a stated landing first keeps the tip it leaves in an unmarked restore
+point, since no commit on either side is known to hold that work and a
+`rebased` one goes with the branch. `one_run_take::settle` lets takes go before
+the op ends, and an abort puts back what the op record held. Pins this clone lacks do not decide the base; they are kept in
 `Verdict::Passes::absent` and named, because the verdict is only as good as the
 history this clone holds, and the refusal says whether the verb fetched first
 (`Fetch`).
