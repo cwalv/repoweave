@@ -353,10 +353,8 @@ fn publishing() -> Publishing {
 
 impl Publishing {
     fn pin_three(&self, project: &Path) {
-        let lock = project.join("rwv.lock");
-        let text = std::fs::read_to_string(&lock).unwrap();
-        assert!(text.contains(&self.m.from), "{text}");
-        std::fs::write(&lock, text.replace(&self.m.from, &self.three)).unwrap();
+        let url = common::file_url(&self.m.weave.manifest_bares[0].1);
+        common::fixture_lock(project, &[(APP, &url, &self.three)]);
     }
 
     /// `three` pinned, and `x` put on it by a jj command run in the primary's
