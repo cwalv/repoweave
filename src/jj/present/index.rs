@@ -139,17 +139,25 @@ pub(in crate::jj) fn entries_of(
         .tree_id()
         .or_failed("read a commit's tree")?
         .detach();
-    entries_of_tree(repo, tree)
+    entries_in(repo, tree, &format!("read the files of commit {commit}"))
 }
 
 pub(in crate::jj) fn entries_of_tree(
     repo: &gix::Repository,
     tree: gix::ObjectId,
 ) -> Result<Entries, VcsError> {
+    entries_in(repo, tree, "read a tree")
+}
+
+fn entries_in(
+    repo: &gix::Repository,
+    tree: gix::ObjectId,
+    what: &str,
+) -> Result<Entries, VcsError> {
     if tree == gix::ObjectId::empty_tree(repo.object_hash()) {
         return Ok(Entries::new());
     }
-    let state = repo.index_from_tree(&tree).or_failed("read a tree")?;
+    let state = repo.index_from_tree(&tree).or_failed(what)?;
     Ok(state
         .entries()
         .iter()

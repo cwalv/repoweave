@@ -28,6 +28,32 @@ fn refusal(dir: &Path, why: impl std::fmt::Display) -> VcsError {
     )
 }
 
+/// The letters HFS+ leaves out when it compares two names.
+fn is_left_out(letter: char) -> bool {
+    matches!(letter as u32, 0x200c..=0x200f | 0x202a..=0x202e | 0x206a..=0x206f | 0xfeff)
+}
+
+/// Why the jj engine cannot hold a file at `path`.
+fn unusable(path: &gix::bstr::BStr) -> Option<&'static str> {
+    let Ok(text) = path.to_str() else {
+        return Some("which is not UTF-8");
+    };
+    let is_jjs = |name: &str| {
+        let letters = name.chars().filter(|letter| !is_left_out(*letter));
+        letters.flat_map(char::to_lowercase).eq(".jj".chars())
+    };
+    text.split('/')
+        .any(is_jjs)
+        .then_some("which names jj's own directory on some disks")
+}
+
+fn first_unusable(held: &gix::index::State) -> Option<(&gix::bstr::BStr, &'static str)> {
+    held.entries().iter().find_map(|entry| {
+        let path = entry.path(held);
+        Some((path, unusable(path)?))
+    })
+}
+
 /// Refuse a repository the jj engine would read wrongly, in the order of what
 /// each check costs: its configuration, a file under its git directory, then
 /// every path in its index.
@@ -84,21 +110,16 @@ pub(in crate::jj) fn at_open(repo: &gix::Repository, dir: &Path) -> Result<(), V
         ));
     }
     let held = index::open(repo)?;
-    match held
-        .entries()
-        .iter()
-        .map(|entry| entry.path(&held))
-        .find(|path| path.to_str().is_err())
-    {
-        Some(path) => Err(refusal(
+    match first_unusable(&held) {
+        Some((path, why)) => Err(refusal(
             dir,
-            format!("the index holds the path {path:?}, which is not UTF-8"),
+            format!("the index holds the path {path:?}, {why}"),
         )),
         None => Ok(()),
     }
 }
 
-/// Refuse a commit whose tree holds a path that is not UTF-8, before it is
+/// Refuse a commit whose tree holds a path the jj engine cannot, before it is
 /// brought in.
 pub(in crate::jj) fn names_in(repo: &gix::Repository, commit: &CommitId) -> Result<(), VcsError> {
     let tree = repo
@@ -110,16 +131,12 @@ pub(in crate::jj) fn names_in(repo: &gix::Repository, commit: &CommitId) -> Resu
     if tree == gix::ObjectId::empty_tree(repo.object_hash()) {
         return Ok(());
     }
-    let state = repo.index_from_tree(&tree).or_failed("read a tree")?;
-    match state
-        .entries()
-        .iter()
-        .map(|entry| entry.path(&state))
-        .find(|path| path.to_str().is_err())
-    {
-        Some(path) => Err(refusal(
+    let what = format!("read the files of commit {commit}");
+    let state = repo.index_from_tree(&tree).or_failed(&what)?;
+    match first_unusable(&state) {
+        Some((path, why)) => Err(refusal(
             repo.workdir().unwrap_or(repo.git_dir()),
-            format!("commit {commit} holds the path {path:?}, which is not UTF-8"),
+            format!("commit {commit} holds the path {path:?}, {why}"),
         )),
         None => Ok(()),
     }
