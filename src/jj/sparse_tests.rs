@@ -5,10 +5,11 @@ use super::moved_elsewhere_tests::{
 };
 use super::JjVcs;
 use crate::alignment::Departure;
-use crate::op_state::OpId;
+use crate::op_state::{OpId, SavepointKey};
 use crate::vcs::{
     BringTo, Brought, CommitId, Conclude, DerivedContentPolicy, EditsOutcome, EditsPolicy,
-    Integrated, Integration, MergeOrder, RecordKey, Vcs as _, VcsError,
+    Integrated, Integration, MergeOrder, On, RecordKey, RestoreConsent, RestoreTarget, RestoreWhat,
+    SavepointFiling, Vcs as _, VcsError,
 };
 use futures::StreamExt as _;
 use jj_lib::backend::BackendResult;
@@ -57,7 +58,15 @@ impl Sparse {
         let dir = top.join("r");
         std::fs::create_dir(&dir).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
-        let base = ["a", "gone", "dir/c", "dir2/d", "dir2/e", "dir2/gone"];
+        let base = [
+            "a",
+            "gone",
+            "dir/c",
+            "dir/same",
+            "dir2/d",
+            "dir2/e",
+            "dir2/gone",
+        ];
         commit(&dir, "base", &base.map(|path| (path, "one\n")));
         git(&dir, &["switch", "-q", "-c", "other"]);
         git(&dir, &["rm", "-q", "gone", "dir2/gone"]);
@@ -128,7 +137,7 @@ fn face(dir: &Path) -> [String; 3] {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap();
             match path.is_dir() {
-                true if name == ".git" || name == ".jj" => {}
+                _ if name == ".git" || name == ".jj" => {}
                 true => within.push(path),
                 false => {
                     let text = std::fs::read_to_string(&path).unwrap();
@@ -200,6 +209,18 @@ fn key() -> RecordKey {
     RecordKey::Op {
         op: OpId::new_now(),
         n: 1,
+    }
+}
+
+fn merge(with: CommitId, key: RecordKey) -> Integration {
+    Integration::Merge {
+        with,
+        order: MergeOrder::HeadFirst,
+        message: "merge".to_owned(),
+        notes: Vec::new(),
+        derived: DerivedContentPolicy::keep_target_side(),
+        conclude: Conclude::ByVcs,
+        key,
     }
 }
 
@@ -348,18 +369,7 @@ fn a_conflict_outside_the_sparse_set_stands_in_a_file() {
     }
     let checkout = JjVcs.open(&s.dir).unwrap();
     let stopped = checkout
-        .integrate(
-            &checkout.view().unwrap(),
-            Integration::Merge {
-                with: id(&s.dir, "other"),
-                order: MergeOrder::HeadFirst,
-                message: "merge".to_owned(),
-                notes: Vec::new(),
-                derived: DerivedContentPolicy::keep_target_side(),
-                conclude: Conclude::ByVcs,
-                key: key(),
-            },
-        )
+        .integrate(&checkout.view().unwrap(), merge(id(&s.dir, "other"), key()))
         .unwrap();
     assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
     let text = std::fs::read_to_string(s.dir.join("dir2/d")).unwrap();
@@ -378,4 +388,94 @@ fn a_conflict_outside_the_sparse_set_stands_in_a_file() {
     assert_eq!(git(&s.dir, &["show", "HEAD:dir2/e"]), "one");
     assert_eq!(git(&s.dir, &["status", "--porcelain"]), "");
     s.assert_jj_sees_no_edit("resolved");
+}
+
+#[test]
+fn a_checkout_made_beside_a_sparse_one_gets_the_files_git_would_give_it() {
+    for rules in [CONE, COLLAPSED, PATTERNS] {
+        let s = Sparse::new(rules);
+        let [new, git_new] = ["new", "git-new"].map(|name| s.dir.with_file_name(name));
+        let add = ["worktree", "add", "-q", "--detach"];
+        let bare = [&add[..], &["--no-checkout", new.to_str().unwrap(), "other"]].concat();
+        git(&s.dir, &bare);
+        let whole = [&add[..], &[git_new.to_str().unwrap(), "other"]].concat();
+        git(&s.twin, &whole);
+        let at = id(&s.dir, "other");
+        Session::born(&new, &On::Detached { at }).unwrap();
+        assert_eq!(face(&new), face(&git_new), "{rules:?}");
+        assert_eq!(changed_by_jj(&new), Vec::<String>::new(), "{rules:?}");
+    }
+}
+
+/// jj, which converts nothing, would store anew each file it has to read.
+#[test]
+fn a_users_jj_reads_no_converted_file_again_after_the_set_changed() {
+    let s = Sparse::new(CONE);
+    for dir in [&s.dir, &s.twin] {
+        git(dir, &["config", "core.autocrlf", "true"]);
+        for path in ["a", "gone", "dir/c", "dir/same"] {
+            std::fs::remove_file(dir.join(path)).unwrap();
+        }
+        git(dir, &["checkout", "-q", "--", "a", "gone", "dir"]);
+        assert_eq!(std::fs::read(dir.join("a")).unwrap(), b"one\r\n");
+    }
+    for at in ["other", "main"] {
+        s.detach(at);
+        s.assert_as_git(at);
+        s.assert_jj_sees_no_edit(at);
+    }
+}
+
+#[test]
+fn a_carry_goes_past_a_file_that_stands_where_the_set_leaves_a_directory_out() {
+    let s = Sparse::new(CONE);
+    for dir in [&s.dir, &s.twin] {
+        put(dir, "apart", "mine\n");
+    }
+    put(&s.dir, "dir/mine", "mine\n");
+    git(&s.dir, &["add", "dir/mine"]);
+    s.onto_moved_tip(EditsPolicy::Carry).unwrap();
+    git(&s.twin, &["reset", "-q", "--hard", "other"]);
+    put(&s.twin, "dir/mine", "mine\n");
+    git(&s.twin, &["add", "dir/mine"]);
+    s.assert_as_git("carried");
+}
+
+#[test]
+fn a_merge_given_up_leaves_a_sparse_checkout_as_it_was() {
+    let s = Sparse::new(CONE);
+    git(&s.dir, &["sparse-checkout", "disable"]);
+    commit(&s.dir, "clashes", &[("dir2/d", "three\n")]);
+    git(&s.dir, &["sparse-checkout", "set", "--cone", "dir"]);
+    let before = face(&s.dir);
+    let checkout = JjVcs.open(&s.dir).unwrap();
+    let seen = checkout.view().unwrap();
+    let op = OpId::new_now();
+    let saved: SavepointKey = op.to_string().parse().unwrap();
+    let filing = SavepointFiling::Checkout {
+        dir: s.dir.clone(),
+        on: seen.on.clone(),
+        standing: seen.standing.clone(),
+    };
+    checkout.store().file_savepoints(&saved, &[filing]).unwrap();
+    let own = RecordKey::Op { op, n: 1 };
+    let how = merge(id(&s.dir, "other"), own.clone());
+    let stopped = checkout.integrate(&seen, how).unwrap();
+    assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
+
+    let checkout = JjVcs.open(&s.dir).unwrap();
+    let target = RestoreTarget {
+        what: RestoreWhat::Checkout {
+            seen: Box::new(checkout.view().unwrap()),
+            checkout: checkout.clone(),
+            left: None,
+        },
+        key: saved,
+        wrote: Vec::new(),
+        own_stop: Some(own),
+    };
+    let plan = checkout.store().plan_restore(vec![target]).unwrap();
+    let consent = RestoreConsent::default();
+    checkout.store().restore(plan, &consent).unwrap();
+    assert_eq!(face(&s.dir), before);
 }

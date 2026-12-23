@@ -40,11 +40,38 @@ pub(in crate::jj) fn outside<'a>(
         let new: Vec<&str> = gains
             .into_iter()
             .map(String::as_str)
-            .filter(|path| index.entry_range((*path).into()).is_none() && !stands(top, path))
+            .filter(|path| {
+                let held = index.entry_by_path_and_stage((*path).into(), Stage::Unconflicted);
+                held.is_none() && !stands(top, path)
+            })
             .collect();
         outside.extend(by_git::left_out_by_sparse_rules(top, &new)?);
     }
     Ok(outside)
+}
+
+/// Remove the files of `unresolved` paths the sparse rules leave out: git
+/// writes such a file for as long as its conflict lasts.
+pub(in crate::jj) fn clear_left_out<'a>(
+    repo: &gix::Repository,
+    unresolved: impl Iterator<Item = &'a String>,
+) -> Result<(), VcsError> {
+    if !has_rules(repo) {
+        return Ok(());
+    }
+    let top = repo.workdir().expect("a checkout has files");
+    let is_file = |path: &str| {
+        let meta = top.join(path).symlink_metadata();
+        meta.is_ok_and(|meta| !meta.is_dir()) && stands(top, path)
+    };
+    let written: Vec<&str> = unresolved
+        .map(String::as_str)
+        .filter(|path| is_file(path))
+        .collect();
+    for path in by_git::left_out_by_sparse_rules(top, &written)? {
+        std::fs::remove_file(top.join(path)).or_failed("remove a file")?;
+    }
+    Ok(())
 }
 
 /// Mark skip-worktree what the sparse rules leave out and no file stands for.
@@ -77,6 +104,12 @@ pub(in crate::jj) fn mark_left_out(repo: &gix::Repository) -> Result<(), VcsErro
     index::write(repo, &mut index)
 }
 
+/// Whether a side of the conflict is a submodule's commit.
+pub(in crate::jj) fn is_pointer(stages: &Stages) -> bool {
+    let mut sides = stages.iter().flatten();
+    sides.any(|(mode, _)| *mode == Mode::COMMIT)
+}
+
 /// The paths of a checkout, by whether it is to hold a file for each.
 pub(in crate::jj) struct FileSet {
     /// Left empty where nothing is `outside`.
@@ -97,11 +130,7 @@ impl FileSet {
         let gained = || gains.keys().chain(conflicts.keys());
         let mut outside = outside(repo, index, gained())?;
         for (path, stages) in conflicts {
-            match stages
-                .iter()
-                .flatten()
-                .any(|(mode, _)| *mode == Mode::COMMIT)
-            {
+            match is_pointer(stages) {
                 true => outside.insert(path.clone()),
                 false => outside.remove(path),
             };

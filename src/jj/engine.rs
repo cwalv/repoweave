@@ -32,6 +32,7 @@ use jj_lib::workspace::{
     DefaultWorkspaceLoaderFactory, LockedWorkspace, Workspace, WorkspaceLoaderFactory,
 };
 use pollster::FutureExt as _;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -619,8 +620,16 @@ impl Session {
                 Default::default(),
             ),
         };
+        self.hold_files(&gains, &conflicts)
+    }
+
+    fn hold_files(
+        &mut self,
+        gains: &index::Entries,
+        conflicts: &BTreeMap<String, index::Stages>,
+    ) -> Result<(), VcsError> {
         let state = index::open(&self.git)?;
-        let set = sparse::FileSet::of(&self.git, &state, &gains, &conflicts)?;
+        let set = sparse::FileSet::of(&self.git, &state, gains, conflicts)?;
         let stands = self.wc()?;
         let mut locked = self
             .ws
@@ -630,6 +639,8 @@ impl Session {
         if !set.hold(locked.locked_wc(), &stands)? {
             return Ok(());
         }
+        // Whatever jj has no record of, its command reads again, unconverted.
+        snapshot_tracked(&self.git, &mut locked, &index::staged(&state))?;
         let op = locked.locked_wc().old_operation_id().clone();
         locked.finish(op).block_on().or_failed("write the files")
     }
@@ -754,6 +765,11 @@ impl Session {
             Some(at) => self.commit(at)?,
             None => self.repo.store().root_commit().block_on(),
         };
+        let gains = index_entries(&self.git, at.commit())?;
+        let mut unresolved = index::unmerged(&index::open(&self.git)?);
+        sparse::clear_left_out(&self.git, unresolved.keys())?;
+        unresolved.retain(|_, stages| sparse::is_pointer(stages));
+        self.hold_files(&gains, &unresolved)?;
         converting::prepare(&self.ws, &wc.tree(), &onto.tree())?;
         let mut tx = self.transaction();
         tx.repo_mut().record_abandoned_commit(&wc);
@@ -912,6 +928,25 @@ fn read_files(
     let set = sparse::FileSet::of(git, &state, &held, &unresolved)?;
     set.hold(locked.locked_wc(), on)?;
     let staged = index::staged(&state);
+    let tree = snapshot_tracked(git, locked, &staged)?;
+    let pointers = staged
+        .iter()
+        .chain(&held)
+        .filter(|(_, (mode, _))| *mode == gix::index::entry::Mode::COMMIT)
+        .map(|(path, _)| path);
+    let unread: Vec<&String> = pointers
+        .chain(set.outside())
+        .filter(|path| !unresolved.contains_key(*path))
+        .collect();
+    as_staged(git, tree, unread, &staged)
+}
+
+/// jj's snapshot of the files it tracks and of those `staged`.
+fn snapshot_tracked(
+    git: &gix::Repository,
+    locked: &mut LockedWorkspace<'_>,
+    staged: &index::Entries,
+) -> Result<MergedTree, VcsError> {
     let tracked: Vec<RepoPathBuf> = staged
         .iter()
         .filter(|(_, (mode, _))| *mode != gix::index::entry::Mode::COMMIT)
@@ -936,16 +971,7 @@ fn read_files(
         .snapshot(&options)
         .block_on()
         .or_failed("snapshot the files")?;
-    let pointers = staged
-        .iter()
-        .chain(&held)
-        .filter(|(_, (mode, _))| *mode == gix::index::entry::Mode::COMMIT)
-        .map(|(path, _)| path);
-    let unread: Vec<&String> = pointers
-        .chain(set.outside())
-        .filter(|path| !unresolved.contains_key(*path))
-        .collect();
-    as_staged(git, tree, unread, &staged)
+    Ok(tree)
 }
 
 /// `tree` with each of `paths` as `staged` has it, and whether it differed.
