@@ -1,0 +1,458 @@
+//! Restore points read, anchored and restored in one checkout, and what holds
+//! one.
+
+use super::carry::{merge_onto, read_plan};
+use super::unfinished::{Then, WholeEnd, WholeWrite};
+use super::whole::{self, Beside, Whole};
+use super::JjCheckout;
+use crate::git::shared::checkout_record::{self, StoredHold};
+use crate::git::shared::restore_backup::{
+    checkouts, chosen_paths, conflicted_refused, known_paths, named_by_record, put,
+    sole_home_by_mark, Blob, Rec, State,
+};
+use crate::git::shared::{backup_named, mark_of_name, taken_back_name, BackupRef, RwvRef};
+use crate::jj::engine::Session;
+use crate::jj::present::head::{self, RefMove};
+use crate::jj::present::index;
+use crate::jj::{failed, gix_at, oid, pending, OrFailed};
+use crate::vcs::{
+    Backup, BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead,
+    BackupReading, BackupRestore, BackupSource, BackupVersion, CheckoutView, CommitId, Differs,
+    Effect, HeldState, RestorePointMark, RestoredBackup, VcsError, Version, Why,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+fn ref_of(name: &str) -> String {
+    format!("{}{name}", RwvRef::Backup.prefix())
+}
+
+/// The restore points the checkout's record names whose ref is gone while the
+/// commit it held is still in the store.
+pub(in crate::jj) fn unanchored(repo: &gix::Repository) -> Result<Vec<BackupRef>, VcsError> {
+    let Some(record) = checkout_record::read(repo.git_dir())? else {
+        return Ok(Vec::new());
+    };
+    let mut gone: Vec<BackupRef> = Vec::new();
+    for named in named_by_record(&record.body) {
+        let Ok(id) = CommitId::parse(&named.commit) else {
+            continue;
+        };
+        let stands = head::tip(repo, &ref_of(&named.name))?.is_some();
+        if !stands && !gone.contains(&named) && repo.find_commit(oid(&id)).is_ok() {
+            gone.push(named);
+        }
+    }
+    Ok(gone)
+}
+
+/// What names each of `names`, and whether it is the only home of a version
+/// rwv set apart.
+pub(in crate::jj) fn guard(
+    repo: &gix::Repository,
+    names: &[BackupName],
+) -> Result<Vec<BackupGuard>, VcsError> {
+    let mut held: Vec<(String, BackupHeld)> = Vec::new();
+    for (dir, private_dir) in checkouts(repo.common_dir()) {
+        let Some(record) = checkout_record::read(&private_dir)? else {
+            continue;
+        };
+        let Some(stop) = &record.stop else {
+            continue;
+        };
+        for named in named_by_record(&record.body) {
+            let state = HeldState::Stopped(stop.hold());
+            let by = dir.clone();
+            held.push((named.name, BackupHeld { by, state }));
+        }
+    }
+    names
+        .iter()
+        .map(|name| {
+            Ok(BackupGuard {
+                name: name.clone(),
+                held: held
+                    .iter()
+                    .find(|(held, _)| held == name.as_str())
+                    .map(|(_, by)| by.clone()),
+                sole_home: sole_home(repo, name)?,
+            })
+        })
+        .collect()
+}
+
+fn sole_home(repo: &gix::Repository, name: &BackupName) -> Result<bool, VcsError> {
+    let mark = mark_of_name(name);
+    if mark != Some(RestorePointMark::Carry) {
+        return Ok(sole_home_by_mark(mark));
+    }
+    let Some(tip) = head::tip(repo, &ref_of(name.as_str()))? else {
+        return Ok(false);
+    };
+    Ok(match whole::read(repo, &tip)?.plan {
+        None => true,
+        Some(plan) => read_plan(repo, &plan)?
+            .paths
+            .iter()
+            .any(|path| !path.kept_only_in_backup.is_empty()),
+    })
+}
+
+fn history(repo: &gix::Repository, name: &BackupName) -> Result<BackupReading, VcsError> {
+    whole::backup_tip(repo, name)?;
+    let log = repo.common_dir().join("logs").join(ref_of(name.as_str()));
+    let text = match std::fs::read_to_string(&log) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(VcsError::io(format!("failed to read {}", log.display()), e)),
+    };
+    let entry = |line: &str| {
+        let (head, wrote) = line.split_once('\t')?;
+        let tip = CommitId::parse(head.split(' ').nth(1)?).ok()?;
+        let time = gix::date::parse_header(head.rsplit_once("> ")?.1)?;
+        let at = time.format(gix::date::time::format::ISO8601_STRICT).ok()?;
+        Some(BackupHistoryEntry {
+            tip,
+            at,
+            wrote: wrote.to_owned(),
+        })
+    };
+    let entries = text.lines().rev().filter_map(entry).collect();
+    Ok(BackupReading::History(entries))
+}
+
+/// The files of the commit a restore point's files stood on.
+fn base_files(repo: &gix::Repository, held: &Whole) -> Result<BTreeMap<String, Blob>, VcsError> {
+    match &held.files_at {
+        Some(at) => Ok(whole::blobs(index::entries_of(repo, at)?)),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+fn differs(path: &str, held: &State, now: &State) -> Option<Differs> {
+    let (file, rec) = (held.files.get(path), held.recs.get(path));
+    let (file_now, rec_now) = (now.files.get(path), now.recs.get(path));
+    match (
+        file.is_some() || rec.is_some(),
+        file_now.is_some() || rec_now.is_some(),
+    ) {
+        (false, false) => None,
+        (true, false) => Some(Differs::AbsentHere),
+        (false, true) => Some(Differs::AbsentThere),
+        (true, true) => match (file != file_now, rec != rec_now) {
+            (false, false) => None,
+            (true, false) => Some(Differs::Working),
+            (false, true) => Some(Differs::NextCommit),
+            (true, true) => Some(Differs::Both),
+        },
+    }
+}
+
+impl JjCheckout {
+    pub(super) fn read_backup_in(
+        &self,
+        seen: &CheckoutView,
+        name: &BackupName,
+        read: BackupRead,
+    ) -> Result<BackupReading, VcsError> {
+        let repo = gix_at(&self.dir)?;
+        let (path, version) = match read {
+            BackupRead::History => return history(&repo, name),
+            BackupRead::List => {
+                let held = whole::read(&repo, &whole::backup_tip(&repo, name)?)?;
+                let planned: BTreeSet<String> = match &held.plan {
+                    Some(plan) => read_plan(&repo, plan)?
+                        .paths
+                        .into_iter()
+                        .map(|path| path.path)
+                        .collect(),
+                    None => BTreeSet::new(),
+                };
+                let now = whole::now(&repo)?;
+                let paths = known_paths(&held.state, &base_files(&repo, &held)?)
+                    .into_iter()
+                    .filter_map(|path| {
+                        Some(BackupPath {
+                            differs: differs(&path, &held.state, &now)?,
+                            planned_by_carry: planned.contains(&path),
+                            path,
+                        })
+                    });
+                return Ok(BackupReading::Paths(paths.collect()));
+            }
+            BackupRead::Version { path, version } => (path, version),
+        };
+        let held = whole::read(&repo, &whole::backup_tip(&repo, name)?)?;
+        let blob = match version {
+            BackupVersion::Working => held.state.files.get(&path).cloned(),
+            BackupVersion::NextCommit => match held.state.recs.get(&path) {
+                Some(Rec::Entry(blob) | Rec::IntentToAdd(blob)) => Some(blob.clone()),
+                Some(Rec::Stages(_)) | None => None,
+            },
+            BackupVersion::Carried => match &held.plan {
+                Some(plan) => read_plan(&repo, plan)?.work.remove(&path),
+                None => return Err(self.refused(Why::Unsupported, seen)),
+            },
+        };
+        let bytes = blob
+            .map(|blob| index::text(&repo, whole::entry(&blob)?.1))
+            .transpose()?;
+        Ok(BackupReading::Bytes(bytes))
+    }
+
+    pub(super) fn anchor(&self) -> Result<Effect, VcsError> {
+        let repo = gix_at(&self.dir)?;
+        let mut made = Vec::new();
+        for BackupRef { name, commit } in unanchored(&repo)? {
+            let tip = CommitId::parse(&commit)
+                .map_err(|_| failed("anchor a restore point", commit.as_str()))?;
+            let step = RefMove {
+                name: ref_of(&name),
+                from: None,
+                to: Some(tip.clone()),
+            };
+            head::move_refs_marked(repo.common_dir(), &[step], "rwv: restore point anchored")?;
+            let entry = backup_named(&name, tip);
+            made.push(Effect::Backup { entry, kept: true });
+        }
+        Ok(Effect::Many(made))
+    }
+
+    /// What a restore leaves standing: what stands, with each chosen path's
+    /// version replaced.
+    fn restored_state(
+        &self,
+        seen: &CheckoutView,
+        what: &BackupRestore,
+        held: &Whole,
+        now: &State,
+    ) -> Result<State, VcsError> {
+        let repo = gix_at(&self.dir)?;
+        let base = base_files(&repo, held)?;
+        let kept = &held.state;
+        let mut to = now.clone();
+        let BackupRestore::Paths {
+            paths,
+            version,
+            merge,
+            ..
+        } = what
+        else {
+            for path in known_paths(kept, &base) {
+                put(&mut to.files, &path, kept.files.get(&path));
+            }
+            for path in made_by_the_carry(&repo, held)? {
+                to.files.remove(&path);
+            }
+            to.recs = kept.recs.clone();
+            return Ok(to);
+        };
+        let chosen = chosen_paths(paths.clone(), *version, kept, &base, now);
+        if !merge {
+            for path in &chosen {
+                match version {
+                    Version::Working => put(&mut to.files, path, kept.files.get(path)),
+                    Version::NextCommit => put(&mut to.recs, path, kept.recs.get(path)),
+                }
+            }
+            return Ok(to);
+        }
+        let Some(from) = &held.files_at else {
+            return Err(self.refused(Why::Unsupported, seen));
+        };
+        let trees = |state: &State| match version {
+            Version::Working => whole::tree_of(&repo, &state.files),
+            Version::NextCommit => whole::tree_of(&repo, whole::next_commit(state)),
+        };
+        let from_tree = whole::tree_of(&repo, &base)?;
+        let session = Session::open(&self.dir)?;
+        let merged = merge_onto(&session, from, from_tree, trees(now)?, trees(kept)?)?;
+        let files = gix::ObjectId::from_hex(merged.tree.as_bytes()).or_failed("read a tree")?;
+        let files = whole::blobs(index::entries_of_tree(&repo, files)?);
+        for path in &chosen {
+            let stages = merged.stages.get(path).map(|staged| {
+                let mut stages = [None, None, None];
+                for side in staged {
+                    let blob = (side.entry.mode.clone(), side.entry.oid.clone());
+                    stages[usize::from(side.stage) - 1] = Some(blob);
+                }
+                Rec::Stages(stages)
+            });
+            match version {
+                Version::Working => {
+                    put(&mut to.files, path, files.get(path));
+                    if let Some(stages) = stages {
+                        to.recs.insert(path.clone(), stages);
+                    }
+                }
+                Version::NextCommit => {
+                    let rec = stages.or_else(|| files.get(path).cloned().map(Rec::Entry));
+                    put(&mut to.recs, path, rec.as_ref());
+                }
+            }
+        }
+        Ok(to)
+    }
+
+    /// The name set-aside `name` takes where a restore leaving `to` takes back
+    /// every edit it holds and no stopped checkout names it.
+    fn taken_back_as(
+        &self,
+        name: &BackupName,
+        what: &BackupRestore,
+        held: &Whole,
+        to: &State,
+    ) -> Result<Option<BackupName>, VcsError> {
+        let BackupRestore::Paths {
+            paths: None,
+            version,
+            ..
+        } = what
+        else {
+            return Ok(None);
+        };
+        let Some(renamed) = taken_back_name(name) else {
+            return Ok(None);
+        };
+        let repo = gix_at(&self.dir)?;
+        let other = match version {
+            Version::Working => Version::NextCommit,
+            Version::NextCommit => Version::Working,
+        };
+        let base = base_files(&repo, held)?;
+        let left = chosen_paths(None, other, &held.state, &base, to);
+        let named = guard(&repo, std::slice::from_ref(name))?;
+        let free = left.is_empty() && named.iter().all(|guard| guard.held.is_none());
+        Ok(free.then_some(renamed))
+    }
+
+    pub(super) fn restore_backup_in(
+        &self,
+        seen: &CheckoutView,
+        name: &BackupName,
+        what: &BackupRestore,
+    ) -> Result<RestoredBackup, VcsError> {
+        let at = self.at()?;
+        if let Some(busy) = &seen.busy {
+            return Err(self.refused(Why::Busy(busy.by.clone()), seen));
+        }
+        let view = super::read(&self.dir)?;
+        if view.on != seen.on {
+            return Err(self.refused(Why::Moved, &view));
+        }
+        let whole = matches!(what, BackupRestore::Whole);
+        let set_back = matches!(
+            checkout_record::read(at.private_dir)?.and_then(|record| record.stop),
+            Some(StoredHold::SetBack { .. })
+        );
+        if view
+            .stopped
+            .as_ref()
+            .is_some_and(|stopped| stopped.hold.is_none() || whole && !set_back)
+        {
+            return Err(self.refused(Why::Stopped, &view));
+        }
+        let repo = gix_at(&self.dir)?;
+        let tip = whole::backup_tip(&repo, name)?;
+        let held = whole::read(&repo, &tip)?;
+        let now = whole::now(&repo)?;
+        let to = self.restored_state(&view, what, &held, &now)?;
+        let unresolved = conflicted_refused(what, &now, &to);
+        if !unresolved.is_empty() {
+            return Err(self.refused(Why::EditsHeld(unresolved), &view));
+        }
+        let end = match (whole, &held.files_at) {
+            (false, _) => None,
+            (true, None) => return Err(self.refused(Why::Unsupported, &view)),
+            (true, Some(files_at)) => Some(WholeEnd {
+                was_on: view.on.branch().cloned(),
+                detach_at: files_at.clone(),
+                set_back: match backup_named(name.as_str(), tip.clone()).source {
+                    BackupSource::Branch(branch) => Some(branch),
+                    BackupSource::DetachedHead => None,
+                },
+            }),
+        };
+        let taken_back = self.taken_back_as(name, what, &held, &to)?;
+        let files_at = view.on.commit();
+        let target = whole::commit(&repo, files_at, &to, Beside::Nothing)?;
+        let source = match view.on.branch() {
+            Some(branch) => BackupSource::Branch(branch.clone()),
+            None => BackupSource::DetachedHead,
+        };
+        let (kept, effect) = whole::keep(
+            (self.store.id(), &repo),
+            &source,
+            Some(RestorePointMark::KeptBeforeRestore),
+            files_at,
+            &now,
+            Beside::RestoreTarget(&target),
+        )?;
+        let write = WholeWrite {
+            kept: kept.backup().tip.id().clone(),
+            target,
+            then: Then::Restored {
+                backup: BackupRef {
+                    name: name.as_str().to_owned(),
+                    commit: tip.as_str().to_owned(),
+                },
+                taken_back: taken_back.map(|name| name.as_str().to_owned()),
+                whole: end,
+            },
+        };
+        let out = write
+            .run(&at)?
+            .expect("a restore leaves what changed and writes the rest");
+        let taken_back = write.restored(&at, &out)?;
+        pending::end(&self.private_dir);
+        drop(Session::open(&self.dir)?);
+        let after = super::read(&self.dir)?;
+        let mut effects = vec![effect, self.effect(&view.on, &after.on)];
+        if let Some(renamed) = &taken_back {
+            let entry = |name: &BackupName| -> Backup { backup_named(name.as_str(), tip.clone()) };
+            effects.push(Effect::Backup {
+                entry: entry(name),
+                kept: false,
+            });
+            effects.push(Effect::Backup {
+                entry: entry(renamed),
+                kept: true,
+            });
+        }
+        Ok(RestoredBackup {
+            view: after,
+            effect: Effect::Many(effects),
+            wrote: out.wrote.into_iter().collect(),
+            left: out.left.into_iter().collect(),
+            kept,
+            taken_back,
+        })
+    }
+}
+
+/// The paths a carry wrote that its restore point does not hold; never one
+/// whose name folds, where the checkout folds case, to a path it holds.
+fn made_by_the_carry(repo: &gix::Repository, held: &Whole) -> Result<BTreeSet<String>, VcsError> {
+    let Some(plan) = &held.plan else {
+        return Ok(BTreeSet::new());
+    };
+    let folds = repo.config_snapshot().boolean("core.ignoreCase") == Some(true);
+    let holds = |path: &str| {
+        held.state
+            .files
+            .keys()
+            .chain(held.state.recs.keys())
+            .any(|kept| kept == path || folds && kept.to_lowercase() == path.to_lowercase())
+    };
+    let written = read_plan(repo, plan)?.work.into_keys();
+    Ok(written.filter(|path| !holds(path)).collect())
+}
+
+/// Refuses while a stopped checkout names `name`.
+pub(in crate::jj) fn droppable(common_dir: &Path, name: &BackupName) -> Result<(), VcsError> {
+    let guard = guard(&gix_at(common_dir)?, std::slice::from_ref(name))?;
+    match guard.into_iter().find_map(|guard| guard.held) {
+        Some(held) => Err(VcsError::refused(common_dir, Why::HeldBy(held.by))),
+        None => Ok(()),
+    }
+}

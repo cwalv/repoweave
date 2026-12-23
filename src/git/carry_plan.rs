@@ -21,12 +21,12 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 const GITLINK: &str = "160000";
-const PLAN_SUBJECT: &str = "rwv carry plan";
+pub(crate) const PLAN_SUBJECT: &str = "rwv carry plan";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Entry {
-    pub(super) mode: String,
-    pub(super) oid: String,
+pub(crate) struct Entry {
+    pub(crate) mode: String,
+    pub(crate) oid: String,
 }
 
 impl Entry {
@@ -36,20 +36,20 @@ impl Entry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Staged {
-    pub(super) stage: u8,
-    pub(super) entry: Entry,
+pub(crate) struct Staged {
+    pub(crate) stage: u8,
+    pub(crate) entry: Entry,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum IndexTarget {
+pub(crate) enum IndexTarget {
     Absent,
     Merged(Entry),
     Conflicted(Vec<Staged>),
 }
 
 impl IndexTarget {
-    fn entries(&self) -> Vec<Staged> {
+    pub(crate) fn entries(&self) -> Vec<Staged> {
         match self {
             IndexTarget::Absent => Vec::new(),
             IndexTarget::Merged(entry) => vec![Staged {
@@ -62,7 +62,7 @@ impl IndexTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ConflictKind {
+pub(crate) enum ConflictKind {
     Content,
     AddedBoth,
     DeletedByYou,
@@ -78,7 +78,7 @@ pub(super) enum ConflictKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Version {
+pub(crate) enum Version {
     Working,
     NextCommit,
 }
@@ -86,16 +86,16 @@ pub(super) enum Version {
 /// One path the carry changes. `before_*` are the snapshots' entries,
 /// `file_target` the merged files' entry; `None` is no entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct PlannedPath {
-    pub(super) path: String,
-    pub(super) has_file: bool,
-    pub(super) before_file: Option<Entry>,
-    pub(super) before_index: Option<Entry>,
-    pub(super) file_target: Option<Entry>,
-    pub(super) index_target: IndexTarget,
-    pub(super) conflict: Option<ConflictKind>,
-    pub(super) kept_only_in_backup: Vec<Version>,
-    pub(super) derived: bool,
+pub(crate) struct PlannedPath {
+    pub(crate) path: String,
+    pub(crate) has_file: bool,
+    pub(crate) before_file: Option<Entry>,
+    pub(crate) before_index: Option<Entry>,
+    pub(crate) file_target: Option<Entry>,
+    pub(crate) index_target: IndexTarget,
+    pub(crate) conflict: Option<ConflictKind>,
+    pub(crate) kept_only_in_backup: Vec<Version>,
+    pub(crate) derived: bool,
 }
 
 impl PlannedPath {
@@ -392,7 +392,7 @@ pub(super) fn read_plan(checkout: &Path, id: &CommitId) -> Result<Plan, VcsError
 }
 
 /// The entry of a plan commit's tree holding what the VCS said as it merged.
-const SAID_FILE: &str = "said";
+pub(crate) const SAID_FILE: &str = "said";
 
 /// Each planned path of `plan` as the checkout stands now, and what the write
 /// rule makes of it. `intent_to_add` is the next-commit record's
@@ -1023,12 +1023,12 @@ fn on_disk(checkout: &Path, path: &str) -> PathBuf {
 // The merges
 // ---------------------------------------------------------------------------
 
-pub(super) struct Merged {
-    pub(super) tree: String,
-    pub(super) stages: BTreeMap<String, Vec<Staged>>,
-    conflict_types: BTreeMap<String, Vec<String>>,
+pub(crate) struct Merged {
+    pub(crate) tree: String,
+    pub(crate) stages: BTreeMap<String, Vec<Staged>>,
+    pub(crate) conflict_types: BTreeMap<String, Vec<String>>,
     /// What git wrote beside the merge's own record, verbatim.
-    beside: String,
+    pub(crate) beside: String,
 }
 
 /// `edits` merged onto `onto`, `from` the base: the branch is the first side,
@@ -1179,16 +1179,16 @@ fn conflict_kind(stages: &[Staged], types: &[String]) -> ConflictKind {
 // The plan, per path
 // ---------------------------------------------------------------------------
 
-struct Trees {
-    from: BTreeMap<String, Entry>,
-    onto: BTreeMap<String, Entry>,
-    index: BTreeMap<String, Entry>,
-    work: BTreeMap<String, Entry>,
-    merged_index: BTreeMap<String, Entry>,
-    merged_work: BTreeMap<String, Entry>,
+pub(crate) struct Trees {
+    pub(crate) from: BTreeMap<String, Entry>,
+    pub(crate) onto: BTreeMap<String, Entry>,
+    pub(crate) index: BTreeMap<String, Entry>,
+    pub(crate) work: BTreeMap<String, Entry>,
+    pub(crate) merged_index: BTreeMap<String, Entry>,
+    pub(crate) merged_work: BTreeMap<String, Entry>,
 }
 
-fn plan_paths(trees: &Trees, work: &Merged, index: &Merged) -> Vec<PlannedPath> {
+pub(crate) fn plan_paths(trees: &Trees, work: &Merged, index: &Merged) -> Vec<PlannedPath> {
     let candidates: BTreeSet<&String> = trees
         .work
         .keys()
@@ -1243,7 +1243,7 @@ fn plan_paths(trees: &Trees, work: &Merged, index: &Merged) -> Vec<PlannedPath> 
     planned
 }
 
-fn kept_only_in_backup(planned: &PlannedPath, trees: &Trees) -> Vec<Version> {
+pub(crate) fn kept_only_in_backup(planned: &PlannedPath, trees: &Trees) -> Vec<Version> {
     let from = trees.from.get(&planned.path);
     let onto = trees.onto.get(&planned.path);
     let staged = planned.before_index.as_ref() != from;
@@ -1525,7 +1525,7 @@ fn record_plan(
     )
 }
 
-fn path_line(planned: &PlannedPath) -> String {
+pub(crate) fn path_line(planned: &PlannedPath) -> String {
     let index = match &planned.index_target {
         IndexTarget::Absent => "-".to_owned(),
         IndexTarget::Merged(entry) => format!("0:{}:{}", entry.mode, entry.oid),
@@ -1557,7 +1557,7 @@ fn path_line(planned: &PlannedPath) -> String {
     )
 }
 
-fn parse_path_line(line: &str) -> Option<PlannedPath> {
+pub(crate) fn parse_path_line(line: &str) -> Option<PlannedPath> {
     let fields: Vec<&str> = line.split('\t').collect();
     let [file, index, kind, kept, derived, path] = fields[..] else {
         return None;

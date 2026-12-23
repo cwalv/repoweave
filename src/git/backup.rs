@@ -69,7 +69,7 @@ pub(crate) fn name_for(
 }
 
 /// The mark a restore point's name carries.
-pub(super) fn mark_of_name(name: &BackupName) -> Option<RestorePointMark> {
+pub(crate) fn mark_of_name(name: &BackupName) -> Option<RestorePointMark> {
     let (_, id) = name
         .as_str()
         .rsplit_once('/')
@@ -101,7 +101,7 @@ fn mark_of(id: &str) -> Option<RestorePointMark> {
 
 /// The name a set-aside backup `name` takes once every edit it holds is
 /// taken back; `None` for a backup that is no set-aside.
-pub(super) fn taken_back_name(name: &BackupName) -> Option<BackupName> {
+pub(crate) fn taken_back_name(name: &BackupName) -> Option<BackupName> {
     if mark_of_name(name) != Some(RestorePointMark::SetAside) {
         return None;
     }
@@ -125,13 +125,13 @@ fn failed(args: &[&str], repo: &Path, stderr: String) -> VcsError {
 /// its ref held when it was taken, so a lost ref can be made again.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(in crate::git) struct BackupRef {
-    pub(in crate::git) name: String,
-    pub(in crate::git) commit: String,
+pub(crate) struct BackupRef {
+    pub(crate) name: String,
+    pub(crate) commit: String,
 }
 
 impl BackupRef {
-    pub(in crate::git) fn of(backup: &Backup) -> Self {
+    pub(crate) fn of(backup: &Backup) -> Self {
         Self {
             name: backup.name.as_str().to_owned(),
             commit: backup.tip.id().as_str().to_owned(),

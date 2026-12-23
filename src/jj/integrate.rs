@@ -123,11 +123,11 @@ pub(super) struct At<'a> {
 }
 
 impl At<'_> {
-    fn view(&self) -> Result<CheckoutView, VcsError> {
+    pub(super) fn view(&self) -> Result<CheckoutView, VcsError> {
         super::checkout::read(self.dir)
     }
 
-    fn refused(&self, why: Why, seen: &CheckoutView) -> VcsError {
+    pub(super) fn refused(&self, why: Why, seen: &CheckoutView) -> VcsError {
         VcsError::Refused {
             repo: self.dir.to_path_buf(),
             refusal: Box::new(crate::vcs::Refusal {
@@ -1373,9 +1373,6 @@ pub(super) fn resume(at: At<'_>, seen: &CheckoutView) -> Result<Resumed, VcsErro
     let Some(stopped) = &seen.stopped else {
         return Err(at.refused(Why::Moved, seen));
     };
-    if stopped.kind == StoppedKind::Carry {
-        return Err(super::not_built("CheckoutOps::resume of a carry"));
-    }
     if let Some(busy) = &seen.busy {
         return Err(at.refused(Why::Busy(busy.by.clone()), seen));
     }

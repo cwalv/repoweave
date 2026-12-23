@@ -41,10 +41,10 @@ pub(in crate::git) use crate::git::backup::BackupRef;
 
 /// One carry of a chain: what its report is built from once the chain ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::git) struct CarryDone {
-    pub(in crate::git) backup: BackupRef,
-    pub(in crate::git) plan: String,
-    pub(in crate::git) finish_backup: Option<BackupRef>,
+pub(crate) struct CarryDone {
+    pub(crate) backup: BackupRef,
+    pub(crate) plan: String,
+    pub(crate) finish_backup: Option<BackupRef>,
 }
 
 /// What a carry's marker names: its phase, the branch, the restore point K and

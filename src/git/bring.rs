@@ -2833,7 +2833,7 @@ fn seam_carried(c: write::Carried) -> Carried {
     }
 }
 
-fn seam_conflict_kind(k: super::carry_plan::ConflictKind) -> ConflictKind {
+pub(crate) fn seam_conflict_kind(k: super::carry_plan::ConflictKind) -> ConflictKind {
     use super::carry_plan::ConflictKind as K;
     match k {
         K::Content => ConflictKind::Content,

@@ -61,7 +61,11 @@ pub(in crate::jj) fn read(git_dir: &Path) -> Result<Option<GitStop>, VcsError> {
     let on = || head::head_text(git_dir).map(|text| head::symbolic(&text));
     let at_file = |name: &str| commit_in(&git_dir.join(name));
     let (label, moves, at) = match kind {
-        StoppedKind::Replay => ("rebase", rebasing(git_dir), at_file("rebase-merge/stopped-sha")),
+        StoppedKind::Replay => (
+            "rebase",
+            rebasing(git_dir),
+            at_file("rebase-merge/stopped-sha"),
+        ),
         StoppedKind::Merge => ("merge", on()?, at_file("MERGE_HEAD")),
         StoppedKind::Copy => ("cherry-pick", on()?, at_file("CHERRY_PICK_HEAD")),
         StoppedKind::Undo => ("revert", on()?, at_file("REVERT_HEAD")),
@@ -286,7 +290,9 @@ fn with_conflicts(message: &str, conflicts: &[String]) -> String {
 /// the list of conflicts git's own commit strips.
 pub(in crate::jj) fn message(git_dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(git_dir.join("MERGE_MSG")).ok()?;
-    let kept = text.rfind(CONFLICTS).map_or(text.as_str(), |at| &text[..at]);
+    let kept = text
+        .rfind(CONFLICTS)
+        .map_or(text.as_str(), |at| &text[..at]);
     Some(format!("{}\n", kept.trim_end()))
 }
 

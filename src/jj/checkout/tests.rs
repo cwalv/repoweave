@@ -1,0 +1,816 @@
+use super::carry::{self, Onward};
+use super::unfinished::{Then, WholeWrite};
+use super::whole;
+use crate::git::shared::carry_plan::CarryDone;
+use crate::git::shared::BackupRef;
+use crate::git::{git_command_in_test, GitVcs};
+use crate::jj::integrate::At;
+use crate::jj::present::head;
+use crate::jj::{gix_at, JjVcs};
+use crate::op_state::OpId;
+use crate::vcs::{
+    BackupName, BackupRead, BackupReading, BackupRestore, BackupVersion, BringTo, Brought,
+    Checkout, CommitId, ConflictKind, EditsOutcome, EditsPolicy, HeldWhy, Hold, LeftWhy, On,
+    Outcome, RawRefName, RecordKey, RecordRelease, RestorePointMark, Resumed, Standing, Vcs,
+    VcsError, Version, Why,
+};
+use std::path::{Path, PathBuf};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = git_command_in_test()
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_DATE", "@1700000000 +0000")
+        .env("GIT_COMMITTER_DATE", "@1700000000 +0000")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
+}
+
+fn put_file(dir: &Path, path: &str, text: &str) {
+    let at = dir.join(path);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, text).unwrap();
+}
+
+fn text(dir: &Path, path: &str) -> Option<String> {
+    std::fs::read_to_string(dir.join(path)).ok()
+}
+
+/// A checkout on `main` whose branch another checkout moved.
+struct Fixture {
+    _root: tempfile::TempDir,
+    seat: PathBuf,
+    other: PathBuf,
+    from: CommitId,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = crate::tempdir().unwrap();
+        let (seat, other) = (root.path().join("seat"), root.path().join("other"));
+        std::fs::create_dir(&seat).unwrap();
+        git(&seat, &["init", "-q", "-b", "main"]);
+        for path in ["a", "b", "c", "d", "gone", "dir/e"] {
+            put_file(&seat, path, &format!("{path} one\n{path} two\n"));
+        }
+        git(&seat, &["add", "."]);
+        git(&seat, &["commit", "-qm", "base"]);
+        let to = other.to_str().unwrap();
+        git(&seat, &["worktree", "add", "-q", "--detach", to]);
+        let from = CommitId::parse(&git(&seat, &["rev-parse", "HEAD"])).unwrap();
+        Self {
+            _root: root,
+            seat,
+            other,
+            from,
+        }
+    }
+
+    /// Move `main` from the other checkout to a commit `change` makes there.
+    fn move_with(&self, change: impl FnOnce(&Path)) -> CommitId {
+        change(&self.other);
+        git(&self.other, &["add", "-A"]);
+        git(&self.other, &["commit", "-qm", "moved"]);
+        git(&self.other, &["update-ref", "refs/heads/main", "HEAD"]);
+        self.tip()
+    }
+
+    fn tip(&self) -> CommitId {
+        CommitId::parse(&git(&self.seat, &["rev-parse", "main"])).unwrap()
+    }
+
+    fn open(&self) -> Checkout {
+        JjVcs.open(&self.seat).unwrap()
+    }
+
+    fn at(&self) -> (PathBuf, PathBuf) {
+        let private = self.seat.join(".git");
+        (self.seat.clone(), private)
+    }
+
+    fn onto_tip(&self, edits: EditsPolicy) -> Result<Brought, VcsError> {
+        bring(&JjVcs, &self.seat, edits, None)
+    }
+
+    fn carry(&self) -> Brought {
+        self.onto_tip(EditsPolicy::Carry).unwrap()
+    }
+
+    fn status(&self) -> String {
+        git(&self.seat, &["status", "--porcelain"])
+    }
+
+    fn backup_of(&self, brought: &Brought) -> BackupName {
+        match &brought.edits {
+            EditsOutcome::Carried { carries, .. } => carries.last().unwrap().backup.clone(),
+            EditsOutcome::SetAside { backup } => backup.clone(),
+            EditsOutcome::None => panic!("nothing was kept"),
+        }
+    }
+
+    fn records(&self) -> Vec<RecordKey> {
+        self.open().store().view().unwrap().kept.records
+    }
+
+    fn restore(&self, name: &BackupName, what: BackupRestore) -> crate::vcs::RestoredBackup {
+        let checkout = self.open();
+        checkout
+            .restore_backup(&checkout.view().unwrap(), name, what)
+            .unwrap()
+    }
+}
+
+fn bring(
+    vcs: &dyn Vcs,
+    dir: &Path,
+    edits: EditsPolicy,
+    key: Option<&RecordKey>,
+) -> Result<Brought, VcsError> {
+    let checkout = vcs.open(dir).unwrap();
+    let plan = checkout.plan_bring(&checkout.view().unwrap(), BringTo::BranchTip { edits })?;
+    checkout.bring(plan, key)
+}
+
+fn why(e: VcsError) -> Why {
+    match e {
+        VcsError::Refused { refusal, .. } => refusal.why,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn every(version: Version, merge: bool, resolve: bool) -> BackupRestore {
+    BackupRestore::Paths {
+        paths: None,
+        version,
+        merge,
+        resolve,
+    }
+}
+
+type Change = fn(&Path);
+
+/// What the edits do in the checkout, and what the move does elsewhere.
+const CASES: &[(&str, Change, Change)] = &[
+    (
+        "apart, staged, unstaged and untracked",
+        |seat| {
+            put_file(seat, "b", "b staged\n");
+            git(seat, &["add", "b"]);
+            put_file(seat, "b", "b staged and more\n");
+            put_file(seat, "c", "c edited\n");
+            put_file(seat, "new", "untracked\n");
+            put_file(seat, "added", "added\n");
+            git(seat, &["add", "added"]);
+            std::fs::remove_file(seat.join("d")).unwrap();
+        },
+        |other| {
+            put_file(other, "a", "a moved\n");
+            put_file(other, "dir/f", "f\n");
+            std::fs::remove_file(other.join("gone")).unwrap();
+        },
+    ),
+    (
+        "two lines of one file",
+        |seat| put_file(seat, "a", "a one\na edited\n"),
+        |other| put_file(other, "a", "a moved\nline\na one\na two\n"),
+    ),
+    (
+        "one line both ways, staged and more",
+        |seat| {
+            put_file(seat, "a", "a staged\na two\n");
+            git(seat, &["add", "a"]);
+            put_file(seat, "a", "a edited\na two\n");
+        },
+        |other| put_file(other, "a", "a moved\na two\n"),
+    ),
+    (
+        "only the next commit conflicts",
+        |seat| {
+            put_file(seat, "a", "a staged\na two\n");
+            git(seat, &["add", "a"]);
+            put_file(seat, "a", "a one\na two\n");
+        },
+        |other| put_file(other, "a", "a moved\na two\n"),
+    ),
+    (
+        "removed here, changed there",
+        |seat| {
+            git(seat, &["rm", "-q", "a"]);
+        },
+        |other| put_file(other, "a", "a moved\n"),
+    ),
+    (
+        "changed here, removed there",
+        |seat| put_file(seat, "gone", "still here\n"),
+        |other| std::fs::remove_file(other.join("gone")).unwrap(),
+    ),
+    (
+        "added both ways",
+        |seat| {
+            put_file(seat, "same", "mine\n");
+            git(seat, &["add", "same"]);
+        },
+        |other| put_file(other, "same", "theirs\n"),
+    ),
+    (
+        "binary",
+        |seat| put_file(seat, "a", "\0mine"),
+        |other| put_file(other, "a", "\0theirs"),
+    ),
+    (
+        "derived content",
+        |seat| {
+            put_file(seat, "gen", "mine\n");
+            git(seat, &["add", "gen"]);
+        },
+        |other| {
+            put_file(other, ".gitattributes", "gen merge=rwv-ours\n");
+            put_file(other, "gen", "theirs\n");
+        },
+    ),
+    (
+        "a file for a directory",
+        |seat| put_file(seat, "c", "c edited\n"),
+        |other| {
+            std::fs::remove_dir_all(other.join("dir")).unwrap();
+            put_file(other, "dir", "a file now\n");
+            std::fs::remove_file(other.join("gone")).unwrap();
+            put_file(other, "gone/now", "a directory now\n");
+        },
+    ),
+];
+
+fn stands(dir: &Path) -> [String; 3] {
+    [
+        git(dir, &["ls-files", "-s"]),
+        git(dir, &["status", "--porcelain"]),
+        git(dir, &["rev-parse", "--abbrev-ref", "HEAD"]),
+    ]
+}
+
+fn told(edits: &EditsOutcome) -> String {
+    match edits {
+        EditsOutcome::Carried { carries, held } => carries
+            .iter()
+            .map(|c| {
+                format!(
+                    "{} {} {} {:?} {:?} {held:?}\n",
+                    c.branch, c.from, c.stands_on, c.conflicts, c.kept_in_backup
+                )
+            })
+            .collect(),
+        EditsOutcome::SetAside { .. } => "set aside".to_owned(),
+        EditsOutcome::None => "none".to_owned(),
+    }
+}
+
+#[test]
+fn edits_are_carried_as_the_git_backend_carries_them() {
+    as_the_git_backend_does(EditsPolicy::Carry);
+}
+
+#[test]
+fn edits_are_set_aside_as_the_git_backend_sets_them() {
+    as_the_git_backend_does(EditsPolicy::SetAside);
+}
+
+fn as_the_git_backend_does(policy: EditsPolicy) {
+    for (case, edit, moved) in CASES {
+        let [jj, by_git] = [&JjVcs as &dyn Vcs, &GitVcs].map(|vcs| {
+            let f = Fixture::new();
+            edit(&f.seat);
+            f.move_with(moved);
+            let brought = bring(vcs, &f.seat, policy, None).unwrap();
+            let view = vcs.open(&f.seat).unwrap().view().unwrap();
+            assert!(
+                matches!(view.standing, Standing::Current { .. }),
+                "{case}: {:?}",
+                view.standing
+            );
+            let mut wrote = brought.wrote.clone();
+            wrote.sort();
+            (stands(&f.seat), told(&brought.edits), wrote)
+        });
+        assert_eq!(jj, by_git, "{policy:?}, {case}");
+    }
+}
+
+#[test]
+fn a_carry_keeps_every_kind_of_edit_and_leaves_the_checkout_current() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[0];
+    edit(&f.seat);
+    let tip = f.move_with(moved);
+    let brought = f.carry();
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a moved\n"));
+    assert_eq!(text(&f.seat, "b").as_deref(), Some("b staged and more\n"));
+    assert_eq!(git(&f.seat, &["show", ":b"]), "b staged");
+    assert_eq!(f.status(), "A  added\nMM b\n M c\n D d\n?? new");
+    assert_eq!(brought.view.on.commit(), Some(&tip));
+    assert!(brought.view.stopped.is_none());
+    let [key] = &f.records()[..] else {
+        panic!("{:?}", f.records())
+    };
+    let store = f.open().store().clone();
+    let done = store.record(key).unwrap().unwrap().done;
+    let Some(Outcome::Brought { edits, .. }) = done else {
+        panic!("{done:?}")
+    };
+    assert_eq!(edits, brought.edits);
+    store.release(key, RecordRelease::All).unwrap();
+    assert!(f.records().is_empty());
+}
+
+#[test]
+fn a_carried_conflict_stands_in_git_as_an_unmerged_path() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[2];
+    edit(&f.seat);
+    f.move_with(moved);
+    let brought = f.carry();
+    assert_eq!(f.status(), "UU a");
+    assert_eq!(git(&f.seat, &["show", ":2:a"]), "a moved\na two");
+    assert_eq!(git(&f.seat, &["show", ":3:a"]), "a edited\na two");
+    let left = text(&f.seat, "a").unwrap();
+    let at = |line: &str| left.lines().position(|l| l.starts_with(line));
+    assert!(
+        at("<<<<<<<") < at("a moved") && at("a moved") < at("======="),
+        "{left}"
+    );
+    assert!(
+        at("=======") < at("a edited") && at("a edited") < at(">>>>>>>"),
+        "{left}"
+    );
+    let EditsOutcome::Carried { carries, .. } = &brought.edits else {
+        panic!("{:?}", brought.edits)
+    };
+    assert_eq!(carries[0].conflicts[0].kind, ConflictKind::Content);
+    assert_eq!(carries[0].kept_in_backup[0].version, Version::NextCommit);
+}
+
+#[test]
+fn an_untracked_file_where_the_branch_adds_one_holds_a_carry() {
+    let f = Fixture::new();
+    put_file(&f.seat, "c", "c edited\n");
+    put_file(&f.seat, "new", "mine\n");
+    f.move_with(|other| put_file(other, "new", "theirs\n"));
+    for edits in [EditsPolicy::Carry, EditsPolicy::SetAside] {
+        let Why::EditsHeld(held) = why(f.onto_tip(edits).unwrap_err()) else {
+            panic!("not held")
+        };
+        assert_eq!(
+            (held[0].path.as_str(), held[0].why),
+            ("new", HeldWhy::InTheWay)
+        );
+        assert_eq!(text(&f.seat, "new").as_deref(), Some("mine\n"));
+        assert_eq!(text(&f.seat, "c").as_deref(), Some("c edited\n"));
+    }
+}
+
+/// `f`'s edit of `a` carried with a conflict onto a branch that moved on, or
+/// went, before the carry was over.
+fn held(f: &Fixture, then: impl FnOnce(&Fixture)) -> Hold {
+    let (_, edit, moved) = CASES[2];
+    edit(&f.seat);
+    let onto = f.move_with(moved);
+    let brought = f.carry();
+    then(f);
+    let backup = f.backup_of(&brought);
+    let repo = gix_at(&f.seat).unwrap();
+    let kept = whole::backup_tip(&repo, &backup).unwrap();
+    let plan = whole::read(&repo, &kept).unwrap().plan.unwrap();
+    let (dir, private) = f.at();
+    let at = At {
+        dir: &dir,
+        private_dir: &private,
+        common_dir: &private,
+    };
+    let branch = RawRefName::new("main");
+    let onward = carry::stand_on(&at, &branch, (&f.from, &onto)).unwrap();
+    let Onward::Held(hold) = &onward else {
+        panic!("not held")
+    };
+    let done = CarryDone {
+        backup: BackupRef {
+            name: backup.as_str().to_owned(),
+            commit: kept.as_str().to_owned(),
+        },
+        plan: plan.as_str().to_owned(),
+        finish_backup: None,
+    };
+    carry::record(&at, &branch, &onto, &[done], onward.hold()).unwrap();
+    let view = f.open().view().unwrap();
+    let stopped = view.stopped.unwrap();
+    assert_eq!(view.on, On::Detached { at: onto });
+    assert_eq!(stopped.hold, Some(hold.hold()));
+    let record = f.open().store().record(&stopped.record.unwrap());
+    assert_eq!(record.unwrap().unwrap().stop, Some(hold.hold()));
+    hold.hold()
+}
+
+fn resume(f: &Fixture) -> Result<Brought, VcsError> {
+    let checkout = f.open();
+    match checkout.resume(&checkout.view().unwrap())? {
+        Resumed::Carry(brought) => Ok(brought),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_carry_the_branch_moved_on_from_is_resumed_onto_its_tip() {
+    let f = Fixture::new();
+    let hold = held(&f, |f| {
+        f.move_with(|other| put_file(other, "c", "c moved too\n"));
+    });
+    assert_eq!(hold, Hold::ConflictsBeforeMovingOn { to: f.tip() });
+    assert_eq!(why(resume(&f).unwrap_err()), Why::Stopped);
+    put_file(&f.seat, "a", "a resolved\na two\n");
+    git(&f.seat, &["add", "a"]);
+    let brought = resume(&f).unwrap();
+    let EditsOutcome::Carried { carries, held } = &brought.edits else {
+        panic!("{:?}", brought.edits)
+    };
+    assert_eq!((carries.len(), held), (2, &None));
+    assert_eq!(
+        brought.view.on,
+        On::Branch {
+            name: RawRefName::new("main"),
+            tip: Some(f.tip())
+        }
+    );
+    assert!(brought.view.stopped.is_none());
+    assert_eq!(text(&f.seat, "c").as_deref(), Some("c moved too\n"));
+    assert_eq!(f.status(), "M  a");
+}
+
+#[test]
+fn a_carry_whose_branch_went_waits_until_it_is_back() {
+    let f = Fixture::new();
+    let onto = std::cell::RefCell::new(None);
+    let hold = held(&f, |f| {
+        *onto.borrow_mut() = Some(f.tip());
+        git(&f.other, &["update-ref", "-d", "refs/heads/main"]);
+    });
+    assert_eq!(hold, Hold::BranchGone);
+    put_file(&f.seat, "a", "a resolved\n");
+    git(&f.seat, &["add", "a"]);
+    let EditsOutcome::Carried { held, .. } = resume(&f).unwrap().edits else {
+        panic!("no carry")
+    };
+    assert_eq!(held, Some(Hold::BranchGone));
+    let onto = onto.into_inner().unwrap();
+    git(&f.other, &["update-ref", "refs/heads/main", onto.as_str()]);
+    let brought = resume(&f).unwrap();
+    assert!(brought.view.stopped.is_none());
+    assert_eq!(brought.view.on.branch(), Some(&RawRefName::new("main")));
+    assert_eq!(f.status(), "M  a");
+}
+
+#[test]
+fn a_carry_whose_branch_another_checkout_took_waits() {
+    let f = Fixture::new();
+    let hold = held(&f, |f| {
+        git(
+            &f.other,
+            &["switch", "-q", "--ignore-other-worktrees", "main"],
+        );
+    });
+    assert_eq!(hold, Hold::BranchElsewhere(f.other.clone()));
+}
+
+/// `f`'s carry as a call killed before it wrote a file left it.
+fn killed(f: &Fixture) {
+    let before = whole::now(&gix_at(&f.seat).unwrap()).unwrap();
+    let brought = f.carry();
+    let repo = gix_at(&f.seat).unwrap();
+    let after = whole::now(&repo).unwrap();
+    let backup = f.backup_of(&brought);
+    let kept = whole::backup_tip(&repo, &backup).unwrap();
+    let onto = f.tip();
+    let write = WholeWrite {
+        target: whole::commit(&repo, Some(&onto), &after, whole::Beside::Nothing).unwrap(),
+        then: Then::Carried {
+            branch: RawRefName::new("main"),
+            from: f.from.clone(),
+            onto: onto.clone(),
+            carries: vec![CarryDone {
+                backup: BackupRef {
+                    name: backup.as_str().to_owned(),
+                    commit: kept.as_str().to_owned(),
+                },
+                plan: whole::read(&repo, &kept).unwrap().plan.unwrap().to_string(),
+                finish_backup: None,
+            }],
+        },
+        kept,
+    };
+    let mut out = Default::default();
+    whole::write(&f.seat, &after, &before, &mut out).unwrap();
+    head::log_head(&repo, Some(&onto), Some(&f.from), "back").unwrap();
+    std::fs::remove_file(f.seat.join(".git/rwv-record")).unwrap();
+    let writing = serde_json::json!({
+        "pid": 0, "checkout": null, "moves": [], "stops": false, "record": null,
+        "whole": write,
+    });
+    std::fs::write(f.seat.join(".git/rwv-jj-writing"), writing.to_string()).unwrap();
+}
+
+#[test]
+fn a_carry_a_kill_cut_short_is_finished_by_the_next_open() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[0];
+    edit(&f.seat);
+    f.move_with(moved);
+    killed(&f);
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a one\na two\n"));
+    let view = f.open().view().unwrap();
+    assert!(matches!(view.standing, Standing::Current { .. }));
+    assert_eq!(f.status(), "A  added\nMM b\n M c\n D d\n?? new");
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a moved\n"));
+    assert_eq!(f.records().len(), 1);
+    assert!(!f.seat.join(".git/rwv-jj-writing").exists());
+}
+
+#[test]
+fn a_cut_short_carry_over_a_later_edit_is_put_back_and_keeps_the_edit() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[0];
+    edit(&f.seat);
+    f.move_with(moved);
+    killed(&f);
+    put_file(&f.seat, "a", "typed since\n");
+    let view = f.open().view().unwrap();
+    assert_eq!(
+        view.standing,
+        Standing::Behind {
+            files_at: f.from.clone()
+        }
+    );
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("typed since\n"));
+    assert_eq!(
+        text(&f.seat, "gone").as_deref(),
+        Some("gone one\ngone two\n")
+    );
+    assert!(!f.seat.join(".git/rwv-jj-writing").exists());
+    assert!(f.records().is_empty());
+}
+
+#[test]
+fn a_set_aside_takes_the_edits_out_and_its_key_says_where_they_are() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[2];
+    edit(&f.seat);
+    f.move_with(moved);
+    let key = RecordKey::Op {
+        op: OpId::new_now(),
+        n: 1,
+    };
+    let brought = bring(&JjVcs, &f.seat, EditsPolicy::SetAside, Some(&key)).unwrap();
+    assert_eq!(f.status(), "");
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a moved\na two\n"));
+    let done = f.open().store().record(&key).unwrap().unwrap().done;
+    let Some(Outcome::Brought { edits, .. }) = done else {
+        panic!("{done:?}")
+    };
+    assert_eq!(edits, brought.edits);
+}
+
+#[test]
+fn a_set_aside_whose_every_edit_is_restored_is_named_taken_back() {
+    let f = Fixture::new();
+    put_file(&f.seat, "a", "a edited\n");
+    f.move_with(|other| put_file(other, "a", "a moved\n"));
+    let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
+    let some = BackupRestore::Paths {
+        paths: Some(vec!["c".to_owned()]),
+        version: Version::Working,
+        merge: false,
+        resolve: false,
+    };
+    assert_eq!(f.restore(&name, some).taken_back, None);
+    f.restore(&name, every(Version::NextCommit, false, false));
+    let restored = f.restore(&name, every(Version::Working, false, false));
+    assert_eq!(restored.wrote, ["a"]);
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a edited\n"));
+    let taken = restored.taken_back.unwrap();
+    let backups = f.open().store().view().unwrap().kept.backups;
+    let named = |name: &BackupName| backups.iter().any(|b| b.name == *name);
+    assert!(named(&taken) && !named(&name), "{backups:?}");
+}
+
+#[test]
+fn a_restore_merges_a_version_onto_what_stands() {
+    let f = Fixture::new();
+    put_file(&f.seat, "a", "a one\na edited\n");
+    f.move_with(|other| put_file(other, "a", "a moved\nline\na one\na two\n"));
+    let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
+    f.restore(&name, every(Version::Working, true, false));
+    assert_eq!(
+        text(&f.seat, "a").as_deref(),
+        Some("a moved\nline\na one\na edited\n")
+    );
+}
+
+#[test]
+fn a_restore_refuses_a_conflicted_path_unless_told_to_resolve_it() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[2];
+    edit(&f.seat);
+    f.move_with(moved);
+    let name = f.backup_of(&f.carry());
+    let checkout = f.open();
+    let seen = checkout.view().unwrap();
+    let refused = checkout
+        .restore_backup(&seen, &name, every(Version::NextCommit, false, false))
+        .unwrap_err();
+    assert!(matches!(why(refused), Why::EditsHeld(_)));
+    f.restore(&name, every(Version::NextCommit, false, true));
+    assert_eq!(git(&f.seat, &["show", ":a"]), "a staged\na two");
+}
+
+#[test]
+fn a_whole_restore_sets_the_checkout_back_and_its_branch_takes_it_again() {
+    for policy in [
+        EditsPolicy::Carry,
+        EditsPolicy::SetAside,
+        EditsPolicy::Refuse,
+    ] {
+        let f = Fixture::new();
+        let (_, edit, moved) = CASES[0];
+        edit(&f.seat);
+        f.move_with(moved);
+        let before = whole::now(&gix_at(&f.seat).unwrap()).unwrap();
+        let name = f.backup_of(&f.carry());
+        let restored = f.restore(&name, BackupRestore::Whole);
+        assert_eq!(whole::now(&gix_at(&f.seat).unwrap()).unwrap(), before);
+        assert_eq!(restored.view.on, On::Detached { at: f.from.clone() });
+        let stopped = restored.view.stopped.unwrap();
+        assert_eq!(stopped.hold, Some(Hold::SetBack));
+        assert_eq!(stopped.moves_when_done, Some(RawRefName::new("main")));
+        assert_eq!(why(resume(&f).unwrap_err()), Why::Unsupported);
+
+        let brought = f.onto_tip(policy).unwrap();
+        assert_eq!(
+            brought.view.on,
+            On::Branch {
+                name: RawRefName::new("main"),
+                tip: Some(f.tip())
+            }
+        );
+        assert!(matches!(brought.view.standing, Standing::Current { .. }));
+        assert!(brought.view.stopped.is_none(), "{policy:?}");
+        let expected = match policy {
+            EditsPolicy::SetAside => "?? new",
+            _ => "A  added\nMM b\n M c\n D d\n?? new",
+        };
+        assert_eq!(f.status(), expected, "{policy:?}");
+    }
+}
+
+#[test]
+fn both_backends_read_a_restore_point_alike() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[2];
+    edit(&f.seat);
+    put_file(&f.seat, "meant", "meant\n");
+    git(&f.seat, &["add", "-N", "meant"]);
+    put_file(&f.seat, "new", "untracked\n");
+    f.move_with(moved);
+    let carried = f.backup_of(&f.carry());
+    let jj = f.open();
+    let by_git = GitVcs.open(&f.seat).unwrap();
+    let kept = [&jj, &by_git].map(|checkout| {
+        let (kept, _) = checkout
+            .keep_edits(&checkout.view().unwrap())
+            .unwrap()
+            .unwrap();
+        kept.backup().name.clone()
+    });
+    let version = |path: &str, version| BackupRead::Version {
+        path: path.to_owned(),
+        version,
+    };
+    let seen = jj.view().unwrap();
+    for name in kept.iter().chain([&carried]) {
+        let mut reads = vec![BackupRead::List, BackupRead::History];
+        for path in ["a", "c", "new", "meant", "absent"] {
+            reads.push(version(path, BackupVersion::Working));
+            reads.push(version(path, BackupVersion::NextCommit));
+            if *name == carried {
+                reads.push(version(path, BackupVersion::Carried));
+            }
+        }
+        for read in reads {
+            assert_eq!(
+                jj.read_backup(&seen, name, read.clone()).unwrap(),
+                by_git.read_backup(&seen, name, read.clone()).unwrap(),
+                "{name} {read:?}"
+            );
+        }
+    }
+    let list = jj.read_backup(&seen, &kept[0], BackupRead::List).unwrap();
+    assert_eq!(list, BackupReading::Paths(Vec::new()), "what stands");
+    let repo = gix_at(&f.seat).unwrap();
+    let [jj, by_git] = kept.map(|name| {
+        let tip = whole::backup_tip(&repo, &name).unwrap();
+        whole::read(&repo, &tip).unwrap().state
+    });
+    assert_eq!(jj, by_git);
+}
+
+#[test]
+fn a_restore_point_a_record_names_is_anchored_again() {
+    let f = Fixture::new();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| put_file(other, "a", "a moved\n"));
+    let name = f.backup_of(&f.carry());
+    assert!(f.open().view().unwrap().unanchored.is_empty());
+    let at = format!("refs/rwv/backup/{name}");
+    let tip = git(
+        &f.seat,
+        &["for-each-ref", "--format=%(objectname) %(refname)"],
+    );
+    let (tip, at) = tip
+        .lines()
+        .find_map(|line| {
+            line.split_once(' ')
+                .filter(|(_, r)| r.ends_with(name.as_str()))
+        })
+        .unwrap_or_else(|| panic!("{at}: {tip}"));
+    git(&f.seat, &["update-ref", "-d", at]);
+    let checkout = f.open();
+    let seen = checkout.view().unwrap();
+    assert_eq!(seen.unanchored, [name]);
+    let (view, _) = checkout.anchor_backups(&seen).unwrap();
+    assert!(view.unanchored.is_empty());
+    assert_eq!(git(&f.seat, &["rev-parse", at]), tip);
+}
+
+#[test]
+fn a_restore_point_a_stopped_checkout_names_is_not_dropped() {
+    let f = Fixture::new();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| put_file(other, "a", "a moved\n"));
+    let name = f.backup_of(&f.carry());
+    let common_dir = f.seat.join(".git");
+    assert!(super::backups::droppable(&common_dir, &name).is_ok());
+    f.restore(&name, BackupRestore::Whole);
+    let refused = super::backups::droppable(&common_dir, &name).unwrap_err();
+    assert_eq!(why(refused), Why::HeldBy(f.seat.clone()));
+}
+
+#[test]
+fn a_restore_leaves_a_path_changed_since_it_kept_what_stood() {
+    let f = Fixture::new();
+    let repo = gix_at(&f.seat).unwrap();
+    let from = whole::now(&repo).unwrap();
+    put_file(&f.seat, "a", "wanted\n");
+    put_file(&f.seat, "c", "wanted\n");
+    let to = whole::now(&repo).unwrap();
+    put_file(&f.seat, "a", "typed since\n");
+    git(&f.seat, &["checkout", "-q", "c"]);
+    let mut out = crate::git::shared::restore_backup::Wrote::default();
+    whole::write(&f.seat, &from, &to, &mut out).unwrap();
+    assert_eq!(out.left.get("a"), Some(&LeftWhy::ChangedSince));
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("typed since\n"));
+    assert_eq!(text(&f.seat, "c").as_deref(), Some("wanted\n"));
+}
+
+#[test]
+fn files_are_written_as_the_checkouts_own_attributes_say() {
+    let f = Fixture::new();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| {
+        put_file(other, ".gitattributes", "crlf eol=crlf\n");
+        put_file(other, "crlf", "one\r\ntwo\r\n");
+        put_file(other, "run", "#!/bin/sh\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(other.join("run"), mode).unwrap();
+            std::os::unix::fs::symlink("a", other.join("link")).unwrap();
+        }
+    });
+    f.carry();
+    assert_eq!(text(&f.seat, "crlf").as_deref(), Some("one\r\ntwo\r\n"));
+    assert_eq!(f.status(), " M c");
+}
+
+#[test]
+fn a_kept_mark_is_the_one_asked_for() {
+    let f = Fixture::new();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| put_file(other, "a", "a moved\n"));
+    let name = f.backup_of(&f.carry());
+    let backups = f.open().store().view().unwrap().kept.backups;
+    let kept = backups.iter().find(|b| b.name == name).unwrap();
+    assert_eq!(kept.mark, Some(RestorePointMark::Carry));
+}

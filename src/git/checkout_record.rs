@@ -10,17 +10,17 @@ pub(crate) const RECORD_FILE: &str = "rwv-record";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct CheckoutRecord {
-    pub(super) id: RecordId,
-    pub(super) stop: Option<StoredHold>,
-    pub(super) body: RecordBody,
+pub(crate) struct CheckoutRecord {
+    pub(crate) id: RecordId,
+    pub(crate) stop: Option<StoredHold>,
+    pub(crate) body: RecordBody,
 }
 
 /// What the record is of. Each operation that leaves one names its own
 /// variant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub(super) enum RecordBody {
+pub(crate) enum RecordBody {
     SetAside {
         backup: super::backup::BackupRef,
         stands_on: CommitId,
@@ -42,7 +42,7 @@ pub(super) enum RecordBody {
 /// [`Hold`] as the record stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub(super) enum StoredHold {
+pub(crate) enum StoredHold {
     ConflictsBeforeMovingOn { to: CommitId },
     BranchGone,
     BranchElsewhere(PathBuf),
@@ -50,7 +50,7 @@ pub(super) enum StoredHold {
 }
 
 impl StoredHold {
-    pub(super) fn hold(&self) -> Hold {
+    pub(crate) fn hold(&self) -> Hold {
         match self {
             Self::ConflictsBeforeMovingOn { to } => {
                 Hold::ConflictsBeforeMovingOn { to: to.clone() }
@@ -66,7 +66,7 @@ fn path(private_dir: &Path) -> crate::state_file::StatePath {
     crate::state_file::StateFile::CheckoutRecord.in_dir(private_dir)
 }
 
-pub(super) fn read(private_dir: &Path) -> Result<Option<CheckoutRecord>, VcsError> {
+pub(crate) fn read(private_dir: &Path) -> Result<Option<CheckoutRecord>, VcsError> {
     let at = path(private_dir);
     match at.read() {
         Ok(bytes) => {
@@ -86,7 +86,7 @@ pub(super) fn read(private_dir: &Path) -> Result<Option<CheckoutRecord>, VcsErro
 }
 
 /// Publish `record` whole, replacing any record the checkout held.
-pub(super) fn write(private_dir: &Path, record: &CheckoutRecord) -> Result<(), VcsError> {
+pub(crate) fn write(private_dir: &Path, record: &CheckoutRecord) -> Result<(), VcsError> {
     let at = path(private_dir);
     let bytes = serde_json::to_vec(record).expect("a record serializes");
     at.publish(&bytes).map_err(|e| {
@@ -98,7 +98,7 @@ pub(super) fn write(private_dir: &Path, record: &CheckoutRecord) -> Result<(), V
 }
 
 /// Remove the record, only while its id is `id`.
-pub(super) fn release(private_dir: &Path, id: RecordId) -> Result<bool, VcsError> {
+pub(crate) fn release(private_dir: &Path, id: RecordId) -> Result<bool, VcsError> {
     match read(private_dir)? {
         Some(record) if record.id == id => {
             let at = path(private_dir);
@@ -113,7 +113,7 @@ pub(super) fn release(private_dir: &Path, id: RecordId) -> Result<bool, VcsError
 }
 
 /// An id no record of this checkout held before.
-pub(super) fn fresh_id() -> RecordId {
+pub(crate) fn fresh_id() -> RecordId {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as u64);

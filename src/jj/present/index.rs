@@ -165,14 +165,7 @@ pub(in crate::jj) fn mark_unmerged(
     let mut index = open(repo)?;
     drop_paths(&mut index, conflicts.keys());
     for (path, stages) in conflicts {
-        for (stage, entry) in [Stage::Base, Stage::Ours, Stage::Theirs]
-            .into_iter()
-            .zip(stages)
-        {
-            if let Some(entry) = entry {
-                put(&mut index, path, stage, *entry, Stat::default());
-            }
-        }
+        put_stages(&mut index, path, stages);
     }
     write(repo, &mut index)
 }
@@ -201,6 +194,67 @@ pub(in crate::jj) fn staged(index: &File) -> Entries {
         .filter(|e| e.stage() == Stage::Unconflicted && !e.flags.contains(Flags::INTENT_TO_ADD))
         .map(|e| (e.path(index).to_string(), (e.mode, e.id)))
         .collect()
+}
+
+/// The entries `git add -N` made, which no tree written from the index holds.
+pub(in crate::jj) fn intended(index: &File) -> Entries {
+    index
+        .entries()
+        .iter()
+        .filter(|e| e.flags.contains(Flags::INTENT_TO_ADD))
+        .map(|e| (e.path(index).to_string(), (e.mode, e.id)))
+        .collect()
+}
+
+/// All the index is to hold of one path.
+pub(in crate::jj) enum Versions {
+    None,
+    Merged((Mode, gix::ObjectId)),
+    Intended((Mode, gix::ObjectId)),
+    Unmerged(Stages),
+}
+
+/// Make each path's entries the ones given, over whatever the index holds for
+/// it; `true` where the path's file holds the same, so git need not read it.
+pub(in crate::jj) fn put_versions(
+    repo: &gix::Repository,
+    paths: &[(String, Versions, bool)],
+) -> Result<(), VcsError> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut index = open(repo)?;
+    drop_paths(&mut index, paths.iter().map(|(path, ..)| path));
+    for (path, versions, as_the_file) in paths {
+        let stat = match as_the_file {
+            true => stat_of(repo, path),
+            false => Stat::default(),
+        };
+        match versions {
+            Versions::None => {}
+            Versions::Merged(entry) => put(&mut index, path, Stage::Unconflicted, *entry, stat),
+            Versions::Intended(entry) => index.dangerously_push_entry(
+                stat,
+                entry.1,
+                Flags::INTENT_TO_ADD | Flags::EXTENDED,
+                entry.0,
+                BStr::new(path),
+            ),
+            Versions::Unmerged(stages) => put_stages(&mut index, path, stages),
+        }
+    }
+    write(repo, &mut index)
+}
+
+fn put_stages(index: &mut File, path: &str, stages: &Stages) {
+    for (stage, entry) in [Stage::Base, Stage::Ours, Stage::Theirs]
+        .into_iter()
+        .zip(stages)
+    {
+        if let Some(entry) = entry {
+            put(index, path, stage, *entry, Stat::default());
+        }
+    }
 }
 
 /// The tree holding `entries`, written.

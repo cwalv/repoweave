@@ -4,6 +4,7 @@
 //! it. So each move is written down before it starts, and whoever next opens
 //! the checkout finishes it.
 
+use super::checkout::unfinished::WholeWrite;
 use super::engine::{Session, Settle};
 use super::present::head::{self, RefMove};
 use super::present::{index, stops};
@@ -28,6 +29,9 @@ pub(super) struct Writing {
     stops: bool,
     /// What the write's key records once it is done.
     record: Option<(RecordKey, Stored)>,
+    /// A write of the checkout's whole state, which none of the rest is of.
+    #[serde(default)]
+    whole: Option<WholeWrite>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,8 +80,28 @@ pub(super) fn begin(
         moves: moves.to_vec(),
         stops,
         record,
+        whole: None,
     };
-    let bytes = serde_json::to_vec(&writing).expect("a move serializes");
+    write_down(git_dir, &writing)
+}
+
+/// [`begin`], for a write of the checkout's whole state.
+pub(super) fn begin_whole(git_dir: &Path, whole: &WholeWrite) -> Result<(), VcsError> {
+    write_down(
+        git_dir,
+        &Writing {
+            pid: std::process::id(),
+            checkout: None,
+            moves: Vec::new(),
+            stops: false,
+            record: None,
+            whole: Some(whole.clone()),
+        },
+    )
+}
+
+fn write_down(git_dir: &Path, writing: &Writing) -> Result<(), VcsError> {
+    let bytes = serde_json::to_vec(writing).expect("a move serializes");
     crate::durable_file::replace(&file_in(git_dir), &bytes).or_failed("write a move down")
 }
 
@@ -111,6 +135,15 @@ pub(super) fn recover(dir: &Path, git_dir: &Path, common_dir: &Path) -> Result<(
         return Ok(());
     }
     drop_locks(&writing, git_dir, common_dir);
+    if let Some(whole) = &writing.whole {
+        whole.finish(&integrate::At {
+            dir,
+            private_dir: git_dir,
+            common_dir,
+        })?;
+        end(git_dir);
+        return Ok(());
+    }
     match &writing.checkout {
         None => {}
         Some((was, to)) => {

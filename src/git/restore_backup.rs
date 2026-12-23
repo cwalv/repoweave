@@ -23,11 +23,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// A file or a next-commit entry: mode and object.
-type Blob = (String, String);
+pub(crate) type Blob = (String, String);
 
 /// What the next-commit record holds at a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Rec {
+pub(crate) enum Rec {
     Entry(Blob),
     IntentToAdd(Blob),
     Stages([Option<Blob>; 3]),
@@ -36,9 +36,9 @@ enum Rec {
 /// A whole state read into maps: each file of the working copy, and each
 /// path's next-commit record.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-struct State {
-    files: BTreeMap<String, Blob>,
-    recs: BTreeMap<String, Rec>,
+pub(crate) struct State {
+    pub(crate) files: BTreeMap<String, Blob>,
+    pub(crate) recs: BTreeMap<String, Rec>,
 }
 
 fn refused(dir: &Path, why: Why, now: Option<CheckoutView>) -> VcsError {
@@ -202,7 +202,7 @@ fn base_files(dir: &Path, held: &whole_state::Held) -> Result<BTreeMap<String, B
 
 /// The paths a restore point knows: those it holds, and those its base held and it
 /// removed.
-fn known_paths(b: &State, base: &BTreeMap<String, Blob>) -> BTreeSet<String> {
+pub(crate) fn known_paths(b: &State, base: &BTreeMap<String, Blob>) -> BTreeSet<String> {
     b.files
         .keys()
         .chain(b.recs.keys())
@@ -391,7 +391,7 @@ pub(super) fn read_backup(
 /// Which paths a `Paths` restore names: the given ones, or every path whose
 /// version the restore point holds and that differs from what stands, and every
 /// path the restore point's base held that the restore point removed.
-fn chosen_paths(
+pub(crate) fn chosen_paths(
     named: Option<Vec<String>>,
     version: Version,
     b: &State,
@@ -427,7 +427,7 @@ fn chosen_paths(
     }
 }
 
-fn put<V: Clone>(map: &mut BTreeMap<String, V>, k: &str, v: Option<&V>) {
+pub(crate) fn put<V: Clone>(map: &mut BTreeMap<String, V>, k: &str, v: Option<&V>) {
     match v {
         Some(v) => {
             map.insert(k.to_owned(), v.clone());
@@ -626,7 +626,7 @@ fn takes_back_every_edit(
 
 /// The paths standing conflicted that the restore would write where it may
 /// not: every `Paths` restore without `resolve`, and every `merge`.
-fn conflicted_refused(what: &BackupRestore, now: &State, t: &State) -> Vec<Held> {
+pub(crate) fn conflicted_refused(what: &BackupRestore, now: &State, t: &State) -> Vec<Held> {
     let BackupRestore::Paths { merge, resolve, .. } = what else {
         return Vec::new();
     };
@@ -658,10 +658,10 @@ fn not_compared(dir: &Path, paths: &BTreeSet<String>) -> Result<BTreeSet<String>
 /// What one restore's writes did: each path written, each left with why,
 /// and the restored backup's name before and after, where it took a new one.
 #[derive(Default)]
-struct Wrote {
-    wrote: BTreeSet<String>,
-    left: BTreeMap<String, LeftWhy>,
-    renamed: Option<(BackupName, BackupName)>,
+pub(crate) struct Wrote {
+    pub(crate) wrote: BTreeSet<String>,
+    pub(crate) left: BTreeMap<String, LeftWhy>,
+    pub(crate) renamed: Option<(BackupName, BackupName)>,
 }
 
 /// The backup `from` renamed `to` in one ref transaction, from the tip it
@@ -694,7 +694,10 @@ fn rename_taken_back(bracket: &mut Bracket, from: &BackupRef, to: &str) -> Resul
     Ok(())
 }
 
-fn differing<V: PartialEq>(a: &BTreeMap<String, V>, b: &BTreeMap<String, V>) -> BTreeSet<String> {
+pub(crate) fn differing<V: PartialEq>(
+    a: &BTreeMap<String, V>,
+    b: &BTreeMap<String, V>,
+) -> BTreeSet<String> {
     a.keys()
         .chain(b.keys())
         .filter(|p| a.get(*p) != b.get(*p))
@@ -704,7 +707,7 @@ fn differing<V: PartialEq>(a: &BTreeMap<String, V>, b: &BTreeMap<String, V>) -> 
 
 /// For each path, whether to write it: at the target it is done, at the
 /// keep-first restore point's version it is written, anything else is left.
-fn classify<V: PartialEq>(
+pub(crate) fn classify<V: PartialEq>(
     paths: &BTreeSet<String>,
     uncompared: &BTreeSet<String>,
     now: &BTreeMap<String, V>,
@@ -1294,7 +1297,7 @@ fn named_by_intent(intent: &Intent) -> Vec<BackupRef> {
 }
 
 /// The restore points a checkout record names.
-fn named_by_record(body: &RecordBody) -> Vec<BackupRef> {
+pub(crate) fn named_by_record(body: &RecordBody) -> Vec<BackupRef> {
     match body {
         RecordBody::SetAside { backup, .. } | RecordBody::RestoredBackup { backup, .. } => {
             vec![backup.clone()]
@@ -1395,7 +1398,7 @@ fn sole_home(store: &Path, name: &BackupName) -> Result<bool, VcsError> {
 
 /// Whether a restore point of `mark` is the only home of a version rwv kept for the
 /// operator.
-fn sole_home_by_mark(mark: Option<RestorePointMark>) -> bool {
+pub(crate) fn sole_home_by_mark(mark: Option<RestorePointMark>) -> bool {
     match mark {
         Some(RestorePointMark::SetAside | RestorePointMark::Carry) => true,
         Some(
@@ -1413,7 +1416,7 @@ fn sole_home_by_mark(mark: Option<RestorePointMark>) -> bool {
 /// Every checkout's working directory and private directory: the primary's
 /// and each linked one's, read from the store's own registrations, so a
 /// checkout whose directory is gone still counts while git registers it.
-pub(super) fn checkouts(common_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+pub(crate) fn checkouts(common_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     let mut out = Vec::new();
     let primary = common_dir
         .parent()

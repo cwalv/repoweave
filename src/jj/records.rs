@@ -4,16 +4,17 @@
 //! backend's refs under `refs/rwv/`, and one file per keyed write.
 
 use super::present::head::{self, RefMove};
-use super::present::index;
 use super::{failed, gix_at, OrFailed};
+use crate::git::shared::checkout_record::{self, RecordBody};
+use crate::git::shared::restore_backup::checkouts;
 use crate::git::shared::{
-    backup_name_for, backup_slot, branch_savepoint_ref, savepoint_ref, RwvRef,
+    backup_name_for, backup_named, backup_slot, branch_savepoint_ref, savepoint_ref, RwvRef,
 };
 use crate::op_state::SavepointKey;
 use crate::vcs::{
-    Backup, BackupSource, BackupWitness, CheckoutView, CommitId, EditsOutcome, Effect, On,
-    OpRecord, Outcome, RecordKey, RecordRelease, RestorePointMark, Rewrites, SavepointDrop,
-    SavepointEntry, SavepointFiling, StoppedKind, StoreId, VcsError, VcsStop, Why,
+    Backup, BackupName, BackupSource, BackupWitness, CheckoutView, CommitId, EditsOutcome, Effect,
+    On, OpRecord, Outcome, RecordId, RecordKey, RecordRelease, RestorePointMark, Rewrites,
+    SavepointDrop, SavepointEntry, SavepointFiling, StoppedKind, StoreId, VcsError, VcsStop, Why,
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -252,21 +253,49 @@ pub(super) fn keep(
         }],
         "rwv abort",
     )?;
-    let entry = Backup {
-        name,
-        tip: tip.clone().into(),
-        mark,
-        source: source.clone(),
-    };
+    Ok(witnessed(
+        id,
+        Backup {
+            name,
+            tip: tip.clone().into(),
+            mark,
+            source: source.clone(),
+        },
+    ))
+}
+
+fn witnessed(id: &StoreId, entry: Backup) -> (BackupWitness, Effect) {
     let effect = Effect::Backup {
         entry: entry.clone(),
         kept: true,
     };
-    Ok((BackupWitness::written(id.clone(), entry), effect))
+    (BackupWitness::written(id.clone(), entry), effect)
+}
+
+/// The restore point `name`, standing at `tip`.
+pub(super) fn kept(id: &StoreId, name: &str, tip: CommitId) -> (BackupWitness, Effect) {
+    witnessed(id, backup_named(name, tip))
+}
+
+/// Each restore point of `source`, with its tip.
+pub(super) fn backups(
+    repo: &gix::Repository,
+    source: &BackupSource,
+) -> Result<Vec<(BackupName, CommitId)>, VcsError> {
+    let root = RwvRef::Backup.prefix();
+    let of = match source {
+        BackupSource::Branch(name) => name.as_str(),
+        BackupSource::DetachedHead => "HEAD",
+    };
+    Ok(own_refs(repo, &format!("{root}{of}/"))?
+        .into_iter()
+        .filter_map(|(name, tip)| Some((BackupName::new(name.strip_prefix(&root)?), tip)))
+        .collect())
 }
 
 pub(super) fn drop_backup(common_dir: &Path, w: &BackupWitness) -> Result<Effect, VcsError> {
     let entry = w.backup().clone();
+    super::checkout::backups::droppable(common_dir, &entry.name)?;
     head::move_refs_marked(
         common_dir,
         &[RefMove {
@@ -279,8 +308,8 @@ pub(super) fn drop_backup(common_dir: &Path, w: &BackupWitness) -> Result<Effect
     Ok(Effect::Backup { entry, kept: false })
 }
 
-/// The files of the checkout `seen` shows, untracked ones included, kept as a
-/// commit on the one they stand on.
+/// The whole state of the checkout `seen` shows, the `ignored` files given
+/// included, kept where it holds an edit.
 pub(super) fn keep_files(
     id: &StoreId,
     dir: &Path,
@@ -288,36 +317,10 @@ pub(super) fn keep_files(
     mark: Option<RestorePointMark>,
     ignored: &[String],
 ) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
-    let at = seen.on.commit().cloned();
     if !seen.reports_edits() && ignored.is_empty() {
         return Ok(None);
     }
-    let repo = gix_at(dir)?;
-    let state = index::open(&repo)?;
-    let mut entries = index::staged(&state);
-    for path in seen
-        .reported_paths()
-        .into_iter()
-        .chain(ignored.iter().cloned())
-    {
-        match index::stored(&repo, &state, &path)? {
-            Some(entry) => entries.insert(path, entry),
-            None => entries.remove(&path),
-        };
-    }
-    let tree = index::write_tree(&repo, &entries)?;
-    let session = super::engine::Session::open(dir)?;
-    let kept = super::integrate::write(
-        &session,
-        super::integrate::Fresh {
-            tree: super::engine::tree_at(&session, tree),
-            parents: at.into_iter().collect(),
-            message: "rwv: the checkout's files, kept before they were discarded\n".to_owned(),
-            like: None,
-            author: None,
-        },
-    )?;
-    keep(id, repo.common_dir(), &seen.backup_source(), &kept, mark).map(Some)
+    super::checkout::keep_whole(id, dir, seen, mark, ignored).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -326,6 +329,9 @@ pub(super) enum Stored {
     Brought {
         stands_on: CommitId,
         wrote: Vec<String>,
+        /// The restore point a set-aside kept what it took out in.
+        #[serde(default)]
+        set_aside: Option<String>,
     },
     Committed {
         id: CommitId,
@@ -387,8 +393,17 @@ pub(super) fn write_record(
 pub(super) fn stored(outcome: &Outcome) -> Stored {
     match outcome.clone() {
         Outcome::Brought {
-            stands_on, wrote, ..
-        } => Stored::Brought { stands_on, wrote },
+            stands_on,
+            wrote,
+            edits,
+        } => Stored::Brought {
+            stands_on,
+            wrote,
+            set_aside: match edits {
+                EditsOutcome::SetAside { backup } => Some(backup.as_str().to_owned()),
+                EditsOutcome::None | EditsOutcome::Carried { .. } => None,
+            },
+        },
         Outcome::Committed { id } => Stored::Committed { id },
         Outcome::Integrated {
             tip,
@@ -421,8 +436,9 @@ pub(super) fn write_stop(
 }
 
 pub(super) fn record(common_dir: &Path, key: &RecordKey) -> Result<Option<OpRecord>, VcsError> {
-    let Some(at) = record_file(common_dir, key) else {
-        return Err(super::not_built("a carry's record"));
+    let at = match key {
+        RecordKey::Checkout { dir, id } => return checkout_record_of(dir, *id),
+        RecordKey::Op { .. } => record_file(common_dir, key).expect("an operation's key is filed"),
     };
     let bytes = match std::fs::read(&at) {
         Ok(bytes) => bytes,
@@ -431,10 +447,19 @@ pub(super) fn record(common_dir: &Path, key: &RecordKey) -> Result<Option<OpReco
     };
     let stored: Stored = serde_json::from_slice(&bytes).or_failed("read a record")?;
     let done = match stored {
-        Stored::Brought { stands_on, wrote } => Outcome::Brought {
+        Stored::Brought {
             stands_on,
             wrote,
-            edits: EditsOutcome::None,
+            set_aside,
+        } => Outcome::Brought {
+            stands_on,
+            wrote,
+            edits: match set_aside {
+                Some(name) => EditsOutcome::SetAside {
+                    backup: BackupName::new(name),
+                },
+                None => EditsOutcome::None,
+            },
         },
         Stored::Committed { id } => Outcome::Committed { id },
         Stored::Integrated {
@@ -486,11 +511,55 @@ pub(super) fn record(common_dir: &Path, key: &RecordKey) -> Result<Option<OpReco
     }))
 }
 
-pub(super) fn keys(common_dir: &Path) -> Vec<RecordKey> {
-    let Ok(held) = std::fs::read_dir(common_dir.join(RECORDS_DIR)) else {
-        return Vec::new();
+/// What the record a checkout keeps of a carry, a set-aside or a whole
+/// restore says, while it is the one `id` names.
+fn checkout_record_of(dir: &Path, id: RecordId) -> Result<Option<OpRecord>, VcsError> {
+    let private_dir = gix_at(dir)?.git_dir().to_path_buf();
+    let Some(held) = checkout_record::read(&private_dir)?.filter(|held| held.id == id) else {
+        return Ok(None);
     };
-    held.flatten()
+    let done = match &held.body {
+        _ if held.stop.is_some() => None,
+        RecordBody::RestoredBackup { .. } => None,
+        RecordBody::SetAside { backup, stands_on } => Some(Outcome::Brought {
+            stands_on: stands_on.clone(),
+            wrote: Vec::new(),
+            edits: EditsOutcome::SetAside {
+                backup: BackupName::new(backup.name.as_str()),
+            },
+        }),
+        RecordBody::Carry { at, carries, .. } => Some(Outcome::Brought {
+            stands_on: CommitId::parse(at)
+                .map_err(|_| failed("read a carry's record", at.as_str()))?,
+            wrote: Vec::new(),
+            edits: EditsOutcome::Carried {
+                carries: super::checkout::carry::report(dir, carries)?,
+                held: None,
+            },
+        }),
+    };
+    Ok(Some(OpRecord {
+        key: RecordKey::Checkout {
+            dir: dir.to_path_buf(),
+            id,
+        },
+        done,
+        stop: held.stop.as_ref().map(|stop| stop.hold()),
+        vcs_stop: None,
+    }))
+}
+
+pub(super) fn keys(common_dir: &Path) -> Vec<RecordKey> {
+    let of_checkouts = checkouts(common_dir)
+        .into_iter()
+        .filter_map(|(dir, private_dir)| {
+            let id = checkout_record::read(&private_dir).ok()??.id;
+            Some(RecordKey::Checkout { dir, id })
+        });
+    std::fs::read_dir(common_dir.join(RECORDS_DIR))
+        .into_iter()
+        .flatten()
+        .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let (op, n) = name.strip_suffix(".json")?.rsplit_once('-')?;
@@ -499,6 +568,7 @@ pub(super) fn keys(common_dir: &Path) -> Vec<RecordKey> {
                 n: n.parse().ok()?,
             })
         })
+        .chain(of_checkouts)
         .collect()
 }
 
@@ -523,8 +593,15 @@ pub(super) fn release(
             }
         }
     }
-    if let Some(at) = record_file(common_dir, key) {
-        let _ = std::fs::remove_file(at);
+    match key {
+        RecordKey::Op { .. } => {
+            if let Some(at) = record_file(common_dir, key) {
+                let _ = std::fs::remove_file(at);
+            }
+        }
+        RecordKey::Checkout { dir, id } => {
+            checkout_record::release(gix_at(dir)?.git_dir(), *id)?;
+        }
     }
     effects.push(Effect::Record {
         key: key.clone(),

@@ -59,10 +59,37 @@ use argv::{Argv, GitArg, GitCommand, NotUtf8};
 /// except the last group, which is the network's.
 #[cfg(feature = "jj-engine")]
 pub(crate) mod shared {
-    pub(crate) use super::backup::{name_for as backup_name_for, slot as backup_slot};
+    pub(crate) mod carry_plan {
+        pub(crate) use super::super::carry_plan::write::CarryDone;
+        pub(crate) use super::super::carry_plan::{
+            kept_only_in_backup, parse_path_line, path_line, plan_paths, Entry, Merged,
+            PlannedPath, Staged, Trees, Version, PLAN_SUBJECT, SAID_FILE,
+        };
+    }
+    pub(crate) mod checkout_record {
+        pub(crate) use super::super::checkout_record::{
+            fresh_id, read, release, write, CheckoutRecord, RecordBody, StoredHold,
+        };
+    }
+    pub(crate) mod restore_backup {
+        pub(crate) use super::super::restore_backup::{
+            checkouts, chosen_paths, classify, conflicted_refused, differing, known_paths,
+            named_by_record, put, sole_home_by_mark, Blob, Rec, State, Wrote,
+        };
+    }
+    pub(crate) mod whole_state {
+        pub(crate) use super::super::whole_state::{
+            INTENT_TO_ADD, NEXT_COMMIT, RESTORE_TARGET, STAGE, UNBORN, WHOLE_STATE,
+        };
+    }
+    pub(crate) use super::backup::{
+        mark_of_name, name_for as backup_name_for, slot as backup_slot, taken_back_name, BackupRef,
+    };
+    pub(crate) use super::bring::seam_conflict_kind;
     pub(crate) use super::conflict_markers::{halves, DEFAULT_SIZE};
     pub(crate) use super::rwv_ref::{RwvRef, EARLIER_PRE_ABORT_PREFIX, ROOT as RWV_REF_ROOT};
     pub(crate) use super::store_view::{savepoint_entry, split_remote};
+    pub(crate) use super::view::{recorded_stop, Layout};
     pub(crate) use super::{
         declare_lock_driver_in, is_transient_tag, url_remote, with_trailers,
         with_trailers_replaced, GitVcs, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,

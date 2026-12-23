@@ -25,12 +25,12 @@ use crate::vcs::{Backup, BackupSource, CommitId, ResolvedRevisionId, RestorePoin
 use std::collections::BTreeSet;
 use std::path::Path;
 
-const WHOLE_STATE: &str = "rwv restore-point of the working copy";
-const UNBORN: &str = "unborn";
-const RESTORE_TARGET: &str = "restore target ";
-const NEXT_COMMIT: &str = "rwv next-commit record";
-const STAGE: [&str; 3] = ["rwv stage 1", "rwv stage 2", "rwv stage 3"];
-const INTENT_TO_ADD: &str = "rwv intent-to-add";
+pub(crate) const WHOLE_STATE: &str = "rwv restore-point of the working copy";
+pub(crate) const UNBORN: &str = "unborn";
+pub(crate) const RESTORE_TARGET: &str = "restore target ";
+pub(crate) const NEXT_COMMIT: &str = "rwv next-commit record";
+pub(crate) const STAGE: [&str; 3] = ["rwv stage 1", "rwv stage 2", "rwv stage 3"];
+pub(crate) const INTENT_TO_ADD: &str = "rwv intent-to-add";
 
 /// A whole state just kept.
 #[derive(Debug, Clone, PartialEq, Eq)]

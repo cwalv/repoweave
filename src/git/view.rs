@@ -6,7 +6,7 @@ use crate::vcs::{
 use std::path::Path;
 
 /// The paths a checkout's view reads, resolved when its handle was opened.
-pub(super) struct Layout<'a> {
+pub(crate) struct Layout<'a> {
     pub dir: &'a Path,
     pub private_dir: &'a Path,
     pub common_dir: &'a Path,
@@ -501,7 +501,7 @@ fn ref_file_commit(at: &Layout, branch: &str) -> Option<CommitId> {
         })
 }
 
-fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
+pub(crate) fn recorded_stop(at: &Layout, on: &On) -> Result<Option<Stopped>, VcsError> {
     use super::checkout_record::RecordBody;
     let Some(record) = super::checkout_record::read(at.private_dir)? else {
         return Ok(None);

@@ -4,17 +4,23 @@ use super::engine::{Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::head::RefMove;
 use super::present::{config, head, hooks, index, status, stops};
-use super::{gix_at, not_built, records, OrFailed};
+use super::{gix_at, records, OrFailed};
+use crate::git::shared::{checkout_record, recorded_stop, Layout};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
     BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId, CommitWhat,
     Committed, Conflict, DiscardOutcome, EditKind, EditsOutcome, EditsPolicy, Effect, Held,
-    HeldWhy, Holder, Holds, Integrated, Integration, MoveWarrant, On, Outcome, PathStanding,
+    HeldWhy, Hold, Holder, Holds, Integrated, Integration, MoveWarrant, On, Outcome, PathStanding,
     Placed, Placer, RawRefName, RecordKey, RecoverHow, Recovered, RestoredBackup, Resumed, Spelled,
     Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths, Unknown,
     VcsError, Why,
 };
 use std::path::{Path, PathBuf};
+
+pub(super) mod backups;
+pub(super) mod carry;
+pub(super) mod unfinished;
+mod whole;
 
 #[derive(Debug)]
 struct JjCheckout {
@@ -47,6 +53,37 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
         store: super::store::of(&repo)?,
         is_home,
     }))
+}
+
+/// Keep the files and the index of the checkout `seen` shows, and the
+/// `ignored` files given, as a restore point.
+pub(super) fn keep_whole(
+    id: &crate::vcs::StoreId,
+    dir: &Path,
+    seen: &CheckoutView,
+    mark: Option<crate::vcs::RestorePointMark>,
+    ignored: &[String],
+) -> Result<(BackupWitness, Effect), VcsError> {
+    let repo = gix_at(dir)?;
+    let mut state = whole::now(&repo)?;
+    let held = index::open(&repo)?;
+    for path in ignored {
+        if let Some(entry) = index::stored(&repo, &held, path)? {
+            state.files.insert(path.clone(), whole::blob(entry));
+        }
+    }
+    let files_at = match &seen.standing {
+        Standing::Behind { files_at } => Some(files_at),
+        Standing::Current { .. } | Standing::Unknown(_) => seen.on.commit(),
+    };
+    whole::keep(
+        (id, &repo),
+        &seen.backup_source(),
+        mark,
+        files_at,
+        &state,
+        whole::Beside::Nothing,
+    )
 }
 
 fn busy(git_dir: &Path) -> Option<Busy> {
@@ -89,6 +126,17 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
             vcs_said: String::new(),
         }
     });
+    let stopped = match stopped {
+        Some(stopped) => Some(stopped),
+        None => recorded_stop(
+            &Layout {
+                dir,
+                private_dir: git_dir,
+                common_dir: repo.common_dir(),
+            },
+            &on,
+        )?,
+    };
     if stopped.is_some() {
         status::marker_lines(&repo, on.commit(), &mut edits)?;
     }
@@ -108,7 +156,10 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
         behind,
         left: head::left(git_dir),
         recorded_elsewhere: recorded_elsewhere(&repo, dir),
-        unanchored: Vec::new(),
+        unanchored: backups::unanchored(&repo)?
+            .into_iter()
+            .map(|named| BackupName::new(named.name))
+            .collect(),
         on,
     })
 }
@@ -187,6 +238,22 @@ fn path_standings(
         .collect()
 }
 
+/// Whether anything that does not go by `goes` stands at `path`, or as a file
+/// where one of its directories would be.
+fn occupied(dir: &Path, path: &str, goes: impl Fn(&String) -> bool) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..=parts.len()).any(|n| {
+        let at = parts[..n].join("/");
+        match dir.join(&at).symlink_metadata() {
+            Err(_) => false,
+            Ok(meta) if n == parts.len() => {
+                !meta.is_dir() || !index::files_under(dir, &at).iter().all(&goes)
+            }
+            Ok(meta) => !meta.is_dir() && !goes(&at),
+        }
+    })
+}
+
 impl JjCheckout {
     fn at(&self) -> Result<At<'_>, VcsError> {
         Ok(At {
@@ -228,18 +295,8 @@ impl JjCheckout {
             })
             .collect();
         for path in writes.iter().filter(|p| !start.contains_key(*p)) {
-            let parts: Vec<&str> = path.split('/').collect();
-            let occupied = (1..=parts.len()).any(|n| {
-                let at = parts[..n].join("/");
-                match self.dir.join(&at).symlink_metadata() {
-                    Err(_) => false,
-                    Ok(_) if n == parts.len() => true,
-                    Ok(meta) => {
-                        !meta.is_dir() && !(start.contains_key(&at) && writes.contains(&at))
-                    }
-                }
-            });
-            if occupied {
+            let goes = |at: &String| start.contains_key(at) && writes.contains(at);
+            if occupied(&self.dir, path, goes) {
                 held.push(Held {
                     path: path.clone(),
                     why: HeldWhy::InTheWay,
@@ -370,7 +427,10 @@ impl JjCheckout {
             return Err(self.refused(Why::EditsHeld(plan.held.clone()), &plan.seen));
         }
         let now = self.view()?;
-        if now.on != plan.seen.on || now.standing != plan.seen.standing || now.stopped.is_some() {
+        if now.on != plan.seen.on || now.standing != plan.seen.standing {
+            return Err(self.refused(Why::Moved, &now));
+        }
+        if now.stopped.is_some() && plan.set_back.is_none() {
             return Err(self.refused(Why::Moved, &now));
         }
         let mut session = Session::open(&self.dir)?;
@@ -595,7 +655,10 @@ impl CheckoutOps for JjCheckout {
 
     fn at_rest(&self) -> Result<Option<On>, VcsError> {
         let git_dir = self.private_dir()?;
-        if stops::kind(git_dir).is_some() || busy(git_dir).is_some() {
+        if stops::kind(git_dir).is_some()
+            || busy(git_dir).is_some()
+            || checkout_record::read(git_dir)?.is_some()
+        {
             return Ok(None);
         }
         head::on(&gix_at(&self.dir)?).map(Some)
@@ -612,6 +675,15 @@ impl CheckoutOps for JjCheckout {
     }
 
     fn plan_bring(&self, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError> {
+        if let BringTo::BranchTip { edits } = &to {
+            let set_back = seen
+                .stopped
+                .as_ref()
+                .is_some_and(|s| s.hold == Some(Hold::SetBack));
+            if set_back || *edits != EditsPolicy::Refuse {
+                return self.plan_onto_tip(seen, *edits);
+            }
+        }
         self.at()?.startable(seen)?;
         let on_branch = match &seen.on {
             On::Branch { tip: Some(tip), .. } => Ok(tip),
@@ -619,10 +691,7 @@ impl CheckoutOps for JjCheckout {
         };
         let current = matches!(seen.standing, Standing::Current { .. });
         match &to {
-            BringTo::BranchTip {
-                edits: EditsPolicy::Refuse,
-            } => self.plan_branch_tip(seen, to, on_branch?),
-            BringTo::BranchTip { .. } => Err(not_built("CheckoutOps::plan_bring of a carry")),
+            BringTo::BranchTip { .. } => self.plan_branch_tip(seen, to, on_branch?),
             BringTo::TakeFilesAsEdits => {
                 let tip = on_branch?;
                 match seen.standing {
@@ -705,7 +774,9 @@ impl CheckoutOps for JjCheckout {
     fn bring(&self, plan: BringPlan, key: Option<&RecordKey>) -> Result<Brought, VcsError> {
         let target = plan.target.clone().expect("a planned move has a target");
         let stays = match &plan.to {
-            BringTo::BranchTip { .. } | BringTo::Advance { .. } => plan.from == plan.target,
+            BringTo::BranchTip { .. } | BringTo::Advance { .. } => {
+                plan.from == plan.target && plan.set_back.is_none() && plan.writes.is_empty()
+            }
             BringTo::Switch { branch, .. } => {
                 plan.from == plan.target
                     && plan.seen.on.branch() == Some(branch.name())
@@ -726,6 +797,15 @@ impl CheckoutOps for JjCheckout {
                 edits: EditsOutcome::None,
             });
         }
+        match &plan.to {
+            BringTo::BranchTip {
+                edits: EditsPolicy::Carry,
+            } => return self.bring_carry(plan),
+            BringTo::BranchTip {
+                edits: EditsPolicy::SetAside,
+            } => return self.set_aside(plan, key),
+            _ => {}
+        }
         let branch = plan.seen.on.branch().cloned();
         let on = |name: RawRefName| On::Branch {
             name,
@@ -742,6 +822,12 @@ impl CheckoutOps for JjCheckout {
         };
         let mut born = None;
         let settle = match &plan.to {
+            BringTo::BranchTip { .. } if plan.set_back.is_some() => {
+                let name = plan.set_back.clone().expect("a set-back names its branch");
+                let brought = self.brought(&plan, key, Settle::at(on(name)), None)?;
+                unfinished::release_record(&self.at()?)?;
+                return Ok(brought);
+            }
             BringTo::BranchTip { .. } => {
                 let settle = Settle {
                     files_at: plan.from.clone(),
@@ -859,24 +945,25 @@ impl CheckoutOps for JjCheckout {
 
     fn read_backup(
         &self,
-        _seen: &CheckoutView,
-        _name: &BackupName,
-        _read: BackupRead,
+        seen: &CheckoutView,
+        name: &BackupName,
+        read: BackupRead,
     ) -> Result<BackupReading, VcsError> {
-        Err(not_built("CheckoutOps::read_backup"))
+        self.read_backup_in(seen, name, read)
     }
 
     fn anchor_backups(&self, _seen: &CheckoutView) -> Result<(CheckoutView, Effect), VcsError> {
-        Err(not_built("CheckoutOps::anchor_backups"))
+        let effect = self.anchor()?;
+        Ok((self.view()?, effect))
     }
 
     fn restore_backup(
         &self,
-        _seen: &CheckoutView,
-        _name: &BackupName,
-        _what: BackupRestore,
+        seen: &CheckoutView,
+        name: &BackupName,
+        what: BackupRestore,
     ) -> Result<RestoredBackup, VcsError> {
-        Err(not_built("CheckoutOps::restore_backup"))
+        self.restore_backup_in(seen, name, &what)
     }
 
     fn integrate(&self, seen: &CheckoutView, how: Integration) -> Result<Integrated, VcsError> {
@@ -884,7 +971,11 @@ impl CheckoutOps for JjCheckout {
     }
 
     fn resume(&self, seen: &CheckoutView) -> Result<Resumed, VcsError> {
-        integrate::resume(self.at()?, seen)
+        let carry = StoppedKind::Carry;
+        match seen.stopped.as_ref().is_some_and(|s| s.kind == carry) {
+            true => self.resume_carry(seen),
+            false => integrate::resume(self.at()?, seen),
+        }
     }
 
     fn release_unreachable(&self, _holder: &Holder) -> Result<Option<CheckoutView>, VcsError> {
@@ -964,3 +1055,6 @@ impl CheckoutOps for JjCheckout {
         Ok((Placed::default(), self.view()?))
     }
 }
+
+#[cfg(test)]
+mod tests;
