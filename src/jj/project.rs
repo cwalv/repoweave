@@ -40,7 +40,7 @@ impl ProjectStore for JjVcs {
     ) -> Result<CommitId, VcsError> {
         let session = super::engine::Session::open(&super::store::home(s.as_ref())?)?;
         let tree = integrate::changed_tree(&session.git, parents.first(), changes)?;
-        integrate::write(
+        integrate::write_unsigned(
             &session,
             integrate::Fresh {
                 tree: super::engine::tree_at(&session, tree),

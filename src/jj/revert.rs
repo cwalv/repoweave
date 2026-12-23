@@ -10,7 +10,9 @@ use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{index, stops};
 use super::store::registered;
-use super::{capture, commit_id, failed, gix_at, integrate, oid, pending, records, OrFailed};
+use super::{
+    capture, commit_id, failed, gix_at, integrate, oid, pending, reach, records, OrFailed,
+};
 use crate::oplog::Change;
 use crate::vcs::{
     BusyBy, CommitId, Held, HeldWhy, On, RawRefName, Registered, StoreOps, VcsError, Why,
@@ -293,11 +295,8 @@ fn still_held(
     staying: &[(PathBuf, On)],
 ) -> Result<Vec<StillHeld>, VcsError> {
     let reached = |from: &CommitId, but: &Option<CommitId>| -> Result<Vec<CommitId>, VcsError> {
-        git.rev_walk([oid(from)])
-            .with_hidden(but.iter().map(oid))
-            .all()
-            .or_failed("walk history")?
-            .map(|info| Ok(commit_id(info.or_failed("walk history")?.id)))
+        reach::beyond(git, [oid(from)], but.iter().map(oid), reach::Parents::All)?
+            .map(|info| Ok(commit_id(info?.id)))
             .collect()
     };
     let mut found = Vec::new();
@@ -424,7 +423,11 @@ fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
         converter.refuse_unhonoured(path)?;
     }
     let mut in_the_way = Vec::new();
-    for held in b.session.in_the_way_of(&b.was.commit().cloned(), gains)? {
+    let have = match b.stopped {
+        true => index::still_indexed(left.clone(), &state),
+        false => left.clone(),
+    };
+    for held in b.session.in_the_way_of(&have, gains)? {
         if !capture::only(&b.dir, &held.path, &b.clears)? {
             in_the_way.push(held);
         }
@@ -489,11 +492,7 @@ fn files_of(home: &Session, session: &Session) -> Result<Commit, VcsError> {
 }
 
 fn reload(home: &mut Session) -> Result<(), VcsError> {
-    home.repo = home
-        .repo
-        .reload_at_head(None)
-        .block_on()
-        .or_failed("open jj's store")?;
+    home.repo = super::other_versions::load_at_head(home.repo.loader(), None, home.dir())?;
     Ok(())
 }
 
@@ -1879,6 +1878,80 @@ mod tests {
             &["merge-base", "--is-ancestor", commit.as_str(), &held],
         );
         agrees(&[&f.home, &seat], &done);
+    }
+
+    #[test]
+    fn a_file_put_where_the_stopped_merge_deleted_one_refuses_until_it_is_moved_away() {
+        for (ignored, why) in [(true, HeldWhy::IgnoredInTheWay), (false, HeldWhy::InTheWay)] {
+            let f = Fixture::new();
+            let seat = f.checkout("seat");
+            git(&f.home, &["checkout", "-q", "source"]);
+            git(&f.home, &["rm", "-q", "kept"]);
+            git(&f.home, &["commit", "-q", "-m", "gone"]);
+            git(&f.home, &["checkout", "-q", "main"]);
+            write(&seat, "moved", &lines("mine", "end"));
+            git(&seat, &["commit", "-q", "-a", "-m", "mine"]);
+            let mine = id(&seat, "HEAD");
+            let entry = f.entry(vec![checkout_change(
+                "seat",
+                Some("seat"),
+                Some(&mine),
+                Some(&mine),
+            )]);
+            let merge = crate::test_env::command("git")
+                .args(["merge", "-q", "source"])
+                .current_dir(&seat)
+                .output()
+                .unwrap();
+            assert!(!merge.status.success());
+            assert!(!seat.join("kept").exists());
+            if ignored {
+                write(&f.home, ".git/info/exclude", "kept\n");
+            }
+            write(&seat, "kept", "the user's\n");
+            let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+            let put = std::fs::File::options().write(true).open(seat.join("kept"));
+            put.unwrap().set_modified(hour_ago).unwrap();
+            let by = f.undoing(&entry);
+            let undone = || {
+                let undo = Undo {
+                    unfinished: true,
+                    ..undo(&by, &entry)
+                };
+                revert(&*f.store(), undo)
+            };
+            let held = match undone() {
+                Err(NotReverted::Refused(Refused::EditsHeld { held, .. })) => held,
+                other => panic!(
+                    "ignored: {ignored}; {other:?}; the file holds {:?}, git says {:?}",
+                    read(&seat, "kept"),
+                    git(&seat, &["status", "--porcelain"])
+                ),
+            };
+            let path = "kept".to_owned();
+            assert_eq!(held, [Held { path, why }]);
+            assert_eq!(read(&seat, "kept"), "the user's\n");
+            assert!(gix_at(&seat).unwrap().git_dir().join("MERGE_HEAD").exists());
+            std::fs::rename(seat.join("kept"), seat.with_file_name("away")).unwrap();
+            undone().unwrap_or_else(|e| panic!("{e:#}"));
+            stands(&seat, "seat", &mine, "");
+            assert_eq!(read(&seat, "kept"), "kept\n");
+        }
+    }
+
+    #[test]
+    fn a_directory_put_in_place_of_a_file_the_undo_writes_refuses() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let entry = f.advance(&seat, "seat", &f.next);
+        std::fs::remove_file(seat.join("moved")).unwrap();
+        std::fs::create_dir(seat.join("moved")).unwrap();
+        write(&seat, "moved/own", "mine\n");
+        let held = vec![Held {
+            path: "moved".to_owned(),
+            why: HeldWhy::EditedAndMoved,
+        }];
+        assert_eq!(f.refusal(&entry), Refused::EditsHeld { dir: seat, held });
     }
 
     fn untracked_file_replaced(f: &Fixture, seat: &Path) -> Entry {

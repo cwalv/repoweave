@@ -38,7 +38,7 @@ use repoweave::manifest::{ProjectName, RepoPath, Role, WorkweaveId, WorkweaveNam
 use repoweave::migrate::{Arm, Earlier, Standing, Subject, Unmigrated};
 use repoweave::op_state::{OpVerb, SavepointKey};
 use repoweave::path_spelling::WirePath;
-use repoweave::vcs::ResolvedRevisionId;
+use repoweave::vcs::{OutdatedTool, ResolvedRevisionId};
 use repoweave::workspace::MarkerDefect;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -94,6 +94,14 @@ pub fn sha() -> String {
 
 pub fn commit() -> repoweave::vcs::CommitId {
     repoweave::vcs::CommitId::parse(&sha()).unwrap()
+}
+
+pub fn moved_under() -> repoweave::uncommitted::MovedUnder {
+    repoweave::uncommitted::MovedUnder {
+        from: repoweave::vcs::CommitId::parse(&"b".repeat(40)).unwrap(),
+        to: commit(),
+        ahead: 3,
+    }
 }
 
 pub fn rev() -> ResolvedRevisionId {
@@ -164,6 +172,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         },
         CheckViolation::LockMergeDriverUnreadable { .. } => "lock-merge-driver-unreadable".into(),
         CheckViolation::HeadUnreadable { .. } => "head-unreadable".into(),
+        CheckViolation::MarkedBare { .. } => "marked-bare".into(),
         CheckViolation::ProjectsDirUnreadable { .. } => "projects-dir-unreadable".into(),
         CheckViolation::ProjectlessDir { .. } => "projectless-dir".into(),
         CheckViolation::AbandonedTrash { .. } => "abandoned-trash".into(),
@@ -320,6 +329,7 @@ pub fn case_token(v: &CheckViolation) -> String {
             SubmoduleCommitKind::Unfetched => "uninitialized-submodule/unfetched".into(),
         },
         CheckViolation::PhantomMergeDriver { .. } => "phantom-merge-driver".into(),
+        CheckViolation::OutdatedVcsTool(_) => "outdated-vcs-tool".into(),
     }
 }
 
@@ -468,21 +478,25 @@ pub fn corpus() -> Vec<CheckViolation> {
             workweave: Some(workweave()),
             repo: repo(),
             kind: RecordDriftKind::SafeToFix,
+            moved: Some(moved_under()),
         },
         CheckViolation::RecordDrift {
             workweave: None,
             repo: repo(),
             kind: RecordDriftKind::LiveRecorded,
+            moved: None,
         },
         CheckViolation::WorkingTreeDrift {
             workweave: Some(workweave()),
             repo: repo(),
             kind: WorkingTreeDriftKind::SafeToFix,
+            moved: Some(moved_under()),
         },
         CheckViolation::WorkingTreeDrift {
             workweave: None,
             repo: repo(),
             kind: WorkingTreeDriftKind::LiveEdits,
+            moved: None,
         },
         CheckViolation::MissingLockMergeDriver {
             project: project(),
@@ -499,6 +513,10 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::HeadUnreadable {
             repo: repo(),
             error: "not a git repository".into(),
+        },
+        CheckViolation::MarkedBare {
+            repo: repoweave::manifest::RepoKey::Member(repo()),
+            clone: path("/ws/github/acme/lib"),
         },
         CheckViolation::ProjectsDirUnreadable {
             path: path("/ws/projects"),
@@ -1136,6 +1154,13 @@ pub fn corpus() -> Vec<CheckViolation> {
             pattern: "rwv.lock".into(),
             driver: "rwv-nope".into(),
         },
+        CheckViolation::OutdatedVcsTool(OutdatedTool {
+            tool: "jj",
+            path: path("/usr/bin/jj"),
+            installed: "0.44.0".into(),
+            minimum: "0.45".into(),
+            harm: "it drops what a newer one keeps",
+        }),
     ]);
     v
 }

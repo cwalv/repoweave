@@ -24,7 +24,7 @@ use crate::vcs::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-const LOG_REF_ROOT: &str = "refs/rwv/log";
+pub(super) const LOG_REF_ROOT: &str = "refs/rwv/log";
 const FILES: &str = "files";
 const INDEX: &str = "index";
 const MANIFEST: &str = "manifest";

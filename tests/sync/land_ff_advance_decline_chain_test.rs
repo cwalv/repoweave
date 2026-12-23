@@ -147,11 +147,16 @@ fn a_ff_advance_an_untracked_file_blocks_names_the_path_and_leaves_the_file() {
     );
     let stderr = String::from_utf8_lossy(&assert.stderr).into_owned();
 
+    // The jj engine names the file in the way, git the path it blocks.
+    let named = match cfg!(feature = "jj-engine") {
+        true => "\n  foo\n",
+        false => "foo/bar.txt",
+    };
     assert!(
         stderr.contains("ff-advance failed")
             && stderr.contains("untracked file(s) that collide")
-            && stderr.contains("foo/bar.txt"),
-        "the obstruction must reach the operator, named by the path it blocks:\n{stderr}"
+            && stderr.contains(named),
+        "the obstruction must reach the operator by name:\n{stderr}"
     );
     assert_eq!(
         std::fs::read_to_string(primary.server_dir.join("foo")).unwrap(),

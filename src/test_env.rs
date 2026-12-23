@@ -6,7 +6,8 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::test_home::TestHome;
 
 pub(crate) const PASSED_THROUGH: &[&str] = &[
     "TMPDIR",
@@ -51,42 +52,12 @@ pub(crate) fn inside_weave(temp_root: &Path) -> Option<String> {
         })
 }
 
-/// The home the current thread's commands share, removed when the thread
-/// ends, a panic included.
+/// The home the current thread's commands share.
 pub(crate) fn fresh_home() -> PathBuf {
     thread_local! {
-        static HOME: ThreadHome = ThreadHome::create();
+        static HOME: TestHome = TestHome::create(&homes_dir(), TEST_IDENTITY);
     }
-    HOME.with(|home| home.0.clone())
-}
-
-struct ThreadHome(PathBuf);
-
-impl ThreadHome {
-    fn create() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let home = homes_dir().join(format!(
-            "{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&home).expect("create a test home");
-        std::fs::write(
-            home.join(".gitconfig"),
-            format!(
-                "[user]\n\tname = {}\n\temail = {}\n[core]\n\tfsync = none\n",
-                TEST_IDENTITY.0, TEST_IDENTITY.1
-            ),
-        )
-        .expect("write the test home's git config");
-        ThreadHome(home)
-    }
-}
-
-impl Drop for ThreadHome {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+    HOME.with(|home| home.path().to_owned())
 }
 
 fn passes_through(name: &OsStr) -> bool {
@@ -182,6 +153,40 @@ mod tests {
             !home.exists(),
             "{} outlived its panicked thread",
             home.display()
+        );
+    }
+
+    #[test]
+    fn a_home_whose_thread_is_still_alive_is_removed_as_the_process_exits() {
+        const CHILD: &str = "RWV_TEST_PARK_A_HOME";
+        const SAYS: &str = "parked home: ";
+        if std::env::var_os(CHILD).is_some() {
+            let (send, receive) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                send.send(fresh_home()).unwrap();
+                loop {
+                    std::thread::park();
+                }
+            });
+            println!("\n{SAYS}{}", receive.recv().unwrap().display());
+            return;
+        }
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test = "a_home_whose_thread_is_still_alive_is_removed_as_the_process_exits";
+        let out = command(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let home = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(SAYS))
+            .unwrap_or_else(|| panic!("the child named no home: {out:?}"));
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            !Path::new(home).exists(),
+            "{home} outlived the process that made it"
         );
     }
 }

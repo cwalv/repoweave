@@ -117,14 +117,6 @@ const ALLOWLIST: &[Allowed] = &[
             ignored ones included.",
     },
     Allowed {
-        file: "test_env.rs",
-        pattern: "remove_dir_all",
-        count: 1,
-        callers: &[],
-        justification: "ThreadHome's drop: removes the unit-test home its \
-            own thread made under the temp root, when the test ends.",
-    },
-    Allowed {
         file: "git/bracket.rs",
         pattern: "remove_file",
         count: 2,
@@ -271,8 +263,8 @@ const ALLOWLIST: &[Allowed] = &[
             live workweave checkout of that repo with it. Behind the \
             scan of what the store holds that no remote has \
             (vcs::held_by_no_remote: every ref outside the remote-tracking \
-            ones, and a detached HEAD, whose commits no remote-tracking \
-            branch reaches) AND, in FRONT of the delete, R4 via \
+            ones, a detached HEAD, and every commit the VCS lists on no ref, \
+            whose commits no remote-tracking branch reaches) AND, in FRONT of the delete, R4 via \
             judge_store_checkouts — no worktree still registered against \
             the store. A workweave's branch holding unpublished commits \
             stays inside that scan's predicate. The scan is fail-CLOSED: a \

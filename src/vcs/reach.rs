@@ -190,6 +190,33 @@ impl StoreView {
         }
         refs
     }
+
+    /// Every commit a ref names, or a checkout on no branch stands on.
+    pub(crate) fn named_commits(&self) -> Vec<CommitId> {
+        commits_of(&self.every_ref())
+    }
+}
+
+fn commits_of(held: &[(HeldAlone, Named)]) -> Vec<CommitId> {
+    held.iter()
+        .filter_map(|(_, named)| match named {
+            Named::Commit(tip) => Some(tip.clone()),
+            Named::Object { .. } => None,
+        })
+        .collect()
+}
+
+/// Every ref of `store`, every checkout of it on no branch, and every commit
+/// it lists that none of them reaches, with what each names.
+fn everything_held(store: &Store, view: &StoreView) -> Result<Vec<(HeldAlone, Named)>, VcsError> {
+    let mut held = view.every_ref();
+    let listed = store.listed_beyond(&commits_of(&held))?;
+    held.extend(listed.into_iter().map(|commit| {
+        let name = commit.to_string();
+        let kind = HeldKind::Listed;
+        (HeldAlone { kind, name }, Named::Commit(commit.id))
+    }));
+    Ok(held)
 }
 
 pub fn summaries(commits: Vec<CommitInfo>) -> Vec<CommitSummary> {
@@ -366,7 +393,8 @@ pub fn unpushed_on_each(
 
 /// Everything `store` holds whose commits no branch of a remote it records a
 /// url for reaches, as last fetched: each ref outside those remotes' copies,
-/// and each checkout on no branch. A ref naming an object that is no commit
+/// each checkout on no branch, and each commit the VCS lists that no ref
+/// holds. A ref naming an object that is no commit
 /// counts whatever the remotes hold. Empty when every commit the store holds
 /// is on a remote.
 pub fn held_by_no_remote(store: &Store, view: &StoreView) -> Result<Vec<HeldAlone>, VcsError> {
@@ -378,8 +406,7 @@ pub fn held_by_no_remote(store: &Store, view: &StoreView) -> Result<Vec<HeldAlon
     let counted_names: HashSet<String> = fetched
         .flat_map(|r| r.copies.keys().map(move |b| format!("{}/{b}", r.handle)))
         .collect();
-    let candidates: Vec<(HeldAlone, Named)> = view
-        .every_ref()
+    let candidates: Vec<(HeldAlone, Named)> = everything_held(store, view)?
         .into_iter()
         .filter(|(held, _)| {
             held.kind != HeldKind::RemoteCopy || !counted_names.contains(&held.name)
@@ -437,16 +464,18 @@ fn unreached(
         .collect())
 }
 
-/// Every ref of `store`, and every checkout of it on no branch, naming what
-/// no ref of `other` reaches: history `other` lacks outright, or holds only
-/// where nothing names it. Empty when `other` reaches all of `store`'s named
+/// Every ref of `store`, every checkout of it on no branch, and every commit
+/// it lists that no ref of its own holds, naming what no ref of `other`
+/// reaches: history `other` lacks outright, or holds only where nothing names
+/// it. Empty when `other` reaches all of `store`'s named
 /// history. Sorted as shown.
-pub fn refs_unreachable_from(
+pub fn unreachable_from(
+    store: &Store,
     view: &StoreView,
     other: &Store,
     other_view: &StoreView,
 ) -> Result<Vec<HeldAlone>, VcsError> {
-    let mine = view.every_ref();
+    let mine = everything_held(store, view)?;
     let theirs = other_view.every_ref();
     let their_objects: HashSet<&String> = theirs
         .iter()
@@ -658,7 +687,8 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let dir = clone(tmp.path());
         let origin = tmp.path().join("origin");
-        assert!(refs_unreachable_from(
+        assert!(unreachable_from(
+            &store(&dir),
             &store(&dir).view().unwrap(),
             &store(&origin),
             &store(&origin).view().unwrap(),
@@ -670,7 +700,8 @@ mod tests {
         git(&dir, &["switch", "-q", "-c", "own"]);
         commit(&dir, "own");
         git(&dir, &["tag", "v1"]);
-        let named: Vec<String> = refs_unreachable_from(
+        let named: Vec<String> = unreachable_from(
+            &store(&dir),
             &store(&dir).view().unwrap(),
             &store(&origin),
             &store(&origin).view().unwrap(),

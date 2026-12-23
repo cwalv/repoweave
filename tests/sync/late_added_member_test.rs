@@ -506,3 +506,410 @@ fn a_member_added_with_new_from_a_workweave_is_created_after_its_first_commit() 
         "fetch and doctor agree"
     );
 }
+
+/// A seat that added a member of `role` from an upstream holding one commit
+/// on `main`, and committed the manifest change.
+struct Added {
+    _tmp: tempfile::TempDir,
+    weave: Weave,
+    seat: PathBuf,
+    upstream: PathBuf,
+    path: String,
+}
+
+impl Added {
+    fn canonical(&self) -> PathBuf {
+        self.weave.primary.join(&self.path)
+    }
+
+    fn member(&self) -> PathBuf {
+        self.seat.join(&self.path)
+    }
+
+    fn commit_on(&self, dir: &Path, file: &str) -> String {
+        common::git_in(dir, &["config", "user.email", "test@test.com"]);
+        common::git_in(dir, &["config", "user.name", "Test"]);
+        std::fs::write(dir.join(file), format!("{file}\n")).unwrap();
+        common::git_in(dir, &["add", file]);
+        common::git_in(dir, &["commit", "-m", file]);
+        common::git_in(dir, &["rev-parse", "HEAD"])
+    }
+
+    /// Push a commit onto the upstream's `main` from a clone of its own, and
+    /// fetch it into the primary's clone.
+    fn advance_upstream(&self, file: &str) -> String {
+        let other = self._tmp.path().join("other");
+        common::git_in(
+            self._tmp.path(),
+            &[
+                "clone",
+                self.upstream.to_str().unwrap(),
+                other.to_str().unwrap(),
+            ],
+        );
+        let commit = self.commit_on(&other, file);
+        common::git_in(&other, &["push", "origin", "main"]);
+        common::git_in(self.canonical(), &["fetch", "origin"]);
+        commit
+    }
+
+    fn primary_lock(&self) -> String {
+        std::fs::read_to_string(self.weave.project_dir().join("rwv.lock")).unwrap()
+    }
+}
+
+fn seat_adding_a_member(role: &str) -> Added {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let seat = weave.create("seat", None);
+    let lab = tmp.path().join("upstream");
+    std::fs::create_dir_all(&lab).unwrap();
+    let upstream = lab.join("added.git");
+    common::init_bare_repo_with_commit(&upstream);
+
+    let added = run(
+        &[
+            "member",
+            "add",
+            &common::file_url(&upstream),
+            "--role",
+            role,
+        ],
+        &seat,
+    );
+    assert!(added.status.success(), "{}", describe(&added));
+    let seat_project = seat.join("projects").join(PROJECT);
+    let manifest = std::fs::read_to_string(seat_project.join("rwv.toml")).unwrap();
+    let path = manifest
+        .lines()
+        .filter_map(|l| l.strip_prefix("[repositories.\""))
+        .filter_map(|l| l.strip_suffix("\"]"))
+        .find(|p| *p != OWNED_PATH)
+        .expect("the manifest names the added member")
+        .to_owned();
+    if !common::git_in(&seat_project, &["status", "--porcelain"]).is_empty() {
+        common::git_in(&seat_project, &["add", "-A"]);
+        common::commit_staged(&seat_project, "add the member");
+    }
+    Added {
+        _tmp: tmp,
+        weave,
+        seat,
+        upstream,
+        path,
+    }
+}
+
+/// The landing succeeded without offering a copy, `main` of the member's
+/// clone is at `at`, and the primary pins it there with its checkout on
+/// `main`.
+fn assert_landed_on_main(added: &Added, landed: &std::process::Output, at: &str) {
+    let text = describe(landed);
+    assert!(landed.status.success(), "{text}");
+    assert!(
+        !text.contains("not on declared branch") && !text.contains("cherry-pick"),
+        "the landing composes the member it adds; {text}"
+    );
+    let canonical = added.canonical();
+    assert_eq!(
+        common::git_in(&canonical, &["rev-parse", "refs/heads/main"]),
+        at,
+        "the member's declared branch moves to the landed pin; {text}"
+    );
+    assert_eq!(
+        common::checkout_ref(&canonical).as_deref(),
+        Some("main"),
+        "the primary's checkout is on the declared branch; {text}"
+    );
+    assert_eq!(common::git_in(&canonical, &["rev-parse", "HEAD"]), at);
+    let lock = added.primary_lock();
+    assert!(lock.contains(at), "main's lock pins it; lock:\n{lock}");
+}
+
+/// A seat adds an owned member whose upstream holds one commit on `main`,
+/// commits on it, and lands into the primary's `main`, which never listed it:
+/// `main` of the member's clone fast-forwards to the landed pin.
+#[test]
+fn a_member_the_feature_adds_fast_forwards_its_declared_branch_to_the_landed_pin() {
+    let added = seat_adding_a_member("owned");
+    let work = added.commit_on(&added.member(), "WORK");
+
+    let landed = run(&["land"], &added.seat);
+    assert_landed_on_main(&added, &landed, &work);
+}
+
+/// The same landing where the primary's checkout of the member stands
+/// detached: the target never listed the member, so its checkout there is no
+/// alignment of the target's to refuse, and `main`, checked out nowhere,
+/// moves as a ref.
+#[test]
+fn a_member_the_feature_adds_lands_where_the_targets_checkout_of_it_is_detached() {
+    let added = seat_adding_a_member("owned");
+    common::git_in(added.canonical(), &["checkout", "--detach"]);
+    let work = added.commit_on(&added.member(), "WORK");
+
+    let landed = run(&["land"], &added.seat);
+    assert_landed_on_main(&added, &landed, &work);
+}
+
+/// The member's upstream gained a commit the feature lacks: the member is
+/// composed onto it by the target's `history`, as a member the target lists
+/// is, and the landed pin is the composed commit.
+#[test]
+fn a_member_the_feature_adds_is_composed_onto_its_declared_branch_by_the_targets_history() {
+    let added = seat_adding_a_member("owned");
+    common::git_in(added.canonical(), &["checkout", "--detach"]);
+    let work = added.commit_on(&added.member(), "WORK");
+    let theirs = added.advance_upstream("THEIRS");
+    common::git_in(added.canonical(), &["checkout", "main"]);
+
+    let landed = run(&["land"], &added.seat);
+    let composed = common::git_in(added.canonical(), &["rev-parse", "refs/heads/main"]);
+    assert_ne!(
+        composed,
+        work,
+        "linear rebases the work; {}",
+        describe(&landed)
+    );
+    assert_eq!(
+        common::git_in(added.canonical(), &["rev-parse", &format!("{composed}^")]),
+        theirs,
+        "the work is rebased onto the upstream's commit; {}",
+        describe(&landed)
+    );
+    assert_landed_on_main(&added, &landed, &composed);
+}
+
+/// A `dependency` member the feature adds, pinned at a commit its declared
+/// branch does not reach, refuses before anything moves, as one the target
+/// lists does.
+#[test]
+fn a_dependency_the_feature_adds_off_its_declared_branch_refuses_before_anything_moves() {
+    let added = seat_adding_a_member("dependency");
+    let canonical = added.canonical();
+    common::git_in(&canonical, &["checkout", "-b", "side"]);
+    let side = added.commit_on(&canonical, "SIDE");
+    common::git_in(&canonical, &["checkout", "main"]);
+    common::git_in(added.member(), &["checkout", "--detach", &side]);
+    let seat_project = added.seat.join("projects").join(PROJECT);
+    let lock: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(seat_project.join("rwv.lock")).unwrap())
+            .unwrap();
+    let rows: Vec<(String, String, String)> = lock["repositories"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(p, e)| {
+            let version = if *p == added.path {
+                side.clone()
+            } else {
+                e["version"].as_str().unwrap().to_owned()
+            };
+            (p.clone(), e["url"].as_str().unwrap().to_owned(), version)
+        })
+        .collect();
+    let rows: Vec<(&str, &str, &str)> = rows
+        .iter()
+        .map(|(p, u, v)| (p.as_str(), u.as_str(), v.as_str()))
+        .collect();
+    common::fixture_lock(&seat_project, &rows);
+    common::git_in(&seat_project, &["add", "rwv.lock"]);
+    common::commit_staged(&seat_project, "pin the dependency off main");
+    let before = common::git_in(added.weave.project_dir(), &["rev-parse", "HEAD"]);
+
+    let landed = run(&["land"], &added.seat);
+    let text = describe(&landed);
+    assert!(!landed.status.success(), "{text}");
+    assert!(
+        text.contains("not on declared branch") && text.contains(&side[..12]),
+        "the refusal names the pin its branch does not reach; {text}"
+    );
+    assert_eq!(
+        common::git_in(added.weave.project_dir(), &["rev-parse", "HEAD"]),
+        before,
+        "nothing moves; {text}"
+    );
+}
+
+fn ok(cmd: &[&str], dir: &Path) {
+    let out = run(cmd, dir);
+    assert!(out.status.success(), "{cmd:?}: {}", describe(&out));
+}
+
+impl Added {
+    fn pin_back(&self, rev: &str) {
+        ok(&["member", "pin", &self.path, rev, "--commit"], &self.seat);
+    }
+
+    /// The seat's checkout of the member fast-forwards to the upstream's new
+    /// commit, `file`, and the seat's lock pins it there.
+    fn lock_published(&self, file: &str) -> String {
+        let commit = self.advance_upstream(file);
+        common::git_in(self.member(), &["merge", "--ff-only", "origin/main"]);
+        ok(&["lock", "--commit"], &self.seat);
+        commit
+    }
+
+    fn landed_pin(&self) -> String {
+        let lock: serde_json::Value = serde_json::from_str(&self.primary_lock()).unwrap();
+        lock["repositories"][&self.path]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn main(&self) -> String {
+        common::git_in(self.canonical(), &["rev-parse", "refs/heads/main"])
+    }
+}
+
+/// A pin moved back by name, in one step or two, off commits the upstream
+/// holds lands where it was put, and the declared branch does not move.
+#[test]
+fn a_pin_put_back_by_name_on_a_member_the_feature_adds_lands_there() {
+    let added = seat_adding_a_member("owned");
+    let base = common::git_in(added.member(), &["rev-parse", "HEAD"]);
+    added.lock_published("FIRST");
+    let tip = added.commit_on(&added._tmp.path().join("other"), "SECOND");
+    common::git_in(added._tmp.path().join("other"), &["push", "origin", "main"]);
+    common::git_in(added.member(), &["pull", "--ff-only", "origin", "main"]);
+    ok(&["lock", "--commit"], &added.seat);
+    added.pin_back("HEAD~1");
+    added.pin_back("HEAD~2");
+
+    let landed = run(&["land"], &added.seat);
+    let text = describe(&landed);
+    assert!(landed.status.success(), "{text}");
+    assert!(!text.contains("the landing records"), "{text}");
+    assert_eq!(added.landed_pin(), base, "{text}");
+    assert_eq!(
+        common::git_in(added.member(), &["rev-parse", "HEAD"]),
+        tip,
+        "the seat's checkout stays at its tip; {text}"
+    );
+}
+
+/// Work committed after the pin was put back was never locked: the landing
+/// records it, and with it the commit it is built on.
+#[test]
+fn work_made_after_a_pin_was_put_back_is_landed_with_what_it_is_built_on() {
+    let added = seat_adding_a_member("owned");
+    let published = added.lock_published("PUBLISHED");
+    added.pin_back("HEAD~1");
+    let work = added.commit_on(&added.member(), "WORK");
+    assert_eq!(
+        common::git_in(added.member(), &["rev-parse", "HEAD~1"]),
+        published
+    );
+
+    let landed = run(&["land"], &added.seat);
+    assert!(
+        describe(&landed).contains("lock behind the checkout by 2 commits"),
+        "the landing says what it records in place of the pin; {}",
+        describe(&landed)
+    );
+    assert_landed_on_main(&added, &landed, &work);
+}
+
+/// A tip the feature's lock never pinned was never put back, though a pin by
+/// name was made below it and a remote branch holds it.
+#[test]
+fn work_never_locked_is_landed_over_a_pin_by_name_though_a_remote_branch_holds_it() {
+    let added = seat_adding_a_member("owned");
+    added.commit_on(&added.member(), "FIRST");
+    let work = added.commit_on(&added.member(), "SECOND");
+    common::git_in(
+        added.member(),
+        &["push", "origin", "HEAD:refs/heads/review"],
+    );
+    added.pin_back("HEAD~1");
+
+    let landed = run(&["land"], &added.seat);
+    assert_landed_on_main(&added, &landed, &work);
+}
+
+/// The feature locked two commits of its own and put the pin back on the
+/// first: the declared branch fast-forwards to that pin, in the primary's
+/// checkout or as a ref, and an abandoned second commit stays in the seat.
+#[test]
+fn a_declared_branch_fast_forwards_to_a_pin_put_back_behind_the_checkout() {
+    for detached in [false, true] {
+        let added = seat_adding_a_member("owned");
+        if detached {
+            common::git_in(added.canonical(), &["checkout", "--detach"]);
+        }
+        let first = added.commit_on(&added.member(), "FIRST");
+        let second = added.commit_on(&added.member(), "SECOND");
+        ok(&["lock", "--commit"], &added.seat);
+        added.pin_back("HEAD~1");
+
+        let landed = run(&["land"], &added.seat);
+        assert_landed_on_main(&added, &landed, &first);
+        assert_eq!(added.landed_pin(), first);
+        assert_eq!(
+            common::git_in(added.member(), &["rev-parse", "HEAD"]),
+            second,
+            "detached {detached}: {}",
+            describe(&landed)
+        );
+    }
+}
+
+/// The declared branch gained a commit a pin put back behind the checkout
+/// lacks: composing the checkout would land what was put back, so the
+/// landing refuses before anything moves.
+#[test]
+fn a_pin_put_back_that_the_declared_branch_diverged_from_refuses_before_anything_moves() {
+    let added = seat_adding_a_member("owned");
+    let first = added.commit_on(&added.member(), "FIRST");
+    added.commit_on(&added.member(), "SECOND");
+    ok(&["lock", "--commit"], &added.seat);
+    added.pin_back("HEAD~1");
+    added.advance_upstream("THEIRS");
+    let main = added.main();
+    let before = common::git_in(added.weave.project_dir(), &["rev-parse", "HEAD"]);
+
+    let landed = run(&["land"], &added.seat);
+    let text = describe(&landed);
+    assert!(!landed.status.success(), "{text}");
+    assert!(
+        text.contains("pin not on declared branch") && text.contains(&first[..12]),
+        "{text}"
+    );
+    assert_eq!(added.main(), main, "{text}");
+    assert_eq!(
+        common::git_in(added.weave.project_dir(), &["rev-parse", "HEAD"]),
+        before,
+        "{text}"
+    );
+}
+
+/// The checkout holds the declared branch's tip only through a merge's second
+/// parent, so composing it would write a merge there: a pin put back lands
+/// without the checkout being composed.
+#[test]
+fn a_checkout_a_pin_was_put_back_behind_is_not_composed() {
+    let added = seat_adding_a_member("owned");
+    let member = added.member();
+    let start = common::git_in(&member, &["rev-parse", "HEAD"]);
+    added.commit_on(&member, "PUBLISHED");
+    common::git_in(&member, &["push", "origin", "HEAD:main"]);
+    let work = added.commit_on(&member, "WORK");
+    common::git_in(&member, &["reset", "--hard", &start]);
+    common::git_in(
+        &member,
+        &["merge", "--no-ff", "-m", "merge the work", &work],
+    );
+    let merge = common::git_in(&member, &["rev-parse", "HEAD"]);
+    ok(&["lock", "--commit"], &added.seat);
+    added.pin_back(&work);
+
+    let landed = run(&["land"], &added.seat);
+    assert_landed_on_main(&added, &landed, &work);
+    assert_eq!(
+        common::git_in(&member, &["rev-parse", "HEAD"]),
+        merge,
+        "{}",
+        describe(&landed)
+    );
+}

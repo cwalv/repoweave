@@ -270,6 +270,13 @@ impl crate::vcs::StoreOps for FakeStore {
         Ok(view)
     }
 
+    fn listed_beyond(
+        &self,
+        _held: &[crate::vcs::CommitId],
+    ) -> Result<Vec<crate::vcs::ListedCommit>, VcsError> {
+        unsupported("listed_beyond")
+    }
+
     fn move_branch(&self, m: crate::vcs::BranchMove) -> Result<crate::vcs::Effect, VcsError> {
         let crate::vcs::BranchMove::Gone(proof) = m else {
             unsupported("move_branch to a tip")
@@ -373,6 +380,14 @@ impl crate::vcs::StoreOps for FakeStore {
         _superseded: crate::vcs::Superseded,
     ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), VcsError> {
         unsupported("fetch")
+    }
+
+    fn take_tags(
+        &self,
+        _claim: &crate::fetch_claim::FetchClaim,
+        _tags: &[crate::vcs::MovedTag],
+    ) -> Result<crate::vcs::Effect, VcsError> {
+        unsupported("take_tags")
     }
 
     fn drop_unclaimed(
@@ -610,6 +625,10 @@ impl Vcs for FakeVcs {
     fn open(&self, dir: &Path) -> Result<crate::vcs::Checkout, VcsError> {
         self.enter(VcsCall::Open)?;
         Err(VcsError::not_a_checkout(dir.to_path_buf()))
+    }
+
+    fn mend_marked_bare(&self, _dir: &Path) -> Result<(), VcsError> {
+        unsupported("mend_marked_bare")
     }
 
     /// Every path is a store, holding the branches put under it; its history
@@ -908,7 +927,7 @@ mod tests {
         fn plan(
             &mut self,
             _dest: &Path,
-            _wanted: &[&TrackedFile],
+            _wanted: &[&ShareableFile],
             _placing: crate::vcs::Placing,
             _holding: &crate::vcs::Holding<'_>,
         ) {

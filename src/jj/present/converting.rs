@@ -3,13 +3,14 @@
 //! of the converted file, and `.jj` stays one the `jj` command reads.
 
 use super::filters::{self, Converter};
-use super::index;
+use super::{index, modes};
+use crate::jj::engine::tree_value;
 use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
 use futures::stream::BoxStream;
 use futures::{AsyncRead, AsyncReadExt as _, StreamExt as _};
 use gix::bstr::BStr;
-use gix::index::entry::{Stage, Stat};
+use gix::index::entry::{Mode, Stage, Stat};
 use jj_lib::backend::{
     Backend, BackendError, BackendResult, ChangeId, Commit as CommitData, CommitId, CopyHistory,
     CopyId, CopyRecord, FileId, MergedTreeValueExt as _, RelatedCopy, SigningFn, SymlinkId, Tree,
@@ -17,7 +18,7 @@ use jj_lib::backend::{
 };
 use jj_lib::commit::Commit;
 use jj_lib::conflicts;
-use jj_lib::matchers::PrefixMatcher;
+use jj_lib::matchers::{EverythingMatcher, PrefixMatcher};
 use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::merged_tree_builder::MergedTreeBuilder;
@@ -40,6 +41,8 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
+
+mod spelling;
 
 /// Who rwv's operations are by, in jj's log.
 pub(in crate::jj) const OPERATOR: &str = "rwv";
@@ -340,6 +343,9 @@ struct Below {
     store: Arc<Store>,
     now: Arc<Mutex<Option<Conversion>>>,
     ready: Arc<Mutex<Ready>>,
+    /// The paths of the tree the files hold that have no file of their own, as
+    /// the last snapshot or move left them.
+    shadowed: Arc<Mutex<BTreeSet<String>>>,
     dir: PathBuf,
 }
 
@@ -385,6 +391,7 @@ impl Below {
             store,
             now,
             ready,
+            shadowed: Arc::default(),
             dir: dir.to_owned(),
         })
     }
@@ -413,8 +420,39 @@ impl Below {
         Ok(())
     }
 
+    /// jj leaves a file's executable bit as it was where git ignores the
+    /// disk's; git still writes the commit's.
+    fn set_ignored_modes(&self, from: &MergedTree, to: &MergedTree) -> Result<(), VcsError> {
+        let git = self.git()?;
+        if !modes::are_ignored(&git) {
+            return Ok(());
+        }
+        let shadowed = lock(&self.shadowed);
+        let mut moved = from.diff(to, &EverythingMatcher);
+        while let Some(entry) = moved.next().block_on() {
+            let path = entry.path.as_internal_file_string();
+            let after = entry.values.or_failed("compare two trees")?.after;
+            let Some(TreeValue::File { executable, .. }) = after.as_normal() else {
+                continue;
+            };
+            if stands_in(&self.dir, path) && !shadowed.contains(path) {
+                modes::set(&git, &self.dir.join(path), *executable)
+                    .or_failed(&format!("write {path}"))?;
+            }
+        }
+        Ok(())
+    }
+
     fn done(&self) -> Conversion {
         lock(&self.now).take().expect("a conversion is under way")
+    }
+
+    fn in_real(&self, tree: &MergedTree) -> MergedTree {
+        MergedTree::new(
+            self.real.clone(),
+            tree.tree_ids().clone(),
+            tree.labels().clone(),
+        )
     }
 
     /// A commit of `tree` for jj's working copy, which reads nothing else of it.
@@ -583,6 +621,33 @@ impl LockedCopy {
         read.write_tree().block_on().or_failed("read the conflicts")
     }
 
+    /// `found`, a snapshot's tree, with each link that stands as a file: jj asks
+    /// the system whether links can be made, and git its settings.
+    fn read_links(&self, found: MergedTree) -> Result<MergedTree, VcsError> {
+        const WHAT: &str = "read a link";
+        let git = self.below.git()?;
+        if !modes::links_are_files(&git) {
+            return Ok(found);
+        }
+        let index = index::open(&git)?;
+        let links = index
+            .entries()
+            .iter()
+            .filter(|entry| entry.mode == Mode::SYMLINK && entry.stage() == Stage::Unconflicted);
+        let mut read = MergedTreeBuilder::new(found.clone());
+        for path in links.map(|entry| entry.path(&index).to_string()) {
+            let at = RepoPathBuf::from_internal_string(path.as_str()).or_failed(WHAT)?;
+            let held = found.path_value(&at).block_on().or_failed(WHAT)?;
+            if !matches!(held.as_normal(), Some(TreeValue::File { .. })) {
+                continue;
+            }
+            if let Some(link) = index::stored(&git, &index, &path)?.and_then(|f| tree_value(&f)) {
+                read.set_or_remove(at, Some(link));
+            }
+        }
+        read.write_tree().block_on().or_failed(WHAT)
+    }
+
     /// Convert the conflicted files jj has just written as git stores them.
     fn convert_conflicts(&self, conversion: &mut Conversion) -> Result<(), VcsError> {
         for path in &conversion.as_stored {
@@ -611,14 +676,8 @@ impl LockedCopy {
         let found = self.inner.snapshot(options).await;
         let conversion = below.done();
         let (found, stats) = found?;
-        let in_real = |tree: &MergedTree| {
-            MergedTree::new(
-                below.real.clone(),
-                tree.tree_ids().clone(),
-                tree.labels().clone(),
-            )
-        };
-        let mut tree = in_real(&found);
+        let tree = self.read_respelled(below.in_real(&found)).map_err(other)?;
+        let mut tree = self.read_links(tree).map_err(other)?;
         if !conversion.as_stored.is_empty() {
             tree = self.read_conflicts(conversion, tree).map_err(other)?;
         }
@@ -645,13 +704,15 @@ impl LockedCopy {
         };
         let below = self.below.clone();
         let to = below.holding(&commit.tree());
-        below.write(&self.at, &to.tree()).map_err(other)?;
-        let stats = self.inner.check_out(&to).await;
+        let from = self.at.clone();
+        below.write(&from, &to.tree()).map_err(other)?;
+        let stats = self.write_files(&to).await;
         let mut conversion = below.done();
         lock(&below.ready).clear();
         let stats = stats?;
         self.at = to.tree();
         self.convert_conflicts(&mut conversion).map_err(other)?;
+        below.set_ignored_modes(&from, &to.tree()).map_err(other)?;
         let_the_clock_step(&below.dir)
             .or_failed("date the files")
             .map_err(other)?;

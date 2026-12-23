@@ -8,8 +8,9 @@ use crate::git::shared::whole_state::{
 };
 use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
 use crate::jj::present::filters::Converter;
-use crate::jj::present::merges::Left;
-use crate::jj::present::{config, index, sparse, status};
+use crate::jj::present::merges::Stop;
+use crate::jj::present::names::Names;
+use crate::jj::present::{config, index, modes, sparse, status};
 use crate::jj::{commit_id, failed, gix_at, oid, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BackupWitness, CommitId, EditKind, Effect, Held, HeldWhy, LeftWhy,
@@ -317,7 +318,11 @@ pub(super) fn backup_tip(repo: &gix::Repository, name: &BackupName) -> Result<Co
 /// The files `to` holds otherwise than `from` that cannot be written: a link
 /// or a file that stays stands where one of their directories would be.
 pub(super) fn in_the_way(dir: &Path, from: &State, to: &State) -> Vec<Held> {
-    let goes = |at: &str| from.files.contains_key(at) && !to.files.contains_key(at);
+    let names = Names::new(dir, from.files.keys());
+    let goes = |at: &str| {
+        let owner = names.owner(at);
+        owner.is_some_and(|owner| !to.files.contains_key(owner))
+    };
     differing(&from.files, &to.files)
         .into_iter()
         .filter(|path| to.files.contains_key(path))
@@ -387,7 +392,7 @@ pub(super) fn write(
         };
         !(only_recorded && outside.contains(path) && !sparse::stands(dir, path))
     });
-    write_files(&repo, dir, &files, to, out)?;
+    write_files(&repo, dir, &files, (from, to), out)?;
     between();
     let stands = now(&repo)?;
     let recs = classify(&recs, &uncompared, &stands.recs, &from.recs, &to.recs, out);
@@ -415,16 +420,18 @@ fn write_files(
     repo: &gix::Repository,
     dir: &Path,
     paths: &[String],
-    to: &State,
+    (from, to): (&State, &State),
     out: &mut Wrote,
 ) -> Result<(), VcsError> {
     let (mut present, absent): (Vec<&String>, Vec<&String>) =
         paths.iter().partition(|path| to.files.contains_key(*path));
+    let stood = Names::new(dir, from.files.keys());
     for path in absent {
-        if index::cut_off_by(dir, path).is_none() {
+        if index::cut_off_by(dir, path).is_none() && !stood.is_shadowed(path) {
             remove_file(dir, path)?;
         }
     }
+    let names = Names::new(dir, to.files.keys());
     // What the attributes say of a file decides the bytes written for it.
     let is_attributes = |path: &str| path.rsplit('/').next() == Some(".gitattributes");
     present.sort_by_key(|path| !is_attributes(path));
@@ -435,6 +442,9 @@ fn write_files(
         }
         let mut converter = Converter::of_checkout(repo)?;
         for path in some {
+            if names.is_shadowed(path) {
+                continue;
+            }
             if index::cut_off_by(dir, path).is_some() {
                 out.wrote.remove(*path);
                 out.left.insert((*path).clone(), LeftWhy::ChangedSince);
@@ -447,25 +457,30 @@ fn write_files(
     Ok(())
 }
 
-/// Write the file a merge leaves at each path it stopped on.
+/// Write the file a merge leaves at each path it stopped on, those it leaves
+/// none at first: the disk may take two of its paths for one file.
 pub(in crate::jj) fn leave(
     repo: &gix::Repository,
     dir: &Path,
-    left: &BTreeMap<String, Left>,
+    stop: &Stop,
 ) -> Result<(), VcsError> {
-    if left.is_empty() {
+    if stop.left.is_empty() {
         return Ok(());
     }
-    let mut converter = Converter::of_checkout(repo)?;
-    for (path, Left { file, .. }) in left {
-        if index::cut_off_by(dir, path).is_some() {
-            continue;
+    let merged = index::entries_of_tree(repo, stop.tree)?;
+    let has_a_file = |path: &&String| stop.left.get(*path).is_none_or(|left| left.file.is_some());
+    let stopped_on = stop.stages.keys().filter(has_a_file);
+    let names = Names::new(dir, merged.keys().chain(stopped_on));
+    let here = |path: &String| index::cut_off_by(dir, path).is_none() && !names.is_shadowed(path);
+    for (path, _) in stop.left.iter().filter(|(_, left)| left.file.is_none()) {
+        if here(path) {
+            remove_file(dir, path)?;
         }
-        match file {
-            Some((mode, id)) => {
-                write_file(repo, &mut converter, &dir.join(path), path, *mode, *id)?
-            }
-            None => remove_file(dir, path)?,
+    }
+    let mut converter = Converter::of_checkout(repo)?;
+    for (path, left) in &stop.left {
+        if let Some((mode, id)) = left.file.filter(|_| here(path)) {
+            write_file(repo, &mut converter, &dir.join(path), path, mode, id)?;
         }
     }
     Ok(())
@@ -530,27 +545,5 @@ pub(super) fn write_file(
         _ => converter.to_file(path, &held)?,
     };
     crate::durable_file::replace(at, &bytes).or_failed(&what)?;
-    set_executable(repo, at, mode == Mode::FILE_EXECUTABLE).or_failed(&what)
-}
-
-#[cfg(unix)]
-fn set_executable(repo: &gix::Repository, at: &Path, wanted: bool) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    if repo.config_snapshot().boolean("core.fileMode") == Some(false) {
-        return Ok(());
-    }
-    let held = std::fs::metadata(at)?.permissions().mode();
-    let mode = match wanted {
-        true => held | (held & 0o444) >> 2,
-        false => held & !0o111,
-    };
-    match mode == held {
-        true => Ok(()),
-        false => std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)),
-    }
-}
-
-#[cfg(not(unix))]
-fn set_executable(_: &gix::Repository, _: &Path, _: bool) -> std::io::Result<()> {
-    Ok(())
+    modes::set(repo, at, mode == Mode::FILE_EXECUTABLE).or_failed(&what)
 }

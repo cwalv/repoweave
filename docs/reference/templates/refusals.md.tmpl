@@ -368,8 +368,9 @@ member remove --delete`, carries work no other clone reaches. In the primary
 weave, where the clone is the repo's only store, that is anything the store
 holds whose commits no remote-tracking branch of a remote it has reaches,
 each named: a branch, a tag, a [restore point](../explanation/destructive-operations.md),
-an operation's starting state, edits the VCS set aside, or a checked-out commit on
-no branch. Every submodule store the removal removes is asked the same,
+an operation's starting state, edits the VCS set aside, a checked-out commit on
+no branch, or a commit on no branch that the VCS lists all the same (jj: one on no
+bookmark). Every submodule store the removal removes is asked the same,
 checked out or not: each inside the clone, and each a workweave's checkout
 keeps, which `rwv workweave delete` and `rwv land --retire` remove too. What
 it holds is named with the submodule's path, or, for a store with no
@@ -384,7 +385,8 @@ never anywhere else. A restore point and a set-aside edit are the only copy by
 construction, so they count.
 
 **Exits.** Push the commits to their remote, or merge them somewhere that
-survives; take back edits set aside and commit them; then re-run `rwv member
+survives; take back edits set aside and commit them; put a commit on no branch
+on one with the VCS's own line, which the refusal prints; then re-run `rwv member
 remove --delete`. Where the project lists the repo, `rwv push` publishes its
 branches; where it no longer does (a member dropped from the lock, or a clone
 `rwv member remove --delete` names that the project does not list), `rwv push`

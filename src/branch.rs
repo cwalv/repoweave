@@ -16,6 +16,7 @@ use crate::records::{
     chain_text, BranchName, Entry, Lookup, Mode, NameError, Record, Store, View, Write, WriteError,
 };
 use crate::refusal::{refusal, RefusalKind};
+use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
     project_vcs, short_revision, vcs_for, RawRefName, RemoteHandle, ResolvedRevisionId, Upstream,
     Vcs,
@@ -1268,7 +1269,7 @@ pub fn run_rename(
             "there is no branch to rename",
         ));
     };
-    crate::diagnosis::settle_project_drift(views, &project, &dir)?;
+    crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     let old = named(vcs.as_ref(), &project, &dir, &old_text)?;
     let new = named(vcs.as_ref(), &project, &dir, &request.new)?;
     let old_raw = RawRefName::new(old.as_str());
@@ -1400,11 +1401,9 @@ pub fn run_rename(
     for repo in &mut repos {
         judge_rename_of(views, repo, &request, &old, &new, &scan, &mut report)?;
         if repo.member.is_some() {
-            if let Some(held) =
-                crate::diagnosis::drift_held(repo.vcs.as_ref(), views, &repo.label, &repo.dir)
-            {
-                report.add(held.checkout(&repo.dir).judge(repo.vcs.as_ref()));
-            }
+            let held = JudgedCheckout::here(&repo.label, &repo.dir)
+                .held_by_drift(repo.vcs.as_ref(), views)?;
+            report.extend(held.map(|held| held.judge(repo.vcs.as_ref())));
         }
     }
     report.into_result()?;
@@ -1439,6 +1438,7 @@ pub fn run_rename(
             label(&project)
         );
     }
+    crate::one_run_take::rename(vcs.as_ref(), views, &dir, old.as_str(), new.as_str())?;
     if let Some(project_repo) = repos.iter().find(|repo| repo.member.is_none()) {
         rename_in(views, project_repo, &old_raw, &new_raw)?;
     }

@@ -98,6 +98,7 @@ enum Relation {
     Unknown,
     Missing,
     Unreachable,
+    NoWorkingCopy,
 }
 
 /// The exit status `rwv status` ends with when it printed what it could
@@ -230,6 +231,7 @@ mod tests {
                 "unknown",
                 "missing",
                 "unreachable",
+                "no-working-copy",
             ] {
                 let status: StatusEnvelope = serde_json::from_str(&status_json(role, relation))
                     .unwrap_or_else(|e| {

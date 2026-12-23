@@ -2,6 +2,7 @@
 mod common;
 
 mod alignment_test;
+mod bare_ref_write_drift_test;
 mod benign_staleness_test;
 mod checkout_hold_test;
 mod clone_topology_test;
@@ -30,6 +31,7 @@ mod landing_claim_repair_test;
 mod leftover_checkout_test;
 mod lock_merge_driver_unreadable_repair_test;
 mod lock_totality_agreement_test;
+mod marked_bare_test;
 mod migrate_test;
 mod orphaned_clone_advice_test;
 mod phantom_merge_driver_test;
@@ -55,5 +57,6 @@ mod unknown_segment_clone_test;
 mod unreadable_active_project_test;
 mod unreadable_op_record_test;
 mod unreadable_owned_state_test;
+mod unreadable_status_test;
 mod untracked_collision_classification_test;
 mod working_tree_drift_test;

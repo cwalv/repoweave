@@ -4,6 +4,7 @@
 
 use crate::manifest::{LockFile, RepoPath};
 use crate::vcs::{CommitId, ContentAt, Range, Vcs, VcsError};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -100,6 +101,19 @@ impl PinHistory {
     pub(crate) fn since(mut self, source: &CommitId) -> Self {
         self.source = Some(source.clone());
         self
+    }
+
+    /// The same history, less the pins of `member` in `own`: work the source
+    /// is known to hold as its own, which another branch's lock pinned.
+    pub(crate) fn less(&self, member: &RepoPath, own: &BTreeSet<CommitId>) -> Cow<'_, Self> {
+        if own.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        let mut less = self.clone();
+        if let Some(pins) = less.pins.get_mut(member) {
+            pins.retain(|pin| !own.contains(pin));
+        }
+        Cow::Owned(less)
     }
 
     pub(crate) fn of_member(&self, member: &RepoPath) -> BTreeSet<CommitId> {

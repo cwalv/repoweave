@@ -17,7 +17,7 @@ use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = crate::git::git_command_in_test()
         .args(args)
         .current_dir(dir)
@@ -27,7 +27,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
 }
 
-fn commit_all(dir: &Path, message: &str) -> CommitId {
+pub(super) fn commit_all(dir: &Path, message: &str) -> CommitId {
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", message]);
     CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
@@ -57,20 +57,20 @@ esac
 status=$?; rm "$in"; exit $status
 "#;
 
-const ATTRIBUTES: &str =
+pub(super) const ATTRIBUTES: &str =
     "*.lfs filter=small -text\n*.crlf text eol=crlf\n*.u16 text working-tree-encoding=UTF-16\n";
 
 /// A repository whose commits `one` and `two` hold different text in a file of
 /// each kind git converts, standing on `two`.
-struct Repo {
+pub(super) struct Repo {
     tmp: tempfile::TempDir,
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     one: CommitId,
-    two: CommitId,
+    pub(super) two: CommitId,
 }
 
 impl Repo {
-    fn new(config: &[(&str, &str)], attributes: &str) -> Self {
+    pub(super) fn new(config: &[(&str, &str)], attributes: &str) -> Self {
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path().join("repo");
         std::fs::create_dir_all(tmp.path().join("kept")).unwrap();
@@ -179,7 +179,7 @@ impl Repo {
         assert_eq!(self.git_status(), "");
     }
 
-    fn users_jj(&self) -> UsersJj {
+    pub(super) fn users_jj(&self) -> UsersJj {
         let mut stack = StackedConfig::with_defaults();
         let mut layer = ConfigLayer::empty(ConfigSource::User);
         for key in ["user.name", "user.email", "operation.username"] {
@@ -209,14 +209,14 @@ fn changed(a: &MergedTree, b: &MergedTree) -> Vec<String> {
 }
 
 /// A user's own `jj` command: jj-lib as it comes, tracking every file.
-struct UsersJj {
+pub(super) struct UsersJj {
     ws: Workspace,
     repo: Arc<ReadonlyRepo>,
 }
 
 impl UsersJj {
     /// `jj st`: the files it found changed, and stored.
-    fn st(mut self) -> Vec<String> {
+    pub(super) fn st(mut self) -> Vec<String> {
         let name = self.ws.workspace_name().to_owned();
         let wc = self.repo.view().get_wc_commit_id(&name).unwrap();
         let wc = self.repo.store().get_commit(wc).unwrap();
@@ -242,6 +242,43 @@ impl UsersJj {
         found
     }
 
+    /// `jj commit`, of the files the command found just before it.
+    pub(super) fn commit(self, message: &str) -> CommitId {
+        self.rewrite_and_stand_on(message, None)
+    }
+
+    /// `jj describe <of>`, and `jj new` on what it made.
+    pub(super) fn describe(self, of: &CommitId, message: &str) -> CommitId {
+        self.rewrite_and_stand_on(message, Some(of))
+    }
+
+    fn rewrite_and_stand_on(mut self, message: &str, of: Option<&CommitId>) -> CommitId {
+        let name = self.ws.workspace_name().to_owned();
+        let store = self.repo.store().clone();
+        let of = match of {
+            Some(of) => jj_id(of),
+            None => self.repo.view().get_wc_commit_id(&name).unwrap().clone(),
+        };
+        let of = store.get_commit(&of).unwrap();
+        let mut tx = self.repo.start_transaction();
+        let made = tx.repo_mut().rewrite_commit(&of).block_on();
+        let made = made.set_description(message).write().block_on().unwrap();
+        tx.repo_mut().rebase_descendants().block_on().unwrap();
+        let wc = tx.repo_mut().check_out(name.clone(), &made);
+        let wc = wc.block_on().unwrap();
+        let top = self.ws.workspace_root().to_owned();
+        jj_lib::git::reset_head(tx.repo_mut(), &name, &top, (None, &wc))
+            .block_on()
+            .unwrap();
+        tx.repo_mut().rebase_descendants().block_on().unwrap();
+        self.repo = tx.commit("a jj command").block_on().unwrap();
+        self.ws
+            .check_out(self.repo.op_id().clone(), None, &wc)
+            .block_on()
+            .unwrap();
+        rwv_id(made.id())
+    }
+
     /// `jj new <to>`.
     fn new_on(mut self, to: &CommitId) {
         let name = self.ws.workspace_name().to_owned();
@@ -262,7 +299,7 @@ impl UsersJj {
     }
 }
 
-fn files(text: &str) -> Vec<(&'static str, Vec<u8>)> {
+pub(super) fn files(text: &str) -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("f.lfs", format!("large\n{text}\n").into_bytes()),
         ("f.crlf", format!("first\r\n{text}\r\n").into_bytes()),

@@ -13,15 +13,17 @@ use crate::manifest::{
     History, LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath, Role,
 };
 use crate::merge_upstream::Op;
+use crate::one_run_take::Standing;
 use crate::op_state::{OpVerb, SavepointKey, SyncFrom, TakeInRecord};
 use crate::parallel::OutputMode;
 use crate::project_merge::{MemberMerging, MemberStop, Order, ProjectMerge, Sides};
 use crate::records::{Mode, Record};
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
+use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
     project_vcs, vcs_for, BackupSource, CommitId, CommitSummary, ConflictOp, DerivedContentPolicy,
-    Range, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
+    Edit, Range, RawRefName, Relation, ResolvedRevisionId, Spelled, Vcs, VcsError,
 };
 use crate::verbs::meaning::Why;
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
@@ -35,6 +37,9 @@ pub struct Args {
     pub from: Option<String>,
     pub target: Option<String>,
     pub reset_to_target: Vec<RepoOperand>,
+    /// What `--taken-own` and `--taken-landed` state of the branches this one
+    /// took in for one run.
+    pub stated: crate::one_run_take::Stated,
     /// How a repo whose target records no `history` integrates, for this run.
     pub history: Option<History>,
     pub jobs: usize,
@@ -102,6 +107,9 @@ struct Sync<'a> {
     target: Option<String>,
     history: Option<History>,
     jobs: usize,
+    /// What the run was told of the branch's one-run takes, and the takes it
+    /// held as the run began; none for a `--from`, which rewrites nothing.
+    one_run: Option<crate::one_run_take::Recorded>,
 }
 
 impl Sync<'_> {
@@ -115,8 +123,65 @@ impl Sync<'_> {
         }
     }
 
+    /// The `rwv sync` this run was typed as, short of its display flags.
+    fn typed(&self, resets: &[RepoOperand]) -> Vec<String> {
+        let mut words = vec!["rwv".to_owned(), "sync".to_owned()];
+        if !self.takes_in_its_target() {
+            words.extend(["--target".to_owned(), self.source_name().to_owned()]);
+        }
+        if let Some(history) = self.history {
+            words.extend(["--history".to_owned(), history.to_string()]);
+        }
+        for repo in resets {
+            words.extend(["--reset-to-target".to_owned(), repo.to_string()]);
+        }
+        if let Some(recorded) = &self.one_run {
+            words.extend(recorded.stated.words());
+        }
+        words
+    }
+
     fn merging(&self) -> bool {
         matches!(self.from, SyncFrom::From(_))
+    }
+
+    /// The branch's one-run takes, read against `source`, the project tip the
+    /// run takes in.
+    fn takes_against(
+        &self,
+        source: &CommitId,
+    ) -> anyhow::Result<Option<crate::one_run_take::Reading>> {
+        match &self.one_run {
+            None => Ok(None),
+            Some(recorded) => crate::one_run_take::Reading::of(
+                &recorded.held,
+                &recorded.stated,
+                self.vcs.as_ref(),
+                self.views,
+                &self.dir,
+                source,
+            ),
+        }
+    }
+
+    /// The repo a record keys as `repo`, with its checkout here; none for a
+    /// member `manifest` does not list.
+    fn repo_keyed(
+        &self,
+        manifest: &Manifest,
+        repo: &str,
+    ) -> Option<(RepoKey, PathBuf, Box<dyn Vcs>)> {
+        if repo == crate::alignment::took_in_key(&RepoKey::Project, &self.project) {
+            return Some((RepoKey::Project, self.dir.clone(), project_vcs()));
+        }
+        let (path, entry) = manifest
+            .iter_entries()
+            .find(|(path, _)| path.as_str() == repo)?;
+        Some((
+            RepoKey::Member(path.clone()),
+            self.ctx.active_path().join(path.as_path()),
+            vcs_for(entry.vcs_type),
+        ))
     }
 
     /// Whether this run takes in the branch its record lands it into, the
@@ -218,6 +283,17 @@ fn replay_reports(
                  while the operation runs",
                 was.short()
             ),
+            crate::op_state::LandingReport::TakenKept {
+                repo,
+                taken,
+                was,
+                backup,
+            } => crate::one_run_take::kept_line(
+                &RepoOperand::of(repo, &owner.project),
+                taken,
+                was,
+                backup,
+            ),
             crate::op_state::LandingReport::HistoryPinAbsent {
                 repo: RepoKey::Member(member),
                 lock,
@@ -279,7 +355,7 @@ fn take(
     let dir = project_dir(ctx.active_path(), &project);
     let vcs = project_vcs();
     if let Run::Fresh(_) = run {
-        crate::diagnosis::settle_project_drift(views, &project, &dir)?;
+        crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     }
     let held = match run {
         Run::Fresh(_) => None,
@@ -335,6 +411,7 @@ fn take(
                 from,
                 history: owner.history,
                 jobs: 1,
+                one_run: take_in.one_run.clone(),
             };
             replay_reports(views, output, reported, &owner, ctx.active_path());
             act(&sync, &op, &take_in, output, reported)
@@ -414,6 +491,13 @@ fn fresh(
             "`--from` merges the branch it names whatever the setting, so `--history` has nothing to set; pass one"
         );
     }
+    if let (Some(_), Some(flag)) = (&args.from, args.stated.words().first()) {
+        crate::refuse!(
+            RefusalKind::InapplicableFlag,
+            "`--from` merges the branch it names and replays nothing, so `{flag}` has nothing to \
+             settle; state it on the `rwv sync` or `rwv land` that moves the commits"
+        );
+    }
     let from = match (&args.from, &record, &args.target) {
         (Some(from), _, None) => SyncFrom::From(from.clone()),
         (Some(_), _, Some(_)) => crate::refuse!(
@@ -454,6 +538,16 @@ fn fresh(
     if matches!(ctx.checkout, Checkout::Primary { .. }) {
         crate::shared_members::refuse_moving(views, ctx.primary_path(), &project, &|_, _| true)?;
     }
+    let one_run = match &from {
+        SyncFrom::From(_) => None,
+        SyncFrom::Target(_) => Some(crate::one_run_take::Recorded::of(
+            vcs.as_ref(),
+            views,
+            &dir,
+            &branch,
+            args.stated.clone(),
+        )?),
+    };
     let sync = Sync {
         views,
         ctx,
@@ -468,14 +562,16 @@ fn fresh(
         },
         history: args.history,
         jobs: args.jobs,
+        one_run,
     };
     refuse_taking_in_mid_operation(&sync)?;
     let planned = plan(&sync, as_mode, &args.reset_to_target)?;
 
     let source_entries = manifest_at(sync.vcs.as_ref(), &sync.dir, &planned.source);
+    let ours = Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME))?;
     let mut take_in = TakeInRecord {
         sync_from: Some(sync.from.clone()),
-        dropping: Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME))?
+        dropping: ours
             .iter_repo_paths()
             .filter(|path| {
                 source_entries
@@ -489,6 +585,10 @@ fn fresh(
             .iter()
             .map(ToString::to_string)
             .collect(),
+        one_run: sync
+            .one_run
+            .clone()
+            .filter(|recorded| !recorded.held.is_empty() || !sync.takes_in_its_target()),
         ..TakeInRecord::default()
     };
     take_in
@@ -496,6 +596,9 @@ fn fresh(
         .insert(RepoKey::Project, planned.source.clone());
     if matches!(planned.project, Act::Merge(_)) && !sync.merging() {
         take_in.merged.push(RepoKey::Project);
+    }
+    if let Act::Carry { base, .. } = &planned.project {
+        take_in.carried_from.insert(RepoKey::Project, base.clone());
     }
     for member in &planned.members {
         if let Some(source) = member.source() {
@@ -515,9 +618,16 @@ fn fresh(
     if sync.takes_in_its_target() {
         record_already_held(&sync, &planned)?;
     }
+    for into in &planned.as_own {
+        say(
+            output,
+            &crate::one_run_take::as_own_line(&sync.branch, into, sync.source_name()),
+        );
+    }
     let nothing =
         planned.project == Act::Nothing && planned.members.iter().all(|m| m.act == Act::Nothing);
     if nothing {
+        settle_takes(&sync, &take_in, &ours, output)?;
         say(
             output,
             &format!("{}: already contains {}", sync.label(), sync.source_name()),
@@ -699,6 +809,9 @@ struct Planned {
     /// integrated by a merge commit under a rebasing setting.
     merged: Option<CommitId>,
     members: Vec<Member>,
+    /// The branches this one landed into for one run whose landing the target
+    /// does not hold, where the sync replays what it landed there.
+    as_own: BTreeSet<String>,
 }
 
 fn manifest_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> Option<Manifest> {
@@ -857,7 +970,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             "sync",
             &named,
             &mut report,
-        );
+        )?;
     }
     let source_manifest = views
         .store_handle(vcs, dir)?
@@ -927,6 +1040,9 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         crate::alignment::Accounting::default(),
     )?;
     let dependents = crate::merge_upstream::dependents_of(views, vcs, dir, &sync.branch)?;
+    let takes = sync.takes_against(&source)?;
+    let mut refusing = crate::one_run_take::Refusing::default();
+    let mut as_own = BTreeSet::new();
     let mut members = Vec::new();
     let took_in = crate::alignment::read_state(vcs, views, dir)?
         .state
@@ -968,10 +1084,24 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 took_in: took_in
                     .get(path.as_str())
                     .filter(|_| sync.takes_in_its_target()),
+                takes: takes.as_ref(),
             },
+            &mut refusing,
             &mut report,
         )?;
         if let Some(member) = member {
+            if let (Some(takes), Some(head), Some(onto)) =
+                (&takes, &member.was, member.act.replays_onto())
+            {
+                as_own.extend(takes.moves_as_own(
+                    path.as_str(),
+                    member.vcs.as_ref(),
+                    views,
+                    &member.dir,
+                    head,
+                    onto,
+                )?);
+            }
             members.push(member);
         }
     }
@@ -996,7 +1126,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     };
     let project_recorded = theirs.as_ref().and_then(|m| m.history);
     let mut project_merged = None;
-    let project_act = if let Some(judged) = crate::set_history::contradicted(
+    let mut project_act = if let Some(judged) = crate::set_history::contradicted(
         project_recorded,
         sync.history,
         false,
@@ -1064,18 +1194,72 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
             }
         }
     };
+    if let (Some(takes), false) = (&takes, resets_project) {
+        let key = crate::alignment::took_in_key(&RepoKey::Project, &sync.project);
+        match takes.standing(&key, vcs, views, dir, &head, &source)? {
+            Standing::Clear => {}
+            Standing::Landed { base, .. } => {
+                let judging = Rebasing {
+                    recorded: project_recorded,
+                    one_run: sync.history,
+                    member: false,
+                    vcs,
+                    dir,
+                };
+                if let Some(base) =
+                    judging.carries(views, &project_act, &head, base, project_scoped)?
+                {
+                    project_merged = None;
+                    project_act = Act::Carry {
+                        onto: source.clone(),
+                        base,
+                    };
+                }
+            }
+            Standing::Unlanded(unlanded)
+                if project_act.replays() || matches!(project_act, Act::Follow(_)) =>
+            {
+                refusing.add(
+                    || {
+                        State::PinTakenForOneRun
+                            .of(&label)
+                            .project_repo()
+                            .checkout(dir)
+                            .bind("<m>", &label)
+                    },
+                    unlanded,
+                );
+            }
+            Standing::Unlanded(_) => {}
+        }
+    }
+    if let (Some(takes), Some(onto)) = (&takes, project_act.replays_onto()) {
+        let key = crate::alignment::took_in_key(&RepoKey::Project, &sync.project);
+        as_own.extend(takes.moves_as_own(&key, vcs, views, dir, &head, onto)?);
+    }
+    refusing.judge(
+        vcs,
+        views,
+        &crate::one_run_take::Run {
+            verb: "sync",
+            project: &sync.project,
+            project_dir: dir,
+            onto: sync.source_name(),
+            syncing: sync.typed(resets),
+            landing: None,
+        },
+        &mut report,
+    )?;
     if project_act != Act::Nothing {
         let authored =
             crate::activate::authored_paths(sync.ctx.active_path(), &sync.project, &ours);
-        let dirty: Vec<String> = views
-            .checkout(vcs, dir)
-            .map(|view| view.tracked_paths())?
-            .into_iter()
-            .filter(|path| !authored.contains(path))
-            .collect();
-        report.extend(crate::diagnosis::judge_edits(
-            vcs, views, &label, dir, dirty, None,
-        ));
+        let not_authored = |edit: &Edit| edit.is_tracked() && !authored.contains(&edit.path);
+        let held = JudgedCheckout::here(&label, dir).held_by_edits(
+            vcs,
+            views,
+            Counting::Where(&not_authored),
+        )?;
+        report.extend(held.map(|held| held.judge(vcs)));
     }
     if !resets_project && !sync.merging() {
         let receiving = [source.clone()];
@@ -1162,17 +1346,11 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         project: project_act,
         merged: project_merged,
         members,
+        as_own: match sync.takes_in_its_target() {
+            true => as_own,
+            false => BTreeSet::new(),
+        },
     })
-}
-
-trait ReportExt {
-    fn add_opt(&mut self, judged: Option<Judged>);
-}
-
-impl ReportExt for Report {
-    fn add_opt(&mut self, judged: Option<Judged>) {
-        self.extend(judged);
-    }
 }
 
 fn judge_reset_site(
@@ -1184,17 +1362,8 @@ fn judge_reset_site(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     crate::merge_upstream::judge_dependents(vcs, views, dir, branch, report)?;
-    report.add_opt(crate::diagnosis::judge_edits(
-        vcs,
-        views,
-        label,
-        dir,
-        views
-            .checkout(vcs, dir)
-            .map(|view| view.reported_paths())
-            .unwrap_or_default(),
-        None,
-    ));
+    let held = JudgedCheckout::here(label, dir).held_by_edits(vcs, views, Counting::Reported)?;
+    report.extend(held.map(|held| held.judge(vcs)));
     Ok(())
 }
 
@@ -1209,6 +1378,8 @@ struct PlanInputs<'a> {
     dependents: bool,
     /// The commit of this member the branch last took in, where recorded.
     took_in: Option<&'a CommitId>,
+    /// What the branch's one-run takes bound of its work.
+    takes: Option<&'a crate::one_run_take::Reading>,
 }
 
 /// Where a branch stands against its push branch, when they have diverged.
@@ -1374,6 +1545,7 @@ fn judge_push_branch(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_member(
     sync: &Sync<'_>,
     path: &RepoPath,
@@ -1381,6 +1553,7 @@ fn plan_member(
     dir: PathBuf,
     vcs: Box<dyn Vcs>,
     inputs: PlanInputs<'_>,
+    refusing: &mut crate::one_run_take::Refusing,
     report: &mut Report,
 ) -> anyhow::Result<Option<Member>> {
     let views = sync.views;
@@ -1523,7 +1696,12 @@ fn plan_member(
             .map(CommitSummary::from)
             .collect();
     }
-    let pins = inputs.history.of_member(path);
+    let own = match inputs.takes {
+        Some(takes) => takes.own_beside(path.as_str(), mvcs, views, &mdir, &head, &source)?,
+        None => BTreeSet::new(),
+    };
+    let history = inputs.history.less(path, &own);
+    let pins = history.of_member(path);
 
     let recorded = inputs.theirs.and_then(|m| m.history_for(path));
     let member_scoped = |state: State| {
@@ -1658,13 +1836,50 @@ fn plan_member(
             };
         }
     }
+    if let Some(takes) = inputs.takes {
+        match takes.standing(path.as_str(), mvcs, views, &mdir, &head, &source)? {
+            Standing::Clear => {}
+            Standing::Landed { base, .. } => {
+                let judging = Rebasing {
+                    recorded,
+                    one_run: sync.history,
+                    member: true,
+                    vcs: mvcs,
+                    dir: &mdir,
+                };
+                if let Some(base) =
+                    judging.carries(views, &member.act, &head, base, member_scoped)?
+                {
+                    member.merged = None;
+                    member.act = Act::Carry {
+                        onto: source.clone(),
+                        base,
+                    };
+                }
+            }
+            Standing::Unlanded(unlanded) if member.act.replays() => {
+                refusing.add(
+                    || {
+                        State::PinTakenForOneRun
+                            .of(path)
+                            .member()
+                            .checkout(&mdir)
+                            .bind("<m>", path)
+                    },
+                    unlanded,
+                );
+                return Ok(Some(member));
+            }
+            Standing::Unlanded(_) => {}
+        }
+    }
     if !took_nothing_own
         && !matches!(member.act, Act::Carry { .. })
         && (!follows || (inputs.dependents && !contained))
     {
         let judged = crate::lineage::judge_by_history(
             project_vcs().as_ref(),
-            inputs.history,
+            &history,
             path,
             mvcs,
             views,
@@ -1791,14 +2006,9 @@ fn judge_member_moves(
 ) -> anyhow::Result<()> {
     let vcs = member.vcs.as_ref();
     let dir = &member.dir;
-    report.extend(crate::diagnosis::judge_edits(
-        vcs,
-        views,
-        &member.path,
-        dir,
-        views.checkout(vcs, dir).map(|view| view.tracked_paths())?,
-        None,
-    ));
+    let held =
+        JudgedCheckout::here(&member.path, dir).held_by_edits(vcs, views, Counting::Tracked)?;
+    report.extend(held.map(|held| held.judge(vcs)));
     let branch = on.clone();
     let own = crate::path_spelling::CanonicalPath::of(dir);
     let elsewhere: Vec<PathBuf> = views
@@ -1928,7 +2138,10 @@ fn act(
     let project_merges = sync.merging()
         || take_in.merged.contains(&RepoKey::Project)
         || (!resets_project
-            && views.mid_op(vcs, &sync.dir).is_none()
+            && views
+                .checkout(vcs, &sync.dir)?
+                .stopped_in_conflict()
+                .is_none()
             && !views
                 .store_handle(vcs, &sync.dir)?
                 .history()
@@ -2009,7 +2222,18 @@ fn act(
         {
             say(output, &set_aside.line(&sync.label()));
         }
-        take_project(sync, op, &head, &source, resets_project, output, reported)?;
+        take_project(
+            sync,
+            op,
+            &head,
+            &source,
+            ProjectTaking {
+                carried_from: take_in.carried_from.get(&RepoKey::Project),
+                reset: resets_project,
+            },
+            output,
+            reported,
+        )?;
         let fix = crate::project_merge::settle_replayed_manifest(
             vcs,
             views,
@@ -2106,6 +2330,7 @@ fn act(
         .as_ref()
         .map(|owner| crate::backup::made_by(views, owner, sync.ctx.active_path()))
         .unwrap_or_default();
+    settle_takes(sync, take_in, &pre_manifest, output)?;
     crate::landing_claim::LandingClaim::release_held_by(
         sync.vcs.as_ref(),
         views,
@@ -2349,10 +2574,15 @@ fn take_member(
         }
         return Ok(source.clone());
     }
-    if views
-        .store_handle(vcs, dir)?
-        .history()
-        .is_ancestor(src.id(), head.id())?
+    let carrying = match carried_from {
+        Some(base) => yet_to_carry(vcs, views, dir, head.id(), base, source)?,
+        None => false,
+    };
+    if !carrying
+        && views
+            .store_handle(vcs, dir)?
+            .history()
+            .is_ancestor(src.id(), head.id())?
     {
         return Ok(head.id().clone());
     }
@@ -2368,14 +2598,14 @@ fn take_member(
             .history()
             .is_ancestor(head.id(), src.id())?
     {
-        let pins = PinHistory::of(
-            views,
-            sync.vcs.as_ref(),
-            &sync.dir,
-            take_in_tip(op)?.as_ref().unwrap_or(source),
-        )
-        .map(|h| h.of_member(path))
-        .unwrap_or_default();
+        let taking_in = take_in_tip(op)?.unwrap_or_else(|| source.clone());
+        let own = match sync.takes_against(&taking_in)? {
+            Some(takes) => takes.own_beside(path.as_str(), vcs, views, dir, head.id(), source)?,
+            None => BTreeSet::new(),
+        };
+        let pins = PinHistory::of(views, sync.vcs.as_ref(), &sync.dir, &taking_in)
+            .map(|h| h.less(path, &own).of_member(path))
+            .unwrap_or_default();
         follows =
             crate::lineage::new_work(vcs, views, dir, head.id(), Some(source), &pins)?.is_empty();
         if !follows {
@@ -2455,39 +2685,17 @@ fn take_member(
         return Ok(source.clone());
     }
     if follows {
-        crate::op_state::journal_rebasing(
+        return follow(
+            views,
             workspace,
-            crate::op_state::Rebasing {
-                repo: RepoKey::Member(path.clone()),
-                branch: branch.as_str().to_owned(),
-                base: head.id().clone(),
-                from: head.id().clone(),
-                onto: source.clone(),
-            },
-        )?;
-        let kept = views.store_write(vcs, dir, |store, _| {
-            store.keep(&BackupSource::Branch(branch.clone()), head.id(), None)
-        })?;
-        views.bring_to(
-            vcs,
+            path,
             dir,
-            crate::vcs::BringTo::Advance {
-                to: src.id().clone(),
-                warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
-            },
-            None,
-        )?;
-        crate::test_pause::point("sync-member-followed");
-        say(
+            vcs,
+            &branch,
+            head.id(),
+            source,
             output,
-            &format!(
-                "{path}: has no new work, so it follows {} (was {}, kept in restore point {})",
-                source.short(),
-                head.id().short(),
-                kept.backup().name
-            ),
         );
-        return Ok(source.clone());
     }
     let step = crate::op_state::journal_rebasing(
         workspace,
@@ -2527,6 +2735,55 @@ fn take_member(
     Ok(tip)
 }
 
+/// Move the member, which holds no work of its own at `head`, to `source`,
+/// keeping the tip it leaves.
+#[allow(clippy::too_many_arguments)]
+fn follow(
+    views: &crate::views::Views,
+    workspace: &Path,
+    path: &RepoPath,
+    dir: &Path,
+    vcs: &dyn Vcs,
+    branch: &RawRefName,
+    head: &CommitId,
+    source: &CommitId,
+    output: OutputMode,
+) -> anyhow::Result<CommitId> {
+    crate::op_state::journal_rebasing(
+        workspace,
+        crate::op_state::Rebasing {
+            repo: RepoKey::Member(path.clone()),
+            branch: branch.as_str().to_owned(),
+            base: head.clone(),
+            from: head.clone(),
+            onto: source.clone(),
+        },
+    )?;
+    let kept = views.store_write(vcs, dir, |store, _| {
+        store.keep(&BackupSource::Branch(branch.clone()), head, None)
+    })?;
+    views.bring_to(
+        vcs,
+        dir,
+        crate::vcs::BringTo::Advance {
+            to: source.clone(),
+            warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
+        },
+        None,
+    )?;
+    crate::test_pause::point("sync-member-followed");
+    say(
+        output,
+        &format!(
+            "{path}: has no new work, so it follows {} (was {}, kept in restore point {})",
+            source.short(),
+            head.short(),
+            kept.backup().name
+        ),
+    );
+    Ok(source.clone())
+}
+
 /// Replay the member's own commits, those beyond `base`, onto `source`, as
 /// the journaled step a stop resumes and abort undoes.
 #[allow(clippy::too_many_arguments)]
@@ -2551,6 +2808,22 @@ fn carry(
     };
     let branch = RawRefName::new(attached.to_string());
     let head = views.head(vcs, dir)?;
+    let stated_landed = keep_what_it_took(
+        sync,
+        &RepoKey::Member(path.clone()),
+        dir,
+        vcs,
+        &branch,
+        head.id(),
+        source,
+        output,
+        reported,
+    )?;
+    if base == head.id() {
+        return follow(
+            views, workspace, path, dir, vcs, &branch, base, source, output,
+        );
+    }
     let own = views
         .store_handle(vcs, dir)?
         .history()
@@ -2581,11 +2854,12 @@ fn carry(
     say(
         output,
         &format!(
-            "{path}: its base {} is not on {} ({}), which was rewritten under it; carrying its \
-             {own} own commit(s) beyond that base onto {}",
+            "{path}: its base {} is not on {} ({}){}; carrying its {own} own commit(s) beyond that \
+             base onto {}",
             base.short(),
             sync.source_name(),
             source.short(),
+            rewritten_under_it(stated_landed),
             source.short()
         ),
     );
@@ -2738,15 +3012,26 @@ fn sync_entry(sync: &Sync<'_>, path: &RepoPath) -> anyhow::Result<RepoEntry> {
         .with_context(|| format!("{path} is no member of the project"))
 }
 
+/// How the project branch takes its source in: the base its own commits are
+/// carried from, or a reset.
+struct ProjectTaking<'a> {
+    carried_from: Option<&'a CommitId>,
+    reset: bool,
+}
+
 fn take_project(
     sync: &Sync<'_>,
     op: &Op,
     head: &CommitId,
     source: &CommitId,
-    reset: bool,
+    taking: ProjectTaking<'_>,
     output: OutputMode,
     reported: &mut Reported,
 ) -> anyhow::Result<()> {
+    let ProjectTaking {
+        carried_from,
+        reset,
+    } = taking;
     let views = sync.views;
     let vcs = sync.vcs.as_ref();
     let dir = &sync.dir;
@@ -2822,7 +3107,27 @@ fn take_project(
         }
         return Ok(());
     }
-    let took = project_took_in(sync, head, source)?;
+    let mut stated_landed = false;
+    let took = match carried_from {
+        Some(base) if yet_to_carry(vcs, views, dir, head, base, source)? => {
+            stated_landed = keep_what_it_took(
+                sync,
+                &RepoKey::Project,
+                dir,
+                vcs,
+                &branch,
+                head,
+                source,
+                output,
+                reported,
+            )?;
+            Some(match base == head {
+                true => ProjectTook::Follow,
+                false => ProjectTook::Carry(base.clone()),
+            })
+        }
+        _ => project_took_in(sync, head, source)?,
+    };
     if let Some(ProjectTook::Follow) = took {
         let kept = views.store_write(vcs, dir, |store, _| {
             store.keep(&BackupSource::Branch(branch.clone()), here.id(), None)
@@ -2839,9 +3144,12 @@ fn take_project(
         say(
             output,
             &format!(
-                "{label}: holds nothing beyond what it took in from {}, which was rewritten \
-                 since: moved '{branch}' to {}, keeping {} in restore point {}",
-                sync.source_name(),
+                "{label}: holds nothing beyond what it took in{}: moved '{branch}' to {}, keeping \
+                 {} in restore point {}",
+                match stated_landed {
+                    true => String::new(),
+                    false => format!(" from {}, which was rewritten since", sync.source_name()),
+                },
                 source.short(),
                 head.short(),
                 kept.backup().name
@@ -2849,10 +3157,11 @@ fn take_project(
         );
         return Ok(());
     }
-    if views
-        .store_handle(vcs, dir)?
-        .history()
-        .is_ancestor(src.id(), here.id())?
+    if took.is_none()
+        && views
+            .store_handle(vcs, dir)?
+            .history()
+            .is_ancestor(src.id(), here.id())?
     {
         return Ok(());
     }
@@ -2906,11 +3215,12 @@ fn take_project(
         say(
             output,
             &format!(
-                "{label}: what it took in, {}, is not on {} ({}), which was rewritten under it; \
-                 carrying its own commits beyond it",
+                "{label}: what it took in, {}, is not on {} ({}){}; carrying its own commits beyond \
+                 it",
                 base.short(),
                 sync.source_name(),
-                source.short()
+                source.short(),
+                rewritten_under_it(stated_landed)
             ),
         );
     }
@@ -3023,6 +3333,268 @@ fn project_took_in(
     Ok(history
         .is_ancestor(&took_in, head)?
         .then_some(ProjectTook::Carry(took_in)))
+}
+
+impl Act {
+    /// Whether it writes the branch's commits anew onto the source.
+    fn replays(&self) -> bool {
+        self.replays_onto().is_some()
+    }
+
+    /// The commit a replay writes anew onto, and the base it carries from
+    /// where it has one; `None` where it replays nothing.
+    fn replays_onto(&self) -> Option<(&CommitId, Option<&CommitId>)> {
+        match self {
+            Act::Rebase(onto) => Some((onto, None)),
+            Act::Carry { onto, base } => Some((onto, Some(base))),
+            _ => None,
+        }
+    }
+}
+
+/// The setting one repo's work is integrated under.
+struct Rebasing<'a> {
+    recorded: Option<History>,
+    one_run: Option<History>,
+    member: bool,
+    vcs: &'a dyn Vcs,
+    dir: &'a Path,
+}
+
+impl Rebasing<'_> {
+    /// The base above which `head`'s own commits are carried, `taken` being
+    /// the newest commit it took in for one run of a branch that landed in the
+    /// source since: `taken`, or the base `act` carries from where that is
+    /// newer. None where `act` stands: the branch moves to the source whole,
+    /// its setting merges, or its own commits hold a merge, which a rebase
+    /// would flatten.
+    fn carries(
+        &self,
+        views: &crate::views::Views,
+        act: &Act,
+        head: &CommitId,
+        taken: CommitId,
+        scoped: impl Fn(State) -> Judging,
+    ) -> anyhow::Result<Option<CommitId>> {
+        if matches!(act, Act::Follow(_) | Act::FastForward(_) | Act::Reset(_)) {
+            return Ok(None);
+        }
+        let base = match act {
+            Act::Carry { base, .. } => crate::lineage::base_of(
+                self.vcs,
+                views,
+                self.dir,
+                head,
+                &[taken.clone(), base.clone()],
+            )?
+            .unwrap_or(taken),
+            _ => taken,
+        };
+        let history = crate::set_history::governing(
+            self.recorded,
+            self.one_run,
+            self.member,
+            scoped,
+            self.vcs,
+            views,
+        )
+        .map_err(crate::set_history::Unsettled::refused)?;
+        let merge = crate::set_history::merge_in_range(self.vcs, views, self.dir, head, &base)?;
+        let (how, _) = crate::set_history::integration(history, merge);
+        Ok((how == Integration::Rebase).then_some(base))
+    }
+}
+
+/// Whether the repo at `dir`, at `head`, still holds the commit `base` its
+/// own commits are carried from, off `source`'s lineage: the carry onto
+/// `source` is yet to be made.
+fn yet_to_carry(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    head: &CommitId,
+    base: &CommitId,
+    source: &CommitId,
+) -> anyhow::Result<bool> {
+    let store = views.store_handle(vcs, dir)?;
+    let history = store.history();
+    Ok(history.is_ancestor(base, head)? && !history.is_ancestor(base, source)?)
+}
+
+fn rewritten_under_it(stated_landed: bool) -> &'static str {
+    match stated_landed {
+        true => "",
+        false => ", which was rewritten under it",
+    }
+}
+
+/// Keep `head`, which a carry of `repo`'s own commits onto `source` is about
+/// to leave, as a restore point of its own where it holds commits of a branch
+/// `--taken-landed` stated landed, and say so: no rebased commit holds those.
+/// Returns whether it does.
+#[allow(clippy::too_many_arguments)]
+fn keep_what_it_took(
+    sync: &Sync<'_>,
+    repo: &RepoKey,
+    dir: &Path,
+    vcs: &dyn Vcs,
+    branch: &RawRefName,
+    head: &CommitId,
+    source: &CommitId,
+    output: OutputMode,
+    reported: &mut Reported,
+) -> anyhow::Result<bool> {
+    let Some(recorded) = &sync.one_run else {
+        return Ok(false);
+    };
+    let views = sync.views;
+    let key = crate::alignment::took_in_key(repo, &sync.project);
+    let left = recorded.left_behind_as_landed(&key, vcs, views, dir, head, source)?;
+    if left.is_empty() {
+        return Ok(false);
+    }
+    let kept = views.store_write(vcs, dir, |store, _| {
+        store.keep(&BackupSource::Branch(branch.clone()), head, None)
+    })?;
+    let backup = kept.backup().name.as_str();
+    for taken in left {
+        say(
+            output,
+            &crate::one_run_take::kept_line(
+                &RepoOperand::of(repo, &sync.project),
+                &taken,
+                head,
+                backup,
+            ),
+        );
+        reported
+            .reports
+            .push(crate::op_state::LandingReport::TakenKept {
+                repo: repo.clone(),
+                taken,
+                was: head.clone(),
+                backup: backup.to_owned(),
+            });
+    }
+    Ok(true)
+}
+
+/// Settle the branch's one-run takes once the run has taken its branch in:
+/// record what a one-run `--target` took; let go each take stated of, and,
+/// where the run took in its record's target, what it took in of a branch
+/// whose landing that target holds, whose old commits it has carried past or
+/// merged with what landed, and each commit that bounds no repo's work: the
+/// repo's branch no longer reaches it, or the target's tip holds it. What the
+/// run's replays made of a commit any branch landed into another for one run
+/// is recorded first.
+fn settle_takes(
+    sync: &Sync<'_>,
+    take_in: &TakeInRecord,
+    manifest: &Manifest,
+    output: OutputMode,
+) -> anyhow::Result<()> {
+    let vcs = sync.vcs.as_ref();
+    let views = sync.views;
+    let root = sync.ctx.active_path();
+    if let Some(owner) = crate::op_state::read_owner(root)? {
+        crate::one_run_take::follow(vcs, views, &sync.dir, &owner, root)?;
+    }
+    let Some(recorded) = &sync.one_run else {
+        return Ok(());
+    };
+    let stated = &recorded.stated;
+    let mut settling = crate::one_run_take::Settling {
+        let_go: stated.landed.iter().cloned().collect(),
+        ..crate::one_run_take::Settling::default()
+    };
+    let source = take_in
+        .upstream_tips
+        .get(&RepoKey::Project)
+        .context("the sync recorded no tip of the branch it takes in")?;
+    let takes = crate::one_run_take::held_by(vcs, views, &sync.dir, &sync.branch)?;
+    let mut landed = BTreeSet::new();
+    if sync.takes_in_its_target() {
+        landed = crate::one_run_take::landed_on(&takes, vcs, views, &sync.dir, source)?;
+    } else {
+        let tips = take_in.upstream_tips.iter();
+        let tips = tips
+            .map(|(key, tip)| {
+                let key = crate::alignment::took_in_key(key, &sync.project);
+                (key, tip.clone())
+            })
+            .collect();
+        settling.took = Some((
+            sync.source_name().to_owned(),
+            crate::one_run_take::Took {
+                tips,
+                bases: bases_taken(sync, take_in, manifest)?,
+            },
+        ));
+    }
+    settling.now = crate::one_run_take::Bounds::changed(&takes, &landed, &stated.own, |repo| {
+        stood(sync, take_in, manifest, repo)
+    })?;
+    crate::one_run_take::settle(vcs, views, &sync.dir, &sync.branch, settling)?;
+    for line in recorded.settled_lines(sync.source_name()) {
+        say(output, &line);
+    }
+    Ok(())
+}
+
+/// The base of each member's commit a one-run `--target` took in, by the pins
+/// the history of the branch's own target holds: what the other branch holds
+/// of that target, and none of its work.
+fn bases_taken(
+    sync: &Sync<'_>,
+    take_in: &TakeInRecord,
+    manifest: &Manifest,
+) -> anyhow::Result<BTreeMap<String, CommitId>> {
+    let views = sync.views;
+    let vcs = sync.vcs.as_ref();
+    let mut bases = BTreeMap::new();
+    let target = crate::alignment::recorded_target(vcs, views, &sync.dir, &sync.branch)?;
+    let Some(target) = target else {
+        return Ok(bases);
+    };
+    let store = views.store(vcs, &sync.dir)?;
+    let Some(target) = store.resolved_tip(&crate::vcs::RawRefName::new(&target)) else {
+        return Ok(bases);
+    };
+    let pins = PinHistory::of(views, vcs, &sync.dir, target.id())?;
+    for (key, tip) in &take_in.upstream_tips {
+        let RepoKey::Member(path) = key else { continue };
+        let Some((_, dir, vcs)) = sync.repo_keyed(manifest, path.as_str()) else {
+            continue;
+        };
+        let (present, _) =
+            crate::lineage::split_present(vcs.as_ref(), views, &dir, &pins.of_member(path));
+        if let Some(base) = crate::lineage::base_of(vcs.as_ref(), views, &dir, tip, &present)? {
+            bases.insert(path.to_string(), base);
+        }
+    }
+    Ok(bases)
+}
+
+/// Where the repo a take keys as `repo` stands once the run is done.
+fn stood(
+    sync: &Sync<'_>,
+    take_in: &TakeInRecord,
+    manifest: &Manifest,
+    repo: &str,
+) -> anyhow::Result<crate::one_run_take::Stood> {
+    use crate::one_run_take::Stood;
+    let Some((key, dir, vcs)) = sync.repo_keyed(manifest, repo) else {
+        return Ok(Stood::Unlisted);
+    };
+    let Ok(head) = sync.views.head(vcs.as_ref(), &dir) else {
+        return Ok(Stood::Unread);
+    };
+    let target = take_in.upstream_tips.get(&key);
+    Ok(Stood::At {
+        store: sync.views.store_handle(vcs.as_ref(), &dir)?,
+        head: head.id().clone(),
+        target: target.filter(|_| sync.takes_in_its_target()).cloned(),
+    })
 }
 
 /// Pin each replayed project commit at what the member rebases made of the
@@ -3428,6 +4000,14 @@ pub(crate) fn reset_offer(
         .id()
         .clone();
     let views = &crate::views::Views::new();
+    let one_run = crate::one_run_take::Recorded::of(
+        vcs.as_ref(),
+        views,
+        &dir,
+        &branch,
+        crate::one_run_take::Stated::default(),
+    )
+    .ok()?;
     let sync = Sync {
         views,
         ctx,
@@ -3439,6 +4019,7 @@ pub(crate) fn reset_offer(
         target: Some(target.to_string()),
         history: None,
         jobs: 1,
+        one_run: Some(one_run),
     };
     let runs = plan(&sync, Some(as_mode), &[RepoOperand::Member(path.clone())]).is_ok();
     Some(ResetOffer {

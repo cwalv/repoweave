@@ -3,6 +3,7 @@
 //! HEAD of every worktree standing on a branch it moves, so branches are moved
 //! here and jj is told they already moved.
 
+use crate::git::shared::{brought_to_by, logged_newest_first};
 use crate::jj::{commit_id, failed, gix_at, oid, OrFailed};
 use crate::vcs::{CommitId, On, RawRefName, VcsError, Why};
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
@@ -276,11 +277,8 @@ fn log_lines(git_dir: &Path) -> Vec<String> {
 /// move made in the checkout appends to it and a move of its branch made
 /// elsewhere does not.
 pub(in crate::jj) fn last_brought_to(git_dir: &Path) -> Option<CommitId> {
-    log_lines(git_dir)
-        .iter()
-        .rev()
-        .filter_map(|line| CommitId::parse(line.split(' ').nth(1)?).ok())
-        .find(|id| !id.as_str().bytes().all(|b| b == b'0'))
+    let attached = head_text(git_dir).is_ok_and(|head| symbolic(&head).is_some());
+    brought_to_by(logged_newest_first(&head_log(git_dir)), attached)
 }
 
 /// What HEAD's log says of its last move other than by a commit.

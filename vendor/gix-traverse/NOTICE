@@ -1,0 +1,18 @@
+gix-traverse 0.64.0
+Copyright the gitoxide authors: Sebastian Thiel and contributors
+https://github.com/GitoxideLabs/gitoxide
+
+Licensed under either of the Apache License, Version 2.0 (LICENSE-APACHE) and
+the MIT license (LICENSE-MIT), at your option.
+
+This copy was changed by the repoweave authors in 2026. It is the crate as
+published on crates.io, with these differences:
+
+- src/commit/simple.rs: `compute_hidden_frontier()`, and its one call, are those
+  of gix-traverse 0.65.0. The published 0.64.0 can stop before it has marked all
+  that a hidden tip reaches where commits have the same time, and then lists
+  what is hidden. 0.65.0 asks a commit-graph whether all of it has generation
+  numbers, which gix-commitgraph 0.42 can't answer; here none is taken to.
+- Cargo.toml: an empty `[workspace]` table keeps the crate out of any workspace
+  it stands in.
+- NOTICE: this file.
