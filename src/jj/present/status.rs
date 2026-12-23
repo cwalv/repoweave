@@ -320,6 +320,7 @@ pub(in crate::jj) fn uncompared(
             }
             Some(e) if e.flags.contains(Flags::ASSUME_VALID) => out.assumed.push(path.clone()),
             Some(_) => {}
+            None if !sparse::stands(top, path) => {}
             None => {
                 let at = stack
                     .at_entry(path.as_str(), None)
