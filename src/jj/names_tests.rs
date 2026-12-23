@@ -339,6 +339,41 @@ fn a_file_the_disk_spells_otherwise_is_no_deletion() {
 }
 
 #[test]
+fn a_sparse_checkout_holds_a_file_the_disk_spells_otherwise_and_none_outside_its_set() {
+    let repo = Repo::new(&[
+        &[("dir/in", "1"), ("foo", "1"), ("keep", "k"), ("out/x", "1")],
+        &[("dir/in", "1"), ("foo", "1"), ("keep", "l"), ("out/x", "2")],
+        &[("dir/in", "2"), ("foo", "2"), ("keep", "l"), ("out/x", "2")],
+        &[("dir/in", "2"), ("Foo", "2"), ("keep", "l"), ("out/X", "2")],
+    ]);
+    git(
+        &repo.dir,
+        &["sparse-checkout", "set", "--no-cone", "/*", "!/out/"],
+    );
+    let [dir, foo] = match repo.folds {
+        true => ["Dir/in", "Foo"],
+        false => ["dir/in", "foo"],
+    };
+    if repo.folds {
+        repo.respell("dir", "Dir");
+        repo.respell("foo", "Foo");
+    }
+    let stands = |n: usize, files: Tree, outside: &str| {
+        repo.holds(files);
+        repo.is_clean(n);
+        let marks = git(&repo.dir, &["ls-files", "-t", "out"]);
+        assert_eq!(marks, format!("S {outside}"));
+    };
+    stands(0, &[(dir, "1"), (foo, "1"), ("keep", "k")], "out/x");
+    repo.advance(1).unwrap();
+    stands(1, &[(dir, "1"), (foo, "1"), ("keep", "l")], "out/x");
+    repo.advance(2).unwrap();
+    stands(2, &[(dir, "2"), ("foo", "2"), ("keep", "l")], "out/x");
+    repo.advance(3).unwrap();
+    stands(3, &[(dir, "2"), ("Foo", "2"), ("keep", "l")], "out/X");
+}
+
+#[test]
 fn an_edit_of_a_file_the_disk_spells_otherwise_is_carried_and_never_overwritten() {
     let repo = Repo::new(&[
         &[("foo", "1"), ("keep", "k")],

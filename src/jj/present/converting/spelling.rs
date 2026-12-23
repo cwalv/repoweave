@@ -4,12 +4,13 @@
 //! takes that one away.
 
 use super::{lock, Below, LockedCopy};
+use crate::jj::engine::tree_value;
 use crate::jj::present::index;
 use crate::jj::present::names::{occupied, Ignored, Names};
 use crate::jj::OrFailed;
 use crate::vcs::VcsError;
 use futures::StreamExt as _;
-use jj_lib::backend::{CopyId, FileId, SymlinkId, TreeValue};
+use jj_lib::backend::TreeValue;
 use jj_lib::commit::Commit;
 use jj_lib::matchers::EverythingMatcher;
 use jj_lib::merge::Merge;
@@ -50,19 +51,6 @@ fn gained(from: &MergedTree, to: &MergedTree) -> Result<Vec<String>, VcsError> {
         }
     }
     Ok(found)
-}
-
-fn value_of((mode, id): (gix::index::entry::Mode, gix::ObjectId)) -> Option<TreeValue> {
-    use gix::index::entry::Mode;
-    match mode {
-        Mode::FILE | Mode::FILE_EXECUTABLE => Some(TreeValue::File {
-            id: FileId::from_bytes(id.as_bytes()),
-            executable: mode == Mode::FILE_EXECUTABLE,
-            copy_id: CopyId::placeholder(),
-        }),
-        Mode::SYMLINK => Some(TreeValue::Symlink(SymlinkId::from_bytes(id.as_bytes()))),
-        _ => None,
-    }
 }
 
 fn paths_of(tree: &MergedTree) -> Result<Vec<String>, VcsError> {
@@ -139,7 +127,7 @@ impl LockedCopy {
             let at = in_jj(&path)?;
             let before = was.path_value(&at).block_on().or_failed("read a tree")?;
             let value = match owner == path && before.is_resolved() {
-                true => index::stored(&git, &index, &path)?.and_then(value_of),
+                true => index::stored(&git, &index, &path)?.and_then(|file| tree_value(&file)),
                 false => None,
             };
             read.set_or_remove_merge(at, value.map_or(before, Merge::normal))
@@ -233,7 +221,7 @@ impl Below {
                 .block_on()
                 .or_failed("read a tree")?;
             let is_the_same = index::stored(&git, &index, path)?
-                .and_then(value_of)
+                .and_then(|file| tree_value(&file))
                 .is_some_and(|stands| Merge::normal(stands) == wanted);
             let mut give_way = true;
             for file in &strangers {

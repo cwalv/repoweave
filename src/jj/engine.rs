@@ -1181,7 +1181,9 @@ fn index_entry(value: &TreeValue) -> Option<(gix::index::entry::Mode, gix::Objec
     })
 }
 
-fn tree_value((mode, id): &(gix::index::entry::Mode, gix::ObjectId)) -> Option<TreeValue> {
+pub(super) fn tree_value(
+    (mode, id): &(gix::index::entry::Mode, gix::ObjectId),
+) -> Option<TreeValue> {
     use gix::index::entry::Mode;
     let file = |executable| TreeValue::File {
         id: FileId::from_bytes(id.as_bytes()),
