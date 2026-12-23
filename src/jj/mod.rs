@@ -53,16 +53,6 @@ pub(crate) fn jj_vcs() -> Box<dyn Vcs> {
     Box::new(JjVcs)
 }
 
-/// What a method this spike left out answers, so a test that reaches it names
-/// it.
-pub(super) fn not_built(what: &str) -> VcsError {
-    VcsError::Failed {
-        what: format!("not built in the jj spike: {what}"),
-        detail: String::new(),
-        ran: false,
-    }
-}
-
 pub(super) fn failed(what: impl std::fmt::Display, why: impl std::fmt::Display) -> VcsError {
     VcsError::Failed {
         what: what.to_string(),

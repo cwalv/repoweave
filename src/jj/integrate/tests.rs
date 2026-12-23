@@ -538,3 +538,13 @@ fn abort_takes_back_the_copies_a_stop_left_on_the_branch() {
     assert_eq!(id(d, "main"), f.start);
     clean(d);
 }
+
+#[test]
+fn a_copy_whose_merge_driver_fails_stops_as_a_conflict() {
+    let f = Fixture::new();
+    let k = key();
+    git(f.dir(), &["config", "merge.broken.driver", "exit 1"]);
+    let attributes = f.dir().join(".git/info/attributes");
+    std::fs::write(attributes, "* merge=broken\n").unwrap();
+    stopped(&f, &k);
+}

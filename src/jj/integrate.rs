@@ -252,14 +252,15 @@ pub(super) enum Side {
 }
 
 /// `merged` with each path both sides changed, and that names one of rwv's
-/// drivers, resolved to one side: jj runs no merge driver.
+/// drivers, resolved to one side: jj runs no merge driver. Where a driver git's
+/// config names fails, git leaves a conflict, and the text says how it failed.
 pub(super) fn resolve_derived(
     session: &Session,
     merged: MergedTree,
     (base, ours, theirs): (&MergedTree, &MergedTree, &MergedTree),
     declared_in: &CommitId,
     side_kept: impl Fn(&str) -> Option<Side>,
-) -> Result<MergedTree, VcsError> {
+) -> Result<(MergedTree, String), VcsError> {
     let git = &session.git;
     let ids = (
         engine::tree_id(base),
@@ -267,7 +268,7 @@ pub(super) fn resolve_derived(
         engine::tree_id(theirs),
     );
     let (Some(base_id), Some(ours_id), Some(theirs_id)) = ids else {
-        return Ok(merged);
+        return Ok((merged, String::new()));
     };
     let b = index::entries_of_tree(git, base_id)?;
     let mut o = index::entries_of_tree(git, ours_id)?;
@@ -280,8 +281,8 @@ pub(super) fn resolve_derived(
         .into_iter()
         .filter_map(|(path, driver)| Some((path, side_kept(&driver)?)))
         .collect();
-    let merged = match merged.has_conflict() {
-        false => merged,
+    let (merged, said) = match merged.has_conflict() {
+        false => (merged, String::new()),
         true => {
             // gix runs the drivers git's config names, rwv's own among them: a
             // path settled here goes to it changed on the kept side alone.
@@ -296,9 +297,10 @@ pub(super) fn resolve_derived(
                 };
             }
             let (o, t) = (index::write_tree(git, &o)?, index::write_tree(git, &t)?);
-            match super::present::merges::clean_as_git(git, base_id, o, t)? {
-                Some(tree) => engine::tree_at(session, tree),
-                None => merged,
+            match super::present::merges::clean_as_git(git, base_id, o, t) {
+                Ok(Some(tree)) => (engine::tree_at(session, tree), String::new()),
+                Ok(None) => (merged, String::new()),
+                Err(e) => (merged, format!("{e:#}")),
             }
         }
     };
@@ -314,7 +316,8 @@ pub(super) fn resolve_derived(
             .set_or_remove_merge(path, value)
             .or_failed("resolve a path")?;
     }
-    builder.write_tree().block_on().or_failed("write a tree")
+    let tree = builder.write_tree().block_on().or_failed("write a tree")?;
+    Ok((tree, said))
 }
 
 /// `theirs` merged into `ours`, conflicts recorded.
@@ -349,6 +352,7 @@ pub(super) fn merged_tree(
         ours,
         |driver| kept_side(derived, theirs, driver),
     )
+    .map(|(tree, _)| tree)
 }
 
 fn effect(state: &State, tip: &CommitId) -> Effect {
@@ -563,7 +567,7 @@ fn replay(
         ]))
         .block_on()
         .or_failed("replay a commit")?;
-        let tree = resolve_derived(
+        let (tree, _) = resolve_derived(
             &session,
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),
@@ -1025,7 +1029,7 @@ fn copy(
         .block_on()
         .or_failed("copy a commit")?;
         let held = *conclude == Conclude::ByCore;
-        let tree = resolve_derived(
+        let (tree, _) = resolve_derived(
             &session,
             tree,
             (&below.tree(), &dest.tree(), &old.tree()),

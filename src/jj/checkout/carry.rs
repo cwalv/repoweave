@@ -107,28 +107,14 @@ pub(super) fn merge_onto(
     ]))
     .block_on()
     .or_failed("carry the edits")?;
-    let resolved = resolve_derived(
+    let (merged, beside) = resolve_derived(
         session,
-        merged.clone(),
+        merged,
         (&base, &ours, &theirs),
         declared_in,
         |driver| (driver == DERIVED_CONTENT_DRIVER_NAME).then_some(Side::Ours),
-    );
-    let (merged, beside) = match resolved {
-        Ok(resolved) => (resolved, String::new()),
-        // A merge driver of the operator's that failed, which git leaves as a conflict.
-        Err(said) if merged.has_conflict() => (merged, format!("{said:#}")),
-        Err(e) => return Err(e),
-    };
-    let (mut files, mut conflicts) = engine::split(git, &merged, session.repo.as_ref())?;
-    let unmerged = conflicts.keys().cloned().collect();
-    for (path, driver) in paths_with_driver(session, declared_in, unmerged)? {
-        if driver == DERIVED_CONTENT_DRIVER_NAME {
-            if let Some([_, Some(ours), _]) = conflicts.remove(&path) {
-                files.insert(path, ours);
-            }
-        }
-    }
+    )?;
+    let (mut files, conflicts) = engine::split(git, &merged, session.repo.as_ref())?;
     let mut stages = BTreeMap::new();
     let mut conflict_types = BTreeMap::new();
     for (path, sides) in conflicts {

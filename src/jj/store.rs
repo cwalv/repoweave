@@ -737,14 +737,7 @@ impl StoreOps for JjStore {
         &self,
         names: &[crate::vcs::BackupName],
     ) -> Result<Vec<crate::vcs::BackupGuard>, VcsError> {
-        Ok(names
-            .iter()
-            .map(|name| crate::vcs::BackupGuard {
-                name: name.clone(),
-                held: None,
-                sole_home: false,
-            })
-            .collect())
+        super::checkout::backups::guard(&gix_at(&self.common_dir)?, names)
     }
 
     fn file_savepoints(

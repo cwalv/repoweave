@@ -1,6 +1,7 @@
 use super::carry::{self, Onward};
 use super::unfinished::{Then, WholeWrite};
 use super::whole;
+use crate::cli::consent::DroppingKeptVersionsConsent;
 use crate::git::shared::carry_plan::CarryDone;
 use crate::git::shared::BackupRef;
 use crate::git::{git_command_in_test, GitVcs};
@@ -9,10 +10,10 @@ use crate::jj::present::head;
 use crate::jj::{gix_at, JjVcs};
 use crate::op_state::OpId;
 use crate::vcs::{
-    BackupName, BackupRead, BackupReading, BackupRestore, BackupVersion, BringTo, Brought,
-    Checkout, CommitId, ConflictKind, EditsOutcome, EditsPolicy, HeldWhy, Hold, LeftWhy, On,
-    Outcome, RawRefName, RecordKey, RecordRelease, RestorePointMark, Resumed, Standing, Vcs,
-    VcsError, Version, Why,
+    BackupKept, BackupName, BackupRead, BackupReading, BackupRestore, BackupVersion, BackupWitness,
+    BringTo, Brought, Checkout, CommitId, ConflictKind, DestroyProof, EditsOutcome, EditsPolicy,
+    HeldWhy, Hold, LeftWhy, On, Outcome, RawRefName, RecordKey, RecordRelease, RestorePointMark,
+    Resumed, Standing, Vcs, VcsError, Version, Why,
 };
 use std::path::{Path, PathBuf};
 
@@ -767,6 +768,29 @@ fn a_restore_point_a_stopped_checkout_names_is_not_dropped() {
 }
 
 #[test]
+fn a_set_aside_is_dropped_only_by_consent_and_never_while_a_checkout_names_it() {
+    let f = Fixture::new();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| put_file(other, "a", "a moved\n"));
+    let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
+    let drop_named = |consent| {
+        let checkout = f.open();
+        let store = checkout.store();
+        let kept = store.view().unwrap().kept.backups;
+        let backup = kept.into_iter().find(|b| b.name == name).unwrap();
+        let witness = BackupWitness::listed(store.id().clone(), backup);
+        DestroyProof::named_backup(&JjVcs, &f.seat, witness, consent).unwrap()
+    };
+    let consent = || Some(DroppingKeptVersionsConsent::granted());
+
+    assert_eq!(drop_named(None).unwrap_err(), BackupKept::SoleHome);
+    assert!(drop_named(consent()).is_ok());
+    f.restore(&name, BackupRestore::Whole);
+    let refused = drop_named(consent()).unwrap_err();
+    assert!(matches!(refused, BackupKept::Held(by) if by.by == f.seat));
+}
+
+#[test]
 fn a_restore_leaves_a_path_changed_since_it_kept_what_stood() {
     let f = Fixture::new();
     let repo = gix_at(&f.seat).unwrap();
@@ -829,11 +853,9 @@ fn a_carry_over_a_path_git_does_not_compare_is_held_before_it_writes() {
 fn a_merge_driver_that_fails_leaves_a_conflict_and_what_was_said_of_it() {
     let f = Fixture::new();
     put_file(&f.seat, "a", "a edited\n");
-    git(&f.seat, &["config", "merge.broken.driver", "exit 129"]);
-    f.move_with(|other| {
-        put_file(other, "a", "a moved\n");
-        put_file(other, ".gitattributes", "a merge=broken\n");
-    });
+    git(&f.seat, &["config", "merge.broken.driver", "exit 1"]);
+    put_file(&f.seat, ".git/info/attributes", "a merge=broken\n");
+    f.move_with(|other| put_file(other, "a", "a moved\n"));
     let brought = f.carry();
     let EditsOutcome::Carried { carries, .. } = &brought.edits else {
         panic!("{:?}", brought.edits)
