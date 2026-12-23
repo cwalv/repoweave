@@ -26,7 +26,7 @@ It is the sole copy of mutable op state. Cleared on success, precondition
 refusal, and after `rwv abort`; preserved on phase failure so `--continue` and
 `rwv abort` can resume.
 
-Schema v9. One number names one shape in every tagged release: no tag ships
+Schema v11. One number names one shape in every tagged release: no tag ships
 a number another tag shipped with a different shape (releases up to 0.25.0
 wrote no `schema` at all, which every reader refuses). Between two tags the
 number moves once, at the first shape change after the earlier tag, and each
@@ -84,7 +84,7 @@ Declared as `WireOwnerRecord`, the flat shape `OwnerRecord` is written as.
 
 | Field | Description |
 |---|---|
-| `schema` | The record schema, `9`. A record carrying another, or none, is refused as `unreadable-op-record` |
+| `schema` | The record schema, `11`. A record carrying another, or none, is refused as `unreadable-op-record` |
 | `release` | The rwv release that wrote the record |
 | `id` | Unique operation identifier (nanosecond wall-clock string). Shared with savepoint refs and lease files |
 | `verb` | Which top-level verb started this op: `sync`, `land`, `pull`, `update-remote`, `cherry-pick`, `member-move` or `adopt` |
