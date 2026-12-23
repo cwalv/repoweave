@@ -5,8 +5,6 @@
 mod by_git;
 mod capture;
 mod checkout;
-#[cfg(test)]
-mod convert_tests;
 #[cfg(all(test, unix))]
 mod converting_tests;
 mod engine;

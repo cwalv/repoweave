@@ -2,6 +2,7 @@
 
 use super::engine::{Session, Settle};
 use super::integrate::{self, At, Fresh};
+use super::present::filters::Converter;
 use super::present::head::RefMove;
 use super::present::{head, hooks, index, status, stops};
 use super::{gix_at, records, OrFailed};
@@ -1026,14 +1027,15 @@ impl CheckoutOps for JjCheckout {
                 continue;
             }
             let file = self.dir.join(path);
-            if std::fs::read(&file).ok().as_deref() != Some(*captured) {
+            let elsewhere = index::cut_off_by(&self.dir, &name).is_some();
+            if elsewhere || std::fs::read(&file).ok().as_deref() != Some(*captured) {
                 outcomes.push(DiscardOutcome::ChangedSinceCapture);
                 continue;
             }
             match committed.get(&name) {
-                Some((_, id)) => {
-                    let bytes = index::text(&repo, *id)?;
-                    crate::durable_file::replace(&file, &bytes).or_failed("put a file back")?;
+                Some((mode, id)) => {
+                    let mut converter = Converter::of_checkout(&repo)?;
+                    whole::write_file(&repo, &mut converter, &file, &name, *mode, *id)?;
                 }
                 None => std::fs::remove_file(&file).or_failed("remove a file")?,
             }

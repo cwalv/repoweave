@@ -144,7 +144,6 @@ impl Session {
     /// and take in what git did since jj last looked.
     pub(super) fn open(dir: &Path) -> Result<Self, VcsError> {
         let git = gix_at(dir)?;
-        config::refuse_files_jj_stores_otherwise(&git, dir)?;
         let settings = settings(&git)?;
         let home = home_of(&git)?;
         let name = workspace_name(&git);

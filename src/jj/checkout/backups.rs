@@ -358,6 +358,7 @@ impl JjCheckout {
         let now = whole::now(&repo)?;
         let to = self.restored_state(&view, what, &held, &now)?;
         let mut held_off = conflicted_refused(what, &now, &to);
+        whole::refuse_unhonoured(&repo, &now, &to)?;
         held_off.extend(whole::in_the_way(&self.dir, &now, &to));
         if !held_off.is_empty() {
             return Err(self.refused(Why::EditsHeld(held_off), &view));

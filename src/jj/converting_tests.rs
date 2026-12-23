@@ -457,6 +457,62 @@ fn what_a_users_own_jj_stored_or_wrote_unconverted_is_repaired_once() {
     assert_eq!(repo.read("f.crlf"), as_stored);
 }
 
+/// `dir` moved out of the checkout with a link in its place, as an operator
+/// puts a directory on another disk; `e` in it holds `bytes`.
+fn link_away(repo: &Repo, bytes: &[u8]) -> PathBuf {
+    let outside = repo.tmp.path().join("outside");
+    std::fs::rename(repo.dir.join("dir"), &outside).unwrap();
+    std::fs::write(outside.join("e"), bytes).unwrap();
+    std::os::unix::fs::symlink(&outside, repo.dir.join("dir")).unwrap();
+    outside.join("e")
+}
+
+fn with_a_directory(attribute: &str) -> (Repo, CommitId) {
+    let repo = Repo::new(&[], &format!("{ATTRIBUTES}dir/e {attribute}\n"));
+    std::fs::create_dir(repo.dir.join("dir")).unwrap();
+    std::fs::write(repo.dir.join("dir").join("e"), utf16("kept\n")).unwrap();
+    let three = commit_all(&repo.dir, "three");
+    (repo, three)
+}
+
+#[test]
+fn a_repair_writes_nothing_through_a_linked_directory() {
+    let (repo, three) = with_a_directory("text working-tree-encoding=UTF-16");
+    repo.go(&repo.one);
+    repo.users_jj().new_on(&three);
+    assert_eq!(repo.read("dir/e"), b"kept\n");
+    let outside = link_away(&repo, b"kept\n");
+
+    Session::open(&repo.dir).unwrap();
+
+    assert_eq!(std::fs::read(outside).unwrap(), b"kept\n");
+    assert_eq!(repo.git_status(), " D dir/e\n?? dir");
+}
+
+#[test]
+fn a_file_behind_a_linked_directory_reads_as_deleted() {
+    let (repo, three) = with_a_directory("text working-tree-encoding=UTF-16");
+    let kept = utf16("kept\n");
+    let outside = link_away(&repo, &kept);
+
+    let gix = super::gix_at(&repo.dir).unwrap();
+    let edits = super::present::status::edits(&gix, Some(&three), false).unwrap();
+    let found: Vec<_> = edits
+        .iter()
+        .map(|e| (e.path.as_str(), e.kind.clone()))
+        .collect();
+
+    assert_eq!(
+        found,
+        [
+            ("dir/e", crate::vcs::EditKind::Removed),
+            ("dir", crate::vcs::EditKind::Untracked)
+        ]
+    );
+    assert_eq!(repo.git_status(), " D dir/e\n?? dir");
+    assert_eq!(std::fs::read(outside).unwrap(), kept);
+}
+
 /// Another process that opens a session on `dir`, held at a pause point.
 #[cfg(feature = "test-pause")]
 struct Opening {

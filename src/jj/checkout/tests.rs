@@ -12,9 +12,9 @@ use crate::jj::{gix_at, JjVcs};
 use crate::op_state::OpId;
 use crate::vcs::{
     BackupKept, BackupName, BackupRead, BackupReading, BackupRestore, BackupVersion, BackupWitness,
-    BringTo, Brought, Checkout, CommitId, ConflictKind, DestroyProof, EditsOutcome, EditsPolicy,
-    HeldWhy, Hold, LeftWhy, On, Outcome, RawRefName, RecordKey, RecordRelease, RestorePointMark,
-    Resumed, Standing, Vcs, VcsError, Version, Why,
+    BringTo, Brought, Checkout, CommitId, ConflictKind, DestroyProof, DiscardOutcome, EditsOutcome,
+    EditsPolicy, HeldWhy, Hold, LeftWhy, On, Outcome, RawRefName, RecordKey, RecordRelease,
+    RestorePointMark, Resumed, Standing, Vcs, VcsError, Version, Why,
 };
 use std::path::{Path, PathBuf};
 
@@ -886,6 +886,117 @@ fn files_are_written_as_the_checkouts_own_attributes_say() {
     f.carry();
     assert_eq!(text(&f.seat, "crlf").as_deref(), Some("one\r\ntwo\r\n"));
     assert_eq!(f.status(), " M c");
+}
+
+const CONVERTED: &str = "crlf text eol=crlf\nwide text working-tree-encoding=UTF-16LE-BOM\n";
+
+fn converted(line: &str) -> [(&'static str, Vec<u8>); 2] {
+    let wide = format!("\u{feff}h\u{e9}\n{line}\n");
+    [
+        ("crlf", format!("one\r\n{line}\r\n").into_bytes()),
+        (
+            "wide",
+            wide.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        ),
+    ]
+}
+
+fn put_converted(dir: &Path, line: &str) {
+    for (path, bytes) in converted(line) {
+        std::fs::write(dir.join(path), bytes).unwrap();
+    }
+}
+
+fn assert_converted(dir: &Path, line: &str) {
+    for (path, bytes) in converted(line) {
+        let stands = std::fs::read(dir.join(path)).unwrap();
+        let [stands, wanted] = [stands, bytes].map(|b| b.escape_ascii().to_string());
+        assert_eq!(stands, wanted, "{path}");
+    }
+}
+
+/// A seat whose branch holds the two converted files, with `base` in each.
+fn converting() -> Fixture {
+    let mut f = Fixture::new();
+    put_file(&f.seat, ".gitattributes", CONVERTED);
+    put_converted(&f.seat, "base");
+    git(&f.seat, &["add", "."]);
+    git(&f.seat, &["commit", "-qm", "converted"]);
+    git(&f.other, &["checkout", "-q", "--detach", "main"]);
+    f.from = f.tip();
+    f
+}
+
+#[test]
+fn a_carry_and_a_restore_write_converted_files_as_git_does() {
+    let f = converting();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| put_converted(other, "moved"));
+    f.carry();
+    assert_converted(&f.seat, "moved");
+    assert_eq!(f.status(), " M c");
+
+    let f = converting();
+    put_converted(&f.seat, "edited");
+    f.move_with(|other| put_converted(other, "moved"));
+    let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
+    assert_converted(&f.seat, "moved");
+    assert_eq!(f.status(), "");
+    let restored = f.restore(&name, every(Version::Working, false, false));
+    assert!(restored.left.is_empty(), "{:?}", restored.left);
+    assert_converted(&f.seat, "edited");
+    assert_eq!(f.status(), " M crlf\n M wide");
+}
+
+#[test]
+fn a_carry_of_a_file_rwv_cannot_convert_is_refused_by_name_and_writes_nothing() {
+    let f = Fixture::new();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| {
+        put_file(other, "a", "a moved\n");
+        put_file(
+            other,
+            ".gitattributes",
+            "latin working-tree-encoding=ISO-8859-1\n",
+        );
+        std::fs::write(other.join("latin"), b"h\xe9\n").unwrap();
+    });
+    let before = f.status();
+    let refused = format!("{:#}", f.onto_tip(EditsPolicy::Carry).unwrap_err());
+    assert!(refused.contains("latin"), "{refused}");
+    assert!(
+        refused.contains("working-tree-encoding=ISO-8859-1"),
+        "{refused}"
+    );
+    assert_eq!(f.status(), before);
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a one\na two\n"));
+    assert!(f.open().view().unwrap().interrupted.is_none());
+}
+
+#[test]
+fn a_discarded_change_puts_a_converted_file_back_as_git_writes_it() {
+    let f = converting();
+    put_converted(&f.seat, "generated");
+    let captured = converted("generated");
+    let changes = captured
+        .each_ref()
+        .map(|(path, bytes)| (Path::new(path), &bytes[..]));
+    let (outcomes, _) = f.open().discard_captured(&changes).unwrap();
+    assert_eq!(outcomes, [DiscardOutcome::Discarded; 2]);
+    assert_converted(&f.seat, "base");
+    assert_eq!(f.status(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discard_reads_and_writes_nothing_through_a_linked_directory() {
+    let f = Fixture::new();
+    let away = LinkedAway::of(&f);
+    let captured = b"dir/e one\ndir/e two\n";
+    let changes = [(Path::new("dir/e"), &captured[..])];
+    let (outcomes, _) = f.open().discard_captured(&changes).unwrap();
+    assert_eq!(outcomes, [DiscardOutcome::ChangedSinceCapture]);
+    away.assert_untouched(&f, "discard");
 }
 
 #[test]

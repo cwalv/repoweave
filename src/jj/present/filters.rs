@@ -69,17 +69,20 @@ impl<'r> Converter<'r> {
         from: &MergedTree,
         to: &MergedTree,
     ) -> Result<Self, VcsError> {
-        let attribute_files = |tree: &MergedTree| -> Result<index::Entries, VcsError> {
-            let mut files = files_of(git, tree)?;
-            files.retain(|path, _| path.rsplit('/').next() == Some(".gitattributes"));
-            Ok(files)
-        };
-        let files = attribute_files(to)?;
-        let one_goes = attribute_files(from)?
-            .keys()
-            .any(|path| !files.contains_key(path));
+        Self::of_files(git, &files_of(git, from)?, &files_of(git, to)?)
+    }
+
+    /// [`Converter::of_tree`], of the files of each.
+    pub(in crate::jj) fn of_files(
+        git: &gix::Repository,
+        from: &index::Entries,
+        to: &index::Entries,
+    ) -> Result<Self, VcsError> {
+        let says = |path: &str| path.rsplit('/').next() == Some(".gitattributes");
+        let files = to.iter().filter(|(path, _)| says(path));
+        let one_goes = from.keys().any(|path| says(path) && !to.contains_key(path));
         let mut state = gix::index::State::new(git.object_hash());
-        for (path, (mode, id)) in &files {
+        for (path, (mode, id)) in files {
             state.dangerously_push_entry(
                 Stat::default(),
                 *id,
@@ -165,6 +168,11 @@ impl<'r> Converter<'r> {
             line_ends,
             ident,
         })
+    }
+
+    /// Refuse `path` where an attribute converts it as nothing here does.
+    pub(in crate::jj) fn refuse_unhonoured(&mut self, path: &str) -> Result<(), VcsError> {
+        self.honoured(path).map(drop)
     }
 
     fn honoured(&mut self, path: &str) -> Result<Attributes, VcsError> {
@@ -374,8 +382,9 @@ impl<'r> Converter<'r> {
     ) -> Result<Option<bool>, VcsError> {
         let top = self.git.workdir().expect("a checkout has files");
         let at = top.join(path);
-        let Ok(meta) = at.symlink_metadata() else {
-            return Ok(Some(true));
+        let meta = match at.symlink_metadata() {
+            Ok(meta) if index::cut_off_by(top, path).is_none() => meta,
+            _ => return Ok(Some(true)),
         };
         if !meta.is_file() {
             return Ok(Some(meta.is_dir()));

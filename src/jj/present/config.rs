@@ -1,15 +1,9 @@
 //! Git's settings where a jj-lib caller has to carry them over itself: who
-//! commits, line endings, and what jj cannot honour and so must refuse.
+//! commits, and how a commit is signed.
 
-use super::index;
 use crate::jj::failed;
 use crate::vcs::VcsError;
-use gix::bstr::BStr;
-use gix::index::entry::Mode;
-use gix::worktree::stack::state::attributes::Source;
 use std::path::Path;
-
-const NO_EOL_CONVERSION: &str = "none";
 
 /// Who a commit or a log entry is made by, and when.
 #[derive(Debug, Clone)]
@@ -61,16 +55,6 @@ pub(in crate::jj) fn signature(repo: &gix::Repository) -> Who {
     })
 }
 
-/// jj's one line-ending setting, from git's `core.autocrlf`.
-pub(in crate::jj) fn eol_conversion(repo: &gix::Repository) -> &'static str {
-    let config = repo.config_snapshot();
-    match config.string("core.autocrlf").as_deref() {
-        Some(v) if v.eq_ignore_ascii_case(b"input") => "input",
-        _ if config.boolean("core.autocrlf") == Some(true) => "input-output",
-        _ => NO_EOL_CONVERSION,
-    }
-}
-
 /// jj's signing settings, from git's: nothing where git signs no commit.
 pub(in crate::jj) fn signing(repo: &gix::Repository) -> Vec<(&'static str, String)> {
     let config = repo.config_snapshot();
@@ -98,87 +82,6 @@ pub(in crate::jj) fn signing(repo: &gix::Repository) -> Vec<(&'static str, Strin
     set.extend(read("user.signingKey").map(|key| ("signing.key", key)));
     set.extend(program.map(|program| (program_key, program)));
     set
-}
-
-/// Refuse to open a checkout holding a file jj would store otherwise than git
-/// does.
-pub(in crate::jj) fn refuse_files_jj_stores_otherwise(
-    repo: &gix::Repository,
-    checkout: &Path,
-) -> Result<(), VcsError> {
-    let index = index::open(repo)?;
-    let files = || {
-        index
-            .entries()
-            .iter()
-            .filter(|entry| matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE))
-            .map(|entry| entry.path(&index))
-    };
-    let refused = |why: String| {
-        failed(
-            format!("open {} on the jj engine", checkout.display()),
-            format!("{why}; the git engine handles it"),
-        )
-    };
-    let conversion = eol_conversion(repo);
-    if let Some(path) = files().next().filter(|_| conversion != NO_EOL_CONVERSION) {
-        return Err(refused(format!(
-            "core.autocrlf is set, and jj would not convert {path} as git does"
-        )));
-    }
-    match first_unhonoured(repo, &index, Source::WorktreeThenIdMapping, files())? {
-        Some((path, set)) => Err(refused(format!(
-            "{path} has the attribute {set}, which jj does not apply"
-        ))),
-        None => Ok(()),
-    }
-}
-
-/// The first of `paths` an attribute has git convert as jj does not, and that
-/// attribute.
-fn first_unhonoured<'a>(
-    repo: &gix::Repository,
-    index: &gix::index::State,
-    source: Source,
-    paths: impl Iterator<Item = &'a BStr>,
-) -> Result<Option<(String, String)>, VcsError> {
-    let mut stack = repo
-        .attributes_only(index, source)
-        .map_err(|e| failed("read attributes", anyhow::Error::from(e)))?;
-    let mut found = stack.selected_attribute_matches([
-        "filter",
-        "text",
-        "eol",
-        "working-tree-encoding",
-        "ident",
-    ]);
-    for path in paths {
-        let at = stack
-            .at_entry(path, None)
-            .map_err(|e| failed("read attributes", e))?;
-        if !at.matching_attributes(&mut found) {
-            continue;
-        }
-        if let Some(set) = found
-            .iter_selected()
-            .find(|m| honoured_by_jj(m.assignment).is_none())
-        {
-            return Ok(Some((path.to_string(), set.assignment.to_string())));
-        }
-    }
-    Ok(None)
-}
-
-fn honoured_by_jj(set: gix::attrs::AssignmentRef<'_>) -> Option<()> {
-    use gix::attrs::StateRef;
-    match (set.name.as_str(), set.state) {
-        (_, StateRef::Unspecified) => Some(()),
-        ("text", StateRef::Unset | StateRef::Value(_)) => Some(()),
-        ("text", StateRef::Set) => Some(()),
-        ("filter" | "ident", StateRef::Unset) => Some(()),
-        ("eol", StateRef::Value(v)) if v.as_bstr() == "lf" => Some(()),
-        _ => None,
-    }
 }
 
 /// Drop the settings git keeps for a branch that is gone, from the store's

@@ -3,13 +3,13 @@
 //! of the converted file, and `.jj` stays one the `jj` command reads.
 
 use super::filters::{self, Converter};
-use super::index;
+use super::{index, sparse};
 use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
 use futures::stream::BoxStream;
 use futures::{AsyncRead, AsyncReadExt as _, StreamExt as _};
 use gix::bstr::BStr;
-use gix::index::entry::{Flags, Stage, Stat};
+use gix::index::entry::{Stage, Stat};
 use jj_lib::backend::{
     Backend, BackendError, BackendResult, ChangeId, Commit as CommitData, CommitId, CopyHistory,
     CopyId, CopyRecord, FileId, MergedTreeValueExt as _, RelatedCopy, SigningFn, SymlinkId, Tree,
@@ -401,7 +401,7 @@ impl Below {
             converter: Converter::of_tree(&git, from, to)?,
             as_stored: files_in_conflict(to)
                 .into_iter()
-                .chain(outside_the_sparse_set(&git, &self.dir)?)
+                .chain(sparse::absent(&git)?)
                 .collect(),
         });
         Ok(())
@@ -437,15 +437,11 @@ fn files_in_conflict(tree: &MergedTree) -> BTreeSet<String> {
         .block_on()
 }
 
-fn outside_the_sparse_set(git: &gix::Repository, dir: &Path) -> Result<Vec<String>, VcsError> {
-    let state = index::open(git)?;
-    Ok(state
-        .entries()
-        .iter()
-        .filter(|e| e.flags.contains(Flags::SKIP_WORKTREE))
-        .map(|e| e.path(&state).to_string())
-        .filter(|path| dir.join(path).symlink_metadata().is_err())
-        .collect())
+/// Whether a file stands at `path` in the checkout `top` itself: one behind a
+/// link above it is another directory's.
+fn stands_in(top: &Path, path: &str) -> bool {
+    let stands = top.join(path).symlink_metadata();
+    stands.is_ok_and(|meta| meta.is_file()) && index::cut_off_by(top, path).is_none()
 }
 
 impl WorkingCopyFactory for Factory {
@@ -541,7 +537,7 @@ impl LockedCopy {
             let before = was.path_value(&at).block_on().or_failed(&what)?;
             let as_on_disk = found.path_value(&at).block_on().or_failed(&what)?;
             let file = self.below.dir.join(path);
-            let stands = file.symlink_metadata().is_ok_and(|m| m.is_file());
+            let stands = stands_in(&self.below.dir, path);
             let shown = conflicts::try_materialize_file_conflict_value(
                 &self.below.real,
                 &at,
@@ -594,7 +590,7 @@ impl LockedCopy {
     fn convert_conflicts(&self, conversion: &mut Conversion) -> Result<(), VcsError> {
         for path in &conversion.as_stored {
             let file = self.below.dir.join(path);
-            let stands = file.symlink_metadata().is_ok_and(|m| m.is_file());
+            let stands = stands_in(&self.below.dir, path);
             if stands && conversion.converter.rewrites(path)? {
                 let what = format!("write the conflict in {path}");
                 let shown = std::fs::read(&file).or_failed(&what)?;
@@ -784,7 +780,7 @@ pub(in crate::jj) fn prepare(
         std::fs::remove_dir_all(&dir).or_failed("drop what a killed move left")?;
     }
     let mut converter = Converter::of_tree(&git, from, to)?;
-    let outside = outside_the_sparse_set(&git, &below.dir)?;
+    let outside = sparse::absent(&git)?;
     let mut moved = from.diff(to, &EverythingMatcher);
     while let Some(entry) = moved.next().block_on() {
         let path = entry.path.as_internal_file_string().to_owned();
@@ -835,8 +831,7 @@ pub(in crate::jj) fn heal(ws: &mut Workspace, dir: &Path) -> Result<bool, VcsErr
     let mut rewritten = Vec::new();
     for (path, (_, id)) in filters::files_of(&git, &tree)? {
         let at = dir.join(&path);
-        let stands = at.symlink_metadata().is_ok_and(|m| m.is_file());
-        if !stands || !converter.rewrites(&path)? {
+        if !stands_in(dir, &path) || !converter.rewrites(&path)? {
             continue;
         }
         let what = format!("write {path} as git does");
