@@ -5,13 +5,12 @@ use super::engine::{home_of, workspace_name, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{config, stops};
-use super::{commit_id, failed, gix_at, integrate, records, refit, OrFailed};
+use super::{by_git, commit_id, failed, gix_at, integrate, records, refit, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::Vcs as _;
 use crate::vcs::{
     BackupSource, BackupWitness, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect,
     History, Kept, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName, Registered,
@@ -51,10 +50,10 @@ pub(super) fn open(at: &Path) -> Result<Store, VcsError> {
     of(&gix_at(at)?)
 }
 
-fn on_commit(on: &crate::vcs::Birth<'_>) -> CommitId {
+fn start_of<'a>(on: &'a crate::vcs::Birth<'_>) -> &'a crate::vcs::ResolvedRevisionId {
     match on {
-        crate::vcs::Birth::Detached(at) => at.id().clone(),
-        crate::vcs::Birth::OnBranch(found) => found.start().id().clone(),
+        crate::vcs::Birth::Detached(at) => at,
+        crate::vcs::Birth::OnBranch(found) => found.start(),
     }
 }
 
@@ -366,11 +365,6 @@ impl JjStore {
             .map_or_else(|| self.common_dir.clone(), Path::to_path_buf))
     }
 
-    /// The store as git's backend reads it, which runs the network.
-    fn git(&self) -> Result<Store, VcsError> {
-        shared::GitVcs.open_store(&self.run_in()?)
-    }
-
     /// Bring what git did to the store's refs into jj's view, where jj has a
     /// checkout to keep it in.
     fn take_in_git_refs(&self) -> Result<(), VcsError> {
@@ -627,7 +621,7 @@ impl StoreOps for JjStore {
     }
 
     fn push(&self, p: Publish) -> Result<Effect, VcsError> {
-        let pushed = self.git()?.push(p)?;
+        let pushed = by_git::push(&self.run_in()?, p)?;
         match self.take_in_git_refs() {
             Ok(()) => Ok(pushed),
             Err(cause) => Err(VcsError::after_write(&self.common_dir, pushed, cause)),
@@ -734,21 +728,19 @@ impl StoreOps for JjStore {
         records::drop_savepoints(&self.id, &self.common_dir, key, which)
     }
 
-    /// The network is git's: jj-lib runs `git fetch` as this does.
     fn fetch(
         &self,
-        _claim: &crate::fetch_claim::FetchClaim,
+        claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[RemoteHandle]>,
         superseded: crate::vcs::Superseded,
     ) -> Result<(crate::vcs::PruningFetch, Effect), VcsError> {
-        let home = home_of(&gix_at(&self.common_dir)?)?;
-        shared::fetch_pruning(&home, only, superseded)
+        by_git::fetch(&self.run_in()?, claim, only, superseded)
     }
 
     fn take_from(&self, from: &dyn StoreOps, tips: &[CommitId]) -> Result<(), VcsError> {
         match from.id() == &self.id || tips.is_empty() {
             true => Ok(()),
-            false => self.git()?.take_from(from, tips),
+            false => by_git::take_commits(&self.run_in()?, from, tips),
         }
     }
 
@@ -791,7 +783,7 @@ impl StoreOps for JjStore {
 
     fn nested(&self) -> Option<&dyn crate::vcs::NestedCheckouts> {
         self.nested
-            .get_or_init(|| shared::GitVcs.open_store(&self.common_dir).ok())
+            .get_or_init(|| by_git::submodules_of(&self.common_dir))
             .as_ref()?
             .nested()
     }
@@ -888,20 +880,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         _key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Born, VcsError> {
         use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
-        let mut session = self.session()?;
-        let made = std::process::Command::new("git")
-            .args(["worktree", "add", "--quiet", "--no-checkout", "--detach"])
-            .arg(dir)
-            .arg(on_commit(&on).as_str())
-            .current_dir(&self.common_dir)
-            .output()
-            .or_failed("make a git worktree")?;
-        if !made.status.success() {
-            return Err(failed(
-                "make a git worktree",
-                String::from_utf8_lossy(&made.stderr),
-            ));
-        }
+        by_git::register_a_checkout(&self.common_dir, dir, start_of(&on))?;
         let (to, moves, origin) = match on {
             Birth::Detached(at) => (
                 On::Detached {
@@ -933,7 +912,8 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 from: None,
                 to: m.to.clone(),
             });
-        session.move_refs("rwv: make a branch", &moves, &[])?;
+        self.session()?
+            .move_refs("rwv: make a branch", &moves, &[])?;
         Session::born(dir, &to)?;
         let mut effects = vec![Effect::Checkouts(registered(&gix_at(&self.common_dir)?)?)];
         effects.extend(effect);
@@ -1002,11 +982,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         let repaired = match repair {
             RegistrationRepair::DropGone { checkout } => self.drop_gone(checkout)?,
             _ => {
-                let git = self.git()?;
-                let linked = git
-                    .linked()
-                    .ok_or_else(|| failed("repair registrations", "the store has no checkouts"))?;
-                let (repaired, _) = linked.repair_registrations(repair)?;
+                let repaired = by_git::repair_a_registration(&self.run_in()?, repair)?;
                 if repaired == Repaired::Done {
                     self.relink_jj(&self.moved_by(repair)?)?;
                 }

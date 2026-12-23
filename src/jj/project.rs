@@ -88,7 +88,7 @@ impl ProjectStore for JjVcs {
         remote: &RemoteHandle,
         commit: &CommitId,
     ) -> Result<RecordsPublish, VcsError> {
-        shared::publish_records(s.shared_dir(), remote, commit)
+        super::by_git::publish_records(s.shared_dir(), remote, commit)
     }
 
     fn record_url_remote(&self, s: &Store, remote: &RemoteHandle) -> Result<(), VcsError> {

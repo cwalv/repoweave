@@ -55,8 +55,8 @@ mod whole_state;
 use argv::{Argv, GitArg, GitCommand, NotUtf8};
 
 /// What the jj backend takes from this one: names of refs, config keys and
-/// files that both must spell alike, and parsers of text. None of it runs git,
-/// except the last group, which is the network's.
+/// files that both must spell alike, and parsers of text. None of it runs git
+/// but `running_git`.
 #[cfg(feature = "jj-engine")]
 pub(crate) mod shared {
     pub(crate) mod carry_plan {
@@ -94,7 +94,7 @@ pub(crate) mod shared {
     pub(crate) use super::whole_state::snapshot;
     pub(crate) use super::{
         declare_lock_driver_in, is_transient_tag, url_remote, with_trailers,
-        with_trailers_replaced, GitVcs, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,
+        with_trailers_replaced, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,
         PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY,
         RWV_MERGE_DRIVER_NAME, SUPERSEDED_LOCK_DRIVERS,
     };
@@ -110,7 +110,7 @@ pub(crate) mod shared {
     }
 
     pub(crate) fn backup_named(name: &str, tip: crate::vcs::CommitId) -> crate::vcs::Backup {
-        GitVcs::backup_named(name, tip)
+        super::GitVcs::backup_named(name, tip)
     }
 
     pub(crate) fn savepoint_ref(
@@ -130,20 +130,39 @@ pub(crate) mod shared {
         super::ref_savepoint_ref(key, branch)
     }
 
-    pub(crate) fn fetch_pruning(
-        run_in: &std::path::Path,
-        only: Option<&[crate::vcs::RemoteHandle]>,
-        superseded: crate::vcs::Superseded,
-    ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), crate::vcs::VcsError> {
-        GitVcs::fetch_pruning(run_in, only, superseded)
-    }
+    pub(crate) mod running_git {
+        pub(crate) use super::super::GitVcs;
 
-    pub(crate) fn publish_records(
-        run_in: &std::path::Path,
-        remote: &crate::vcs::RemoteHandle,
-        commit: &crate::vcs::CommitId,
-    ) -> Result<crate::vcs::RecordsPublish, crate::vcs::VcsError> {
-        GitVcs::publish_records_commit(run_in, remote, commit)
+        pub(crate) fn fetch_pruning(
+            run_in: &std::path::Path,
+            only: Option<&[crate::vcs::RemoteHandle]>,
+            superseded: crate::vcs::Superseded,
+        ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), crate::vcs::VcsError> {
+            GitVcs::fetch_pruning(run_in, only, superseded)
+        }
+
+        pub(crate) fn add_worktree_without_files(
+            store: &std::path::Path,
+            dest: &std::path::Path,
+            at: &crate::vcs::ResolvedRevisionId,
+        ) -> Result<(), crate::vcs::VcsError> {
+            let mut run = |argv: &super::super::Argv, dir: &std::path::Path| GitVcs::run(argv, dir);
+            GitVcs.add_detached_worktree(
+                store,
+                dest,
+                at,
+                super::super::WorktreeFiles::Unwritten,
+                &mut run,
+            )
+        }
+
+        pub(crate) fn publish_records(
+            run_in: &std::path::Path,
+            remote: &crate::vcs::RemoteHandle,
+            commit: &crate::vcs::CommitId,
+        ) -> Result<crate::vcs::RecordsPublish, crate::vcs::VcsError> {
+            GitVcs::publish_records_commit(run_in, remote, commit)
+        }
     }
 }
 use rwv_ref::RwvRef;

@@ -109,7 +109,7 @@ fn a_repo_is_made_as_git_makes_it_and_a_bare_one_opens_as_a_store() {
 #[test]
 fn a_commit_identity_outside_any_repo_is_what_git_finds() {
     let found = jj_vcs().has_commit_identity(CommitIn::NewRepo).unwrap();
-    let git_found = crate::git::shared::GitVcs
+    let git_found = crate::git::shared::running_git::GitVcs
         .has_commit_identity(CommitIn::NewRepo)
         .unwrap();
     assert_eq!(found, git_found);

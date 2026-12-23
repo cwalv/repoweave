@@ -2,6 +2,7 @@
 //! operations; what makes a member read as plain git to a git user is below
 //! `present`.
 
+mod by_git;
 mod capture;
 mod checkout;
 #[cfg(test)]
@@ -102,11 +103,11 @@ impl Vcs for JjVcs {
     }
 
     fn init_repo(&self, dest: &Path) -> Result<(), VcsError> {
-        crate::git::shared::GitVcs.init_repo(dest)
+        by_git::make_a_repo(dest)
     }
 
     fn init_bare_repo(&self, dest: &Path) -> Result<(), VcsError> {
-        crate::git::shared::GitVcs.init_bare_repo(dest)
+        by_git::make_a_bare_repo(dest)
     }
 
     fn clone_repo(
@@ -115,18 +116,18 @@ impl Vcs for JjVcs {
         dest: &Path,
         checkout: crate::vcs::CloneCheckout,
     ) -> Result<crate::vcs::RemoteHandle, VcsError> {
-        crate::git::shared::GitVcs.clone_repo(url, dest, checkout)
+        by_git::clone(url, dest, checkout)
     }
 
     fn has_commit_identity(&self, at: CommitIn<'_>) -> Result<bool, VcsError> {
         match at {
             CommitIn::Repo(dir) => Ok(present::config::identity(&gix_at(dir)?).is_some()),
-            CommitIn::NewRepo => crate::git::shared::GitVcs.has_commit_identity(CommitIn::NewRepo),
+            CommitIn::NewRepo => by_git::has_an_identity_for_a_new_repo(),
         }
     }
 
     fn advice(&self, action: &Action) -> Option<Spelling> {
-        crate::git::shared::GitVcs.advice(action)
+        by_git::command_for(action)
     }
 }
 
