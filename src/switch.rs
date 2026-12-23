@@ -121,13 +121,23 @@ pub(crate) fn committed_files(
 
 /// Every uncommitted name in the project repo that matters to a move of its
 /// checkout: tracked files with changes, and `rwv.toml` or `rwv.lock` where
-/// untracked.
+/// untracked. A file a move made elsewhere left behind has none; where a
+/// write was cut short, nothing tells a change from a file half written, and
+/// none is named.
 pub(crate) fn uncommitted_names(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
 ) -> anyhow::Result<Vec<String>> {
-    let mut names = views.checkout(vcs, dir).map(|view| view.tracked_paths())?;
+    let view = views.checkout(vcs, dir)?;
+    let mut names = match (&view.waits, &view.interrupted) {
+        (None, _) => view.tracked_paths(),
+        (Some(_), None) => crate::uncommitted::read_drift(vcs, views, dir)?
+            .kept()
+            .map(|path| path.path.clone())
+            .collect(),
+        (Some(_), Some(_)) => Vec::new(),
+    };
     let tracked = views.tracked(vcs, dir)?;
     for name in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
         if dir.join(name).exists() && !tracked.holds(name) {

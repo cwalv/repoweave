@@ -23,7 +23,14 @@ pub fn everything(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 pub fn assert_unchanged(before: &BTreeMap<PathBuf, Vec<u8>>, dir: &Path, said: &str) {
-    let after = everything(dir);
+    assert_same(before, &everything(dir), said);
+}
+
+pub fn assert_same(
+    before: &BTreeMap<PathBuf, Vec<u8>>,
+    after: &BTreeMap<PathBuf, Vec<u8>>,
+    said: &str,
+) {
     let changed: Vec<&PathBuf> = before
         .keys()
         .chain(after.keys())

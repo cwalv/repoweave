@@ -17,7 +17,7 @@ use crate::vcs::{
     RemoteTracking, ResolvedRevisionId, RestoreConsent, RestorePlan, RestoreWhat, Restored,
     Resumed, Store, StoreId, StoreView, Vcs, VcsError,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -27,9 +27,11 @@ pub struct Views {
     /// The operation these views run a step of, once it has begun or been
     /// taken up again; a verb outside any operation has none.
     op: Mutex<Option<crate::op_state::OpId>>,
-    /// What was said of a store, which each of its checkouts would say again.
-    said: Mutex<HashSet<String>>,
 }
+
+/// What this process said waits in a checkout or its store, which another
+/// checkout, or the same one read again, would say again.
+static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 #[derive(Default)]
 struct Held {
@@ -120,15 +122,13 @@ impl Views {
         let checkout = held.checkout(vcs, dir)?;
         if let Seen::Unread | Seen::AtRest(_) = checkout.seen {
             let view = checkout.handle.view()?;
-            if crate::engine::names_what_waits_beside_its_output() {
-                if let Some(waiting) = crate::uncommitted::what_waits(dir, &view) {
-                    eprintln!("rwv: {waiting}");
-                }
-            }
-            if let Some(of_the_store) = &view.store_waits {
-                let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
-                if said.insert(of_the_store.clone()) {
-                    eprintln!("rwv: {of_the_store}");
+            let waiting = crate::engine::names_what_waits_beside_its_output()
+                .then(|| crate::uncommitted::what_waits(dir, &view))
+                .flatten();
+            for waits in waiting.into_iter().chain(view.store_waits.clone()) {
+                let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+                if said.insert(waits.clone()) {
+                    eprintln!("rwv: {waits}");
                 }
             }
             checkout.seen = Seen::Read(Arc::new(view));
@@ -177,12 +177,9 @@ impl Views {
             .unwrap_or(false)
     }
 
-    /// The commit the checkout at `dir` stands on.
+    /// The commit the checkout at `dir` stands on, as [`Views::on`] reads it.
     pub fn head(&self, vcs: &dyn Vcs, dir: &Path) -> Result<ResolvedRevisionId, VcsError> {
-        match self.at_rest(vcs, dir)? {
-            Some(on) => on.head(dir),
-            None => self.checkout(vcs, dir)?.head(dir),
-        }
+        self.on(vcs, dir)?.head(dir)
     }
 
     /// [`Views::head`], carrying the name display text shows for it where
@@ -198,11 +195,15 @@ impl Views {
         Ok(ResolvedRevisionId::from_canonical(head.id().clone(), name))
     }
 
-    /// What the checkout at `dir` stands on.
+    /// What the checkout at `dir` stands on; where something waits there, what
+    /// it stands on once the next write there has brought that along.
     pub fn on(&self, vcs: &dyn Vcs, dir: &Path) -> Result<On, VcsError> {
         match self.at_rest(vcs, dir)? {
             Some(on) => Ok(on),
-            None => Ok(self.checkout(vcs, dir)?.on.clone()),
+            None => {
+                let seen = self.checkout(vcs, dir)?;
+                Ok(seen.waits.as_ref().unwrap_or(&seen.on).clone())
+            }
         }
     }
 
@@ -598,7 +599,7 @@ impl Views {
     /// What the checkout at `dir` tracks: each file it records, and each
     /// path an operation left unresolved there.
     pub fn tracked(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Tracked, VcsError> {
-        let mut paths: std::collections::BTreeSet<String> = self
+        let mut paths: BTreeSet<String> = self
             .handle(vcs, dir)?
             .tracked()?
             .into_iter()
@@ -1204,7 +1205,7 @@ fn branches_moved<'a>(effect: &'a Effect, out: &mut Vec<(&'a RawRefName, Option<
 }
 
 /// The paths a checkout tracks, as [`Views::tracked`] reads them.
-pub struct Tracked(std::collections::BTreeSet<String>);
+pub struct Tracked(BTreeSet<String>);
 
 impl Tracked {
     /// Whether `path`, relative to the checkout and `/`-separated, is a

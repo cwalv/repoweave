@@ -936,6 +936,10 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
                 | WorkweaveAction::SetDisposable { .. },
             ) => Writes,
         },
+        Commands::Push { dry_run, .. } => match *dry_run {
+            true => Reads,
+            false => Writes,
+        },
         Commands::Clone { .. }
         | Commands::Init { .. }
         | Commands::Adopt { .. }
@@ -947,7 +951,6 @@ fn access(command: Option<&Commands>) -> crate::engine::Access {
         | Commands::CherryPick { .. }
         | Commands::Land { .. }
         | Commands::Lock { .. }
-        | Commands::Push { .. }
         | Commands::Abort { .. }
         | Commands::Undo { .. }
         | Commands::Member { .. }
