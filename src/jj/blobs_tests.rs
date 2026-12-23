@@ -347,6 +347,7 @@ fn a_sparse_partial_clone_commits_and_stops_on_a_conflict_without_the_files_it_l
     assert!(matches!(stopped, Integrated::Stopped { .. }), "{stopped:?}");
     let unmerged = git(&dir, &["diff", "--name-only", "--diff-filter=U"]);
     assert_eq!(unmerged, "both");
+    assert_eq!(lacks(&dir, "origin/other~1..origin/other").len(), 2);
 }
 
 #[test]

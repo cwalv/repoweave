@@ -3,7 +3,7 @@
 
 use super::filters::Converter;
 use super::names::Names;
-use super::{index, sparse};
+use super::{blobs, index, sparse};
 use crate::jj::{failed, OrFailed};
 use crate::vcs::{
     CommitId, ConflictKind, Edit, EditKind, Held, HeldWhy, NotCompared, UncomparedPaths, VcsError,
@@ -244,16 +244,17 @@ pub(in crate::jj) fn marker_lines(
     };
     let top = repo.workdir().expect("a checkout has files");
     let mut converter = Converter::of_checkout(repo)?;
+    let never_fetched = |id: gix::ObjectId| !repo.has_object(id) && blobs::is_partial(repo);
     for edit in edits.iter_mut().filter(|e| e.next_commit) {
         let Some((mode, id)) = staged.get(&edit.path) else {
             continue;
         };
-        if *mode == Mode::COMMIT {
+        if *mode == Mode::COMMIT || never_fetched(*id) {
             continue;
         }
         let before = match committed.get(&edit.path) {
-            Some((_, id)) => index::text(repo, *id)?,
-            None => Vec::new(),
+            Some((_, id)) if !never_fetched(*id) => index::text(repo, *id)?,
+            _ => Vec::new(),
         };
         let had: std::collections::BTreeSet<&[u8]> = before.lines().collect();
         // What a filter stores need not hold the lines the operator wrote.
