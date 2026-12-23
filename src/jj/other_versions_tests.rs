@@ -53,6 +53,9 @@ fn a_view_with_a_field_of_a_newer_jj_is_refused_and_nothing_is_written() {
     let at = two_checkouts();
     let by = written_by_another_jj(&at.home, &last_view(&at), FIELD_14, &[]).hex();
     write(&at.side, "k", "edited\n");
+    let unused = git(&at.home, &["commit-tree", "-m", "x", "main^{tree}"]);
+    let replaced = format!("refs/replace/{unused}");
+    git(&at.home, &["update-ref", &replaced, "main"]);
 
     for dir in [&at.home, &at.side] {
         let said = refused(&at, dir);
