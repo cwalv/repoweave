@@ -55,8 +55,8 @@ mod whole_state;
 use argv::{Argv, GitArg, GitCommand, NotUtf8};
 
 /// What the jj backend takes from this one: names of refs, config keys and
-/// files that both must spell alike, and parsers of text. None of it runs git,
-/// except the last group, which is the network's.
+/// files that both must spell alike, and parsers of text. None of it runs git
+/// but `running_git`.
 #[cfg(feature = "jj-engine")]
 pub(crate) mod shared {
     pub(crate) mod carry_plan {
@@ -69,6 +69,12 @@ pub(crate) mod shared {
     pub(crate) mod checkout_record {
         pub(crate) use super::super::checkout_record::{
             fresh_id, read, release, write, CheckoutRecord, RecordBody, StoredHold,
+        };
+    }
+    pub(crate) mod replay {
+        pub(crate) use super::super::replay::{
+            pairs, read, record_name, record_step, remove_records_in, scheduled, text_of,
+            todo_name, OWN_EXEC,
         };
     }
     pub(crate) mod restore_backup {
@@ -88,29 +94,19 @@ pub(crate) mod shared {
     pub(crate) use super::bring::seam_conflict_kind;
     pub(crate) use super::conflict_markers::{halves, DEFAULT_SIZE};
     pub(crate) use super::rwv_ref::{RwvRef, EARLIER_PRE_ABORT_PREFIX, ROOT as RWV_REF_ROOT};
-    pub(crate) use super::scratch::Scratch;
     pub(crate) use super::store_view::{savepoint_entry, split_remote};
     pub(crate) use super::view::{recorded_stop, Layout};
-    pub(crate) use super::whole_state::snapshot;
     pub(crate) use super::{
         declare_lock_driver_in, is_transient_tag, url_remote, with_trailers,
-        with_trailers_replaced, GitVcs, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,
+        with_trailers_replaced, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,
         PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY,
-        RWV_MERGE_DRIVER_NAME, SUPERSEDED_LOCK_DRIVERS,
+        RWV_MERGE_DRIVER_NAME, RWV_MERGE_DRIVER_NAME_DESC, RWV_MERGE_DRIVER_NAME_KEY,
+        SUPERSEDED_DRIVER_KEYS, SUPERSEDED_LOCK_DRIVERS,
     };
     pub(crate) const COPIED_FROM: &str = super::history::COPIED_FROM;
 
-    pub(crate) fn run_bytes(
-        args: &[&str],
-        dir: &std::path::Path,
-        input: &[u8],
-        env: &[(&str, &str)],
-    ) -> Result<Vec<u8>, crate::vcs::VcsError> {
-        GitVcs::run_bytes_in(args, dir, input, env)
-    }
-
     pub(crate) fn backup_named(name: &str, tip: crate::vcs::CommitId) -> crate::vcs::Backup {
-        GitVcs::backup_named(name, tip)
+        super::GitVcs::backup_named(name, tip)
     }
 
     pub(crate) fn savepoint_ref(
@@ -130,20 +126,56 @@ pub(crate) mod shared {
         super::ref_savepoint_ref(key, branch)
     }
 
-    pub(crate) fn fetch_pruning(
-        run_in: &std::path::Path,
-        only: Option<&[crate::vcs::RemoteHandle]>,
-        superseded: crate::vcs::Superseded,
-    ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), crate::vcs::VcsError> {
-        GitVcs::fetch_pruning(run_in, only, superseded)
-    }
+    pub(crate) mod running_git {
+        pub(crate) use super::super::scratch::Scratch;
+        pub(crate) use super::super::whole_state::snapshot;
+        pub(crate) use super::super::GitVcs;
 
-    pub(crate) fn publish_records(
-        run_in: &std::path::Path,
-        remote: &crate::vcs::RemoteHandle,
-        commit: &crate::vcs::CommitId,
-    ) -> Result<crate::vcs::RecordsPublish, crate::vcs::VcsError> {
-        GitVcs::publish_records_commit(run_in, remote, commit)
+        pub(crate) fn run_bytes(
+            args: &[&str],
+            dir: &std::path::Path,
+            input: &[u8],
+            env: &[(&str, &str)],
+        ) -> Result<Vec<u8>, crate::vcs::VcsError> {
+            GitVcs::run_bytes_in(args, dir, input, env)
+        }
+
+        pub(crate) fn fetch_pruning(
+            run_in: &std::path::Path,
+            only: Option<&[crate::vcs::RemoteHandle]>,
+            superseded: crate::vcs::Superseded,
+        ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), crate::vcs::VcsError> {
+            GitVcs::fetch_pruning(run_in, only, superseded)
+        }
+
+        pub(crate) fn add_worktree_without_files(
+            store: &std::path::Path,
+            dest: &std::path::Path,
+            at: &crate::vcs::ResolvedRevisionId,
+            env: &[(&str, &str)],
+        ) -> Result<(), crate::vcs::VcsError> {
+            let mut run = |argv: &super::super::Argv, dir: &std::path::Path| {
+                let words = argv.clone().into_words();
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                let said = GitVcs::run_bytes_in(&words, dir, &[], env)?;
+                Ok(String::from_utf8_lossy(&said).into_owned())
+            };
+            GitVcs.add_detached_worktree(
+                store,
+                dest,
+                at,
+                super::super::WorktreeFiles::Unwritten,
+                &mut run,
+            )
+        }
+
+        pub(crate) fn publish_records(
+            run_in: &std::path::Path,
+            remote: &crate::vcs::RemoteHandle,
+            commit: &crate::vcs::CommitId,
+        ) -> Result<crate::vcs::RecordsPublish, crate::vcs::VcsError> {
+            GitVcs::publish_records_commit(run_in, remote, commit)
+        }
     }
 }
 use rwv_ref::RwvRef;
@@ -492,8 +524,8 @@ pub const RWV_MERGE_DRIVER_NAME: &str = "rwv-lock";
 /// The config key defining the driver's command.
 pub const RWV_MERGE_DRIVER_CONFIG_KEY: &str = "merge.rwv-lock.driver";
 
-const RWV_MERGE_DRIVER_NAME_KEY: &str = "merge.rwv-lock.name";
-const RWV_MERGE_DRIVER_NAME_DESC: &str = "the rwv.lock merge driver";
+pub(crate) const RWV_MERGE_DRIVER_NAME_KEY: &str = "merge.rwv-lock.name";
+pub(crate) const RWV_MERGE_DRIVER_NAME_DESC: &str = "the rwv.lock merge driver";
 
 /// The command the driver's config names. git runs it through its shell from
 /// the repo's top directory, finding `rwv` on `PATH` as it finds git-lfs for
@@ -513,7 +545,7 @@ pub(crate) const SUPERSEDED_LOCK_DRIVERS: [&str; 1] = [DERIVED_CONTENT_DRIVER_NA
 
 /// The config earlier releases planted in a project repo for the first of
 /// those names.
-const SUPERSEDED_DRIVER_KEYS: [&str; 2] =
+pub(crate) const SUPERSEDED_DRIVER_KEYS: [&str; 2] =
     [DERIVED_CONTENT_DRIVER_CONFIG_KEY, "merge.rwv-ours.name"];
 
 /// Namespace prefix every driver name rwv defines falls under. Only rwv
@@ -2681,6 +2713,7 @@ impl Vcs for GitVcs {
             let (major, minor) = MINIMUM_RELEASE;
             Identity {
                 name: "git",
+                tool: "git",
                 minimum_release: format!("{major}.{minor}"),
                 readiness: readiness_of(git_reading()),
                 updates_replace_files: cfg!(target_os = "linux"),

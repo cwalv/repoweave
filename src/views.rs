@@ -117,7 +117,13 @@ impl Views {
         let mut held = self.lock();
         let checkout = held.checkout(vcs, dir)?;
         if let Seen::Unread | Seen::AtRest(_) = checkout.seen {
-            checkout.seen = Seen::Read(Arc::new(checkout.handle.view()?));
+            let view = checkout.handle.view()?;
+            if crate::engine::names_what_waits_beside_its_output() {
+                if let Some(waiting) = crate::check::what_waits(dir, &view) {
+                    eprintln!("rwv: {waiting}");
+                }
+            }
+            checkout.seen = Seen::Read(Arc::new(view));
         }
         match &checkout.seen {
             Seen::Read(view) => Ok(view.clone()),

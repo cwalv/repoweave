@@ -11,9 +11,9 @@ use crate::jj::{gix_at, JjVcs};
 use crate::op_state::OpId;
 use crate::vcs::{
     BackupKept, BackupName, BackupRead, BackupReading, BackupRestore, BackupVersion, BackupWitness,
-    BringTo, Brought, Checkout, CommitId, ConflictKind, DestroyProof, EditsOutcome, EditsPolicy,
-    HeldWhy, Hold, LeftWhy, On, Outcome, RawRefName, RecordKey, RecordRelease, RestorePointMark,
-    Resumed, Standing, Vcs, VcsError, Version, Why,
+    BringTo, Brought, Checkout, CommitId, ConflictKind, DestroyProof, DiscardOutcome, EditsOutcome,
+    EditsPolicy, HeldState, HeldWhy, Hold, LeftWhy, On, Operation, Outcome, RawRefName, RecordKey,
+    RecordRelease, RestorePointMark, Resumed, Standing, Vcs, VcsError, Version, Why,
 };
 use std::path::{Path, PathBuf};
 
@@ -304,6 +304,36 @@ fn as_the_git_backend_does(policy: EditsPolicy) {
 }
 
 #[test]
+fn an_edit_of_a_file_with_a_merge_attribute_is_carried_as_the_git_backend_carries_it() {
+    let lines = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    for attribute in [
+        "-merge",
+        "binary",
+        "merge=union",
+        "merge=mine",
+        "merge=fails",
+    ] {
+        let [jj, by_git] = [&JjVcs as &dyn Vcs, &GitVcs].map(|vcs| {
+            let f = Fixture::new();
+            for (name, runs) in [("mine", "echo driven > %A"), ("fails", "exit 1")] {
+                let key = format!("merge.{name}.driver");
+                git(&f.seat, &["config", &key, runs]);
+            }
+            f.move_with(|other| {
+                put_file(other, "f", lines);
+                put_file(other, ".gitattributes", &format!("f {attribute}\n"));
+            });
+            git(&f.seat, &["reset", "-q", "--hard"]);
+            put_file(&f.seat, "f", &lines.replace('9', "nine"));
+            f.move_with(|other| put_file(other, "f", &lines.replace('1', "one")));
+            let brought = bring(vcs, &f.seat, EditsPolicy::Carry, None).unwrap();
+            (stands(&f.seat), told(&brought.edits), text(&f.seat, "f"))
+        });
+        assert_eq!(jj, by_git, "{attribute}");
+    }
+}
+
+#[test]
 fn a_carry_keeps_every_kind_of_edit_and_leaves_the_checkout_current() {
     let f = Fixture::new();
     let (_, edit, moved) = CASES[0];
@@ -566,6 +596,39 @@ fn a_carry_put_back_after_a_kill_keeps_an_edit_made_since() {
         Some("gone one\ngone two\n")
     );
     assert!(f.records().is_empty());
+}
+
+#[test]
+fn a_restore_point_a_killed_restore_renames_is_held_until_the_next_open_settles_it() {
+    if let Some(part) = part() {
+        let checkout = JjVcs
+            .open(Path::new(part["seat"].as_str().unwrap()))
+            .unwrap();
+        let name = BackupName::new(part["name"].as_str().unwrap());
+        let what = every(Version::Working, false, false);
+        let _ = checkout.restore_backup(&checkout.view().unwrap(), &name, what);
+        return;
+    }
+    let test = "a_restore_point_a_killed_restore_renames_is_held_until_the_next_open_settles_it";
+    for (step, finished) in [("store-files", false), ("store-marked", true)] {
+        let f = Fixture::new();
+        put_file(&f.seat, "a", "a edited\n");
+        f.move_with(|other| put_file(other, "a", "a moved\n"));
+        let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
+        f.restore(&name, every(Version::NextCommit, false, false));
+        let part = serde_json::json!({"seat": f.seat, "name": name.as_str()});
+        killed_at(step, &format!("jj::checkout::tests::{test}"), &part);
+
+        let other = gix_at(&f.other).unwrap();
+        let named = super::backups::guard(&other, std::slice::from_ref(&name)).unwrap();
+        let held = named[0].held.as_ref().map(|by| by.state.clone());
+        let interrupted = HeldState::Interrupted(Operation::RestoreBackup);
+        assert_eq!(held, finished.then_some(interrupted), "{step}");
+
+        let settled = JjVcs.open(&f.other).unwrap().store().view().unwrap();
+        let stands = settled.kept.backups.iter().any(|b| b.name == name);
+        assert_eq!(stands, !finished, "{step}");
+    }
 }
 
 #[test]
@@ -841,9 +904,6 @@ fn a_carry_over_a_path_git_does_not_compare_is_held_before_it_writes() {
         let f = Fixture::new();
         put_file(&f.seat, "c", "c edited\n");
         git(&f.seat, &["update-index", flag, "a"]);
-        if flag == "--skip-worktree" {
-            std::fs::remove_file(f.seat.join("a")).unwrap();
-        }
         f.move_with(|other| put_file(other, "a", "a moved\n"));
         let checkout = f.open();
         let edits = EditsPolicy::Carry;
@@ -893,6 +953,119 @@ fn files_are_written_as_the_checkouts_own_attributes_say() {
     assert_eq!(f.status(), " M c");
 }
 
+const CONVERTED: &str = "crlf text eol=crlf\nwide text working-tree-encoding=UTF-16LE-BOM\n";
+
+fn converted(line: &str) -> [(&'static str, Vec<u8>); 2] {
+    let wide = format!("\u{feff}h\u{e9}\n{line}\n");
+    [
+        ("crlf", format!("one\r\n{line}\r\n").into_bytes()),
+        (
+            "wide",
+            wide.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+        ),
+    ]
+}
+
+fn put_converted(dir: &Path, line: &str) {
+    for (path, bytes) in converted(line) {
+        std::fs::write(dir.join(path), bytes).unwrap();
+    }
+}
+
+fn assert_converted(dir: &Path, line: &str) {
+    for (path, bytes) in converted(line) {
+        let stands = std::fs::read(dir.join(path)).unwrap();
+        let [stands, wanted] = [stands, bytes].map(|b| b.escape_ascii().to_string());
+        assert_eq!(stands, wanted, "{path}");
+    }
+}
+
+/// A seat whose branch holds the two converted files, with `base` in each.
+fn converting() -> Fixture {
+    let mut f = Fixture::new();
+    put_file(&f.seat, ".gitattributes", CONVERTED);
+    put_converted(&f.seat, "base");
+    git(&f.seat, &["add", "."]);
+    git(&f.seat, &["commit", "-qm", "converted"]);
+    git(&f.other, &["checkout", "-q", "--detach", "main"]);
+    f.from = f.tip();
+    f
+}
+
+#[test]
+fn a_carry_and_a_restore_write_converted_files_as_git_does() {
+    let f = converting();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| put_converted(other, "moved"));
+    f.carry();
+    assert_converted(&f.seat, "moved");
+    assert_eq!(f.status(), " M c");
+
+    let f = converting();
+    put_converted(&f.seat, "edited");
+    f.move_with(|other| put_converted(other, "moved"));
+    let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
+    assert_converted(&f.seat, "moved");
+    assert_eq!(f.status(), "");
+    let restored = f.restore(&name, every(Version::Working, false, false));
+    assert!(restored.left.is_empty(), "{:?}", restored.left);
+    assert_converted(&f.seat, "edited");
+    assert_eq!(f.status(), " M crlf\n M wide");
+}
+
+#[test]
+fn a_carry_of_a_file_rwv_cannot_convert_is_refused_by_name_and_writes_nothing() {
+    let f = Fixture::new();
+    put_file(&f.seat, "c", "c edited\n");
+    f.move_with(|other| {
+        put_file(other, "a", "a moved\n");
+        put_file(
+            other,
+            ".gitattributes",
+            "latin working-tree-encoding=ISO-8859-1\n",
+        );
+        std::fs::write(other.join("latin"), b"h\xe9\n").unwrap();
+    });
+    let before = f.status();
+    let refused = format!("{:#}", f.onto_tip(EditsPolicy::Carry).unwrap_err());
+    assert!(refused.contains("latin"), "{refused}");
+    assert!(
+        refused.contains("working-tree-encoding=ISO-8859-1"),
+        "{refused}"
+    );
+    assert_eq!(f.status(), before);
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a one\na two\n"));
+    assert!(f.open().view().unwrap().interrupted.is_none());
+    let backups = f.open().store().view().unwrap().kept.backups;
+    assert!(backups.is_empty(), "kept before it refused: {backups:?}");
+}
+
+#[test]
+fn a_discarded_change_puts_a_converted_file_back_as_git_writes_it() {
+    let f = converting();
+    put_converted(&f.seat, "generated");
+    let captured = converted("generated");
+    let changes = captured
+        .each_ref()
+        .map(|(path, bytes)| (Path::new(path), &bytes[..]));
+    let (outcomes, _) = f.open().discard_captured(&changes).unwrap();
+    assert_eq!(outcomes, [DiscardOutcome::Discarded; 2]);
+    assert_converted(&f.seat, "base");
+    assert_eq!(f.status(), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discard_reads_and_writes_nothing_through_a_linked_directory() {
+    let f = Fixture::new();
+    let away = LinkedAway::of(&f);
+    let captured = b"dir/e one\ndir/e two\n";
+    let changes = [(Path::new("dir/e"), &captured[..])];
+    let (outcomes, _) = f.open().discard_captured(&changes).unwrap();
+    assert_eq!(outcomes, [DiscardOutcome::ChangedSinceCapture]);
+    away.assert_untouched(&f, "discard");
+}
+
 #[test]
 fn a_kept_mark_is_the_one_asked_for() {
     let f = Fixture::new();
@@ -930,7 +1103,6 @@ impl LinkedAway {
     }
 }
 
-#[cfg(unix)]
 fn in_the_way(refused: VcsError, path: &str, case: &str) {
     let Why::EditsHeld(held) = why(refused) else {
         panic!("{case}: not held")
@@ -1139,4 +1311,39 @@ fn a_write_that_fails_is_put_back_and_leaves_the_checkout_usable() {
         assert_eq!(text(&f.seat, "dir/e").as_deref(), Some("dir/e moved\n"));
         assert_eq!(text(&f.seat, "a").as_deref(), Some("a moved\n"));
     }
+}
+
+#[test]
+fn a_clone_nothing_was_checked_out_in_gets_every_file_on_a_switch_and_loses_none_it_holds() {
+    let f = Fixture::new();
+    let tip = f.from.clone();
+    let switch = |clone: &Path| {
+        let checkout = JjVcs.open(clone).unwrap();
+        let to = BringTo::Switch {
+            branch: crate::vcs::FoundBranch::named(clone.join(".git"), "main", tip.clone().into()),
+            departure: crate::alignment::Departure::granted(),
+        };
+        let plan = checkout.plan_bring(&checkout.view().unwrap(), to).unwrap();
+        checkout.bring(plan, None)
+    };
+    let clone = |name: &str| {
+        let at = f.other.with_file_name(name);
+        let (from, to) = (f.seat.to_str().unwrap(), at.to_str().unwrap());
+        git(&f.seat, &["clone", "-q", "--no-checkout", from, to]);
+        at
+    };
+
+    let empty = clone("empty");
+    switch(&empty).unwrap();
+    assert_eq!(git(&empty, &["status", "--porcelain"]), "");
+    assert_eq!(text(&empty, "dir/e"), text(&f.seat, "dir/e"));
+
+    let holding = clone("holding");
+    put_file(&holding, "a", "mine\n");
+    in_the_way(
+        switch(&holding).unwrap_err(),
+        "a",
+        "a file of the operator's",
+    );
+    assert_eq!(text(&holding, "a").unwrap(), "mine\n");
 }

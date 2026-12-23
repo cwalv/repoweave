@@ -3,8 +3,12 @@
 //! and a caller that writes several stores plans one of these for each.
 
 use super::present::head::RefMove;
+use super::present::{index, merges};
+use super::OrFailed;
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, Why};
+use gix::index::entry::Mode;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +32,72 @@ pub(super) struct CheckoutChange {
     pub(super) stop: Stop,
     /// Files that stand in the way and go, which a capture holds.
     pub(super) clears: Vec<String>,
+    /// What a stop shows git, where jj's own reading of the files is not
+    /// git's.
+    pub(super) shows: Option<Shown>,
+}
+
+/// A file or link by its mode and git id; `None` for nothing.
+type Version = Option<(u32, String)>;
+
+/// What git's index holds in a stop, and the files a merge leaves there in
+/// place of those jj writes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Shown {
+    /// The tree of what merged.
+    tree: String,
+    stages: BTreeMap<String, [Version; 3]>,
+    left: BTreeMap<String, Version>,
+}
+
+impl Shown {
+    pub(super) fn of(stop: &merges::Stop) -> Self {
+        let version =
+            |held: &index::Version| held.map(|(mode, id)| (mode.bits(), id.to_hex().to_string()));
+        let stages = stop.stages.iter();
+        let left = stop.left.iter();
+        Self {
+            tree: stop.tree.to_hex().to_string(),
+            stages: stages
+                .map(|(path, held)| (path.clone(), held.each_ref().map(version)))
+                .collect(),
+            left: left
+                .map(|(path, left)| (path.clone(), version(&left.file)))
+                .collect(),
+        }
+    }
+
+    pub(super) fn tree(&self) -> Result<gix::ObjectId, VcsError> {
+        id(&self.tree)
+    }
+
+    pub(super) fn stages(&self) -> Result<BTreeMap<String, index::Stages>, VcsError> {
+        let held = |[base, ours, theirs]: &[Version; 3]| -> Result<index::Stages, VcsError> {
+            Ok([entry(base)?, entry(ours)?, entry(theirs)?])
+        };
+        self.stages
+            .iter()
+            .map(|(path, stages)| Ok((path.clone(), held(stages)?)))
+            .collect()
+    }
+
+    pub(super) fn left(&self) -> Result<index::Changes, VcsError> {
+        self.left
+            .iter()
+            .map(|(path, file)| Ok((path.clone(), entry(file)?)))
+            .collect()
+    }
+}
+
+fn id(hex: &str) -> Result<gix::ObjectId, VcsError> {
+    gix::ObjectId::from_hex(hex.as_bytes()).or_failed("read a change")
+}
+
+fn entry(version: &Version) -> Result<index::Version, VcsError> {
+    let held = version.as_ref();
+    held.map(|(mode, hex)| Ok((Mode::from_bits_retain(*mode), id(hex)?)))
+        .transpose()
 }
 
 /// Where a checkout stands: what HEAD names, and the commit its files are of
@@ -39,6 +109,9 @@ pub(super) struct Stand {
     pub(super) branch: Option<RawRefName>,
     pub(super) at: Option<CommitId>,
     pub(super) files: Option<CommitId>,
+    /// No file was ever written, as after `git clone --no-checkout`: one that
+    /// is missing is no deletion.
+    pub(super) unfilled: bool,
 }
 
 /// What becomes of the edits in a checkout.
@@ -50,6 +123,9 @@ pub(super) enum Edits {
     Dropped,
     /// No file and no index entry is written: HEAD moves under them.
     Stay,
+    /// They stay, and the files a `jj` command left as git stores them are
+    /// written as git writes them.
+    Converted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +142,7 @@ impl Stand {
             branch: on.branch().cloned(),
             at: on.commit().cloned(),
             files: None,
+            unfilled: false,
         }
     }
 
@@ -82,7 +159,10 @@ impl Stand {
 
     /// The commit the files are of.
     pub(super) fn files(&self) -> Option<&CommitId> {
-        self.files.as_ref().or(self.at.as_ref())
+        match self.unfilled {
+            true => None,
+            false => self.files.as_ref().or(self.at.as_ref()),
+        }
     }
 }
 

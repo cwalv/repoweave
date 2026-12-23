@@ -986,6 +986,24 @@ a more specific entry than this one.
 
 **Where this sits.** [Stops and abort](../explanation/joints/stops-and-abort.md).
 
+### `operation-on-other-engine`
+
+**Condition.** `--continue` or `rwv abort` was run on an operation that was
+started on an engine this build of rwv does not have. The engine is what
+carries out rwv's work on repositories: `git`, or `jj` in a build that has it.
+The message names the engine.
+
+**Why.** Each engine writes down in its own way what it began and did not
+finish. A build that cannot read that would take a half-done step for a done
+one, or put back less than the operation moved.
+
+**Exits.** Run the same command with a build of rwv that has the engine the
+message names. The operation's record is whole, so nothing is lost by waiting,
+and discarding the record is not an exit: it is what the abort rolls back from.
+Verbs that only read run meanwhile.
+
+**Where this sits.** [Stops and abort](../explanation/joints/stops-and-abort.md).
+
 ### `partial-run-aborted`
 
 **Condition.** Some repos failed, and an artifact that would otherwise be

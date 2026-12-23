@@ -1,8 +1,9 @@
 //! Git's settings where a jj-lib caller has to carry them over itself: who
-//! commits, line endings, and what jj cannot honour and so must refuse.
+//! commits, and how a commit is signed.
 
 use crate::jj::failed;
 use crate::vcs::VcsError;
+use std::path::{Path, PathBuf};
 
 /// Who a commit or a log entry is made by, and when.
 #[derive(Debug, Clone)]
@@ -54,16 +55,6 @@ pub(in crate::jj) fn signature(repo: &gix::Repository) -> Who {
     })
 }
 
-/// jj's one line-ending setting, from git's `core.autocrlf`.
-pub(in crate::jj) fn eol_conversion(repo: &gix::Repository) -> &'static str {
-    let config = repo.config_snapshot();
-    match config.string("core.autocrlf").as_deref() {
-        Some(v) if v.eq_ignore_ascii_case(b"input") => "input",
-        Some(_) if config.boolean("core.autocrlf") == Some(true) => "input-output",
-        _ => "none",
-    }
-}
-
 /// jj's signing settings, from git's: nothing where git signs no commit.
 pub(in crate::jj) fn signing(repo: &gix::Repository) -> Vec<(&'static str, String)> {
     let config = repo.config_snapshot();
@@ -93,62 +84,9 @@ pub(in crate::jj) fn signing(repo: &gix::Repository) -> Vec<(&'static str, Strin
     set
 }
 
-/// Refuse a write of files jj would write otherwise than git does: a path a
-/// filter converts, or one an attribute gives line endings of its own.
-pub(in crate::jj) fn refuse_unhonoured_attributes(
-    repo: &gix::Repository,
-    index: &gix::index::State,
-    paths: &[String],
-) -> Result<(), VcsError> {
-    let mut stack = repo
-        .attributes_only(
-            index,
-            gix::worktree::stack::state::attributes::Source::IdMappingThenWorktree,
-        )
-        .map_err(|e| failed("read attributes", anyhow::Error::from(e)))?;
-    let mut found =
-        stack.selected_attribute_matches(["filter", "text", "eol", "working-tree-encoding"]);
-    for path in paths {
-        let at = stack
-            .at_entry(path.as_str(), None)
-            .map_err(|e| failed("read attributes", e))?;
-        if !at.matching_attributes(&mut found) {
-            continue;
-        }
-        if let Some(set) = found
-            .iter_selected()
-            .find(|m| honoured_by_jj(m.assignment).is_none())
-        {
-            return Err(failed(
-                format!("write {path}"),
-                format!(
-                    "its attribute {} is one jj does not apply",
-                    set.assignment.name.as_str()
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn honoured_by_jj(set: gix::attrs::AssignmentRef<'_>) -> Option<()> {
-    use gix::attrs::StateRef;
-    match (set.name.as_str(), set.state) {
-        (_, StateRef::Unspecified) => Some(()),
-        ("text", StateRef::Unset | StateRef::Value(_)) => Some(()),
-        ("text", StateRef::Set) => Some(()),
-        ("filter", StateRef::Unset) => Some(()),
-        ("eol", StateRef::Value(v)) if v.as_bstr() == "lf" => Some(()),
-        _ => None,
-    }
-}
-
 /// Drop the settings git keeps for a branch that is gone, from the store's
 /// own configuration file.
-pub(in crate::jj) fn drop_branch_section(
-    common_dir: &std::path::Path,
-    branch: &str,
-) -> Result<(), VcsError> {
+pub(in crate::jj) fn drop_branch_section(common_dir: &Path, branch: &str) -> Result<(), VcsError> {
     change_local(common_dir, |file| {
         while file.remove_section("branch", Some(branch.into())).is_some() {}
         Ok(())
@@ -157,7 +95,7 @@ pub(in crate::jj) fn drop_branch_section(
 
 /// Set or drop the remote branch `branch` takes in from.
 pub(in crate::jj) fn set_upstream(
-    common_dir: &std::path::Path,
+    common_dir: &Path,
     branch: &str,
     to: Option<(&str, String)>,
 ) -> Result<(), VcsError> {
@@ -183,11 +121,7 @@ pub(in crate::jj) fn set_upstream(
 }
 
 /// Add the remote `name` as `git remote add` does.
-pub(in crate::jj) fn add_remote(
-    common_dir: &std::path::Path,
-    name: &str,
-    url: &str,
-) -> Result<(), VcsError> {
+pub(in crate::jj) fn add_remote(common_dir: &Path, name: &str, url: &str) -> Result<(), VcsError> {
     change_local(common_dir, |file| {
         if file.string_by("remote", Some(name.into()), "url").is_some() {
             return Err(failed(
@@ -208,7 +142,7 @@ pub(in crate::jj) fn add_remote(
 
 /// Point the remote `name` at `url`, as `git remote set-url` does.
 pub(in crate::jj) fn repoint_remote(
-    common_dir: &std::path::Path,
+    common_dir: &Path,
     name: &str,
     url: &str,
 ) -> Result<(), VcsError> {
@@ -225,7 +159,7 @@ pub(in crate::jj) fn repoint_remote(
 /// Carry the settings of the branch `from` to the branch `to`, which takes in
 /// from nothing.
 pub(in crate::jj) fn rename_branch_section(
-    common_dir: &std::path::Path,
+    common_dir: &Path,
     from: &str,
     to: &str,
 ) -> Result<(), VcsError> {
@@ -247,11 +181,7 @@ pub(in crate::jj) fn rename_branch_section(
 }
 
 /// Set `key` in the store's own configuration file.
-pub(in crate::jj) fn set_local(
-    common_dir: &std::path::Path,
-    key: &str,
-    value: &str,
-) -> Result<(), VcsError> {
+pub(in crate::jj) fn set_local(common_dir: &Path, key: &str, value: &str) -> Result<(), VcsError> {
     change_local(common_dir, |file| {
         file.set_raw_value(key, value)
             .map(drop)
@@ -259,8 +189,108 @@ pub(in crate::jj) fn set_local(
     })
 }
 
-fn change_local(
+/// The file git's settings for `dir` are read from that does not parse: the
+/// error gix gives names none.
+pub(in crate::jj) fn unreadable_file(dir: &Path) -> Option<PathBuf> {
+    use crate::git::{commondir_target, git_dir_link, GitDirLink};
+    use gix::config::Source;
+    let private_dir = match git_dir_link(dir) {
+        Some(GitDirLink::Owned(private) | GitDirLink::Linked(private)) => private,
+        None => dir.to_path_buf(),
+    };
+    let common_dir = commondir_target(&private_dir).unwrap_or(private_dir);
+    let mut env = |name: &str| std::env::var_os(name);
+    let mut unread = vec![common_dir.join("config")];
+    for source in [Source::User, Source::Git, Source::System] {
+        unread.extend(source.storage_location(&mut env));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(at) = unread.pop() {
+        let Ok(bytes) = std::fs::read(&at) else {
+            continue;
+        };
+        if !seen.insert(at.clone()) {
+            continue;
+        }
+        let Ok(file) = gix::config::File::from_bytes_no_includes(
+            &bytes,
+            gix::config::file::Metadata::api(),
+            Default::default(),
+        ) else {
+            return Some(at);
+        };
+        let beside = at.parent().unwrap_or(Path::new(""));
+        for named in file.strings("include.path").unwrap_or_default() {
+            let named = named.to_string();
+            unread.push(match named.strip_prefix("~/") {
+                Some(below) => PathBuf::from(env("HOME").unwrap_or_default()).join(below),
+                None => beside.join(named),
+            });
+        }
+    }
+    None
+}
+
+/// Whether the store's own configuration file sets `key`.
+pub(in crate::jj) fn is_set_locally(repo: &gix::Repository, key: &str) -> bool {
+    repo.config_snapshot()
+        .plumbing()
+        .string_filter(key, |from| {
+            from.source == gix::config::Source::Local && from.level == 0
+        })
+        .is_some()
+}
+
+/// Drop every value of `key` from the store's own configuration file, and the
+/// section it leaves empty.
+pub(in crate::jj) fn unset_local(common_dir: &Path, key: &str) -> Result<(), VcsError> {
+    let key = gix::config::KeyRef::parse_unvalidated(key.into())
+        .expect("a key names a section and a value");
+    change_local(common_dir, |file| {
+        let ids: Vec<_> = file
+            .sections_and_ids_by_name(key.section_name)
+            .into_iter()
+            .flatten()
+            .filter(|(section, _)| section.header().subsection_name() == key.subsection_name)
+            .map(|(_, id)| id)
+            .collect();
+        for id in ids {
+            let Some(mut section) = file.section_mut_by_id(id) else {
+                continue;
+            };
+            let mut dropped = false;
+            while section.remove(key.value_name).is_some() {
+                dropped = true;
+            }
+            if dropped && section.num_values() == 0 {
+                file.remove_section_by_id(id);
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Add `value` to the values `section.name` holds in the store's own
+/// configuration file, unless it holds it already.
+pub(in crate::jj) fn add_local(
     common_dir: &std::path::Path,
+    section: &str,
+    name: &str,
+    value: &str,
+) -> Result<(), VcsError> {
+    change_local(common_dir, |file| {
+        let held = file.raw_values_by(section, None, name).unwrap_or_default();
+        if held.iter().any(|v| v.as_slice() == value.as_bytes()) {
+            return Ok(());
+        }
+        file.section_mut_or_create_new(section, None)
+            .and_then(|mut s| s.push(name, Some(value.into())).map(drop))
+            .map_err(|e| failed(format!("add to {section}.{name}"), e))
+    })
+}
+
+fn change_local(
+    common_dir: &Path,
     change: impl FnOnce(&mut gix::config::File) -> Result<(), VcsError>,
 ) -> Result<(), VcsError> {
     let at = common_dir.join("config");

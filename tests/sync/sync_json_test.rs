@@ -552,6 +552,7 @@ fn stopped_in_a_search() -> repoweave::vcs::Now {
         interrupted: None,
         busy: None,
         behind: None,
+        waits: None,
         left: None,
         recorded_elsewhere: None,
         unanchored: Vec::new(),

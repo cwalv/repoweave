@@ -29,6 +29,7 @@ use assert_cmd::Command as AssertCommand;
 use std::path::{Path, PathBuf};
 
 use crate::common;
+use crate::common::ENGINE;
 
 // ---------------------------------------------------------------------------
 // Fixture helpers (adapted from e2e_op_state_test.rs; kept local so this file
@@ -429,7 +430,7 @@ fn doctor_leaves_live_lease_alone() {
         "{{\"id\": \"{op_id}\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"replay\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 10, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"engine\": \"{ENGINE}\", \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(&owner_ws),
         tgt = common::json_escaped(&ww.root),
     );
@@ -478,7 +479,7 @@ fn doctor_reports_dead_op_lease_on_op_id_mismatch() {
         "{{\"id\": \"fresh-op\", \"verb\": \"land\", \"history\": null, \"project\": \"web-app\", \
          \"source\": \"{src}\", \"target\": \"{tgt}\", \"retire\": false, \"phase\": \"replay\", \
          \
-         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 10, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/chatly/server\": \"git\"}}, \"engine\": \"{ENGINE}\", \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
         src = common::json_escaped(&owner_ws),
         tgt = common::json_escaped(&ww.root),
     );

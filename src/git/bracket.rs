@@ -241,6 +241,7 @@ impl Marker {
                 }
                 _ => None,
             },
+            put_back: false,
         }
     }
 }

@@ -19,6 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::common;
+use crate::common::ENGINE;
 
 const SERVER_PATH: &str = "github/example/server";
 const SERVER_URL: &str = "https://github.com/example/server";
@@ -104,7 +105,7 @@ fn owner_record_json(ws: &Path) -> String {
         "{{\"id\": \"planted-op-1234\", \"verb\": \"land\", \"history\": null, \
          \"project\": \"web-app\", \"source\": \"{ws}\", \"target\": \"{ws}\", \"retire\": false, \
          \"phase\": \"replay\", \
-         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 10, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\", \"github/example/server\": \"git\"}}, \"engine\": \"{ENGINE}\", \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
         ws = common::json_escaped(ws),
     )
 }
@@ -760,7 +761,7 @@ fn a_dirty_repo_outranks_an_unreadable_one_in_the_same_refusal() {
     );
     assert!(
         stderr.contains(&format!(
-            "rwv land: {SERVER_PATH}: edits dirty\n    (status unreadable)\n"
+            "rwv land: {SERVER_PATH}: its checkout could not be read: "
         )),
         "precondition: the unreadable half is present too:\n{stderr}"
     );

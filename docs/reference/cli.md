@@ -238,7 +238,7 @@ Show per-repo state for the CWD workspace: each repo's branch, tip and lock rela
 | lock SHA | SHA from `rwv.lock` (first 12 chars), `-` if no lock |
 | relation | `ok` / `ahead` / `behind` / `diverged` / `no-lock` / `unknown` / `missing` / `unreachable` |
 | mid-op | `mid-rebase` / `mid-merge` / `mid-cherry-pick` / `mid-revert` / `mid-bisect` when the repo is stopped in that operation; absent otherwise |
-| edits | `[edits: <n> changed, <n> marked for commit, <n> unresolved, <n> untracked]`, each part only when nonzero: the checkout's uncommitted files, ignored files not counted; absent for a clean checkout. `--json` carries the counts as `edits` on every repo. `rwv doctor`'s `working-tree-drift` judges whether such edits stand in the way of the lock |
+| edits | `[edits: <n> changed, <n> marked for commit, <n> unresolved, <n> untracked]`, each part only when nonzero: the checkout's uncommitted files, ignored files not counted, nor files a move of its branch from elsewhere left at the old tip; absent for a clean checkout. `--json` carries the counts as `edits` on every repo. `rwv doctor`'s `working-tree-drift` judges whether such edits stand in the way of the lock |
 
 Status exits `3` when part of what it reports could not be read: a project whose `rwv.toml` or `rwv.lock` did not load, a read it names with `rwv status: ... could not ...` (each one in the `--json` `unread` array, with its `subject`, `reading` and `error`), a workspace state or an operation record that does not read. It still prints everything it could read. It exits `0` when every read succeeded, whatever state the repos are in.
 

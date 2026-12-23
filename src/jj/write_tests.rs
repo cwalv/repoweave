@@ -248,18 +248,18 @@ fn an_rwv_a_filter_starts_under_the_locks_refuses_and_the_write_is_done() {
             &["config", &format!("filter.asks.{direction}"), &asks],
         );
         put(&f.dir, "a", "old\n");
-        let store = f.dir.join(".git");
         let dir = f.dir.clone();
         in_time(move || {
-            let hold = pending::enter(&store).unwrap();
+            let repo = gix_at(&dir).unwrap();
+            let hold = pending::enter(&repo).unwrap();
             let repo = gix_at(&dir).unwrap();
             let (mut filters, _) = repo.filter_pipeline(None).unwrap();
             let _ = filters
                 .convert_to_worktree(b"next\n", "a".into(), Default::default())
                 .map(|out| std::io::copy(&mut { out }, &mut std::io::sink()));
             let state = super::present::index::open(&repo).unwrap();
-            let mut files = super::present::index::Files::of(&repo).unwrap();
-            files.entry(&state, "a").unwrap();
+            let mut files = super::present::index::Files::of(&repo, &state).unwrap();
+            files.entry("a").unwrap();
             drop(hold);
         });
         assert_refused_by_its_caller(&out, &f.dir);
@@ -287,13 +287,17 @@ fn an_rwv_a_merge_driver_starts_under_the_locks_refuses_and_the_merge_is_done() 
         let tree = git(&f.dir, &["rev-parse", &format!("{at}^{{tree}}")]);
         gix::ObjectId::from_hex(tree.as_bytes()).unwrap()
     });
-    let dir = f.dir.clone();
+    let (dir, main) = (f.dir.clone(), id(&f.dir, "main"));
     let merged = in_time(move || {
         let session = Session::open(&dir).unwrap();
         let [ours, theirs, base] = trees;
-        super::present::merges::clean_as_git(&session.git, base, ours, theirs).unwrap()
+        let mut merger = super::present::merges::Merger::new(&session.git, &main).unwrap();
+        merger
+            .trees([base, ours, theirs], ["ours", "base", "theirs"])
+            .unwrap()
     });
-    let merged = merged.expect("the driver merged it").to_string();
+    assert!(merged.stages.is_empty(), "the driver merged it");
+    let merged = merged.tree.to_string();
     assert_eq!(git(&f.dir, &["show", &format!("{merged}:a")]), "merged");
     assert_refused_by_its_caller(&out, &f.dir);
 }
@@ -521,14 +525,17 @@ fn an_edit_made_since_a_kill_is_kept_whichever_way_the_write_goes() {
 #[test]
 fn one_thread_takes_a_store_once_and_no_second_one() {
     let (f, other) = (Fixture::new(), Fixture::new());
-    let store = |f: &Fixture| f.dir.join(".git");
+    let store = |f: &Fixture| gix_at(&f.dir).unwrap();
     let held = Hold::take(&store(&f)).unwrap();
     assert!(Hold::take(&store(&f)).is_err());
     assert!(Hold::take(&store(&other)).is_err());
     assert!(Hold::try_take(&store(&f)).unwrap().is_none());
-    let joined = Hold::of(&store(&f)).unwrap();
+    let joined = Hold::standing(&store(&f)).unwrap();
     drop(held);
-    assert!(hold::stands_here(&store(&f)), "the nested hold keeps it");
+    assert!(
+        Hold::standing(&store(&f)).is_some(),
+        "the nested hold keeps it"
+    );
     drop(joined);
     drop(Hold::take(&store(&other)).unwrap());
 }
@@ -538,9 +545,10 @@ fn a_session_opened_inside_another_shares_its_locks() {
     let f = Fixture::new();
     let outer = Session::open(&f.dir).unwrap();
     f.advance().unwrap();
-    assert!(hold::stands_here(&f.dir.join(".git")));
+    let git = gix_at(&f.dir).unwrap();
+    assert!(Hold::standing(&git).is_some());
     drop(outer);
-    assert!(!hold::stands_here(&f.dir.join(".git")));
+    assert!(Hold::standing(&git).is_none());
     assert_eq!(id(&f.dir, "HEAD"), f.next);
 }
 
@@ -553,7 +561,7 @@ fn a_write_waiting_for_an_index_lock_lets_others_have_the_store() {
         let write = scope.spawn(|| f.advance().map_err(|e| format!("{e:#}")));
         std::thread::sleep(Duration::from_millis(300));
         let started = Instant::now();
-        drop(Hold::take(&f.dir.join(".git")).unwrap());
+        drop(Hold::take(&gix_at(&f.dir).unwrap()).unwrap());
         assert!(started.elapsed() < Duration::from_millis(1000));
         assert!(!write.is_finished(), "the write is still trying");
         std::fs::remove_file(f.lock()).unwrap();
@@ -568,8 +576,7 @@ fn a_change_of_refs_alone_looks_at_no_checkout() {
     drop(Session::open(&f.dir).unwrap());
     put(&f.dir, "mine", "mine\n");
     std::fs::write(f.lock(), "git's").unwrap();
-    let common_dir = f.dir.join(".git");
-    let mut session = Session::of_store(&common_dir).unwrap();
+    let mut session = Session::of_store(&f.dir).unwrap();
     let wc = session.wc().unwrap().id().clone();
     let next = RawRefName::new("next");
     let moves = [RefMove::branch(&next, Some(&f.next), Some(&f.old))];
@@ -588,7 +595,6 @@ fn a_store_opened_to_be_read_is_not_written_and_not_waited_for() {
     let f = Fixture::new();
     drop(Session::open(&f.dir).unwrap());
     put(&f.dir, "mine", "mine\n");
-    let common_dir = f.dir.join(".git");
     let heads = || {
         let at = f.dir.join(".jj/repo/op_heads/heads");
         let names = std::fs::read_dir(at).unwrap();
@@ -596,9 +602,9 @@ fn a_store_opened_to_be_read_is_not_written_and_not_waited_for() {
     };
     let before = heads();
     std::thread::scope(|scope| {
-        let held = Hold::take(&common_dir).unwrap();
-        let read = scope.spawn(|| Session::to_read(&common_dir).map(drop).is_ok());
-        assert!(read.join().unwrap());
+        let held = Hold::take(&gix_at(&f.dir).unwrap()).unwrap();
+        let read = scope.spawn(|| Session::to_read(&gix_at(&f.dir).unwrap()).map(drop));
+        read.join().unwrap().unwrap();
         drop(held);
     });
     assert_eq!(heads(), before);
@@ -608,7 +614,7 @@ fn a_store_opened_to_be_read_is_not_written_and_not_waited_for() {
 fn refs_are_moved_with_their_reason_logged_and_no_checkout_looked_at() {
     let f = Fixture::new();
     let common_dir = f.dir.join(".git");
-    let hold = pending::enter(&common_dir).unwrap();
+    let hold = pending::enter(&gix_at(&f.dir).unwrap()).unwrap();
     pending::write_refs(&hold, &f.moves(), "move").unwrap();
     drop(hold);
     assert_eq!(id(&f.dir, "main"), f.next);
@@ -624,7 +630,7 @@ fn an_index_never_calls_a_file_clean_that_does_not_hold_its_entry() {
     use super::present::index::{self, Versions};
     let writers: [fn(&gix::Repository, &index::Entries, &index::Entries); 3] = [
         |repo, from, to| index::bring(repo, from, to).unwrap(),
-        |repo, _, to| index::reset(repo, to).unwrap(),
+        |repo, _, to| index::reset_unmerged(repo, to, &Default::default()).unwrap(),
         |repo, _, to| {
             let all = to
                 .iter()

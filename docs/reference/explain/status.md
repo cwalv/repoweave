@@ -105,7 +105,9 @@ fetched:
 - `restore point <repo>  <name>  <tip>` for each restore point a repo holds, the listing
   `rwv restore-point list` gives.
 - One line per `holds` entry: `<state> <says>` for a checkout another process is
-  writing (`busy`), an rwv write was cut short in (`interrupted`), or whose stop
+  writing (`busy`), an rwv write was cut short in (`interrupted`), whose branch
+  something outside it moved (`moved`: its files still hold the old tip's
+  content, which the next verb that writes there replaces), or whose stop
   or cut-short write names a restore point that has lost its name
   (`unanchored`), naming the verb that ends it.
 - One line for each `ignored_keys` entry: a key in a project's `ignore-if-unknown`

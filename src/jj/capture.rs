@@ -18,7 +18,8 @@
 
 use super::present::head::{self, RefMove};
 use super::{failed, gix_at, records, OrFailed};
-use crate::git::shared::{run_bytes, snapshot, RwvRef, Scratch};
+use crate::git::shared::running_git::{run_bytes, snapshot, Scratch};
+use crate::git::shared::RwvRef;
 use crate::oplog::entry::Part;
 use crate::oplog::{Change, Entry};
 use crate::vcs::{

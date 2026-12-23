@@ -71,6 +71,7 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
         interrupted,
         busy: rwv_busy.or_else(|| busy(at.private_dir)),
         behind,
+        waits: None,
         left: branch_left(at, reftable)?,
         recorded_elsewhere: recorded_elsewhere(at),
         unanchored: super::restore_backup::unanchored(at.dir, at.private_dir)?

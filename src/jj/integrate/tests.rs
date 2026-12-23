@@ -7,7 +7,7 @@ use crate::vcs::{
 };
 use std::path::Path;
 
-fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
+pub(super) fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
     git_command_in_test()
         .args(args)
         .current_dir(dir)
@@ -16,7 +16,7 @@ fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = git_out(dir, args);
     assert!(
         out.status.success(),
@@ -27,11 +27,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-fn id(dir: &Path, rev: &str) -> CommitId {
+pub(super) fn id(dir: &Path, rev: &str) -> CommitId {
     CommitId::parse(&git(dir, &["rev-parse", rev])).unwrap()
 }
 
-fn commit(dir: &Path, path: &str, text: &str, message: &str) -> CommitId {
+pub(super) fn commit(dir: &Path, path: &str, text: &str, message: &str) -> CommitId {
     std::fs::write(dir.join(path), text).unwrap();
     git(dir, &["add", path]);
     git(
@@ -50,16 +50,16 @@ fn commit(dir: &Path, path: &str, text: &str, message: &str) -> CommitId {
 
 /// `main` at a commit changing `a`, and `topic` with three commits: one apart
 /// from it, one changing the same line of `a`, one apart again.
-struct Fixture {
+pub(super) struct Fixture {
     root: tempfile::TempDir,
-    start: CommitId,
-    apart: CommitId,
-    clashing: CommitId,
-    last: CommitId,
+    pub(super) start: CommitId,
+    pub(super) apart: CommitId,
+    pub(super) clashing: CommitId,
+    pub(super) last: CommitId,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = crate::tempdir().unwrap();
         let dir = root.path();
         git(dir, &["init", "-q", "-b", "main"]);
@@ -79,7 +79,7 @@ impl Fixture {
         }
     }
 
-    fn dir(&self) -> &Path {
+    pub(super) fn dir(&self) -> &Path {
         self.root.path()
     }
 
@@ -110,7 +110,7 @@ impl Fixture {
         }
     }
 
-    fn resolve(&self, text: &str) {
+    pub(super) fn resolve(&self, text: &str) {
         std::fs::write(self.dir().join("a"), text).unwrap();
         git(self.dir(), &["add", "a"]);
     }
@@ -126,7 +126,7 @@ impl Fixture {
     }
 }
 
-fn key() -> RecordKey {
+pub(super) fn key() -> RecordKey {
     RecordKey::Op {
         op: OpId::new_now(),
         n: 1,
@@ -748,5 +748,7 @@ fn a_stop_whose_record_is_cut_short_does_not_read_as_standing_free() {
     assert!(said.contains("rwv-jj-integration"), "{said}");
 
     git(f.dir(), &["cherry-pick", "--abort"]);
+    assert!(checkout.view().unwrap().stopped.is_none());
+    let checkout = crate::jj::JjVcs.open(f.dir()).unwrap();
     assert!(checkout.view().unwrap().stopped.is_none());
 }

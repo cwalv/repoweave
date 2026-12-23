@@ -28,7 +28,7 @@
       }
     },
     "holds": {
-      "description": "Each checkout another process is writing, an rwv write was cut short in, or whose stop or cut-short write names a restore point that has lost its name, with what to do. Empty, not absent, when none is.",
+      "description": "Each checkout another process is writing, an rwv write was cut short in, whose branch something outside it moved, or whose stop or cut-short write names a restore point that has lost its name, with what to do. Empty, not absent, when none is.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/CheckoutHold"
@@ -290,7 +290,7 @@
       }
     },
     "CheckoutHold": {
-      "description": "A checkout another process is writing (`busy`), an rwv write was cut short in (`interrupted`), or whose stop or cut-short write names a restore point that has lost its name (`unanchored`), as `rwv status` reports it.",
+      "description": "A checkout another process is writing (`busy`), an rwv write was cut short in (`interrupted`), whose branch something outside it moved (`moved`), or whose stop or cut-short write names a restore point that has lost its name (`unanchored`), as `rwv status` reports it.",
       "type": "object",
       "required": [
         "absolute_path",
@@ -1086,7 +1086,7 @@
           ]
         },
         "edits": {
-          "description": "The checkout's uncommitted files, counted; all zero for a clean checkout or one not on disk. Ignored files are not counted.",
+          "description": "The checkout's uncommitted files, counted; all zero for a clean checkout, or one not on disk or that could not be read (`unread`). Ignored files are not counted, nor are those left behind when its branch moved (`holds`, `moved`).",
           "allOf": [
             {
               "$ref": "#/definitions/EditCounts"

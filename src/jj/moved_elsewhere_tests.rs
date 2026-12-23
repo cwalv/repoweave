@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 #[path = "../../tests/common/jj_command.rs"]
 pub(super) mod jj_command;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = crate::test_env::command("git")
         .args(args)
         .current_dir(dir)
@@ -26,26 +26,26 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim_end().to_owned()
 }
 
-struct Two {
+pub(super) struct Two {
     _tmp: tempfile::TempDir,
-    home: PathBuf,
-    side: PathBuf,
+    pub(super) home: PathBuf,
+    pub(super) side: PathBuf,
 }
 
-fn numbered(first: &str, last: &str) -> String {
+pub(super) fn numbered(first: &str, last: &str) -> String {
     format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n")
 }
 
 /// The home checkout on `main`, one commit ahead, and `side` on a branch `b`
 /// holding the commit "two", each a jj workspace rwv has opened.
-fn two_checkouts() -> Two {
+pub(super) fn two_checkouts() -> Two {
     two_checkouts_of(|home, side| {
         drop(Session::open(home).unwrap());
         drop(Session::open(side).unwrap());
     })
 }
 
-fn two_checkouts_of(then: impl FnOnce(&Path, &Path)) -> Two {
+pub(super) fn two_checkouts_of(then: impl FnOnce(&Path, &Path)) -> Two {
     let tmp = crate::tempdir().unwrap();
     let root = std::fs::canonicalize(tmp.path()).unwrap();
     let (home, side) = (root.join("home"), root.join("side"));
@@ -77,21 +77,21 @@ fn rebase_b_onto_main(at: &Two) {
     rebase(&at.home, &tip(at, "b"), &tip(at, "main"));
 }
 
-fn tip(at: &Two, name: &str) -> String {
+pub(super) fn tip(at: &Two, name: &str) -> String {
     git(&at.side, &["rev-parse", name])
 }
 
-fn read(dir: &Path, file: &str) -> String {
+pub(super) fn read(dir: &Path, file: &str) -> String {
     std::fs::read_to_string(dir.join(file)).unwrap()
 }
 
-fn write(dir: &Path, file: &str, text: &str) {
+pub(super) fn write(dir: &Path, file: &str, text: &str) {
     std::fs::write(dir.join(file), text).unwrap();
 }
 
 /// `side` stands on `b` at `tip`, `edits` are all git sees changed there, and
 /// jj holds one version of each change and nothing but the two checkouts'.
-fn assert_stands_on_b(at: &Two, tip: &str, edits: &str) {
+pub(super) fn assert_stands_on_b(at: &Two, tip: &str, edits: &str) {
     assert_eq!(git(&at.side, &["rev-parse", "refs/heads/b"]), tip);
     assert_eq!(git(&at.side, &["symbolic-ref", "HEAD"]), "refs/heads/b");
     assert_eq!(git(&at.side, &["status", "--porcelain"]), edits);
@@ -175,6 +175,29 @@ fn a_checkout_whose_branch_a_jj_rebase_elsewhere_moved_opens_on_the_new_commit()
     assert_eq!(read(&at.side, "k"), numbered("1", "edited"));
     assert_eq!(read(&at.side, "f"), numbered("main", "9"));
     assert_eq!(read(&at.side, "new"), "new\n");
+}
+
+#[test]
+fn a_sparse_checkout_moved_elsewhere_keeps_the_path_outside_its_set() {
+    let at = two_checkouts();
+    git(
+        &at.side,
+        &["sparse-checkout", "set", "--no-cone", "/*", "!/f"],
+    );
+    assert!(!at.side.join("f").exists());
+    rebase_b_onto_main(&at);
+
+    drop(Session::open(&at.side).unwrap());
+
+    let new = tip(&at, "refs/heads/b");
+    assert_stands_on_b(&at, &new, "");
+    assert!(!at.side.join("f").exists());
+    assert_eq!(read(&at.side, "new"), "new\n");
+    assert_eq!(
+        git(&at.side, &["show", "HEAD:f"]),
+        numbered("main", "9").trim_end()
+    );
+    assert!(git(&at.side, &["ls-files", "-t", "f"]).starts_with("S "));
 }
 
 #[test]
@@ -320,6 +343,30 @@ fn a_checkout_standing_on_no_branch_is_followed_to_the_commit_alone() {
     assert_eq!(git(&at.side, &["branch", "--show-current"]), "");
     assert_eq!(git(&at.side, &["status", "--porcelain"]), "");
     assert_jj_agrees(&at, &new);
+}
+
+#[test]
+fn a_verb_that_only_reads_names_where_jj_moved_a_checkout_on_no_branch_and_writes_nothing() {
+    let at = two_checkouts();
+    git(&at.side, &["checkout", "-q", "--detach"]);
+    drop(Session::open(&at.side).unwrap());
+    let old = tip(&at, "HEAD");
+    rebase_b_onto_main(&at);
+    let new = tip(&at, "refs/heads/b");
+    let before = state(&at);
+
+    crate::engine::set_access(crate::engine::Access::Reads);
+    let view = jj_vcs().open(&at.side).unwrap().view().unwrap();
+
+    assert!(before == state(&at), "a read wrote something");
+    assert_eq!(view.on.commit().map(|c| c.as_str()), Some(old.as_str()));
+    let said = crate::check::what_waits(&at.side, &view).unwrap();
+    let moved = format!(
+        "what it stands on moved from {} to {}",
+        &old[..12],
+        &new[..12]
+    );
+    assert!(said.contains(&moved), "{said}");
 }
 
 #[test]

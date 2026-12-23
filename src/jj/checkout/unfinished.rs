@@ -14,7 +14,7 @@ use crate::jj::present::head::{self, RefMove};
 use crate::jj::present::index;
 use crate::jj::write;
 use crate::test_pause::point;
-use crate::vcs::{CommitId, On, RawRefName, VcsError};
+use crate::vcs::{CommitId, On, Operation, RawRefName, VcsError};
 
 #[derive(Debug, Clone)]
 pub(super) struct WholeWrite {
@@ -36,6 +36,29 @@ pub(super) enum Kind {
     Restore,
 }
 
+impl Kind {
+    fn said(self) -> &'static str {
+        match self {
+            Self::Carry => "rwv: carry the edits",
+            Self::SetAside => "rwv: set the edits aside",
+            Self::Restore => "rwv: restore a restore point",
+        }
+    }
+}
+
+/// The operation of a note that says `what`, where it is a whole state's.
+pub(in crate::jj) fn operation_of(what: &str) -> Option<Operation> {
+    let kinds = [
+        (Kind::Carry, Operation::Carry),
+        (Kind::SetAside, Operation::SetAside),
+        (Kind::Restore, Operation::RestoreBackup),
+    ];
+    kinds
+        .into_iter()
+        .find(|(kind, _)| kind.said() == what)
+        .map(|(_, operation)| operation)
+}
+
 /// Where a restore of a whole state leaves HEAD.
 #[derive(Debug, Clone)]
 pub(super) struct WholeEnd {
@@ -53,7 +76,7 @@ impl WholeWrite {
         at: &At<'_>,
         then: impl FnOnce(&Wrote) -> Result<(T, Vec<RefMove>), VcsError>,
     ) -> Result<Option<(Wrote, T)>, VcsError> {
-        let hold = pending::enter(at.common_dir)?;
+        let hold = pending::enter(&gix_at(at.dir)?)?;
         let repo = gix_at(at.dir)?;
         let kept = whole::read(&repo, &self.kept)?.state;
         let target = whole::read(&repo, &self.target)?.state;
@@ -94,6 +117,7 @@ impl WholeWrite {
                 edits: Edits::Carried,
                 stop: Stop::Stays,
                 clears: Vec::new(),
+                shows: None,
             }],
             ..StoreChange::default()
         };
@@ -103,7 +127,7 @@ impl WholeWrite {
             files,
             after: None,
         };
-        let what = (self.said(), None);
+        let what = (self.kind.said(), None);
         let mut writing = Writing::begin(&hold, change, what, vec![writes], None)?;
         let done = self.steps(at, &mut writing, (&kept, &target), then);
         let settled = match done {
@@ -116,14 +140,6 @@ impl WholeWrite {
         };
         drop(locks);
         settled
-    }
-
-    fn said(&self) -> &'static str {
-        match self.kind {
-            Kind::Carry => "rwv: carry the edits",
-            Kind::SetAside => "rwv: set the edits aside",
-            Kind::Restore => "rwv: restore a restore point",
-        }
     }
 
     fn steps<T>(

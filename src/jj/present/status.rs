@@ -1,7 +1,8 @@
 //! What `git status` would say, read in-process: staged against HEAD, files
 //! against staged, untracked files, unmerged paths and why.
 
-use super::index;
+use super::filters::Converter;
+use super::{index, sparse};
 use crate::jj::{failed, OrFailed};
 use crate::vcs::{CommitId, ConflictKind, Edit, EditKind, NotCompared, UncomparedPaths, VcsError};
 use gix::bstr::ByteSlice;
@@ -55,7 +56,7 @@ pub(in crate::jj) fn edits(
         }
     }
     let mut untracked = Vec::new();
-    for (path, way) in files_against_index(repo)? {
+    for (path, way) in files_against_index(repo, &state)? {
         match way {
             None => untracked.push(path),
             Some(way) if !unmerged.contains_key(&path) => {
@@ -109,17 +110,49 @@ pub(in crate::jj) fn edits(
 
 /// Each path whose file differs from its entry, and each untracked file
 /// (`None`).
-fn files_against_index(repo: &gix::Repository) -> Result<Vec<(String, Option<Way>)>, VcsError> {
+fn files_against_index(
+    repo: &gix::Repository,
+    state: &gix::index::File,
+) -> Result<Vec<(String, Option<Way>)>, VcsError> {
     use gix::status::index_worktree::Item;
     use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
+    let mut converter = Converter::beside(repo, state)?;
+    let mut misread = Vec::new();
+    for entry in state.entries() {
+        let path = entry.path(state).to_string();
+        if matches!(entry.mode, Mode::FILE | Mode::FILE_EXECUTABLE)
+            && converter.gix_misreads(&path)?
+        {
+            misread.push((path, entry));
+        }
+    }
+    let others = misread
+        .iter()
+        .map(|(path, _)| format!(":(top,exclude,literal){path}").into())
+        .collect::<Vec<_>>();
     let walk = repo
         .status(gix::progress::Discard)
         .or_failed("read the checkout")?
+        .index(state.clone().into())
         .untracked_files(gix::status::UntrackedFiles::Files)
         .index_worktree_rewrites(None)
-        .into_index_worktree_iter(Vec::new())
+        .into_index_worktree_iter(others)
         .or_failed("read the checkout")?;
     let mut found = Vec::new();
+    for (path, entry) in misread {
+        let unread = Flags::SKIP_WORKTREE | Flags::ASSUME_VALID | Flags::INTENT_TO_ADD;
+        if entry.stage() == Stage::Unconflicted && !entry.flags.intersects(unread) {
+            found.extend(
+                converter
+                    .edited(&path, entry)?
+                    .map(|gone| match gone {
+                        true => Way::Removed,
+                        false => Way::Changed,
+                    })
+                    .map(|way| (path, Some(way))),
+            );
+        }
+    }
     for item in walk {
         match item.or_failed("read the checkout")? {
             Item::Modification {
@@ -198,6 +231,8 @@ pub(in crate::jj) fn marker_lines(
         Some(head) => index::entries_of(repo, head)?,
         None => index::Entries::new(),
     };
+    let top = repo.workdir().expect("a checkout has files");
+    let mut converter = Converter::of_checkout(repo)?;
     for edit in edits.iter_mut().filter(|e| e.next_commit) {
         let Some((mode, id)) = staged.get(&edit.path) else {
             continue;
@@ -210,26 +245,33 @@ pub(in crate::jj) fn marker_lines(
             None => Vec::new(),
         };
         let had: std::collections::BTreeSet<&[u8]> = before.lines().collect();
-        edit.marker_lines = index::text(repo, *id)?
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| {
-                let run = |mark: &u8| line.iter().take_while(|b| *b == mark).count();
-                b"<=>|"
-                    .iter()
-                    .any(|mark| run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' ')))
-                    && !had.contains(line)
-            })
-            .map(|(n, _)| n as u32 + 1)
-            .collect();
+        // What a filter stores need not hold the lines the operator wrote.
+        let on_disk =
+            *mode != Mode::SYMLINK && converter.runs_a_program(&edit.path).unwrap_or(false);
+        let text = match on_disk && index::cut_off_by(top, &edit.path).is_none() {
+            true => std::fs::read(top.join(&edit.path)).unwrap_or_default(),
+            false => index::text(repo, *id)?,
+        };
+        edit.marker_lines =
+            text.lines()
+                .enumerate()
+                .filter(|(_, line)| {
+                    let run = |mark: &u8| line.iter().take_while(|b| *b == mark).count();
+                    b"<=>|".iter().any(|mark| {
+                        run(mark) >= 7 && matches!(line.get(run(mark)), None | Some(b' '))
+                    }) && !had.contains(line)
+                })
+                .map(|(n, _)| n as u32 + 1)
+                .collect();
     }
     Ok(())
 }
 
-/// The files the ignore rules hide.
+/// What the ignore rules hide, a directory hidden whole as itself with a
+/// slash, as `git status --ignored` lists one.
 pub(in crate::jj) fn ignored(repo: &gix::Repository) -> Result<Vec<String>, VcsError> {
     use gix::dir::walk::EmissionMode;
-    let index = repo.index_or_empty().or_failed("read the index")?;
+    let index = index::open(repo)?;
     let options = repo
         .dirwalk_options()
         .or_failed("read the checkout")?
@@ -241,8 +283,11 @@ pub(in crate::jj) fn ignored(repo: &gix::Repository) -> Result<Vec<String>, VcsE
     let mut found = Vec::new();
     for item in walk.by_ref() {
         let item = item.or_failed("read the checkout")?;
-        let path = item.entry.rela_path.to_string();
+        let mut path = item.entry.rela_path.to_string();
         let jjs_own = path == ".jj" || path.starts_with(".jj/");
+        if item.entry.disk_kind.is_some_and(|kind| kind.is_dir()) {
+            path.push('/');
+        }
         if matches!(item.entry.status, gix::dir::entry::Status::Ignored(_)) && !jjs_own {
             found.push(path);
         }
@@ -256,6 +301,7 @@ pub(in crate::jj) fn uncompared(
     paths: &[String],
 ) -> Result<UncomparedPaths, VcsError> {
     let state = index::open(repo)?;
+    let top = repo.workdir().expect("a checkout has files");
     let mut stack = repo
         .excludes(
             &state,
@@ -267,9 +313,14 @@ pub(in crate::jj) fn uncompared(
     for path in paths {
         let entry = state.entry_by_path_and_stage(path.as_str().into(), Stage::Unconflicted);
         match entry {
-            Some(e) if e.flags.contains(Flags::SKIP_WORKTREE) => out.skipped.push(path.clone()),
+            Some(e) if e.flags.contains(Flags::SKIP_WORKTREE) => {
+                if sparse::stands(top, path) {
+                    out.skipped.push(path.clone());
+                }
+            }
             Some(e) if e.flags.contains(Flags::ASSUME_VALID) => out.assumed.push(path.clone()),
             Some(_) => {}
+            None if !sparse::stands(top, path) => {}
             None => {
                 let at = stack
                     .at_entry(path.as_str(), None)

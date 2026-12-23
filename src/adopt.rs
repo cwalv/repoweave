@@ -115,6 +115,7 @@ pub fn run_adopt(
             retire: false,
             phase: OpPhase::Move,
             backends: BTreeMap::new(),
+            engine: crate::engine::running(),
             started_at: crate::op_state::utc_now_rfc3339(),
             take_in: Some(crate::op_state::TakeInRecord {
                 adopt: Some(plan.clone()),
