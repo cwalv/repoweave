@@ -1310,6 +1310,7 @@ fn abort_names_an_unlisted_checkout_it_does_not_make_again_and_its_restore_point
     let said = cli::describe(&out);
 
     assert!(out.status.success(), "{said}");
+    assert!(!said.contains("everything"), "{said}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     let named = stderr
         .lines()

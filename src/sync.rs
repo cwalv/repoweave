@@ -11477,7 +11477,7 @@ fn abort_op(
     if tally.any_failure {
         return Err(crate::untokened!(Tally, "abort completed with failures"));
     }
-    outln!("rwv abort: done: everything the operation moved is back as it was");
+    outln!("rwv abort: done: every repo the operation moved is back as it was");
     Ok(aborted(AbortHow::Restored))
 }
 
