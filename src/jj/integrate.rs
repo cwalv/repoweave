@@ -1599,4 +1599,6 @@ pub(super) fn changed_tree(
 }
 
 #[cfg(test)]
+mod replay_tests;
+#[cfg(test)]
 mod tests;
