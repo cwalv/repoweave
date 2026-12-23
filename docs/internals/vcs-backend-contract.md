@@ -74,6 +74,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `advice`.
 - `clone_repo`: the designed clone, by the name it was built under.
 - `mend_marked_bare`: the repair of a clone `open` refuses as marked bare, which no handle exists to make.
 - `has_commit_identity`: the VCS's settings, read before the repository a verb commits in exists, where no view can hold them.
+- `outdated_tool`: the tool people run beside rwv on the same stores, asked by doctor alone and of the whole host, which no view covers.
 
 ### `StoreOps` (`src/vcs/handle.rs`)
 

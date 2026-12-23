@@ -58,6 +58,13 @@ const SEAM: &[Trait] = &[
                      where no view can hold them",
                 ),
             ),
+            (
+                "outdated_tool",
+                Extra(
+                    "the tool people run beside rwv on the same stores, asked by doctor alone \
+                     and of the whole host, which no view covers",
+                ),
+            ),
         ],
     ),
     (
