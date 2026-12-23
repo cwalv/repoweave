@@ -65,6 +65,12 @@ fn a_commit_jj_made_of_an_unconverted_file_is_refused_before_any_repository_move
     let (weave, seat) = seat();
     let lib = seat.join(LIB);
     let raw = commit_with_jj(&lib);
+    common::git_in(&lib, &["commit", "-q", "-m", "converted", "--", "f.crlf"]);
+    let edits = common::git_in(&lib, &["status", "--porcelain"]);
+    assert_eq!(
+        edits, "",
+        "something else than the commit would hold the landing"
+    );
     let refs = |dir: PathBuf| common::git_in(dir, &["for-each-ref", "refs/heads"]);
     let stands = || {
         [&weave.workspace, &seat]
@@ -80,6 +86,7 @@ fn a_commit_jj_made_of_an_unconverted_file_is_refused_before_any_repository_move
     assert!(said.contains(&names), "{said}");
     assert_eq!(stands(), before, "{said}");
 
+    common::git_in(&lib, &["reset", "-q", "--soft", &raw]);
     let amend = ["commit", "-q", "--amend", "--no-edit", "--", "f.crlf"];
     common::git_in(&lib, &amend);
     common::cli::succeed(&["land"], &seat);

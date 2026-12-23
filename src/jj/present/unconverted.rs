@@ -180,9 +180,11 @@ pub(in crate::jj) fn refuse(git: &gix::Repository, commits: &[CommitInfo]) -> Re
                     format!("land {id}"),
                     format!(
                         "it holds {path} as the file stood on disk, not as git stores it: a \
-                         `jj` command wrote it, and jj does not convert files. `jj squash \
-                         --into {id} {path}` puts in what git stores, or, where {id} is the \
-                         last commit, `git commit --amend -- {path}`"
+                         `jj` command wrote it, and jj does not convert files. If {id} is the \
+                         last commit, `git commit --amend -- {path}` stores it converted. If \
+                         not, commit the file with `git commit -- {path}`, unless a later \
+                         commit holds it converted already, and move that into {id}: `jj \
+                         squash --from <later commit> --into {id} {path}`"
                     ),
                 ));
             }
