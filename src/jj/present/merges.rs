@@ -92,11 +92,19 @@ pub(in crate::jj) fn attributes_of<'r>(
     git: &'r gix::Repository,
     commit: &CommitId,
 ) -> Result<gix::AttributeStack<'r>, VcsError> {
-    let tree = git
-        .find_commit(oid(commit))
-        .or_failed("read a commit")?
-        .tree_id()
-        .or_failed("read a commit")?;
+    attributes_in(git, tree_of(git, commit)?)
+}
+
+fn tree_of(git: &gix::Repository, commit: &CommitId) -> Result<gix::ObjectId, VcsError> {
+    let commit = git.find_commit(oid(commit)).or_failed("read a commit")?;
+    Ok(commit.tree_id().or_failed("read a commit")?.detach())
+}
+
+/// The attributes `tree` declares.
+pub(in crate::jj) fn attributes_in(
+    git: &gix::Repository,
+    tree: gix::ObjectId,
+) -> Result<gix::AttributeStack<'_>, VcsError> {
     let state = match tree == gix::ObjectId::empty_tree(git.object_hash()) {
         true => gix::index::State::new(git.object_hash()),
         false => {
@@ -144,10 +152,18 @@ impl<'r> Merger<'r> {
         git: &'r gix::Repository,
         declared_in: &CommitId,
     ) -> Result<Self, VcsError> {
+        Self::by_attributes_in(git, tree_of(git, declared_in)?)
+    }
+
+    /// The attributes `tree` declares choose the drivers.
+    pub(in crate::jj) fn by_attributes_in(
+        git: &'r gix::Repository,
+        tree: gix::ObjectId,
+    ) -> Result<Self, VcsError> {
         let mut platform = git
             .merge_resource_cache(Default::default())
             .or_failed(WHAT)?;
-        platform.attr_stack = attributes_of(git, declared_in)?.detach();
+        platform.attr_stack = attributes_in(git, tree)?.detach();
         Ok(Self {
             git,
             platform,
@@ -300,16 +316,24 @@ impl<'r> Merger<'r> {
         .or_failed(WHAT)?;
         let tree = merged.tree.write(|tree| git.write(tree)).or_failed(WHAT)?;
         let how = TreatAsUnresolved::git();
+        let mut left = merged.conflicts.iter().filter(|c| c.is_unresolved(how));
+        let unplaced = left.any(|conflict| {
+            let mut versions = conflict.entries().into_iter().flatten();
+            !versions.any(|version| version.mode.is_no_tree())
+        });
         if !merged.has_unresolved_conflicts(how) {
             return Ok(OfTrees {
                 tree,
                 stages: BTreeMap::new(),
                 of_two_types: BTreeSet::new(),
+                unplaced,
             });
         }
         let mut state = git.index_from_tree(&tree).or_failed(WHAT)?;
         merged.index_changed_after_applying_conflicts(&mut state, how, RemovalMode::Prune);
-        apart(git, tree, index::unmerged(&state), [our_label, their_label])
+        let stages = index::unmerged(&state);
+        let made = apart(git, tree, stages, [our_label, their_label])?;
+        Ok(OfTrees { unplaced, ..made })
     }
 }
 
@@ -320,6 +344,8 @@ pub(in crate::jj) struct OfTrees {
     pub(in crate::jj) stages: BTreeMap<String, Stages>,
     /// The paths of `stages` where a file met a link.
     pub(in crate::jj) of_two_types: BTreeSet<String>,
+    /// Whether gix tells of a conflict that is at none of `stages`.
+    pub(in crate::jj) unplaced: bool,
 }
 
 /// A file and a link at one path, set apart as git does: the link keeps the
@@ -355,6 +381,7 @@ fn apart(
         tree: index::write_tree(git, &held)?,
         stages,
         of_two_types,
+        unplaced: false,
     })
 }
 

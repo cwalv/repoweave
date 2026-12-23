@@ -10,6 +10,8 @@ pub(super) mod head;
 pub(super) mod hooks;
 pub(super) mod index;
 pub(super) mod merges;
+#[cfg_attr(not(test), expect(dead_code, reason = "no verb asks yet"))]
+pub(super) mod second_opinion;
 pub(super) mod sparse;
 pub(super) mod status;
 pub(super) mod stops;
