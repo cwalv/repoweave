@@ -50,9 +50,6 @@ pub(super) struct Changes {
     pub(super) brought: Vec<PathBuf>,
     /// Where files no commit holds are put back.
     pub(super) put_back: Vec<PathBuf>,
-    /// Paths that do not go back, which is no refusal: a file the entry made
-    /// and the user has changed since, and where an ignored file stood.
-    pub(super) left: Vec<LeftIn>,
     /// The branches whose records go back.
     pub(super) records: Vec<String>,
     /// The caller's to make. Its files are put back by undoing again then.
@@ -78,12 +75,6 @@ pub(super) struct Moved {
 pub(super) struct CheckoutGone {
     pub(super) name: String,
     pub(super) on: On,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct LeftIn {
-    pub(super) dir: PathBuf,
-    pub(super) left: capture::Left,
 }
 
 /// Undone commits that the checkout at `dir` holds and will bring with it when
@@ -164,8 +155,6 @@ struct Bring {
     onto: MergedTree,
     files: MergedTree,
     stopped: bool,
-    /// Files the undone entry put where `onto` has one of its own.
-    clears: Vec<String>,
 }
 
 struct PutBack {
@@ -411,12 +400,7 @@ fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
     let writes = index::differing(&left, &gains);
     let state = index::open(&git)?;
     config::refuse_unhonoured_attributes(&git, &state, &writes)?;
-    let mut in_the_way = Vec::new();
-    for held in engine::in_the_way(&git, &state, &left, gains)? {
-        if !capture::only(&b.dir, &held.path, &b.clears)? {
-            in_the_way.push(held);
-        }
-    }
+    let in_the_way = engine::in_the_way(&git, &state, &left, gains)?;
     if !in_the_way.is_empty() {
         return Err(refused(in_the_way));
     }
@@ -575,7 +559,6 @@ fn checkouts(
             files: onto.clone(),
             onto,
             stopped,
-            clears: Vec::new(),
         });
     }
     for (name, states) in &recorded.checkouts {
@@ -594,14 +577,13 @@ fn checkouts(
     Ok(all)
 }
 
-/// The captures to put back and what will not be, with what each checkout
-/// brought must clear for its new files first.
+/// The captures to put back.
 fn put_backs(
     undo: Undo<'_>,
     recorded: &Recorded,
     checkouts: &mut Checkouts,
-) -> Result<(Vec<PutBack>, Vec<LeftIn>), NotReverted> {
-    let (mut found, mut left) = (Vec::new(), Vec::new());
+) -> Result<Vec<PutBack>, NotReverted> {
+    let mut found = Vec::new();
     for (checkout, name) in &recorded.captures {
         let Some(dir) = checkouts.dirs.get(checkout) else {
             continue;
@@ -617,25 +599,16 @@ fn put_backs(
         let due = |moved_to| {
             capture::is_due(dir, name, undo.of, moved_to).map_err(|e| not_put_back(dir, e))
         };
-        let mut stays = |from: Option<&CommitId>, to: Option<&str>| {
-            let from = from.map(CommitId::as_str);
-            let named = capture::left(dir, name, undo.of, from, to)?;
-            let dir = || dir.clone();
-            left.extend(named.into_iter().map(|left| LeftIn { dir: dir(), left }));
-            Ok::<_, VcsError>(())
-        };
-        let (at, to) = match checkouts.going.iter_mut().find(|b| b.name == *checkout) {
+        let (at, to) = match checkouts.going.iter().find(|b| b.name == *checkout) {
             Some(b) => {
                 due(None)?;
-                let (at, to) = (b.was.commit().cloned(), git_tree(&b.onto)?.to_string());
-                let from = at.as_ref().map(CommitId::as_str);
-                b.clears = capture::left_in_the_way(dir, name, undo.of, from, Some(&to))?;
-                stays(at.as_ref(), Some(&to))?;
-                (at, Some(to))
+                (
+                    b.was.commit().cloned(),
+                    Some(git_tree(&b.onto)?.to_string()),
+                )
             }
             None => {
                 let at = head::on(&gix_at(dir)?)?.commit().cloned();
-                stays(at.as_ref(), at.as_ref().map(CommitId::as_str))?;
                 if !due(at.as_ref().map(CommitId::as_str))? {
                     continue;
                 }
@@ -645,7 +618,7 @@ fn put_backs(
         let (dir, name) = (dir.clone(), name.clone());
         found.push(PutBack { dir, name, at, to });
     }
-    Ok((found, left))
+    Ok(found)
 }
 
 /// Judge all of `undo` before any of it is written.
@@ -657,7 +630,7 @@ fn survey<'a>(store: &dyn StoreOps, undo: Undo<'a>) -> Result<Survey<'a>, NotRev
     let moves = moves(&git, &home, &recorded, undo.unfinished)?;
     let mut checkouts = checkouts(&git, &home, &recorded, &moves, undo.unfinished)?;
     reload(&mut home)?;
-    let (put_back, left) = put_backs(undo, &recorded, &mut checkouts)?;
+    let put_back = put_backs(undo, &recorded, &mut checkouts)?;
     let mut bring = checkouts.going;
     for b in &mut bring {
         b.files = files_brought(&home, b)?;
@@ -669,15 +642,12 @@ fn survey<'a>(store: &dyn StoreOps, undo: Undo<'a>) -> Result<Survey<'a>, NotRev
         moved: moves.iter().map(|m| m.moved.clone()).collect(),
         brought: bring.iter().map(|b| b.dir.clone()).collect(),
         put_back: put_back.iter().map(|p| p.dir.clone()).collect(),
-        left,
         records: records.keys().cloned().collect(),
         checkouts_gone: checkouts.gone,
     };
     let moved = !(moves.is_empty() && bring.is_empty() && put_back.is_empty());
-    let changed_since = |l: &LeftIn| l.left.why == capture::WhyLeft::ChangedSince;
-    let stands_in_part = changes.left.iter().any(changed_since);
     let gone = !changes.checkouts_gone.is_empty();
-    if !moved && !gone && !stands_in_part && records.is_empty() {
+    if !moved && !gone && records.is_empty() {
         return Err(Refused::AlreadyUndone.into());
     }
     Ok(Survey {
@@ -746,9 +716,9 @@ impl Survey<'_> {
             if capture::holds(&self.common_dir, &p.name, self.undo.by)? == Some(true) {
                 continue;
             }
-            let (from, to) = (p.at.as_ref().map(CommitId::as_str), p.to.as_deref());
-            let after = capture::after_put_back(&p.dir, &p.name, self.undo.of, from, to)?;
-            capture::capture(&p.dir, &p.name, p.at.as_ref(), self.undo.by, &after)?;
+            let after = capture::after_put_back(&p.dir, &p.name, self.undo.of, p.to.as_deref())?;
+            let taking = capture::Taking::Stays(after);
+            capture::capture(&p.dir, &p.name, p.at.as_ref(), self.undo.by, &taking)?;
         }
         Ok(())
     }
@@ -822,7 +792,7 @@ impl Survey<'_> {
                     true => Stop::Ends,
                     false => Stop::Stays,
                 },
-                clears: b.clears.clone(),
+                clears: Vec::new(),
             });
         }
         Ok((change, replays))
@@ -1791,76 +1761,49 @@ mod tests {
         assert!(parts.iter().all(|(_, text)| !text.is_empty()));
     }
 
-    fn untracked_file_replaced(f: &Fixture, seat: &Path) -> Entry {
-        write(seat, "added", "the user's\n");
-        write(seat, "own", "before\n");
+    fn untracked_files_taken(f: &Fixture, seat: &Path) -> Entry {
+        write(seat, "kept-a", "the user's\n");
+        write(seat, "kept-b", "before\n");
         let entry = f.entry(vec![
             capture_change("seat"),
             ref_change("seat", Some(&f.base), Some(&f.next)),
             checkout_change("seat", Some("seat"), Some(&f.base), Some(&f.next)),
         ]);
-        let blob = |text: &str| {
-            write(seat, "blob", text);
-            let id = git(seat, &["hash-object", "-w", "blob"]);
-            std::fs::remove_file(seat.join("blob")).unwrap();
-            let mode = capture::Mode::Regular;
-            capture::Leave::Blob { mode, id }
-        };
-        let leaves = capture::Expected {
-            files: vec![
-                ("added".to_owned(), blob("added\n")),
-                ("own".to_owned(), blob("after\n")),
-            ],
-            ..capture::Expected::default()
-        };
-        capture::capture(seat, "seat", Some(&f.base), &entry.id, &leaves).unwrap();
-        std::fs::remove_file(seat.join("added")).unwrap();
+        let taking = capture::Taking::Goes;
+        capture::capture(seat, "seat", Some(&f.base), &entry.id, &taking).unwrap();
+        std::fs::remove_file(seat.join("kept-a")).unwrap();
+        std::fs::remove_file(seat.join("kept-b")).unwrap();
         settle(seat, "seat", &f.base, &f.next);
-        write(seat, "own", "after\n");
         entry
     }
 
     #[test]
-    fn files_no_commit_holds_come_back_and_go_again() {
+    fn untracked_files_taken_with_a_checkout_come_back_and_undoing_that_takes_none() {
         let f = Fixture::new();
         let seat = f.checkout("seat");
-        let entry = untracked_file_replaced(&f, &seat);
-        let mut last = entry.clone();
-        for undone in [true, false, true, false] {
-            let (by, done) = f.undo(&last);
-            let (added, own, at) = match undone {
-                true => ("the user's\n", "before\n", &f.base),
-                false => ("added\n", "after\n", &f.next),
-            };
-            assert_eq!(
-                (read(&seat, "added").as_str(), read(&seat, "own").as_str()),
-                (added, own)
-            );
-            assert_eq!(id(&seat, "HEAD"), *at);
-            assert_eq!(done.changes.put_back, [seat.clone()]);
-            agrees(&[&f.home, &seat], &done);
-            last = by;
-        }
+        let entry = untracked_files_taken(&f, &seat);
+        let (by, done) = f.undo(&entry);
+        assert_eq!(read(&seat, "kept-a"), "the user's\n");
+        assert_eq!(read(&seat, "kept-b"), "before\n");
+        assert_eq!(id(&seat, "HEAD"), f.base);
+        assert_eq!(done.changes.put_back, [seat.clone()]);
+        agrees(&[&f.home, &seat], &done);
+        f.undo(&by);
+        assert_eq!(id(&seat, "HEAD"), f.next);
+        assert_eq!(read(&seat, "kept-a"), "the user's\n");
+        assert_eq!(read(&seat, "kept-b"), "before\n");
     }
 
     #[test]
-    fn a_file_put_back_and_edited_since_refuses() {
+    fn a_file_put_back_where_another_stands_refuses_and_writes_nothing() {
         let f = Fixture::new();
         let seat = f.checkout("seat");
-        let entry = untracked_file_replaced(&f, &seat);
-        write(&seat, "own", "edited since\n");
-        let (dir, paths) = (seat.clone(), vec!["own".to_owned()]);
+        let entry = untracked_files_taken(&f, &seat);
+        write(&seat, "kept-b", "made since\n");
+        let (dir, paths) = (seat.clone(), vec!["kept-b".to_owned()]);
         assert_eq!(f.refusal(&entry), Refused::FilesChanged { dir, paths });
-        write(&seat, "own", "after\n");
-        let (by, _) = f.undo(&entry);
-        write(&seat, "added", "edited since\n");
-        let Refused::EditsHeld { held, .. } = f.refusal(&by) else {
-            panic!("an edit in the way is refused");
-        };
-        assert_eq!(
-            (held[0].path.as_str(), held[0].why),
-            ("added", HeldWhy::InTheWay)
-        );
+        assert!(!seat.join("kept-a").exists());
+        assert_eq!(id(&seat, "HEAD"), f.next);
     }
 
     fn records_of(f: &Fixture) -> BTreeMap<String, String> {
@@ -1960,11 +1903,8 @@ mod tests {
         capture::hold(&f.home, &ids[0], &[f.unseen.clone()]).unwrap();
         capture::hold(&f.home, &ids[1], &[f.base.clone(), f.next.clone()]).unwrap();
         write(&f.home, "own", "the user's\n");
-        let leaves = capture::Expected {
-            files: vec![("own".to_owned(), capture::Leave::Nothing)],
-            ..capture::Expected::default()
-        };
-        capture::capture(&f.home, "default", Some(&f.base), &ids[2], &leaves).unwrap();
+        let taking = capture::Taking::Goes;
+        capture::capture(&f.home, "default", Some(&f.base), &ids[2], &taking).unwrap();
         let held = |id: &String| git(&f.home, &["rev-parse", &format!("refs/rwv/log/{id}")]);
         let last_copies = [held(&ids[0]), held(&ids[2])];
         let store = f.store();
@@ -2356,104 +2296,6 @@ mod tests {
         );
     }
 
-    /// `made/new` and the ignored `out.log`, made in `seat` where nothing
-    /// stood, and `mine.log` written over an ignored file.
-    fn files_made(f: &Fixture, seat: &Path) -> Entry {
-        write(&f.home, ".git/info/exclude", "*.log\n");
-        write(seat, "mine.log", "the user's\n");
-        let entry = f.entry(vec![
-            capture_change("seat"),
-            ref_change("seat", Some(&f.base), Some(&f.next)),
-            checkout_change("seat", Some("seat"), Some(&f.base), Some(&f.next)),
-        ]);
-        let blob = git(&f.home, &["hash-object", "-w", "added"]);
-        let leave = capture::Leave::Blob {
-            mode: capture::Mode::Regular,
-            id: blob,
-        };
-        let paths = ["added", "made/new", "mine.log", "out.log"];
-        let leaves = capture::Expected {
-            files: paths.map(|p| (p.to_owned(), leave.clone())).to_vec(),
-            ..capture::Expected::default()
-        };
-        capture::capture(seat, "seat", Some(&f.base), &entry.id, &leaves).unwrap();
-        settle(seat, "seat", &f.base, &f.next);
-        std::fs::create_dir(seat.join("made")).unwrap();
-        for path in &paths[1..] {
-            write(seat, path, "added\n");
-        }
-        entry
-    }
-
-    fn left_in(seat: &Path, path: &str, why: capture::WhyLeft) -> LeftIn {
-        let path = path.to_owned();
-        let left = capture::Left { path, why };
-        let dir = seat.to_path_buf();
-        LeftIn { dir, left }
-    }
-
-    #[test]
-    fn a_file_the_verb_made_goes_and_comes_back_and_an_ignored_one_it_replaced_stays() {
-        let f = Fixture::new();
-        write(&f.home, "added", "added\n");
-        let seat = f.checkout("seat");
-        let entry = files_made(&f, &seat);
-        std::fs::remove_file(f.home.join("added")).unwrap();
-        let not_kept = left_in(&seat, "mine.log", capture::WhyLeft::NotKept);
-        let mut last = entry.clone();
-        for undone in [true, false, true, false] {
-            let (by, done) = f.undo(&last);
-            for path in ["made/new", "out.log", "added"] {
-                assert_eq!(seat.join(path).exists(), !undone, "{path}");
-            }
-            assert_eq!(seat.join("made").exists(), !undone);
-            if !undone {
-                assert_eq!(read(&seat, "made/new"), "added\n");
-                assert_eq!(read(&seat, "out.log"), "added\n");
-            }
-            assert_eq!(read(&seat, "mine.log"), "added\n");
-            let first = last.id == entry.id;
-            let named: &[LeftIn] = if first {
-                std::slice::from_ref(&not_kept)
-            } else {
-                &[]
-            };
-            assert_eq!(done.changes.left, named);
-            agrees(&[&f.home, &seat], &done);
-            last = by;
-        }
-        f.undo(&last);
-        assert_eq!(f.refusal(&last), Refused::AlreadyUndone);
-    }
-
-    #[test]
-    fn a_file_the_verb_made_and_the_user_edited_stays_and_is_named() {
-        let f = Fixture::new();
-        write(&f.home, "added", "added\n");
-        let seat = f.checkout("seat");
-        let entry = files_made(&f, &seat);
-        write(&seat, "made/new", "edited\n");
-        let by = f.undoing(&entry);
-        let named = [
-            left_in(&seat, "made/new", capture::WhyLeft::ChangedSince),
-            left_in(&seat, "mine.log", capture::WhyLeft::NotKept),
-        ];
-        let checked = check(&*f.store(), undo(&by, &entry)).unwrap();
-        assert_eq!(checked.left, named);
-        let done = revert(&*f.store(), undo(&by, &entry)).unwrap();
-        assert_eq!(done.changes.left, named);
-        stands(&seat, "seat", &f.base, "?? made/");
-        assert_eq!(read(&seat, "made/new"), "edited\n");
-        assert!(!seat.join("out.log").exists());
-
-        write(&seat, "made/new", "edited again\n");
-        let (_, done) = f.undo(&by);
-        assert_eq!(done.changes.left, []);
-        assert_eq!(id(&seat, "HEAD"), f.next);
-        assert_eq!(read(&seat, "made/new"), "edited again\n");
-        assert_eq!(read(&seat, "out.log"), "added\n");
-    }
-
     #[cfg(unix)]
     #[test]
     fn an_undo_that_cannot_write_one_file_of_three_leaves_all_as_it_was() {
@@ -2569,35 +2411,6 @@ mod tests {
     }
 
     #[test]
-    fn an_undo_killed_as_it_clears_a_file_of_the_users_loses_it_to_no_open() {
-        if is_the_killed_one() {
-            return;
-        }
-        let test = "an_undo_killed_as_it_clears_a_file_of_the_users_loses_it_to_no_open";
-        for (step, finished) in STEPS {
-            let f = Fixture::new();
-            let seat = f.checkout("seat");
-            let (by, _) = f.undo(&untracked_file_replaced(&f, &seat));
-            assert_eq!(read(&seat, "added"), "the user's\n");
-            let again = f.undoing(&by);
-            killed(&f, test, undo(&again, &by), step);
-            crate::jj::checkout::open(&seat).unwrap();
-            let (at, added) = match finished {
-                true => (&f.next, "added\n"),
-                false => (&f.base, "the user's\n"),
-            };
-            assert_eq!(id(&seat, "HEAD"), *at, "after {step}");
-            assert_eq!(read(&seat, "added"), added, "after {step}");
-            let left = if finished {
-                "?? own"
-            } else {
-                "?? added\n?? own"
-            };
-            stands(&seat, "seat", at, left);
-        }
-    }
-
-    #[test]
     fn an_undo_killed_as_it_cancels_a_stop_leaves_the_stop_or_none_of_it() {
         if is_the_killed_one() {
             return;
@@ -2640,21 +2453,14 @@ mod tests {
         for step in steps.into_iter().chain(["undo-written"]) {
             let f = Fixture::new();
             let seat = f.checkout("seat");
-            let entry = untracked_file_replaced(&f, &seat);
+            let entry = untracked_files_taken(&f, &seat);
             let by = f.undoing(&entry);
             killed(&f, test, undo(&by, &entry), step);
             revert(&*f.store(), undo(&by, &entry)).unwrap_or_else(|e| panic!("{step}: {e:#}"));
             assert_eq!(id(&seat, "HEAD"), f.base, "after {step}");
-            assert_eq!(read(&seat, "added"), "the user's\n");
-            assert_eq!(read(&seat, "own"), "before\n");
+            assert_eq!(read(&seat, "kept-a"), "the user's\n");
+            assert_eq!(read(&seat, "kept-b"), "before\n");
             assert_eq!(f.refusal(&entry), Refused::AlreadyUndone);
-
-            let again = f.undoing(&by);
-            killed(&f, test, undo(&again, &by), step);
-            revert(&*f.store(), undo(&again, &by)).unwrap_or_else(|e| panic!("{step}: {e:#}"));
-            assert_eq!(id(&seat, "HEAD"), f.next, "after {step}");
-            assert_eq!(read(&seat, "added"), "added\n");
-            assert_eq!(read(&seat, "own"), "after\n");
         }
     }
 }
