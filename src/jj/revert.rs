@@ -6,8 +6,9 @@ mod recorded;
 mod refused;
 
 use super::engine::{self, home_of, index_entries, jj_id, rwv_id, workspace_name, Session};
+use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
-use super::present::{config, index, stops};
+use super::present::{index, stops};
 use super::store::registered;
 use super::{capture, commit_id, failed, gix_at, integrate, oid, pending, records, OrFailed};
 use crate::oplog::Change;
@@ -418,7 +419,10 @@ fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
     let gains = entries_of(&git, &b.onto)?;
     let writes = index::differing(&left, &gains);
     let state = index::open(&git)?;
-    config::refuse_unhonoured_attributes(&git, &state, &writes)?;
+    let mut converter = Converter::of_files(&git, &left, &gains)?;
+    for path in writes.iter().filter(|path| gains.contains_key(*path)) {
+        converter.refuse_unhonoured(path)?;
+    }
     let mut in_the_way = Vec::new();
     for held in b.session.in_the_way_of(&b.was.commit().cloned(), gains)? {
         if !capture::only(&b.dir, &held.path, &b.clears)? {
