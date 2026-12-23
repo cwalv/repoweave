@@ -548,3 +548,51 @@ fn a_copy_whose_merge_driver_fails_stops_as_a_conflict() {
     std::fs::write(attributes, "* merge=broken\n").unwrap();
     stopped(&f, &k);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_abort_removes_nothing_through_a_link_the_operation_put_for_a_directory() {
+    use crate::op_state::SavepointKey;
+    use crate::vcs::{RestoreConsent, RestoreTarget, RestoreWhat, SavepointFiling};
+    let root = crate::tempdir().unwrap();
+    let (d, outside) = (root.path().join("seat"), root.path().join("outside"));
+    std::fs::create_dir_all(d.join("dir")).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("e"), "outside\n").unwrap();
+    git(&d, &["init", "-q", "-b", "main"]);
+    let start = commit(&d, "dir/e", "e\n", "a directory");
+    let checkout = crate::jj::JjVcs.open(&d).unwrap();
+    let seen = checkout.view().unwrap();
+    let saved: SavepointKey = OpId::new_now().to_string().parse().unwrap();
+    let filing = SavepointFiling::Checkout {
+        dir: d.clone(),
+        on: seen.on.clone(),
+        standing: seen.standing.clone(),
+    };
+    checkout.store().file_savepoints(&saved, &[filing]).unwrap();
+    std::fs::remove_dir_all(d.join("dir")).unwrap();
+    std::os::unix::fs::symlink(&outside, d.join("dir")).unwrap();
+    git(&d, &["add", "-A"]);
+    git(&d, &["commit", "-qm", "a link"]);
+    let checkout = crate::jj::JjVcs.open(&d).unwrap();
+    let target = RestoreTarget {
+        what: RestoreWhat::Checkout {
+            seen: Box::new(checkout.view().unwrap()),
+            checkout: checkout.clone(),
+            left: None,
+        },
+        key: saved,
+        wrote: vec![id(&d, "HEAD")],
+        own_stop: None,
+    };
+    let plan = checkout.store().plan_restore(vec![target]).unwrap();
+    checkout
+        .store()
+        .restore(plan, &RestoreConsent::default())
+        .unwrap();
+    let e = std::fs::read_to_string(outside.join("e")).unwrap();
+    assert_eq!(e, "outside\n");
+    assert_eq!(id(&d, "main"), start);
+    assert_eq!(std::fs::read_to_string(d.join("dir/e")).unwrap(), "e\n");
+    assert!(!d.join("dir").is_symlink());
+}

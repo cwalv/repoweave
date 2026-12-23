@@ -357,9 +357,10 @@ impl JjCheckout {
         let held = whole::read(&repo, &tip)?;
         let now = whole::now(&repo)?;
         let to = self.restored_state(&view, what, &held, &now)?;
-        let unresolved = conflicted_refused(what, &now, &to);
-        if !unresolved.is_empty() {
-            return Err(self.refused(Why::EditsHeld(unresolved), &view));
+        let mut held_off = conflicted_refused(what, &now, &to);
+        held_off.extend(whole::in_the_way(&self.dir, &now, &to));
+        if !held_off.is_empty() {
+            return Err(self.refused(Why::EditsHeld(held_off), &view));
         }
         let end = match (whole, &held.files_at) {
             (false, _) => None,

@@ -276,6 +276,17 @@ pub(in crate::jj) fn write_tree(
     Ok(tree.write().or_failed("write a tree")?.detach())
 }
 
+/// The link or the file standing where one of `path`'s directories would be:
+/// git reads such a path as absent and never goes through it.
+pub(in crate::jj) fn cut_off_by<'a>(top: &Path, path: &'a str) -> Option<&'a str> {
+    path.match_indices('/')
+        .map(|(at, _)| &path[..at])
+        .find(|above| {
+            let stands = top.join(above).symlink_metadata();
+            stands.is_ok_and(|meta| !meta.is_dir())
+        })
+}
+
 /// The blob git would store for the file at `path`, line endings converted
 /// and filters run as git's settings say.
 pub(in crate::jj) fn stored(
@@ -285,8 +296,9 @@ pub(in crate::jj) fn stored(
 ) -> Result<Option<(Mode, gix::ObjectId)>, VcsError> {
     let top = repo.workdir().expect("a checkout has files");
     let at = top.join(path);
-    let Ok(meta) = at.symlink_metadata() else {
-        return Ok(None);
+    let meta = match at.symlink_metadata() {
+        Ok(meta) if cut_off_by(top, path).is_none() => meta,
+        _ => return Ok(None),
     };
     if meta.is_symlink() {
         let target = std::fs::read_link(&at).or_failed("read a link")?;

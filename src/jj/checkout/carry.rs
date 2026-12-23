@@ -293,7 +293,7 @@ fn plan(
     let named: Vec<String> = paths.iter().map(|p| p.path.clone()).collect();
     let read = status::uncompared(git, &named)?;
     let uncompared: Vec<String> = read.assumed.into_iter().chain(read.skipped).collect();
-    let held = held(at.dir, &uncompared, &paths, &trees);
+    let mut held = held(at.dir, &uncompared, &paths, &trees);
     let mut target = now.clone();
     let mut next_target = trees.index.clone();
     for path in &paths {
@@ -316,6 +316,11 @@ fn plan(
         if path.has_file {
             let file = path.file_target.as_ref().map(blob_of);
             put(&mut target.files, &path.path, file.as_ref());
+        }
+    }
+    for way in whole::in_the_way(at.dir, &now, &target) {
+        if !held.iter().any(|h| h.path == way.path) {
+            held.push(way);
         }
     }
     let snapshots = [work_tree, next_tree];
@@ -924,7 +929,7 @@ impl JjCheckout {
             };
             let mut target = before.clone();
             let moved = crate::git::shared::restore_backup::differing(&left, &tip);
-            let in_the_way: Vec<Held> = moved
+            let mut in_the_way: Vec<Held> = moved
                 .iter()
                 .filter(|path| {
                     tip.contains_key(*path)
@@ -938,13 +943,18 @@ impl JjCheckout {
                     why: HeldWhy::InTheWay,
                 })
                 .collect();
-            if !in_the_way.is_empty() {
-                return Err(self.refused(Why::EditsHeld(in_the_way), &now));
-            }
             for path in moved.iter().chain(&plan.writes) {
                 let to = tip.get(path);
                 put(&mut target.files, path, to);
                 put(&mut target.recs, path, to.cloned().map(Rec::Entry).as_ref());
+            }
+            for way in whole::in_the_way(&self.dir, &before, &target) {
+                if !in_the_way.iter().any(|h| h.path == way.path) {
+                    in_the_way.push(way);
+                }
+            }
+            if !in_the_way.is_empty() {
+                return Err(self.refused(Why::EditsHeld(in_the_way), &now));
             }
             let (kept, effect) = whole::keep(
                 (self.store.id(), &repo),

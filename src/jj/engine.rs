@@ -526,15 +526,23 @@ impl Session {
         };
         let mut held = Vec::new();
         for (path, entry) in gains {
-            let stands = !have.contains_key(&path)
-                && !staged.contains_key(&path)
-                && self.dir.join(&path).symlink_metadata().is_ok();
-            let replaced_whole = self.dir.join(&path).is_dir()
-                && index::files_under(&self.dir, &path)
-                    .iter()
-                    .all(|file| have.contains_key(file));
-            if stands && !replaced_whole && index::stored(&self.git, &state, &path)? != Some(entry)
-            {
+            if have.contains_key(&path) || staged.contains_key(&path) {
+                continue;
+            }
+            let at = self.dir.join(&path);
+            let stands = match index::cut_off_by(&self.dir, &path) {
+                Some(above) => !have.contains_key(above),
+                None => {
+                    let replaced_whole = at.is_dir()
+                        && index::files_under(&self.dir, &path)
+                            .iter()
+                            .all(|file| have.contains_key(file));
+                    at.symlink_metadata().is_ok()
+                        && !replaced_whole
+                        && index::stored(&self.git, &state, &path)? != Some(entry)
+                }
+            };
+            if stands {
                 held.push(Held {
                     path,
                     why: HeldWhy::InTheWay,

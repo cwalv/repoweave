@@ -9,7 +9,7 @@ use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 
 #[path = "../../tests/common/jj_command.rs"]
-mod jj_command;
+pub(super) mod jj_command;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = crate::test_env::command("git")

@@ -261,13 +261,15 @@ fn in_the_way(
         let parts: Vec<&str> = path.split('/').collect();
         for n in 1..=parts.len() {
             let at = parts[..n].join("/");
-            let occupied = match top.join(&at).symlink_metadata() {
-                Err(_) => false,
-                Ok(meta) => n == parts.len() || !meta.is_dir(),
-            };
-            if occupied && !have.contains_key(&at) && !found.contains(&at) {
+            match top.join(&at).symlink_metadata() {
+                Err(_) => break,
+                Ok(meta) if n < parts.len() && meta.is_dir() => continue,
+                Ok(_) => {}
+            }
+            if !have.contains_key(&at) && !found.contains(&at) {
                 found.push(at);
             }
+            break;
         }
     }
     Ok(found)

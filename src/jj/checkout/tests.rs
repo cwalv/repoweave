@@ -6,6 +6,7 @@ use crate::git::shared::carry_plan::CarryDone;
 use crate::git::shared::BackupRef;
 use crate::git::{git_command_in_test, GitVcs};
 use crate::jj::integrate::At;
+use crate::jj::moved_elsewhere_tests::jj_command;
 use crate::jj::present::head;
 use crate::jj::{gix_at, JjVcs};
 use crate::op_state::OpId;
@@ -896,4 +897,239 @@ fn a_kept_mark_is_the_one_asked_for() {
     let backups = f.open().store().view().unwrap().kept.backups;
     let kept = backups.iter().find(|b| b.name == name).unwrap();
     assert_eq!(kept.mark, Some(RestorePointMark::Carry));
+}
+
+/// The seat's `dir` moved out of the checkout, a link to it in its place.
+#[cfg(unix)]
+struct LinkedAway(PathBuf);
+
+#[cfg(unix)]
+impl LinkedAway {
+    fn of(f: &Fixture) -> Self {
+        let outside = f._root.path().join("outside");
+        put_file(&outside, "e", "dir/e one\ndir/e two\n");
+        let _ = std::fs::remove_dir_all(f.seat.join("dir"));
+        std::os::unix::fs::symlink(&outside, f.seat.join("dir")).unwrap();
+        Self(outside)
+    }
+
+    fn assert_untouched(&self, f: &Fixture, case: &str) {
+        let held: Vec<_> = std::fs::read_dir(&self.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(held, ["e"], "{case}");
+        let e = text(&self.0, "e");
+        assert_eq!(e.as_deref(), Some("dir/e one\ndir/e two\n"), "{case}");
+        assert_eq!(std::fs::read_link(f.seat.join("dir")).unwrap(), self.0);
+    }
+}
+
+#[cfg(unix)]
+fn in_the_way(refused: VcsError, path: &str, case: &str) {
+    let Why::EditsHeld(held) = why(refused) else {
+        panic!("{case}: not held")
+    };
+    let held: Vec<_> = held.iter().map(|h| (h.path.as_str(), h.why)).collect();
+    assert_eq!(held, [(path, HeldWhy::InTheWay)], "{case}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_carry_and_a_set_aside_write_nothing_through_a_linked_directory() {
+    for edits in [EditsPolicy::Carry, EditsPolicy::SetAside] {
+        for (case, moved) in [
+            ("changed", "dir/e moved\n"),
+            ("added beside it", "dir/new"),
+            ("deleted", ""),
+        ] {
+            let f = Fixture::new();
+            put_file(&f.seat, "c", "c edited\n");
+            let away = LinkedAway::of(&f);
+            f.move_with(|other| match case {
+                "changed" => put_file(other, "dir/e", moved),
+                "added beside it" => put_file(other, moved, "new\n"),
+                _ => std::fs::remove_file(other.join("dir/e")).unwrap(),
+            });
+            let case = format!("{edits:?}, {case}");
+            let before = f.status();
+            let brought = f.onto_tip(edits);
+            away.assert_untouched(&f, &case);
+            match case.ends_with("deleted") {
+                true => {
+                    brought.unwrap();
+                    assert_eq!(f.status(), " M c\n?? dir", "{case}");
+                }
+                false => {
+                    let path = if case.ends_with("changed") {
+                        "dir/e"
+                    } else {
+                        "dir/new"
+                    };
+                    in_the_way(brought.unwrap_err(), path, &case);
+                    assert_eq!(f.status(), before, "{case}");
+                    assert_eq!(text(&f.seat, "c").as_deref(), Some("c edited\n"));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restore_writes_nothing_through_a_linked_directory() {
+    for whole in [false, true] {
+        for (case, edited) in [
+            ("changed there", Some("dir/e edited\n")),
+            ("deleted there", Some("dir/e edited\n")),
+            ("deleted here", None),
+        ] {
+            let f = Fixture::new();
+            match edited {
+                Some(edited) => put_file(&f.seat, "dir/e", edited),
+                None => std::fs::remove_file(f.seat.join("dir/e")).unwrap(),
+            }
+            f.move_with(|other| match case {
+                "deleted there" => std::fs::remove_file(other.join("dir/e")).unwrap(),
+                _ => put_file(other, "dir/e", "dir/e one\ndir/e two\nmoved\n"),
+            });
+            let name = f.backup_of(&f.onto_tip(EditsPolicy::SetAside).unwrap());
+            let away = LinkedAway::of(&f);
+            let case = format!("{case}, whole: {whole}");
+            let what = match whole {
+                true => BackupRestore::Whole,
+                false => every(Version::Working, false, false),
+            };
+            let before = f.status();
+            let checkout = f.open();
+            let restored = checkout.restore_backup(&checkout.view().unwrap(), &name, what);
+            away.assert_untouched(&f, &case);
+            match edited {
+                Some(_) => {
+                    in_the_way(restored.unwrap_err(), "dir/e", &case);
+                    assert_eq!(f.status(), before, "{case}");
+                }
+                None => assert!(restored.unwrap().left.is_empty(), "{case}"),
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_linked_away_once_a_write_is_planned_is_written_through_by_none_of_it() {
+    let f = Fixture::new();
+    let repo = gix_at(&f.seat).unwrap();
+    let from = whole::now(&repo).unwrap();
+    put_file(&f.seat, "a", "wanted\n");
+    put_file(&f.seat, "dir/e", "wanted\n");
+    put_file(&f.seat, "dir/new", "wanted\n");
+    let to = whole::now(&repo).unwrap();
+    git(&f.seat, &["checkout", "-q", "."]);
+    std::fs::remove_file(f.seat.join("dir/new")).unwrap();
+    let away = LinkedAway::of(&f);
+    let mut out = crate::git::shared::restore_backup::Wrote::default();
+    whole::write(&f.seat, (&from, &to), &mut out, || {}).unwrap();
+    away.assert_untouched(&f, "written");
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("wanted\n"));
+    let left: Vec<_> = out.left.iter().map(|(p, why)| (p.as_str(), *why)).collect();
+    let since = LeftWhy::ChangedSince;
+    assert_eq!(left, [("dir/e", since), ("dir/new", since)]);
+    assert!(!out.wrote.contains("dir/new"));
+}
+
+fn standing(f: &Fixture) -> [String; 5] {
+    let read = |path: &str| std::fs::read_to_string(f.seat.join(".git").join(path));
+    [
+        read("HEAD").unwrap(),
+        read("rwv-record").unwrap_or_default(),
+        git(&f.seat, &["ls-files", "-s"]),
+        text(&f.seat, "a").unwrap(),
+        text(&f.seat, "c").unwrap(),
+    ]
+}
+
+/// What `jj rebase` of `commit`, run in the other checkout, does.
+fn rebased_elsewhere(f: &Fixture, commit: &CommitId) {
+    let base = git(&f.other, &["rev-parse", &format!("{}^{{tree}}", f.from)]);
+    let root = git(&f.other, &["commit-tree", "-m", "another root", &base]);
+    git(&f.other, &["update-ref", "refs/heads/root", &root]);
+    drop(crate::jj::engine::Session::open(&f.other).unwrap());
+    jj_command::rebase(&f.other, commit.as_str(), &root);
+}
+
+#[test]
+fn a_held_carry_is_not_followed_where_jj_rebased_what_it_stands_on() {
+    let f = Fixture::new();
+    held(&f, |f| {
+        f.move_with(|other| put_file(other, "c", "c moved too\n"));
+    });
+    let before = standing(&f);
+    let stands_on = f.open().view().unwrap().on.commit().unwrap().clone();
+    let old = f.tip();
+    rebased_elsewhere(&f, &stands_on);
+    assert_ne!(f.tip(), old, "the branch was rebased");
+    drop(crate::jj::engine::Session::open(&f.seat).unwrap());
+    let checkout = f.open();
+    assert_eq!(standing(&f), before);
+    let stopped = checkout.view().unwrap().stopped.unwrap();
+    assert!(matches!(
+        stopped.hold,
+        Some(Hold::ConflictsBeforeMovingOn { .. })
+    ));
+    put_file(&f.seat, "a", "a resolved\na two\n");
+    git(&f.seat, &["add", "a"]);
+    let brought = resume(&f).unwrap();
+    assert!(brought.view.stopped.is_none());
+    assert_eq!(brought.view.on.commit(), Some(&f.tip()));
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a resolved\na two\n"));
+    assert_eq!(text(&f.seat, "c").as_deref(), Some("c moved too\n"));
+}
+
+#[test]
+fn a_checkout_set_back_is_not_followed_where_jj_rebased_what_it_stands_on() {
+    let f = Fixture::new();
+    let (_, edit, moved) = CASES[2];
+    edit(&f.seat);
+    f.move_with(moved);
+    let name = f.backup_of(&f.carry());
+    f.restore(&name, BackupRestore::Whole);
+    let before = standing(&f);
+    rebased_elsewhere(&f, &f.from);
+    drop(crate::jj::engine::Session::open(&f.seat).unwrap());
+    let checkout = f.open();
+    assert_eq!(standing(&f), before);
+    let stopped = checkout.view().unwrap().stopped.unwrap();
+    assert_eq!(stopped.hold, Some(Hold::SetBack));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_write_that_fails_is_put_back_and_leaves_the_checkout_usable() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for edits in [EditsPolicy::Carry, EditsPolicy::SetAside] {
+        let f = Fixture::new();
+        put_file(&f.seat, "c", "c edited\n");
+        f.move_with(|other| {
+            put_file(other, "a", "a moved\n");
+            put_file(other, "dir/e", "dir/e moved\n");
+        });
+        let before = (standing(&f), f.status());
+        let writable = |mode| {
+            let to = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(f.seat.join("dir"), to).unwrap();
+        };
+        writable(0o555);
+        for _ in 0..2 {
+            let failed = f.onto_tip(edits).unwrap_err();
+            assert!(!matches!(failed, VcsError::Refused { .. }), "{failed:?}");
+            assert!(!f.seat.join(".git/rwv-jj-writing").exists());
+            assert_eq!((standing(&f), f.status()), before, "{edits:?}");
+        }
+        assert!(f.open().view().unwrap().stopped.is_none());
+        writable(0o755);
+        f.onto_tip(edits).unwrap();
+        assert_eq!(text(&f.seat, "dir/e").as_deref(), Some("dir/e moved\n"));
+        assert_eq!(text(&f.seat, "a").as_deref(), Some("a moved\n"));
+    }
 }

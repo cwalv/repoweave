@@ -10,8 +10,8 @@ use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
 use crate::jj::present::{config, index, status};
 use crate::jj::{commit_id, failed, gix_at, oid, records, OrFailed};
 use crate::vcs::{
-    BackupName, BackupSource, BackupWitness, CommitId, EditKind, Effect, RestorePointMark, StoreId,
-    VcsError,
+    BackupName, BackupSource, BackupWitness, CommitId, EditKind, Effect, Held, HeldWhy, LeftWhy,
+    RestorePointMark, StoreId, VcsError,
 };
 use gix::index::entry::Mode;
 use std::collections::{BTreeMap, BTreeSet};
@@ -312,6 +312,21 @@ pub(super) fn backup_tip(repo: &gix::Repository, name: &BackupName) -> Result<Co
     })
 }
 
+/// The files `to` holds otherwise than `from` that cannot be written: a link
+/// or a file that stays stands where one of their directories would be.
+pub(super) fn in_the_way(dir: &Path, from: &State, to: &State) -> Vec<Held> {
+    let goes = |at: &str| from.files.contains_key(at) && !to.files.contains_key(at);
+    differing(&from.files, &to.files)
+        .into_iter()
+        .filter(|path| to.files.contains_key(path))
+        .filter(|path| index::cut_off_by(dir, path).is_some_and(|at| !goes(at)))
+        .map(|path| Held {
+            path,
+            why: HeldWhy::InTheWay,
+        })
+        .collect()
+}
+
 pub(super) fn named(kept: &BackupWitness) -> BackupRef {
     BackupRef::of(kept.backup())
 }
@@ -340,7 +355,7 @@ pub(super) fn write(
         &to.files,
         out,
     );
-    write_files(&repo, dir, &files, to)?;
+    write_files(&repo, dir, &files, to, out)?;
     between();
     let stands = now(&repo)?;
     let recs = classify(&recs, &uncompared, &stands.recs, &from.recs, &to.recs, out);
@@ -369,11 +384,14 @@ fn write_files(
     dir: &Path,
     paths: &[String],
     to: &State,
+    out: &mut Wrote,
 ) -> Result<(), VcsError> {
     let (mut present, absent): (Vec<&String>, Vec<&String>) =
         paths.iter().partition(|path| to.files.contains_key(*path));
     for path in absent {
-        remove_file(dir, path)?;
+        if index::cut_off_by(dir, path).is_none() {
+            remove_file(dir, path)?;
+        }
     }
     // What the attributes say of a file decides the bytes written for it.
     let is_attributes = |path: &str| path.rsplit('/').next() == Some(".gitattributes");
@@ -385,6 +403,11 @@ fn write_files(
         }
         let (mut filters, _) = repo.filter_pipeline(None).or_failed("open the filters")?;
         for path in some {
+            if index::cut_off_by(dir, path).is_some() {
+                out.wrote.remove(*path);
+                out.left.insert((*path).clone(), LeftWhy::ChangedSince);
+                continue;
+            }
             let (mode, id) = entry(&to.files[*path])?;
             write_file(repo, &mut filters, &dir.join(path), path, mode, id)?;
         }

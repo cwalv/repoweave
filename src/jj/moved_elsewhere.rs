@@ -6,6 +6,7 @@
 use super::engine::{jj_id, rwv_id, Session, Settle};
 use super::present::{head, stops};
 use super::{commit_id, failed, gix_at, OrFailed};
+use crate::git::shared::checkout_record;
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, Why};
 use gix::bstr::ByteSlice as _;
 use jj_lib::merge::Merge;
@@ -22,6 +23,13 @@ struct LogLine {
     to: CommitId,
     seconds: i64,
     message: String,
+}
+
+/// Whether the checkout waits on something, stopped by git or by rwv's own
+/// record: its HEAD, files and index are then its operator's to finish.
+fn waits(git_dir: &Path) -> Result<bool, VcsError> {
+    let recorded = checkout_record::read(git_dir)?.is_some_and(|record| record.stop.is_some());
+    Ok(recorded || stops::kind(git_dir).is_some())
 }
 
 fn log_of(repo: &gix::Repository, name: &str) -> Result<Vec<LogLine>, VcsError> {
@@ -77,9 +85,7 @@ fn held_by_another_checkout(repo: &gix::Repository, branch: &RawRefName) -> Resu
 /// still since.
 pub(super) fn branch_let_go(dir: &Path) -> Result<Option<RawRefName>, VcsError> {
     let repo = gix_at(dir)?;
-    if head::symbolic(&head::head_text(repo.git_dir())?).is_some()
-        || stops::kind(repo.git_dir()).is_some()
-    {
+    if head::symbolic(&head::head_text(repo.git_dir())?).is_some() || waits(repo.git_dir())? {
         return Ok(None);
     }
     let log = log_of(&repo, "HEAD")?;
@@ -148,7 +154,7 @@ impl Session {
     /// Where a jj command run in another checkout put this one, if one did,
     /// by `repo`, which holds git's refs as they are now.
     pub(super) fn moved_elsewhere(&self, repo: &dyn Repo) -> Result<Option<On>, VcsError> {
-        if stops::kind(self.git.git_dir()).is_some() {
+        if waits(self.git.git_dir())? {
             return Ok(None);
         }
         if let Some(name) = branch_let_go(self.dir())? {
