@@ -2832,6 +2832,8 @@ pub enum ViolationOutput {
         workweave: Option<WorkweaveId>,
         #[serde(rename = "sub_kind")]
         sub_kind: RecordDriftKind,
+        /// Where the checkout's branch moved without its files; `null` when it did not.
+        moved: Option<MovedUnder>,
     },
     WorkingTreeDrift {
         path: String,
@@ -2840,6 +2842,8 @@ pub enum ViolationOutput {
         workweave: Option<WorkweaveId>,
         #[serde(rename = "sub_kind")]
         sub_kind: WorkingTreeDriftKind,
+        /// Where the checkout's branch moved without its files; `null` when it did not.
+        moved: Option<MovedUnder>,
     },
     MissingLockMergeDriver {
         project: ProjectName,
@@ -3397,23 +3401,25 @@ impl ViolationOutput {
                 workweave,
                 repo,
                 kind,
-                ..
+                moved,
             } => Self::RecordDrift {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
                 workweave: workweave.clone(),
                 sub_kind: kind,
+                moved,
             },
             CheckViolation::WorkingTreeDrift {
                 workweave,
                 repo,
                 kind,
-                ..
+                moved,
             } => Self::WorkingTreeDrift {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
                 path: repo.to_string(),
                 workweave: workweave.clone(),
                 sub_kind: kind,
+                moved,
             },
             CheckViolation::MissingLockMergeDriver { project, sub_kind } => {
                 Self::MissingLockMergeDriver {
@@ -10402,12 +10408,15 @@ pub struct DriftReading {
 }
 
 /// How a checkout's branch moved without its files: forward from `from`,
-/// which its files still hold, to `to`, by `commits` commits.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// which its files still hold, to `to`, by `ahead` commits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct MovedUnder {
+    /// The commit the branch moved from, which the files still hold.
     pub from: CommitId,
+    /// The commit the branch moved to.
     pub to: CommitId,
-    pub commits: usize,
+    /// How many commits `to` is ahead of `from`.
+    pub ahead: usize,
 }
 
 /// `moved` as the head of a finding that says what it left: empty for none.
@@ -10425,7 +10434,7 @@ impl std::fmt::Display for MovedUnder {
             "its branch moved without its files from {}, where they stand, to {}, {} ahead",
             self.from.short(),
             self.to.short(),
-            self.commits
+            self.ahead
         )
     }
 }
@@ -10479,7 +10488,7 @@ impl DriftReading {
         Some(MovedUnder {
             from: self.left.clone()?,
             to: self.head.clone()?,
-            commits: self.commits?,
+            ahead: self.commits?,
         })
     }
 

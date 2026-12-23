@@ -6,6 +6,12 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### `rwv doctor --json` says where a moved branch left its files
+
+A `record-drift` or `working-tree-drift` finding carries `moved`: the commit the
+files stand at (`from`), the branch's tip (`to`) and how many commits the tip is
+ahead (`ahead`), or `null` where the branch did not move under the checkout.
+
 ### Fixed: a branch moved by `git update-ref` in its own checkout reads as drift
 
 `git update-ref` of a checked-out branch, run in that checkout, moves the branch

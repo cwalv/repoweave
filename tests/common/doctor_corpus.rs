@@ -100,7 +100,7 @@ pub fn moved_under() -> repoweave::check::MovedUnder {
     repoweave::check::MovedUnder {
         from: repoweave::vcs::CommitId::parse(&"b".repeat(40)).unwrap(),
         to: commit(),
-        commits: 3,
+        ahead: 3,
     }
 }
 

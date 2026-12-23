@@ -123,7 +123,7 @@ fn corpus() -> Vec<CheckViolation> {
             workweave: Some(workweave()),
             repo: repo(),
             kind: RecordDriftKind::SafeToFix,
-            moved: None,
+            moved: Some(common::doctor_corpus::moved_under()),
         },
         CheckViolation::WorkingTreeDrift {
             workweave: None,

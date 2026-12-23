@@ -121,6 +121,50 @@ fn doctor_names_where_the_files_stand_and_fix_catches_them_up() {
     caught_up(&weave);
 }
 
+fn drift_moved(root: &Path) -> Vec<(String, serde_json::Value)> {
+    let out = rwv(root).args(["doctor", "--json"]).output().unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    document["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| {
+            let kind = v["kind"].as_str()?;
+            matches!(kind, "record-drift" | "working-tree-drift")
+                .then(|| (kind.to_owned(), v["moved"].clone()))
+        })
+        .collect()
+}
+
+#[test]
+fn doctor_json_carries_where_the_files_stand_and_how_far_the_branch_moved() {
+    let tmp = common::tempdir().unwrap();
+    let weave = moved_in_place(tmp.path());
+    let moved = serde_json::json!({
+        "from": weave.stood,
+        "to": weave.moved_to,
+        "ahead": 2,
+    });
+    assert_eq!(
+        drift_moved(&weave.root),
+        [
+            ("record-drift".to_owned(), moved.clone()),
+            ("working-tree-drift".to_owned(), moved),
+        ]
+    );
+
+    rwv(&weave.root).args(["doctor", "--fix"]).assert();
+    caught_up(&weave);
+    std::fs::write(weave.server.join("a.txt"), "edited\n").unwrap();
+    common::git_in(&weave.server, &["add", "a.txt"]);
+    let unmoved = drift_moved(&weave.root);
+    assert!(!unmoved.is_empty(), "the staged edit is reported");
+    assert!(
+        unmoved.iter().all(|(_, moved)| moved.is_null()),
+        "{unmoved:?}"
+    );
+}
+
 #[test]
 fn status_counts_no_edit_where_the_branch_moved_without_its_files() {
     let tmp = common::tempdir().unwrap();
