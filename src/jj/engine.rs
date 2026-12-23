@@ -129,9 +129,6 @@ pub(super) fn home_of(repo: &gix::Repository) -> Result<PathBuf, VcsError> {
 /// [`home_of`]. A store that sits apart from its checkout does not name it:
 /// `repo` is then known to have one only where it was opened there.
 pub(super) fn home_unless_bare(repo: &gix::Repository) -> Result<Option<PathBuf>, VcsError> {
-    if repo.git_dir() == repo.common_dir() {
-        return Ok(repo.workdir().map(Path::to_path_buf));
-    }
     let main = repo
         .main_repo()
         .or_failed("open the store's own checkout")?;
