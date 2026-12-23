@@ -276,20 +276,25 @@ fn a_restore_to_before_jj_knew_the_checkout_is_followed_back() {
 }
 
 #[test]
-fn a_rebase_undone_elsewhere_is_followed_back() {
+fn a_rebase_undone_before_the_checkout_was_opened_leaves_it_on_its_branch() {
     let at = two_checkouts();
     let old = tip(&at, "b");
     let before = jj_workspace(&at.home).load_at_head().block_on().unwrap();
-    let undo = || restore(&at.home, &before);
     rebase_b_onto_main(&at);
-    undo();
+    restore(&at.home, &before);
     drop(Session::open(&at.side).unwrap());
     assert_stands_on_b(&at, &old, "");
+}
 
+#[test]
+fn a_rebase_undone_after_the_checkout_followed_it_is_followed_back() {
+    let at = two_checkouts();
+    let old = tip(&at, "b");
+    let before = jj_workspace(&at.home).load_at_head().block_on().unwrap();
     rebase_b_onto_main(&at);
     drop(Session::open(&at.side).unwrap());
     write(&at.side, "k", &numbered("1", "edited"));
-    undo();
+    restore(&at.home, &before);
     drop(Session::open(&at.side).unwrap());
     assert_stands_on_b(&at, &old, " M k");
     assert_eq!(read(&at.side, "f"), numbered("1", "9"));
