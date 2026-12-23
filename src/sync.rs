@@ -7254,8 +7254,8 @@ fn report_moves_made(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     for report in crate::backup::replays_reported(views, &owner, &ctx.cwd_workspace_dir) {
         report_landing(ctx, report)?;
     }
-    for (report, left_out) in landing_remapped(views, ctx, &owner.keyed_rebases(), &pre_op)? {
-        report_remapped(ctx, report, left_out)?;
+    for (report, dropped) in landing_remapped(views, ctx, &owner.keyed_rebases(), &pre_op)? {
+        report_remapped(ctx, report, dropped)?;
     }
     let mut made = Vec::new();
     if !owner.keyed_carries().is_empty() {
@@ -7275,13 +7275,24 @@ fn report_moves_made(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             t: &target,
         };
         for carried in carrier.already_carried(views)? {
-            made.extend(carried_reports(carried));
+            report_carried(ctx, carried)?;
         }
     }
     made.extend(repinned_made(ctx, &owner, &pre_op)?);
     made.extend(created_made(ctx, &owner));
     for report in made {
         report_landing(ctx, report)?;
+    }
+    Ok(())
+}
+
+/// Report a carry, and each pin its project replay re-mapped, saying of
+/// none that the commit it dropped is on the target: no carry looks.
+fn report_carried(ctx: &OpContext<'_>, carried: crate::stack::Carried) -> anyhow::Result<()> {
+    for report in carried_reports(carried) {
+        let dropped = matches!(report, op_state::LandingReport::Remapped { .. })
+            .then(|| "dropped the commit a replayed project commit pinned".to_owned());
+        report_remapped(ctx, report, dropped)?;
     }
     Ok(())
 }
@@ -7408,21 +7419,20 @@ fn remap_landing(ctx: &OpContext<'_>, fix: Option<&str>) -> anyhow::Result<()> {
         Some(text) => Manifest::in_checkout(text, &ctx.cwd_project_dir)?,
         None => Manifest::from_path(&ctx.cwd_project_dir.join(Manifest::FILE_NAME))?,
     };
-    for (report, left_out) in landing_remapped(views, ctx, &rebases, &manifest)? {
-        report_remapped(ctx, report, left_out)?;
+    for (report, dropped) in landing_remapped(views, ctx, &rebases, &manifest)? {
+        report_remapped(ctx, report, dropped)?;
     }
     Ok(())
 }
 
-/// Report `report`, a pin the re-map moved, saying the commit it was on
-/// left out where `left_out` holds that commit's subject.
+/// Report `report`, a pin the re-map moved, saying `dropped` of the commit
+/// it was on where given, else what [`emit_landing_report`] says.
 fn report_remapped(
     ctx: &OpContext<'_>,
     report: op_state::LandingReport,
-    left_out: Option<String>,
+    dropped: Option<String>,
 ) -> anyhow::Result<()> {
-    let (op_state::LandingReport::Remapped { repo, was, now }, Some(subject)) =
-        (&report, &left_out)
+    let (op_state::LandingReport::Remapped { repo, was, now }, Some(dropped)) = (&report, &dropped)
     else {
         return report_landing(ctx, report);
     };
@@ -7437,11 +7447,9 @@ fn report_remapped(
     drop(reported);
     if ctx.handler.emit_text() {
         eprintln!(
-            "  {repo}: re-pinned {} -> {}: the rebase left out the commit a replayed project \
-             commit pinned, {} ({subject}), whose change is not on the target",
+            "  {repo}: re-pinned {} -> {}: the rebase {dropped}",
             was.short(),
-            now.short(),
-            was.short()
+            now.short()
         );
     }
     ctx.handler
@@ -7450,7 +7458,7 @@ fn report_remapped(
 }
 
 /// The pins the re-map of the landing's project replay moved, as reported,
-/// each with the subject of the commit it was on where that commit was left
+/// each with what to say of the commit it was on where that commit was left
 /// out.
 fn landing_remapped(
     views: &crate::views::Views,
@@ -7471,12 +7479,19 @@ fn landing_remapped(
     .map(|moved| {
         let left_out =
             crate::remap::left_out(views, &ctx.cwd_workspace_dir, manifest, rebases, &moved);
+        let dropped = left_out.map(|subject| {
+            format!(
+                "left out the commit a replayed project commit pinned, {} ({subject}), whose \
+                 change is not on the target",
+                moved.was.short()
+            )
+        });
         let report = op_state::LandingReport::Remapped {
             repo: RepoKey::Member(moved.member),
             was: moved.was,
             now: moved.now,
         };
-        (report, left_out)
+        (report, dropped)
     })
     .collect())
 }
@@ -7986,9 +8001,7 @@ fn run_relock(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         }
     }
     for carried in carries.carried {
-        for report in carried_reports(carried) {
-            report_landing(ctx, report)?;
-        }
+        report_carried(ctx, carried)?;
     }
 
     Ok(())

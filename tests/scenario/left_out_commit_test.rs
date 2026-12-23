@@ -5,7 +5,7 @@
 
 use crate::common::scenario_runner as runner;
 use crate::common::scenario_sandbox::{Repo, Seed};
-use crate::common::scenario_steps::{a, create, ww};
+use crate::common::scenario_steps::{a, create, dependent_of, ww};
 use repoweave::refusal::RefusalKind;
 use runner::{Claim, Exit, Scenario, Step};
 
@@ -102,5 +102,55 @@ fn a_dropped_commit_whose_change_is_on_the_target_is_said_to_be_there() {
                 .claim(Claim::OutputContains("already on main"))
                 .claim(Claim::OutputLacks("left out")),
         ],
+    );
+}
+
+/// `w1`'s dependent `w2` commits `readme-w2`, pinned by `w2`'s lock, which
+/// conflicts with `main`'s `readme-main`; `verb` in `w1` stops carrying `w2`,
+/// the operator resets `app`, and the continue carries `w2` without it,
+/// saying nothing of the dropped commit being on the target.
+fn carried_left_out(verb: &'static str, name: &'static str) {
+    green(
+        name,
+        vec![
+            Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),
+            create("w1"),
+            Step::commit(&ww("w1"), Repo::App, "w1-app"),
+            Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            dependent_of(&ww("w1"), "w2", "proj--w1"),
+            Step::commit_file(&ww("w1"), Repo::App, "readme-w2", "README", "app in w2\n"),
+            Step::rwv(&ww("w1"), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w1"), &["switch", "proj--w1"]).expect(Exit::Succeeds),
+            Step::commit_file(&a(), Repo::App, "readme-main", "README", "app on main\n"),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&ww("w1"), &[verb])
+                .expect(Exit::refuses_kind(RefusalKind::OpParked))
+                .may_strand(&[Repo::Proj])
+                .may_rewind(&[Repo::App]),
+            Step::git(&ww("w1"), Repo::App, &["reset", "-q", "--hard"]),
+            Step::rwv(&ww("w1"), &[verb, "--continue"])
+                .expect(Exit::Succeeds)
+                .may_strand(&[Repo::App, Repo::Proj])
+                .may_rewind(&[Repo::App])
+                .claim(Claim::OutputContains("carried 'w2' along"))
+                .claim(Claim::OutputContains("re-pinned"))
+                .claim(Claim::OutputLacks("already on")),
+        ],
+    );
+}
+
+#[test]
+fn a_sync_carrying_a_dependent_past_a_reset_never_says_already_on() {
+    carried_left_out(
+        "sync",
+        "a sync carrying a dependent past a reset never says already on",
+    );
+}
+
+#[test]
+fn a_landing_carrying_a_dependent_past_a_reset_never_says_already_on() {
+    carried_left_out(
+        "land",
+        "a landing carrying a dependent past a reset never says already on",
     );
 }

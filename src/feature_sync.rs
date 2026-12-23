@@ -2244,12 +2244,11 @@ fn act(
                 output,
                 &format!(
                     "{}: re-pinned {} to {} in the carried '{}': the rebase dropped the commit \
-                     it pinned, already on {}",
+                     it pinned",
                     moved.member,
                     moved.was.short(),
                     moved.now.short(),
                     carried.branch,
-                    sync.source_name()
                 ),
             );
         }
