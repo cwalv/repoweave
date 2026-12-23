@@ -41,6 +41,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+mod spelling;
+
 /// Who rwv's operations are by, in jj's log.
 pub(in crate::jj) const OPERATOR: &str = "rwv";
 
@@ -439,6 +441,14 @@ impl Below {
         lock(&self.now).take().expect("a conversion is under way")
     }
 
+    fn in_real(&self, tree: &MergedTree) -> MergedTree {
+        MergedTree::new(
+            self.real.clone(),
+            tree.tree_ids().clone(),
+            tree.labels().clone(),
+        )
+    }
+
     /// A commit of `tree` for jj's working copy, which reads nothing else of it.
     fn holding(&self, tree: &MergedTree) -> Commit {
         let root = self.store.root_commit().block_on();
@@ -633,14 +643,7 @@ impl LockedCopy {
         let found = self.inner.snapshot(options).await;
         let conversion = below.done();
         let (found, stats) = found?;
-        let in_real = |tree: &MergedTree| {
-            MergedTree::new(
-                below.real.clone(),
-                tree.tree_ids().clone(),
-                tree.labels().clone(),
-            )
-        };
-        let mut tree = in_real(&found);
+        let mut tree = self.read_respelled(below.in_real(&found)).map_err(other)?;
         if !conversion.as_stored.is_empty() {
             tree = self.read_conflicts(conversion, tree).map_err(other)?;
         }
@@ -669,7 +672,7 @@ impl LockedCopy {
         let to = below.holding(&commit.tree());
         let from = self.at.clone();
         below.write(&from, &to.tree()).map_err(other)?;
-        let stats = self.inner.check_out(&to).await;
+        let stats = self.write_files(&to).await;
         let mut conversion = below.done();
         lock(&below.ready).clear();
         let stats = stats?;

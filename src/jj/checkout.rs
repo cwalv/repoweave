@@ -4,6 +4,7 @@ use super::engine::{self, Session, Settle};
 use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
+use super::present::names::{self, Names};
 use super::present::{head, hooks, index, sparse, status, stops, unsupported};
 use super::{gix_at, moved_elsewhere, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
@@ -301,22 +302,6 @@ fn path_standings(
         .collect()
 }
 
-/// Whether anything that does not go by `goes` stands at `path`, or as a file
-/// where one of its directories would be.
-fn occupied(dir: &Path, path: &str, goes: impl Fn(&String) -> bool) -> bool {
-    let parts: Vec<&str> = path.split('/').collect();
-    (1..=parts.len()).any(|n| {
-        let at = parts[..n].join("/");
-        match dir.join(&at).symlink_metadata() {
-            Err(_) => false,
-            Ok(meta) if n == parts.len() => {
-                !meta.is_dir() || !index::files_under(dir, &at).iter().all(&goes)
-            }
-            Ok(meta) => !meta.is_dir() && !goes(&at),
-        }
-    })
-}
-
 impl JjCheckout {
     fn at(&self) -> Result<At<'_>, VcsError> {
         Ok(At {
@@ -358,13 +343,17 @@ impl JjCheckout {
                 },
             })
             .collect();
-        for path in writes.iter().filter(|p| !start.contains_key(*p)) {
-            let goes = |at: &String| start.contains_key(at) && writes.contains(at);
-            if occupied(&self.dir, path, goes) {
-                held.push(Held {
-                    path: path.clone(),
-                    why: HeldWhy::InTheWay,
-                });
+        let added = |p: &&String| !start.contains_key(*p) && names::occupied(&self.dir, p);
+        let added: Vec<&String> = writes.iter().filter(added).collect();
+        if !added.is_empty() {
+            let names = Names::new(&self.dir, start.keys());
+            for path in added {
+                if !names.strangers(path).is_empty() {
+                    held.push(Held {
+                        path: path.clone(),
+                        why: HeldWhy::InTheWay,
+                    });
+                }
             }
         }
         held.sort_by(|a, b| a.path.cmp(&b.path));

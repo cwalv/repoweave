@@ -16,6 +16,7 @@ use crate::git::shared::{seam_conflict_kind, BackupRef, DERIVED_CONTENT_DRIVER_N
 use crate::jj::engine::{self, Session};
 use crate::jj::integrate::{paths_with_driver, resolve_derived, AsGit, At, Side};
 use crate::jj::present::merges::Left;
+use crate::jj::present::names::Names;
 use crate::jj::present::{head, index, sparse, status};
 use crate::jj::{failed, gix_at, oid, pending, records, OrFailed};
 use crate::vcs::{
@@ -354,20 +355,14 @@ fn tree_of_entries(
 
 /// The planned paths a carry would not write as planned.
 fn held(dir: &Path, uncompared: &[String], paths: &[PlannedPath], trees: &Trees) -> Vec<Held> {
-    let removed = |at: &str| {
-        paths
-            .iter()
-            .any(|p| p.path == at && p.has_file && p.file_target.is_none())
-    };
+    let names = Names::new(dir, trees.index.keys());
     paths
         .iter()
         .filter_map(|p| {
             let written = p.has_file && p.file_target.is_some();
             let blocked = written
                 && !trees.index.contains_key(&p.path)
-                && super::occupied(dir, &p.path, |at| {
-                    trees.index.contains_key(at) && removed(at)
-                });
+                && !names.strangers(&p.path).is_empty();
             let why = match (uncompared.contains(&p.path), blocked) {
                 (true, _) => HeldWhy::NotCompared,
                 (false, true) => HeldWhy::InTheWay,
@@ -929,14 +924,13 @@ impl JjCheckout {
             };
             let mut target = before.clone();
             let moved = crate::git::shared::restore_backup::differing(&left, &tip);
+            let names = Names::new(&self.dir, before.recs.keys());
             let mut in_the_way: Vec<Held> = moved
                 .iter()
                 .filter(|path| {
                     tip.contains_key(*path)
                         && !before.recs.contains_key(*path)
-                        && super::occupied(&self.dir, path, |at| {
-                            before.recs.contains_key(at) && !tip.contains_key(at)
-                        })
+                        && !names.strangers(path).is_empty()
                 })
                 .map(|path| Held {
                     path: path.clone(),

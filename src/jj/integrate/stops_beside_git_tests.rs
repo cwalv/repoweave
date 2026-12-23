@@ -354,6 +354,24 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
         },
     ),
     (
+        "a name changed only in case by them, changed by both",
+        |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| put(d, "f", "ours\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "F", "theirs\n2\n3\n4\n5\n6\n7\n8\n");
+        },
+    ),
+    (
+        "a name changed only in case by us, changed by both",
+        |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "F", "ours\n2\n3\n4\n5\n6\n7\n8\n");
+        },
+        |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
+    ),
+    (
         "a line like a marker",
         |d| put(d, "f", "==========\nbase\n"),
         |d| put(d, "f", "==========\nours\n"),
@@ -389,6 +407,16 @@ fn a_merge_stops_on_each_kind_of_conflict_as_git_does() {
 #[test]
 fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
     assert_stops_alike(Twins::copy);
+}
+
+#[test]
+fn a_merge_takes_an_untracked_file_that_holds_what_it_adds() {
+    let twins = Twins::new(none, |d| put(d, "f", "ours\n"), |d| put(d, "n", "added\n"));
+    put(&twins.by_jj, "n", "added\n");
+    let made = twins.merge_with(key()).unwrap();
+    assert!(matches!(made, Integrated::Done { .. }), "{made:?}");
+    assert_eq!(git(&twins.by_jj, &["status", "--porcelain"]), "");
+    assert_eq!(git(&twins.by_jj, &["show", "main:n"]), "added");
 }
 
 fn two_texts() -> Twins {

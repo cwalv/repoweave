@@ -9,6 +9,7 @@ use crate::git::shared::whole_state::{
 use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
 use crate::jj::present::filters::Converter;
 use crate::jj::present::merges::Left;
+use crate::jj::present::names::Names;
 use crate::jj::present::{config, index, modes, sparse, status};
 use crate::jj::{commit_id, failed, gix_at, oid, records, OrFailed};
 use crate::vcs::{
@@ -317,7 +318,11 @@ pub(super) fn backup_tip(repo: &gix::Repository, name: &BackupName) -> Result<Co
 /// The files `to` holds otherwise than `from` that cannot be written: a link
 /// or a file that stays stands where one of their directories would be.
 pub(super) fn in_the_way(dir: &Path, from: &State, to: &State) -> Vec<Held> {
-    let goes = |at: &str| from.files.contains_key(at) && !to.files.contains_key(at);
+    let names = Names::new(dir, from.files.keys());
+    let goes = |at: &str| {
+        let owner = names.owner(at);
+        owner.is_some_and(|owner| !to.files.contains_key(owner))
+    };
     differing(&from.files, &to.files)
         .into_iter()
         .filter(|path| to.files.contains_key(path))

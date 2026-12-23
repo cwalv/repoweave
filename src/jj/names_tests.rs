@@ -5,11 +5,18 @@
 use super::engine::Session;
 use super::JjVcs;
 use crate::git::git_command_in_test;
-use crate::vcs::{BringTo, Brought, CommitId, EditKind, MoveWarrant, Vcs as _, VcsError};
+use crate::op_state::{OpId, SavepointKey};
+use crate::vcs::{
+    BringTo, Brought, CommitId, EditKind, EditsPolicy, HeldWhy, MoveWarrant, RestoreConsent,
+    RestoreTarget, RestoreWhat, SavepointFiling, Vcs as _, VcsError,
+};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+
+const COMPOSED: &str = "caf\u{e9}";
+const DECOMPOSED: &str = "cafe\u{301}";
 
 fn git_fed(dir: &Path, args: &[&str], input: &[u8]) -> String {
     let mut run = git_command_in_test()
@@ -68,11 +75,22 @@ fn write_tree(dir: &Path, files: &[(String, String)]) -> String {
     git_fed(dir, &["mktree", "-z"], entries.concat().as_bytes())
 }
 
+/// Whether `dir` lists one entry for both names.
+fn are_one(dir: &Path, one: &str, other: &str) -> bool {
+    let probe = dir.join("are-one");
+    std::fs::create_dir(&probe).unwrap();
+    std::fs::write(probe.join(one), "").unwrap();
+    let same = probe.join(other).symlink_metadata().is_ok();
+    std::fs::remove_dir_all(probe).unwrap();
+    same
+}
+
 /// A checkout standing on the first of a line of commits, one a tree.
 struct Repo {
-    _tmp: tempfile::TempDir,
+    tmp: tempfile::TempDir,
     dir: PathBuf,
     commits: Vec<CommitId>,
+    folds: bool,
 }
 
 impl Repo {
@@ -104,10 +122,12 @@ impl Repo {
             commits.push(CommitId::parse(&made).unwrap());
         }
         git(&dir, &["checkout", "-q", "-B", "main", commits[0].as_str()]);
+        let folds = are_one(tmp.path(), "name", "NAME");
         Self {
-            _tmp: tmp,
+            tmp,
             dir,
             commits,
+            folds,
         }
     }
 
@@ -119,6 +139,31 @@ impl Repo {
         };
         let plan = checkout.plan_bring(&checkout.view()?, to)?;
         checkout.bring(plan, None)
+    }
+
+    /// Bring the files along after the branch moved to `n` under them.
+    fn refresh(&self, n: usize) -> Result<Brought, VcsError> {
+        self.refresh_with(n, EditsPolicy::Refuse)
+    }
+
+    fn refresh_with(&self, n: usize, edits: EditsPolicy) -> Result<Brought, VcsError> {
+        let elsewhere = self.tmp.path().join(format!("elsewhere-{n}"));
+        let to = elsewhere.to_str().unwrap();
+        git(&self.dir, &["worktree", "add", "-q", "--detach", to]);
+        let main = "refs/heads/main";
+        git(&elsewhere, &["update-ref", main, self.commits[n].as_str()]);
+        let checkout = JjVcs.open(&self.dir)?;
+        let plan = checkout.plan_bring(&checkout.view()?, BringTo::BranchTip { edits })?;
+        checkout.bring(plan, None)
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        std::fs::write(self.dir.join(path), text).unwrap();
+    }
+
+    fn respell(&self, from: &str, to: &str) {
+        std::fs::rename(self.dir.join(from), self.dir.join(to)).unwrap();
+        assert!(self.disk().iter().any(|(path, _)| path.starts_with(to)));
     }
 
     /// Every file of the checkout as the disk spells it, with what it holds.
@@ -197,6 +242,174 @@ impl Repo {
     }
 }
 
+fn held(refused: Result<Brought, VcsError>) -> Vec<(String, HeldWhy)> {
+    match refused.map(|_| ()).unwrap_err().why() {
+        Some(crate::vcs::Why::EditsHeld(held)) => {
+            held.iter().map(|h| (h.path.clone(), h.why)).collect()
+        }
+        other => panic!("refused for {other:?}"),
+    }
+}
+
+#[test]
+fn a_commit_that_changes_only_the_case_of_names_moves_their_files() {
+    let repo = Repo::new(&[
+        &[("dir/x", "x"), ("foo", "1"), ("keep", "k")],
+        &[("Dir/x", "x"), ("Foo", "1"), ("keep", "k")],
+        &[("dir/x", "y"), ("foo", "2"), ("keep", "k")],
+    ]);
+    repo.advance(1).unwrap();
+    repo.holds(&[("Dir/x", "x"), ("Foo", "1"), ("keep", "k")]);
+    repo.is_clean(1);
+    repo.advance(2).unwrap();
+    repo.holds(&[("dir/x", "y"), ("foo", "2"), ("keep", "k")]);
+    repo.is_clean(2);
+}
+
+#[test]
+fn a_file_becomes_a_directory_of_another_case_and_back() {
+    let repo = Repo::new(&[&[("foo", "1")], &[("Foo/x", "2")], &[("foo", "3")]]);
+    repo.advance(1).unwrap();
+    repo.holds(&[("Foo/x", "2")]);
+    repo.is_clean(1);
+    repo.advance(2).unwrap();
+    repo.holds(&[("foo", "3")]);
+    repo.is_clean(2);
+}
+
+#[test]
+fn a_commit_that_only_decomposes_a_name_moves_its_file() {
+    let repo = Repo::new(&[&[(COMPOSED, "1")], &[(DECOMPOSED, "1")], &[(COMPOSED, "2")]]);
+    for (n, name, text) in [(1, DECOMPOSED, "1"), (2, COMPOSED, "2")] {
+        repo.advance(n).unwrap();
+        repo.stands_on(n);
+        repo.holds(&[(name, text)]);
+        repo.jj_is_clean();
+    }
+}
+
+#[test]
+fn an_edit_of_a_file_whose_name_a_commit_changes_the_case_of_refuses_the_commit() {
+    let repo = Repo::new(&[&[("foo", "1")], &[("Foo", "1")]]);
+    repo.write("foo", "mine");
+    assert_eq!(
+        held(repo.advance(1)),
+        [("foo".to_owned(), HeldWhy::EditedAndMoved)]
+    );
+    repo.stands_on(0);
+    repo.holds(&[("foo", "mine")]);
+}
+
+#[test]
+fn a_file_the_disk_spells_otherwise_is_no_deletion() {
+    let first: Tree = &[(COMPOSED, "c"), ("dir/x", "x"), ("foo", "1"), ("keep", "k")];
+    let repo = Repo::new(&[
+        first,
+        &[(COMPOSED, "c"), ("dir/x", "x"), ("foo", "1"), ("keep", "l")],
+        &[(COMPOSED, "d"), ("dir/x", "y"), ("foo", "2"), ("keep", "l")],
+        &[("keep", "l")],
+    ]);
+    if !repo.folds || !are_one(repo.tmp.path(), COMPOSED, DECOMPOSED) {
+        crate::report_skip("this disk tells the spellings apart");
+        return;
+    }
+    let respell = || {
+        repo.respell(COMPOSED, DECOMPOSED);
+        repo.respell("dir", "Dir");
+        repo.respell("foo", "Foo");
+    };
+    respell();
+    repo.is_clean(0);
+    repo.advance(1).unwrap();
+    repo.holds(&[
+        (DECOMPOSED, "c"),
+        ("Dir/x", "x"),
+        ("Foo", "1"),
+        ("keep", "l"),
+    ]);
+    repo.is_clean(1);
+    repo.advance(2).unwrap();
+    repo.holds(&[(COMPOSED, "d"), ("Dir/x", "y"), ("foo", "2"), ("keep", "l")]);
+    repo.is_clean(2);
+    repo.respell("foo", "FOO");
+    repo.respell(COMPOSED, DECOMPOSED);
+    repo.advance(3).unwrap();
+    repo.holds(&[("keep", "l")]);
+    repo.is_clean(3);
+}
+
+#[test]
+fn an_edit_of_a_file_the_disk_spells_otherwise_is_carried_and_never_overwritten() {
+    let repo = Repo::new(&[
+        &[("foo", "1"), ("keep", "k")],
+        &[("foo", "1"), ("keep", "l")],
+        &[("foo", "2"), ("keep", "l")],
+    ]);
+    if !repo.folds {
+        crate::report_skip("this disk tells the spellings apart");
+        return;
+    }
+    repo.respell("foo", "Foo");
+    repo.write("Foo", "mine");
+    repo.advance(1).unwrap();
+    repo.stands_on(1);
+    repo.holds(&[("Foo", "mine"), ("keep", "l")]);
+    assert_eq!(repo.edited(), ["foo"]);
+    assert_eq!(
+        held(repo.advance(2)),
+        [("foo".to_owned(), HeldWhy::EditedAndMoved)]
+    );
+    repo.holds(&[("Foo", "mine"), ("keep", "l")]);
+}
+
+#[test]
+fn a_staged_change_of_case_stays_staged_through_a_landing() {
+    let repo = Repo::new(&[
+        &[("foo", "1"), ("keep", "k")],
+        &[("foo", "1"), ("keep", "l")],
+    ]);
+    git(&repo.dir, &["mv", "foo", "Foo"]);
+    repo.advance(1).unwrap();
+    repo.stands_on(1);
+    repo.holds(&[("Foo", "1"), ("keep", "l")]);
+    assert_eq!(repo.status(), "R  foo -> Foo");
+}
+
+#[test]
+fn nothing_behind_a_tracked_link_is_in_the_way() {
+    let repo = Repo::new(&[&[("d", "->../outside")], &[("d/x", "inside")]]);
+    let outside = repo.tmp.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("x"), "not ours").unwrap();
+    repo.advance(1).unwrap();
+    repo.holds(&[("d/x", "inside")]);
+    repo.is_clean(1);
+    assert_eq!(
+        std::fs::read_to_string(outside.join("x")).unwrap(),
+        "not ours"
+    );
+}
+
+#[test]
+fn an_untracked_file_whose_name_differs_in_case_is_in_the_way_only_where_it_is_the_file() {
+    let repo = Repo::new(&[&[("keep", "k")], &[("foo", "theirs"), ("keep", "k")]]);
+    repo.write("Foo", "mine");
+    match repo.folds {
+        true => {
+            assert_eq!(
+                held(repo.advance(1)),
+                [("foo".to_owned(), HeldWhy::InTheWay)]
+            );
+            repo.holds(&[("Foo", "mine"), ("keep", "k")]);
+        }
+        false => {
+            repo.advance(1).unwrap();
+            repo.holds(&[("Foo", "mine"), ("foo", "theirs"), ("keep", "k")]);
+        }
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn without_file_modes_a_bit_on_disk_is_no_edit_and_a_commits_bit_is_written() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -256,4 +469,42 @@ fn a_repository_that_tracks_a_name_of_jjs_own_is_refused_at_open() {
         assert!(format!("{refused:#}").contains(name), "{refused:#}");
         assert!(!repo.dir.join(".jj").exists());
     }
+}
+
+#[test]
+fn an_abort_over_a_change_of_case_keeps_no_restore_point() {
+    let repo = Repo::new(&[&[("foo", "1")], &[("Foo", "1")]]);
+    let op = SavepointKey::Op(OpId::new_now());
+    let checkout = JjVcs.open(&repo.dir).unwrap();
+    let seen = checkout.view().unwrap();
+    let filing = SavepointFiling::Checkout {
+        dir: repo.dir.clone(),
+        on: seen.on,
+        standing: seen.standing,
+    };
+    checkout.store().file_savepoints(&op, &[filing]).unwrap();
+    repo.advance(1).unwrap();
+    let checkout = JjVcs.open(&repo.dir).unwrap();
+    let target = RestoreTarget {
+        what: RestoreWhat::Checkout {
+            checkout: checkout.clone(),
+            seen: Box::new(checkout.view().unwrap()),
+            left: None,
+        },
+        key: op,
+        wrote: vec![repo.commits[1].clone()],
+        own_stop: None,
+    };
+    let plan = checkout.store().plan_restore(vec![target]).unwrap();
+    checkout
+        .store()
+        .restore(plan, &RestoreConsent::default())
+        .unwrap();
+    repo.holds(&[("foo", "1")]);
+    repo.is_clean(0);
+    let kept = git(
+        &repo.dir,
+        &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+    );
+    assert!(!kept.contains("working-copy"), "{kept}");
 }

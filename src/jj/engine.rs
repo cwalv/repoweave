@@ -2,6 +2,7 @@
 //! one transaction, and the checkout brought to what the transaction made.
 
 use super::present::merges::Stop;
+use super::present::names::{self, Names};
 use super::present::{config, converting, dotjj, head, index, modes, sparse, stops, unsupported};
 use super::records::Stored;
 use super::{changed_history, commit_id, failed, gix_at, oid, refit, OrFailed};
@@ -686,27 +687,24 @@ impl Session {
         let have = index_entries(&self.git, from.as_ref())?;
         let state = index::open(&self.git)?;
         let staged = index::staged(&state);
+        let added = |path: &&String| {
+            !have.contains_key(*path)
+                && !staged.contains_key(*path)
+                && names::occupied(&self.dir, path)
+        };
+        let added: Vec<&String> = gains.keys().filter(added).collect();
         let mut held = Vec::new();
-        for (path, entry) in gains {
-            if have.contains_key(&path) || staged.contains_key(&path) {
+        if added.is_empty() {
+            return Ok(held);
+        }
+        let names = Names::new(&self.dir, have.keys().chain(staged.keys()));
+        for path in added {
+            if index::stored(&self.git, &state, path)?.as_ref() == gains.get(path) {
                 continue;
             }
-            let at = self.dir.join(&path);
-            let stands = match index::cut_off_by(&self.dir, &path) {
-                Some(above) => !have.contains_key(above),
-                None => {
-                    let replaced_whole = at.is_dir()
-                        && index::files_under(&self.dir, &path)
-                            .iter()
-                            .all(|file| have.contains_key(file));
-                    at.symlink_metadata().is_ok()
-                        && !replaced_whole
-                        && index::stored(&self.git, &state, &path)? != Some(entry)
-                }
-            };
-            if stands {
+            if !names.strangers(path).is_empty() {
                 held.push(Held {
-                    path,
+                    path: path.clone(),
                     why: HeldWhy::InTheWay,
                 });
             }

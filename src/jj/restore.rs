@@ -3,6 +3,7 @@
 
 use super::engine::{Session, Settle};
 use super::present::head::{self, RefMove};
+use super::present::names::Names;
 use super::present::{index, stops};
 use super::store::{holders, JjStore};
 use super::{gix_at, integrate, records};
@@ -253,9 +254,10 @@ fn in_the_way(
         None => index::Entries::new(),
     };
     let top = git.workdir().expect("a checkout has files");
+    let names = Names::new(top, have.keys());
     let mut found = Vec::new();
     for path in index::entries_of(git, to)?.into_keys() {
-        if have.contains_key(&path) {
+        if have.contains_key(&path) || names.strangers(&path).is_empty() {
             continue;
         }
         let parts: Vec<&str> = path.split('/').collect();
