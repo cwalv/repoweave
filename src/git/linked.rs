@@ -596,7 +596,7 @@ fn held_by_remove(
     run_in: &Path,
     marker: &Marker,
     k: Option<&CommitId>,
-) -> Result<Option<Backup>, VcsError> {
+) -> Result<Option<Box<Backup>>, VcsError> {
     k.map(|k| {
         GitVcs::write_backup_ref(
             run_in,
@@ -604,6 +604,7 @@ fn held_by_remove(
             &ResolvedRevisionId::from(k.clone()),
             None,
         )
+        .map(Box::new)
     })
     .transpose()
 }

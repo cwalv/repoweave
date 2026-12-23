@@ -245,7 +245,7 @@ pub enum LinkedRecovered {
     /// interrupted remove had kept of the checkout is `held`.
     Finished {
         kept: Option<Backup>,
-        held: Option<Backup>,
+        held: Option<Box<Backup>>,
     },
     /// The marker is removed and the checkout left as it stands.
     Abandoned,
