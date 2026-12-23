@@ -1116,7 +1116,7 @@ fn land_continue_discard_unlanded_retires_a_detached_linked_checkout_keeping_its
     assert!(out.status.success(), "{}", cli::describe(&out));
     assert!(!s1.exists());
     let kept = common::git_in(
-        &common::under(&weave.root, LIB),
+        common::under(&weave.root, LIB),
         &["for-each-ref", "--contains", &commit],
     );
     assert!(
@@ -1131,7 +1131,7 @@ fn retire_removes_a_clean_linked_checkout_the_manifest_does_not_name() {
     let s1 = weave.seat("s1");
     let linked = common::under(&s1, "local/owner/linked");
     common::git_in(
-        &common::under(&weave.root, LIB),
+        common::under(&weave.root, LIB),
         &["worktree", "add", "--detach", &linked.to_string_lossy()],
     );
 
