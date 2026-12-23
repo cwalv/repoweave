@@ -716,6 +716,7 @@ impl Making {
     pub(super) fn begin(git_dir: &Path) -> Result<Self, VcsError> {
         let mark = git_dir.join(MAKING);
         std::fs::write(&mark, "").or_failed("write a change down")?;
+        crate::test_pause::point_in("store-making", git_dir);
         Ok(Self(mark))
     }
 }

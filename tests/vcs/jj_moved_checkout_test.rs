@@ -4,6 +4,7 @@
 
 use crate::common;
 use crate::common::jj_command::{colocate, jj, rebase};
+use crate::common::pause::Paused;
 use crate::common::unchanged::{assert_unchanged, everything};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -190,35 +191,79 @@ fn land_follows_a_move_jj_made() {
     );
 }
 
-/// The write that follows the move, killed before HEAD is on the branch
-/// again: status says so and leaves it, and `rwv lock` finishes it.
+/// The write that follows the move, killed before and after the step from which
+/// it is finished: every verb that only reads leaves it, the ones that read the
+/// checkout say what is to become of it, and `rwv lock` does that and follows.
 #[test]
-fn status_names_a_write_a_kill_cut_short_and_lock_finishes_it() {
-    let m = seat().rebased();
-    let private = PathBuf::from(common::git_in(&m.app, &["rev-parse", "--absolute-git-dir"]));
-    let to = common::git_in(&m.app, &["rev-parse", &format!("refs/heads/{}", m.branch)]);
-    let note = serde_json::json!({
-        "pid": 0,
-        "checkout": [{"branch": null, "at": m.from}, {"branch": m.branch, "at": to}],
-        "moves": [],
-        "stops": false,
-        "record": null,
-    });
-    std::fs::write(private.join("rwv-jj-writing"), note.to_string()).unwrap();
-    let root = m.weave.workspace.parent().unwrap();
-    let before = everything(root);
+fn verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it() {
+    for (step, comes) in [
+        ("store-noted", "puts it back"),
+        ("store-index", "puts it back"),
+        ("store-marked", "finishes it"),
+        ("store-refs", "finishes it"),
+    ] {
+        let m = seat().rebased();
+        let root = m.weave.workspace.parent().unwrap();
+        let mut lock = common::rwv_std();
+        lock.args(["lock"])
+            .current_dir(&m.seat)
+            .env("RWV_TEST_PAUSE_IN", &m.app);
+        let held = Paused::spawn(lock, step, &root.join("hold"));
+        held.unwrap_or_else(|e| panic!("{e}")).kill();
+        let note = PathBuf::from(common::git_in(
+            &m.app,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        ))
+        .join("rwv-store-writing");
+        assert!(note.exists(), "{step}");
+        let before = everything(root);
 
-    for args in [&["status"][..], &["log"], &["doctor"]] {
-        let out = common::cli::run(args, &m.seat);
-        let said = common::cli::describe(&out);
-        assert_unchanged(&before, root, &said);
-        assert!(said.contains("cut short"), "rwv {args:?}: {said}");
-        for drift in ["recorded state stale", "working tree stale"] {
-            assert!(!said.contains(drift), "rwv {args:?}: {said}");
+        for (args, reads_it) in [
+            (&["status"][..], true),
+            (&["log"], true),
+            (&["doctor"], true),
+            (&["branch", "list"], false),
+            (&["restore-point", "list"], false),
+            (&["workweave", "list"], false),
+            (&["prime"], false),
+        ] {
+            let out = common::cli::run(args, &m.seat);
+            let said = format!("rwv {args:?} at {step}: {}", common::cli::describe(&out));
+            assert_unchanged(&before, root, &said);
+            assert!(!reads_it || said.contains(comes), "{said}");
+            for drift in ["recorded state stale", "working tree stale"] {
+                assert!(!said.contains(drift), "{said}");
+            }
         }
-    }
 
-    let out = common::cli::succeed(&["lock"], &m.seat);
-    m.assert_followed(&common::cli::describe(&out));
-    assert!(!private.join("rwv-jj-writing").exists());
+        let out = common::cli::succeed(&["lock"], &m.seat);
+        m.assert_followed(&format!("{step}: {}", common::cli::describe(&out)));
+        assert!(!note.exists(), "{step}");
+    }
+}
+
+#[test]
+fn verbs_that_only_read_make_no_jj_store_and_take_no_lock() {
+    let weave = common::build_workspace("proj", &[("github/acme/app", "owned")]);
+    let app = weave.workspace.join("github/acme/app");
+    let projects = weave.workspace.join("projects/proj");
+    for repo in [&app, &projects] {
+        let _ = std::fs::remove_dir_all(repo.join(".jj"));
+    }
+    std::fs::write(app.join("edited.txt"), "edited\n").unwrap();
+    let root = weave.workspace.parent().unwrap();
+    let before = everything(root);
+    for args in [
+        &["status"][..],
+        &["log"],
+        &["doctor"],
+        &["branch", "list"],
+        &["restore-point", "list"],
+        &["workweave", "list"],
+    ] {
+        let out = common::cli::run(args, &weave.workspace);
+        let said = format!("rwv {args:?}: {}", common::cli::describe(&out));
+        assert_unchanged(&before, root, &said);
+        assert!(!said.contains("only reads"), "{said}");
+    }
 }
