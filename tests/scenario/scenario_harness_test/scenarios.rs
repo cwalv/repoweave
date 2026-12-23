@@ -2934,6 +2934,7 @@ pub fn cherry_pick_onto_stable() -> Scenario {
     steps.extend(stable_lines());
     steps.extend([
         Step::rwv(&a(), &["member", "add", "url:origin:docs"]).expect(Exit::Succeeds),
+        Step::commit(&a(), Repo::Docs, "docs-base"),
         Step::commit(&a(), Repo::Docs, "docs-fix"),
         Step::git(&a(), Repo::Docs, &["push", "origin", "main"])
             .pushes(Remote::origin(Repo::Docs), "main"),
@@ -2956,6 +2957,11 @@ pub fn cherry_pick_onto_stable() -> Scenario {
         .expect(Exit::Succeeds),
         Step::rwv(&ww("p"), &["land"])
             .expect(Exit::Succeeds)
+            .claim(Claim::PinAt {
+                site: LockSite::Checkout(a(), Repo::Proj, "stable".to_owned()),
+                member: Repo::Docs,
+                mark: "docs-base",
+            })
             .claim(Claim::Lacks {
                 at: a(),
                 repo: Repo::Docs,
