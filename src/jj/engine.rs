@@ -7,7 +7,9 @@ use super::present::{
     config, converting, dotjj, head, index, modes, sparse, status, stops, unsupported,
 };
 use super::records::Stored;
-use super::{changed_history, commit_id, failed, gix_at, oid, other_versions, refit, OrFailed};
+use super::{
+    changed_history, commit_id, failed, gix_at, oid, other_versions, reach, refit, OrFailed,
+};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
 use jj_lib::backend::{
     CopyId, FileId, MillisSinceEpoch, Signature, SymlinkId, Timestamp, TreeValue,
@@ -934,12 +936,9 @@ pub(super) fn refuse_conflicted(
 ) -> Result<(), VcsError> {
     let mut brought = vec![oid(to)];
     if let Some(from) = from {
-        let walk = git.rev_walk([oid(to)]).with_hidden([oid(from)]).all();
-        brought = walk
-            .or_failed("walk history")?
-            .map(|info| info.map(|info| info.id))
-            .collect::<Result<_, _>>()
-            .or_failed("walk history")?;
+        brought = reach::beyond(git, [oid(to)], [oid(from)], reach::Parents::All)?
+            .map(|info| Ok(info?.id))
+            .collect::<Result<_, VcsError>>()?;
     }
     for id in brought {
         let commit = git.find_commit(id).or_failed("read a commit")?;

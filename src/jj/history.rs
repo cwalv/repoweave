@@ -4,7 +4,7 @@
 
 use super::engine::{self, Session};
 use super::present::{blobs, index};
-use super::{commit_id, gix_at, integrate, oid, OrFailed};
+use super::{commit_id, gix_at, integrate, oid, reach, OrFailed};
 use crate::git::shared::COPIED_FROM;
 use crate::vcs::{
     Annotation, CommitId, CommitInfo, CommittedFile, ContentAt, DerivedContentPolicy, History,
@@ -45,21 +45,18 @@ impl JjHistory {
         excluding: &[CommitId],
         first_parent: bool,
     ) -> Result<HashMap<CommitId, Vec<CommitId>>, VcsError> {
-        let mut walk = repo
-            .rev_walk(to.iter().map(oid))
-            .with_hidden(excluding.iter().map(oid));
-        if first_parent {
-            walk = walk.first_parent_only();
-        }
-        let mut found = HashMap::new();
-        for info in walk.all().or_failed("walk history")? {
-            let info = info.or_failed("walk history")?;
-            found.insert(
-                commit_id(info.id),
-                info.parent_ids.iter().map(commit_id).collect(),
-            );
-        }
-        Ok(found)
+        let followed = match first_parent {
+            true => reach::Parents::First,
+            false => reach::Parents::All,
+        };
+        let (to, excluding) = (to.iter().map(oid), excluding.iter().map(oid));
+        reach::beyond(repo, to, excluding, followed)?
+            .map(|info| {
+                let info = info?;
+                let parents = info.parent_ids.iter().map(commit_id).collect();
+                Ok((commit_id(info.id), parents))
+            })
+            .collect()
     }
 
     fn entries_at(

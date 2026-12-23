@@ -10,7 +10,9 @@ use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{index, stops};
 use super::store::registered;
-use super::{capture, commit_id, failed, gix_at, integrate, oid, pending, records, OrFailed};
+use super::{
+    capture, commit_id, failed, gix_at, integrate, oid, pending, reach, records, OrFailed,
+};
 use crate::oplog::Change;
 use crate::vcs::{
     BusyBy, CommitId, Held, HeldWhy, On, RawRefName, Registered, StoreOps, VcsError, Why,
@@ -293,11 +295,8 @@ fn still_held(
     staying: &[(PathBuf, On)],
 ) -> Result<Vec<StillHeld>, VcsError> {
     let reached = |from: &CommitId, but: &Option<CommitId>| -> Result<Vec<CommitId>, VcsError> {
-        git.rev_walk([oid(from)])
-            .with_hidden(but.iter().map(oid))
-            .all()
-            .or_failed("walk history")?
-            .map(|info| Ok(commit_id(info.or_failed("walk history")?.id)))
+        reach::beyond(git, [oid(from)], but.iter().map(oid), reach::Parents::All)?
+            .map(|info| Ok(commit_id(info?.id)))
             .collect()
     };
     let mut found = Vec::new();

@@ -4,7 +4,7 @@
 //! command left on no bookmark is work its user still sees, and stays.
 
 use super::engine::{home_of, jj_id, rwv_id, JjId, Session, TAKE_IN};
-use super::{commit_id, oid, other_versions, OrFailed};
+use super::{commit_id, oid, other_versions, reach, OrFailed};
 use crate::vcs::VcsError;
 use futures::StreamExt as _;
 use jj_lib::commit::Commit;
@@ -133,20 +133,17 @@ impl Session {
             return Ok(());
         }
         let root = repo.store().root_commit_id().clone();
-        let walked = self
-            .git
-            .rev_walk(let_go.iter().map(|id| oid(&rwv_id(id))))
-            .with_hidden(
-                held.iter()
-                    .filter(|id| **id != root)
-                    .map(|id| oid(&rwv_id(id))),
-            )
-            .all()
-            .or_failed("walk history")?;
+        let holders = held.iter().filter(|id| **id != root);
+        let walked = reach::beyond(
+            &self.git,
+            let_go.iter().map(|id| oid(&rwv_id(id))),
+            holders.map(|id| oid(&rwv_id(id))),
+            reach::Parents::All,
+        )?;
         let mut gone = BTreeSet::new();
         let mut below = BTreeSet::new();
         for info in walked {
-            let info = info.or_failed("walk history")?;
+            let info = info?;
             gone.insert(jj_id(&commit_id(info.id)));
             below.extend(info.parent_ids.iter().map(|id| jj_id(&commit_id(id))));
         }

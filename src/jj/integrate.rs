@@ -1239,15 +1239,7 @@ fn merge(
     else {
         unreachable!("a merge's state is one");
     };
-    let holds = {
-        let mut walk = session
-            .git
-            .rev_walk([oid(with)])
-            .with_hidden([oid(start)])
-            .all()
-            .or_failed("walk history")?;
-        walk.next().is_none()
-    };
+    let holds = !records::none_reaches(&session.git, with, vec![oid(start)])?;
     if holds && *order == MergeOrder::HeadFirst {
         records::write_record(
             at.common_dir,
