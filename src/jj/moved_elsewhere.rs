@@ -181,10 +181,11 @@ impl Session {
             Some(from) => self.commit(from)?,
             None => self.repo.store().root_commit().block_on(),
         };
-        let onto = match to.commit() {
-            Some(at) => self.commit(at)?.tree(),
-            None => self.repo.store().empty_merged_tree(),
+        let target = match to.commit() {
+            Some(at) => self.commit(at)?,
+            None => self.repo.store().root_commit().block_on(),
         };
+        let onto = target.tree();
         if onto.has_conflict() {
             return Err(failed(
                 format!("bring {} to where jj moved it", self.dir().display()),
@@ -219,6 +220,18 @@ impl Session {
             return Err(VcsError::refused(self.dir(), Why::EditsHeld(held)));
         }
         self.files_since(&left, true)?;
+        let name = self.name();
+        if self.repo.view().get_wc_commit_id(&name).is_none() {
+            let mut tx = self.transaction();
+            tx.repo_mut()
+                .check_out(name, &target)
+                .block_on()
+                .or_failed("make the checkout a jj workspace again")?;
+            self.repo = tx
+                .commit("rwv: take back a checkout jj forgot")
+                .block_on()
+                .or_failed("make the checkout a jj workspace again")?;
+        }
         self.snapshot()?;
         let mut tx = self.transaction();
         tx.repo_mut().record_abandoned_commit(&self.wc()?);

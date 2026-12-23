@@ -3,7 +3,7 @@ use super::jj_vcs;
 use jj_command::{colocate, commit_at, jj, jj_workspace, rebase};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
-use jj_lib::repo::Repo as _;
+use jj_lib::repo::{ReadonlyRepo, Repo as _};
 use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 
@@ -250,19 +250,37 @@ fn a_move_that_changes_no_file_is_followed_too() {
     assert_stands_on_b(&at, &tip(&at, "refs/heads/b"), "");
 }
 
+/// `jj op restore`, run in the home checkout: git's refs are kept as they are.
+fn restore(home: &Path, before: &ReadonlyRepo) {
+    jj(home, |repo| {
+        let mut view = before.view().store_view().clone();
+        view.git_refs = repo.view().store_view().git_refs.clone();
+        view.git_heads = repo.view().store_view().git_heads.clone();
+        repo.set_view(view);
+    });
+}
+
+#[test]
+fn a_restore_to_before_jj_knew_the_checkout_is_followed_back() {
+    let at = two_checkouts_of(|home, _| drop(Session::open(home).unwrap()));
+    let old = tip(&at, "b");
+    let before = jj_workspace(&at.home).load_at_head().block_on().unwrap();
+    drop(Session::open(&at.side).unwrap());
+    rebase_b_onto_main(&at);
+    drop(Session::open(&at.side).unwrap());
+    write(&at.side, "k", &numbered("1", "edited"));
+    restore(&at.home, &before);
+    drop(Session::open(&at.side).unwrap());
+    assert_stands_on_b(&at, &old, " M k");
+    assert!(!at.side.join("new").exists());
+}
+
 #[test]
 fn a_rebase_undone_elsewhere_is_followed_back() {
     let at = two_checkouts();
     let old = tip(&at, "b");
     let before = jj_workspace(&at.home).load_at_head().block_on().unwrap();
-    let undo = || {
-        jj(&at.home, |repo| {
-            let mut view = before.view().store_view().clone();
-            view.git_refs = repo.view().store_view().git_refs.clone();
-            view.git_heads = repo.view().store_view().git_heads.clone();
-            repo.set_view(view);
-        });
-    };
+    let undo = || restore(&at.home, &before);
     rebase_b_onto_main(&at);
     undo();
     drop(Session::open(&at.side).unwrap());
