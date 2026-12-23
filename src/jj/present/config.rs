@@ -127,6 +127,33 @@ pub(in crate::jj) fn drop_branch_section(
     })
 }
 
+/// Set or drop the remote branch `branch` takes in from.
+pub(in crate::jj) fn set_upstream(
+    common_dir: &std::path::Path,
+    branch: &str,
+    to: Option<(&str, String)>,
+) -> Result<(), VcsError> {
+    change_local(common_dir, |file| {
+        for (key, value) in [
+            ("remote", to.as_ref().map(|(remote, _)| *remote)),
+            ("merge", to.as_ref().map(|(_, merge)| merge.as_str())),
+        ] {
+            match value {
+                Some(value) => {
+                    file.set_raw_value_by("branch", Some(branch.into()), key.to_owned(), value)
+                        .map_err(|e| failed(format!("set branch.{branch}.{key}"), e))?;
+                }
+                None => {
+                    if let Ok(mut section) = file.section_mut("branch", Some(branch.into())) {
+                        while section.remove(key).is_some() {}
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Set `key` in the store's own configuration file.
 pub(in crate::jj) fn set_local(
     common_dir: &std::path::Path,

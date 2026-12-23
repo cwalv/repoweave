@@ -4,7 +4,7 @@
 use super::engine::{home_of, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
-use super::present::stops;
+use super::present::{config, stops};
 use super::{commit_id, failed, gix_at, integrate, not_built, records, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
@@ -420,11 +420,26 @@ impl StoreOps for JjStore {
 
     fn set_takes_in_from(
         &self,
-        _branch: &RawRefName,
-        _expect: Option<&Upstream>,
-        _to: Option<&Upstream>,
+        branch: &RawRefName,
+        expect: Option<&Upstream>,
+        to: Option<&Upstream>,
     ) -> Result<Effect, VcsError> {
-        Err(not_built("StoreOps::set_takes_in_from"))
+        let now = self.read()?.takes_in_from(branch).cloned();
+        if now.as_ref() != expect {
+            return Err(failed(
+                format!("set what {branch} takes in from"),
+                "it takes in from another now",
+            ));
+        }
+        config::set_upstream(
+            &self.common_dir,
+            branch.as_str(),
+            to.map(|u| (u.remote.name(), format!("{HEADS}{}", u.branch))),
+        )?;
+        Ok(Effect::Upstream {
+            branch: branch.clone(),
+            to: to.cloned(),
+        })
     }
 
     fn rename_branch(

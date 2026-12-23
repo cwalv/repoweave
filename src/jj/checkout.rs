@@ -611,7 +611,21 @@ impl CheckoutOps for JjCheckout {
                 edits: EditsPolicy::Refuse,
             } => self.plan_branch_tip(seen, to, on_branch?),
             BringTo::BranchTip { .. } => Err(not_built("CheckoutOps::plan_bring of a carry")),
-            BringTo::TakeFilesAsEdits => Err(not_built("CheckoutOps::plan_bring of files as edits")),
+            BringTo::TakeFilesAsEdits => {
+                let tip = on_branch?;
+                match seen.standing {
+                    Standing::Current { recorded: false } | Standing::Unknown(_) => Ok(BringPlan {
+                        seen: seen.clone(),
+                        to,
+                        from: Some(tip.clone()),
+                        target: Some(tip.clone()),
+                        set_back: None,
+                        writes: Vec::new(),
+                        held: Vec::new(),
+                    }),
+                    _ => Err(self.refused(Why::Moved, seen)),
+                }
+            }
             BringTo::Advance {
                 to: target,
                 warrant,
@@ -748,7 +762,20 @@ impl CheckoutOps for JjCheckout {
                 }
             }
             BringTo::Detach { .. } => Settle::at(On::Detached { at: target.clone() }),
-            BringTo::TakeFilesAsEdits => return Err(not_built("CheckoutOps::bring of edits")),
+            BringTo::TakeFilesAsEdits => {
+                head::log_head(
+                    &gix_at(&self.dir)?,
+                    plan.from.as_ref(),
+                    Some(&target),
+                    "rwv: files taken as they stand",
+                )?;
+                return Ok(Brought {
+                    view: self.view()?,
+                    effect: Effect::none(),
+                    wrote: Vec::new(),
+                    edits: EditsOutcome::None,
+                });
+            }
         };
         self.brought(&plan, key, settle, born)
     }
@@ -906,6 +933,6 @@ impl CheckoutOps for JjCheckout {
         _placer: &mut dyn Placer,
         _only: &[String],
     ) -> Result<(Placed, CheckoutView), VcsError> {
-        Err(not_built("CheckoutOps::place"))
+        Ok((Placed::default(), self.view()?))
     }
 }
