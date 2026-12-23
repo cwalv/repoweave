@@ -15,12 +15,13 @@ use crate::jj::change::Stand;
 use crate::jj::engine::Session;
 use crate::jj::present::head::{self, RefMove};
 use crate::jj::present::index;
-use crate::jj::{failed, gix_at, oid, OrFailed};
+use crate::jj::{failed, gix_at, oid, pending, OrFailed};
 use crate::vcs::{
     Backup, BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead,
     BackupReading, BackupRestore, BackupSource, BackupVersion, CheckoutView, CommitId, Differs,
     Effect, HeldState, RestorePointMark, RestoredBackup, VcsError, Version, Why,
 };
+use gix::index::entry::Mode;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -54,7 +55,17 @@ pub(in crate::jj) fn guard(
     names: &[BackupName],
 ) -> Result<Vec<BackupGuard>, VcsError> {
     let mut held: Vec<(String, BackupHeld)> = Vec::new();
+    let cut_short = pending::left(repo.common_dir())?;
     for (dir, private_dir) in checkouts(repo.common_dir()) {
+        if let Some(left) = &cut_short {
+            let there = left.in_checkout(repo.common_dir(), &private_dir).is_some();
+            let named = |name: &&BackupName| left.refs().any(|at| at == ref_of(name.as_str()));
+            for name in names.iter().filter(named).filter(|_| there) {
+                let state = HeldState::Interrupted(left.operation());
+                let by = dir.clone();
+                held.push((name.as_str().to_owned(), BackupHeld { by, state }));
+            }
+        }
         let Some(record) = checkout_record::read(&private_dir)? else {
             continue;
         };
@@ -357,8 +368,12 @@ impl JjCheckout {
         let tip = whole::backup_tip(&repo, name)?;
         let held = whole::read(&repo, &tip)?;
         let now = whole::now(&repo)?;
-        let to = self.restored_state(&view, what, &held, &now)?;
+        let mut to = self.restored_state(&view, what, &held, &now)?;
+        let link = format!("{:06o}", Mode::SYMLINK.bits());
+        make_way(&mut to.files, &now.files, |(mode, _)| *mode != link);
+        make_way(&mut to.recs, &now.recs, |_| true);
         let mut held_off = conflicted_refused(what, &now, &to);
+        whole::refuse_unhonoured(&repo, &now, &to)?;
         held_off.extend(whole::in_the_way(&self.dir, &now, &to));
         if !held_off.is_empty() {
             return Err(self.refused(Why::EditsHeld(held_off), &view));
@@ -453,6 +468,37 @@ impl JjCheckout {
             kept,
             taken_back,
         })
+    }
+}
+
+/// Drop from `held` each path of `now` where one restored needs a directory,
+/// or below where one goes, if it `gives_way`: the restore keeps what stands
+/// first.
+fn make_way<V: PartialEq>(
+    held: &mut BTreeMap<String, V>,
+    now: &BTreeMap<String, V>,
+    gives_way: impl Fn(&V) -> bool,
+) {
+    let restored: Vec<String> = held
+        .iter()
+        .filter(|(path, version)| now.get(*path) != Some(*version))
+        .map(|(path, _)| path.clone())
+        .collect();
+    for path in restored {
+        for (at, _) in path.match_indices('/') {
+            if held.get(&path[..at]).is_some_and(&gives_way) {
+                held.remove(&path[..at]);
+            }
+        }
+        let below = format!("{path}/");
+        let within: Vec<String> = held
+            .range(below.clone()..)
+            .map(|(other, _)| other.clone())
+            .take_while(|other| other.starts_with(&below))
+            .collect();
+        for other in within {
+            held.remove(&other);
+        }
     }
 }
 

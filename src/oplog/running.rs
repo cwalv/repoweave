@@ -43,6 +43,8 @@ struct Own {
 enum Running {
     Nothing,
     Reads(&'static str),
+    /// It writes, and no entry holds what.
+    Unlogged,
     Writes(Box<Own>),
     /// What a killed verb left is taken back, in an entry written beforehand.
     Settles {
@@ -59,6 +61,10 @@ fn running() -> MutexGuard<'static, Running> {
 
 pub(crate) fn reads(verb: &'static str) {
     *running() = Running::Reads(verb);
+}
+
+pub(crate) fn unlogged() {
+    *running() = Running::Unlogged;
 }
 
 pub(crate) fn writes(verb: Verb) {
@@ -94,7 +100,7 @@ pub(crate) fn label() -> Option<String> {
     match &*running() {
         Running::Writes(own) => own.writing.as_ref().map(|w| label_of(w.entry())),
         Running::Settles { label, .. } => Some(label.clone()),
-        Running::Nothing | Running::Reads(_) => None,
+        Running::Nothing | Running::Reads(_) | Running::Unlogged => None,
     }
 }
 
@@ -103,7 +109,7 @@ pub(crate) fn primary() -> Option<PathBuf> {
     match &*running() {
         Running::Writes(own) => Some(own.verb.primary.clone()),
         Running::Settles { primary, .. } => Some(primary.clone()),
-        Running::Nothing | Running::Reads(_) => None,
+        Running::Nothing | Running::Reads(_) | Running::Unlogged => None,
     }
 }
 
@@ -127,10 +133,10 @@ pub(crate) fn record(changes: Vec<Change>) -> anyhow::Result<Option<Entry>> {
             writing.record(changes)?;
             return Ok(Some(writing.entry().clone()));
         }
-        Running::Settles { .. } => return Ok(None),
+        Running::Settles { .. } | Running::Unlogged => return Ok(None),
         Running::Reads(verb) => format!("`rwv {verb}` only reads"),
-        // A unit test calls the engine below any verb.
-        Running::Nothing if cfg!(test) => return Ok(None),
+        // A test calls the engine below any verb.
+        Running::Nothing if !crate::engine::is_chosen() => return Ok(None),
         Running::Nothing => "no verb runs".to_owned(),
     };
     match cfg!(feature = "test-pause") {
@@ -148,7 +154,7 @@ pub(crate) fn file(
     new: Option<&[u8]>,
     write: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
-    if matches!(&*running(), Running::Nothing) {
+    if matches!(&*running(), Running::Nothing | Running::Unlogged) {
         return write();
     }
     let old = std::fs::read(file).ok();

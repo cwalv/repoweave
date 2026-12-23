@@ -115,6 +115,11 @@ pub(in crate::jj) fn move_refs(
         .map_err(|e| refused(e.into()))
 }
 
+/// gix then writes to no log at all, where git still adds to one that exists.
+fn makes_no_log(repo: &gix::Repository) -> bool {
+    repo.config_snapshot().boolean("core.logAllRefUpdates") == Some(false)
+}
+
 /// Move refs that no checkout stands on and jj knows nothing of.
 pub(in crate::jj) fn move_refs_marked(
     dir: &Path,
@@ -124,7 +129,7 @@ pub(in crate::jj) fn move_refs_marked(
     if moves.iter().all(|m| m.from == m.to) {
         return Ok(());
     }
-    let hold = pending::enter(gix_at(dir)?.common_dir())?;
+    let hold = pending::enter(&gix_at(dir)?)?;
     pending::write_refs(&hold, moves, message).map_err(Into::into)
 }
 
@@ -142,6 +147,21 @@ pub(in crate::jj) fn tip(repo: &gix::Repository, name: &str) -> Result<Option<Co
         .peel_to_id()
         .ok()
         .and_then(|id| CommitId::parse(&id.to_hex().to_string()).ok()))
+}
+
+pub(in crate::jj) fn refuse_reftable(repo: &gix::Repository, dir: &Path) -> Result<(), VcsError> {
+    let stores_refs_as_reftable = repo
+        .config_snapshot()
+        .string("extensions.refStorage")
+        .is_some_and(|format| format.as_slice() == b"reftable");
+    match stores_refs_as_reftable {
+        true => Err(VcsError::unreadable(
+            dir.to_path_buf(),
+            "this repository keeps its refs in the reftable format, which the jj engine cannot read; the git engine handles it"
+                .to_owned(),
+        )),
+        false => Ok(()),
+    }
 }
 
 pub(in crate::jj) fn head_text(git_dir: &Path) -> Result<String, VcsError> {
@@ -189,7 +209,7 @@ pub(in crate::jj) fn attach(
         On::Branch { name, .. } => format!("ref: {HEADS}{name}\n"),
         On::Detached { at } => format!("{at}\n"),
     };
-    write_head(repo.git_dir(), repo.common_dir(), text.as_bytes())?;
+    write_head(repo, text.as_bytes())?;
     let message = message.map_or_else(
         || format!("checkout: moving from {} to {}", spelled(was), spelled(to)),
         str::to_owned,
@@ -197,29 +217,39 @@ pub(in crate::jj) fn attach(
     log_head(repo, was.commit(), to.commit(), &message)
 }
 
-pub(in crate::jj) fn write_head(
-    git_dir: &Path,
-    common_dir: &Path,
-    text: &[u8],
-) -> Result<(), VcsError> {
-    let head = git_dir.join("HEAD");
-    let hold = pending::enter(common_dir)?;
+pub(in crate::jj) fn write_head(repo: &gix::Repository, text: &[u8]) -> Result<(), VcsError> {
+    let head = repo.git_dir().join("HEAD");
+    let hold = pending::enter(repo)?;
     let Some(_lock) = hold.lock(&head)? else {
         return Err(failed("write HEAD", "another git command holds HEAD.lock"));
     };
     crate::durable_file::replace(&head, text).or_failed("write HEAD")
 }
 
-/// Append an entry to HEAD's own log, unless logging is off.
+/// Append an entry to HEAD's own log, which is not made where logging is off.
 pub(in crate::jj) fn log_head(
     repo: &gix::Repository,
     from: Option<&CommitId>,
     to: Option<&CommitId>,
     message: &str,
 ) -> Result<(), VcsError> {
-    if repo.config_snapshot().boolean("core.logAllRefUpdates") == Some(false) {
-        return Ok(());
+    match makes_no_log(repo) && !head_log(repo.git_dir()).exists() {
+        true => Ok(()),
+        false => record_head(repo, from, to, message),
     }
+}
+
+fn head_log(git_dir: &Path) -> PathBuf {
+    git_dir.join("logs").join("HEAD")
+}
+
+/// [`log_head`], its log made whatever the setting says.
+pub(in crate::jj) fn record_head(
+    repo: &gix::Repository,
+    from: Option<&CommitId>,
+    to: Option<&CommitId>,
+    message: &str,
+) -> Result<(), VcsError> {
     let null = gix::ObjectId::null(repo.object_hash()).to_hex().to_string();
     let spelled = |id: Option<&CommitId>| id.map_or(null.clone(), |id| id.to_string());
     let who = super::config::signature(repo);
@@ -231,7 +261,7 @@ pub(in crate::jj) fn log_head(
         who.email,
         who.raw_time(),
     );
-    let log = repo.git_dir().join("logs").join("HEAD");
+    let log = head_log(repo.git_dir());
     std::fs::create_dir_all(log.parent().expect("logs/HEAD has a parent"))
         .or_failed("make the logs directory")?;
     std::fs::OpenOptions::new()
@@ -243,7 +273,7 @@ pub(in crate::jj) fn log_head(
 }
 
 fn log_lines(git_dir: &Path) -> Vec<String> {
-    std::fs::read_to_string(git_dir.join("logs").join("HEAD"))
+    std::fs::read_to_string(head_log(git_dir))
         .map(|text| text.lines().map(str::to_owned).collect())
         .unwrap_or_default()
 }
@@ -257,6 +287,15 @@ pub(in crate::jj) fn last_brought_to(git_dir: &Path) -> Option<CommitId> {
         .rev()
         .filter_map(|line| CommitId::parse(line.split(' ').nth(1)?).ok())
         .find(|id| !id.as_str().bytes().all(|b| b == b'0'))
+}
+
+/// What HEAD's log says of its last move other than by a commit.
+pub(in crate::jj) fn last_move(git_dir: &Path) -> Option<String> {
+    log_lines(git_dir)
+        .iter()
+        .rev()
+        .filter_map(|line| Some(line.split_once('\t')?.1.to_owned()))
+        .find(|message| !message.starts_with("commit"))
 }
 
 /// The branch the checkout last switched away from, as `@{-1}` reads it.

@@ -259,6 +259,7 @@ fn checkout_changes(
         branch: beside.and_then(On::branch).cloned(),
         at: None,
         files: None,
+        unfilled: false,
     };
     let (from, to) = (
         from.map_or_else(|| nowhere(to), Stand::of),
@@ -355,7 +356,7 @@ pub(crate) fn logged<T>(
     logs: Logs,
     verb: impl FnOnce() -> anyhow::Result<T>,
 ) -> anyhow::Result<T> {
-    if !super::chosen() {
+    if crate::engine::running() != crate::engine::Engine::Jj {
         return verb();
     }
     let goes = match logs {
@@ -643,7 +644,7 @@ fn settle(primary: &Path, log: &Log, writing: &mut Writing, has_op: bool) -> any
     let changes = entry.changes();
     for repo in repos_of(&changes) {
         if let Ok(common_dir) = store_of(primary, &repo) {
-            pending::recover(&common_dir)?;
+            pending::recover(&gix_at(&common_dir)?)?;
         }
     }
     let not_made = unmade(primary, &changes)?;

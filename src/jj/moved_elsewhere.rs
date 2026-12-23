@@ -3,21 +3,26 @@
 //! commit it stood on, and leaves the files and the index for whoever opens
 //! the checkout next.
 
-use super::engine::{in_the_way, index_entries, jj_id, rwv_id, Session, Settle};
+use super::engine::{self, in_the_way, index_entries, jj_id, rwv_id, Session, Settle};
 use super::present::{head, index, stops};
 use super::write::Said;
-use super::{commit_id, failed, gix_at, OrFailed};
+use super::{commit_id, failed, gix_at, pending, OrFailed};
 use crate::git::shared::checkout_record;
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, Why};
 use gix::bstr::ByteSlice as _;
 use jj_lib::merge::Merge;
 use jj_lib::merged_tree::MergedTree;
+use jj_lib::object_id::ObjectId as _;
+use jj_lib::ref_name::WorkspaceName;
 use jj_lib::repo::Repo;
+use jj_lib::store::Store;
+use jj_lib::view::View;
 use pollster::FutureExt as _;
 use std::path::Path;
+use std::sync::Arc;
 
 /// What jj-lib logs in git's reflogs for each ref it moves.
-const EXPORTED: &str = "export from jj";
+pub(super) const EXPORTED: &str = "export from jj";
 
 struct LogLine {
     from: CommitId,
@@ -141,7 +146,83 @@ pub(super) fn branch_let_go(dir: &Path) -> Result<Option<RawRefName>, VcsError> 
     }
 }
 
-fn conflicts_of(tree: &MergedTree) -> Vec<String> {
+/// Where a jj command run in another checkout put the branch `name`, which
+/// HEAD let go.
+fn on_branch(repo: &gix::Repository, name: RawRefName) -> Result<On, VcsError> {
+    let tip = head::tip(repo, &format!("{}{name}", head::HEADS))?;
+    Ok(On::Branch { name, tip })
+}
+
+/// The commit a jj command run in another checkout put the checkout `name`
+/// on, by `view`, where HEAD stands on no branch.
+fn commit_moved_to(
+    git: &gix::Repository,
+    name: &WorkspaceName,
+    view: &View,
+    store: &Arc<Store>,
+) -> Result<Option<On>, VcsError> {
+    let Some(stands) = head::on(git)?.commit().map(jj_id) else {
+        return Ok(None);
+    };
+    let Some(files) = view.get_wc_commit_id(name) else {
+        return Ok(None);
+    };
+    if view.git_head(name).as_normal() != Some(&stands) {
+        return Ok(None);
+    }
+    let files = store
+        .get_commit(files)
+        .or_failed(&format!("read commit {}", files.hex()))?;
+    Ok(files
+        .parent_ids()
+        .first()
+        .filter(|at| **at != stands && *at != store.root_commit_id())
+        .map(|at| On::Detached { at: rwv_id(at) }))
+}
+
+/// [`Session::moved_elsewhere`] for a verb that writes nothing: by jj's store
+/// as its last operation left it. Operations made apart, which only a write
+/// joins, say nothing yet.
+pub(super) fn moved_to(git: &gix::Repository, dir: &Path) -> Result<Option<On>, VcsError> {
+    if waits(git.git_dir())? {
+        return Ok(None);
+    }
+    if let Some(name) = branch_let_go(dir)? {
+        return on_branch(git, name).map(Some);
+    }
+    if head::symbolic(&head::head_text(git.git_dir())?).is_some() || !dir.join(".jj").exists() {
+        return Ok(None);
+    }
+    if [git.common_dir(), git.git_dir()]
+        .into_iter()
+        .any(pending::is_half_made)
+    {
+        return Ok(None);
+    }
+    let Ok(workspace) = engine::load(&engine::settings(git)?, dir) else {
+        return Ok(None);
+    };
+    let loader = workspace.repo_loader();
+    let heads = loader
+        .op_heads_store()
+        .get_op_heads()
+        .block_on()
+        .or_failed("read jj's last operation")?;
+    let [last] = heads.as_slice() else {
+        return Ok(None);
+    };
+    let operation = loader
+        .load_operation(last)
+        .block_on()
+        .or_failed("read jj's last operation")?;
+    let view = operation
+        .view()
+        .block_on()
+        .or_failed("read jj's last operation")?;
+    commit_moved_to(git, workspace.workspace_name(), &view, loader.store())
+}
+
+pub(super) fn conflicts_of(tree: &MergedTree) -> Vec<String> {
     use futures::StreamExt as _;
     let mut found = Vec::new();
     let mut conflicts = tree.conflicts();
@@ -159,25 +240,9 @@ impl Session {
             return Ok(None);
         }
         if let Some(name) = branch_let_go(self.dir())? {
-            let tip = head::tip(&self.git, &format!("{}{name}", head::HEADS))?;
-            return Ok(Some(On::Branch { name, tip }));
+            return on_branch(&self.git, name).map(Some);
         }
-        let name = self.name();
-        let Some(stands) = head::on(&self.git)?.commit().map(jj_id) else {
-            return Ok(None);
-        };
-        let Some(files) = repo.view().get_wc_commit_id(&name) else {
-            return Ok(None);
-        };
-        if repo.view().git_head(&name).as_normal() != Some(&stands) {
-            return Ok(None);
-        }
-        Ok(self
-            .commit_by(repo, files)?
-            .parent_ids()
-            .first()
-            .filter(|at| **at != stands && *at != repo.store().root_commit_id())
-            .map(|at| On::Detached { at: rwv_id(at) }))
+        commit_moved_to(&self.git, &self.name(), repo.view(), repo.store())
     }
 
     /// Bring the files, the index and HEAD to `to`, with the edits made since

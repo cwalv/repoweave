@@ -67,10 +67,10 @@ fn store_at(dir: &Path) -> Store {
     jj_vcs().open_store(dir).unwrap()
 }
 
-fn bookmarks_jj_holds(home: &Path) -> (Vec<String>, Vec<String>) {
+fn as_jj_reads(home: &Path) -> std::sync::Arc<jj_lib::repo::ReadonlyRepo> {
     let settings = UserSettings::from_config_and_home_dir(StackedConfig::with_defaults(), None)
         .expect("jj settings");
-    let repo = DefaultWorkspaceLoaderFactory
+    DefaultWorkspaceLoaderFactory
         .create(home)
         .unwrap()
         .load(
@@ -81,7 +81,11 @@ fn bookmarks_jj_holds(home: &Path) -> (Vec<String>, Vec<String>) {
         .unwrap()
         .load_at_head()
         .block_on()
-        .unwrap();
+        .unwrap()
+}
+
+fn bookmarks_jj_holds(home: &Path) -> (Vec<String>, Vec<String>) {
+    let repo = as_jj_reads(home);
     let view = repo.view();
     let local = view
         .local_bookmarks()
@@ -111,7 +115,7 @@ fn a_repo_is_made_as_git_makes_it_and_a_bare_one_opens_as_a_store() {
 #[test]
 fn a_commit_identity_outside_any_repo_is_what_git_finds() {
     let found = jj_vcs().has_commit_identity(CommitIn::NewRepo).unwrap();
-    let git_found = crate::git::shared::GitVcs
+    let git_found = crate::git::shared::running_git::GitVcs
         .has_commit_identity(CommitIn::NewRepo)
         .unwrap();
     assert_eq!(found, git_found);
@@ -255,13 +259,33 @@ fn a_rename_carries_the_branch_its_settings_its_reflog_and_the_checkout_holding_
 }
 
 #[test]
+fn a_renamed_branch_keeps_its_checkout_where_commits_of_it_are_new_to_jj() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, _) = repo_with_commit(tmp.path(), "home");
+    let linked = tmp.path().join("linked");
+    let at = linked.to_str().unwrap();
+    git(&home, &["worktree", "add", "-q", "-b", "side", at]);
+    Session::open(&linked).unwrap();
+    git(&linked, &["commit", "-q", "--allow-empty", "-m", "since"]);
+    let tip = id(&git(&linked, &["rev-parse", "HEAD"]));
+
+    store_at(&home)
+        .rename_branch(&name("side"), &name("new"), &tip)
+        .unwrap();
+    Session::open(&linked).unwrap();
+
+    assert_eq!(git(&linked, &["symbolic-ref", "HEAD"]), "refs/heads/new");
+    assert_eq!(id(&git(&linked, &["rev-parse", "HEAD"])), tip);
+}
+
+#[test]
 fn a_ref_a_log_entry_holds_is_no_unclaimed_one_on_either_engine() {
     let tmp = crate::tempdir().unwrap();
     let (home, tip) = repo_with_commit(tmp.path(), "home");
     crate::jj::capture::hold(&home, "one", &[tip]).unwrap();
     let held = RwvRef::Log.prefix();
     assert!(!git(&home, &["for-each-ref", &held]).is_empty());
-    let by_git = crate::git::shared::GitVcs.open_store(&home).unwrap();
+    let by_git = crate::git::GitVcs.open_store(&home).unwrap();
     for store in [&store_at(&home), &by_git] {
         assert_eq!(store.view().unwrap().kept.unclaimed, []);
     }
@@ -349,6 +373,16 @@ fn commits_are_taken_from_another_store() {
     store.take_from(store.as_ref(), &[theirs]).unwrap();
 }
 
+fn store_jj_links(checkout: &Path) -> PathBuf {
+    let workspace = checkout.join(".jj");
+    let link = std::fs::read_to_string(workspace.join("repo")).unwrap();
+    std::fs::canonicalize(workspace.join(link)).unwrap()
+}
+
+fn jj_store_of(home: &Path) -> PathBuf {
+    std::fs::canonicalize(home.join(".jj").join("repo")).unwrap()
+}
+
 #[test]
 fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
     let tmp = crate::tempdir().unwrap();
@@ -370,7 +404,6 @@ fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
     let moved = tmp.path().join("deeper").join("moved");
     std::fs::create_dir(moved.parent().unwrap()).unwrap();
     std::fs::rename(&linked, &moved).unwrap();
-    assert!(Session::open(&moved).is_err());
     let repaired = store_at(&home)
         .linked()
         .unwrap()
@@ -378,6 +411,7 @@ fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
         .unwrap()
         .0;
     assert_eq!(repaired, Repaired::Done);
+    assert_eq!(store_jj_links(&moved), jj_store_of(&home));
     Session::open(&moved).unwrap();
 
     let new_home = tmp.path().join("deeper").join("new-home");
@@ -390,6 +424,7 @@ fn a_moved_checkout_and_a_moved_store_are_relinked_in_jj_too() {
         .unwrap()
         .0;
     assert_eq!(repaired, Repaired::Done);
+    assert_eq!(store_jj_links(&moved), jj_store_of(&new_home));
     Session::open(&moved).unwrap();
 }
 
@@ -656,4 +691,108 @@ fn a_checkout_is_removed_through_a_store_reached_by_another_spelling() {
 
     assert!(!linked.exists());
     assert!(!home.join(".git/worktrees/linked").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_checkout_its_repos_hook_refuses_is_told_what_the_hook_said_and_leaves_nothing_once_dropped() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, tip) = repo_with_commit(tmp.path(), "home");
+    let at = tmp.path().join("made");
+    let hook = home.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    crate::write_executable(&hook, "#!/bin/sh\npwd -P\necho \"$@\"\nexit 1\n");
+    let store = store_at(&home);
+    let views = crate::views::Views::new();
+    let vcs = jj_vcs();
+    let found = crate::vcs::FoundBranch::named(home.join(".git"), "made", tip.clone().into());
+
+    let refused = crate::vcs::create_on(
+        vcs.as_ref(),
+        &views,
+        &found,
+        &at,
+        crate::vcs::CheckoutFiles::Written,
+        None,
+    )
+    .unwrap_err();
+
+    let stood = std::fs::canonicalize(&at).unwrap();
+    let null = "0".repeat(40);
+    assert_eq!(
+        refused.hook_said(),
+        Some(format!("{}\n{null} {tip} 1\n", stood.display()).as_str()),
+        "{refused}"
+    );
+    let workspaces = || {
+        let names = as_jj_reads(&home).view().wc_commit_ids().clone();
+        names
+            .into_keys()
+            .map(|name| name.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(workspaces(), ["default", "made"]);
+    std::fs::remove_dir_all(&at).unwrap();
+    let gone = RegistrationRepair::DropGone { checkout: &at };
+    let (dropped, _) = store.linked().unwrap().repair_registrations(gone).unwrap();
+    assert_eq!(dropped, Repaired::Done);
+    assert_eq!(workspaces(), ["default"]);
+    assert!(!home.join(".git/worktrees/made").exists());
+}
+
+/// A checkout with one commit, and its store beside it.
+fn a_store_apart(under: &Path) -> (PathBuf, PathBuf) {
+    let home = under.join("home");
+    let apart = under.join("apart.git");
+    git(
+        under,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            apart.to_str().unwrap(),
+            home.to_str().unwrap(),
+        ],
+    );
+    git(&home, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    (home, apart)
+}
+
+#[test]
+fn a_verb_that_only_reads_refuses_a_store_apart_that_lacks_a_commit_jj_names() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, apart) = a_store_apart(tmp.path());
+    let objects = || super::present::index::files_under(&apart, "objects");
+    let kept = objects();
+    git(&home, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    drop(Session::open(&home).unwrap());
+    git(&home, &["update-ref", "refs/heads/main", "HEAD~1"]);
+    for since in objects().iter().filter(|path| !kept.contains(path)) {
+        std::fs::remove_file(apart.join(since)).unwrap();
+    }
+
+    crate::engine::set_access(crate::engine::Access::Reads);
+    let refused = jj_vcs().open(&home).unwrap_err().to_string();
+
+    assert!(refused.contains("does not hold"), "{refused}");
+}
+
+#[test]
+fn a_store_apart_from_its_checkout_knows_the_one_it_was_opened_in() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, _) = a_store_apart(tmp.path());
+    let store = store_at(&home);
+
+    assert_eq!(store.view().unwrap().home(), Some(home.as_path()));
+
+    assert_eq!(super::store::home(store.as_ref()).unwrap(), home);
+    let session = Session::open(&home).unwrap();
+    assert!(home.join(".jj/repo").exists());
+    drop(session);
+    assert_eq!(
+        store_at(&home).view().unwrap().holders(&name("main")),
+        [home]
+    );
 }

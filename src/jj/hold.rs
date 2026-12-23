@@ -9,7 +9,8 @@
 //! rwv's lock file names every lock file rwv makes, so that after a kill those
 //! are removed and nobody else's.
 
-use super::{failed, gix_at, OrFailed};
+use super::engine::home_unless_bare;
+use super::{failed, OrFailed};
 use crate::liveness::{self, LockedFile};
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::VcsError;
@@ -36,6 +37,9 @@ pub(super) struct Hold(Rc<Held>);
 
 struct Held {
     common_dir: PathBuf,
+    /// The checkout the store lives in, which holds jj's; `None` for a bare
+    /// one.
+    home: Option<PathBuf>,
     locks: RefCell<Option<Locks>>,
 }
 
@@ -95,22 +99,18 @@ enum Tried {
     Jj,
 }
 
-fn jj_lock(common_dir: &Path) -> Result<Option<PathBuf>, VcsError> {
-    let repo = gix_at(common_dir)?;
-    let home = repo
-        .main_repo()
-        .or_failed("open the store's own checkout")?;
-    let store = home.workdir().map(|top| top.join(".jj").join("repo"));
-    Ok(store
+fn jj_lock(home: Option<&Path>) -> Option<PathBuf> {
+    let store = home.map(|top| top.join(".jj").join("repo"));
+    store
         .filter(|store| store.is_dir())
-        .map(|store| store.join("git_import_export.lock")))
+        .map(|store| store.join("git_import_export.lock"))
 }
 
 fn try_jj(at: PathBuf) -> Result<Option<FileLock>, VcsError> {
     FileLock::try_lock(at).or_failed("lock jj's store")
 }
 
-fn try_locks(common_dir: &Path) -> Result<Tried, VcsError> {
+fn try_locks(common_dir: &Path, home: Option<&Path>) -> Result<Tried, VcsError> {
     let at = lock_in(common_dir);
     let file = at.open_to_hold().or_failed("lock the store")?;
     let store = LockedFile::new(file);
@@ -124,7 +124,7 @@ fn try_locks(common_dir: &Path) -> Result<Tried, VcsError> {
             ))
         }
     }
-    let jj = match jj_lock(common_dir)? {
+    let jj = match jj_lock(home) {
         None => None,
         Some(at) => match try_jj(at)? {
             Some(lock) => Some(lock),
@@ -172,6 +172,23 @@ pub(super) fn names_something(common_dir: &Path) -> bool {
     said.is_ok_and(|meta| meta.len() > 0)
 }
 
+/// Whether the lock at `path` is one a killed rwv left, which whoever takes the
+/// store next takes away.
+pub(super) fn goes_with_the_store(common_dir: &Path, path: &Path) -> bool {
+    let said = lock_in(common_dir).read_to_string().unwrap_or_default();
+    let mut left = said.lines().filter_map(Stamp::read);
+    left.any(|(stamp, _)| Stamp::of(path) == Some(stamp)) && !is_held(common_dir)
+}
+
+/// Whether the process that last took the store still runs, by the name it left
+/// in the lock file: for a verb that only reads, which tries no lock.
+pub(super) fn is_held(common_dir: &Path) -> bool {
+    let said = lock_in(common_dir).read_to_string().unwrap_or_default();
+    said.lines()
+        .rfind(|line| line.starts_with("pid "))
+        .is_some_and(|line| !liveness::holder_is_gone(line))
+}
+
 fn here() -> Vec<Rc<Held>> {
     HELD.with_borrow(|held| held.iter().filter_map(Weak::upgrade).collect())
 }
@@ -179,10 +196,6 @@ fn here() -> Vec<Rc<Held>> {
 fn standing_here(common_dir: &Path) -> Option<Hold> {
     let same = |held: &&Rc<Held>| held.common_dir == common_dir;
     here().iter().find(same).cloned().map(Hold)
-}
-
-pub(super) fn stands_here(common_dir: &Path) -> bool {
-    standing_here(&spelled(common_dir)).is_some()
 }
 
 fn spelled(common_dir: &Path) -> PathBuf {
@@ -244,6 +257,17 @@ pub(super) fn tell_programs_of(repo: &mut gix::Repository) -> Result<(), VcsErro
     Ok(())
 }
 
+/// Refuse a verb declared to write nothing: a lock leaves its name in a file.
+fn refuse_a_reader(common_dir: &Path) -> Result<(), VcsError> {
+    match crate::engine::only_reads() {
+        true => Err(failed(
+            format!("lock {}", common_dir.display()),
+            "this command only reads",
+        )),
+        false => Ok(()),
+    }
+}
+
 /// Refuse where the rwv that waits for this one holds the store.
 fn refuse_held_by_caller(common_dir: &Path) -> Result<(), VcsError> {
     match held_by_caller(common_dir) {
@@ -267,43 +291,45 @@ fn held_by_caller(common_dir: &Path) -> Option<String> {
 }
 
 impl Hold {
-    /// The hold this thread has on the store, or one it waits for.
-    pub(super) fn of(common_dir: &Path) -> Result<Self, VcsError> {
-        match standing_here(&spelled(common_dir)) {
-            Some(held) => Ok(held),
-            None => Self::take(common_dir),
-        }
+    /// The hold this thread has on the store of `repo`.
+    pub(super) fn standing(repo: &gix::Repository) -> Option<Self> {
+        standing_here(&spelled(repo.common_dir()))
     }
 
-    /// Wait for the store. A thread holds one store at a time, once.
-    pub(super) fn take(common_dir: &Path) -> Result<Self, VcsError> {
-        let common_dir = spelled(common_dir);
+    /// Wait for the store of `repo`. A thread holds one store at a time, once.
+    pub(super) fn take(repo: &gix::Repository) -> Result<Self, VcsError> {
+        let common_dir = spelled(repo.common_dir());
         if let Some(held) = here().first() {
             return Err(failed(
                 format!("lock {}", common_dir.display()),
                 format!("this call holds {} already", held.common_dir.display()),
             ));
         }
+        refuse_a_reader(&common_dir)?;
         refuse_held_by_caller(&common_dir)?;
-        let locks = wait_for(&common_dir)?;
-        Ok(Self::new(common_dir, locks))
+        let home = home_unless_bare(repo)?;
+        let locks = wait_for(&common_dir, home.as_deref())?;
+        Ok(Self::new(common_dir, home, locks))
     }
 
     /// The store where nobody holds it.
-    pub(super) fn try_take(common_dir: &Path) -> Result<Option<Self>, VcsError> {
-        let common_dir = spelled(common_dir);
+    pub(super) fn try_take(repo: &gix::Repository) -> Result<Option<Self>, VcsError> {
+        let common_dir = spelled(repo.common_dir());
+        refuse_a_reader(&common_dir)?;
         if !here().is_empty() || held_by_caller(&common_dir).is_some() {
             return Ok(None);
         }
-        Ok(match try_locks(&common_dir)? {
-            Tried::Taken(locks) => Some(Self::new(common_dir, locks)),
+        let home = home_unless_bare(repo)?;
+        Ok(match try_locks(&common_dir, home.as_deref())? {
+            Tried::Taken(locks) => Some(Self::new(common_dir, home, locks)),
             Tried::Rwv | Tried::Jj => None,
         })
     }
 
-    fn new(common_dir: PathBuf, locks: Locks) -> Self {
+    fn new(common_dir: PathBuf, home: Option<PathBuf>, locks: Locks) -> Self {
         let held = Rc::new(Held {
             common_dir,
+            home,
             locks: RefCell::new(Some(locks)),
         });
         HELD.with_borrow_mut(|all| {
@@ -317,13 +343,17 @@ impl Hold {
         &self.0.common_dir
     }
 
+    pub(super) fn home(&self) -> Option<&Path> {
+        self.0.home.as_deref()
+    }
+
     /// Take jj's lock where the store has just been made jj's too.
     pub(super) fn with_jj(&self) -> Result<(), VcsError> {
         let wanted = {
             let locks = self.0.locks.borrow();
             locks.as_ref().is_some_and(|locks| locks.jj.is_none())
         };
-        let Some(at) = jj_lock(&self.0.common_dir)?.filter(|_| wanted) else {
+        let Some(at) = jj_lock(self.home()).filter(|_| wanted) else {
             return Ok(());
         };
         let lock = loop {
@@ -343,7 +373,7 @@ impl Hold {
     pub(super) fn step_aside(&self, pause: Duration) -> Result<(), VcsError> {
         self.0.let_go();
         std::thread::sleep(pause);
-        *self.0.locks.borrow_mut() = Some(wait_for(&self.0.common_dir)?);
+        *self.0.locks.borrow_mut() = Some(wait_for(&self.0.common_dir, self.home())?);
         Ok(())
     }
 
@@ -431,11 +461,11 @@ impl Hold {
     }
 }
 
-fn wait_for(common_dir: &Path) -> Result<Locks, VcsError> {
+fn wait_for(common_dir: &Path, home: Option<&Path>) -> Result<Locks, VcsError> {
     let started = Instant::now();
     let mut told = false;
     loop {
-        let by = match try_locks(common_dir)? {
+        let by = match try_locks(common_dir, home)? {
             Tried::Taken(locks) => return Ok(locks),
             Tried::Rwv => holder(common_dir),
             Tried::Jj => "a jj command".to_owned(),

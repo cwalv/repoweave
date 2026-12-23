@@ -13,7 +13,8 @@
 
 use super::present::head::{self, RefMove};
 use super::{failed, gix_at, records, OrFailed};
-use crate::git::shared::{run_bytes, snapshot, RwvRef, Scratch};
+use crate::git::shared::running_git::{run_bytes, snapshot, Scratch};
+use crate::git::shared::RwvRef;
 use crate::oplog::entry::Part;
 use crate::oplog::{Change, Entry};
 use crate::vcs::{
@@ -70,7 +71,7 @@ pub(crate) enum Leave {
 pub(crate) struct Changed {
     pub(crate) path: String,
     #[cfg_attr(
-        not(test),
+        not(all(test, unix)),
         expect(dead_code, reason = "for the verbs that read the log")
     )]
     pub(crate) what: &'static str,

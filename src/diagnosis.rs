@@ -2374,20 +2374,33 @@ impl State {
                         reaching neither pin the merge left unmerged, waives it (`pin` \
                         waived); a commit made outside rwv records none, and a record whose old \
                         pin no parent's lock holds, or whose new pin its own lock does not, \
-                        waives nothing and is listed. At a landing: the feature and the target each changed a \
-                        `dependency` or `reference` member's pin since their merge base, and \
-                        neither pin contains the other",
+                        waives nothing and is listed. Before a merge: both sides changed a member's pin \
+                        since their merge base, and neither pin contains the other, or one of \
+                        them took back a commit both pinned; or the target removed a member \
+                        whose pin the branch changed",
                 refused_by: &[
                     By("push"),
                     When(
                         "land",
                         "for a `dependency` or `reference` member whose pin the feature and the \
-                         target each changed, neither containing the other, before anything \
-                         moves",
+                         target each changed, neither containing the other or one of them \
+                         taken back, before anything moves",
+                    ),
+                    When(
+                        "sync",
+                        "for a member it would not move whose pin the branch and the target each \
+                         changed, neither containing the other or one of them taken back, and \
+                         for a `dependency` or `reference` member whose pin the branch changed \
+                         and the target removed, before anything moves",
+                    ),
+                    When(
+                        "pull --merge-upstream",
+                        "for a member whose pin one side took back and the other changed, before \
+                         anything moves",
                     ),
                 ],
                 offers: &[Form::C26, Form::C25],
-                verb_offers: &[],
+                verb_offers: &[("sync", Form::C11MemberRemove)],
             },
             Self::ProtectedDeclared => &StateRow {
                 axis: Axis::Protected,
@@ -5684,6 +5697,9 @@ impl Judged {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     lines: Vec<Judged>,
+    /// Each checkout that did not read, and why: it is judged on no axis, and
+    /// the verb refuses with it.
+    unread: Vec<String>,
     notes: Vec<String>,
     /// Lines a joining choice's command carries beyond those its judged
     /// repos offer: the flags the refused run was already given.
@@ -5717,7 +5733,22 @@ impl Report {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lines.is_empty()
+        self.lines.is_empty() && self.unread.is_empty()
+    }
+
+    /// Refuse over the checkout of `repo`, in the workspace `elsewhere` where
+    /// that is not the one the verb runs in, which did not read for `why`.
+    pub fn add_unread(
+        &mut self,
+        repo: impl fmt::Display,
+        elsewhere: Option<&Path>,
+        why: impl fmt::Display,
+    ) {
+        let at = elsewhere.map_or_else(String::new, |at| format!(" in {}", at.display()));
+        let line = format!("{repo}{at}: its checkout could not be read: {why:#}");
+        if !self.unread.contains(&line) {
+            self.unread.push(line);
+        }
     }
 
     /// Every line as a fact alone: where a stopped operation holds the
@@ -5740,6 +5771,7 @@ impl Report {
                 .into_iter()
                 .map(|line| line.for_project(project))
                 .collect(),
+            unread: self.unread,
             notes: self.notes,
             joined_also: self.joined_also,
         }
@@ -5812,6 +5844,7 @@ impl Report {
                 for judged in report.lines {
                     self.add(judged);
                 }
+                self.unread.extend(report.unread);
                 self.notes.extend(report.notes);
                 for line in report.joined_also {
                     self.join_also(line);
@@ -5841,6 +5874,15 @@ impl Report {
             }
         }
         kinds
+    }
+
+    /// What `rwv explain` serves for this report: each axis judged, then the
+    /// refusal of what did not read.
+    pub fn routes(&self) -> Vec<String> {
+        let unread = (!self.unread.is_empty())
+            .then(|| crate::refusal::RefusalKind::UnreadableStatus.token());
+        let judged = self.kinds().into_iter().map(|kind| kind.token());
+        judged.chain(unread).collect()
     }
 
     /// Lines grouped by repo in the order repos were judged, each repo's
@@ -5903,6 +5945,9 @@ impl Report {
                 out.push_str(&format!("    {detail}\n"));
             }
         }
+        for unread in &self.unread {
+            out.push_str(&format!("{prefix}{unread}\n"));
+        }
         for note in &self.notes {
             out.push_str(&format!("{note}\n"));
         }
@@ -5939,8 +5984,8 @@ impl Report {
         };
         let mut out = self.body(&prefix);
         out.push('\n');
-        for kind in self.kinds() {
-            out.push_str(&format!("rwv explain {}\n", kind.token()));
+        for route in self.routes() {
+            out.push_str(&format!("rwv explain {route}\n"));
         }
         out
     }
@@ -5955,8 +6000,8 @@ impl Report {
         };
         let mut out = self.body_listing(&prefix, false);
         out.push('\n');
-        for kind in self.kinds() {
-            out.push_str(&format!("rwv explain {}\n", kind.token()));
+        for route in self.routes() {
+            out.push_str(&format!("rwv explain {route}\n"));
         }
         out
     }
@@ -6200,6 +6245,39 @@ fn submodules_behind(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> 
         .collect()
 }
 
+/// What a checkout holds beside the drift its branch's move left there.
+enum BesideDrift {
+    Refreshable(crate::check::DriftReading),
+    Judged(Option<Judging>),
+}
+
+fn beside_drift(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo: &str,
+    dir: &Path,
+    files: &[String],
+) -> BesideDrift {
+    let held = crate::vcs::carry_holds(vcs, views, dir)
+        || views
+            .checkout(vcs, dir)
+            .map(|view| view.unresolved_paths())
+            .is_ok_and(|u| !u.is_empty());
+    let judged = || Some(dirty(vcs, views, repo, dir, files.to_vec()));
+    BesideDrift::Judged(match crate::check::read_drift(vcs, views, dir) {
+        Ok(reading) if !held && reading.moved_and_edited().is_empty() => {
+            if reading.is_refreshable() {
+                return BesideDrift::Refreshable(reading);
+            }
+            (!files.is_empty()).then(judged).flatten()
+        }
+        Err(e) if !held && views.handle(vcs, dir).is_ok() => {
+            Some(drift_unread(vcs, views, repo, dir, &e))
+        }
+        _ => judged(),
+    })
+}
+
 /// [`dirty`] for a verb about to refuse on or write to `dir`: drift its
 /// branch's move left there is refreshed first, replacing only what still
 /// holds the old tip's content, and what is left of `files` is judged; none
@@ -6213,21 +6291,10 @@ pub fn dirty_beside_drift(
     files: Vec<String>,
 ) -> Option<Judging> {
     let repo = repo.to_string();
-    let held = crate::vcs::carry_holds(vcs, views, dir)
-        || views
-            .checkout(vcs, dir)
-            .map(|view| view.unresolved_paths())
-            .is_ok_and(|u| !u.is_empty());
-    let reading = match crate::check::read_drift(vcs, views, dir) {
-        Ok(reading) if !held && reading.moved_and_edited().is_empty() => reading,
-        Err(e) if !held && views.handle(vcs, dir).is_ok() => {
-            return Some(drift_unread(vcs, views, repo, dir, &e))
-        }
-        _ => return Some(dirty(vcs, views, repo, dir, files)),
+    let reading = match beside_drift(vcs, views, &repo, dir, &files) {
+        BesideDrift::Refreshable(reading) => reading,
+        BesideDrift::Judged(judged) => return judged,
     };
-    if !reading.is_refreshable() {
-        return (!files.is_empty()).then(|| dirty(vcs, views, repo, dir, files));
-    }
     let outcome = match crate::check::refresh_drift(vcs, views, dir, &reading) {
         Ok(outcome) => outcome,
         Err(e) => crate::check::DriftRefresh {
@@ -6283,22 +6350,51 @@ pub fn drift_held(
     repo: impl fmt::Display,
     dir: &Path,
 ) -> Option<Judging> {
+    let files = tracked_where_read(vcs, views, dir)?;
+    dirty_beside_drift(vcs, views, repo, dir, files).filter(holds_every_write)
+}
+
+fn tracked_where_read(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> Option<Vec<String>> {
     if !views.handle(vcs, dir).is_ok() || views.head(vcs, dir).is_err() {
         return None;
     }
-    let files = views
-        .checkout(vcs, dir)
-        .map(|view| view.tracked_paths())
-        .unwrap_or_default();
-    dirty_beside_drift(vcs, views, repo, dir, files).filter(|judging| {
-        matches!(
-            judging.judged_state(),
-            State::EditsMovedAndEdited
-                | State::EditsDriftLeftInPlace
-                | State::EditsSetBack
-                | State::EditsUnresolved
-        )
-    })
+    let view = views.checkout(vcs, dir);
+    Some(view.map(|view| view.tracked_paths()).unwrap_or_default())
+}
+
+fn holds_every_write(judging: &Judging) -> bool {
+    matches!(
+        judging.judged_state(),
+        State::EditsMovedAndEdited
+            | State::EditsDriftLeftInPlace
+            | State::EditsSetBack
+            | State::EditsUnresolved
+    )
+}
+
+/// The drift of a checkout, to a verb that writes nothing there.
+pub enum DriftAsFound {
+    /// It holds every verb that writes there, as [`drift_held`] judges it.
+    Held(Judging),
+    /// The next verb that writes there refreshes it.
+    Refreshable(crate::check::DriftReading),
+}
+
+pub fn drift_as_found(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo: impl fmt::Display,
+    dir: &Path,
+) -> Option<DriftAsFound> {
+    let files = tracked_where_read(vcs, views, dir)?;
+    match beside_drift(vcs, views, &repo.to_string(), dir, &files) {
+        BesideDrift::Refreshable(reading) => Some(DriftAsFound::Refreshable(reading)),
+        BesideDrift::Judged(judged) => judged.filter(holds_every_write).map(DriftAsFound::Held),
+    }
 }
 
 /// [`drift_held`] for the project repo at `dir`, refused.

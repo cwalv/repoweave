@@ -2,10 +2,15 @@
 //! reads, to somebody using git in it, as a repository jj never touched.
 
 pub(super) mod config;
+pub(super) mod converting;
 pub(super) mod dotjj;
+pub(super) mod encoding;
+pub(super) mod filters;
 pub(super) mod head;
 pub(super) mod hooks;
 pub(super) mod index;
 pub(super) mod merges;
+pub(super) mod sparse;
 pub(super) mod status;
 pub(super) mod stops;
+pub(super) mod unsupported;

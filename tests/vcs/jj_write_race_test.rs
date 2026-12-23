@@ -10,7 +10,9 @@ use jj_lib::repo::{MutableRepo, Repo as _};
 use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 pub(super) const APP: &str = "github/acme/app";
 const LANDED: [&str; 3] = ["a.txt", "dir/b.txt", "z.txt"];
@@ -271,7 +273,6 @@ fn jj_beside(
 ) {
     for step in AROUND {
         let l = Landing::new();
-        jj_command::colocate(&l.app);
         jj(&l.app, |_| {});
         git(&l.app, &["checkout", "-q", "main"]);
         let held = l.held_at(step);
@@ -446,7 +447,6 @@ fn a_landing_that_fails_on_its_second_file_puts_the_first_back() {
 #[test]
 fn a_landing_beside_an_open_commit_editor_refuses_by_name_and_goes_on_after_it() {
     let l = Landing::new();
-    jj_command::colocate(&l.app);
     jj(&l.app, |_| {});
     git(&l.app, &["checkout", "-q", "main"]);
     let scratch = l.w.workspace.parent().unwrap();
@@ -535,7 +535,6 @@ fn a_landing_moves_no_branch_and_no_checkout_it_does_not_name() {
     let l = Landing::new();
     let other = seat_of(&l.w, "other").join(APP);
     let branch = git(&other, &["symbolic-ref", "--short", "HEAD"]);
-    jj_command::colocate(&l.app);
     jj(&l.app, |_| {});
     git(&l.app, &["checkout", "-q", "main"]);
     // jj's branch moves with git's left behind, as where jj could not write it.
@@ -696,4 +695,130 @@ fn two_landings_that_both_change_the_lock_end() {
     let tip = git(&l.app, &["rev-parse", "main"]);
     let lock = read(&l.w.workspace.join("projects/proj"), "rwv.lock");
     assert!(lock.contains(&tip), "{lock}");
+}
+
+/// What `rwv status` and `rwv doctor` come to in each of `workspaces`.
+#[cfg(unix)]
+fn readings(workspaces: &[&Path]) -> Vec<String> {
+    let mut all = Vec::new();
+    for at in workspaces {
+        for verb in ["status", "doctor"] {
+            let mut cmd = common::rwv_std();
+            cmd.args([verb]).current_dir(at);
+            all.push(common::cli::describe(&in_time(cmd)));
+        }
+    }
+    all
+}
+
+/// A primary and a seat of it whose member has no `.jj` in either.
+#[cfg(unix)]
+fn not_jjs_yet() -> (common::PushWorkspace, PathBuf) {
+    let w = common::build_workspace("proj", &[(APP, "owned")]);
+    let seat = seat_of(&w, "zero");
+    for member in [w.workspace.join(APP), seat.join(APP)] {
+        std::fs::remove_dir_all(member.join(".jj")).unwrap();
+    }
+    (w, seat)
+}
+
+/// A seat whose making is held as it makes jj's store: the making of another
+/// waits and succeeds too, and a verb that only reads neither waits nor fails,
+/// in the store's own checkout and in another.
+#[cfg(unix)]
+#[test]
+fn two_seats_made_at_once_are_both_made_and_a_reader_waits_for_neither() {
+    let (w, seat) = not_jjs_yet();
+    let app = w.workspace.join(APP);
+    let make = |name: &str| {
+        let mut cmd = common::rwv_std();
+        cmd.args(["workweave", "create", "--project", "proj", name])
+            .current_dir(&w.workspace)
+            .env("RWV_TEST_PAUSE_IN", app.join(".git"));
+        cmd
+    };
+    let hold = w.workspace.parent().unwrap().join("hold");
+    let first = Paused::spawn(make("one"), "store-making", &hold);
+    let first = first.unwrap_or_else(|e| panic!("{e}"));
+    std::thread::scope(|scope| {
+        let second = scope.spawn(|| make("two").output().unwrap());
+        for said in readings(&[&w.workspace, &seat]) {
+            assert!(!said.contains("only reads"), "{said}");
+            assert!(!said.contains("jj's"), "{said}");
+        }
+        for at in [&w.workspace, &seat] {
+            let mut status = common::rwv_std();
+            status.args(["status"]).current_dir(at);
+            ok(&in_time(status));
+        }
+        assert!(!second.is_finished(), "the second did not wait");
+        ok(&first.release());
+        ok(&second.join().unwrap());
+    });
+    let list = common::rwv_std()
+        .args(["workweave", "list"])
+        .current_dir(&w.workspace)
+        .output()
+        .unwrap();
+    let said = common::cli::describe(&list);
+    for name in ["one", "two"] {
+        assert!(said.contains(name), "{said}");
+        let seat = w.workspace.parent().unwrap().join(".workweaves");
+        let member = seat.join(format!("proj--{name}")).join(APP);
+        assert_eq!(git(&member, &["status", "--porcelain"]), "", "{name}");
+    }
+}
+
+/// jj-lib makes `.jj` file by file. However far it came, a verb that only reads
+/// says what it says where there is none.
+#[cfg(unix)]
+#[test]
+fn a_store_part_made_reads_as_one_jj_does_not_know_yet() {
+    let (w, seat) = not_jjs_yet();
+    let app = w.workspace.join(APP);
+    git(&app, &["checkout", "-q", "--detach"]);
+    let workspaces = [w.workspace.as_path(), seat.as_path()];
+    let before = readings(&workspaces);
+    let dot = app.join(".jj");
+    for lacks in [
+        "repo/op_heads/heads",
+        "repo/op_store",
+        "repo/index",
+        "repo/store/type",
+    ] {
+        jj_command::colocate(&app);
+        std::fs::write(app.join(".git/rwv-jj-making"), "").unwrap();
+        let gone = dot.join(lacks);
+        match gone.is_dir() {
+            true => std::fs::remove_dir_all(gone).unwrap(),
+            false => std::fs::remove_file(gone).unwrap(),
+        }
+        assert_eq!(readings(&workspaces), before, "without {lacks}");
+        std::fs::remove_dir_all(&dot).unwrap();
+    }
+}
+
+#[test]
+fn a_sync_that_rebases_refuses_over_an_ignored_file_and_leaves_it() {
+    let l = Landing::new();
+    let info = l.app.join(".git/info");
+    std::fs::create_dir_all(&info).unwrap();
+    std::fs::write(info.join("exclude"), "gen.lock\n").unwrap();
+    write(&l.app, "gen.lock", "tracked now\n");
+    git(&l.app, &["add", "-f", "gen.lock"]);
+    git(&l.app, &["commit", "-qm", "track it"]);
+    let mut lock = l.rwv(&["lock", "--commit"]);
+    ok(&lock.current_dir(&l.w.workspace).output().unwrap());
+    let member = l.seat.join(APP);
+    write(&member, "gen.lock", "mine\n");
+    let tip = git(&member, &["rev-parse", "HEAD"]);
+
+    let out = l.rwv(&["sync"]).output().unwrap();
+
+    let said = common::cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("gen.lock"), "{said}");
+    assert!(said.contains("ignored"), "{said}");
+    assert_eq!(read(&member, "gen.lock"), "mine\n", "{said}");
+    assert_eq!(git(&member, &["rev-parse", "HEAD"]), tip, "{said}");
 }

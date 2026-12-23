@@ -140,6 +140,8 @@ src/diagnosis.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios
 src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	claim-left-standing	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
+src/engine.rs	(untokened:internal-invariant)	-	1
+src/engine.rs	operation-on-other-engine	tests/sync/engine_choice_test.rs	1
 src/explain.rs	ambiguous-explain-token	-	1
 src/explain.rs	no-explain-entry	tests/docs/explain_schema_test.rs	4
 src/feature_sync.rs	(untokened:environment-passthrough)	-	7
@@ -287,6 +289,7 @@ src/project_merge.rs	(untokened:internal-invariant)	-	5
 src/project_merge.rs	(untokened:owed)	-	1
 src/project_merge.rs	edits replay differs	tests/kill_matrix/kill_matrix_test.rs	1
 src/project_merge.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	1
+src/project_merge.rs	pin unmerged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/project_merge.rs	unparseable-project mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/project_merge.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/pull.rs	(untokened:owed)	-	1

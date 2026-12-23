@@ -23,6 +23,8 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
     pub name: &'static str,
+    /// The program `minimum_release` and `readiness` are about.
+    pub tool: &'static str,
     /// The oldest release of the tool this backend runs on, spelled as the
     /// tool numbers its releases.
     pub minimum_release: String,

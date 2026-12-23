@@ -1,18 +1,19 @@
 //! The project repo's store: the records branch, and the lock's merge driver,
 //! which only a git user's own `git merge` runs.
 
-use super::present::{config, head, stops};
+use super::present::{config, head, index, merges, stops};
 use super::{gix_at, integrate, JjVcs, OrFailed};
 use crate::git::shared::{
-    self, declare_lock_driver_in, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY,
-    RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME,
-    SUPERSEDED_LOCK_DRIVERS,
+    declare_lock_driver_in, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND,
+    RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME, RWV_MERGE_DRIVER_NAME_DESC,
+    RWV_MERGE_DRIVER_NAME_KEY, SUPERSEDED_DRIVER_KEYS, SUPERSEDED_LOCK_DRIVERS,
 };
 use crate::vcs::{
     Checkout, CommitId, Declaration, DeclareIn, Effect, FileChange, LockDriverPart,
     LockDriverSetup, MergeDriver, ProjectStore, RawRefName, RecordsAdvance, RecordsPublish,
     RecordsSite, RemoteHandle, StoppedKind, Store, StoreView, VcsError,
 };
+use gix::worktree::stack::state::attributes::Source;
 use std::path::PathBuf;
 
 const RECORDS_BRANCH: &str = "rwv-records";
@@ -37,7 +38,7 @@ impl ProjectStore for JjVcs {
         changes: &[FileChange],
         message: &str,
     ) -> Result<CommitId, VcsError> {
-        let session = super::engine::Session::of_store(s.shared_dir())?;
+        let session = super::engine::Session::of_store(&super::store::home(s.as_ref())?)?;
         let tree = integrate::changed_tree(&session.git, parents.first(), changes)?;
         integrate::write(
             &session,
@@ -58,7 +59,7 @@ impl ProjectStore for JjVcs {
         to: &CommitId,
     ) -> Result<(RecordsAdvance, Effect), VcsError> {
         let name = RawRefName::new(RECORDS_BRANCH);
-        let mut session = super::engine::Session::of_store(s.shared_dir())?;
+        let mut session = super::engine::Session::of_store(&super::store::home(s.as_ref())?)?;
         let moved = session.move_refs(
             "rwv: records",
             &[head::RefMove::branch(&name, expected, Some(to))],
@@ -86,7 +87,7 @@ impl ProjectStore for JjVcs {
         remote: &RemoteHandle,
         commit: &CommitId,
     ) -> Result<RecordsPublish, VcsError> {
-        shared::publish_records(s.shared_dir(), remote, commit)
+        super::by_git::publish_records(s.shared_dir(), remote, commit)
     }
 
     fn record_url_remote(&self, s: &Store, remote: &RemoteHandle) -> Result<(), VcsError> {
@@ -101,18 +102,19 @@ impl ProjectStore for JjVcs {
 impl MergeDriver for JjVcs {
     fn state(&self, c: &Checkout) -> Result<LockDriverSetup, VcsError> {
         let repo = gix_at(c.dir())?;
-        let declared = match head::on(&repo)?.commit() {
-            Some(at) => c.store().history().text(at, ATTRIBUTES_FILE)?,
-            None => std::fs::read_to_string(c.dir().join(ATTRIBUTES_FILE)).ok(),
+        let index = index::open(&repo)?;
+        let mut attributes = match head::on(&repo)?.commit() {
+            Some(at) => merges::attributes_of(&repo, at)?,
+            None => repo
+                .attributes_only(&index, Source::WorktreeThenIdMapping)
+                .or_failed("read attributes")?,
         };
+        let mut merge = attributes.selected_attribute_matches(["merge"]);
         let lock = crate::manifest::LockFile::FILE_NAME;
-        let driver = declared.unwrap_or_default().lines().rev().find_map(|line| {
-            let mut words = line.split_whitespace();
-            (words.next()? == lock).then_some(())?;
-            words
-                .find_map(|w| w.strip_prefix("merge="))
-                .map(str::to_owned)
-        });
+        let driver = merges::driver_of(&mut attributes, &mut merge, lock)?;
+        let superseded = SUPERSEDED_DRIVER_KEYS
+            .iter()
+            .any(|key| config::is_set_locally(&repo, key));
         let defined = repo
             .config_snapshot()
             .string(RWV_MERGE_DRIVER_CONFIG_KEY)
@@ -124,6 +126,7 @@ impl MergeDriver for JjVcs {
                 _ => LockDriverPart::Absent,
             },
             definition: match defined.as_deref() {
+                _ if superseded => LockDriverPart::Superseded,
                 Some(RWV_MERGE_DRIVER_COMMAND) => LockDriverPart::Current,
                 Some(_) => LockDriverPart::Superseded,
                 None => LockDriverPart::Absent,
@@ -132,11 +135,16 @@ impl MergeDriver for JjVcs {
     }
 
     fn install(&self, c: &Checkout) -> Result<(), VcsError> {
-        config::set_local(
-            c.store().shared_dir(),
-            RWV_MERGE_DRIVER_CONFIG_KEY,
-            RWV_MERGE_DRIVER_COMMAND,
-        )
+        let store = c.store().shared_dir();
+        for (key, value) in [
+            (RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_COMMAND),
+            (RWV_MERGE_DRIVER_NAME_KEY, RWV_MERGE_DRIVER_NAME_DESC),
+        ] {
+            config::set_local(store, key, value)?;
+        }
+        SUPERSEDED_DRIVER_KEYS
+            .iter()
+            .try_for_each(|key| config::unset_local(store, key))
     }
 
     fn declare(&self, c: &Checkout, at: DeclareIn<'_>) -> Result<Option<Declaration>, VcsError> {

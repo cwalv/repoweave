@@ -888,9 +888,9 @@ there.
 
 ### `pin/unmerged`
 
-**Means.** a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. At a landing: the feature and the target each changed a `dependency` or `reference` member's pin since their merge base, and neither pin contains the other
+**Means.** a merge commit in the range being pushed joined two pins of one member that its parents changed, each under one declared branch, and the pushed tip pins neither merged with the other: a commit holding both. The merge and the pins are listed. A member the parents declare differently is listed and not refused. A commit at or after the merge that records re-pinning the member backward by name, to a commit reaching neither pin the merge left unmerged, waives it (`pin` waived); a commit made outside rwv records none, and a record whose old pin no parent's lock holds, or whose new pin its own lock does not, waives nothing and is listed. Before a merge: both sides changed a member's pin since their merge base, and neither pin contains the other, or one of them took back a commit both pinned; or the target removed a member whose pin the branch changed
 
-**Refused by.** `rwv push`; `rwv land`, for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other, before anything moves
+**Refused by.** `rwv push`; `rwv land`, for a `dependency` or `reference` member whose pin the feature and the target each changed, neither containing the other or one of them taken back, before anything moves; `rwv sync`, for a member it would not move whose pin the branch and the target each changed, neither containing the other or one of them taken back, and for a `dependency` or `reference` member whose pin the branch changed and the target removed, before anything moves; `rwv pull --merge-upstream`, for a member whose pin one side took back and the other changed, before anything moves
 
 **Choices.**
 
@@ -898,6 +898,7 @@ there.
 |---|---|---|---|
 | C26: merge `<pin>` in as a merge commit | VCS action (git: `git -C <checkout> merge --no-ff <pin>`) | the checkout | a merge adds only |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
+| C11: declare a branch for it, or keep, restore or port the entry's value (for `rwv sync`) | `rwv member remove <m>` | a workspace with the branch checked out | re-pins by name, restore point kept |
 
 ### `pin/waived`
 
@@ -2521,6 +2522,24 @@ refusal cannot tell you.
 to roll the whole operation back. The route line for a parked operation names
 the refusal that stopped the phase where that refusal has its own token, so you may be sent to
 a more specific entry than this one.
+
+**Where this sits.** [Stops and abort](../explanation/joints/stops-and-abort.md).
+
+### `operation-on-other-engine`
+
+**Condition.** `--continue` or `rwv abort` was run on an operation that was
+started on an engine this build of rwv does not have. The engine is what
+carries out rwv's work on repositories: `git`, or `jj` in a build that has it.
+The message names the engine.
+
+**Why.** Each engine writes down in its own way what it began and did not
+finish. A build that cannot read that would take a half-done step for a done
+one, or put back less than the operation moved.
+
+**Exits.** Run the same command with a build of rwv that has the engine the
+message names. The operation's record is whole, so nothing is lost by waiting,
+and discarding the record is not an exit: it is what the abort rolls back from.
+Verbs that only read run meanwhile.
 
 **Where this sits.** [Stops and abort](../explanation/joints/stops-and-abort.md).
 

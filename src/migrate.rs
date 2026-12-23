@@ -96,13 +96,24 @@ impl Arm {
             Arm::IndexPath => (Release(0, 13, 0), Release(0, 25, 0)),
             Arm::MemberKeys => (Release(0, 17, 0), Release(0, 25, 0)),
             Arm::DiscardUnrecognized => (Release(0, 27, 1), Release(0, 27, 1)),
-            Arm::LockDriver => (Release(0, 13, 0), Release(0, 25, 0)),
+            Arm::LockDriver => (Release(0, 13, 0), Release(0, 28, 1)),
             Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 26, 1)),
-            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 27, 2)),
+            Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 1)),
             Arm::StartingStateRefs => (Release(0, 5, 0), Release(0, 25, 0)),
             Arm::BranchRecords => (Release(0, 9, 0), Release(0, 25, 0)),
             Arm::HistoryUnset => (Release(0, 17, 0), Release(0, 26, 1)),
         }
+    }
+
+    /// What to say before the line that ends this state, where the release
+    /// that wrote it can still do more with it than that line does.
+    fn better_ended_by_its_writer(self) -> Option<&'static str> {
+        (self == Arm::OpRecordSchema).then_some(
+            "The operation was started by an rwv from before engines were recorded. Finish or \
+             abort it with that release, which the record names as its `release`: only that \
+             release can put back what the operation moved. Where that cannot be done, `rwv \
+             abort --discard-unreadable-record` ends the operation and puts nothing back.",
+        )
     }
 
     fn after(self) -> &'static [Arm] {
@@ -214,9 +225,12 @@ impl Arm {
             },
             Arm::LockDriver => &ArmEntry {
                 state: "`.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's \
-                        config defines `merge.rwv-ours` for it.",
-                why: "That driver kept one side of every lock merge, so the lock lost the \
-                      other side's pins. The `rwv-lock` driver merges pins three-way.",
+                        config defines `merge.rwv-ours` for it, or defines \
+                        `merge.rwv-lock.driver` as another command than this release's.",
+                why: "The `rwv-ours` driver kept one side of every lock merge, so the lock lost \
+                      the other side's pins. The `rwv-lock` driver merges pins three-way, and a \
+                      command for it that is `rwv lock --merge-driver` alone leaves one side in \
+                      `rwv.lock`, unmarked, where git finds no `rwv` to run.",
                 effect: "Replaces the lock's line in HEAD's `.gitattributes` with `rwv.lock \
                          merge=rwv-lock`, last in the file, committing only that, and in the \
                          working file with its other edits in place; installs the `rwv-lock` \
@@ -241,13 +255,16 @@ impl Arm {
             },
             Arm::OpRecordSchema => &ArmEntry {
                 state: "A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier \
-                        release wrote: a record with no schema or in schema 8 or 9, a lease with \
-                        no schema.",
+                        release wrote: a record with no schema or in schema 8, 9 or 10, a lease \
+                        with no schema.",
                 why: "An operation record is read only by the release that wrote its schema: \
-                      this release can neither resume an earlier one nor roll it back, so \
-                      what it holds is released by discarding it.",
+                      this release can neither resume an earlier one nor roll it back. The \
+                      release that wrote it does both, so finish or abort the operation \
+                      with that release. Discarding the record releases what it holds and \
+                      rolls nothing back.",
                 effect: "Prints the line that discards the record, `rwv -C <workspace> abort \
-                         --discard-unreadable-record`, and runs nothing: the discard moves \
+                         --discard-unreadable-record`, for an operation the release that \
+                         wrote it cannot finish or abort, and runs nothing: the discard moves \
                          nothing back, so it is the operator's to choose. The line is printed \
                          once the workspace's `rwv.toml` is migrated, so the discard names \
                          every member it leaves. `starting-state-refs` waits until no such \
@@ -424,12 +441,19 @@ impl Earlier {
         match self {
             Earlier::Arm(arm) => {
                 let (first, last) = arm.wrote();
+                let then = match arm.better_ended_by_its_writer() {
+                    Some(first) => format!(
+                        "{first} `rwv doctor --migrate` prints that line for each such record \
+                         of the weave:"
+                    ),
+                    None => "`rwv doctor --migrate` migrates it, from here or from anywhere in \
+                             the weave:"
+                        .to_owned(),
+                };
                 crate::refusal::under_verb(
                     RefusalKind::Unmigrated,
                     vec![format!(
-                        "{}: unmigrated {} ({}, which rwv {first}–{last} wrote). \
-                         `rwv doctor --migrate` migrates it, from here or from anywhere in \
-                         the weave:",
+                        "{}: unmigrated {} ({}, which rwv {first}–{last} wrote). {then}",
                         at.display(),
                         arm.token(),
                         arm.entry().state.trim_end_matches('.'),
@@ -509,6 +533,12 @@ impl Unmigrated {
                 "this release migrates nothing that old; {}",
                 FloorSite::at(row, PathBuf::from(self.place.as_str())).sentence()
             ),
+            (Standing::Choice { line }, Earlier::Arm(arm))
+                if arm.better_ended_by_its_writer().is_some() =>
+            {
+                let first = arm.better_ended_by_its_writer().unwrap_or_default();
+                format!("{first} That line here:\n  {line}")
+            }
             (Standing::Choice { line }, _) => {
                 format!("only the operator can name it:\n  {line}")
             }

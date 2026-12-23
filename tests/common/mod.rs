@@ -21,6 +21,7 @@ pub mod scenario_steps;
 pub mod spawn_count;
 pub mod src_scan;
 pub mod surfacing_invariants;
+pub mod unchanged;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -757,7 +758,9 @@ pub fn git_in(dir: impl AsRef<std::path::Path>, args: &[&str]) -> String {
 pub const LOCK_DRIVER_ATTRIBUTE: &str = "rwv.lock merge=rwv-lock\n";
 
 /// The command the lock merge driver's config names.
-pub const LOCK_DRIVER_COMMAND: &str = "rwv lock --merge-driver %O %A %B";
+pub const LOCK_DRIVER_COMMAND: &str = "rwv lock --merge-driver %O %A %B; s=$?; \
+     case $s in 0|3) ;; *) \
+     git merge-file -L yours -L base -L incoming %A %O %B; s=$? ;; esac; exit $s";
 
 /// Set the lock merge driver up in a fixture's project repo as `rwv init`
 /// does: [`LOCK_DRIVER_ATTRIBUTE`]'s line in `.gitattributes`, any line an
@@ -1405,6 +1408,13 @@ pub fn assert_detached(repo: &std::path::Path) {
         panic!("{} should be detached but is on '{branch}'", repo.display());
     }
 }
+
+/// The engine the built `rwv` runs on, as an operation record names it.
+pub const ENGINE: &str = if cfg!(feature = "jj-engine") {
+    "jj"
+} else {
+    "git"
+};
 
 /// Build an `assert_cmd::Command` for the `rwv` binary with inherited
 /// `GIT_*` environment variables stripped.

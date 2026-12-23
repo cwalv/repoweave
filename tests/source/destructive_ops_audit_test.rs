@@ -1353,6 +1353,17 @@ const ALLOWLIST: &[Allowed] = &[
             about to be written again with what the write gives it.",
     },
     Allowed {
+        file: "jj/present/converting.rs",
+        pattern: "remove_dir_all",
+        count: 3,
+        callers: &[],
+        justification: "a directory of rwv's own inside `.jj`, holding files it \
+            converted before the write that puts them in place, never a \
+            file of the user's: (1) once that write is done; (2) and (3) \
+            what a killed move or a killed repair left there, before \
+            the next converts its own.",
+    },
+    Allowed {
         file: "jj/present/stops.rs",
         pattern: "remove_dir_all",
         count: 2,

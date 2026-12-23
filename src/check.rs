@@ -2123,9 +2123,10 @@ impl MissingLockMergeDriverKind {
                  travel with a clone, so a clone rwv did not make has none; every workweave \
                  shares its clone's.\n\n\
                  **What to do:** `rwv doctor --fix`. It sets `merge.rwv-lock.driver` to \
-                 `rwv lock --merge-driver %O %A %B`, which git runs by finding `rwv` on `PATH`; a \
-                 configuration scope that outranks the clone's own and defines it otherwise is \
-                 named and left for you to remove. A definition an earlier release wrote is \
+                 the command that runs `rwv lock --merge-driver`, which git runs by finding `rwv` \
+                 on `PATH`, and `git merge-file` where that did not run; a configuration \
+                 scope that outranks the clone's own and defines it otherwise is named and left \
+                 for you to remove. A definition an earlier release wrote is \
                  `unmigrated` `lock-driver`, which `rwv doctor --migrate` replaces."
             }
         }
@@ -4669,7 +4670,10 @@ fn copy_of_another(
                 .map(|view| view.reported_paths())
             {
                 Ok(paths) => held.extend(paths),
-                Err(_) => held.push(format!("{} (status unreadable)", here.display())),
+                Err(e) => held.push(format!(
+                    "{} (its status could not be read: {e:#})",
+                    here.display()
+                )),
             }
         }
         let Ok(entries) = std::fs::read_dir(&here) else {
@@ -10351,6 +10355,9 @@ pub struct DriftReading {
     /// Where the branch moved to, when it moved under the checkout.
     pub head: Option<CommitId>,
     pub paths: Vec<(PathStanding, PathDrift)>,
+    /// Where the next write there first brings the checkout, its edits along,
+    /// as [`crate::vcs::CheckoutView::waits`] reads.
+    pub waits: Option<crate::vcs::On>,
 }
 
 impl DriftReading {
@@ -10399,17 +10406,42 @@ impl DriftReading {
 
     /// Where the checkout's branch moved, as a refusal's subject says it.
     pub fn moved(&self) -> String {
+        let what = match &self.waits {
+            Some(crate::vcs::On::Detached { .. }) => "what it stands on",
+            Some(crate::vcs::On::Branch { .. }) | None => "its branch",
+        };
         format!(
-            "its branch moved from {} to {} outside this checkout",
+            "{what} moved from {} to {} outside this checkout",
             self.left.as_ref().map(CommitId::short).unwrap_or_default(),
             self.head.as_ref().map(CommitId::short).unwrap_or_default()
         )
     }
 
+    /// What a verb that writes nothing says of drift a refresh would replace.
+    pub fn waits_in(&self, checkout: &Path) -> String {
+        format!(
+            "{}: {}; its files still stand on the old one, which counts as no edit; `{}` brings \
+             them along, as does the next verb that writes there",
+            checkout.display(),
+            self.moved(),
+            crate::workspace::rwv_line_for(checkout, "doctor --fix"),
+        )
+    }
+
     pub fn is_refreshable(&self) -> bool {
+        self.waits.is_some()
+            || self
+                .paths
+                .iter()
+                .any(|(_, d)| matches!(d, PathDrift::Stale | PathDrift::StaleRecord))
+    }
+
+    /// Whether what is recorded for the next commit at `path`, which an edit
+    /// also changed, is only what the move left there.
+    pub fn left_recorded(&self, path: &str) -> bool {
         self.paths
             .iter()
-            .any(|(_, d)| matches!(d, PathDrift::Stale | PathDrift::StaleRecord))
+            .any(|(p, _)| p.path == path && p.moved && p.index == Holds::Head)
     }
 
     /// The paths a refresh leaves differing from HEAD.
@@ -10458,6 +10490,53 @@ pub(crate) fn left_behind(
     )
 }
 
+/// A checkout the next write there first brings to `to`: what still holds the
+/// old commit's content comes along with it, and all else is an edit, read as
+/// it will stand then.
+fn waiting(view: &crate::vcs::CheckoutView, to: &crate::vcs::On) -> Result<DriftReading, VcsError> {
+    let left = match &view.standing {
+        crate::vcs::Standing::Behind { files_at } => Some(files_at.clone()),
+        _ => view.on.commit().cloned(),
+    };
+    let paths = view
+        .path_standings(true)?
+        .into_iter()
+        .filter(|path| (path.index, path.file) != (Holds::Head, Holds::Head))
+        .map(|mut path| {
+            if path.moved && path.index == Holds::LeftTip {
+                if path.file == Holds::LeftTip {
+                    return (path, PathDrift::Stale);
+                }
+                path.index = Holds::Head;
+            }
+            (path, PathDrift::Edited)
+        })
+        .collect();
+    Ok(DriftReading {
+        left,
+        head: to.commit().cloned(),
+        paths,
+        waits: Some(to.clone()),
+    })
+}
+
+/// What the checkout at `dir` waits on, for a verb that writes nothing there
+/// and shows no more of it.
+pub(crate) fn what_waits(dir: &Path, view: &crate::vcs::CheckoutView) -> Option<String> {
+    let to = view.waits.as_ref()?;
+    Some(match &view.interrupted {
+        Some(left) => format!(
+            "{}: an rwv write was cut short there; the next verb that writes there {} first",
+            dir.display(),
+            match left.put_back {
+                true => "puts it back",
+                false => "finishes it",
+            }
+        ),
+        None => waiting(view, to).unwrap_or_default().waits_in(dir),
+    })
+}
+
 /// Read `repo`'s checkout: where its branch moved from, when it moved under
 /// it, and each differing path classified against that.
 ///
@@ -10483,6 +10562,9 @@ pub fn read_drift(
     // Refreshing an index entry ends a merge, cherry-pick or revert in
     // progress, so a checkout stopped in one has no drift to refresh.
     let view = views.checkout(vcs, repo)?;
+    if let Some(to) = &view.waits {
+        return waiting(&view, to).map_err(crate::cause::Cause::from);
+    }
     let behind = match view.stopped {
         Some(_) => LeftBehind::No,
         None => left_behind(vcs, views, repo, &view)?,
@@ -10568,7 +10650,12 @@ pub fn read_drift(
             (standing, drift)
         })
         .collect();
-    Ok(DriftReading { left, head, paths })
+    Ok(DriftReading {
+        left,
+        head,
+        paths,
+        waits: None,
+    })
 }
 
 /// What [`refresh_drift`] replaced in one checkout.
@@ -15405,7 +15492,10 @@ fn collect_doctor_violations(
 
         if views
             .checkout(vcs, repo_abs)
-            .is_ok_and(|view| !view.reports_edits())
+            .is_ok_and(|view| match &view.waits {
+                Some(_) => view.interrupted.is_some(),
+                None => !view.reports_edits(),
+            })
             || stopped_in_recorded_operation(vcs, views, repo_abs)
         {
             continue;

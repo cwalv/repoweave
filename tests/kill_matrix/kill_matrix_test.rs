@@ -3496,6 +3496,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only a landing records that its target moved.",
     },
     Row {
+        point: "log-round-ended",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: true,
+        elsewhere: "passed only where the jj engine runs a verb whose changes the log holds, once the verb is done and its entry ended; tests/vcs/jj_log_test.rs kills there.",
+    },
+    Row {
         point: "landing-claim-dead-seen",
         cells: &[],
         same_as: &[],

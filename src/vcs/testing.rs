@@ -597,6 +597,7 @@ impl Vcs for FakeVcs {
         static IDENTITY: std::sync::OnceLock<crate::vcs::Identity> = std::sync::OnceLock::new();
         IDENTITY.get_or_init(|| crate::vcs::Identity {
             name: "fake",
+            tool: "fake",
             minimum_release: "0".to_owned(),
             readiness: crate::vcs::ToolReadiness::Ready,
             updates_replace_files: false,

@@ -1,11 +1,16 @@
-//! Spike rwv-tjg8q: the VCS seam on jj-lib. Commits, trees, merges and branch
-//! moves are jj operations; what makes a member read as plain git to a git
-//! user is below `present`. `status`, `lock`, `land` and `abort` run on it;
-//! every other verb runs on the git backend.
+//! The VCS seam on jj-lib. Commits, trees, merges and branch moves are jj
+//! operations; what makes a member read as plain git to a git user is below
+//! `present`.
 
+mod by_git;
 mod capture;
 mod change;
+mod changed_history;
+#[cfg(test)]
+mod changed_history_tests;
 mod checkout;
+#[cfg(all(test, unix))]
+mod converting_tests;
 mod engine;
 mod history;
 mod hold;
@@ -14,46 +19,36 @@ mod moved_elsewhere;
 #[cfg(test)]
 mod moved_elsewhere_tests;
 mod pending;
+#[cfg(test)]
+mod pointer_tests;
 mod present;
 mod project;
 mod recording;
 mod records;
+mod refit;
+#[cfg(test)]
+mod refit_tests;
 mod restore;
 mod revert;
+#[cfg(test)]
+mod sparse_tests;
 mod store;
 #[cfg(test)]
 mod store_tests;
+#[cfg(test)]
+mod unsupported_tests;
 mod write;
 #[cfg(test)]
 mod write_tests;
 
+pub(crate) use crate::oplog::running::unlogged;
 use crate::vcs::{
     Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
-    ToolReadiness, Vcs, VcsError,
+    Vcs, VcsError,
 };
 pub(crate) use recording::{logged, Logs};
 use std::path::Path;
 use std::sync::OnceLock;
-
-static CHOSEN: OnceLock<()> = OnceLock::new();
-
-/// The verbs this backend runs, chosen once where the command line is parsed.
-pub(crate) fn choose() {
-    let _ = CHOSEN.set(());
-}
-
-pub(crate) fn chosen() -> bool {
-    CHOSEN.get().is_some()
-}
-
-/// Whether the operation standing at `origin` was started by a verb that
-/// runs on the git backend, which alone reads what it recorded.
-pub(crate) fn stopped_by_a_git_verb(origin: &Path) -> bool {
-    origin
-        .ancestors()
-        .find_map(crate::op_state::read_owner_header_of_any_schema)
-        .is_some_and(|op| op.verb != crate::op_state::OpVerb::Land)
-}
 
 #[derive(Debug)]
 pub(crate) struct JjVcs;
@@ -80,12 +75,22 @@ impl<T, E: Into<anyhow::Error>> OrFailed<T> for Result<T, E> {
     }
 }
 
+/// The repository at `dir`. Comparing a file means making the object git would
+/// store for it, which a verb that only reads keeps in memory.
 pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
     let mut repo = gix::open(dir).map_err(|e| {
-        VcsError::unreadable(dir.to_path_buf(), format!("{:#}", anyhow::Error::from(e)))
+        let mut why = format!("{:#}", anyhow::Error::from(e));
+        if let Some(file) = present::config::unreadable_file(dir) {
+            why = format!("{why}, in file {}", file.display());
+        }
+        VcsError::unreadable(dir.to_path_buf(), why)
     })?;
+    present::head::refuse_reftable(&repo, dir)?;
     hold::tell_programs_of(&mut repo)?;
-    Ok(repo)
+    Ok(match crate::engine::only_reads() {
+        true => repo.with_object_memory(),
+        false => repo,
+    })
 }
 
 pub(super) fn oid(id: &CommitId) -> gix::ObjectId {
@@ -101,15 +106,13 @@ impl Vcs for JjVcs {
         static IDENTITY: OnceLock<Identity> = OnceLock::new();
         IDENTITY.get_or_init(|| Identity {
             name: "jj",
-            minimum_release: String::new(),
-            readiness: ToolReadiness::Ready,
-            updates_replace_files: cfg!(target_os = "linux"),
+            ..by_git::git_itself().clone()
         })
     }
 
     fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
         let checkout = checkout::open(dir)?;
-        if moved_elsewhere::branch_let_go(dir)?.is_some() {
+        if !crate::engine::only_reads() && moved_elsewhere::branch_let_go(dir)?.is_some() {
             engine::Session::open(dir)?;
         }
         Ok(checkout)
@@ -124,11 +127,11 @@ impl Vcs for JjVcs {
     }
 
     fn init_repo(&self, dest: &Path) -> Result<(), VcsError> {
-        crate::git::shared::GitVcs.init_repo(dest)
+        by_git::make_a_repo(dest)
     }
 
     fn init_bare_repo(&self, dest: &Path) -> Result<(), VcsError> {
-        crate::git::shared::GitVcs.init_bare_repo(dest)
+        by_git::make_a_bare_repo(dest)
     }
 
     fn clone_repo(
@@ -137,18 +140,18 @@ impl Vcs for JjVcs {
         dest: &Path,
         checkout: crate::vcs::CloneCheckout,
     ) -> Result<crate::vcs::RemoteHandle, VcsError> {
-        crate::git::shared::GitVcs.clone_repo(url, dest, checkout)
+        by_git::clone(url, dest, checkout)
     }
 
     fn has_commit_identity(&self, at: CommitIn<'_>) -> Result<bool, VcsError> {
         match at {
             CommitIn::Repo(dir) => Ok(present::config::identity(&gix_at(dir)?).is_some()),
-            CommitIn::NewRepo => crate::git::shared::GitVcs.has_commit_identity(CommitIn::NewRepo),
+            CommitIn::NewRepo => by_git::has_an_identity_for_a_new_repo(),
         }
     }
 
     fn advice(&self, action: &Action) -> Option<Spelling> {
-        crate::git::shared::GitVcs.advice(action)
+        by_git::command_for(action)
     }
 }
 

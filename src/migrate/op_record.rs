@@ -2,8 +2,8 @@ use super::{content, locate, Arm, Earlier, Standing, Unmigrated};
 use crate::op_state::{discard_unreadable_record_at, LeaseRecord, OwnerRecord};
 use std::path::{Path, PathBuf};
 
-/// The record schemas earlier releases wrote: 8 by 0.26, 9 by 0.27.
-const RELEASED_EARLIER: [u64; 2] = [8, 9];
+/// The record schemas earlier releases wrote: 8 by 0.26, 9 by 0.27, 10 by 0.28.
+const RELEASED_EARLIER: [u64; 3] = [8, 9, 10];
 
 fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
     match serde_json::from_str(json).ok()? {
@@ -122,8 +122,11 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
             continue;
         }
         outln!(
-            "[choice] op-record-schema: {}\n  {}",
+            "[choice] op-record-schema: {}: {}\n  {}",
             site.place.display(),
+            Arm::OpRecordSchema
+                .better_ended_by_its_writer()
+                .unwrap_or_default(),
             discard_unreadable_record_at(&site.workspace)
         );
     }

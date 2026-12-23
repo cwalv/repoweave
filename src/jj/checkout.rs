@@ -1,21 +1,22 @@
 //! One checkout: read through git's own files, moved through jj.
 
 use super::change::Edits;
-use super::engine::{Session, Settle};
+use super::engine::{self, Session, Settle};
 use super::integrate::{self, At, Fresh};
+use super::present::filters::Converter;
 use super::present::head::RefMove;
-use super::present::{config, head, hooks, index, status, stops};
+use super::present::{head, hooks, index, sparse, status, stops, unsupported};
 use super::write::{Recording, Said};
-use super::{gix_at, records, OrFailed};
+use super::{gix_at, hold, moved_elsewhere, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
     BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId, CommitWhat,
-    Committed, Conflict, DiscardOutcome, EditKind, EditsOutcome, EditsPolicy, Effect, Held,
-    HeldWhy, Hold, Holder, Holds, Integrated, Integration, MoveWarrant, On, Outcome, PathStanding,
-    Placed, Placer, RawRefName, RecordKey, RecoverHow, Recovered, RestoredBackup, Resumed, Spelled,
-    Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths, Unknown,
-    VcsError, Why,
+    Committed, Conflict, DiscardOutcome, Edit, EditKind, EditsOutcome, EditsPolicy, Effect, Held,
+    HeldWhy, Hold, Holder, Holds, Integrated, Integration, Interrupted, MoveWarrant, On, Outcome,
+    PathStanding, Placed, Placer, RawRefName, RecordKey, RecoverHow, Recovered, RestoredBackup,
+    Resumed, Spelled, Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths,
+    Unknown, VcsError, Why,
 };
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,7 @@ pub(super) mod backups;
 pub(super) mod carry;
 pub(super) mod unfinished;
 mod whole;
+pub(super) use whole::leave;
 
 #[derive(Debug)]
 struct JjCheckout {
@@ -45,8 +47,14 @@ pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
     if repo.workdir().is_none() {
         return Err(super::not_opened(dir));
     }
+    unsupported::at_open(&repo, dir)?;
     let private_dir = repo.git_dir().to_path_buf();
-    super::pending::recover(repo.common_dir())?;
+    if crate::engine::only_reads() {
+        engine::refuse_a_store_ahead_of_git(&repo)?;
+    } else {
+        super::pending::recover(&repo)?;
+        sparse::mark_left_out(&repo)?;
+    }
     let is_home = private_dir == repo.common_dir();
     Ok(std::sync::Arc::new(JjCheckout {
         dir: dir.to_path_buf(),
@@ -128,9 +136,12 @@ pub(super) fn whole_commit(dir: &Path, seen: &CheckoutView) -> Result<CommitId, 
     whole::commit(&repo, files_at, &state, whole::Beside::Nothing)
 }
 
-fn busy(git_dir: &Path) -> Option<Busy> {
+fn busy(common_dir: &Path, git_dir: &Path) -> Option<Busy> {
     let mark = git_dir.join("index.lock");
     let meta = mark.symlink_metadata().ok()?;
+    if hold::goes_with_the_store(common_dir, &mark) {
+        return None;
+    }
     Some(Busy {
         by: BusyBy::VcsMark,
         since: meta.modified().ok(),
@@ -148,12 +159,38 @@ fn recorded_elsewhere(repo: &gix::Repository, dir: &Path) -> Option<PathBuf> {
     (!same).then_some(recorded)
 }
 
+/// What opening the checkout to write would first finish or follow there, and
+/// where that leaves it; nothing where this verb opened it to write.
+fn waits(
+    repo: &gix::Repository,
+    dir: &Path,
+) -> Result<Option<(Option<Interrupted>, On)>, VcsError> {
+    if !crate::engine::only_reads() {
+        return Ok(None);
+    }
+    let (common_dir, git_dir) = (repo.common_dir(), repo.git_dir());
+    let left = super::pending::left(common_dir)?;
+    if let Some((cut_short, to)) = left.and_then(|left| left.in_checkout(common_dir, git_dir)) {
+        let to = to.map_or_else(|| head::on(repo), Ok)?;
+        return Ok(Some((Some(cut_short), to)));
+    }
+    Ok(moved_elsewhere::moved_to(repo, dir)?.map(|to| (None, to)))
+}
+
 pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
     let repo = gix_at(dir)?;
     let git_dir = repo.git_dir();
-    let on = head::on(&repo)?;
+    let (interrupted, waits) = waits(&repo, dir)?.unzip();
+    let interrupted = interrupted.flatten();
+    let on = match &waits {
+        Some(to @ On::Branch { .. }) if interrupted.is_none() => to.clone(),
+        _ => head::on(&repo)?,
+    };
     let stop = stops::read(git_dir)?;
-    let replaying = stop.as_ref().is_some_and(|s| s.kind == StoppedKind::Replay);
+    let by_jj = integrate::ended_by_jj(&repo)?;
+    let kind = stop.as_ref().map(|s| s.kind);
+    let kind = kind.or_else(|| by_jj.as_ref().map(|state| state.kind()));
+    let replaying = kind == Some(StoppedKind::Replay);
     let mut edits = status::edits(&repo, on.commit(), replaying)?;
     let stopped = stop.map(|stop| -> Result<Stopped, VcsError> {
         let ours = integrate::read_state(git_dir)?.filter(|state| state.is(&stop));
@@ -161,14 +198,27 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
             kind: stop.kind,
             label: stop.label.to_owned(),
             moves_when_done: stop.moves,
+            vcs_said: ours.as_ref().map(|s| s.said.clone()).unwrap_or_default(),
             record: ours.map(|state| state.key),
             hold: None,
             cut_short: false,
             at: stop.at,
-            vcs_said: String::new(),
         })
     });
-    let stopped = match stopped.transpose()? {
+    let stopped = stopped.transpose()?.or_else(|| {
+        let state = by_jj?;
+        Some(Stopped {
+            kind: state.kind(),
+            label: state.label().to_owned(),
+            moves_when_done: state.branch().cloned(),
+            at: state.stood.map(|stood| stood.at),
+            vcs_said: state.said,
+            record: Some(state.key),
+            hold: None,
+            cut_short: false,
+        })
+    });
+    let stopped = match stopped {
         Some(stopped) => Some(stopped),
         None => recorded_stop(
             &Layout {
@@ -193,8 +243,9 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
         standing,
         edits,
         stopped,
-        interrupted: None,
-        busy: busy(git_dir),
+        interrupted,
+        waits,
+        busy: busy(repo.common_dir(), git_dir),
         behind,
         left: head::left(git_dir),
         recorded_elsewhere: recorded_elsewhere(&repo, dir),
@@ -323,10 +374,11 @@ impl JjCheckout {
         start: &index::Entries,
         writes: &[String],
     ) -> Vec<Held> {
+        let had = |e: &Edit| e.kind != EditKind::Removed || start.contains_key(&e.path);
         let mut held: Vec<Held> = seen
             .edits
             .iter()
-            .filter(|e| writes.contains(&e.path) && e.kind != EditKind::Untracked)
+            .filter(|e| writes.contains(&e.path) && e.kind != EditKind::Untracked && had(e))
             .map(|e| Held {
                 path: e.path.clone(),
                 why: match e.kind {
@@ -425,6 +477,16 @@ impl JjCheckout {
                 Some(why) => held.push(Held { path: s.path, why }),
             }
         }
+        if seen
+            .edits
+            .iter()
+            .any(|e| matches!(e.kind, EditKind::Unresolved(_)))
+        {
+            held.extend(writes.drain(..).map(|path| Held {
+                path,
+                why: HeldWhy::Unresolved,
+            }));
+        }
         Ok(BringPlan {
             seen: seen.clone(),
             to,
@@ -480,8 +542,6 @@ impl JjCheckout {
             return Err(self.refused(Why::Moved, &self.view()?));
         }
         let repo = gix_at(&self.dir)?;
-        let state = index::open(&repo)?;
-        config::refuse_unhonoured_attributes(&repo, &state, &plan.writes)?;
         let what = match &plan.to {
             BringTo::BranchTip { .. } => "rwv: bring the files to the branch",
             BringTo::Advance { .. } => "rwv: advance",
@@ -490,6 +550,11 @@ impl JjCheckout {
             BringTo::Rewritten { .. } => "rwv: rewritten",
             BringTo::TakeFilesAsEdits => "rwv: take the files as edits",
         };
+        for m in &settle.moves {
+            if let (Some(to), Some(branch)) = (&m.to, m.name.strip_prefix(head::HEADS)) {
+                engine::refuse_conflicted(&repo, branch, m.from.as_ref(), to)?;
+            }
+        }
         let rewrites = matches!(plan.to, BringTo::Rewritten { .. });
         let outcome = Outcome::Brought {
             stands_on: target.clone(),
@@ -715,13 +780,17 @@ impl CheckoutOps for JjCheckout {
 
     fn at_rest(&self) -> Result<Option<On>, VcsError> {
         let git_dir = self.private_dir()?;
+        let repo = gix_at(&self.dir)?;
         if stops::kind(git_dir).is_some()
-            || busy(git_dir).is_some()
+            || busy(repo.common_dir(), git_dir).is_some()
             || checkout_record::read(git_dir)?.is_some()
         {
             return Ok(None);
         }
-        head::on(&gix_at(&self.dir)?).map(Some)
+        if integrate::ended_by_jj(&repo)?.is_some() || waits(&repo, &self.dir)?.is_some() {
+            return Ok(None);
+        }
+        head::on(&repo).map(Some)
     }
 
     fn files_stand_at_head(&self) -> Result<bool, VcsError> {
@@ -750,6 +819,11 @@ impl CheckoutOps for JjCheckout {
             _ => Err(self.refused(Why::Unsupported, seen)),
         };
         let current = matches!(seen.standing, Standing::Current { .. });
+        let repo = gix_at(&self.dir)?;
+        let files_at = match index::never_written(&repo) {
+            true => None,
+            false => seen.on.commit(),
+        };
         match &to {
             BringTo::BranchTip { .. } => self.plan_branch_tip(seen, to, on_branch?),
             BringTo::TakeFilesAsEdits => {
@@ -802,7 +876,6 @@ impl CheckoutOps for JjCheckout {
                 }
                 let target = target.clone();
                 let mut plan = self.planned(seen, to, Some(tip), &target)?;
-                let repo = gix_at(&self.dir)?;
                 let state = index::open(&repo)?;
                 let staged = index::staged(&state);
                 let wanted = index::entries_of(&repo, &target)?;
@@ -819,14 +892,13 @@ impl CheckoutOps for JjCheckout {
                 Ok(plan)
             }
             BringTo::Switch { branch, .. } => {
-                let repo = gix_at(&self.dir)?;
                 let tip = head::tip(&repo, &format!("{}{}", head::HEADS, branch.name()))?;
                 let target = tip.unwrap_or_else(|| branch.start().id().clone());
-                self.planned(seen, to, seen.on.commit(), &target)
+                self.planned(seen, to, files_at, &target)
             }
             BringTo::Detach { at, .. } => {
                 let at = at.clone();
-                self.planned(seen, to, seen.on.commit(), &at)
+                self.planned(seen, to, files_at, &at)
             }
         }
     }
@@ -856,6 +928,9 @@ impl CheckoutOps for JjCheckout {
                 wrote: Vec::new(),
                 edits: EditsOutcome::None,
             });
+        }
+        if plan.target != plan.from {
+            unsupported::names_in(&gix_at(&self.dir)?, &target)?;
         }
         match &plan.to {
             BringTo::BranchTip {
@@ -922,7 +997,7 @@ impl CheckoutOps for JjCheckout {
             }
             BringTo::Detach { .. } => Settle::at(On::Detached { at: target.clone() }),
             BringTo::TakeFilesAsEdits => {
-                head::log_head(
+                head::record_head(
                     &gix_at(&self.dir)?,
                     plan.from.as_ref(),
                     Some(&target),
@@ -1020,7 +1095,7 @@ impl CheckoutOps for JjCheckout {
         let carry = StoppedKind::Carry;
         match seen.stopped.as_ref().is_some_and(|s| s.kind == carry) {
             true => self.resume_carry(seen),
-            false => integrate::resume(self.at()?, seen),
+            false => integrate::resume(self.at()?, seen, &mut |said| eprintln!("{said}")),
         }
     }
 
@@ -1047,14 +1122,15 @@ impl CheckoutOps for JjCheckout {
                 continue;
             }
             let file = self.dir.join(path);
-            if std::fs::read(&file).ok().as_deref() != Some(*captured) {
+            let elsewhere = index::cut_off_by(&self.dir, &name).is_some();
+            if elsewhere || std::fs::read(&file).ok().as_deref() != Some(*captured) {
                 outcomes.push(DiscardOutcome::ChangedSinceCapture);
                 continue;
             }
             match committed.get(&name) {
-                Some((_, id)) => {
-                    let bytes = index::text(&repo, *id)?;
-                    crate::durable_file::replace(&file, &bytes).or_failed("put a file back")?;
+                Some((mode, id)) => {
+                    let mut converter = Converter::of_checkout(&repo)?;
+                    whole::write_file(&repo, &mut converter, &file, &name, *mode, *id)?;
                 }
                 None => std::fs::remove_file(&file).or_failed("remove a file")?,
             }

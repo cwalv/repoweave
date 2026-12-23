@@ -15,8 +15,9 @@ use crate::git::shared::restore_backup::{checkouts, put, Blob, Rec, State};
 use crate::git::shared::{seam_conflict_kind, BackupRef, DERIVED_CONTENT_DRIVER_NAME};
 use crate::jj::change::Stand;
 use crate::jj::engine::{self, Session};
-use crate::jj::integrate::{paths_with_driver, resolve_derived, At, Side};
-use crate::jj::present::{head, index, status};
+use crate::jj::integrate::{paths_with_driver, resolve_derived, AsGit, At, Side};
+use crate::jj::present::merges::Left;
+use crate::jj::present::{head, index, sparse, status};
 use crate::jj::{failed, gix_at, oid, recording, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BringPlan, BringTo, Brought, Carried, CheckoutView, CommitId,
@@ -108,21 +109,31 @@ pub(super) fn merge_onto(
     ]))
     .block_on()
     .or_failed("carry the edits")?;
-    let (merged, beside) = resolve_derived(
+    let AsGit { tree, stop, said } = resolve_derived(
         session,
         merged,
         (&base, &ours, &theirs),
+        labels,
         declared_in,
         |driver| (driver == DERIVED_CONTENT_DRIVER_NAME).then_some(Side::Ours),
     )?;
-    let (mut files, conflicts) = engine::split(git, &merged)?;
+    let (files, conflicts, left) = match stop {
+        Some(stop) => (stop.tree, stop.stages, stop.left),
+        None => (
+            engine::tree_id(&tree).expect("a clean merge is one tree"),
+            BTreeMap::new(),
+            BTreeMap::new(),
+        ),
+    };
+    let mut files = index::entries_of_tree(git, files)?;
     let mut stages = BTreeMap::new();
     let mut conflict_types = BTreeMap::new();
     for (path, sides) in conflicts {
-        let (left, kind) = conflicted(session, &sides, labels)?;
-        if let Some(entry) = left {
-            files.insert(path.clone(), entry);
-        }
+        let (file, kind) = match left.get(&path) {
+            Some(Left { file, kind }) => (*file, *kind),
+            None => (Some(in_text(session, &sides, labels)?), "contents"),
+        };
+        index::set(&mut files, &path, file);
         conflict_types.insert(path.clone(), vec![format!("CONFLICT ({kind})")]);
         let staged = (1u8..)
             .zip(sides)
@@ -137,41 +148,23 @@ pub(super) fn merge_onto(
         tree: index::write_tree(git, &files)?.to_hex().to_string(),
         stages,
         conflict_types,
-        beside,
+        beside: said,
     })
 }
 
-/// The file a conflict leaves, and what git calls such a conflict: markers
-/// for text both sides hold, else the branch's version, or the edit where the
-/// branch has none.
-fn conflicted(
+fn in_text(
     session: &Session,
     [base, ours, theirs]: &index::Stages,
     [ours_label, base_label, theirs_label]: [&str; 3],
-) -> Result<(Option<(Mode, gix::ObjectId)>, &'static str), VcsError> {
-    let (Some(our), Some(their)) = (ours, theirs) else {
-        return Ok((ours.or(*theirs), "modify/delete"));
-    };
-    let regular = |mode: Mode| mode == Mode::FILE || mode == Mode::FILE_EXECUTABLE;
-    if !regular(our.0) || !regular(their.0) || base.is_some_and(|(mode, _)| !regular(mode)) {
-        return Ok((Some(*our), "distinct types"));
-    }
+) -> Result<(Mode, gix::ObjectId), VcsError> {
     let git = &session.git;
-    let sides = [
-        index::text(git, our.1)?,
-        base.map(|(_, id)| index::text(git, id))
-            .transpose()?
-            .unwrap_or_default(),
-        index::text(git, their.1)?,
-    ];
-    if sides
-        .iter()
-        .any(|text| text.iter().take(8000).any(|b| *b == 0))
-    {
-        return Ok((Some(*our), "binary"));
-    }
+    let text = |side: &Option<(Mode, gix::ObjectId)>| match side {
+        Some((_, id)) => index::text(git, *id),
+        None => Ok(Vec::new()),
+    };
+    let sides = vec![text(ours)?, text(base)?, text(theirs)?];
     let text = materialize_merge_result_to_bytes(
-        &Merge::from_vec(sides.to_vec()),
+        &Merge::from_vec(sides),
         &ConflictLabels::from_vec(
             [ours_label, base_label, theirs_label]
                 .map(str::to_owned)
@@ -183,12 +176,13 @@ fn conflicted(
             merge: session.repo.store().merge_options().clone(),
         },
     );
-    let mode = match base {
-        Some((mode, _)) if *mode == our.0 => their.0,
-        _ => our.0,
+    let mode = |side: &Option<(Mode, gix::ObjectId)>| side.map(|(mode, _)| mode);
+    let mode = match mode(base) == mode(ours) {
+        true => mode(theirs),
+        false => mode(ours),
     };
     let id = git.write_blob(&text).or_failed("store a conflict")?;
-    Ok((Some((mode, id.detach())), "contents"))
+    Ok((mode.unwrap_or(Mode::FILE), id.detach()))
 }
 
 /// Another checkout of the store that has `branch` out, or is replaying or
@@ -278,20 +272,23 @@ fn plan(
     };
     let mut paths = plan_paths(&trees, &work_merge, &index_merge);
     let named = paths.iter().map(|p| p.path.clone()).collect();
-    let derived: Vec<String> = paths_with_driver(&session, &onto, named)?
+    let derived: Vec<String> = paths_with_driver(&session.git, &onto, named)?
         .into_iter()
         .filter(|(_, driver)| driver == DERIVED_CONTENT_DRIVER_NAME)
         .map(|(path, _)| path)
         .collect();
+    let named: Vec<String> = paths.iter().map(|p| p.path.clone()).collect();
+    let outside = sparse::outside(git, &index::open(git)?, &named)?;
     for path in &mut paths {
         path.derived = derived.contains(&path.path);
-        path.has_file = ![&path.before_file, &path.file_target]
-            .into_iter()
-            .flatten()
-            .any(|entry| entry.mode == format!("{:06o}", Mode::COMMIT.bits()));
+        let left_out = outside.contains(&path.path) && !sparse::stands(at.dir, &path.path);
+        path.has_file = !(left_out && path.conflict.is_none())
+            && ![&path.before_file, &path.file_target]
+                .into_iter()
+                .flatten()
+                .any(|entry| entry.mode == format!("{:06o}", Mode::COMMIT.bits()));
         path.kept_only_in_backup = kept_only_in_backup(path, &trees);
     }
-    let named: Vec<String> = paths.iter().map(|p| p.path.clone()).collect();
     let read = status::uncompared(git, &named)?;
     let uncompared: Vec<String> = read.assumed.into_iter().chain(read.skipped).collect();
     let mut held = held(at.dir, &uncompared, &paths, &trees);
@@ -319,6 +316,7 @@ fn plan(
             put(&mut target.files, &path.path, file.as_ref());
         }
     }
+    whole::refuse_unhonoured(git, &now, &target)?;
     for way in whole::in_the_way(at.dir, &now, &target) {
         if !held.iter().any(|h| h.path == way.path) {
             held.push(way);
@@ -474,7 +472,7 @@ pub(super) fn read_plan(git: &gix::Repository, plan: &CommitId) -> Result<ReadPl
 /// What each carry did, from its plan and what stands conflicted now.
 pub(in crate::jj) fn report(dir: &Path, carries: &[CarryDone]) -> Result<Vec<Carried>, VcsError> {
     let git = gix_at(dir)?;
-    let unmerged = index::unmerged(&index::open(&git)?);
+    let unmerged = index::unmerged(&*index::open(&git)?);
     carries
         .iter()
         .map(|done| {
@@ -549,7 +547,9 @@ pub(super) fn stand_on(
         Some(tip) => match in_use_elsewhere(at, branch) {
             Some(dir) => StoredHold::BranchElsewhere(dir),
             None if tip == *onto => return Ok(Onward::Done),
-            None if index::unmerged(&index::open(&repo)?).is_empty() => return Ok(Onward::MovedOn),
+            None if index::unmerged(&*index::open(&repo)?).is_empty() => {
+                return Ok(Onward::MovedOn)
+            }
             None => StoredHold::ConflictsBeforeMovingOn { to: tip },
         },
     };
@@ -774,6 +774,7 @@ impl JjCheckout {
                         branch: Some(branch.clone()),
                         at: Some(planned.onto.clone()),
                         files: None,
+                        unfilled: false,
                     },
                 }
             };
@@ -950,6 +951,7 @@ impl JjCheckout {
                 put(&mut target.files, path, to);
                 put(&mut target.recs, path, to.cloned().map(Rec::Entry).as_ref());
             }
+            whole::refuse_unhonoured(&repo, &before, &target)?;
             for way in whole::in_the_way(&self.dir, &before, &target) {
                 if !in_the_way.iter().any(|h| h.path == way.path) {
                     in_the_way.push(way);
@@ -975,6 +977,7 @@ impl JjCheckout {
                     branch: Some(branch.clone()),
                     at: Some(onto.clone()),
                     files: None,
+                    unfilled: false,
                 },
             };
             (write, kept.backup().clone())

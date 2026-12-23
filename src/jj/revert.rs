@@ -6,9 +6,10 @@ mod recorded;
 mod refused;
 
 use super::change::{CheckoutChange, Edits, Stand, Stop, StoreChange};
-use super::engine::{self, home_of, index_entries, rwv_id, workspace_name, Session};
+use super::engine::{self, index_entries, rwv_id, workspace_name, Session};
+use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
-use super::present::{config, index, stops};
+use super::present::{index, stops};
 use super::store::registered;
 use super::write::{self, Said};
 use super::{capture, commit_id, failed, gix_at, integrate, oid, pending, records, OrFailed};
@@ -128,9 +129,9 @@ pub(super) fn checkout_name(dir: &Path) -> Result<String, VcsError> {
 /// A session on the store's own checkout, a write a kill cut short in any of
 /// its checkouts settled first.
 fn at_home(store: &dyn StoreOps) -> Result<Session, VcsError> {
-    let store = gix_at(store.shared_dir())?;
-    pending::recover(store.common_dir())?;
-    Session::open(&home_of(&store)?)
+    let home = super::store::home(store)?;
+    pending::recover(&gix_at(&home)?)?;
+    Session::open(&home)
 }
 
 /// A ref to move, with the trees of the commits it carries along.
@@ -401,7 +402,10 @@ fn files_brought(home: &Session, b: &Bring) -> Result<MergedTree, NotReverted> {
     let gains = entries_of(&git, &b.onto)?;
     let writes = index::differing(&left, &gains);
     let state = index::open(&git)?;
-    config::refuse_unhonoured_attributes(&git, &state, &writes)?;
+    let mut converter = Converter::of_files(&git, &left, &gains)?;
+    for path in writes.iter().filter(|path| gains.contains_key(*path)) {
+        converter.refuse_unhonoured(path)?;
+    }
     let in_the_way = engine::in_the_way(&git, &state, &left, gains)?;
     if !in_the_way.is_empty() {
         return Err(refused(in_the_way));
@@ -794,6 +798,7 @@ impl Survey<'_> {
                     false => Stop::Stays,
                 },
                 clears: Vec::new(),
+                shows: None,
                 takes: None,
             });
         }
@@ -1949,7 +1954,8 @@ mod tests {
         assert!(let_go().is_empty(), "every entry is in the log yet");
         ids.iter()
             .for_each(|id| age(&dir.join(format!("{id}.json"))));
-        assert_eq!(log.prune(&|_| true).unwrap(), ids);
+        let pruned = log.prune(&|_| true).unwrap();
+        assert_eq!(BTreeSet::from_iter(&pruned), BTreeSet::from_iter(&ids));
         let mut kept: Vec<_> = let_go().iter().map(|b| b.tip.id().to_string()).collect();
         kept.sort();
         let mut expected = last_copies.to_vec();
@@ -2382,6 +2388,79 @@ mod tests {
         assert_eq!(paths.map(|path| read(&seat, path)), ["one\n"; 3]);
     }
 
+    fn declare(f: &Fixture, attributes: &str) {
+        std::fs::create_dir_all(f.home.join(".git/info")).unwrap();
+        write(&f.home, ".git/info/attributes", &format!("{attributes}\n"));
+    }
+
+    #[test]
+    fn an_undo_whose_filter_fails_leaves_refs_index_files_and_records_as_they_were() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let entry = f.advance(&seat, "seat", &f.next);
+        for (key, value) in [("smudge", "exit 1"), ("clean", "cat"), ("required", "true")] {
+            git(&f.home, &["config", &format!("filter.odd.{key}"), value]);
+        }
+        declare(&f, "moved filter=odd");
+        for dir in [&f.home, &seat] {
+            head_op(dir);
+        }
+        let by = f.undoing(&entry);
+        // What pins the commits of a change nobody sees yet, and the undo's own.
+        let held = |path: &PathBuf| {
+            let path = path.to_string_lossy();
+            let pins = ["/refs/jj/keep/", "/.jj/repo/store/extra/", by.id.as_str()];
+            pins.iter().any(|pin| path.contains(pin))
+        };
+        let all = || {
+            let mut all = f.everything();
+            all.retain(|path, _| !held(path));
+            all
+        };
+        let was = all();
+        let failed = revert(&*f.store(), undo(&by, &entry)).map(drop);
+        let Err(NotReverted::Failed(why)) = failed else {
+            panic!("the filter fails it: {failed:?}");
+        };
+        assert!(format!("{why:#}").contains("moved"), "{why:#}");
+        let now = all();
+        let changed: Vec<_> = was
+            .keys()
+            .chain(now.keys())
+            .filter(|path| was.get(*path) != now.get(*path))
+            .collect();
+        assert!(changed.is_empty(), "{changed:?}");
+
+        git(&f.home, &["config", "filter.odd.smudge", "cat"]);
+        f.undo(&entry);
+        stands(&seat, "seat", &f.base, "");
+    }
+
+    #[test]
+    fn an_undo_that_writes_a_file_rwv_cannot_convert_is_refused_by_name_and_by_the_check() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        f.advance(&seat, "seat", &f.next);
+        let entry = f.advance(&seat, "seat", &f.base);
+        declare(&f, "added working-tree-encoding=ISO-8859-1");
+        for dir in [&f.home, &seat] {
+            head_op(dir);
+        }
+        let by = f.undoing(&entry);
+        let was = f.everything();
+        for refused in [
+            check(&*f.store(), undo(&by, &entry)).map(drop),
+            revert(&*f.store(), undo(&by, &entry)).map(drop),
+        ] {
+            let Err(NotReverted::Failed(why)) = refused else {
+                panic!("not refused: {refused:?}");
+            };
+            let why = format!("{why:#}");
+            assert!(why.contains("added") && why.contains("ISO-8859-1"), "{why}");
+            assert!(f.everything() == was, "a refused undo wrote something");
+        }
+    }
+
     /// Do an undo in a process of its own that is killed at `step`.
     fn killed(f: &Fixture, test: &str, undo: Undo<'_>, step: &str) {
         let part = serde_json::json!({
@@ -2426,7 +2505,7 @@ mod tests {
             let one = f.advance(&first, "first", &f.next);
             let unheld = f.entry(vec![ref_change("unheld", Some(&f.base), Some(&f.next))]);
             let two = f.advance(&second, "second", &f.next);
-            write(&second, "kept", "mine\n");
+            write(&second, "kept", "mine alone\n");
             let entry = one.and(&unheld).and(&two);
             let by = f.undoing(&entry);
             killed(&f, test, undo(&by, &entry), step);
@@ -2435,12 +2514,12 @@ mod tests {
             crate::jj::checkout::open(&first).unwrap();
             assert_eq!(id(&f.home, "unheld"), *at, "after {step}");
             stands(&first, "first", at, "");
-            assert_eq!(read(&second, "kept"), "mine\n", "after {step}");
+            assert_eq!(read(&second, "kept"), "mine alone\n", "after {step}");
             stands(&second, "second", at, " M kept");
             let later = commit(&first, "later");
             crate::jj::checkout::open(&second).unwrap();
             stands(&first, "first", &later, "");
-            assert_eq!(read(&second, "kept"), "mine\n");
+            assert_eq!(read(&second, "kept"), "mine alone\n");
         }
     }
 

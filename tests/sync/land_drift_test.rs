@@ -1844,9 +1844,17 @@ fn a_refresh_leaves_a_running_refreshs_index_copy_alone() {
     assert_eq!(drift_scratch(&f.ww_lib), Vec::<String>::new(), "{said}");
 }
 
-/// A file write git declines part way, after it wrote the files the move
-/// adds: once what stopped it is cleared, the printed choice finishes the
-/// refresh, nothing having been edited.
+/// Every file of the checkout, less what the engine keeps there.
+#[cfg(unix)]
+fn files_of(checkout: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = common::unchanged::everything(checkout);
+    found.retain(|path, _| !path.starts_with(checkout.join(".jj")));
+    found
+}
+
+/// A file write declined part way. git leaves the files it wrote before it, and
+/// the jj engine none of them. Once what stopped it is cleared, the printed
+/// choice finishes the refresh, nothing having been edited.
 #[cfg(unix)]
 #[test]
 fn a_file_write_declined_part_way_is_finished_by_the_printed_choice() {
@@ -1858,15 +1866,20 @@ fn a_file_write_declined_part_way_is_finished_by_the_printed_choice() {
         std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
         std::fs::write(elsewhere.join("new.txt"), "new\n").unwrap();
     });
+    let before = files_of(&f.ww_lib);
     set_writable(&f.ww_lib.join("ro"), false);
     let out = common::cli::run(&["lock"], &f.ww);
     set_writable(&f.ww_lib.join("ro"), true);
     let said = common::cli::refused(&out, State::EditsDriftLeftInPlace);
-    assert_eq!(
-        read(&f.ww_lib.join("new.txt")).as_deref(),
-        Some("new\n"),
-        "git wrote the added file before it stopped:\n{said}"
-    );
+    if common::ENGINE == "git" {
+        assert_eq!(
+            read(&f.ww_lib.join("new.txt")).as_deref(),
+            Some("new\n"),
+            "git wrote the added file before it stopped:\n{said}"
+        );
+    } else {
+        assert_eq!(files_of(&f.ww_lib), before, "{said}");
+    }
 
     let commands: Vec<String> = choice_lines(&said)
         .into_iter()
@@ -1891,7 +1904,8 @@ fn a_file_write_declined_part_way_is_finished_by_the_printed_choice() {
 
 /// Another process taking the index between the refresh's two writes: the
 /// index write fails, the files the move adds stand written, and once the
-/// index is free the next verb finishes the refresh.
+/// index is free the next verb finishes the refresh. The jj engine holds the
+/// index from before its first file, so none can.
 #[test]
 fn an_index_lock_taken_between_the_writes_reads_as_drift() {
     let f = fixture();
@@ -1905,6 +1919,28 @@ fn an_index_lock_taken_between_the_writes_reads_as_drift() {
             "index.lock",
         ],
     );
+    if common::ENGINE == "jj" {
+        let mut land = common::rwv_std();
+        land.args(["land"])
+            .current_dir(&f.ww)
+            .env("RWV_TEST_PAUSE_IN", &f.ww_lib);
+        let pause = f.scratch.join("pause-store-files");
+        let held = common::pause::Paused::spawn(land, "store-files", &pause)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let taken = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&lock);
+        assert!(taken.is_err(), "the write holds the index");
+        let said = common::cli::describe(&held.release());
+        assert!(holds_every_shape(&f), "{said}");
+        assert_eq!(
+            common::git_in(&f.ww_lib, &["status", "--porcelain"]),
+            "",
+            "{said}"
+        );
+        return;
+    }
     let held = held_landing(&f, "bringup-files");
     std::fs::write(&lock, "").unwrap();
 

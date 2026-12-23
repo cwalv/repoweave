@@ -7,7 +7,8 @@ use crate::git::shared::whole_state::{
     INTENT_TO_ADD, NEXT_COMMIT, RESTORE_TARGET, STAGE, UNBORN, WHOLE_STATE,
 };
 use crate::git::shared::{mark_of_name, BackupRef, RwvRef};
-use crate::jj::present::{config, index, status};
+use crate::jj::present::filters::Converter;
+use crate::jj::present::{config, index, sparse, status};
 use crate::jj::{commit_id, failed, gix_at, oid, records, OrFailed};
 use crate::vcs::{
     BackupName, BackupSource, BackupWitness, CommitId, EditKind, Effect, Held, HeldWhy, LeftWhy,
@@ -327,6 +328,27 @@ pub(super) fn in_the_way(dir: &Path, from: &State, to: &State) -> Vec<Held> {
         .collect()
 }
 
+/// Refuse to bring the files from `from` to `to` where one would be written
+/// otherwise than git writes it.
+pub(super) fn refuse_unhonoured(
+    repo: &gix::Repository,
+    from: &State,
+    to: &State,
+) -> Result<(), VcsError> {
+    let entries = |state: &State| -> Result<index::Entries, VcsError> {
+        let files = state.files.iter();
+        files
+            .map(|(path, blob)| Ok((path.clone(), entry(blob)?)))
+            .collect()
+    };
+    let to_write = differing(&from.files, &to.files);
+    let mut converter = Converter::of_files(repo, &entries(from)?, &entries(to)?)?;
+    for path in to_write.iter().filter(|path| to.files.contains_key(*path)) {
+        converter.refuse_unhonoured(path)?;
+    }
+    Ok(())
+}
+
 pub(super) fn named(kept: &BackupWitness) -> BackupRef {
     BackupRef::of(kept.backup())
 }
@@ -347,7 +369,7 @@ pub(super) fn write(
     let read = status::uncompared(&repo, &every)?;
     let uncompared: BTreeSet<String> = read.assumed.into_iter().chain(read.skipped).collect();
     let stands = now(&repo)?;
-    let files = classify(
+    let mut files = classify(
         &files,
         &uncompared,
         &stands.files,
@@ -355,6 +377,15 @@ pub(super) fn write(
         &to.files,
         out,
     );
+    // Outside the sparse set, a file no more than its entry says is not written.
+    let outside = sparse::outside(&repo, &index::open(&repo)?, &files)?;
+    files.retain(|path| {
+        let only_recorded = match (to.files.get(path), to.recs.get(path)) {
+            (Some(file), Some(Rec::Entry(entry))) => file == entry,
+            (file, rec) => file.is_none() && rec.is_none(),
+        };
+        !(only_recorded && outside.contains(path) && !sparse::stands(dir, path))
+    });
     write_files(&repo, dir, &files, to, out)?;
     between()?;
     let stands = now(&repo)?;
@@ -398,7 +429,7 @@ fn write_files(
         if some.is_empty() {
             continue;
         }
-        let (mut filters, _) = repo.filter_pipeline(None).or_failed("open the filters")?;
+        let mut converter = Converter::of_checkout(repo)?;
         for path in some {
             if index::cut_off_by(dir, path).is_some() {
                 out.wrote.remove(*path);
@@ -408,7 +439,31 @@ fn write_files(
             written += 1;
             crate::test_pause::point(&format!("carry-file-{written}"));
             let (mode, id) = entry(&to.files[*path])?;
-            write_file(repo, &mut filters, &dir.join(path), path, mode, id)?;
+            write_file(repo, &mut converter, &dir.join(path), path, mode, id)?;
+        }
+    }
+    Ok(())
+}
+
+/// Write the file a merge leaves at each path it stopped on.
+pub(in crate::jj) fn leave(
+    repo: &gix::Repository,
+    dir: &Path,
+    left: &index::Changes,
+) -> Result<(), VcsError> {
+    if left.is_empty() {
+        return Ok(());
+    }
+    let mut converter = Converter::of_checkout(repo)?;
+    for (path, file) in left {
+        if index::cut_off_by(dir, path).is_some() {
+            continue;
+        }
+        match file {
+            Some((mode, id)) => {
+                write_file(repo, &mut converter, &dir.join(path), path, *mode, *id)?
+            }
+            None => remove_file(dir, path)?,
         }
     }
     Ok(())
@@ -438,9 +493,9 @@ fn remove_file(dir: &Path, path: &str) -> Result<(), VcsError> {
     Ok(())
 }
 
-fn write_file(
+pub(super) fn write_file(
     repo: &gix::Repository,
-    filters: &mut gix::filter::Pipeline<'_>,
+    converter: &mut Converter<'_>,
     at: &Path,
     path: &str,
     mode: Mode,
@@ -468,16 +523,10 @@ fn write_file(
         }
         return std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&held), at).or_failed(&what);
     }
-    let mut bytes = Vec::new();
-    match mode {
-        Mode::SYMLINK => bytes = held,
-        _ => {
-            let mut converted = filters
-                .convert_to_worktree(&held, path.into(), Default::default())
-                .or_failed(&what)?;
-            std::io::Read::read_to_end(&mut converted, &mut bytes).or_failed(&what)?;
-        }
-    }
+    let bytes = match mode {
+        Mode::SYMLINK => held,
+        _ => converter.to_file(path, &held)?,
+    };
     crate::durable_file::replace(at, &bytes).or_failed(&what)?;
     set_executable(repo, at, mode == Mode::FILE_EXECUTABLE).or_failed(&what)
 }

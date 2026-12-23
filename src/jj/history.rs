@@ -16,12 +16,12 @@ use std::path::PathBuf;
 
 #[derive(Debug)]
 pub(super) struct JjHistory {
-    pub(super) common_dir: PathBuf,
+    pub(super) opened_at: PathBuf,
 }
 
 impl JjHistory {
     fn repo(&self) -> Result<gix::Repository, VcsError> {
-        let mut repo = gix_at(&self.common_dir)?;
+        let mut repo = gix_at(&self.opened_at)?;
         repo.object_cache_size_if_unset(4 * 1024 * 1024);
         Ok(repo)
     }
@@ -30,7 +30,7 @@ impl JjHistory {
         for id in ids {
             if repo.find_commit(oid(id)).is_err() {
                 return Err(VcsError::NotInStore {
-                    repo: self.common_dir.clone(),
+                    repo: self.opened_at.clone(),
                     id: id.to_string(),
                 });
             }
@@ -158,7 +158,7 @@ fn annotations(body: &str) -> Vec<Annotation> {
     found
 }
 
-fn info(repo: &gix::Repository, id: &CommitId) -> Result<CommitInfo, VcsError> {
+pub(super) fn info(repo: &gix::Repository, id: &CommitId) -> Result<CommitInfo, VcsError> {
     let commit = repo.find_commit(oid(id)).or_failed("read a commit")?;
     let body = commit
         .message_raw()
@@ -566,10 +566,17 @@ impl History for JjHistory {
         theirs: &CommitId,
         derived: &DerivedContentPolicy,
     ) -> Result<Merged, VcsError> {
-        let session = Session::to_read(&self.common_dir)?;
-        let tree = integrate::merged_tree(&session, ours, theirs, derived)?;
-        let (mut merged, conflicts) = engine::split(&session.git, &tree)?;
-        for (path, [_, ours, theirs]) in &conflicts {
+        let session = Session::to_read(&self.repo()?)?;
+        let made = integrate::merged_tree(&session, ours, theirs, derived)?;
+        let (tree, stages) = match made.stop {
+            Some(stop) => (stop.tree, stop.stages),
+            None => (
+                engine::tree_id(&made.tree).expect("a clean merge is one tree"),
+                Default::default(),
+            ),
+        };
+        let mut merged = index::entries_of_tree(&session.git, tree)?;
+        for (path, [_, ours, theirs]) in &stages {
             if let Some(entry) = ours.or(*theirs) {
                 merged.insert(path.clone(), entry);
             }
@@ -577,7 +584,7 @@ impl History for JjHistory {
         let tree = index::write_tree(&session.git, &merged)?;
         Ok(Merged {
             tree: TreeId::from_object_name(&tree.to_hex().to_string()),
-            conflicts: conflicts.into_keys().collect(),
+            conflicts: stages.into_keys().collect(),
             vcs_said: String::new(),
         })
     }
@@ -683,7 +690,7 @@ mod tests {
         let two = git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
 
         let history = JjHistory {
-            common_dir: dir.join(".git"),
+            opened_at: dir.join(".git"),
         };
         let said = history
             .diff(

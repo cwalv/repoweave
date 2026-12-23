@@ -25,6 +25,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::common;
+use crate::common::ENGINE;
 
 fn rwv(args: &[&str], cwd: &Path) -> (bool, String) {
     let output = common::rwv()
@@ -116,7 +117,7 @@ fn owner_record_json(ws: &Path) -> String {
         "{{\"id\": \"planted-op-1234\", \"verb\": \"land\", \"history\": null, \
          \"project\": \"app\", \"source\": \"{ws}\", \"target\": \"{ws}\", \"retire\": false, \
          \"phase\": \"replay\", \
-         \"backends\": {{\"(project)\": \"git\"}}, \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 10, \"release\": \"0.0.0\", \"take_in\": null}}",
+         \"backends\": {{\"(project)\": \"git\"}}, \"engine\": \"{ENGINE}\", \"started_at\": \"2026-05-27T10:00:00Z\", \"schema\": 11, \"release\": \"0.0.0\", \"take_in\": null}}",
         ws = common::json_escaped(ws),
     )
 }

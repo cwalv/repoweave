@@ -1,7 +1,7 @@
 //! Op-state files: multi-workspace operation tracking for the verbs that stop
 //! and resume (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`, `adopt`).
 //!
-//! # Schema v9 (no back-compat with v8)
+//! # Schema v11 (no back-compat with v10)
 //!
 //! A record carries its `schema`. One that carries another, or none, or that
 //! does not read whole, is refused by every reader, naming the rwv that wrote
@@ -82,7 +82,7 @@ use std::str::FromStr;
 pub type Backends = BTreeMap<RepoKey, crate::manifest::VcsType>;
 
 /// The schema every record this release writes carries.
-pub(crate) const OP_RECORD_SCHEMA: u32 = 10;
+pub(crate) const OP_RECORD_SCHEMA: u32 = 11;
 
 /// The schema every lease this release writes carries.
 pub(crate) const OP_LEASE_SCHEMA: u32 = 1;
@@ -1309,6 +1309,8 @@ pub struct OwnerRecord {
     /// so `--continue` and `rwv abort` open each repo with the backend the op
     /// did.
     pub backends: Backends,
+    /// The engine the op started on, which alone continues or aborts it.
+    pub engine: crate::engine::Engine,
     /// RFC3339 UTC timestamp when the op started.
     pub started_at: String,
     /// The verb's plan and the journal of what it moved.
@@ -1340,6 +1342,7 @@ struct WireOwnerRecord {
     retire: bool,
     phase: OpPhase,
     backends: Backends,
+    engine: crate::engine::Engine,
     started_at: String,
     take_in: Option<TakeInRecord>,
 }
@@ -1356,6 +1359,7 @@ impl From<WireOwnerRecord> for OwnerRecord {
             retire: w.retire,
             phase: w.phase,
             backends: w.backends,
+            engine: w.engine,
             started_at: w.started_at,
             take_in: w.take_in,
         }
@@ -1376,6 +1380,7 @@ impl From<OwnerRecord> for WireOwnerRecord {
             retire: r.retire,
             phase: r.phase,
             backends: r.backends,
+            engine: r.engine,
             started_at: r.started_at,
             take_in: r.take_in,
         }
@@ -1403,6 +1408,7 @@ impl OwnerRecord {
             retire: false,
             phase: OpPhase::Replay,
             backends: BTreeMap::from([(RepoKey::Project, crate::manifest::VcsType::Git)]),
+            engine: crate::engine::running(),
             started_at: utc_now_rfc3339(),
             take_in: None,
         }
@@ -1465,6 +1471,7 @@ impl OwnerRecord {
             retire,
             phase: OpPhase::Replay,
             backends: BTreeMap::from([(RepoKey::Project, crate::manifest::VcsType::Git)]),
+            engine: crate::engine::running(),
             started_at: utc_now_rfc3339(),
             take_in: None,
         }
@@ -1489,6 +1496,7 @@ impl OwnerRecord {
             retire: false,
             phase: OpPhase::Replay,
             backends: BTreeMap::from([(RepoKey::Project, crate::manifest::VcsType::Git)]),
+            engine: crate::engine::running(),
             started_at: utc_now_rfc3339(),
             take_in: Some(take_in),
         }
@@ -1888,6 +1896,12 @@ pub fn read_owner(workspace_dir: &Path) -> anyhow::Result<Option<OwnerRecord>> {
         Err(e) => e,
     };
     let why = match serde_json::from_str::<OwnerHeader>(&json) {
+        Ok(_) if !names_an_engine(&json) => format!(
+            "the operation was started by an rwv from before engines were recorded ({writer}), \
+             so which engine can finish it or put it back cannot be told. Finish or abort it \
+             with that rwv",
+            writer = writer_of(&json),
+        ),
         Ok(_) => format!(
             "{writer} wrote it in a shape this release does not read ({whole_error:#}), so \
              neither `--continue` nor `rwv abort` acts on it: what the part it cannot read \
@@ -1995,6 +2009,11 @@ fn doctor_fix_in(workspace: &Path) -> String {
         "rwv -C {} doctor --fix",
         crate::workspace::quoted(workspace)
     )
+}
+
+fn names_an_engine(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json)
+        .is_ok_and(|record| record.get("engine").is_some())
 }
 
 /// The release a record names as its writer, as a message names it.
@@ -3288,6 +3307,7 @@ mod tests {
              \"project\": \"p\", \"source\": {d}, \"target\": {d}, \
              \"retire\": false, \"phase\": \"replay\", \
              \"backends\": {{\"(project)\": \"git\"}}, \
+             \"engine\": \"git\", \
              \"started_at\": \"2026-01-01T00:00:00Z\", \
              \"take_in\": null}}",
             d = serde_json::Value::from(dir.display().to_string())
@@ -3498,6 +3518,47 @@ mod tests {
         );
     }
 
+    /// The record is what the release that wrote it rolls the operation back
+    /// from, so the refusal sends the operator there before it names the line
+    /// that ends the operation and puts nothing back.
+    #[test]
+    fn a_record_naming_no_engine_is_refused_naming_its_writer_before_the_discard() {
+        let tmp = crate::tempdir().unwrap();
+        a_record_in(tmp.path(), "\"schema\": 10, \"release\": \"0.28.1\", ");
+        let path = tmp.path().join(OP_STATE_FILE);
+        let named = std::fs::read_to_string(&path).unwrap();
+        let unnamed = named.replace("\"engine\": \"git\", ", "");
+        assert_ne!(named, unnamed);
+        let of_this_schema =
+            unnamed.replace("\"schema\": 10", &format!("\"schema\": {OP_RECORD_SCHEMA}"));
+        for (record, kind, advice) in [
+            (
+                unnamed,
+                RefusalKind::Unmigrated,
+                "abort it with that release",
+            ),
+            (
+                of_this_schema,
+                RefusalKind::UnreadableOpRecord,
+                "abort it with that rwv",
+            ),
+        ] {
+            std::fs::write(&path, record).unwrap();
+            let refused = read_owner(tmp.path()).unwrap_err();
+            assert_eq!(crate::refusal::kind_of(&refused), Some(kind));
+            let message = format!("{refused:#}");
+            assert!(
+                message.contains("started by an rwv from before engines were recorded"),
+                "{message}"
+            );
+            let finishes = message.find(advice).expect(&message);
+            let discards = message
+                .find("abort --discard-unreadable-record")
+                .expect(&message);
+            assert!(finishes < discards, "{message}");
+        }
+    }
+
     #[test]
     fn a_record_with_no_schema_is_refused_by_every_reader_through_the_registry() {
         let tmp = crate::tempdir().unwrap();
@@ -3534,7 +3595,7 @@ mod tests {
     /// module is read by its name alone, a variant's own name is not a type
     /// it reaches, and a hand-written serde impl is not read at all, so a
     /// change inside one is not seen here.
-    const PINNED_SHAPE: (u32, &str) = (10, "88d04fbd2c3e1fe5");
+    const PINNED_SHAPE: (u32, &str) = (11, "b1dc7375466f0b9a");
 
     const PINNED_LEASE_SHAPE: (u32, &str) = (1, "86dba665b9f88605");
 
@@ -3965,7 +4026,7 @@ mod tests {
         let (source, target) = (place("src"), place("tgt"));
         let record = format!(
             r#"{{
-  "schema": 10,
+  "schema": 11,
   "release": "{release}",
   "id": "1779769917405921588",
   "verb": "land",
@@ -3979,6 +4040,7 @@ mod tests {
     "(project)": "git",
     "github/acme/api": "git"
   }},
+  "engine": "git",
   "started_at": "2026-06-10T21:14:03Z",
   "take_in": null
 }}"#,
@@ -4156,7 +4218,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4184,7 +4246,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {"(project)": "git"}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {"(project)": "git"}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
 }
 "#;
         std::fs::write(dir.join(OP_STATE_FILE), json).unwrap();
@@ -4206,7 +4268,7 @@ mod tests {
   "target": "/cwd/ws",
   "retire": false,
   "phase": "replay",
-  "backends": {{"(project)": "git"}}, "started_at": "2026-06-01T00:00:00Z", "schema": 10, "release": "0.0.0", "take_in": null
+  "backends": {{"(project)": "git"}}, "engine": "git", "started_at": "2026-06-01T00:00:00Z", "schema": 11, "release": "0.0.0", "take_in": null
 }}
 "#
         )

@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 
 /// The name, under the checkout's own git dir, of the record a replay of
 /// `old` onto `onto` keeps.
-pub(super) const RECORD_PREFIX: &str = "rwv-replayed-";
+pub(crate) const RECORD_PREFIX: &str = "rwv-replayed-";
 
 /// The no-op every `exec` line rwv adds to a replay opens with, so that a
 /// stop at one is told from a stop at the operator's.
-pub(super) const OWN_EXEC: &str = ": rwv;";
+pub(crate) const OWN_EXEC: &str = ": rwv;";
 
-fn record_name(old: &CommitId, onto: &CommitId) -> String {
+pub(crate) fn record_name(old: &CommitId, onto: &CommitId) -> String {
     format!("{RECORD_PREFIX}{}-{}", old.as_str(), onto.as_str())
 }
 
@@ -26,19 +26,19 @@ fn rewritten_record_name(old: &CommitId, onto: &CommitId) -> String {
 }
 
 /// The name of the copy of the todo git built for the same replay.
-fn todo_name(old: &CommitId, onto: &CommitId) -> String {
+pub(crate) fn todo_name(old: &CommitId, onto: &CommitId) -> String {
     format!("{}.todo", record_name(old, onto))
 }
 
 /// `text` as one word of a POSIX shell command: in single quotes, each
 /// single quote it holds closed, escaped and reopened.
-pub(super) fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 /// The commits a todo git built schedules, each as the id it names them by,
 /// abbreviated where git abbreviated it.
-fn scheduled(todo: &str) -> Vec<String> {
+pub(crate) fn scheduled(todo: &str) -> Vec<String> {
     todo.lines()
         .filter_map(|line| {
             let mut words = line.split_whitespace();
@@ -101,6 +101,98 @@ fn read_pairs(
         images,
         written: written.to_vec(),
     })
+}
+
+/// Each line of a record's `text`, a commit and where HEAD stood once its pick
+/// was done; `None` where a line does not read.
+pub(crate) fn pairs(text: &str) -> Option<Vec<(CommitId, CommitId)>> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let mut ids = line.split_whitespace().map(CommitId::parse);
+            match (ids.next(), ids.next()) {
+                (Some(Ok(was)), Some(Ok(now))) => Some((was, now)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// What the `record` of `olds` replayed onto `onto` as `written` says, beside
+/// the copy of its `todo`, each `None` where the file is gone; `None` where
+/// they do not account for every commit.
+pub(crate) fn read(
+    record: Option<&str>,
+    todo: Option<&str>,
+    olds: &[CommitId],
+    onto: &CommitId,
+    written: &[CommitId],
+) -> Option<Replayed> {
+    let of_nothing = || {
+        olds.is_empty().then(|| Replayed {
+            images: Vec::new(),
+            written: written.to_vec(),
+        })
+    };
+    let Some(record) = record else {
+        return of_nothing();
+    };
+    let pairs = pairs(record)?;
+    match todo.filter(|todo| !todo.trim().is_empty()) {
+        Some(todo) => read_pairs(&pairs, &scheduled(todo), olds, onto, written),
+        None => of_nothing(),
+    }
+}
+
+/// The command a replay runs after each pick to add to `record` the last pick
+/// among the steps `done` lists, and where `head` stands. Each path is one the
+/// shell opens. Under a ref store that is not files, HEAD is read through git.
+pub(crate) fn record_step(record: &str, done: &str, head: &str, refs_are_files: bool) -> String {
+    let (record, done, head) = (quoted(record), quoted(done), quoted(head));
+    let read_head = if refs_are_files {
+        format!("h=; IFS= read -r h < {head}; case $h in ref:*) h=;; esac")
+    } else {
+        "h=$(git rev-parse --verify -q HEAD)".to_owned()
+    };
+    format!(
+        "{OWN_EXEC} f() {{ p=; while IFS= read -r l || [ -n \"$l\" ]; do \
+         case $l in pick\\ *|p\\ *|reword\\ *|r\\ *|edit\\ *|e\\ *|squash\\ *|s\\ *|fixup\\ *|f\\ *) p=$l;; esac; \
+         done < {done}; set -f; set -- $p; case $2 in -[cC]) shift;; esac; \
+         {read_head}; \
+         printf '%s %s\\n' \"$2\" \"$h\" >> {record}; }} 2>/dev/null; f || :"
+    )
+}
+
+/// Remove each file a replay's record keeps in `dir`, a checkout's own git
+/// dir.
+pub(crate) fn remove_records_in(dir: &Path) -> Result<(), VcsError> {
+    let io = |source| {
+        VcsError::io(
+            format!("failed to clear the replay records in {}", dir.display()),
+            source,
+        )
+    };
+    for entry in std::fs::read_dir(dir).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(RECORD_PREFIX))
+        {
+            std::fs::remove_file(entry.path()).map_err(io)?;
+        }
+    }
+    Ok(())
+}
+
+/// The text of the file at `path`, `what` a failure names it by; `None` where
+/// there is none.
+pub(crate) fn text_of(path: &Path, what: &str) -> Result<Option<String>, VcsError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(VcsError::io(format!("failed to read {what}"), source)),
+    }
 }
 
 impl GitVcs {
@@ -171,8 +263,7 @@ impl GitVcs {
     ///
     /// Both run in the shell git starts and use its builtins alone, reading
     /// and writing files at paths spelled here: a shell that cannot start a
-    /// program, or fork for a substitution, still records every pick. Under
-    /// a ref store that is not files, HEAD is read through git.
+    /// program, or fork for a substitution, still records every pick.
     pub(super) fn start_replay_record(
         repo: &Path,
         old: &CommitId,
@@ -186,23 +277,12 @@ impl GitVcs {
         std::fs::write(&todo, b"").map_err(|source| {
             VcsError::io(format!("failed to start {}", todo.display()), source)
         })?;
-        let record = quoted(&Self::git_path_spelled(repo, &record_name(old, onto))?);
-        let done = quoted(&Self::git_path_spelled(repo, "rebase-merge/done")?);
-        let head = quoted(&Self::git_path_spelled(repo, "HEAD")?);
+        let record = Self::git_path_spelled(repo, &record_name(old, onto))?;
+        let done = Self::git_path_spelled(repo, "rebase-merge/done")?;
+        let head = Self::git_path_spelled(repo, "HEAD")?;
         let todo = quoted(&Self::git_path_spelled(repo, &todo_name(old, onto))?);
-        let read_head = if Self::refs_are_files(repo) {
-            format!("h=; IFS= read -r h < {head}; case $h in ref:*) h=;; esac")
-        } else {
-            "h=$(git rev-parse --verify -q HEAD)".to_owned()
-        };
         Ok((
-            format!(
-                "{OWN_EXEC} f() {{ p=; while IFS= read -r l || [ -n \"$l\" ]; do \
-                 case $l in pick\\ *|p\\ *|reword\\ *|r\\ *|edit\\ *|e\\ *|squash\\ *|s\\ *|fixup\\ *|f\\ *) p=$l;; esac; \
-                 done < {done}; set -f; set -- $p; case $2 in -[cC]) shift;; esac; \
-                 {read_head}; \
-                 printf '%s %s\\n' \"$2\" \"$h\" >> {record}; }} 2>/dev/null; f || :"
-            ),
+            record_step(&record, &done, &head, Self::refs_are_files(repo)),
             format!(
                 "f() {{ while IFS= read -r l || [ -n \"$l\" ]; do printf '%s\\n' \"$l\"; \
                  done < \"$1\" > {todo}; }}; f"
@@ -252,51 +332,22 @@ impl GitVcs {
     ) -> Result<Option<Replayed>, VcsError> {
         let olds = Self::commits_between(repo, from, old)?;
         let written = Self::commits_between(repo, onto, new)?;
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(olds.is_empty().then(|| Replayed {
-                    images: Vec::new(),
-                    written,
-                }))
-            }
-            Err(source) => {
-                return Err(VcsError::io(
-                    format!("failed to read {}", path.display()),
-                    source,
-                ))
-            }
+        let what = path.display().to_string();
+        let record = text_of(path, &what)?;
+        let todo = match record {
+            Some(_) => text_of(
+                &Self::todo_path(repo, old, onto)?,
+                &format!("the todo of {what}"),
+            )?,
+            None => None,
         };
-        let mut pairs = Vec::new();
-        for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            let mut ids = line.split_whitespace().map(CommitId::parse);
-            match (ids.next(), ids.next()) {
-                (Some(Ok(was)), Some(Ok(now))) => pairs.push((was, now)),
-                _ => return Ok(None),
-            }
-        }
-        let todo = match std::fs::read_to_string(Self::todo_path(repo, old, onto)?) {
-            Ok(todo) if !todo.trim().is_empty() => scheduled(&todo),
-            Ok(_) => {
-                return Ok(olds.is_empty().then(|| Replayed {
-                    images: Vec::new(),
-                    written,
-                }))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(olds.is_empty().then(|| Replayed {
-                    images: Vec::new(),
-                    written,
-                }))
-            }
-            Err(source) => {
-                return Err(VcsError::io(
-                    format!("failed to read the todo of {}", path.display()),
-                    source,
-                ))
-            }
-        };
-        Ok(read_pairs(&pairs, &todo, &olds, onto, &written))
+        Ok(read(
+            record.as_deref(),
+            todo.as_deref(),
+            &olds,
+            onto,
+            &written,
+        ))
     }
 
     /// Whether every commit from `onto` to `head` is the replay of one of
@@ -344,26 +395,7 @@ impl GitVcs {
             repo,
         )
         .map(printed_path)?;
-        let Some(dir) = held.parent() else {
-            return Ok(());
-        };
-        let io = |source| {
-            VcsError::io(
-                format!("failed to clear the replay records in {}", dir.display()),
-                source,
-            )
-        };
-        for entry in std::fs::read_dir(dir).map_err(io)? {
-            let entry = entry.map_err(io)?;
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with(RECORD_PREFIX))
-            {
-                std::fs::remove_file(entry.path()).map_err(io)?;
-            }
-        }
-        Ok(())
+        held.parent().map_or(Ok(()), remove_records_in)
     }
 }
 

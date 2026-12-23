@@ -202,10 +202,12 @@ committed and travels with a clone; the definition does not, and that
 asymmetry is the whole shape of the thing.
 
 - **The lock.** `rwv.lock merge=rwv-lock` names the lock merge driver, and
-  `rwv init` and `rwv clone` define it in the clone's config as `rwv lock
-  --merge-driver %O %A %B`. git finds `rwv` on `PATH` and runs it in every
+  `rwv init` and `rwv clone` define it in the clone's config as
+  `RWV_MERGE_DRIVER_COMMAND` (`src/git.rs`), which runs `rwv lock
+  --merge-driver`, then `git merge-file` where that ended with a status it
+  gives only when it wrote nothing. git finds `rwv` on `PATH` and runs it in every
   merge rwv does not make, where it merges pins three-way; a merge it cannot
-  settle, or a driver git cannot run, leaves `rwv.lock` conflicted, and every
+  settle leaves `rwv.lock` conflicted, and every
   verb refuses it until it is resolved. A project repo set up any other way
   is refused by every verb that writes it, as `missing-lock-merge-driver`,
   and `rwv doctor --fix` migrates it. The seam states this as

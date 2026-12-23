@@ -14,7 +14,9 @@ use super::present::head::{self, RefMove};
 use super::present::{index, stops};
 use super::{gix_at, recording, records, OrFailed};
 use crate::state_file::{StateFile, StatePath};
-use crate::vcs::{CommitId, RecordKey, RestorePointMark, StoreId, VcsError};
+use crate::vcs::{
+    CommitId, Interrupted, On, Operation, RecordKey, RestorePointMark, StoreId, VcsError,
+};
 use gix::index::entry::Mode;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -331,7 +333,6 @@ impl Was {
         &self,
         git: &gix::Repository,
         files: &mut index::Files<'_>,
-        state: &gix::index::File,
         file: &FileWas,
         any: bool,
     ) -> Result<bool, VcsError> {
@@ -352,7 +353,9 @@ impl Was {
             return Ok(true);
         }
         let id = gix::ObjectId::from_hex(id.as_bytes()).or_failed("read a note")?;
-        if files.entry(state, &file.path)?.is_some_and(|e| e.1 == id) {
+        // A file no filter takes back is known by what it was written from.
+        let stored = files.entry(&file.path).ok().flatten();
+        if stored.is_some_and(|e| e.1 == id) {
             return Ok(true);
         }
         if meta.is_symlink() {
@@ -363,8 +366,28 @@ impl Was {
             return Ok(true);
         }
         let whole = index::text(git, id)?;
-        let starts = |with: &[u8]| held.len() < with.len() && with[..held.len()] == held[..];
-        Ok(starts(&whole) || starts(&with_crlf(&whole)))
+        let starts = |with: &[u8]| with.starts_with(&held);
+        Ok(starts(&whole) || files.written(&file.path, &whole).is_ok_and(|w| starts(&w)))
+    }
+
+    /// The files the write brought that hold something of the user's now and
+    /// that the index has no entry of: where an ignore rule matches one, it is
+    /// among no edits.
+    fn edited_and_unlisted(&self) -> Result<Vec<String>, VcsError> {
+        let git = gix_at(&self.dir)?;
+        let state = index::open(&git)?;
+        let mut files = index::Files::of(&git, &state)?;
+        let mut found = Vec::new();
+        for file in self.files.iter().filter(|f| f.goes != Goes::Away) {
+            let at = self.dir.join(&file.path);
+            let stands = at.symlink_metadata().is_ok_and(|meta| !meta.is_dir())
+                && index::cut_off_by(&self.dir, &file.path).is_none();
+            let listed = state.entry_index_by_path(file.path.as_str().into()).is_ok();
+            if stands && !listed && !self.is_ours(&git, &mut files, file, false)? {
+                found.push(file.path.clone());
+            }
+        }
+        Ok(found)
     }
 
     /// Put each file back that still holds what the write left; one changed
@@ -372,11 +395,11 @@ impl Was {
     fn put_files_back(&self, any: bool) -> Result<(), VcsError> {
         let git = gix_at(&self.dir)?;
         let state = index::open(&git)?;
-        let mut files = index::Files::of(&git)?;
+        let mut files = index::Files::of(&git, &state)?;
         // What is new goes first: it may stand where an old file's directory was.
         for file in self.files.iter().filter(|f| !f.had) {
             let at = self.dir.join(&file.path);
-            if at.symlink_metadata().is_ok() && self.is_ours(&git, &mut files, &state, file, any)? {
+            if at.symlink_metadata().is_ok() && self.is_ours(&git, &mut files, file, any)? {
                 remove_any(&at).or_failed(&format!("put {} back", at.display()))?;
                 remove_empty_above(&self.dir, &file.path);
             }
@@ -384,7 +407,7 @@ impl Was {
         for (n, file) in self.files.iter().enumerate().filter(|(_, f)| f.had) {
             let (at, old) = (self.dir.join(&file.path), self.old(n));
             let untouched = old.symlink_metadata().is_err() || same_file(&at, &old);
-            if untouched || !self.is_ours(&git, &mut files, &state, file, any)? {
+            if untouched || !self.is_ours(&git, &mut files, file, any)? {
                 continue;
             }
             let what = format!("put {} back", at.display());
@@ -397,7 +420,7 @@ impl Was {
         Ok(())
     }
 
-    fn put_state_back(&self, common_dir: &Path) -> Result<(), VcsError> {
+    fn put_state_back(&self) -> Result<(), VcsError> {
         let aside = self.aside();
         if !aside.join(COPIED).exists() {
             return Ok(());
@@ -405,7 +428,7 @@ impl Was {
         let private = aside.join("private");
         let head_was = std::fs::read(private.join("HEAD")).or_failed("put HEAD back")?;
         if std::fs::read(self.git_dir.join("HEAD")).ok().as_ref() != Some(&head_was) {
-            head::write_head(&self.git_dir, common_dir, &head_was)?;
+            head::write_head(&gix_at(&self.dir)?, &head_was)?;
         }
         for name in private_names() {
             let (at, old) = (self.git_dir.join(name), private.join(name));
@@ -441,17 +464,6 @@ impl Was {
             ),
         }
     }
-}
-
-fn with_crlf(text: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    for (n, byte) in text.iter().enumerate() {
-        if *byte == b'\n' && (n == 0 || text[n - 1] != b'\r') {
-            out.push(b'\r');
-        }
-        out.push(*byte);
-    }
-    out
 }
 
 pub(super) fn remove_empty_above(top: &Path, path: &str) {
@@ -493,7 +505,7 @@ fn put_back(hold: &Hold, note: &mut Note) -> Result<(), VcsError> {
         .collect();
     for (was, change) in &checkouts {
         was.put_files_back(change.stop == Stop::Begins)?;
-        was.put_state_back(common_dir)?;
+        was.put_state_back()?;
     }
     head::move_refs(hold, &back, "rwv: put back a write that was not finished")?;
     for (was, _) in &checkouts {
@@ -554,23 +566,89 @@ pub(super) fn write_refs(
 
 /// This thread's hold on the store, with what a killed call left of a write
 /// settled first where the hold is a new one.
-pub(super) fn enter(common_dir: &Path) -> Result<Hold, VcsError> {
-    if hold::stands_here(common_dir) {
-        return Hold::of(common_dir);
+pub(super) fn enter(repo: &gix::Repository) -> Result<Hold, VcsError> {
+    if let Some(hold) = Hold::standing(repo) {
+        return Ok(hold);
     }
-    let hold = Hold::take(common_dir)?;
+    let hold = Hold::take(repo)?;
     settle(&hold)?;
     Ok(hold)
 }
 
+/// A write a kill left in the store: what it was, whether it is finished or put
+/// back, and where that leaves each checkout it was in.
+pub(super) struct Left {
+    note: Note,
+    finishes: bool,
+}
+
+/// What [`recover`] has to settle in the store at `common_dir`, for a verb that
+/// settles nothing.
+pub(super) fn left(common_dir: &Path) -> Result<Option<Left>, VcsError> {
+    let Some(note) = read_note(common_dir)?.filter(|_| !hold::is_held(common_dir)) else {
+        return Ok(None);
+    };
+    let finishes = finishes(common_dir, &note)?;
+    Ok(Some(Left { note, finishes }))
+}
+
+impl Left {
+    pub(super) fn operation(&self) -> Operation {
+        super::checkout::unfinished::operation_of(&self.note.what).unwrap_or(Operation::BringUp)
+    }
+
+    /// The refs it was to move.
+    pub(super) fn refs(&self) -> impl Iterator<Item = &str> {
+        self.note.change.refs.iter().map(|m| m.name.as_str())
+    }
+
+    /// The write as cut short in the checkout whose git directory is `git_dir`,
+    /// and where settling it leaves that; `None` where it had no part there. One
+    /// that moved refs alone is told of in the checkout the store lives in.
+    pub(super) fn in_checkout(
+        &self,
+        common_dir: &Path,
+        git_dir: &Path,
+    ) -> Option<(Interrupted, Option<On>)> {
+        let checkouts = self.note.checkouts.iter().zip(&self.note.change.checkouts);
+        let there = checkouts
+            .into_iter()
+            .find(|(was, _)| same_place(&was.git_dir, git_dir));
+        let of_refs_alone = self.note.checkouts.is_empty() && same_place(common_dir, git_dir);
+        if there.is_none() && !of_refs_alone {
+            return None;
+        }
+        let ends = there.and_then(|(_, change)| match self.finishes {
+            true => change.to.on(),
+            false => change.from.on(),
+        });
+        let since = note_in(common_dir).symlink_metadata();
+        let cut_short = Interrupted {
+            operation: self.operation(),
+            key: None,
+            since: since.and_then(|meta| meta.modified()).ok(),
+            progress: None,
+            failed: None,
+            restoring: None,
+            put_back: !self.finishes,
+        };
+        Some((cut_short, ends))
+    }
+}
+
+fn same_place(a: &Path, b: &Path) -> bool {
+    let at = crate::path_spelling::CanonicalPath::of;
+    at(a) == at(b)
+}
+
 /// Finish, or put back, what a killed call left half written in the store. A
 /// write some process has under way is left to it.
-pub(super) fn recover(common_dir: &Path) -> Result<(), VcsError> {
-    let left = hold::names_something(common_dir);
-    if !left && !note_in(common_dir).exists() {
+pub(super) fn recover(repo: &gix::Repository) -> Result<(), VcsError> {
+    let left = hold::names_something(repo.common_dir());
+    if !left && !note_in(repo.common_dir()).exists() {
         return Ok(());
     }
-    match Hold::try_take(common_dir)? {
+    match Hold::try_take(repo)? {
         Some(hold) => settle(&hold),
         None => Ok(()),
     }
@@ -578,8 +656,7 @@ pub(super) fn recover(common_dir: &Path) -> Result<(), VcsError> {
 
 fn settle(hold: &Hold) -> Result<(), VcsError> {
     if let Some(mut note) = read_note(hold.common_dir())? {
-        let finishes = note.marked && !elsewhere(hold.common_dir(), &note)?;
-        match finishes {
+        match finishes(hold.common_dir(), &note)? {
             true => finish(hold, &note)?,
             false => {
                 keep_what_a_stop_left(hold, &note)?;
@@ -589,6 +666,11 @@ fn settle(hold: &Hold) -> Result<(), VcsError> {
     }
     hold.settled();
     Ok(())
+}
+
+/// Whether settling `note` does the rest of it, rather than put it back.
+fn finishes(common_dir: &Path, note: &Note) -> Result<bool, VcsError> {
+    Ok(note.marked && !elsewhere(common_dir, note)?)
 }
 
 /// Whether what the note's refs were to move from has moved, before any of
@@ -617,7 +699,8 @@ fn keep_what_a_stop_left(hold: &Hold, note: &Note) -> Result<(), VcsError> {
         let store = StoreId::of(hold.common_dir())?;
         let mark = Some(RestorePointMark::AbortedWorkingCopy);
         let seen = super::checkout::read(&was.dir)?;
-        records::keep_files(&store, &was.dir, &seen, mark, &[])?;
+        let unlisted = was.edited_and_unlisted()?;
+        records::keep_files(&store, &was.dir, &seen, mark, &unlisted)?;
     }
     Ok(())
 }
@@ -659,7 +742,7 @@ impl Note {
     }
 }
 
-pub(super) const MAKING: &str = "rwv-jj-making";
+const MAKING: &str = "rwv-jj-making";
 
 /// Held while a checkout's `.jj` is made, which jj-lib does file by file.
 pub(super) struct Making(PathBuf);
@@ -668,6 +751,7 @@ impl Making {
     pub(super) fn begin(git_dir: &Path) -> Result<Self, VcsError> {
         let mark = git_dir.join(MAKING);
         std::fs::write(&mark, "").or_failed("write a change down")?;
+        crate::test_pause::point_in("store-making", git_dir);
         Ok(Self(mark))
     }
 }
@@ -678,13 +762,20 @@ impl Drop for Making {
     }
 }
 
+/// Whether the `.jj` of the checkout whose git directory is `git_dir` is being
+/// made, or was left half made: to a verb that only reads it is not there yet.
+/// Asked once the `.jj` is seen, since the mark goes when that is whole.
+pub(super) fn is_half_made(git_dir: &Path) -> bool {
+    git_dir.join(MAKING).exists()
+}
+
 /// Remove the `.jj` a killed call left half made in `checkout`. The hold says
 /// that no other call is making it.
 pub(super) fn unmake_half_made(_: &Hold, checkout: &Path, git_dir: &Path) -> Result<(), VcsError> {
-    let mark = git_dir.join(MAKING);
-    if !mark.exists() {
+    if !is_half_made(git_dir) {
         return Ok(());
     }
+    let mark = git_dir.join(MAKING);
     remove_tree(&checkout.join(".jj"))?;
     std::fs::remove_file(&mark).or_failed("remove a half-made .jj")
 }

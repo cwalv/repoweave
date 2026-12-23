@@ -79,11 +79,11 @@ left anywhere in the weave.
 
 ### `lock-driver`
 
-**Written by** rwv 0.13.0 to 0.25.0. **Waits on** nothing.
+**Written by** rwv 0.13.0 to 0.28.1. **Waits on** nothing.
 
-**State.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's config defines `merge.rwv-ours` for it.
+**State.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's config defines `merge.rwv-ours` for it, or defines `merge.rwv-lock.driver` as another command than this release's.
 
-**Why it changed.** That driver kept one side of every lock merge, so the lock lost the other side's pins. The `rwv-lock` driver merges pins three-way.
+**Why it changed.** The `rwv-ours` driver kept one side of every lock merge, so the lock lost the other side's pins. The `rwv-lock` driver merges pins three-way, and a command for it that is `rwv lock --merge-driver` alone leaves one side in `rwv.lock`, unmarked, where git finds no `rwv` to run.
 
 **What `--migrate` does.** Replaces the lock's line in HEAD's `.gitattributes` with `rwv.lock merge=rwv-lock`, last in the file, committing only that, and in the working file with its other edits in place; installs the `rwv-lock` definition in the clone's config, then unsets the superseded keys. A missing line or definition is not this state: `rwv doctor --fix` sets it up. It withholds the commit while a rebase, merge or cherry-pick is in progress in the project repo.
 
@@ -103,13 +103,13 @@ left anywhere in the weave.
 
 ### `op-record-schema`
 
-**Written by** rwv 0.6.0 to 0.27.2. **Waits on** `marker-name`, `index-path`.
+**Written by** rwv 0.6.0 to 0.28.1. **Waits on** `marker-name`, `index-path`.
 
-**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8 or 9, a lease with no schema.
+**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9 or 10, a lease with no schema.
 
-**Why it changed.** An operation record is read only by the release that wrote its schema: this release can neither resume an earlier one nor roll it back, so what it holds is released by discarding it.
+**Why it changed.** An operation record is read only by the release that wrote its schema: this release can neither resume an earlier one nor roll it back. The release that wrote it does both, so finish or abort the operation with that release. Discarding the record releases what it holds and rolls nothing back.
 
-**What `--migrate` does.** Prints the line that discards the record, `rwv -C <workspace> abort --discard-unreadable-record`, and runs nothing: the discard moves nothing back, so it is the operator's to choose. The line is printed once the workspace's `rwv.toml` is migrated, so the discard names every member it leaves. `starting-state-refs` waits until no such record stands anywhere.
+**What `--migrate` does.** Prints the line that discards the record, `rwv -C <workspace> abort --discard-unreadable-record`, for an operation the release that wrote it cannot finish or abort, and runs nothing: the discard moves nothing back, so it is the operator's to choose. The line is printed once the workspace's `rwv.toml` is migrated, so the discard names every member it leaves. `starting-state-refs` waits until no such record stands anywhere.
 
 **Refused by** every verb that finds the workspace held by the operation, and `rwv abort`.
 
