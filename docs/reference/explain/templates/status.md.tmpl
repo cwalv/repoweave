@@ -139,7 +139,7 @@ Under `--json`, output is the envelope:
 The `$schema` URL points to the committed schema artifact. Each element of
 `repos` is a `RepoStatus` record: `path` (manifest-relative), `absolute_path`
 (fully resolved), `branch`, `tip`, `lock_sha`, `relation`
-(`ok`/`ahead`/`behind`/`diverged`/`no-lock`/`unknown`/`missing`/`unreachable`),
+(`ok`/`ahead`/`behind`/`diverged`/`no-lock`/`unknown`/`missing`/`unreachable`/`no-working-copy`),
 `mid_op` (`mid-rebase`/`mid-merge`/`mid-cherry-pick`/`mid-revert`/`mid-bisect`,
 or `null`), `edits`, `role`, `url`, `project`, and in a workweave `parent`: the
 recorded parent workspace's `path` and this repo's `tip` there.
