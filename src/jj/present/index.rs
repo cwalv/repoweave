@@ -20,7 +20,21 @@ pub(in crate::jj) fn open(repo: &gix::Repository) -> Result<File, VcsError> {
             at,
         ));
     }
-    repo.open_index().or_failed("read the index")
+    let mut index = repo.open_index().or_failed("read the index")?;
+    forget_racy_stats(&mut index);
+    Ok(index)
+}
+
+/// git reads a file as old as the index again, since an edit in the same
+/// second can leave its stat data as it was. Written back later, the index
+/// would be newer than that edit and hide it.
+fn forget_racy_stats(index: &mut File) {
+    let read_at = index.timestamp();
+    for entry in index.entries_mut() {
+        if entry.stat.is_racy(read_at, Default::default()) {
+            entry.stat = Stat::default();
+        }
+    }
 }
 
 fn write(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
@@ -125,13 +139,11 @@ pub(in crate::jj) fn bring(
     drop_paths(&mut index, &changed);
     for path in &changed {
         if let Some(entry) = to.get(path) {
-            put(
-                &mut index,
-                path,
-                Stage::Unconflicted,
-                *entry,
-                stat_of(repo, path),
-            );
+            let stat = match stored(repo, &index, path)? == Some(*entry) {
+                true => stat_of(repo, path),
+                false => Stat::default(),
+            };
+            put(&mut index, path, Stage::Unconflicted, *entry, stat);
         }
     }
     write(repo, &mut index)
