@@ -13,7 +13,7 @@ use super::present::sparse::{self, FileSet};
 use super::present::{converting, index, stops};
 use super::records::{self, Stored};
 use super::{checkout, failed, gix_at, integrate, pending, OrFailed};
-use crate::vcs::{CommitId, Held, RecordKey, VcsError};
+use crate::vcs::{CommitId, Held, RecordKey, VcsError, Why};
 use gix::index::entry::Mode;
 use jj_lib::backend::MergedTreeValue;
 use jj_lib::backend::TreeValue;
@@ -924,10 +924,7 @@ impl Planned<'_> {
         };
         let state = index::open(git)?;
         let mut disk = index::Files::of(git, &state)?;
-        let untracked = match change.edits {
-            Edits::Carried => self.in_the_way(&state)?,
-            _ => Vec::new(),
-        };
+        let untracked = self.in_the_way(&state)?;
         if !untracked.is_empty() {
             let dir = change.dir.clone();
             let held = untracked;
@@ -997,7 +994,11 @@ impl Planned<'_> {
         if let Some(set) = &self.set {
             onto.retain(|path, _| !set.outside().contains(path));
         }
-        let from = index_entries(&self.git, self.change.from.files())?;
+        let mut from = index_entries(&self.git, self.change.from.files())?;
+        for path in &self.clears {
+            let cleared = (Mode::FILE, gix::ObjectId::null(gix::hash::Kind::Sha1));
+            from.entry(path.clone()).or_insert(cleared);
+        }
         engine::in_the_way(&self.git, state, &from, onto)
     }
 
@@ -1061,11 +1062,16 @@ impl Planned<'_> {
         let after = store.get_commit(after.id()).or_failed(WHAT)?;
         let files = ws.locked_wc();
         let stats = files.check_out(&after).block_on().or_failed(WHAT)?;
-        if self.change.edits == Edits::Carried && stats.skipped_files > 0 {
-            return Err(failed(
-                WHAT,
-                format!("{} files stand in the way", stats.skipped_files),
-            ));
+        if stats.skipped_files > 0 {
+            let state = index::open(&self.git)?;
+            let held = self.in_the_way(&state)?;
+            return Err(match held.is_empty() {
+                true => failed(
+                    WHAT,
+                    format!("{} files stand in the way", stats.skipped_files),
+                ),
+                false => VcsError::refused(&self.change.dir, Why::EditsHeld(held)),
+            });
         }
         match &self.change.shows {
             Some(shown) => checkout::leave(&self.git, &self.change.dir, &shown.left()?),

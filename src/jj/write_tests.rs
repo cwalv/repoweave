@@ -1,7 +1,7 @@
 //! What a write leaves when something else moves, holds or fails part of it,
 //! and what the next open makes of a write killed at each of its steps.
 
-use super::change::{NotWritten, StoreChange};
+use super::change::{Edits, NotWritten, StoreChange};
 use super::engine::{Session, Settle};
 use super::hold::Hold;
 use super::present::head::{self, RefMove};
@@ -187,9 +187,14 @@ impl Fixture {
     }
 
     fn advance(&self) -> Result<(), VcsError> {
+        self.advance_with(Edits::Carried)
+    }
+
+    fn advance_with(&self, edits: Edits) -> Result<(), VcsError> {
         let settle = Settle {
             moves: self.moves(),
             message: Some("advance".to_owned()),
+            edits,
             ..Settle::at(on_main(&self.next))
         };
         Session::open(&self.dir)?.settle(settle, Said::of("rwv: advance"))
@@ -813,5 +818,109 @@ fn ignore_rules_that_cannot_be_read_change_the_wording_and_nothing_else() {
         assert_eq!(e.in_the_way(), Some(vec!["new/c".to_owned()]), "{broken}");
         assert_eq!(read(&f, "new/c"), "mine\n", "{broken}");
         assert_eq!(id(&f.dir, "HEAD"), f.old, "{broken}");
+    }
+}
+
+/// What stands at `new/c`, where the move adds a file, in each way something
+/// untracked can.
+#[derive(Clone, Copy, Debug)]
+enum Standing {
+    File,
+    Ignored,
+    Directory,
+    #[cfg(unix)]
+    Link,
+}
+
+#[cfg(unix)]
+const STANDING: [Standing; 4] = [
+    Standing::File,
+    Standing::Ignored,
+    Standing::Directory,
+    Standing::Link,
+];
+#[cfg(not(unix))]
+const STANDING: [Standing; 3] = [Standing::File, Standing::Ignored, Standing::Directory];
+
+fn stand(dir: &Path, what: Standing) {
+    match what {
+        Standing::File => put(dir, "new/c", "mine\n"),
+        Standing::Ignored => {
+            std::fs::write(dir.join(".git/info/exclude"), "new/c\n").unwrap();
+            put(dir, "new/c", "mine\n");
+        }
+        Standing::Directory => put(dir, "new/c/x", "mine\n"),
+        #[cfg(unix)]
+        Standing::Link => {
+            std::fs::create_dir_all(dir.join("new")).unwrap();
+            std::os::unix::fs::symlink("elsewhere", dir.join("new/c")).unwrap();
+        }
+    }
+}
+
+fn what_stands_in_the_way(f: &Fixture, what: Standing) -> (String, bool) {
+    let at = f.dir.join("new/c");
+    match what {
+        Standing::Directory => (read(f, "new/c/x"), at.is_dir()),
+        #[cfg(unix)]
+        Standing::Link => (
+            std::fs::read_link(&at).unwrap().display().to_string(),
+            at.symlink_metadata().unwrap().is_symlink(),
+        ),
+        _ => (read(f, "new/c"), at.is_file()),
+    }
+}
+
+fn refused_where_it_stands(f: &Fixture, e: &VcsError, case: &str) {
+    let paths = e.in_the_way_paths();
+    assert_eq!(paths, Some(vec!["new/c".to_owned()]), "{case}: {e:#}");
+    assert!(
+        format!("{e:#}").contains("new/c"),
+        "{case}: the path is in the message: {e:#}"
+    );
+    assert_eq!(id(&f.dir, "HEAD"), f.old, "{case}");
+    assert_eq!(id(&f.dir, "main"), f.old, "{case}");
+}
+
+#[test]
+fn a_move_that_drops_edits_refuses_where_something_stands_in_the_way_of_a_file() {
+    for edits in [Edits::Dropped, Edits::Carried] {
+        for what in STANDING {
+            let case = format!("{edits:?} {what:?}");
+            let f = Fixture::new();
+            stand(&f.dir, what);
+            let before = f.stands();
+            let held = what_stands_in_the_way(&f, what);
+            let e = f.advance_with(edits).unwrap_err();
+            refused_where_it_stands(&f, &e, &case);
+            assert_eq!(f.stands(), before, "{case}");
+            assert_eq!(what_stands_in_the_way(&f, what), held, "{case}");
+            assert!(!f.dir.join(".git/rwv-store-writing").exists(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_file_made_after_the_last_question_is_refused_by_the_write_and_put_back() {
+    for edits in [Edits::Dropped, Edits::Carried] {
+        for what in STANDING {
+            let case = format!("{edits:?} {what:?}");
+            let f = Fixture::new();
+            let before = f.stands();
+            let dir = f.dir.clone();
+            meanwhile("store-checked", move || {
+                stand(&dir, what);
+                Ok(())
+            });
+            let e = f.advance_with(edits).unwrap_err();
+            refused_where_it_stands(&f, &e, &case);
+            assert_eq!(f.stands()[..3], before[..3], "{case}");
+            assert!(what_stands_in_the_way(&f, what).1, "{case}");
+            for left in ["rwv-store-writing", "rwv-store-old", "index.lock"] {
+                assert!(!f.dir.join(".git").join(left).exists(), "{case}: {left}");
+            }
+            jj_vcs().open(&f.dir).unwrap();
+            assert_eq!(id(&f.dir, "HEAD"), f.old, "{case} opened again");
+        }
     }
 }
