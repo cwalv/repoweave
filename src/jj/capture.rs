@@ -8,7 +8,8 @@
 //! capture names them. Before the verb writes, the caller states what the verb
 //! will leave at each path. That is stored with what stood there, so `put_back`
 //! can tell the verb's own result and a later edit apart, and take away a file
-//! the verb made.
+//! the verb made. The commit's message is the repo's part of the entry, from
+//! which a log that was deleted is written again.
 
 #![cfg_attr(
     not(test),
@@ -18,6 +19,7 @@
 use super::present::head::{self, RefMove};
 use super::{failed, gix_at, records, OrFailed};
 use crate::git::shared::{run_bytes, snapshot, Scratch};
+use crate::oplog::{Change, Entry};
 use crate::vcs::{
     Backup, BackupSource, CommitId, RawRefName, RestorePointMark, StoreOps, StoreView, VcsError,
 };
@@ -512,9 +514,8 @@ pub(crate) fn capture(
     expected: &Expected,
 ) -> Result<Captured, VcsError> {
     plain_name(name, "a checkout")?;
-    let log_ref = ref_name(entry)?;
-    let standing = standing_commit(checkout, &log_ref)?;
-    if let Some(commit) = &standing {
+    let mut log_commit = LogCommit::of(checkout, entry)?;
+    if let Some(commit) = &log_commit.id {
         let held = git(
             checkout,
             &["ls-tree", "-z", commit, &format!("{CAPTURES}/{name}")],
@@ -638,10 +639,8 @@ pub(crate) fn capture(
     let scratch = Scratch::take(checkout)?;
     let at = scratch.path("log-index");
     let env = [("GIT_INDEX_FILE", at.as_str())];
-    let mut parents: Vec<String> = Vec::new();
-    if let Some(commit) = &standing {
+    if let Some(commit) = &log_commit.id {
         run_bytes(&["read-tree", commit], checkout, &[], &env)?;
-        parents = parents_of(checkout, commit)?;
     }
     let info = index_info(
         &tree_entries
@@ -655,10 +654,10 @@ pub(crate) fn capture(
         &info,
         &env,
     )?;
-    let tree = String::from_utf8_lossy(&run_bytes(&["write-tree"], checkout, &[], &env)?)
+    log_commit.tree = String::from_utf8_lossy(&run_bytes(&["write-tree"], checkout, &[], &env)?)
         .trim()
         .to_owned();
-    write_log_commit(checkout, entry, &tree, &parents, standing.as_deref())?;
+    log_commit.write(checkout, entry)?;
 
     Ok(Captured {
         files: files.into_iter().collect(),
@@ -667,68 +666,117 @@ pub(crate) fn capture(
     })
 }
 
-fn parents_of(dir: &Path, commit: &str) -> Result<Vec<String>, VcsError> {
-    Ok(
-        git_text(dir, &["rev-list", "--parents", "-n", "1", commit])?
-            .split(' ')
-            .skip(1)
-            .map(str::to_owned)
-            .collect(),
-    )
+/// The commit an entry's ref names, or the one it is to name first.
+struct LogCommit {
+    id: Option<String>,
+    tree: String,
+    parents: BTreeSet<String>,
+    message: String,
 }
 
-/// Move the entry's ref from `standing` to a new commit of `tree`.
-fn write_log_commit(
-    dir: &Path,
-    entry: &str,
-    tree: &str,
-    parents: &[String],
-    standing: Option<&str>,
-) -> Result<(), VcsError> {
-    let message = format!("rwv log entry {entry}");
-    let mut args = vec!["commit-tree", tree];
-    for parent in parents {
-        args.extend(["-p", parent.as_str()]);
+impl LogCommit {
+    fn of(dir: &Path, entry: &str) -> Result<Self, VcsError> {
+        let Some(id) = standing_commit(dir, &ref_name(entry)?)? else {
+            return Ok(Self {
+                id: None,
+                tree: git_text(dir, &["mktree"])?,
+                parents: BTreeSet::new(),
+                message: format!("rwv log entry {entry}\n"),
+            });
+        };
+        let text = git_text(dir, &["rev-list", "--parents", "-n", "1", &id])?;
+        Ok(Self {
+            tree: git_text(dir, &["rev-parse", &format!("{id}^{{tree}}")])?,
+            parents: text.split(' ').skip(1).map(str::to_owned).collect(),
+            message: message_of(dir, &id)?,
+            id: Some(id),
+        })
     }
-    args.extend(["-m", message.as_str()]);
-    let identity = [
-        ("GIT_AUTHOR_NAME", "rwv"),
-        ("GIT_AUTHOR_EMAIL", "rwv@localhost"),
-        ("GIT_COMMITTER_NAME", "rwv"),
-        ("GIT_COMMITTER_EMAIL", "rwv@localhost"),
-    ];
-    let commit = String::from_utf8_lossy(&run_bytes(&args, dir, &[], &identity)?)
-        .trim()
-        .to_owned();
-    let before = standing.unwrap_or("");
-    git(dir, &["update-ref", &ref_name(entry)?, &commit, before]).map(drop)
+
+    /// Move the entry's ref from the commit this was read from to one of what
+    /// this says now.
+    fn write(&self, dir: &Path, entry: &str) -> Result<(), VcsError> {
+        let mut args = vec!["commit-tree", self.tree.as_str()];
+        for parent in &self.parents {
+            args.extend(["-p", parent.as_str()]);
+        }
+        args.extend(["-F", "-"]);
+        let identity = [
+            ("GIT_AUTHOR_NAME", "rwv"),
+            ("GIT_AUTHOR_EMAIL", "rwv@localhost"),
+            ("GIT_COMMITTER_NAME", "rwv"),
+            ("GIT_COMMITTER_EMAIL", "rwv@localhost"),
+        ];
+        let made = run_bytes(&args, dir, self.message.as_bytes(), &identity)?;
+        let commit = String::from_utf8_lossy(&made).trim().to_owned();
+        let before = self.id.as_deref().unwrap_or("");
+        git(dir, &["update-ref", &ref_name(entry)?, &commit, before]).map(drop)
+    }
+}
+
+fn message_of(dir: &Path, commit: &str) -> Result<String, VcsError> {
+    let whole = utf8(&git(dir, &["cat-file", "commit", commit])?)?;
+    let (_, message) = whole
+        .split_once("\n\n")
+        .ok_or_else(|| failed("read a log entry's commit", "it has no message"))?;
+    Ok(message.to_owned())
 }
 
 /// Keep `commits`, and what they reach, for as long as the entry `entry` is
 /// in the log, whatever becomes of jj's store and of every branch.
 pub(crate) fn hold(dir: &Path, entry: &str, commits: &[CommitId]) -> Result<(), VcsError> {
-    let standing = standing_commit(dir, &ref_name(entry)?)?;
-    let (tree, held) = match &standing {
-        Some(commit) => (
-            git_text(dir, &["rev-parse", &format!("{commit}^{{tree}}")])?,
-            parents_of(dir, commit)?,
-        ),
-        None => (git_text(dir, &["mktree"])?, Vec::new()),
-    };
+    hold_saying(dir, entry, commits, None)
+}
+
+/// Have the repo at `dir`, which the entry calls `repo`, keep its part of
+/// `entry`: what the entry says of it, and the commits its changes go from and
+/// to. Called once the commits are written and the changes are in the entry's
+/// file, before the first of them is made. The last call of a run comes after
+/// its round has ended, in at least one repo, or a log written again would
+/// have the entry open.
+pub(crate) fn hold_part(dir: &Path, entry: &Entry, repo: &str) -> Result<(), VcsError> {
+    let mut own = entry.changes();
+    own.retain(|change: &Change| change.repo() == Some(repo));
+    let commits = super::revert::commits_of(&own)?;
+    hold_saying(dir, &entry.id, &commits, Some(entry.part(repo).render()))
+}
+
+fn hold_saying(
+    dir: &Path,
+    entry: &str,
+    commits: &[CommitId],
+    part: Option<String>,
+) -> Result<(), VcsError> {
+    let mut to = LogCommit::of(dir, entry)?;
+    let said = part.map(|part| format!("rwv log entry {entry}\n\n{part}\n"));
+    let news = said.filter(|said| *said != to.message);
     let mut args = vec!["merge-base", "--independent"];
-    args.extend(held.iter().map(String::as_str));
+    args.extend(to.parents.iter().map(String::as_str));
     args.extend(commits.iter().map(CommitId::as_str));
-    if args.len() == 2 {
-        return Ok(());
-    }
-    let parents: Vec<String> = git_text(dir, &args)?.lines().map(str::to_owned).collect();
-    let same = |a: &[String], b: &[String]| {
-        a.iter().collect::<BTreeSet<_>>() == b.iter().collect::<BTreeSet<_>>()
+    let parents: BTreeSet<String> = match args.len() {
+        2 => BTreeSet::new(),
+        _ => git_text(dir, &args)?.lines().map(str::to_owned).collect(),
     };
-    if same(&parents, &held) {
+    if parents == to.parents && news.is_none() {
         return Ok(());
     }
-    write_log_commit(dir, entry, &tree, &parents, standing.as_deref())
+    to.parents = parents;
+    to.message = news.unwrap_or(to.message);
+    to.write(dir, entry)
+}
+
+/// The part of each log entry the repo at `common_dir` keeps, by the entry's
+/// id; empty where it keeps commits or files of one and no part.
+pub(crate) fn parts(common_dir: &Path) -> Result<Vec<(String, String)>, VcsError> {
+    let root = format!("{LOG_REF_ROOT}/");
+    let refs = records::own_refs(&gix_at(common_dir)?, &root)?;
+    refs.into_iter()
+        .map(|(name, held)| {
+            let message = message_of(common_dir, held.as_str())?;
+            let part = message.split_once("\n\n").map(|(_, part)| part.to_owned());
+            Ok((name[root.len()..].to_owned(), part.unwrap_or_default()))
+        })
+        .collect()
 }
 
 /// The commits a verb made copies of, and the branches it replayed.
@@ -820,7 +868,6 @@ pub(crate) fn replays_of(dir: &Path, entry: &str) -> Result<Replays, VcsError> {
 /// this once the copies are written and before the first ref moves to one:
 /// what is not said by then is taken for work nothing holds a copy of.
 pub(crate) fn replayed(dir: &Path, entry: &str, replays: &Replays) -> Result<(), VcsError> {
-    let standing = standing_commit(dir, &ref_name(entry)?)?;
     let held = replays_of(dir, entry)?;
     let mut all = held.clone();
     all.join(replays.clone());
@@ -832,26 +879,18 @@ pub(crate) fn replayed(dir: &Path, entry: &str, replays: &Replays) -> Result<(),
         &["hash-object", "-w", "-t", "blob", "--stdin"],
         all.render().as_bytes(),
     )?;
-    let mut listing = Vec::new();
-    let mut parents = Vec::new();
-    if let Some(commit) = &standing {
-        let own = format!("\t{REPLAYS}");
-        let held = git(dir, &["ls-tree", "-z", commit])?;
-        let others = held.split_inclusive(|b| *b == 0);
-        listing = others
-            .filter(|line| {
-                !line
-                    .strip_suffix(&[0])
-                    .is_some_and(|l| l.ends_with(own.as_bytes()))
-            })
-            .flatten()
-            .copied()
-            .collect();
-        parents = parents_of(dir, commit)?;
-    }
+    let mut to = LogCommit::of(dir, entry)?;
+    let own = format!("\t{REPLAYS}");
+    let listed = git(dir, &["ls-tree", "-z", &to.tree])?;
+    let others = listed.split_inclusive(|b| *b == 0).filter(|line| {
+        !line
+            .strip_suffix(&[0])
+            .is_some_and(|l| l.ends_with(own.as_bytes()))
+    });
+    let mut listing: Vec<u8> = others.flatten().copied().collect();
     listing.extend_from_slice(format!("100644 blob {blob}\t{REPLAYS}\0").as_bytes());
-    let tree = git_text_with_input(dir, &["mktree", "-z"], &listing)?;
-    write_log_commit(dir, entry, &tree, &parents, standing.as_deref())
+    to.tree = git_text_with_input(dir, &["mktree", "-z"], &listing)?;
+    to.write(dir, entry)
 }
 
 /// Let go of what each entry no longer in the log held. Where its ref is the
@@ -2159,5 +2198,76 @@ mod tests {
         assert_eq!(std::fs::read(d.join("x/inner")).unwrap(), b"inner");
         assert_eq!(std::fs::read(d.join("y")).unwrap(), b"flat");
         assert!(all_left(d, "e20").is_empty());
+    }
+
+    #[test]
+    fn a_deleted_log_is_written_again_from_what_the_repos_keep() {
+        use crate::oplog::entry::{Bytes, Ends, Who};
+        use crate::oplog::{Log, New};
+        let (a, b, tmp) = (repo(), repo(), crate::tempdir().unwrap());
+        let log = Log::at(tmp.path().join("log"));
+        let new = New {
+            verb: "land".to_owned(),
+            args: vec!["--message\n\nof two parts".to_owned()],
+            who: Who::this_process("w"),
+            workspaces: vec!["w".to_owned()],
+            takes_back: None,
+            seen: Vec::new(),
+        };
+        let mut writing = log.begin(new, &|_| true).unwrap();
+        let ref_made = |repo: &str, dir: &Path, name: &str| Change::Ref {
+            repo: repo.to_owned(),
+            name: name.to_owned(),
+            old: None,
+            new: Some(head(dir).to_string()),
+        };
+        let state = |old: Option<&[u8]>, new: &[u8]| Change::File {
+            path: "/w/state".to_owned(),
+            old: old.map(|bytes| Bytes(bytes.to_vec())),
+            new: Some(Bytes(new.to_vec())),
+        };
+        for (repo, dir) in [("b", b.path()), ("a", a.path()), ("b", b.path())] {
+            let changes = vec![ref_made(repo, dir, "refs/heads/x"), state(None, b"text")];
+            writing.record(changes).unwrap();
+            hold_part(dir, writing.entry(), repo).unwrap();
+        }
+        capture(
+            b.path(),
+            "main",
+            None,
+            &writing.entry().id,
+            &will_remove(&[]),
+        )
+        .unwrap();
+        let waits_on = Vec::new();
+        writing.end_round(Ends::AtAStop { waits_on }).unwrap();
+        writing
+            .record(vec![state(Some(b"text"), b"\xff\0")])
+            .unwrap();
+        hold_part(a.path(), writing.entry(), "a").unwrap();
+
+        let kept = || [parts(a.path()).unwrap(), parts(b.path()).unwrap()].concat();
+        let written_again = |kept: &[(String, String)]| {
+            std::fs::remove_dir_all(tmp.path().join("log")).unwrap();
+            log.write_again(kept).unwrap()
+        };
+        let id = writing.entry().id.clone();
+        assert!(
+            log.write_again(&kept()).unwrap().ids.is_empty(),
+            "it is there"
+        );
+        assert_eq!(written_again(&kept()).ids, [id.clone()]);
+        assert_eq!(log.entry(&id).unwrap(), *writing.entry());
+        writing.end_round(Ends::Whole).unwrap();
+        hold_part(b.path(), writing.entry(), "b").unwrap();
+        assert_eq!(written_again(&kept()).ids, [id.clone()]);
+        assert_eq!(log.entry(&id).unwrap(), *writing.entry());
+
+        let without_b = written_again(&parts(a.path()).unwrap());
+        assert!(without_b.ids.is_empty());
+        assert!(without_b.not[&id].contains("in b"), "{:?}", without_b.not);
+        hold(a.path(), "bare", &[head(a.path())]).unwrap();
+        let bare = &written_again(&kept()).not;
+        assert_eq!(bare.keys().collect::<Vec<_>>(), ["bare"]);
     }
 }

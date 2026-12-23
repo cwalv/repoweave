@@ -49,7 +49,8 @@ pub(super) struct Recorded {
     pub(super) refs: Recordings<CommitId>,
     pub(super) checkouts: Recordings<On>,
     pub(super) records: Recordings<Entry>,
-    /// The commits a rewrite made copies of.
+    /// The commits a rewrite went from. Later commits on what it made go back
+    /// onto one of these.
     pub(super) originals: BTreeSet<CommitId>,
     /// Each capture to put back, with the checkout it is of.
     pub(super) captures: Vec<(String, String)>,
@@ -64,6 +65,7 @@ impl Recorded {
         let commit = |id: &Option<String>| id.as_deref().map(parsed).transpose();
         let record = |text: &Option<String>| text.as_ref().map(|t| Entry::parse(t.as_bytes()));
         let mut all = Self::default();
+        let mut dropped = BTreeSet::new();
         for change in changes {
             match change {
                 Change::Ref { name, old, new, .. } => {
@@ -71,7 +73,10 @@ impl Recorded {
                 }
                 Change::Rewritten { commits, .. } => {
                     for rewrite in commits {
-                        all.originals.insert(parsed(&rewrite.copy)?);
+                        all.originals.extend(commit(&rewrite.copy)?);
+                        if rewrite.copy.is_none() {
+                            dropped.extend(commit(&rewrite.original)?);
+                        }
                     }
                 }
                 Change::Checkout {
@@ -97,7 +102,20 @@ impl Recorded {
                 Change::Capture { checkout, name, .. } | Change::PutBack { checkout, name, .. } => {
                     all.captures.push((checkout.clone(), name.clone()));
                 }
-                Change::Workweave { .. } => {}
+                Change::File { path, .. } => {
+                    let why = format!("{path} is in no repo, and no store puts it back");
+                    return Err(failed("read a log entry", why));
+                }
+            }
+        }
+        // A tip that was dropped has no copy to tell what it was dropped for.
+        for states in all.refs.values() {
+            if states
+                .left()
+                .as_ref()
+                .is_some_and(|tip| dropped.contains(tip))
+            {
+                all.originals.extend(states.before().clone());
             }
         }
         let records = format!("{HEADS}{}", JjVcs.records_branch());
@@ -177,14 +195,22 @@ pub(super) fn put_record_back(
     }
 }
 
-/// The commits an undo of `changes` goes back to, for the entry that makes
-/// them to hold before it makes the first.
-pub(in crate::jj) fn earlier_commits(changes: &[Change]) -> Result<Vec<CommitId>, VcsError> {
+/// The commits `changes` go from and to, for their entry to hold.
+pub(in crate::jj) fn commits_of(changes: &[Change]) -> Result<Vec<CommitId>, VcsError> {
     let mut found = BTreeSet::new();
     for change in changes {
         match change {
-            Change::Ref { old, .. } | Change::Checkout { old, .. } => found.extend(old),
-            Change::Rewritten { commits, .. } => found.extend(commits.iter().map(|r| &r.original)),
+            Change::Ref { old, new, .. } | Change::Checkout { old, new, .. } => {
+                found.extend([old, new].into_iter().flatten());
+            }
+            Change::Rewritten { commits, .. } => {
+                found.extend(
+                    commits
+                        .iter()
+                        .flat_map(|r| [&r.original, &r.copy])
+                        .flatten(),
+                );
+            }
             _ => {}
         }
     }

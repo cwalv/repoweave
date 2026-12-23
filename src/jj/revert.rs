@@ -23,7 +23,7 @@ use jj_lib::repo::{ReadonlyRepo, Repo as _};
 use jj_lib::transaction::Transaction;
 use jj_lib::view::View;
 use pollster::FutureExt as _;
-pub(super) use recorded::earlier_commits;
+pub(super) use recorded::commits_of;
 use recorded::{put_record_back, records_to_put_back, Recorded, Recordings, States};
 pub(super) use refused::{NotReverted, Refused};
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,8 +60,6 @@ pub(super) struct Changes {
     pub(super) records: Vec<String>,
     /// The caller's to make. Its files are put back by undoing again then.
     pub(super) checkouts_gone: Vec<CheckoutGone>,
-    /// The caller's to make or remove: they are no part of a store.
-    pub(super) workweaves: Vec<Change>,
     pub(super) still_held: Vec<StillHeld>,
     /// The commits only the undoing entry holds from now on.
     pub(super) kept: Vec<Kept>,
@@ -671,7 +669,6 @@ fn survey<'a>(store: &dyn StoreOps, undo: Undo<'a>) -> Result<Survey<'a>, NotRev
         b.files = files_brought(&home, b)?;
     }
     let records = records_to_put_back(top_of(&home), recorded.records, undo.unfinished)?;
-    let is_workweave = |c: &&Change| matches!(c, Change::Workweave { .. });
     let changes = Changes {
         still_held: still_held(&git, &moves, &checkouts.staying)?,
         kept: left_unreached(&git, &moves)?,
@@ -681,13 +678,12 @@ fn survey<'a>(store: &dyn StoreOps, undo: Undo<'a>) -> Result<Survey<'a>, NotRev
         left,
         records: records.keys().cloned().collect(),
         checkouts_gone: checkouts.gone,
-        workweaves: undo.changes.iter().filter(is_workweave).cloned().collect(),
     };
     let moved = !(moves.is_empty() && bring.is_empty() && put_back.is_empty());
-    let callers = !(changes.checkouts_gone.is_empty() && changes.workweaves.is_empty());
     let changed_since = |l: &LeftIn| l.left.why == capture::WhyLeft::ChangedSince;
     let stands_in_part = changes.left.iter().any(changed_since);
-    if !moved && !callers && !stands_in_part && records.is_empty() {
+    let gone = !changes.checkouts_gone.is_empty();
+    if !moved && !gone && !stands_in_part && records.is_empty() {
         return Err(Refused::AlreadyUndone.into());
     }
     Ok(Survey {
@@ -744,7 +740,7 @@ impl Survey<'_> {
     /// an undo of it goes back to.
     fn keep(&mut self) -> Result<(), VcsError> {
         let git = gix_at(&self.common_dir)?;
-        let mut hold = earlier_commits(self.undo.changes)?;
+        let mut hold = commits_of(self.undo.changes)?;
         hold.retain(|commit| git.find_commit(oid(commit)).is_ok());
         hold.extend(self.moves.iter().filter_map(|m| m.moved.from.clone()));
         for b in self.bring.iter().filter(|b| b.stopped) {
@@ -999,7 +995,7 @@ impl Bring {
 mod tests {
     use super::*;
     use crate::jj::engine::Settle;
-    use crate::oplog::{inverse, Rewrite};
+    use crate::oplog::entry::{inverse, Ends, OpenEntry, Rewrite, State, Who};
     use crate::records as branch_records;
     use recorded::{branch_name, from_to};
     use std::cell::Cell;
@@ -1160,7 +1156,7 @@ mod tests {
         fn entry(&self, changes: Vec<Change>) -> Entry {
             self.entries.set(self.entries.get() + 1);
             let id = format!("e{}", self.entries.get());
-            capture::hold(&self.home, &id, &earlier_commits(&changes).unwrap()).unwrap();
+            capture::hold(&self.home, &id, &commits_of(&changes).unwrap()).unwrap();
             Entry { id, changes }
         }
 
@@ -1262,8 +1258,8 @@ mod tests {
             .unwrap();
             drop(session);
             let rewrite = Rewrite {
-                original: two.to_string(),
-                copy: to.to_string(),
+                original: Some(two.to_string()),
+                copy: Some(to.to_string()),
             };
             let mut replays = capture::Replays::default();
             replays.add(
@@ -1875,6 +1871,52 @@ mod tests {
         agrees(&[&f.home, &seat], &done);
     }
 
+    #[test]
+    fn a_stopped_entry_is_taken_back_by_an_abort_of_its_own() {
+        let f = Fixture::new();
+        let log = crate::oplog::Log::at(f.home.with_file_name("log"));
+        let seat = f.checkout("seat");
+        write(&seat, "moved", &lines("mine", "end"));
+        git(&seat, &["commit", "-q", "-a", "-m", "mine"]);
+        let mine = id(&seat, "HEAD");
+        let mut land = begun(&log, None);
+        let change = checkout_change("seat", Some("seat"), Some(&mine), Some(&mine));
+        land.record(vec![change]).unwrap();
+        capture::hold_part(&f.home, land.entry(), "r").unwrap();
+        let stopped = crate::test_env::command("git")
+            .args(["rebase", "-q", f.next.as_str()])
+            .current_dir(&seat)
+            .output()
+            .unwrap();
+        assert!(!stopped.status.success());
+        let waits_on = vec!["moved".to_owned()];
+        land.end_round(Ends::AtAStop { waits_on }).unwrap();
+        let land = land.entry().clone();
+
+        let mut abort = begun(&log, Some(&land.id));
+        abort.record(land.inverse()).unwrap();
+        let state = |id: &str| log.states().unwrap()[id].clone();
+        let by = abort.entry().id.clone();
+        assert_eq!(state(&land.id), State::GoingBack { by: by.clone() });
+        let open = log.open_entries().unwrap();
+        assert!(matches!(open.as_slice(), [OpenEntry::Entry(e)] if e.id == by));
+        capture::hold_part(&f.home, abort.entry(), "r").unwrap();
+        let undo = Undo {
+            by: &by,
+            of: &land.id,
+            changes: &land.inverse(),
+            unfinished: true,
+        };
+        revert(&*f.store(), undo).unwrap_or_else(|e| panic!("{e:#}"));
+        abort.end_round(Ends::Whole).unwrap();
+        stands(&seat, "seat", &mine, "");
+        assert_eq!(state(&land.id), State::TakenBack { by });
+        assert!(log.open_entries().unwrap().is_empty());
+        let parts = capture::parts(&f.home).unwrap();
+        assert_eq!(parts.len(), 2, "the undo keeps what the entries' refs say");
+        assert!(parts.iter().all(|(_, text)| !text.is_empty()));
+    }
+
     fn untracked_file_replaced(f: &Fixture, seat: &Path) -> Entry {
         write(seat, "added", "the user's\n");
         write(seat, "own", "before\n");
@@ -2009,16 +2051,22 @@ mod tests {
         assert_eq!(id(&f.home, "rwv-records"), at);
     }
 
-    fn finished(log: &crate::oplog::Log) -> String {
+    fn begun(log: &crate::oplog::Log, takes_back: Option<&str>) -> crate::oplog::Writing {
         let new = crate::oplog::New {
             verb: "land".to_owned(),
             args: Vec::new(),
-            who: crate::oplog::Who::this_process("w"),
-            undoes: None,
+            who: Who::this_process("w"),
+            workspaces: vec!["w".to_owned()],
+            takes_back: takes_back.map(str::to_owned),
             seen: Vec::new(),
-            waits_on: Vec::new(),
         };
-        log.begin(new, &|_| true).unwrap().finish().unwrap().id
+        log.begin(new, &|_| true).unwrap()
+    }
+
+    fn finished(log: &crate::oplog::Log) -> String {
+        let mut writing = begun(log, None);
+        writing.end_round(Ends::Whole).unwrap();
+        writing.entry().id.clone()
     }
 
     /// Make an entry older than the log keeps one.
@@ -2138,7 +2186,7 @@ mod tests {
                 panic!("one is kept, dropped {dropped}: {kept:?}");
             };
             assert!(name.starts_with("HEAD/"), "{name}");
-            assert!(holds.ends_with("\ntwo"), "{holds}");
+            assert!(holds.lines().any(|line| line == "two"), "{holds}");
         }
     }
 
@@ -2178,10 +2226,14 @@ mod tests {
             let [(_, holds)] = kept else {
                 panic!("one is kept: {kept:?}");
             };
-            assert_eq!(holds.lines().skip(1).collect::<Vec<_>>(), ["three", "two"]);
+            assert_eq!(holds.lines().skip(1).collect::<Vec<_>>(), ["two"]);
         };
-        assert_eq!(expire(&f, &[&entry]), []);
-        copy_only(&expire(&f, &[&by]));
+        copy_only(&expire(&f, &[&entry]));
+        assert_eq!(
+            expire(&f, &[&by]),
+            [],
+            "the first one's restore point holds it"
+        );
 
         let f = Fixture::new();
         let seat = f.checkout("seat");
@@ -2195,6 +2247,68 @@ mod tests {
             [],
             "it knows what the first replayed"
         );
+    }
+
+    #[test]
+    fn what_a_landing_made_leaves_no_restore_point_until_it_is_undone() {
+        for undone in [false, true] {
+            let f = Fixture::new();
+            let entry = f.advance(&f.home, "main", &f.unseen);
+            if undone {
+                f.undo(&entry);
+            }
+            let kept = expire(&f, &[&entry]);
+            match kept.as_slice() {
+                [] => assert!(!undone, "the landing's commit is on no branch"),
+                [(_, holds)] => assert!(undone && holds.ends_with("\nmade"), "{holds}"),
+                more => panic!("one at most: {more:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_dropped_commit_comes_back_with_an_undo_and_goes_again() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let two = commit(&seat, "two");
+        let entry = f.entry(vec![
+            Change::Rewritten {
+                repo: "r".to_owned(),
+                commits: vec![Rewrite {
+                    original: Some(two.to_string()),
+                    copy: None,
+                }],
+            },
+            ref_change("seat", Some(&two), Some(&f.next)),
+            checkout_change("seat", Some("seat"), Some(&two), Some(&f.next)),
+        ]);
+        settle(&seat, "seat", &two, &f.next);
+        commit(&seat, "later");
+        let mut last = entry;
+        for (onto, dropped) in [(&two, false), (&f.next, true), (&two, false)] {
+            let (by, done) = f.undo(&last);
+            assert_eq!(id(&seat, "HEAD~"), *onto);
+            stands(&seat, "seat", &id(&seat, "HEAD"), "");
+            assert_eq!(seat.join("two").exists(), !dropped);
+            assert_eq!(read(&seat, "later"), "later\n");
+            agrees(&[&f.home, &seat], &done);
+            last = by;
+        }
+    }
+
+    #[test]
+    fn a_file_in_no_repo_is_not_taken_for_a_stores() {
+        let f = Fixture::new();
+        let entry = f.entry(vec![Change::File {
+            path: "/w/state".to_owned(),
+            old: None,
+            new: None,
+        }]);
+        let by = f.undoing(&entry);
+        let Err(NotReverted::Failed(why)) = check(&*f.store(), undo(&by, &entry)) else {
+            panic!("no store has it");
+        };
+        assert!(format!("{why:#}").contains("/w/state"), "{why:#}");
     }
 
     /// A remote that has the branch `seat` of the checkout `seat`.
