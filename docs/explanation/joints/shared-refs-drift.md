@@ -198,7 +198,7 @@ merge does not refuse over, an ignored file or directory where the move adds a
 path and a tracked file deleted from disk, rwv checks itself just before git
 starts. The files are written first, checked against a copy of the index
 kept in the checkout's git directory (one a killed run leaves is removed by
-the next refresh), and every index entry after them in one write, so a refresh stopped or refused
+the next refresh), and every index entry after them in one write, so a refresh git stops or refuses
 between the two leaves each path's index entry at the moved-from tip, or no
 entry where that tip lacks the path, beside the file, link or directory HEAD
 puts there, which reads as drift again whatever the move did to the path and
@@ -228,9 +228,14 @@ What no reading can see is a change made in the instant between rwv's last
 check and git's own write: an ignored file put where the move adds a path, a
 stale tracked file deleted, or the branch moved again. Git's merge has no
 option that refuses over an ignored file, and it reads a missing tracked file
-as up to date. A write that fails partway, on a full disk for one, can leave
+as up to date. A write git makes that fails partway, on a full disk for one, can leave
 some files written while their index entries still hold the old tip's: those
-read as drift in the index alone, and the next run finishes them. Staging
+read as drift in the index alone, and the next run finishes them. In a build
+of rwv that runs on `jj`, such a write is put back: every file, the index and
+HEAD stand as they did before it, and the next run makes the whole of it.
+That write holds the index from before its first file, so nothing else can
+take it in between; one that was killed is put back or finished by the next
+verb that writes there. Where git wrote part of the files, staging
 one of the files it wrote by hand before then takes part of the move, and
 the files it never wrote are held as below.
 
@@ -408,7 +413,7 @@ way, an intent-to-add entry under the stash, or an index lock a killed git
 process left, rwv prints git's own words and leaves the checkout `set back`:
 HEAD at the tip its files hold. A refusal git makes before it writes leaves
 the files as they stood; one during its write, a permission denied part way
-for one, can leave some files moved, and the restore point taken before the merge
+for one, can leave some files moved (a build that runs on `jj` moves none), and the restore point taken before the merge
 holds the edits either way. Every verb names that state. Its choices are the
 step git asks for (unstage, remove the lock, free the branch from the other
 checkout that holds it, create a deleted branch again, or clear what git
