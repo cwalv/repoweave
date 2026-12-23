@@ -153,7 +153,18 @@ refuses the same way, whatever the lock history shows, where this workspace
 recorded taking in a commit of a repo from the target and the target was
 rewritten since, so that commit is no longer on it: what the source holds below
 that commit are old copies of commits landed anew, and `rwv sync` first
-carries the work onto the rewritten target. A pin
+carries the work onto the rewritten target. It refuses the same way where the
+source took in a commit of a repo from another branch `<b>` for one run (`rwv
+sync --target <b>`) that the target lacks, and the target holds a landing of
+`<b>`: `rwv sync` first carries only the source's own commits. Where the target
+holds no landing of `<b>`, it refuses as `pin` `taken for one run`, listing
+`<b>`'s commits the source holds. A landing of `<b>` records where it landed
+for each workspace that took it in so. Where none is recorded, because `<b>`
+was abandoned or landed by a way rwv did not see, say which is true: `rwv land
+--taken-own <b>` lands what the source took in of `<b>` as the source's own
+work and lets the take go, and `rwv sync --taken-landed <b>` first carries only
+the source's own commits onto the target, keeping the rest in a restore point.
+A pin
 this clone lacks does not decide the base, and the landing contacts no remote
 for it. Where a lock commit of the target's history that the source's project
 branch does not reach holds it (a lock written since the two branches parted),
@@ -294,6 +305,7 @@ the landing.
 | `pin` | `unpinned` | in the target's workspace, or for a branch the target declares and nothing has checked out |
 | `pin` | `none` | for a member of the workspace it runs in |
 | `pin` | `off lineage` | for a repo it would move, and for one whose recorded take-in the target no longer holds |
+| `pin` | `taken for one run` | for a repo it would move into its target, which holds no landing of the take's branch |
 | `pin` | `not on declared branch` | for a receiving branch that does not reach the target's pin, a `dependency` or `reference` member's branch that does not reach the feature's pin, or a receiving branch that does not fast-forward to the pin of a member the feature adds and put back behind its checkout |
 | `pin` | `unreachable` | for a pin of the target's lock, or its upstream's as last fetched, naming `rwv fetch` |
 | `pin` | `backwards` | for a member of the workspace it runs in, before anything moves |
@@ -391,7 +403,7 @@ relock is what makes the lock it lands agree with the tips it lands.
 ## Invocation
 
 ```
-rwv land [--target <T>] [--allow-member-change <repo>]... [--history <linear|merge|ff-only>] [--retire] [--json] [-j <N>] [--project <name>]
+rwv land [--target <T>] [--allow-member-change <repo>]... [--taken-own <branch>]... [--history <linear|merge|ff-only>] [--retire] [--json] [-j <N>] [--project <name>]
 rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|text-merge|working>]
                     [--json] [--project <name>]
 ```
@@ -400,6 +412,11 @@ rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|te
 - `--allow-member-change <repo>` — let the landing change the target's entry
   for this member, or with `projects/<p>` its top-level `history`. Repeat per
   repo. With `--continue`, adds to the names the landing started with.
+- `--taken-own <branch>` — what this feature took in of `<branch>` for one run,
+  by `rwv sync --target <branch>`, is its own now, and lands as its work. Repeat
+  per branch; one this feature holds no take of is refused
+  (`inapplicable-flag`). The op record keeps it for `--continue`, and `rwv
+  abort` puts the take back.
 - `--history` — how a repo holding work its receiving branch lacks lands, for
   this run, where the target records no `history` for it: `linear`, `merge`
   or `ff-only`. A value differing from a recorded one is refused. The
