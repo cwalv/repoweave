@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[path = "../../tests/common/unchanged.rs"]
-mod unchanged;
+pub(super) mod unchanged;
 
 fn as_jj_reads(at: &Two) -> Arc<ReadonlyRepo> {
     jj_workspace(&at.home).load_at_head().block_on().unwrap()

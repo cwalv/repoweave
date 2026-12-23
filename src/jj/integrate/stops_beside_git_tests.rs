@@ -1,7 +1,10 @@
 //! A stop of the engine's beside git's own stop on the same repository.
 
 use super::tests::{git, git_out, id, key};
-use crate::jj::moved_elsewhere_tests::jj_command::{commit_at, jj, jj_workspace};
+use crate::jj::moved_elsewhere_tests::jj_command::{
+    commit_at, jj, jj_workspace, written_by_another_jj,
+};
+use crate::jj::other_versions_tests::unchanged;
 use crate::op_state::{OpId, SavepointKey};
 use crate::vcs::{
     BringTo, Checkout, Conclude, DerivedContentPolicy, Integrated, Integration, MergeOrder,
@@ -987,6 +990,43 @@ fn a_replay_git_went_on_with_goes_on_from_where_jj_ended_it() {
     let news = ["topic~1", "topic"].map(|rev| Some(id(&twins.by_jj, rev)));
     assert_eq!(rewrites.map, Vec::from_iter(olds.into_iter().zip(news)));
     assert!(rewrites.complete);
+}
+
+#[test]
+fn a_stop_git_finished_is_read_alike_by_a_verb_that_only_reads_which_writes_nothing() {
+    for newer in [false, true] {
+        for (what, stop, goes_on) in STOPS {
+            let twins = two_texts();
+            let dir = &twins.by_jj;
+            stop(&twins);
+            let stopped = twins.open().view().unwrap().stopped.unwrap();
+            put(dir, "f", "both\n");
+            git(dir, &["add", "f"]);
+            git(dir, goes_on);
+            if newer {
+                let repo = jj_workspace(dir).load_at_head().block_on().unwrap();
+                let field_14 = [14 << 3 | 2, 1, b'x'];
+                written_by_another_jj(dir, repo.view().store_view(), &field_14, &[]);
+            }
+            let read = || {
+                let store = crate::jj::JjVcs.open_store(dir).unwrap();
+                store.record(stopped.record.as_ref().unwrap()).unwrap()
+            };
+            let before = unchanged::everything(dir);
+
+            crate::engine::set_access(crate::engine::Access::Reads);
+            let by_a_read = read();
+            crate::engine::set_access(crate::engine::Access::Writes);
+
+            unchanged::assert_unchanged(&before, dir, what);
+            let done = by_a_read.as_ref().and_then(|record| record.done.as_ref());
+            let Some(Outcome::Integrated { tip, .. }) = done else {
+                panic!("{what}: {by_a_read:?}")
+            };
+            assert_eq!(*tip, id(dir, "HEAD"), "{what}");
+            assert_eq!(by_a_read, read(), "{what}");
+        }
+    }
 }
 
 #[test]
