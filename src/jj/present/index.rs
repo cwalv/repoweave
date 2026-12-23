@@ -14,11 +14,10 @@ use std::path::Path;
 pub(in crate::jj) type Entries = BTreeMap<String, (Mode, gix::ObjectId)>;
 
 pub(in crate::jj) fn open(repo: &gix::Repository) -> Result<File, VcsError> {
-    let at = repo.index_path();
-    if !at.exists() {
+    if never_written(repo) {
         return Ok(File::from_state(
             gix::index::State::new(repo.object_hash()),
-            at,
+            repo.index_path(),
         ));
     }
     let mut index = repo.open_index().or_failed("read the index")?;
@@ -55,6 +54,12 @@ fn open_out(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
     }
     index.sort_entries();
     Ok(())
+}
+
+/// Whether nothing ever filled the checkout, as after `git clone
+/// --no-checkout`: git takes no file missing from it for a deletion.
+pub(in crate::jj) fn never_written(repo: &gix::Repository) -> bool {
+    !repo.index_path().exists()
 }
 
 /// Drop the stat data that would hide an edit. An edit made as the index was

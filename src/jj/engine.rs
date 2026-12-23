@@ -493,7 +493,10 @@ impl Session {
         let name = self.name();
         let was = head::on(&self.git)?;
         let before = self.wc()?;
-        let files_at = settle.files_at.as_ref().or(was.commit()).cloned();
+        let files_at = match index::never_written(&self.git) {
+            true => None,
+            false => settle.files_at.as_ref().or(was.commit()).cloned(),
+        };
         let old_head = match &files_at {
             Some(at) => self.commit(at)?.tree(),
             None => self.repo.store().empty_merged_tree(),

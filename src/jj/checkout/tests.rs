@@ -1088,7 +1088,6 @@ impl LinkedAway {
     }
 }
 
-#[cfg(unix)]
 fn in_the_way(refused: VcsError, path: &str, case: &str) {
     let Why::EditsHeld(held) = why(refused) else {
         panic!("{case}: not held")
@@ -1297,4 +1296,39 @@ fn a_write_that_fails_is_put_back_and_leaves_the_checkout_usable() {
         assert_eq!(text(&f.seat, "dir/e").as_deref(), Some("dir/e moved\n"));
         assert_eq!(text(&f.seat, "a").as_deref(), Some("a moved\n"));
     }
+}
+
+#[test]
+fn a_clone_nothing_was_checked_out_in_gets_every_file_on_a_switch_and_loses_none_it_holds() {
+    let f = Fixture::new();
+    let tip = f.from.clone();
+    let switch = |clone: &Path| {
+        let checkout = JjVcs.open(clone).unwrap();
+        let to = BringTo::Switch {
+            branch: crate::vcs::FoundBranch::named(clone.join(".git"), "main", tip.clone().into()),
+            departure: crate::alignment::Departure::granted(),
+        };
+        let plan = checkout.plan_bring(&checkout.view().unwrap(), to).unwrap();
+        checkout.bring(plan, None)
+    };
+    let clone = |name: &str| {
+        let at = f.other.with_file_name(name);
+        let (from, to) = (f.seat.to_str().unwrap(), at.to_str().unwrap());
+        git(&f.seat, &["clone", "-q", "--no-checkout", from, to]);
+        at
+    };
+
+    let empty = clone("empty");
+    switch(&empty).unwrap();
+    assert_eq!(git(&empty, &["status", "--porcelain"]), "");
+    assert_eq!(text(&empty, "dir/e"), text(&f.seat, "dir/e"));
+
+    let holding = clone("holding");
+    put_file(&holding, "a", "mine\n");
+    in_the_way(
+        switch(&holding).unwrap_err(),
+        "a",
+        "a file of the operator's",
+    );
+    assert_eq!(text(&holding, "a").unwrap(), "mine\n");
 }

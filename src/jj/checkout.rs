@@ -10,7 +10,7 @@ use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, 
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
     BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId, CommitWhat,
-    Committed, Conflict, DiscardOutcome, EditKind, EditsOutcome, EditsPolicy, Effect, Held,
+    Committed, Conflict, DiscardOutcome, Edit, EditKind, EditsOutcome, EditsPolicy, Effect, Held,
     HeldWhy, Hold, Holder, Holds, Integrated, Integration, Interrupted, MoveWarrant, On, Outcome,
     PathStanding, Placed, Placer, RawRefName, RecordKey, RecoverHow, Recovered, RestoredBackup,
     Resumed, Spelled, Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths,
@@ -344,6 +344,7 @@ impl JjCheckout {
         start: &index::Entries,
         writes: &[String],
     ) -> Vec<Held> {
+        let had = |e: &Edit| e.kind != EditKind::Removed || start.contains_key(&e.path);
         let mut held: Vec<Held> = seen
             .edits
             .iter()
@@ -770,6 +771,11 @@ impl CheckoutOps for JjCheckout {
             _ => Err(self.refused(Why::Unsupported, seen)),
         };
         let current = matches!(seen.standing, Standing::Current { .. });
+        let repo = gix_at(&self.dir)?;
+        let files_at = match index::never_written(&repo) {
+            true => None,
+            false => seen.on.commit(),
+        };
         match &to {
             BringTo::BranchTip { .. } => self.plan_branch_tip(seen, to, on_branch?),
             BringTo::TakeFilesAsEdits => {
@@ -822,7 +828,6 @@ impl CheckoutOps for JjCheckout {
                 }
                 let target = target.clone();
                 let mut plan = self.planned(seen, to, Some(tip), &target)?;
-                let repo = gix_at(&self.dir)?;
                 let state = index::open(&repo)?;
                 let staged = index::staged(&state);
                 let wanted = index::entries_of(&repo, &target)?;
@@ -839,14 +844,13 @@ impl CheckoutOps for JjCheckout {
                 Ok(plan)
             }
             BringTo::Switch { branch, .. } => {
-                let repo = gix_at(&self.dir)?;
                 let tip = head::tip(&repo, &format!("{}{}", head::HEADS, branch.name()))?;
                 let target = tip.unwrap_or_else(|| branch.start().id().clone());
-                self.planned(seen, to, seen.on.commit(), &target)
+                self.planned(seen, to, files_at, &target)
             }
             BringTo::Detach { at, .. } => {
                 let at = at.clone();
-                self.planned(seen, to, seen.on.commit(), &at)
+                self.planned(seen, to, files_at, &at)
             }
         }
     }
