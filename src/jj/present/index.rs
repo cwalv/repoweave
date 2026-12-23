@@ -478,6 +478,15 @@ pub(in crate::jj) fn cut_off_by<'a>(top: &Path, path: &'a str) -> Option<&'a str
         })
 }
 
+/// The mode `index` has for `path`, in a conflict that of HEAD's side first, as
+/// git takes it.
+fn held_mode(index: &File, path: &str) -> Option<Mode> {
+    [Stage::Unconflicted, Stage::Ours, Stage::Base, Stage::Theirs]
+        .into_iter()
+        .find_map(|stage| index.entry_by_path_and_stage(path.into(), stage))
+        .map(|entry| entry.mode)
+}
+
 /// The blob git would store for the file at `path`, line endings converted
 /// and filters run as git's settings say.
 pub(in crate::jj) fn stored(
@@ -512,8 +521,7 @@ pub(in crate::jj) fn stored(
     let mut file = std::fs::File::open(&at).or_failed("read a file")?;
     let content = filters::Converter::beside(repo, index)?.to_git(path, &mut file)?;
     let id = repo.write_blob(content).or_failed("store a file")?.detach();
-    let entry = index.entry_by_path_and_stage(path.into(), Stage::Unconflicted);
-    let mode = modes::of_file(repo, &meta, entry.map(|entry| entry.mode));
+    let mode = modes::of_file(repo, &meta, held_mode(index, path));
     Ok(Some((mode, id)))
 }
 

@@ -8,9 +8,9 @@ use crate::alignment::Departure;
 use crate::git::git_command_in_test;
 use crate::op_state::{OpId, SavepointKey};
 use crate::vcs::{
-    BringTo, Brought, CommitId, EditKind, EditsPolicy, FoundBranch, HeldWhy, MoveWarrant,
-    ResolvedRevisionId, RestoreConsent, RestoreTarget, RestoreWhat, SavepointFiling, Vcs as _,
-    VcsError,
+    BringTo, Brought, CommitId, CommitWhat, EditKind, EditsPolicy, FoundBranch, HeldWhy,
+    MoveWarrant, ResolvedRevisionId, RestoreConsent, RestoreTarget, RestoreWhat, SavepointFiling,
+    Staging, Vcs as _, VcsError,
 };
 use jj_lib::backend::TreeValue;
 use jj_lib::repo_path::RepoPathBuf;
@@ -994,4 +994,95 @@ fn two_paths_that_may_be_one_file_are_both_deleted_where_a_directory_stands() {
     repo.write("a/mine", "mine");
     assert_eq!(repo.edited(), ["A", "a"]);
     assert_eq!((in_jj(&repo, "A"), in_jj(&repo, "a")), (None, None));
+}
+
+const TOLD_NOT_TO_ASK: [(&str, &str); 2] = [("core.fileMode", "false"), ("core.symlinks", "false")];
+
+fn drop_the_bit(repo: &Repo, path: &str) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::Permissions::from_mode(0o644);
+        std::fs::set_permissions(repo.dir.join(path), mode).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = (repo, path);
+}
+
+#[test]
+fn a_commit_of_an_edited_script_and_link_keeps_the_modes_the_disk_does_not_tell() {
+    let paths = || vec!["link".to_owned(), "run".to_owned()];
+    for (what, added) in [
+        (CommitWhat::AllEdits, false),
+        (CommitWhat::Paths(paths()), true),
+    ] {
+        let repo = Repo::configured(
+            &TOLD_NOT_TO_ASK,
+            &[&[("keep", "k"), ("link", "->keep"), ("run", "x:1")]],
+        );
+        let link = repo.dir.join("link");
+        assert!(link.symlink_metadata().unwrap().is_file());
+        repo.is_clean(0);
+        repo.write("link", "run");
+        repo.write("run", "2");
+        drop_the_bit(&repo, "run");
+        assert_eq!(repo.edited(), ["link", "run"]);
+        let (jjs_link, jjs_run) = (in_jj(&repo, "link"), in_jj(&repo, "run"));
+        assert!(
+            matches!(jjs_link, Some(TreeValue::Symlink(_))),
+            "{jjs_link:?}"
+        );
+        let executable = matches!(
+            jjs_run,
+            Some(TreeValue::File {
+                executable: true,
+                ..
+            })
+        );
+        assert!(executable, "{jjs_run:?}");
+        let checkout = JjVcs.open(&repo.dir).unwrap();
+        if added {
+            checkout.stage(Staging::Add(&["link", "run"])).unwrap();
+        }
+        let seen = checkout.view().unwrap();
+        checkout
+            .commit(&seen, what.clone(), "edits", &[], None)
+            .unwrap();
+        let tree = git(&repo.dir, &["ls-tree", "-r", "HEAD"]);
+        let modes: Vec<_> = tree.lines().map(|line| &line[..6]).collect();
+        assert_eq!(modes, ["100644", "120000", "100755"], "{what:?}: {tree}");
+        assert_eq!(git(&repo.dir, &["show", "HEAD:link"]), "run");
+        assert_eq!(git(&repo.dir, &["show", "HEAD:run"]), "2");
+        assert_eq!(repo.status(), "");
+        assert_eq!(repo.edited(), Vec::<String>::new());
+        repo.jj_is_clean();
+    }
+}
+
+#[test]
+fn a_script_and_a_link_resolved_after_a_conflict_keep_their_modes() {
+    let repo = Repo::configured(&TOLD_NOT_TO_ASK, &[&[("link", "->1"), ("run", "x:1")]]);
+    let edited = |text: &str| {
+        repo.write("link", text);
+        repo.write("run", text);
+        git(&repo.dir, &["commit", "-q", "-a", "-m", text]);
+    };
+    git(&repo.dir, &["checkout", "-q", "-b", "theirs"]);
+    edited("theirs");
+    git(&repo.dir, &["checkout", "-q", "main"]);
+    edited("ours");
+    let merge = git_command_in_test()
+        .args(["merge", "-q", "theirs"])
+        .current_dir(&repo.dir)
+        .output()
+        .unwrap();
+    assert!(!merge.status.success());
+    repo.write("link", "both");
+    repo.write("run", "both");
+    drop_the_bit(&repo, "run");
+    let checkout = JjVcs.open(&repo.dir).unwrap();
+    checkout.stage(Staging::Add(&["link", "run"])).unwrap();
+    let staged = git(&repo.dir, &["ls-files", "-s"]);
+    let modes: Vec<_> = staged.lines().map(|line| &line[..6]).collect();
+    assert_eq!(modes, ["120000", "100755"], "{staged}");
 }

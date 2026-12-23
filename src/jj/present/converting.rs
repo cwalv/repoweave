@@ -4,12 +4,13 @@
 
 use super::filters::{self, Converter};
 use super::{index, modes};
+use crate::jj::engine::tree_value;
 use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
 use futures::stream::BoxStream;
 use futures::{AsyncRead, AsyncReadExt as _, StreamExt as _};
 use gix::bstr::BStr;
-use gix::index::entry::{Stage, Stat};
+use gix::index::entry::{Mode, Stage, Stat};
 use jj_lib::backend::{
     Backend, BackendError, BackendResult, ChangeId, Commit as CommitData, CommitId, CopyHistory,
     CopyId, CopyRecord, FileId, MergedTreeValueExt as _, RelatedCopy, SigningFn, SymlinkId, Tree,
@@ -620,6 +621,33 @@ impl LockedCopy {
         read.write_tree().block_on().or_failed("read the conflicts")
     }
 
+    /// `found`, a snapshot's tree, with each link that stands as a file: jj asks
+    /// the system whether links can be made, and git its settings.
+    fn read_links(&self, found: MergedTree) -> Result<MergedTree, VcsError> {
+        const WHAT: &str = "read a link";
+        let git = self.below.git()?;
+        if !modes::links_are_files(&git) {
+            return Ok(found);
+        }
+        let index = index::open(&git)?;
+        let links = index
+            .entries()
+            .iter()
+            .filter(|entry| entry.mode == Mode::SYMLINK && entry.stage() == Stage::Unconflicted);
+        let mut read = MergedTreeBuilder::new(found.clone());
+        for path in links.map(|entry| entry.path(&index).to_string()) {
+            let at = RepoPathBuf::from_internal_string(path.as_str()).or_failed(WHAT)?;
+            let held = found.path_value(&at).block_on().or_failed(WHAT)?;
+            if !matches!(held.as_normal(), Some(TreeValue::File { .. })) {
+                continue;
+            }
+            if let Some(link) = index::stored(&git, &index, &path)?.and_then(|f| tree_value(&f)) {
+                read.set_or_remove(at, Some(link));
+            }
+        }
+        read.write_tree().block_on().or_failed(WHAT)
+    }
+
     /// Convert the conflicted files jj has just written as git stores them.
     fn convert_conflicts(&self, conversion: &mut Conversion) -> Result<(), VcsError> {
         for path in &conversion.as_stored {
@@ -648,7 +676,8 @@ impl LockedCopy {
         let found = self.inner.snapshot(options).await;
         let conversion = below.done();
         let (found, stats) = found?;
-        let mut tree = self.read_respelled(below.in_real(&found)).map_err(other)?;
+        let tree = self.read_respelled(below.in_real(&found)).map_err(other)?;
+        let mut tree = self.read_links(tree).map_err(other)?;
         if !conversion.as_stored.is_empty() {
             tree = self.read_conflicts(conversion, tree).map_err(other)?;
         }

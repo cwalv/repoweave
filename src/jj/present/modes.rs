@@ -1,5 +1,7 @@
-//! The executable bit, which git leaves to its index where `core.fileMode` is
-//! false: the disk's bit then says nothing, and git still writes a commit's.
+//! What git leaves to its index where it is told not to ask the disk. With
+//! `core.fileMode` false the executable bit there says nothing, and git still
+//! writes a commit's. With `core.symlinks` false a link stands as a file that
+//! holds its target.
 
 use gix::index::entry::Mode;
 use std::fs::Metadata;
@@ -8,6 +10,10 @@ use std::path::Path;
 /// Whether the disk is not asked for a file's bit.
 pub(in crate::jj) fn are_ignored(repo: &gix::Repository) -> bool {
     repo.config_snapshot().boolean("core.fileMode") == Some(false)
+}
+
+pub(in crate::jj) fn links_are_files(repo: &gix::Repository) -> bool {
+    repo.config_snapshot().boolean("core.symlinks") == Some(false)
 }
 
 /// The bit of the file `meta` is of, where the disk is asked for it.
@@ -24,6 +30,9 @@ pub(in crate::jj) fn on_disk(_: &gix::Repository, _: &Metadata) -> Option<bool> 
 
 /// The mode git gives a file whose index entry holds `held`.
 pub(in crate::jj) fn of_file(repo: &gix::Repository, meta: &Metadata, held: Option<Mode>) -> Mode {
+    if held == Some(Mode::SYMLINK) && links_are_files(repo) {
+        return Mode::SYMLINK;
+    }
     match on_disk(repo, meta).unwrap_or(held == Some(Mode::FILE_EXECUTABLE)) {
         true => Mode::FILE_EXECUTABLE,
         false => Mode::FILE,
