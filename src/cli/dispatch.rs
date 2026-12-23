@@ -1172,7 +1172,9 @@ pub fn run() -> anyhow::Result<()> {
         let dir = acquire_origin_dir()?;
         return match crate::lock_driver::run(base, ours, theirs, &dir)? {
             crate::lock_driver::DriverOutcome::Merged => Ok(()),
-            crate::lock_driver::DriverOutcome::Conflicted => std::process::exit(1),
+            crate::lock_driver::DriverOutcome::Conflicted => {
+                Err(crate::exit_status::CompletedWithRemainder.into())
+            }
         };
     }
 

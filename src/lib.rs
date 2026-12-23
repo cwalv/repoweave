@@ -240,6 +240,7 @@ pub mod update;
 pub mod update_remote;
 pub mod url_remote;
 pub mod vcs;
+pub mod verbs;
 pub mod views;
 pub mod weave_moved;
 mod wire_token;

@@ -96,7 +96,7 @@ impl Arm {
             Arm::IndexPath => (Release(0, 13, 0), Release(0, 25, 0)),
             Arm::MemberKeys => (Release(0, 17, 0), Release(0, 25, 0)),
             Arm::DiscardUnrecognized => (Release(0, 27, 1), Release(0, 27, 1)),
-            Arm::LockDriver => (Release(0, 13, 0), Release(0, 25, 0)),
+            Arm::LockDriver => (Release(0, 13, 0), Release(0, 28, 1)),
             Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 26, 1)),
             Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 1)),
             Arm::StartingStateRefs => (Release(0, 5, 0), Release(0, 25, 0)),
@@ -225,9 +225,12 @@ impl Arm {
             },
             Arm::LockDriver => &ArmEntry {
                 state: "`.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's \
-                        config defines `merge.rwv-ours` for it.",
-                why: "That driver kept one side of every lock merge, so the lock lost the \
-                      other side's pins. The `rwv-lock` driver merges pins three-way.",
+                        config defines `merge.rwv-ours` for it, or defines \
+                        `merge.rwv-lock.driver` as another command than this release's.",
+                why: "The `rwv-ours` driver kept one side of every lock merge, so the lock lost \
+                      the other side's pins. The `rwv-lock` driver merges pins three-way, and a \
+                      command for it that is `rwv lock --merge-driver` alone leaves one side in \
+                      `rwv.lock`, unmarked, where git finds no `rwv` to run.",
                 effect: "Replaces the lock's line in HEAD's `.gitattributes` with `rwv.lock \
                          merge=rwv-lock`, last in the file, committing only that, and in the \
                          working file with its other edits in place; installs the `rwv-lock` \

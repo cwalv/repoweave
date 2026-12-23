@@ -770,7 +770,7 @@ fn insert_ordered(table: &mut Table, key: &Key, item: Item, canon: &Table) {
 /// The comments and blank lines at the top of `text` up to its last blank
 /// line, which are the file's header, and the rest. A comment with no blank
 /// line between it and what follows belongs to what follows.
-fn split_header(text: &str) -> (&str, &str) {
+pub(crate) fn split_header(text: &str) -> (&str, &str) {
     let (mut seen, mut end) = (0, 0);
     for line in text.split_inclusive('\n') {
         let blank = line.trim().is_empty();
@@ -785,7 +785,9 @@ fn split_header(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
-fn in_the_form_of(original: &str, mut edited: String) -> String {
+/// `edited` with the line ends, byte order mark and last line break of
+/// `original`.
+pub(crate) fn in_the_form_of(original: &str, mut edited: String) -> String {
     if !original.is_empty() && !original.ends_with('\n') && edited.ends_with('\n') {
         edited.pop();
     }

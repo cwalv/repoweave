@@ -289,6 +289,7 @@ src/project_merge.rs	(untokened:internal-invariant)	-	5
 src/project_merge.rs	(untokened:owed)	-	1
 src/project_merge.rs	edits replay differs	tests/kill_matrix/kill_matrix_test.rs	1
 src/project_merge.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	1
+src/project_merge.rs	pin unmerged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/project_merge.rs	unparseable-project mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/project_merge.rs	untracked-collision	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/pull.rs	(untokened:owed)	-	1

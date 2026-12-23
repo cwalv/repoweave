@@ -529,9 +529,17 @@ pub(crate) const RWV_MERGE_DRIVER_NAME_DESC: &str = "the rwv.lock merge driver";
 
 /// The command the driver's config names. git runs it through its shell from
 /// the repo's top directory, finding `rwv` on `PATH` as it finds git-lfs for
-/// its filters, so no absolute path is recorded to go stale and nothing in the
-/// command needs quoting; git substitutes the three temporary files itself.
-pub const RWV_MERGE_DRIVER_COMMAND: &str = "rwv lock --merge-driver %O %A %B";
+/// its filters, so no absolute path is recorded to go stale; git substitutes
+/// the three temporary files itself.
+///
+/// git takes whatever stands in `%A` for what the driver wrote, so a driver
+/// that did not run would leave this side there unmarked. `rwv` ends with 0 or
+/// [`crate::exit_status::COMPLETED_WITH_REMAINDER`] only once it has written
+/// the file; after anything else, the status of a shell that found no `rwv`
+/// included, git merges the text.
+pub const RWV_MERGE_DRIVER_COMMAND: &str = "rwv lock --merge-driver %O %A %B; s=$?; \
+     case $s in 0|3) ;; *) \
+     git merge-file -L yours -L base -L incoming %A %O %B; s=$? ;; esac; exit $s";
 
 /// The driver name a repo assigns to paths it declares derived. Nothing
 /// defines it durably: rwv's own replays define it inline as a side-pick
