@@ -971,6 +971,8 @@ fn a_carry_of_a_file_rwv_cannot_convert_is_refused_by_name_and_writes_nothing() 
     assert_eq!(f.status(), before);
     assert_eq!(text(&f.seat, "a").as_deref(), Some("a one\na two\n"));
     assert!(f.open().view().unwrap().interrupted.is_none());
+    let backups = f.open().store().view().unwrap().kept.backups;
+    assert!(backups.is_empty(), "kept before it refused: {backups:?}");
 }
 
 #[test]
