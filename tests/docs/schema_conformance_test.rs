@@ -2678,6 +2678,12 @@ fn landing_reports() -> Vec<LandingReportOutput> {
             was: id('f'),
             backup: "proj--feat/rebased-ffffffffffff".to_owned(),
         },
+        LandingReportOutput::TakenKept {
+            path: "local/remotes/app".to_owned(),
+            taken: "proj--other".to_owned(),
+            was: id('f'),
+            backup: "proj--feat/ffffffffffff".to_owned(),
+        },
         LandingReportOutput::Carried {
             path: "local/remotes/app".to_owned(),
             branch: "w2".to_owned(),

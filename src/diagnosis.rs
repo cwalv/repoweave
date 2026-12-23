@@ -6651,8 +6651,8 @@ fn spelled(form: Form, vcs: &dyn Vcs, vcs_name: &str) -> String {
                         "`rwv land` with the flags it was run with, and `{}`",
                         &line["<landing> ".len()..]
                     ),
-                    None if line.starts_with("<syncing> ") => {
-                        format!("`rwv sync {}`", &line["<syncing> ".len()..])
+                    None if line.starts_with("<syncing>") => {
+                        format!("`{}`", line.replace("<syncing>", "rwv sync"))
                     }
                     None => format!(
                         "`{}`, against the stopped operation's workspace",
