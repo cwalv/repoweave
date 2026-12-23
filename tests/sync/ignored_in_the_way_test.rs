@@ -106,9 +106,34 @@ fn a_switch_holds_for_an_ignored_file() {
 fn a_landing_holds_for_an_ignored_file_in_its_source() {
     for history in ["linear", "merge"] {
         let w = weave(history);
-        commit(&w.primary.join(APP), GENERATED);
+        let (home, app) = (w.primary.join(APP), w.seat.join(APP));
+        commit(&home, GENERATED);
         succeeded(rwv(&["lock", "--commit"], &w.primary));
-        commit(&w.seat.join(APP), "own");
+        commit(&app, "own");
+        std::fs::write(app.join(GENERATED), "mine\n").unwrap();
+        let stands = || {
+            let repos = [&home, &app].into_iter().cloned();
+            let projects = [&w.primary, &w.seat].map(|root| root.join("projects/proj"));
+            repos
+                .chain(projects)
+                .map(|dir| {
+                    let head = common::git_in(&dir, &["rev-parse", "HEAD"]);
+                    let on = common::git_in(&dir, &["symbolic-ref", "HEAD"]);
+                    (on, head, common::git_in(&dir, &["status", "--porcelain"]))
+                })
+                .collect::<Vec<_>>()
+        };
+        let before = stands();
+        let said = describe(&rwv(&["land"], &w.seat));
+        let ways_on = ["rwv land --continue", "rwv abort"];
+        for part in [&*format!("{GENERATED} (ignored)")].iter().chain(&ways_on) {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert_eq!(stands(), before, "{said}");
+        succeeded(rwv(&["abort"], &w.seat));
+        assert_eq!(stands(), before);
+        let file = std::fs::read_to_string(app.join(GENERATED));
+        assert_eq!(file.unwrap(), "mine\n");
         holds_until_moved_away(&["land"], &["land", "--continue"], &w.seat, &w.seat);
     }
 }
