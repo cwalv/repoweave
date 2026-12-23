@@ -102,7 +102,12 @@ own work is no base either.
 The other branch's lock pinned that work, and its landing brings the pin into
 the target's history, where the lineage rule would read it as a base the target
 rewrote. `Reading::own_beside` names the commits that are the branch's own, and
-`PinHistory::less` leaves them out for that member. Work stated `--taken-own`
+`PinHistory::less` leaves them out for that member. Below that work a pin still
+bounds: each landing's work keeps the tip the landing found, and what the
+branch's other takes were put on, as `Work::onto`, and a commit taken in keeps
+its base by the record's target's pins as they stood (`Take::bases`). What those
+reach is no work of the branch's, and a target that rewrites it leaves it
+behind. Work stated `--taken-own`
 stays in `Take::own` for that reason alone, until the target holds it.
 Only a repo integrated by a rebase whose own commits hold no merge is carried
 from such a base, whether or not it already contains the receiving tip. A carry

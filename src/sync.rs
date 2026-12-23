@@ -8841,11 +8841,13 @@ fn settle_takes(
             RepoKey::Project => Some(project_tip.clone()),
             member => composed.get(member).cloned(),
         };
-        let receiving = ctx.take_in.receiving.keys();
+        let receiving = ctx.take_in.receiving.iter();
         settling.gave = Some((
             target.clone(),
             receiving
-                .filter_map(|repo| Some((took_in_key(repo, project), at(repo)?)))
+                .filter_map(|(repo, found)| {
+                    Some((took_in_key(repo, project), (at(repo)?, found.tip.clone())))
+                })
                 .collect(),
         ));
     }

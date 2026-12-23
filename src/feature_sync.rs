@@ -3485,18 +3485,19 @@ fn settle_takes(
     if sync.takes_in_its_target() {
         landed = crate::one_run_take::landed_on(&takes, vcs, views, &sync.dir, source)?;
     } else {
+        let tips = take_in.upstream_tips.iter();
+        let tips = tips
+            .map(|(key, tip)| {
+                let key = crate::alignment::took_in_key(key, &sync.project);
+                (key, tip.clone())
+            })
+            .collect();
         settling.took = Some((
             sync.source_name().to_owned(),
-            take_in
-                .upstream_tips
-                .iter()
-                .map(|(key, tip)| {
-                    (
-                        crate::alignment::took_in_key(key, &sync.project),
-                        tip.clone(),
-                    )
-                })
-                .collect(),
+            crate::one_run_take::Took {
+                tips,
+                bases: bases_taken(sync, take_in, manifest)?,
+            },
         ));
     }
     settling.now = crate::one_run_take::Bounds::changed(&takes, &landed, &stated.own, |repo| {
@@ -3507,6 +3508,40 @@ fn settle_takes(
         say(output, &line);
     }
     Ok(())
+}
+
+/// The base of each member's commit a one-run `--target` took in, by the pins
+/// the history of the branch's own target holds: what the other branch holds
+/// of that target, and none of its work.
+fn bases_taken(
+    sync: &Sync<'_>,
+    take_in: &TakeInRecord,
+    manifest: &Manifest,
+) -> anyhow::Result<BTreeMap<String, CommitId>> {
+    let views = sync.views;
+    let vcs = sync.vcs.as_ref();
+    let mut bases = BTreeMap::new();
+    let target = crate::alignment::recorded_target(vcs, views, &sync.dir, &sync.branch)?;
+    let Some(target) = target else {
+        return Ok(bases);
+    };
+    let store = views.store(vcs, &sync.dir)?;
+    let Some(target) = store.resolved_tip(&crate::vcs::RawRefName::new(&target)) else {
+        return Ok(bases);
+    };
+    let pins = PinHistory::of(views, vcs, &sync.dir, target.id())?;
+    for (key, tip) in &take_in.upstream_tips {
+        let RepoKey::Member(path) = key else { continue };
+        let Some((_, dir, vcs)) = sync.repo_keyed(manifest, path.as_str()) else {
+            continue;
+        };
+        let (present, _) =
+            crate::lineage::split_present(vcs.as_ref(), views, &dir, &pins.of_member(path));
+        if let Some(base) = crate::lineage::base_of(vcs.as_ref(), views, &dir, tip, &present)? {
+            bases.insert(path.to_string(), base);
+        }
+    }
+    Ok(bases)
 }
 
 /// Where the repo a take keys as `repo` stands once the run is done.

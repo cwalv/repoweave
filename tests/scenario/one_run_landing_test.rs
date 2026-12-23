@@ -842,3 +842,111 @@ fn a_commit_the_branch_resolved_to_nothing_is_the_seats_own() {
     })
     .assert_green();
 }
+
+/// `main` puts app's `b.txt` commit back and commits `c.txt` in its place, its
+/// lock moved to that.
+fn main_drops_b() -> Vec<Step> {
+    vec![
+        Step::git(&a(), Repo::App, &["reset", "-q", "--hard", "HEAD~1"]).may_rewrite(&[Repo::App]),
+        Step::hand_commit(&a(), Repo::App, "main", &[("c.txt", "c\n")]),
+        Step::git(&a(), Repo::App, &["reset", "-q", "--hard"]),
+        Step::rwv(&a(), &["lock", "--commit"])
+            .expect(Exit::refuses(Repo::App, State::PinBackwards)),
+        moves(Step::rwv_printed(&a(), "rwv member pin local/remotes/app")),
+    ]
+}
+
+fn ws_landing_refuses_off_lineage() -> Step {
+    Step::rwv(&ww("ws"), &["land"])
+        .expect(Exit::refuses(Repo::App, State::PinOffLineage))
+        .claim(Claim::LocalStateUnchanged(ww("ws")))
+}
+
+/// Only `x` moves onto `main`, and `b.txt`, which `main` dropped, stays gone.
+fn ws_carries_only_x() -> [Step; 3] {
+    [
+        ws_syncs().claim(Claim::OutputContains("carrying its 1 own commit(s)")),
+        ws_holds_beyond_main("1"),
+        ws_x_reads("x"),
+    ]
+}
+
+/// `main` rewrote away a commit below what the seat landed into the unlanded
+/// sibling, which its lock had pinned: that commit is no work of the seat's.
+#[test]
+fn a_base_main_rewrote_below_landed_work_is_left_behind() {
+    let mut steps =
+        vec![Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds)];
+    steps.extend(main_adds("b.txt", "b\n"));
+    steps.extend([create("wx"), create("ws")]);
+    steps.extend(adds("ws", "proj--ws", "x.txt", "x\n"));
+    steps.push(ws_lands_into("proj--wx"));
+    steps.extend(main_drops_b());
+    steps.push(ws_landing_refuses_off_lineage());
+    steps.extend(ws_carries_only_x());
+    green("a one-run landing, its base rewritten on main", steps);
+}
+
+/// The same, the seat having come by the commit in the landing itself: the
+/// sibling had taken it in since, so what the seat took in of `main` is older.
+#[test]
+fn a_base_the_sibling_brought_below_landed_work_is_left_behind() {
+    let mut steps = ws_adds_x();
+    steps.extend(main_adds("b.txt", "b\n"));
+    steps.extend([
+        moves(Step::rwv(&ww("wx"), &["sync"])),
+        ws_lands_into("proj--wx"),
+    ]);
+    steps.extend(main_drops_b());
+    steps.push(ws_landing_refuses_off_lineage());
+    steps.extend(ws_carries_only_x());
+    green(
+        "a one-run landing, a base of the sibling's rewritten on main",
+        steps,
+    );
+}
+
+/// The same of a sibling taken in for one run and stated the seat's own: its
+/// work is, and what it held of `main` is not.
+#[test]
+fn a_base_main_rewrote_below_work_stated_own_is_left_behind() {
+    let mut steps = ws_adds_x();
+    steps.extend(main_adds("b.txt", "b\n"));
+    steps.extend([
+        Step::commit(&ww("wx"), Repo::App, "wx-app"),
+        moves(Step::rwv(&ww("wx"), &["sync"])),
+        moves(Step::rwv(&ww("ws"), &["sync", "--target", "proj--wx"])),
+    ]);
+    steps.extend(main_drops_b());
+    steps.extend([
+        moves(Step::rwv(&ww("ws"), &["sync", "--taken-own", "proj--wx"])),
+        ws_holds_beyond_main("2"),
+        ws_x_reads("x"),
+        moves(Step::rwv(&ww("ws"), &["land"])),
+    ]);
+    green(
+        "a one-run take stated own, its base rewritten on main",
+        steps,
+    );
+}
+
+/// The same, the work landed from there into a second sibling that held none
+/// of `main`'s commit: what the first landing found is no work there either.
+#[test]
+fn a_base_landed_along_into_a_second_sibling_is_left_behind() {
+    let mut steps = ws_adds_x();
+    steps.push(create("wy"));
+    steps.extend(main_adds("b.txt", "b\n"));
+    steps.extend([
+        moves(Step::rwv(&ww("wx"), &["sync"])),
+        ws_lands_into("proj--wx"),
+        ws_lands_into("proj--wy"),
+    ]);
+    steps.extend(main_drops_b());
+    steps.push(ws_landing_refuses_off_lineage());
+    steps.extend(ws_carries_only_x());
+    green(
+        "two one-run landings, a base of the first's rewritten on main",
+        steps,
+    );
+}

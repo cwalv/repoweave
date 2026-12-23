@@ -3703,7 +3703,9 @@ fn one_run_takes(sb: &Sandbox, at: &Place) -> String {
                     .expect("a take names a repo of the project");
                 let dir = sb.checkout(at, repo);
                 for work in works.as_array_mut().expect("a repo's works are a list") {
-                    let copies = work.as_array_mut().expect("a work is a list of commits");
+                    let copies = work["copies"]
+                        .as_array_mut()
+                        .expect("a work lists its copies");
                     copies.retain(|copy| {
                         let sha = copy.as_str().expect("a commit is a string");
                         let holding = sb.git(

@@ -41,16 +41,24 @@ pub(crate) type Tips = BTreeMap<String, CommitId>;
 /// work where it reaches one of them; one a replay later undone made is
 /// reached by none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-struct Work(BTreeSet<CommitId>);
+#[serde(deny_unknown_fields)]
+struct Work {
+    copies: BTreeSet<CommitId>,
+    /// Commits whose history is another branch's: what the work was put on.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    onto: BTreeSet<CommitId>,
+}
 
 impl Work {
-    fn at(commit: CommitId) -> Self {
-        Self(BTreeSet::from([commit]))
+    fn at(commit: CommitId, onto: BTreeSet<CommitId>) -> Self {
+        Self {
+            copies: BTreeSet::from([commit]),
+            onto,
+        }
     }
 
     fn held_by(&self, history: &dyn History, at: &CommitId) -> Result<bool, VcsError> {
-        for copy in &self.0 {
+        for copy in &self.copies {
             if reaches(history, at, copy)? {
                 return Ok(true);
             }
@@ -66,12 +74,40 @@ impl Work {
         onto: &CommitId,
     ) -> Result<Vec<&'a CommitId>, VcsError> {
         let mut bounding = Vec::new();
-        for copy in &self.0 {
+        for copy in &self.copies {
             if bounds(history, copy, head, onto)? {
                 bounding.push(copy);
             }
         }
         Ok(bounding)
+    }
+
+    /// The commits `head` holds of it that `onto` lacks, but for what it was
+    /// put on.
+    fn commits(
+        &self,
+        history: &dyn History,
+        head: &CommitId,
+        onto: &CommitId,
+    ) -> Result<Vec<CommitId>, VcsError> {
+        let to: Vec<CommitId> = self
+            .bounding(history, head, onto)?
+            .into_iter()
+            .cloned()
+            .collect();
+        if to.is_empty() {
+            return Ok(to);
+        }
+        let asked: Vec<CommitId> = self.onto.iter().cloned().collect();
+        let held = history.held(&asked)?;
+        let mut excluding = vec![onto.clone()];
+        excluding.extend(asked.into_iter().filter(|commit| held.contains(commit)));
+        let commits = history.commits(&Range {
+            to,
+            excluding,
+            ..Range::default()
+        })?;
+        Ok(commits.into_iter().map(|commit| commit.id).collect())
     }
 }
 
@@ -85,6 +121,10 @@ pub struct Take {
     /// Each repo's commit it took in: the other branch's work, up to there.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) tips: Tips,
+    /// Each repo's base of `tips`, as the lineage rule read it against the
+    /// record's target when they were taken: no work of the other branch's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bases: Tips,
     /// Each repo's work it landed: its own still, until the branch it moves
     /// onto holds it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -113,13 +153,35 @@ impl Take {
 
     /// The commits of the repo keyed `repo` the two branches share.
     fn shared<'a>(&'a self, repo: &'a str) -> impl Iterator<Item = &'a CommitId> {
-        let given = self.works(repo).iter().flat_map(|work| &work.0);
+        let given = self.works(repo).iter().flat_map(|work| &work.copies);
         self.tips.get(repo).into_iter().chain(given)
     }
 
     /// What it landed of the repo keyed `repo`.
     fn works(&self, repo: &str) -> &[Work] {
         self.given.get(repo).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The work the other branch's commit it took in of the repo keyed `repo`
+    /// holds.
+    fn taken_work(&self, repo: &str) -> Option<Work> {
+        let tip = self.tips.get(repo)?.clone();
+        Some(Work::at(
+            tip,
+            self.bases.get(repo).cloned().into_iter().collect(),
+        ))
+    }
+
+    /// The commits of the repo keyed `repo` it knows to be neither branch's
+    /// work.
+    fn known_bases<'a>(&'a self, repo: &str) -> impl Iterator<Item = &'a CommitId> {
+        let own = self.own.get(repo).into_iter().flatten();
+        let onto = self
+            .works(repo)
+            .iter()
+            .chain(own)
+            .flat_map(|work| &work.onto);
+        self.bases.get(repo).into_iter().chain(onto)
     }
 
     /// How the holding branch came by what it shares, before the other's name.
@@ -417,12 +479,23 @@ pub(crate) struct Settling {
     pub(crate) let_go: BTreeSet<String>,
     /// Each other take the run moved or spent a commit of, as it stands now.
     pub(crate) now: BTreeMap<String, Bounds>,
-    /// The branch the run took in for one run, and each repo's commit it took
-    /// in of it.
-    pub(crate) took: Option<(String, Tips)>,
-    /// The branch the run landed into for one run, and each repo's commit it
-    /// left there.
-    pub(crate) gave: Option<(String, Tips)>,
+    /// The branch the run took in for one run, and what it took in of it.
+    pub(crate) took: Option<(String, Took)>,
+    /// The branch the run landed into for one run, and what it did there.
+    pub(crate) gave: Option<(String, Gave)>,
+}
+
+/// Each repo's commit a run left on a branch it landed into for one run, with
+/// the one it found there.
+pub(crate) type Gave = BTreeMap<String, (CommitId, CommitId)>;
+
+/// What a run took in of a branch for one run.
+#[derive(Debug, Default)]
+pub(crate) struct Took {
+    /// Each repo's commit.
+    pub(crate) tips: Tips,
+    /// Each repo's base of it.
+    pub(crate) bases: Tips,
 }
 
 /// A [`Take`]'s commits.
@@ -468,8 +541,11 @@ impl Bounds {
                 own: take.own.clone(),
             };
             if own.contains(taken) {
-                let tips = std::mem::take(&mut now.tips).into_iter();
-                let tips = tips.map(|(repo, tip)| (repo, vec![Work::at(tip)]));
+                let tips = std::mem::take(&mut now.tips).into_keys();
+                let tips = tips.filter_map(|repo| {
+                    let work = take.taken_work(&repo)?;
+                    Some((repo, vec![work]))
+                });
                 for (repo, works) in tips.chain(std::mem::take(&mut now.given)) {
                     now.own.entry(repo).or_default().extend(works);
                 }
@@ -581,7 +657,7 @@ pub(crate) fn follow(
         for take in held.held.values_mut().flat_map(BTreeMap::values_mut) {
             for (repo, works) in take.given.iter_mut().chain(&mut take.own) {
                 for replay in made.get(repo).into_iter().flatten() {
-                    for Work(copies) in works.iter_mut() {
+                    for Work { copies, .. } in works.iter_mut() {
                         let images: Vec<CommitId> = copies
                             .iter()
                             .filter_map(|copy| replay.image_of(copy))
@@ -613,8 +689,8 @@ pub(crate) fn settle(
         took,
         gave,
     } = settling;
-    let took = took.filter(|(_, tips)| !tips.is_empty());
-    let gave = gave.filter(|(_, tips)| !tips.is_empty());
+    let took = took.filter(|(_, took)| !took.tips.is_empty());
+    let gave = gave.filter(|(_, landed)| !landed.is_empty());
     if let_go.is_empty() && now.is_empty() && took.is_none() && gave.is_none() {
         return Ok(());
     }
@@ -623,12 +699,13 @@ pub(crate) fn settle(
         takes.retain(|taken, _| !let_go.contains(taken));
         for (taken, Bounds { tips, given, own }) in now {
             if let Some(take) = takes.get_mut(&taken) {
+                take.bases.retain(|repo, _| tips.contains_key(repo));
                 take.tips = tips;
                 take.given = given;
                 take.own = own;
             }
         }
-        if let Some((taken, tips)) = took {
+        if let Some((taken, Took { tips, bases })) = took {
             let take = takes.entry(taken).or_default();
             for repo in tips.keys() {
                 if let Some(own) = take.own.remove(repo) {
@@ -636,18 +713,24 @@ pub(crate) fn settle(
                 }
             }
             let was = take.tips.clone();
+            for repo in tips.keys() {
+                take.bases.remove(repo);
+            }
+            take.bases.extend(bases);
             take.tips.extend(tips);
             if take.tips != was {
                 take.landed.clear();
             }
         }
-        if let Some((into, tips)) = gave {
-            let take = takes.entry(into).or_default();
-            for (repo, at) in tips {
+        if let Some((into, landed)) = gave {
+            for (repo, (at, found)) in landed {
+                let known = takes.values().flat_map(|take| take.known_bases(&repo));
+                let onto = known.cloned().chain([found]).collect();
+                let landed = Work::at(at, onto);
+                let take = takes.entry(into.clone()).or_default();
                 take.own.remove(&repo);
-                let landed = Work::at(at);
                 let works = take.given.entry(repo).or_default();
-                if !works.contains(&landed) {
+                if !works.iter().any(|work| work.copies == landed.copies) {
                     works.push(landed);
                 }
             }
@@ -681,7 +764,9 @@ pub(crate) fn put_back(
                         .flatten()
                         .collect();
                     for work in works {
-                        if let Some(now) = now.iter().find(|now| now.0.is_superset(&work.0)) {
+                        if let Some(now) =
+                            now.iter().find(|now| now.copies.is_superset(&work.copies))
+                        {
                             work.clone_from(now);
                         }
                     }
@@ -890,32 +975,21 @@ impl Reading {
     ) -> anyhow::Result<BTreeSet<CommitId>> {
         let store = views.store_handle(vcs, dir)?;
         let history = store.history();
-        let mut own = Vec::new();
+        let mut own = BTreeSet::new();
         for (into, take) in &self.takes {
-            let tip = take.tips.get(repo).cloned().map(Work::at);
-            let tip = tip.filter(|_| self.stated.own.contains(into));
+            let taken = take.taken_work(repo);
+            let taken = taken.filter(|_| self.stated.own.contains(into));
             let settled = take.own.get(repo).into_iter().flatten();
-            for work in settled.chain(&tip) {
-                own.extend(work.bounding(history, head, onto)?.into_iter().cloned());
+            for work in settled.chain(&taken) {
+                own.extend(work.commits(history, head, onto)?);
             }
             for work in take.works(repo) {
                 if self.is_own(into, work, history, onto)? {
-                    own.extend(work.bounding(history, head, onto)?.into_iter().cloned());
+                    own.extend(work.commits(history, head, onto)?);
                 }
             }
         }
-        if own.is_empty() {
-            return Ok(BTreeSet::new());
-        }
-        Ok(history
-            .commits(&Range {
-                to: own,
-                excluding: vec![onto.clone()],
-                ..Range::default()
-            })?
-            .into_iter()
-            .map(|commit| commit.id)
-            .collect())
+        Ok(own)
     }
 
     /// What they say of the repo keyed `repo`.
