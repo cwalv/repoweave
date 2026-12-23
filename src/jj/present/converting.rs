@@ -903,5 +903,5 @@ fn tell_the_index(
             entry.stat = *stat;
         }
     }
-    index::write_to(&mut state, &git.index_path())
+    index::write(git, &mut state)
 }

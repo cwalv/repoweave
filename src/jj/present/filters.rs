@@ -386,6 +386,12 @@ impl<'r> Converter<'r> {
             Ok(meta) if index::cut_off_by(top, path).is_none() => meta,
             _ => return Ok(Some(true)),
         };
+        if meta.is_symlink() && entry.mode == Mode::SYMLINK {
+            let target = std::fs::read_link(&at).or_failed(&format!("read {path}"))?;
+            return Ok(
+                (self.blob_id(target.as_os_str().as_encoded_bytes())? != entry.id).then_some(false),
+            );
+        }
         if !meta.is_file() {
             return Ok(Some(meta.is_dir()));
         }
@@ -406,9 +412,12 @@ impl<'r> Converter<'r> {
         let Ok(stored) = self.to_git(path, &mut file) else {
             return Ok(Some(false));
         };
-        let id = gix::objs::compute_hash(self.git.object_hash(), gix::objs::Kind::Blob, &stored)
-            .or_failed("name a file's content")?;
-        Ok((id != entry.id).then_some(false))
+        Ok((self.blob_id(&stored)? != entry.id).then_some(false))
+    }
+
+    fn blob_id(&self, content: &[u8]) -> Result<gix::ObjectId, VcsError> {
+        gix::objs::compute_hash(self.git.object_hash(), gix::objs::Kind::Blob, content)
+            .or_failed("name a file's content")
     }
 }
 

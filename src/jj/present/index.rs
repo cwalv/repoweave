@@ -2,6 +2,7 @@
 //! staged is lost when a checkout moves. jj-lib's own index writers are
 //! private, rebuild it from a tree, and list new files as intent-to-add.
 
+use super::filters;
 use crate::jj::{failed, oid, OrFailed};
 use crate::vcs::{CommitId, VcsError};
 use gix::bstr::{BStr, ByteSlice};
@@ -21,7 +22,6 @@ pub(in crate::jj) fn open(repo: &gix::Repository) -> Result<File, VcsError> {
         ));
     }
     let mut index = repo.open_index().or_failed("read the index")?;
-    forget_racy_stats(&mut index);
     open_out(repo, &mut index)?;
     if crate::engine::only_reads() {
         super::sparse::mark_in(repo, &mut index)?;
@@ -57,24 +57,53 @@ fn open_out(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
     Ok(())
 }
 
-/// git reads a file as old as the index again, since an edit in the same
-/// second can leave its stat data as it was. Written back later, the index
-/// would be newer than that edit and hide it.
-fn forget_racy_stats(index: &mut File) {
+/// Drop the stat data that would hide an edit. An edit made as the index was
+/// written can leave a file's stat data as its entry has it: git reads such a
+/// file while the index is no newer, and the one written next is newer.
+fn show_hidden_edits(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
+    let top = repo.workdir().expect("a checkout has files");
+    let options = repo.stat_options().or_failed("read git's settings")?;
     let read_at = index.timestamp();
-    for entry in index.entries_mut() {
-        if entry.stat.is_racy(read_at, Default::default()) {
-            entry.stat = Stat::default();
+    let as_new_as_the_index: Vec<usize> = index
+        .entries()
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.mode != Mode::COMMIT && entry.stat.is_racy(read_at, options))
+        .filter(|(_, entry)| {
+            let path = entry.path(index).to_string();
+            cut_off_by(top, &path).is_none()
+                && filters::stat_of(&top.join(&path))
+                    .is_some_and(|now| entry.stat.matches(&now, options))
+        })
+        .map(|(n, _)| n)
+        .collect();
+    if as_new_as_the_index.is_empty() {
+        return Ok(());
+    }
+    let mut converter = filters::Converter::beside(repo, index)?;
+    let mut hidden = Vec::new();
+    for n in as_new_as_the_index {
+        let entry = &index.entries()[n];
+        let edited = converter.edited(&entry.path(index).to_string(), entry);
+        if !matches!(edited, Ok(None)) {
+            hidden.push(n);
         }
     }
+    drop(converter);
+    for n in hidden {
+        index.entries_mut()[n].stat = Stat::default();
+    }
+    Ok(())
 }
 
-pub(super) fn write(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
+/// Write `index` as the checkout's own.
+pub(in crate::jj) fn write(repo: &gix::Repository, index: &mut File) -> Result<(), VcsError> {
+    index.sort_entries();
+    show_hidden_edits(repo, index)?;
     write_to(index, &repo.index_path())
 }
 
 pub(in crate::jj) fn write_to(index: &mut File, at: &Path) -> Result<(), VcsError> {
-    index.sort_entries();
     index.remove_tree();
     let lock = gix::lock::File::acquire_to_update_resource(
         at,
@@ -192,9 +221,7 @@ pub(in crate::jj) fn reset(repo: &gix::Repository, to: &Entries) -> Result<(), V
     reset_unmerged(repo, to, &BTreeMap::new())
 }
 
-/// Rebuild the index as `to`, each of `conflicts` unmerged. One write: a second
-/// would drop the stat of each file written in the same moment, and git
-/// cancels no stop over a file it takes for changed.
+/// Rebuild the index as `to`, each of `conflicts` unmerged.
 pub(in crate::jj) fn reset_unmerged(
     repo: &gix::Repository,
     to: &Entries,
@@ -460,7 +487,7 @@ pub(in crate::jj) fn stored(
         return Ok(nested.map(|id| (Mode::COMMIT, id)));
     }
     let mut file = std::fs::File::open(&at).or_failed("read a file")?;
-    let content = super::filters::Converter::beside(repo, index)?.to_git(path, &mut file)?;
+    let content = filters::Converter::beside(repo, index)?.to_git(path, &mut file)?;
     let id = repo.write_blob(content).or_failed("store a file")?.detach();
     let mode = match executable(repo, &meta) {
         true => Mode::FILE_EXECUTABLE,
@@ -594,3 +621,6 @@ pub(in crate::jj) fn files_under(top: &Path, dir: &str) -> Vec<String> {
     }
     found
 }
+
+#[cfg(test)]
+mod tests;
