@@ -1877,6 +1877,21 @@ mod tests {
         agrees(&[&f.home, &seat], &done);
     }
 
+    #[test]
+    fn a_directory_put_in_place_of_a_file_the_undo_writes_refuses() {
+        let f = Fixture::new();
+        let seat = f.checkout("seat");
+        let entry = f.advance(&seat, "seat", &f.next);
+        std::fs::remove_file(seat.join("moved")).unwrap();
+        std::fs::create_dir(seat.join("moved")).unwrap();
+        write(&seat, "moved/own", "mine\n");
+        let held = vec![Held {
+            path: "moved".to_owned(),
+            why: HeldWhy::EditedAndMoved,
+        }];
+        assert_eq!(f.refusal(&entry), Refused::EditsHeld { dir: seat, held });
+    }
+
     fn untracked_file_replaced(f: &Fixture, seat: &Path) -> Entry {
         write(seat, "added", "the user's\n");
         write(seat, "own", "before\n");

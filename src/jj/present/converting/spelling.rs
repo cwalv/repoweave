@@ -130,7 +130,10 @@ impl LockedCopy {
             let before = was.path_value(&at).block_on().or_failed("read a tree")?;
             let merged = index.entry_by_path_and_stage(path.as_str().into(), Stage::Unconflicted);
             let value = match owner == path && merged.is_some() {
-                true => index::stored(&git, &index, &path)?.and_then(|file| tree_value(&file)),
+                true => match index::stored(&git, &index, &path)? {
+                    Some(file) => tree_value(&file),
+                    None => continue,
+                },
                 false => None,
             };
             kept.push((at, value.map_or(before, Merge::normal)));

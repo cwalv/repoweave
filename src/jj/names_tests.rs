@@ -12,6 +12,9 @@ use crate::vcs::{
     ResolvedRevisionId, RestoreConsent, RestoreTarget, RestoreWhat, SavepointFiling, Vcs as _,
     VcsError,
 };
+use jj_lib::backend::TreeValue;
+use jj_lib::repo_path::RepoPathBuf;
+use pollster::FutureExt as _;
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -924,4 +927,71 @@ fn a_verb_that_only_reads_asks_the_disk_for_names_and_writes_nothing() {
         false => assert_eq!(held, ["built"]),
     }
     assert!(before == read(), "a verb that only reads wrote a file");
+}
+
+/// What jj's commit of the files holds at `path`, read anew.
+fn in_jj(repo: &Repo, path: &str) -> Option<TreeValue> {
+    let session = Session::open(&repo.dir).unwrap();
+    let at = RepoPathBuf::from_internal_string(path).unwrap();
+    let held = session.wc().unwrap().tree().path_value(&at).block_on();
+    held.unwrap().into_resolved().unwrap()
+}
+
+#[test]
+fn a_file_with_a_directory_in_its_place_is_deleted_and_the_directory_is_kept() {
+    let trees: [Tree; 3] = [
+        &[("a", "1"), ("keep", "k")],
+        &[("a", "2"), ("keep", "k")],
+        &[("keep", "k")],
+    ];
+    let holding = [None, Some("mine"), Some("own.log")];
+    for (name, inside) in ["a", "A"].into_iter().flat_map(|n| holding.map(|i| (n, i))) {
+        let case = format!("{name}/ holding {inside:?}");
+        let replaced = || {
+            let repo = Repo::new(&trees);
+            std::fs::write(repo.dir.join(".git/info/exclude"), "*.log\n").unwrap();
+            std::fs::remove_file(repo.dir.join("a")).unwrap();
+            std::fs::create_dir(repo.dir.join(name)).unwrap();
+            if let Some(file) = inside {
+                repo.write(&format!("{name}/{file}"), "mine");
+            }
+            repo
+        };
+        let repo = replaced();
+        let stands = repo.disk();
+        assert_eq!(
+            in_jj(&repo, "a"),
+            None,
+            "{case}: jj does not read the deletion"
+        );
+        assert_eq!(repo.edited(), ["a"], "{case}");
+        for n in [1, 2] {
+            let held = held(repo.advance(n));
+            assert!(held.iter().any(|(path, _)| path == "a"), "{case}: {held:?}");
+            assert!(repo.dir.join(name).is_dir(), "{case}");
+            assert_eq!(repo.disk(), stands, "{case}");
+            repo.stands_on(0);
+        }
+        for (n, edits) in [1, 2]
+            .into_iter()
+            .flat_map(|n| [(n, EditsPolicy::Carry), (n, EditsPolicy::SetAside)])
+        {
+            let repo = replaced();
+            let went = repo.refresh_with(n, edits);
+            let kept = repo.disk().iter().any(|(_, text)| text == "mine");
+            assert_eq!(kept, inside.is_some(), "{case}, to {n}: {went:?}");
+        }
+    }
+}
+
+#[test]
+fn two_paths_that_may_be_one_file_are_both_deleted_where_a_directory_stands() {
+    let repo = Repo::new(&[&[("A", "1"), ("a", "2"), ("keep", "k")]]);
+    for name in ["A", "a"] {
+        let _ = std::fs::remove_file(repo.dir.join(name));
+    }
+    std::fs::create_dir(repo.dir.join("a")).unwrap();
+    repo.write("a/mine", "mine");
+    assert_eq!(repo.edited(), ["A", "a"]);
+    assert_eq!((in_jj(&repo, "A"), in_jj(&repo, "a")), (None, None));
 }

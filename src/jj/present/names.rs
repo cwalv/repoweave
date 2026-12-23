@@ -126,13 +126,18 @@ impl<'a> Names<'a> {
         sharing
     }
 
-    /// The tracked path the file at `path` is; of a directory, one it holds.
+    /// The tracked path the file at `path` is; of a directory, one it holds,
+    /// unless it is a repository, which git tracks as one.
     pub(in crate::jj) fn owner(&self, path: &str) -> Option<&'a str> {
         let at = self.disk.spelled(path)?;
-        if let Some(exact) = self.tracked.get(at.as_str()) {
-            return Some(exact);
+        let stands = self.disk.top.join(&at);
+        let is_dir = stands.symlink_metadata().ok()?.is_dir();
+        if !is_dir || stands.join(".git").symlink_metadata().is_ok() {
+            if let Some(exact) = self.tracked.get(at.as_str()) {
+                return Some(exact);
+            }
         }
-        match self.disk.top.join(&at).symlink_metadata().ok()?.is_dir() {
+        match is_dir {
             true => index::files_under(self.disk.top, &at)
                 .iter()
                 .find_map(|file| self.owner(file)),
