@@ -86,7 +86,7 @@ fn caught_up(weave: &Weave) {
         "the checkout holds its branch's tip"
     );
     assert_eq!(
-        std::fs::read_to_string(weave.server.join("b.txt")).unwrap(),
+        common::read_normalized(weave.server.join("b.txt")),
         "three\n"
     );
 }
