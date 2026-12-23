@@ -3,7 +3,7 @@
 
 use super::change::{NotWritten, StoreChange};
 use super::engine::{Session, Settle};
-use super::hold::{self, Hold};
+use super::hold::Hold;
 use super::present::head::{self, RefMove};
 use super::write::Said;
 use super::{gix_at, jj_vcs, pending};
@@ -214,6 +214,7 @@ impl Fixture {
 
 /// Fail where `run` is not done in a minute, as one that waits for itself never
 /// is.
+#[cfg(unix)]
 pub(super) fn in_time<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
     let (done, ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || done.send(run()));
@@ -225,6 +226,7 @@ pub(super) fn in_time<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'stati
 /// A shell command that has this test, run again, write to the store at `dir`
 /// and leave in `out` what came of it. The first process to come to it runs it
 /// and no other does: what it starts may run the hook or filter it stands in.
+#[cfg(unix)]
 fn writing_rwv(test: &str, dir: &Path, out: &Path) -> String {
     let part = serde_json::json!({"dir": dir, "out": out}).to_string();
     let exe = std::env::current_exe().unwrap();
@@ -236,6 +238,7 @@ fn writing_rwv(test: &str, dir: &Path, out: &Path) -> String {
     )
 }
 
+#[cfg(unix)]
 fn write_as_a_program(part: &serde_json::Value) {
     let dir = Path::new(part["dir"].as_str().unwrap());
     let said = match Session::open(dir) {
@@ -245,6 +248,7 @@ fn write_as_a_program(part: &serde_json::Value) {
     std::fs::write(part["out"].as_str().unwrap(), said).unwrap();
 }
 
+#[cfg(unix)]
 fn assert_refused_by_its_caller(out: &Path, dir: &Path) {
     let said = std::fs::read_to_string(out).expect("the program ran");
     assert!(said.contains(&std::process::id().to_string()), "{said}");
@@ -283,7 +287,7 @@ fn an_rwv_a_filter_starts_under_the_locks_refuses_and_the_write_is_done() {
             drop(hold);
         });
         assert_refused_by_its_caller(&out, &f.dir);
-        assert!(hold::told().is_none(), "nothing is held");
+        assert!(super::hold::told().is_none(), "nothing is held");
         f.advance().unwrap();
         assert_eq!(id(&f.dir, "HEAD"), f.next);
     }

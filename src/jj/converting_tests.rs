@@ -571,6 +571,11 @@ impl Opening {
     }
 }
 
+fn note_of(repo: &Repo) -> PathBuf {
+    let git = super::gix_at(&repo.dir).unwrap();
+    git.common_dir().join("rwv-store-writing")
+}
+
 #[cfg(feature = "test-pause")]
 #[test]
 fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
@@ -578,7 +583,7 @@ fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
         return;
     }
     for point in [
-        "repair-file-staged",
+        "repair-file-converted",
         "repair-file-replaced",
         "repair-index-told",
     ] {
@@ -588,7 +593,7 @@ fn a_repair_killed_at_any_point_is_finished_by_the_next_open() {
         assert_eq!(repo.git_status(), "", "{point}");
         let name = "a_repair_killed_at_any_point_is_finished_by_the_next_open";
         Opening::held_at(point, &repo, name).kill();
-        let note = repo.dir.join(".git/rwv-store-writing");
+        let note = note_of(&repo);
         assert!(note.exists(), "{point}");
         assert_eq!(
             repo.read("f.lfs").starts_with(b"pointer "),
@@ -626,7 +631,7 @@ fn a_repair_whose_filter_or_write_fails_changes_nothing_and_is_made_by_the_next_
         assert!(Session::open(&repo.dir).is_err(), "{fails_at}");
 
         assert!(stands() == before, "{fails_at} left something written");
-        assert!(!repo.dir.join(".git/rwv-store-writing").exists());
+        assert!(!note_of(&repo).exists());
         if fails_at == "filter" {
             repo.break_the_filter(false);
         }

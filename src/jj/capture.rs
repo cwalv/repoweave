@@ -71,7 +71,7 @@ pub(crate) enum Leave {
 pub(crate) struct Changed {
     pub(crate) path: String,
     #[cfg_attr(
-        not(test),
+        not(all(test, unix)),
         expect(dead_code, reason = "for the verbs that read the log")
     )]
     pub(crate) what: &'static str,

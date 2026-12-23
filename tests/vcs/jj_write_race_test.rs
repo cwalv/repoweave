@@ -10,7 +10,9 @@ use jj_lib::repo::{MutableRepo, Repo as _};
 use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 pub(super) const APP: &str = "github/acme/app";
 const LANDED: [&str; 3] = ["a.txt", "dir/b.txt", "z.txt"];
