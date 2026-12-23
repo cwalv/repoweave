@@ -303,6 +303,25 @@ pub(in crate::jj) fn set_local(common_dir: &Path, key: &str, value: &str) -> Res
     })
 }
 
+/// Add `value` to the values `section.name` holds in the store's own
+/// configuration file, unless it holds it already.
+pub(in crate::jj) fn add_local(
+    common_dir: &std::path::Path,
+    section: &str,
+    name: &str,
+    value: &str,
+) -> Result<(), VcsError> {
+    change_local(common_dir, |file| {
+        let held = file.raw_values_by(section, None, name).unwrap_or_default();
+        if held.iter().any(|v| v.as_slice() == value.as_bytes()) {
+            return Ok(());
+        }
+        file.section_mut_or_create_new(section, None)
+            .and_then(|mut s| s.push(name, Some(value.into())).map(drop))
+            .map_err(|e| failed(format!("add to {section}.{name}"), e))
+    })
+}
+
 fn change_local(
     common_dir: &Path,
     change: impl FnOnce(&mut gix::config::File) -> Result<(), VcsError>,

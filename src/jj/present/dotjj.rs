@@ -16,8 +16,8 @@ pub(in crate::jj) fn hide(checkout: &Path) -> Result<(), VcsError> {
 /// jj-lib writes `refs/jj/keep/*` and cannot be told another name: git is
 /// told to leave them out of decorations and of what a fetch offers.
 pub(in crate::jj) fn hide_keep_refs(common_dir: &Path) -> Result<(), VcsError> {
-    for key in ["log.excludeDecoration", "transfer.hideRefs"] {
-        super::config::set_local(common_dir, key, "refs/jj/keep")?;
+    for (section, name) in [("log", "excludeDecoration"), ("transfer", "hideRefs")] {
+        super::config::add_local(common_dir, section, name, "refs/jj/keep")?;
     }
     Ok(())
 }

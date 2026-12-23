@@ -1,7 +1,7 @@
 //! One jj session on a checkout: jj's state brought up to what git did since,
 //! one transaction, and the checkout brought to what the transaction made.
 
-use super::present::{config, dotjj, head, index, merges, sparse};
+use super::present::{config, dotjj, head, index, sparse};
 use super::records::Stored;
 use super::{failed, gix_at, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
@@ -517,56 +517,10 @@ impl Session {
             ),
             Some(files) => {
                 let (merged, conflicts) = split(&self.git, &files.tree(), self.repo.as_ref())?;
-                self.write_conflict_text(files, &conflicts)?;
                 index::reset(&self.git, &merged)?;
                 index::mark_unmerged(&self.git, &conflicts)
             }
         }
-    }
-
-    /// Rewrite each file jj left conflict markers in as git writes it, where
-    /// the conflict has two sides; more sides keep jj's text, which
-    /// shows every side.
-    fn write_conflict_text(
-        &self,
-        files: &Commit,
-        conflicts: &std::collections::BTreeMap<String, index::Stages>,
-    ) -> Result<(), VcsError> {
-        let two_sided: std::collections::BTreeSet<String> = {
-            use futures::StreamExt as _;
-            let mut found = std::collections::BTreeSet::new();
-            let tree = files.tree();
-            let mut entries = tree.entries();
-            while let Some((path, value)) = entries.next().block_on() {
-                let value = value.or_failed("read a merged tree")?;
-                if !value.is_resolved() && value.simplify().as_slice().len() == 3 {
-                    found.insert(path.as_internal_file_string().to_owned());
-                }
-            }
-            found
-        };
-        let subject = files.description().lines().next().unwrap_or_default();
-        let top = self.git.workdir().expect("a checkout has files");
-        for (path, stages) in conflicts.iter().filter(|(p, _)| two_sided.contains(*p)) {
-            let regular = |s: &Option<(gix::index::entry::Mode, gix::ObjectId)>| {
-                s.is_none_or(|(mode, _)| {
-                    mode == gix::index::entry::Mode::FILE
-                        || mode == gix::index::entry::Mode::FILE_EXECUTABLE
-                })
-            };
-            let [base, ours, theirs] = stages;
-            if !(regular(base) && regular(ours) && regular(theirs)) {
-                continue;
-            }
-            let Some(text) = merges::conflict_text(&self.git, path, *stages, subject)? else {
-                continue;
-            };
-            let at = top.join(path);
-            if at.is_file() {
-                std::fs::write(&at, text).or_failed("write a conflicted file")?;
-            }
-        }
-        Ok(())
     }
 
     /// The files the move adds that something git does not track stands in
@@ -1032,7 +986,7 @@ fn outside_the_sparse_set_as_was(
     if outside.is_empty() {
         return Ok(tree);
     }
-    let mut builder = MergedTreeBuilder::new(tree.clone());
+    let mut builder = MergedTreeBuilder::new(tree);
     for path in outside {
         let Ok(path) = RepoPathBuf::from_internal_string(path.as_str()) else {
             continue;
@@ -1042,9 +996,9 @@ fn outside_the_sparse_set_as_was(
             .path_value(&path)
             .block_on()
             .or_failed("read a tree")?;
-        if builder.set_or_remove_merge(path, was).is_err() {
-            return Ok(tree);
-        }
+        builder
+            .set_or_remove_merge(path, was)
+            .or_failed("snapshot the files")?;
     }
     builder
         .write_tree()
@@ -1172,20 +1126,7 @@ mod tests {
             .check_out(session.repo.op_id().clone(), None, &conflicted)
             .block_on()
             .unwrap();
-        let (_, conflicts) =
-            split(&session.git, &conflicted.tree(), session.repo.as_ref()).unwrap();
-        session
-            .write_conflict_text(&conflicted, &conflicts)
-            .unwrap();
         std::fs::read_to_string(dir.join("f")).unwrap()
-    }
-
-    #[test]
-    fn a_conflict_of_two_sides_is_written_as_git_writes_it() {
-        let text = conflicted_file_of(&["a", "b"]);
-        assert!(text.starts_with("<<<<<<< HEAD\n"), "{text}");
-        assert!(text.contains(">>>>>>> the incoming subject\n"), "{text}");
-        assert!(!text.contains("|||||||"), "{text}");
     }
 
     #[test]
@@ -1196,6 +1137,29 @@ mod tests {
                 text.lines().any(|l| l.ends_with(side) || l == side),
                 "{side}: {text}"
             );
+        }
+    }
+
+    #[test]
+    fn a_users_own_hide_refs_and_exclusions_stay_beside_the_keep_refs() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path();
+        git(dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("f"), "base\n").unwrap();
+        git(dir, &["add", "f"]);
+        git(dir, &["commit", "-q", "-m", "base"]);
+        git(dir, &["config", "transfer.hideRefs", "refs/mine"]);
+        git(dir, &["config", "log.excludeDecoration", "refs/theirs"]);
+
+        Session::open(dir).unwrap();
+        dotjj::hide_keep_refs(dir.join(".git").as_path()).unwrap();
+
+        for (key, own) in [
+            ("transfer.hideRefs", "refs/mine"),
+            ("log.excludeDecoration", "refs/theirs"),
+        ] {
+            let held = git(dir, &["config", "--get-all", key]);
+            assert_eq!(held.lines().collect::<Vec<_>>(), [own, "refs/jj/keep"]);
         }
     }
 
