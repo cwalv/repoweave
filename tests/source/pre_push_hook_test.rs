@@ -167,6 +167,10 @@ fn fixture_repo() -> tempfile::TempDir {
         &repo_root().join("scripts/ci-local.sh"),
         &root.join("scripts/ci-local.sh"),
     );
+    common::copy_executable(
+        &repo_root().join("scripts/stage-env.sh"),
+        &root.join("scripts/stage-env.sh"),
+    );
     write_executable(
         &root.join("scripts/nextest-pinned.sh"),
         "#!/bin/sh\nexit 0\n",

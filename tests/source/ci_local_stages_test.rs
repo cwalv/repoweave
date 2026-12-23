@@ -841,6 +841,10 @@ fn ci_local_beside_a_stub_wine_script() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(&scripts).unwrap();
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
+    common::copy_executable(
+        &repo_root().join("scripts/stage-env.sh"),
+        &scripts.join("stage-env.sh"),
+    );
     common::write_executable(&scripts.join("nextest-pinned.sh"), STUB_NEXTEST_PINNED);
     let wine = scripts.join("windows-wine.sh");
     common::write_executable(
@@ -1667,6 +1671,10 @@ fn ci_local_beside_a_stub_floor_script() -> (tempfile::TempDir, PathBuf) {
     std::fs::create_dir_all(&bin).unwrap();
     let ci_local = scripts.join("ci-local.sh");
     common::copy_executable(&ci_local_sh(), &ci_local);
+    common::copy_executable(
+        &repo_root().join("scripts/stage-env.sh"),
+        &scripts.join("stage-env.sh"),
+    );
     for (path, body) in [
         (
             scripts.join("nextest-pinned.sh"),
