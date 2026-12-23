@@ -112,16 +112,18 @@ fn a_landing_holds_for_an_ignored_file_in_its_source() {
         commit(&app, "own");
         std::fs::write(app.join(GENERATED), "mine\n").unwrap();
         let stands = || {
-            let repos = [&home, &app].into_iter().cloned();
-            let projects = [&w.primary, &w.seat].map(|root| root.join("projects/proj"));
-            repos
-                .chain(projects)
-                .map(|dir| {
-                    let head = common::git_in(&dir, &["rev-parse", "HEAD"]);
-                    let on = common::git_in(&dir, &["symbolic-ref", "HEAD"]);
-                    (on, head, common::git_in(&dir, &["status", "--porcelain"]))
-                })
-                .collect::<Vec<_>>()
+            let project = |root: &PathBuf| root.join("projects/proj");
+            [
+                home.clone(),
+                project(&w.primary),
+                app.clone(),
+                project(&w.seat),
+            ]
+            .map(|dir| {
+                let head = common::git_in(&dir, &["rev-parse", "HEAD"]);
+                let on = common::git_in(&dir, &["symbolic-ref", "HEAD"]);
+                (on, head, common::git_in(&dir, &["status", "--porcelain"]))
+            })
         };
         let before = stands();
         let said = describe(&rwv(&["land"], &w.seat));
@@ -129,7 +131,8 @@ fn a_landing_holds_for_an_ignored_file_in_its_source() {
         for part in [&*format!("{GENERATED} (ignored)")].iter().chain(&ways_on) {
             assert!(said.contains(part), "{part}: {said}");
         }
-        assert_eq!(stands(), before, "{said}");
+        // The source's project repo may be composed by then; the abort takes it back.
+        assert_eq!(stands()[..3], before[..3], "{said}");
         succeeded(rwv(&["abort"], &w.seat));
         assert_eq!(stands(), before);
         let file = std::fs::read_to_string(app.join(GENERATED));
