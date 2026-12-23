@@ -1,0 +1,144 @@
+//! Spike rwv-tjg8q: the VCS seam on jj-lib. Commits, trees, merges and branch
+//! moves are jj operations; what makes a member read as plain git to a git
+//! user is below `present`. `status`, `lock`, `land` and `abort` run on it;
+//! every other verb runs on the git backend.
+
+mod checkout;
+mod engine;
+mod history;
+mod integrate;
+mod present;
+mod project;
+mod records;
+mod restore;
+mod store;
+
+use crate::vcs::{
+    Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
+    ToolReadiness, Vcs, VcsError,
+};
+use std::path::Path;
+use std::sync::OnceLock;
+
+static CHOSEN: OnceLock<()> = OnceLock::new();
+
+/// The verbs this backend runs, chosen once where the command line is parsed.
+pub(crate) fn choose() {
+    let _ = CHOSEN.set(());
+}
+
+pub(crate) fn chosen() -> bool {
+    CHOSEN.get().is_some()
+}
+
+#[derive(Debug)]
+pub(crate) struct JjVcs;
+
+pub(crate) fn jj_vcs() -> Box<dyn Vcs> {
+    Box::new(JjVcs)
+}
+
+/// What a method this spike left out answers, so a test that reaches it names
+/// it.
+pub(super) fn not_built(what: &str) -> VcsError {
+    VcsError::Failed {
+        what: format!("not built in the jj spike: {what}"),
+        detail: String::new(),
+        ran: false,
+    }
+}
+
+pub(super) fn failed(what: impl std::fmt::Display, why: impl std::fmt::Display) -> VcsError {
+    VcsError::Failed {
+        what: what.to_string(),
+        detail: format!("{why:#}"),
+        ran: true,
+    }
+}
+
+pub(super) trait OrFailed<T> {
+    fn or_failed(self, what: &str) -> Result<T, VcsError>;
+}
+
+impl<T, E: Into<anyhow::Error>> OrFailed<T> for Result<T, E> {
+    fn or_failed(self, what: &str) -> Result<T, VcsError> {
+        self.map_err(|e| failed(what, format!("{:#}", e.into())))
+    }
+}
+
+pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
+    gix::open(dir).map_err(|e| {
+        VcsError::unreadable(dir.to_path_buf(), format!("{:#}", anyhow::Error::from(e)))
+    })
+}
+
+pub(super) fn oid(id: &CommitId) -> gix::ObjectId {
+    gix::ObjectId::from_hex(id.as_str().as_bytes()).expect("a commit id is a full object name")
+}
+
+pub(super) fn commit_id(id: impl AsRef<gix::oid>) -> CommitId {
+    CommitId::parse(&id.as_ref().to_hex().to_string()).expect("an object name is a commit id")
+}
+
+impl Vcs for JjVcs {
+    fn identity(&self) -> &Identity {
+        static IDENTITY: OnceLock<Identity> = OnceLock::new();
+        IDENTITY.get_or_init(|| Identity {
+            name: "jj",
+            minimum_release: String::new(),
+            readiness: ToolReadiness::Ready,
+            updates_replace_files: cfg!(target_os = "linux"),
+        })
+    }
+
+    fn open(&self, dir: &Path) -> Result<Checkout, VcsError> {
+        checkout::open(dir)
+    }
+
+    fn open_store(&self, at: &Path) -> Result<Store, VcsError> {
+        store::open(at)
+    }
+
+    fn project_store(&self) -> Option<&dyn ProjectStore> {
+        Some(self)
+    }
+
+    fn init_repo(&self, _dest: &Path) -> Result<(), VcsError> {
+        Err(not_built("Vcs::init_repo"))
+    }
+
+    fn init_bare_repo(&self, _dest: &Path) -> Result<(), VcsError> {
+        Err(not_built("Vcs::init_bare_repo"))
+    }
+
+    fn clone_repo(
+        &self,
+        _url: &crate::registry::CloneUrl,
+        _dest: &Path,
+        _checkout: crate::vcs::CloneCheckout,
+    ) -> Result<crate::vcs::RemoteHandle, VcsError> {
+        Err(not_built("Vcs::clone_repo"))
+    }
+
+    fn has_commit_identity(&self, at: CommitIn<'_>) -> Result<bool, VcsError> {
+        match at {
+            CommitIn::Repo(dir) => Ok(present::config::identity(&gix_at(dir)?).is_some()),
+            CommitIn::NewRepo => Err(not_built("Vcs::has_commit_identity outside a repo")),
+        }
+    }
+
+    fn advice(&self, action: &Action) -> Option<Spelling> {
+        crate::git::shared::GitVcs.advice(action)
+    }
+}
+
+/// Whether `at` holds a checkout of its own, or why it does not read as one.
+fn not_opened(at: &Path) -> VcsError {
+    match at.join(".git").symlink_metadata() {
+        Ok(_) => VcsError::unreadable(at.to_path_buf(), "its .git names no repository"),
+        Err(_) => VcsError::Open {
+            repo: at.to_path_buf(),
+            failure: OpenFailure::NotACheckout,
+        },
+    }
+}

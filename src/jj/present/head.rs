@@ -1,0 +1,248 @@
+//! HEAD attached to a branch, refs moved by compare-and-swap, and the reflog
+//! entries git users and `@{-1}` read. `jj_lib::git::export_refs` detaches the
+//! HEAD of every worktree standing on a branch it moves, so branches are moved
+//! here and jj is told they already moved.
+
+use crate::jj::{commit_id, failed, gix_at, oid, OrFailed};
+use crate::vcs::{CommitId, On, RawRefName, VcsError, Why};
+use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+use gix::refs::{FullName, Target};
+use std::io::Write;
+use std::path::Path;
+
+pub(in crate::jj) const HEADS: &str = "refs/heads/";
+
+/// One ref moved from where it was read: `from` `None` where it must not
+/// exist, `to` `None` where it goes.
+#[derive(Debug, Clone)]
+pub(in crate::jj) struct RefMove {
+    pub(in crate::jj) name: String,
+    pub(in crate::jj) from: Option<CommitId>,
+    pub(in crate::jj) to: Option<CommitId>,
+}
+
+impl RefMove {
+    pub(in crate::jj) fn branch(
+        name: &RawRefName,
+        from: Option<&CommitId>,
+        to: Option<&CommitId>,
+    ) -> Self {
+        Self {
+            name: format!("{HEADS}{name}"),
+            from: from.cloned(),
+            to: to.cloned(),
+        }
+    }
+}
+
+fn full_name(name: &str) -> Result<FullName, VcsError> {
+    FullName::try_from(name).map_err(|e| failed(format!("read the ref name {name}"), e))
+}
+
+fn edit(m: &RefMove, name: &str, deref: bool, message: &str) -> Result<RefEdit, VcsError> {
+    let expected = match &m.from {
+        Some(from) => PreviousValue::MustExistAndMatch(Target::Object(oid(from))),
+        None => PreviousValue::MustNotExist,
+    };
+    Ok(RefEdit {
+        change: match &m.to {
+            Some(to) => Change::Update {
+                log: LogChange {
+                    mode: RefLog::AndReference,
+                    force_create_reflog: false,
+                    message: message.into(),
+                },
+                expected,
+                new: Target::Object(oid(to)),
+            },
+            None => Change::Delete {
+                expected,
+                log: RefLog::AndReference,
+            },
+        },
+        name: full_name(name)?,
+        deref,
+    })
+}
+
+/// Move `moves` all or none. A move of the branch the checkout at `dir` is on
+/// goes through its HEAD, so HEAD's own log records it.
+pub(in crate::jj) fn move_refs(
+    dir: &Path,
+    moves: &[RefMove],
+    message: &str,
+) -> Result<(), VcsError> {
+    let repo = with_committer(gix_at(dir)?);
+    let on = symbolic(&head_text(repo.git_dir())?).map(|b| format!("{HEADS}{b}"));
+    let edits = moves
+        .iter()
+        .filter(|m| m.from != m.to)
+        .map(|m| match on.as_ref() == Some(&m.name) && m.to.is_some() {
+            true => edit(m, "HEAD", true, message),
+            false => edit(m, &m.name, false, message),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if edits.is_empty() {
+        return Ok(());
+    }
+    repo.edit_references(edits).map(drop).map_err(|e| {
+        let moved = moves
+            .iter()
+            .any(|m| tip(&repo, &m.name).ok().flatten() != m.from);
+        match moved {
+            true => VcsError::refused(dir, Why::Moved),
+            false => failed("move a ref", anyhow::Error::from(e)),
+        }
+    })
+}
+
+fn with_committer(mut repo: gix::Repository) -> gix::Repository {
+    let _ = repo.committer_or_set_generic_fallback();
+    repo
+}
+
+/// The commit `name` names, through a tag.
+pub(in crate::jj) fn tip(repo: &gix::Repository, name: &str) -> Result<Option<CommitId>, VcsError> {
+    let Some(mut found) = repo.try_find_reference(name).or_failed("read a ref")? else {
+        return Ok(None);
+    };
+    Ok(found
+        .peel_to_id()
+        .ok()
+        .and_then(|id| CommitId::parse(&id.to_hex().to_string()).ok()))
+}
+
+pub(in crate::jj) fn head_text(git_dir: &Path) -> Result<String, VcsError> {
+    let head = git_dir.join("HEAD");
+    std::fs::read_to_string(&head)
+        .map(|text| text.trim().to_owned())
+        .map_err(|e| VcsError::io(format!("failed to read {}", head.display()), e))
+}
+
+pub(in crate::jj) fn symbolic(head: &str) -> Option<RawRefName> {
+    head.strip_prefix("ref:")?
+        .trim()
+        .strip_prefix(HEADS)
+        .map(RawRefName::new)
+}
+
+pub(in crate::jj) fn on(repo: &gix::Repository) -> Result<On, VcsError> {
+    let text = head_text(repo.git_dir())?;
+    if let Some(name) = symbolic(&text) {
+        let tip = tip(repo, &format!("{HEADS}{name}"))?;
+        return Ok(On::Branch { name, tip });
+    }
+    let at = repo.head_id().or_failed("read HEAD")?;
+    Ok(On::Detached {
+        at: commit_id(at.detach()),
+    })
+}
+
+/// Point HEAD at `to` without moving a branch, with the log entry git's own
+/// checkout writes.
+pub(in crate::jj) fn attach(
+    repo: &gix::Repository,
+    was: &On,
+    to: &On,
+    message: Option<&str>,
+) -> Result<(), VcsError> {
+    if was.branch() == to.branch() && was.commit() == to.commit() && message.is_none() {
+        return Ok(());
+    }
+    let spelled = |on: &On| match on {
+        On::Branch { name, .. } => name.to_string(),
+        On::Detached { at } => at.to_string(),
+    };
+    let text = match to {
+        On::Branch { name, .. } => format!("ref: {HEADS}{name}\n"),
+        On::Detached { at } => format!("{at}\n"),
+    };
+    let git_dir = repo.git_dir();
+    let mut lock = gix::lock::File::acquire_to_update_resource(
+        git_dir.join("HEAD"),
+        gix::lock::acquire::Fail::Immediately,
+        None,
+        0,
+    )
+    .or_failed("lock HEAD")?;
+    lock.write_all(text.as_bytes()).or_failed("write HEAD")?;
+    lock.commit()
+        .map_err(|e| failed("write HEAD", e.error))?;
+    let message = message.map_or_else(
+        || {
+            format!(
+                "checkout: moving from {} to {}",
+                spelled(was),
+                spelled(to)
+            )
+        },
+        str::to_owned,
+    );
+    log_head(repo, was.commit(), to.commit(), &message)
+}
+
+/// Append an entry to HEAD's own log, unless logging is off.
+pub(in crate::jj) fn log_head(
+    repo: &gix::Repository,
+    from: Option<&CommitId>,
+    to: Option<&CommitId>,
+    message: &str,
+) -> Result<(), VcsError> {
+    if repo.config_snapshot().boolean("core.logAllRefUpdates") == Some(false) {
+        return Ok(());
+    }
+    let null = gix::ObjectId::null(repo.object_hash()).to_hex().to_string();
+    let spelled = |id: Option<&CommitId>| id.map_or(null.clone(), |id| id.to_string());
+    let who = super::config::signature(repo);
+    let line = format!(
+        "{} {} {} <{}> {}\t{message}\n",
+        spelled(from),
+        spelled(to),
+        who.name,
+        who.email,
+        who.raw_time(),
+    );
+    let log = repo.git_dir().join("logs").join("HEAD");
+    std::fs::create_dir_all(log.parent().expect("logs/HEAD has a parent"))
+        .or_failed("make the logs directory")?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .and_then(|mut f| f.write_all(line.as_bytes()))
+        .or_failed("log HEAD's move")
+}
+
+fn log_lines(git_dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(git_dir.join("logs").join("HEAD"))
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The commit the checkout's files were last brought to, by HEAD's log: every
+/// move made in the checkout appends to it and a move of its branch made
+/// elsewhere does not.
+pub(in crate::jj) fn last_brought_to(git_dir: &Path) -> Option<CommitId> {
+    log_lines(git_dir)
+        .iter()
+        .rev()
+        .filter_map(|line| CommitId::parse(line.split(' ').nth(1)?).ok())
+        .find(|id| !id.as_str().bytes().all(|b| b == b'0'))
+}
+
+/// The branch the checkout last switched away from, as `@{-1}` reads it.
+pub(in crate::jj) fn left(git_dir: &Path) -> Option<RawRefName> {
+    log_lines(git_dir)
+        .iter()
+        .rev()
+        .find_map(|line| {
+            let (from, _) = line
+                .split_once('\t')?
+                .1
+                .strip_prefix("checkout: moving from ")?
+                .split_once(" to ")?;
+            Some(from.to_owned())
+        })
+        .filter(|from| CommitId::parse(from).is_err())
+        .map(RawRefName::new)
+}

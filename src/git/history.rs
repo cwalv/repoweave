@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::sync::{Mutex, PoisonError};
 
-const COPIED_FROM: &str = "(cherry picked from commit ";
+pub(crate) const COPIED_FROM: &str = "(cherry picked from commit ";
 
 #[derive(Debug, Default)]
 struct Memo {

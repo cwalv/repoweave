@@ -1,4 +1,4 @@
-pub(super) const DEFAULT_SIZE: usize = 7;
+pub(crate) const DEFAULT_SIZE: usize = 7;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum At {
@@ -25,7 +25,7 @@ fn marker(line: &str, size: usize) -> Option<char> {
 /// then from the other's; `None` where it holds no region, or a marker out
 /// of place. With `based`, the conflict style writes a base section in every
 /// region; without, a line that reads as its marker is the file's own.
-pub(super) fn halves(text: &str, size: usize, based: bool) -> Option<[String; 2]> {
+pub(crate) fn halves(text: &str, size: usize, based: bool) -> Option<[String; 2]> {
     let mut halves = [String::new(), String::new()];
     let mut at = At::Outside;
     let mut regions = 0;

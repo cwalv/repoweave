@@ -53,6 +53,61 @@ mod view;
 mod whole_state;
 
 use argv::{Argv, GitArg, GitCommand, NotUtf8};
+
+/// What the jj backend takes from this one: names of refs, config keys and
+/// files that both must spell alike, and parsers of text. None of it runs git,
+/// except the last group, which is the network's.
+#[cfg(feature = "jj-engine")]
+pub(crate) mod shared {
+    pub(crate) use super::backup::{name_for as backup_name_for, slot as backup_slot};
+    pub(crate) use super::conflict_markers::{halves, DEFAULT_SIZE};
+    pub(crate) use super::rwv_ref::{RwvRef, EARLIER_PRE_ABORT_PREFIX, ROOT as RWV_REF_ROOT};
+    pub(crate) use super::store_view::{savepoint_entry, split_remote};
+    pub(crate) use super::{
+        declare_lock_driver_in, is_transient_tag, url_remote, with_trailers,
+        with_trailers_replaced, GitVcs, ATTRIBUTES_FILE, DERIVED_CONTENT_DRIVER_NAME,
+        PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY,
+        RWV_MERGE_DRIVER_NAME, SUPERSEDED_LOCK_DRIVERS,
+    };
+    pub(crate) const COPIED_FROM: &str = super::history::COPIED_FROM;
+
+    pub(crate) fn backup_named(name: &str, tip: crate::vcs::CommitId) -> crate::vcs::Backup {
+        GitVcs::backup_named(name, tip)
+    }
+
+    pub(crate) fn savepoint_ref(
+        key: &crate::op_state::SavepointKey,
+        on: Option<&crate::vcs::RawRefName>,
+    ) -> String {
+        match on {
+            Some(branch) => super::SavedCheckout::On(branch.clone()).ref_name(key),
+            None => super::SavedCheckout::Detached.ref_name(key),
+        }
+    }
+
+    pub(crate) fn branch_savepoint_ref(
+        key: &crate::op_state::SavepointKey,
+        branch: &crate::vcs::RawRefName,
+    ) -> String {
+        super::ref_savepoint_ref(key, branch)
+    }
+
+    pub(crate) fn fetch_pruning(
+        run_in: &std::path::Path,
+        only: Option<&[crate::vcs::RemoteHandle]>,
+        superseded: crate::vcs::Superseded,
+    ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), crate::vcs::VcsError> {
+        GitVcs::fetch_pruning(run_in, only, superseded)
+    }
+
+    pub(crate) fn publish_records(
+        run_in: &std::path::Path,
+        remote: &crate::vcs::RemoteHandle,
+        commit: &crate::vcs::CommitId,
+    ) -> Result<crate::vcs::RecordsPublish, crate::vcs::VcsError> {
+        GitVcs::publish_records_commit(run_in, remote, commit)
+    }
+}
 use rwv_ref::RwvRef;
 use scratch::Scratch;
 
@@ -215,15 +270,15 @@ macro_rules! in_both_languages {
 /// resolves the role it plays.
 const GIT_FIRST_REMOTE_NAME: &str = "origin";
 
-const ATTRIBUTES_FILE: &str = ".gitattributes";
+pub(crate) const ATTRIBUTES_FILE: &str = ".gitattributes";
 
 /// The local-config key recording the project repo's url remote.
-const PROJECT_URL_REMOTE_KEY: &str = "rwv.url-remote";
+pub(crate) const PROJECT_URL_REMOTE_KEY: &str = "rwv.url-remote";
 
 /// `out`, which git printed for `args`, as the commit id it must be.
 /// `message` with each annotation appended as a trailer, in a paragraph of
 /// its own so git reads them as the message's trailer block.
-fn with_trailers(message: &str, annotations: &[Annotation]) -> String {
+pub(crate) fn with_trailers(message: &str, annotations: &[Annotation]) -> String {
     if annotations.is_empty() {
         return message.to_owned();
     }
@@ -240,7 +295,7 @@ fn with_trailers(message: &str, annotations: &[Annotation]) -> String {
 /// its trailer block, the key matched without regard to case as git reads
 /// trailers. The annotations close the trailer block, or open one where the
 /// message has none; every other line is kept as it was.
-fn with_trailers_replaced(message: &[u8], key: &str, annotations: &[Annotation]) -> Vec<u8> {
+pub(crate) fn with_trailers_replaced(message: &[u8], key: &str, annotations: &[Annotation]) -> Vec<u8> {
     let blank = |line: &[u8]| line.iter().all(u8::is_ascii_whitespace);
     let continues = |line: &[u8]| line.first().is_some_and(|b| *b == b' ' || *b == b'\t');
     let token = |line: &[u8]| -> Option<Vec<u8>> {
@@ -412,7 +467,7 @@ const DERIVED_CONTENT_DRIVER_CONFIG_KEY: &str = "merge.rwv-ours.driver";
 
 /// Driver names earlier releases assigned to the lock. A lock line naming one
 /// is migrated, never honored: each kept one side of every lock merge.
-const SUPERSEDED_LOCK_DRIVERS: [&str; 1] = [DERIVED_CONTENT_DRIVER_NAME];
+pub(crate) const SUPERSEDED_LOCK_DRIVERS: [&str; 1] = [DERIVED_CONTENT_DRIVER_NAME];
 
 /// The config earlier releases planted in a project repo for the first of
 /// those names.
@@ -440,7 +495,7 @@ pub(crate) fn is_superseded_lock_attribute(line: &str) -> bool {
 /// `text` with every lock line dropped and the current one last, where no
 /// other line of the file can outrank it; `None` when it already is the only
 /// one and last.
-fn declare_lock_driver_in(text: Option<&str>) -> Option<String> {
+pub(crate) fn declare_lock_driver_in(text: Option<&str>) -> Option<String> {
     let existing = text.unwrap_or("");
     let current = lock_attribute_line(RWV_MERGE_DRIVER_NAME);
     let is_lock_line = |line: &str| is_superseded_lock_attribute(line) || line.trim() == current;
@@ -656,7 +711,7 @@ fn merging_heads(repo: &Path) -> Option<(CommitId, CommitId)> {
 /// Private to this module: outside it the git backend is reachable only as a
 /// [`Vcs`] handle from [`git_vcs`], so no call site can name
 /// a backend it could not be handed a different one of.
-struct GitVcs;
+pub(crate) struct GitVcs;
 
 // ---------------------------------------------------------------------------
 // On-disk layout
@@ -2499,7 +2554,7 @@ struct FetchedRefs {
     tags: BTreeMap<String, String>,
 }
 
-fn is_transient_tag(tag: &str) -> bool {
+pub(crate) fn is_transient_tag(tag: &str) -> bool {
     let tag = tag.strip_prefix("refs/").unwrap_or(tag);
     RwvRef::ALL
         .iter()
@@ -9364,7 +9419,7 @@ fn yours_and_incoming_stages(git: &GitVcs, checkout: &Path) -> Result<[&'static 
     })
 }
 
-fn url_remote(seen: &crate::vcs::StoreView, url: &CloneUrl) -> UrlRemote {
+pub(crate) fn url_remote(seen: &crate::vcs::StoreView, url: &CloneUrl) -> UrlRemote {
     let recorded = seen.recorded_urls();
     for r in &recorded {
         if let RecordedRemote::Url(have) = RecordedRemote::read(r.url.clone()) {

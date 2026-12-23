@@ -932,7 +932,7 @@ impl BranchSettings {
 
 /// The remote and branch of a remote-tracking ref below `refs/remotes/`. A
 /// remote's name may hold a `/`, so the longest remote that prefixes it wins.
-pub(super) fn split_remote<'a>(
+pub(crate) fn split_remote<'a>(
     tracked: &'a str,
     remotes: &'a [String],
 ) -> Option<(&'a str, &'a str)> {
@@ -955,7 +955,7 @@ fn op_record_key(below: &str) -> Option<crate::vcs::RecordKey> {
     })
 }
 
-fn savepoint_entry(below: &str, tip: CommitId) -> Option<(SavepointKey, SavepointEntry)> {
+pub(crate) fn savepoint_entry(below: &str, tip: CommitId) -> Option<(SavepointKey, SavepointEntry)> {
     let (key, rest) = below.split_once('/')?;
     let saved = Saved::parse(rest)?;
     let entry = match saved {

@@ -1,0 +1,162 @@
+//! Git's settings where a jj-lib caller has to carry them over itself: who
+//! commits, line endings, and what jj cannot honour and so must refuse.
+
+use crate::jj::failed;
+use crate::vcs::VcsError;
+
+/// Who a commit or a log entry is made by, and when.
+#[derive(Debug, Clone)]
+pub(in crate::jj) struct Who {
+    pub(in crate::jj) name: String,
+    pub(in crate::jj) email: String,
+    pub(in crate::jj) seconds: i64,
+    pub(in crate::jj) offset_minutes: i32,
+}
+
+impl Who {
+    pub(in crate::jj) fn raw_time(&self) -> String {
+        let sign = if self.offset_minutes < 0 { '-' } else { '+' };
+        let m = self.offset_minutes.abs();
+        format!("{} {sign}{:02}{:02}", self.seconds, m / 60, m % 60)
+    }
+}
+
+fn who(of: gix::actor::SignatureRef<'_>) -> Option<Who> {
+    let time = of.time().ok()?;
+    Some(Who {
+        name: of.name.to_string(),
+        email: of.email.to_string(),
+        seconds: time.seconds,
+        offset_minutes: time.offset / 60,
+    })
+}
+
+/// The committer git's settings and environment name; `None` where they name
+/// none.
+pub(in crate::jj) fn identity(repo: &gix::Repository) -> Option<Who> {
+    who(repo.committer()?.ok()?)
+}
+
+pub(in crate::jj) fn author(repo: &gix::Repository) -> Option<Who> {
+    who(repo.author()?.ok()?)
+}
+
+/// [`identity`], or rwv's own name for a log entry nobody's name is owed.
+pub(in crate::jj) fn signature(repo: &gix::Repository) -> Who {
+    identity(repo).unwrap_or_else(|| {
+        let now = gix::date::Time::now_local_or_utc();
+        Who {
+            name: "rwv".to_owned(),
+            email: "rwv@localhost".to_owned(),
+            seconds: now.seconds,
+            offset_minutes: now.offset / 60,
+        }
+    })
+}
+
+/// jj's one line-ending setting, from git's `core.autocrlf`.
+pub(in crate::jj) fn eol_conversion(repo: &gix::Repository) -> &'static str {
+    let config = repo.config_snapshot();
+    match config.string("core.autocrlf").as_deref() {
+        Some(v) if v.eq_ignore_ascii_case(b"input") => "input",
+        Some(_) if config.boolean("core.autocrlf") == Some(true) => "input-output",
+        _ => "none",
+    }
+}
+
+/// Refuse a write of files jj would write otherwise than git does: a path a
+/// filter converts, or one an attribute gives line endings of its own.
+pub(in crate::jj) fn refuse_unhonoured_attributes(
+    repo: &gix::Repository,
+    index: &gix::index::State,
+    paths: &[String],
+) -> Result<(), VcsError> {
+    let mut stack = repo
+        .attributes_only(
+            index,
+            gix::worktree::stack::state::attributes::Source::IdMappingThenWorktree,
+        )
+        .map_err(|e| failed("read attributes", anyhow::Error::from(e)))?;
+    let mut found = stack.selected_attribute_matches(["filter", "text", "eol", "working-tree-encoding"]);
+    for path in paths {
+        let at = stack
+            .at_entry(path.as_str(), None)
+            .map_err(|e| failed("read attributes", e))?;
+        if !at.matching_attributes(&mut found) {
+            continue;
+        }
+        if let Some(set) = found
+            .iter_selected()
+            .find(|m| honoured_by_jj(m.assignment).is_none())
+        {
+            return Err(failed(
+                format!("write {path}"),
+                format!(
+                    "its attribute {} is one jj does not apply",
+                    set.assignment.name.as_str()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn honoured_by_jj(set: gix::attrs::AssignmentRef<'_>) -> Option<()> {
+    use gix::attrs::StateRef;
+    match (set.name.as_str(), set.state) {
+        (_, StateRef::Unspecified) => Some(()),
+        ("text", StateRef::Unset | StateRef::Value(_)) => Some(()),
+        ("text", StateRef::Set) => Some(()),
+        ("filter", StateRef::Unset) => Some(()),
+        _ => None,
+    }
+}
+
+/// Drop the settings git keeps for a branch that is gone, from the store's
+/// own configuration file.
+pub(in crate::jj) fn drop_branch_section(
+    common_dir: &std::path::Path,
+    branch: &str,
+) -> Result<(), VcsError> {
+    change_local(common_dir, |file| {
+        while file
+            .remove_section("branch", Some(branch.into()))
+            .is_some()
+        {}
+        Ok(())
+    })
+}
+
+/// Set `key` in the store's own configuration file.
+pub(in crate::jj) fn set_local(
+    common_dir: &std::path::Path,
+    key: &str,
+    value: &str,
+) -> Result<(), VcsError> {
+    change_local(common_dir, |file| {
+        file.set_raw_value(key, value)
+            .map(drop)
+            .map_err(|e| failed(format!("set {key}"), e))
+    })
+}
+
+fn change_local(
+    common_dir: &std::path::Path,
+    change: impl FnOnce(&mut gix::config::File) -> Result<(), VcsError>,
+) -> Result<(), VcsError> {
+    let at = common_dir.join("config");
+    let before = std::fs::read(&at).map_err(|e| VcsError::io("failed to read config", e))?;
+    let mut file = gix::config::File::from_bytes_no_includes(
+        &before,
+        gix::config::file::Metadata::from(gix::config::Source::Local),
+        Default::default(),
+    )
+    .map_err(|e| failed("read config", e))?;
+    change(&mut file)?;
+    let after = file.to_bstring();
+    if *after == *before {
+        return Ok(());
+    }
+    crate::durable_file::replace(&at, &after)
+        .map_err(|e| failed("write config", format!("{e:#}")))
+}

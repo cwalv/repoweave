@@ -1,0 +1,911 @@
+//! One checkout: read through git's own files, moved through jj.
+
+use super::engine::{Session, Settle};
+use super::integrate::{self, At, Fresh};
+use super::present::head::RefMove;
+use super::present::{config, head, hooks, index, status, stops};
+use super::{gix_at, not_built, records, OrFailed};
+use crate::vcs::{
+    Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness,
+    BringPlan, BringTo, Brought, Busy, BusyBy, Checkout, CheckoutOps, CheckoutView, CommitId,
+    CommitWhat, Committed, Conflict, DiscardOutcome, EditKind, EditsOutcome, EditsPolicy, Effect,
+    Held, HeldWhy, Holder, Holds, Integrated, Integration, MoveWarrant, On, Outcome, PathStanding,
+    Placed, Placer, RawRefName, RecordKey, RecoverHow, Recovered, RestoredBackup, Resumed, Spelled,
+    Staging, Standing, Stopped, StoppedKind, Store, TrackedFile, UncomparedPaths, Unknown,
+    VcsError, Why,
+};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug)]
+struct JjCheckout {
+    dir: PathBuf,
+    private_dir: PathBuf,
+    pointer: Option<String>,
+    store: Store,
+    is_home: bool,
+}
+
+fn pointer(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join(".git")).ok()
+}
+
+pub(super) fn open(dir: &Path) -> Result<Checkout, VcsError> {
+    if dir.join(".git").symlink_metadata().is_err() {
+        return Err(super::not_opened(dir));
+    }
+    let repo = gix_at(dir)?;
+    if repo.workdir().is_none() {
+        return Err(super::not_opened(dir));
+    }
+    let private_dir = repo.git_dir().to_path_buf();
+    let is_home = private_dir == repo.common_dir();
+    Ok(std::sync::Arc::new(JjCheckout {
+        dir: dir.to_path_buf(),
+        private_dir,
+        pointer: pointer(dir),
+        store: super::store::of(&repo)?,
+        is_home,
+    }))
+}
+
+fn busy(git_dir: &Path) -> Option<Busy> {
+    let mark = git_dir.join("index.lock");
+    let meta = mark.symlink_metadata().ok()?;
+    Some(Busy {
+        by: BusyBy::VcsMark,
+        since: meta.modified().ok(),
+        mark: Some(mark),
+    })
+}
+
+fn recorded_elsewhere(repo: &gix::Repository, dir: &Path) -> Option<PathBuf> {
+    if repo.git_dir() == repo.common_dir() {
+        return None;
+    }
+    let recorded = std::fs::read_to_string(repo.git_dir().join("gitdir")).ok()?;
+    let recorded = repo.git_dir().join(recorded.trim()).parent()?.to_path_buf();
+    let same = crate::path_spelling::CanonicalPath::of(&recorded).same_directory(dir);
+    (!same).then_some(recorded)
+}
+
+pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
+    let repo = gix_at(dir)?;
+    let git_dir = repo.git_dir();
+    let on = head::on(&repo)?;
+    let stop = stops::read(git_dir)?;
+    let replaying = stop.as_ref().is_some_and(|s| s.kind == StoppedKind::Replay);
+    let mut edits = status::edits(&repo, on.commit(), replaying)?;
+    let stopped = stop.map(|stop| {
+        let ours = integrate::read_state(git_dir).filter(|state| state.is(&stop));
+        Stopped {
+            kind: stop.kind,
+            label: stop.label.to_owned(),
+            moves_when_done: stop.moves,
+            record: ours.map(|state| state.key),
+            hold: None,
+            cut_short: false,
+            at: stop.at,
+            vcs_said: String::new(),
+        }
+    });
+    if stopped.is_some() {
+        status::marker_lines(&repo, on.commit(), &mut edits)?;
+    }
+    let standing = standing(&repo, &on, &edits)?;
+    let behind = match &standing {
+        Standing::Behind { files_at } => {
+            Some(path_standings(&repo, files_at, on.commit(), &edits).map_err(|e| format!("{e:#}")))
+        }
+        _ => None,
+    };
+    Ok(CheckoutView {
+        standing,
+        edits,
+        stopped,
+        interrupted: None,
+        busy: busy(git_dir),
+        behind,
+        left: head::left(git_dir),
+        recorded_elsewhere: recorded_elsewhere(&repo, dir),
+        unanchored: Vec::new(),
+        on,
+    })
+}
+
+fn standing(
+    repo: &gix::Repository,
+    on: &On,
+    edits: &[crate::vcs::Edit],
+) -> Result<Standing, VcsError> {
+    let Some(at) = on.commit() else {
+        return Ok(Standing::Current { recorded: true });
+    };
+    Ok(match head::last_brought_to(repo.git_dir()) {
+        Some(files_at) if files_at == *at => Standing::Current { recorded: true },
+        Some(files_at) => match index::open(repo)?.entries().is_empty() {
+            true => Standing::Current { recorded: true },
+            false => Standing::Behind { files_at },
+        },
+        None if edits.iter().all(|e| e.kind == EditKind::Untracked) => {
+            Standing::Current { recorded: false }
+        }
+        None => Standing::Unknown(
+            match repo.config_snapshot().boolean("core.logAllRefUpdates") {
+                Some(false) => Unknown::RecordingOff,
+                _ => Unknown::RecordLost,
+            },
+        ),
+    })
+}
+
+/// Each path the move from `files_at` to `head` changed, or that differs from
+/// `head`, against both.
+fn path_standings(
+    repo: &gix::Repository,
+    files_at: &CommitId,
+    head: Option<&CommitId>,
+    edits: &[crate::vcs::Edit],
+) -> Result<Vec<PathStanding>, VcsError> {
+    let at_head = match head {
+        Some(head) => index::entries_of(repo, head)?,
+        None => index::Entries::new(),
+    };
+    let left = index::entries_of(repo, files_at)?;
+    let state = index::open(repo)?;
+    let staged = index::staged(&state);
+    let moved = index::differing(&left, &at_head);
+    let mut paths: std::collections::BTreeSet<String> = moved.iter().cloned().collect();
+    paths.extend(
+        edits
+            .iter()
+            .filter(|e| !matches!(e.kind, EditKind::Untracked | EditKind::NotCompared(_)))
+            .map(|e| e.path.clone()),
+    );
+    let top = repo.workdir().expect("a checkout has files");
+    paths
+        .into_iter()
+        .map(|path| {
+            let holds = |entry: Option<&(gix::index::entry::Mode, gix::ObjectId)>| {
+                if entry == at_head.get(&path) {
+                    Holds::Head
+                } else if entry == left.get(&path) {
+                    Holds::LeftTip
+                } else {
+                    Holds::Other
+                }
+            };
+            let file = index::stored(repo, &state, &path)?;
+            Ok(PathStanding {
+                moved: moved.contains(&path),
+                index: holds(staged.get(&path)),
+                file: holds(file.as_ref()),
+                compared: staged.contains_key(&path)
+                    || top.join(&path).symlink_metadata().is_err(),
+                path,
+            })
+        })
+        .collect()
+}
+
+impl JjCheckout {
+    fn at(&self) -> Result<At<'_>, VcsError> {
+        Ok(At {
+            dir: &self.dir,
+            private_dir: self.private_dir()?,
+            common_dir: self.store.shared_dir(),
+        })
+    }
+
+    fn refused(&self, why: Why, seen: &CheckoutView) -> VcsError {
+        VcsError::Refused {
+            repo: self.dir.clone(),
+            refusal: Box::new(crate::vcs::Refusal {
+                why,
+                now: Some(crate::vcs::Now::Checkout(Box::new(seen.clone()))),
+                effect: None,
+            }),
+        }
+    }
+
+    /// Each edit or untracked file standing on a path `writes` names.
+    fn blocking(
+        &self,
+        seen: &CheckoutView,
+        start: &index::Entries,
+        writes: &[String],
+    ) -> Vec<Held> {
+        let mut held: Vec<Held> = seen
+            .edits
+            .iter()
+            .filter(|e| writes.contains(&e.path) && e.kind != EditKind::Untracked)
+            .map(|e| Held {
+                path: e.path.clone(),
+                why: match e.kind {
+                    EditKind::Unresolved(_) => HeldWhy::Unresolved,
+                    EditKind::NotCompared(_) => HeldWhy::NotCompared,
+                    _ => HeldWhy::EditedAndMoved,
+                },
+            })
+            .collect();
+        for path in writes.iter().filter(|p| !start.contains_key(*p)) {
+            let parts: Vec<&str> = path.split('/').collect();
+            let occupied = (1..=parts.len()).any(|n| {
+                let at = parts[..n].join("/");
+                match self.dir.join(&at).symlink_metadata() {
+                    Err(_) => false,
+                    Ok(_) if n == parts.len() => true,
+                    Ok(meta) => !meta.is_dir() && !(start.contains_key(&at) && writes.contains(&at)),
+                }
+            });
+            if occupied {
+                held.push(Held {
+                    path: path.clone(),
+                    why: HeldWhy::InTheWay,
+                });
+            }
+        }
+        held.sort_by(|a, b| a.path.cmp(&b.path));
+        held.dedup_by(|a, b| a.path == b.path);
+        held
+    }
+
+    fn planned(
+        &self,
+        seen: &CheckoutView,
+        to: BringTo,
+        from: Option<&CommitId>,
+        target: &CommitId,
+    ) -> Result<BringPlan, VcsError> {
+        let repo = gix_at(&self.dir)?;
+        let start = match from {
+            Some(from) => index::entries_of(&repo, from)?,
+            None => index::Entries::new(),
+        };
+        let writes = index::differing(&start, &index::entries_of(&repo, target)?);
+        let held = self.blocking(seen, &start, &writes);
+        Ok(BringPlan {
+            seen: seen.clone(),
+            to,
+            from: from.cloned(),
+            target: Some(target.clone()),
+            set_back: None,
+            writes,
+            held,
+        })
+    }
+
+    fn plan_branch_tip(
+        &self,
+        seen: &CheckoutView,
+        to: BringTo,
+        tip: &CommitId,
+    ) -> Result<BringPlan, VcsError> {
+        let files_at = match &seen.standing {
+            Standing::Current { .. } => {
+                return Ok(BringPlan {
+                    seen: seen.clone(),
+                    to,
+                    from: Some(tip.clone()),
+                    target: Some(tip.clone()),
+                    set_back: None,
+                    writes: Vec::new(),
+                    held: Vec::new(),
+                })
+            }
+            Standing::Unknown(why) => return Err(self.refused(Why::StandingUnknown(*why), seen)),
+            Standing::Behind { files_at } => files_at,
+        };
+        if !self.store.history().is_ancestor(files_at, tip)? {
+            return Err(self.refused(
+                Why::Rewritten {
+                    files_at: files_at.clone(),
+                    tip: tip.clone(),
+                },
+                seen,
+            ));
+        }
+        let standings = seen.path_standings(true)?;
+        let taken_in_part = standings.iter().any(|s| s.moved && s.index == Holds::Head);
+        let mut writes = Vec::new();
+        let mut held = Vec::new();
+        for s in standings {
+            if !s.moved || (s.index, s.file) == (Holds::Head, Holds::Head) {
+                continue;
+            }
+            let why = match (s.index, s.file) {
+                (Holds::LeftTip, Holds::Head) => None,
+                (Holds::LeftTip, Holds::LeftTip) if taken_in_part => Some(HeldWhy::TakenInPart),
+                (Holds::LeftTip, Holds::LeftTip) => None,
+                _ if !s.compared => Some(HeldWhy::InTheWay),
+                _ => Some(HeldWhy::EditedAndMoved),
+            };
+            match why {
+                None => writes.push(s.path),
+                Some(why) => held.push(Held { path: s.path, why }),
+            }
+        }
+        Ok(BringPlan {
+            seen: seen.clone(),
+            to,
+            from: Some(files_at.clone()),
+            target: Some(tip.clone()),
+            set_back: None,
+            writes,
+            held,
+        })
+    }
+
+    fn effect(&self, before: &On, after: &On) -> Effect {
+        let mut effects = Vec::new();
+        if let (On::Branch { name, tip: from }, On::Branch { name: now, tip: to }) = (before, after)
+        {
+            if name == now && from != to {
+                effects.push(Effect::Branch {
+                    name: name.clone(),
+                    from: from.clone(),
+                    to: to.clone(),
+                });
+            }
+        }
+        if before.branch() != after.branch() {
+            effects.push(Effect::Holds {
+                dir: self.dir.clone(),
+                branch: after.branch().cloned(),
+            });
+        }
+        Effect::Many(effects)
+    }
+
+    fn brought(
+        &self,
+        plan: &BringPlan,
+        key: Option<&RecordKey>,
+        settle: Settle,
+        born: Option<Effect>,
+    ) -> Result<Brought, VcsError> {
+        let target = plan.target.clone().expect("a planned move has a target");
+        if !plan.held.is_empty() {
+            return Err(self.refused(Why::EditsHeld(plan.held.clone()), &plan.seen));
+        }
+        let now = self.view()?;
+        if now.on != plan.seen.on || now.standing != plan.seen.standing || now.stopped.is_some() {
+            return Err(self.refused(Why::Moved, &now));
+        }
+        let mut session = Session::open(&self.dir)?;
+        let repo = gix_at(&self.dir)?;
+        let state = index::open(&repo)?;
+        config::refuse_unhonoured_attributes(&repo, &state, &plan.writes)?;
+        let tx = session.transaction();
+        let what = match &plan.to {
+            BringTo::BranchTip { .. } => "rwv: bring the files to the branch",
+            BringTo::Advance { .. } => "rwv: advance",
+            BringTo::Switch { .. } => "rwv: switch",
+            BringTo::Detach { .. } => "rwv: detach",
+            BringTo::Rewritten { .. } => "rwv: rewritten",
+            BringTo::TakeFilesAsEdits => "rwv: take the files as edits",
+        };
+        session.settle(tx, what, settle)?;
+        if let Some(key) = key {
+            records::write_record(
+                self.store.shared_dir(),
+                key,
+                &Outcome::Brought {
+                    stands_on: target,
+                    wrote: plan.writes.clone(),
+                    edits: EditsOutcome::None,
+                },
+            )?;
+        }
+        let view = self.view()?;
+        let mut effects = vec![self.effect(&plan.seen.on, &view.on)];
+        effects.extend(born);
+        Ok(Brought {
+            view,
+            effect: Effect::Many(effects),
+            wrote: plan.writes.clone(),
+            edits: EditsOutcome::None,
+        })
+    }
+
+    fn commit_onto(
+        &self,
+        seen: &CheckoutView,
+        what: &CommitWhat,
+        message: String,
+        key: Option<&RecordKey>,
+    ) -> Result<Committed, VcsError> {
+        let On::Branch { name, tip: parent } = &seen.on else {
+            return Err(self.refused(Why::Moved, seen));
+        };
+        let at_tip = matches!(seen.standing, Standing::Current { .. });
+        if !at_tip || gix_at(&self.dir).and_then(|r| head::on(&r))? != seen.on {
+            return Err(self.refused(Why::Moved, &self.view()?));
+        }
+        let repo = gix_at(&self.dir)?;
+        let state = index::open(&repo)?;
+        let staged = index::staged(&state);
+        let mut entries = match parent {
+            Some(parent) => index::entries_of(&repo, parent)?,
+            None => index::Entries::new(),
+        };
+        let take = |entries: &mut index::Entries, path: &str, entry: Option<_>| match entry {
+            Some(entry) => {
+                entries.insert(path.to_owned(), entry);
+            }
+            None => {
+                entries.remove(path);
+            }
+        };
+        match what {
+            CommitWhat::Paths(paths) => {
+                for path in paths {
+                    take(&mut entries, path, staged.get(path).copied());
+                }
+            }
+            CommitWhat::AllEdits => {
+                entries = staged;
+                for path in seen.tracked_paths() {
+                    take(&mut entries, &path, index::stored(&repo, &state, &path)?);
+                }
+            }
+            CommitWhat::Composed => unreachable!("a composed result is concluded before this"),
+        }
+        let scratch = repo.git_dir().join("rwv-jj-commit-index");
+        let tree = index::write_tree(&repo, &entries)?;
+        let mut of_commit = match entries.is_empty() {
+            true => index::open(&repo)?,
+            false => repo.index_from_tree(&tree).or_failed("read a tree")?,
+        };
+        index::write_to(&mut of_commit, &scratch)?;
+        let message = hooks::before_commit(&repo, &self.dir, &scratch, &message);
+        let hooked = index::staged(&of_commit_after(&scratch)?);
+        let message = match message {
+            Ok(message) => message,
+            Err(refused) => {
+                let _ = std::fs::remove_file(&scratch);
+                return Err(refused);
+            }
+        };
+        let tree = index::write_tree(&repo, &hooked)?;
+        let mut session = Session::open(&self.dir)?;
+        let id = integrate::write(
+            &session,
+            Fresh {
+                tree: super::engine::tree_at(&session, tree),
+                parents: parent.iter().cloned().collect(),
+                message: format!("{}\n", message.trim_end()),
+                like: None,
+                author: None,
+            },
+        )?;
+        session.committed(
+            &id,
+            &RefMove::branch(name, parent.as_ref(), Some(&id)),
+            &format!("commit: {}", message.lines().next().unwrap_or_default()),
+        )?;
+        hooks::after_commit(&repo, &self.dir, &scratch);
+        let _ = std::fs::remove_file(&scratch);
+        if let Some(key) = key {
+            let outcome = Outcome::Committed { id: id.clone() };
+            records::write_record(self.store.shared_dir(), key, &outcome)?;
+        }
+        let view = self.view()?;
+        let effect = self.effect(&seen.on, &view.on);
+        Ok(Committed {
+            id: Some(id),
+            view,
+            effect,
+        })
+    }
+}
+
+fn of_commit_after(scratch: &Path) -> Result<gix::index::File, VcsError> {
+    gix::index::File::at(
+        scratch,
+        gix::hash::Kind::Sha1,
+        true,
+        gix::index::decode::Options::default(),
+    )
+    .or_failed("read the index the hooks left")
+}
+
+impl CheckoutOps for JjCheckout {
+    fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn store(&self) -> &Store {
+        &self.store
+    }
+
+    fn is_store_home(&self) -> bool {
+        self.is_home
+    }
+
+    fn private_dir(&self) -> Result<&Path, VcsError> {
+        match pointer(&self.dir) == self.pointer {
+            true => Ok(&self.private_dir),
+            false => Err(VcsError::refused(self.dir.clone(), Why::Replaced)),
+        }
+    }
+
+    fn resolve(&self, spelled: &Spelled) -> Result<Option<CommitId>, VcsError> {
+        let repo = gix_at(&self.dir)?;
+        let text = spelled.as_str();
+        if text.is_empty() || text.starts_with('-') {
+            return Ok(None);
+        }
+        if CommitId::parse(text).is_err() {
+            let mut meanings = Vec::new();
+            for spelling in [
+                format!("refs/{text}"),
+                format!("refs/tags/{text}"),
+                format!("refs/heads/{text}"),
+                format!("refs/remotes/{text}"),
+                format!("refs/remotes/{text}/HEAD"),
+            ] {
+                let named = gix::refs::FullName::try_from(spelling.as_str()).is_ok();
+                if let Some(commit) = named.then(|| head::tip(&repo, &spelling)).transpose()?.flatten() {
+                    meanings.push(crate::vcs::Meaning { spelling, commit });
+                }
+            }
+            let first = meanings.first().map(|m| m.commit.clone());
+            match first {
+                Some(first) if meanings.iter().all(|m| m.commit == first) => {
+                    return Ok(Some(first))
+                }
+                Some(_) => {
+                    return Err(VcsError::refused(
+                        &self.dir,
+                        Why::Ambiguous {
+                            spelled: spelled.clone(),
+                            meanings,
+                        },
+                    ))
+                }
+                None => {}
+            }
+        }
+        let Ok(found) = repo.rev_parse_single(text) else {
+            return Ok(None);
+        };
+        Ok(found
+            .object()
+            .ok()
+            .and_then(|o| o.peel_to_commit().ok())
+            .map(|c| super::commit_id(c.id)))
+    }
+
+    fn view(&self) -> Result<CheckoutView, VcsError> {
+        self.private_dir()?;
+        read(&self.dir)
+    }
+
+    fn at_rest(&self) -> Result<Option<On>, VcsError> {
+        let git_dir = self.private_dir()?;
+        if stops::kind(git_dir).is_some() || busy(git_dir).is_some() {
+            return Ok(None);
+        }
+        head::on(&gix_at(&self.dir)?).map(Some)
+    }
+
+    fn files_stand_at_head(&self) -> Result<bool, VcsError> {
+        Ok(match self.at_rest()? {
+            Some(on) => match on.commit() {
+                Some(at) => head::last_brought_to(&self.private_dir).as_ref() == Some(at),
+                None => true,
+            },
+            None => false,
+        })
+    }
+
+    fn plan_bring(&self, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError> {
+        self.at()?.startable(seen)?;
+        let on_branch = match &seen.on {
+            On::Branch { tip: Some(tip), .. } => Ok(tip),
+            _ => Err(self.refused(Why::Unsupported, seen)),
+        };
+        let current = matches!(seen.standing, Standing::Current { .. });
+        match &to {
+            BringTo::BranchTip {
+                edits: EditsPolicy::Refuse,
+            } => self.plan_branch_tip(seen, to, on_branch?),
+            BringTo::BranchTip { .. } => Err(not_built("CheckoutOps::plan_bring of a carry")),
+            BringTo::TakeFilesAsEdits => Err(not_built("CheckoutOps::plan_bring of files as edits")),
+            BringTo::Advance {
+                to: target,
+                warrant,
+            } => {
+                let tip = on_branch?;
+                if !current {
+                    return Err(self.refused(Why::Moved, seen));
+                }
+                match warrant {
+                    MoveWarrant::FastForward => {
+                        if !self.store.history().is_ancestor(tip, target)? {
+                            return Err(self.refused(Why::NotFastForward, seen));
+                        }
+                    }
+                    MoveWarrant::Kept(kept) => {
+                        if kept.backup().tip.id() != tip || kept.store() != self.store.id() {
+                            return Err(self.refused(Why::Moved, seen));
+                        }
+                    }
+                    MoveWarrant::Birth => return Err(self.refused(Why::Unsupported, seen)),
+                }
+                let target = target.clone();
+                self.planned(seen, to, Some(tip), &target)
+            }
+            BringTo::Rewritten { to: target, key } => {
+                let tip = on_branch?;
+                let named = matches!(
+                    records::record(self.store.shared_dir(), key)?.and_then(|r| r.done),
+                    Some(Outcome::Integrated { tip: ref t, .. }) if t == target
+                );
+                if !current || !named {
+                    return Err(self.refused(Why::Moved, seen));
+                }
+                let target = target.clone();
+                self.planned(seen, to, Some(tip), &target)
+            }
+            BringTo::Switch { branch, .. } => {
+                let repo = gix_at(&self.dir)?;
+                let tip = head::tip(&repo, &format!("{}{}", head::HEADS, branch.name()))?;
+                let target = tip.unwrap_or_else(|| branch.start().id().clone());
+                self.planned(seen, to, seen.on.commit(), &target)
+            }
+            BringTo::Detach { at, .. } => {
+                let at = at.clone();
+                self.planned(seen, to, seen.on.commit(), &at)
+            }
+        }
+    }
+
+    fn bring(&self, plan: BringPlan, key: Option<&RecordKey>) -> Result<Brought, VcsError> {
+        let target = plan.target.clone().expect("a planned move has a target");
+        let stays = match &plan.to {
+            BringTo::BranchTip { .. } | BringTo::Advance { .. } => plan.from == plan.target,
+            BringTo::Switch { branch, .. } => {
+                plan.from == plan.target
+                    && plan.seen.on.branch() == Some(branch.name())
+                    && plan.seen.edits.is_empty()
+            }
+            BringTo::Detach { .. } => {
+                plan.from == plan.target
+                    && plan.seen.on.branch().is_none()
+                    && plan.seen.edits.is_empty()
+            }
+            BringTo::Rewritten { .. } | BringTo::TakeFilesAsEdits => false,
+        };
+        if stays {
+            return Ok(Brought {
+                view: self.view()?,
+                effect: Effect::none(),
+                wrote: Vec::new(),
+                edits: EditsOutcome::None,
+            });
+        }
+        let branch = plan.seen.on.branch().cloned();
+        let on = |name: RawRefName| On::Branch {
+            name,
+            tip: Some(target.clone()),
+        };
+        let advance = |message: &str, leaves: Vec<CommitId>| {
+            let name = branch.clone().expect("an advance is on a branch");
+            Settle {
+                moves: vec![RefMove::branch(&name, plan.from.as_ref(), Some(&target))],
+                message: Some(message.to_owned()),
+                leaves,
+                ..Settle::at(on(name))
+            }
+        };
+        let mut born = None;
+        let settle = match &plan.to {
+            BringTo::BranchTip { .. } => {
+                let settle = Settle {
+                    files_at: plan.from.clone(),
+                    ..Settle::at(plan.seen.on.clone())
+                };
+                let brought = self.brought(&plan, key, settle, None)?;
+                head::log_head(
+                    &gix_at(&self.dir)?,
+                    plan.from.as_ref(),
+                    Some(&target),
+                    "rwv: files brought to the branch",
+                )?;
+                return Ok(Brought {
+                    view: self.view()?,
+                    ..brought
+                });
+            }
+            BringTo::Advance {
+                warrant: MoveWarrant::Kept(_),
+                ..
+            } => advance("rwv: moved", plan.from.iter().cloned().collect()),
+            BringTo::Advance { .. } => {
+                advance(&format!("merge {target}: Fast-forward"), Vec::new())
+            }
+            BringTo::Rewritten { .. } => {
+                advance("rwv: rewritten", plan.from.iter().cloned().collect())
+            }
+            BringTo::Switch { branch, .. } => {
+                let repo = gix_at(&self.dir)?;
+                let name = branch.name().clone();
+                let exists = head::tip(&repo, &format!("{}{name}", head::HEADS))?.is_some();
+                if !exists {
+                    born = Some(Effect::Branch {
+                        name: name.clone(),
+                        from: None,
+                        to: Some(target.clone()),
+                    });
+                }
+                Settle {
+                    moves: match exists {
+                        true => Vec::new(),
+                        false => vec![RefMove::branch(&name, None, Some(&target))],
+                    },
+                    ..Settle::at(on(name))
+                }
+            }
+            BringTo::Detach { .. } => Settle::at(On::Detached { at: target.clone() }),
+            BringTo::TakeFilesAsEdits => return Err(not_built("CheckoutOps::bring of edits")),
+        };
+        self.brought(&plan, key, settle, born)
+    }
+
+    fn commit(
+        &self,
+        seen: &CheckoutView,
+        what: CommitWhat,
+        message: &str,
+        notes: &[Annotation],
+        key: Option<&RecordKey>,
+    ) -> Result<Committed, VcsError> {
+        if what == CommitWhat::Composed {
+            return integrate::conclude(self.at()?, seen, message, notes, key);
+        }
+        self.at()?.startable(seen)?;
+        let message = crate::git::shared::with_trailers(message, notes);
+        self.commit_onto(seen, &what, message, key)
+    }
+
+    fn recover(&self, _seen: &CheckoutView, _how: RecoverHow) -> Result<Recovered, VcsError> {
+        Ok(Recovered::NothingWritten { view: self.view()? })
+    }
+
+    fn keep_edits(&self, seen: &CheckoutView) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
+        records::keep_files(self.store.id(), &self.dir, seen, None)
+    }
+
+    fn uncompared(
+        &self,
+        _seen: &CheckoutView,
+        paths: &[String],
+    ) -> Result<UncomparedPaths, VcsError> {
+        status::uncompared(&gix_at(&self.dir)?, paths)
+    }
+
+    fn ignored(&self) -> Result<Vec<String>, VcsError> {
+        status::ignored(&gix_at(&self.dir)?)
+    }
+
+    fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<Conflict>, VcsError> {
+        integrate::conflicts(&self.dir, seen)
+    }
+
+    fn picks(&self, _path: &str, text: &str) -> Result<Option<[String; 2]>, VcsError> {
+        let halves = crate::git::shared::halves(text, crate::git::shared::DEFAULT_SIZE, true);
+        let replaying = stops::kind(&self.private_dir) == Some(StoppedKind::Replay);
+        Ok(halves.map(|[head, other]| match replaying {
+            true => [other, head],
+            false => [head, other],
+        }))
+    }
+
+    fn read_backup(
+        &self,
+        _seen: &CheckoutView,
+        _name: &BackupName,
+        _read: BackupRead,
+    ) -> Result<BackupReading, VcsError> {
+        Err(not_built("CheckoutOps::read_backup"))
+    }
+
+    fn anchor_backups(&self, _seen: &CheckoutView) -> Result<(CheckoutView, Effect), VcsError> {
+        Err(not_built("CheckoutOps::anchor_backups"))
+    }
+
+    fn restore_backup(
+        &self,
+        _seen: &CheckoutView,
+        _name: &BackupName,
+        _what: BackupRestore,
+    ) -> Result<RestoredBackup, VcsError> {
+        Err(not_built("CheckoutOps::restore_backup"))
+    }
+
+    fn integrate(&self, seen: &CheckoutView, how: Integration) -> Result<Integrated, VcsError> {
+        integrate::integrate(self.at()?, seen, how)
+    }
+
+    fn resume(&self, seen: &CheckoutView) -> Result<Resumed, VcsError> {
+        integrate::resume(self.at()?, seen)
+    }
+
+    fn release_unreachable(&self, _holder: &Holder) -> Result<Option<CheckoutView>, VcsError> {
+        Ok(None)
+    }
+
+    fn discard_captured(
+        &self,
+        changes: &[(&Path, &[u8])],
+    ) -> Result<(Vec<DiscardOutcome>, CheckoutView), VcsError> {
+        let repo = gix_at(&self.dir)?;
+        let on = head::on(&repo)?;
+        let committed = match on.commit() {
+            Some(at) => index::entries_of(&repo, at)?,
+            None => index::Entries::new(),
+        };
+        let staged = index::staged(&index::open(&repo)?);
+        let mut outcomes = Vec::new();
+        for (path, captured) in changes {
+            let name = path.to_string_lossy().replace('\\', "/");
+            if staged.get(&name) != committed.get(&name) {
+                outcomes.push(DiscardOutcome::HoldsUncapturedChange);
+                continue;
+            }
+            let file = self.dir.join(path);
+            if std::fs::read(&file).ok().as_deref() != Some(*captured) {
+                outcomes.push(DiscardOutcome::ChangedSinceCapture);
+                continue;
+            }
+            match committed.get(&name) {
+                Some((_, id)) => {
+                    let bytes = index::text(&repo, *id)?;
+                    crate::durable_file::replace(&file, &bytes).or_failed("put a file back")?;
+                }
+                None => std::fs::remove_file(&file).or_failed("remove a file")?,
+            }
+            outcomes.push(DiscardOutcome::Discarded);
+        }
+        Ok((outcomes, self.view()?))
+    }
+
+    fn stage(&self, staging: Staging<'_>) -> Result<CheckoutView, VcsError> {
+        let repo = gix_at(&self.dir)?;
+        index::stage(&repo, head::on(&repo)?.commit(), staging)?;
+        self.view()
+    }
+
+    fn tracked(&self) -> Result<Vec<TrackedFile>, VcsError> {
+        use crate::vcs::TrackedFileKind;
+        use gix::index::entry::Mode;
+        let repo = gix_at(&self.dir)?;
+        Ok(index::staged(&index::open(&repo)?)
+            .into_iter()
+            .map(|(path, (mode, _))| TrackedFile {
+                path,
+                kind: match mode {
+                    Mode::SYMLINK => TrackedFileKind::Symlink,
+                    Mode::COMMIT => TrackedFileKind::NestedRepository,
+                    mode => TrackedFileKind::File {
+                        executable: mode == Mode::FILE_EXECUTABLE,
+                        identity: None,
+                    },
+                },
+            })
+            .collect())
+    }
+
+    fn next_commit_version(&self, path: &str) -> Result<Option<String>, VcsError> {
+        index::next_commit_version(&gix_at(&self.dir)?, path)
+    }
+
+    fn place(
+        &self,
+        _placer: &mut dyn Placer,
+        _only: &[String],
+    ) -> Result<(Placed, CheckoutView), VcsError> {
+        Err(not_built("CheckoutOps::place"))
+    }
+}

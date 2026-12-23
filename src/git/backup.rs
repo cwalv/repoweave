@@ -45,11 +45,23 @@ fn id_text(mark: Option<RestorePointMark>, hex: &str) -> String {
     }
 }
 
-fn slot(mark: Option<RestorePointMark>) -> bool {
+pub(crate) fn slot(mark: Option<RestorePointMark>) -> bool {
     matches!(
         mark,
         Some(RestorePointMark::Aborted | RestorePointMark::AbortedWorkingCopy)
     )
+}
+
+/// The name of the restore point of `tip` from `source`, its id cut at `width`.
+#[cfg(feature = "jj-engine")]
+pub(crate) fn name_for(
+    source: &BackupSource,
+    mark: Option<RestorePointMark>,
+    tip: &CommitId,
+    width: usize,
+) -> BackupName {
+    let hex = &tip.as_str()[..width.min(tip.as_str().len())];
+    BackupName::new(format!("{}/{}", source_component(source), id_text(mark, hex)))
 }
 
 /// The mark a restore point's name carries.

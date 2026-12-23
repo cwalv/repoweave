@@ -158,6 +158,8 @@ pub mod integration;
 pub mod integration_runner;
 pub mod integration_settings;
 pub mod integrations;
+#[cfg(feature = "jj-engine")]
+pub(crate) mod jj;
 pub mod known_schema;
 pub mod land;
 pub mod landing_claim;

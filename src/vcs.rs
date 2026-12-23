@@ -697,6 +697,10 @@ fn refuse_unready(vcs: &dyn Vcs) -> anyhow::Result<()> {
 
 /// Resolve a VCS implementation from a [`crate::manifest::VcsType`].
 pub(crate) fn vcs_for(vcs_type: crate::manifest::VcsType) -> Box<dyn Vcs> {
+    #[cfg(feature = "jj-engine")]
+    if crate::jj::chosen() {
+        return crate::jj::jj_vcs();
+    }
     match vcs_type {
         crate::manifest::VcsType::Git => crate::git::git_vcs(),
     }
@@ -710,6 +714,10 @@ pub(crate) fn vcs_for(vcs_type: crate::manifest::VcsType) -> Box<dyn Vcs> {
 /// Call this once per invocation at a verb's entry point and pass the handle
 /// down; the frames below it must not re-resolve.
 pub(crate) fn project_vcs() -> Box<dyn Vcs> {
+    #[cfg(feature = "jj-engine")]
+    if crate::jj::chosen() {
+        return crate::jj::jj_vcs();
+    }
     crate::git::git_vcs()
 }
 

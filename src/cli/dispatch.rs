@@ -1029,6 +1029,19 @@ pub fn run() -> anyhow::Result<()> {
             err.exit();
         }
     };
+    #[cfg(feature = "jj-engine")]
+    if matches!(
+        cli.command,
+        Some(Commands::Status { .. })
+            | Some(Commands::Land { .. })
+            | Some(Commands::Abort { .. })
+            | Some(Commands::Lock {
+                merge_driver: None,
+                ..
+            })
+    ) {
+        crate::jj::choose();
+    }
 
     if drives_repositories(cli.command.as_ref()) {
         crate::vcs::refuse_unready_tools()?;

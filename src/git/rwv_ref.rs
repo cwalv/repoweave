@@ -3,10 +3,10 @@
 //! namespace reads it from here, so a ref below `refs/rwv/` that no variant
 //! claims is one nothing of rwv's wrote.
 
-pub(super) const ROOT: &str = "refs/rwv";
+pub(crate) const ROOT: &str = "refs/rwv";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RwvRef {
+pub(crate) enum RwvRef {
     PreOp,
     Backup,
     Records,
@@ -25,12 +25,12 @@ pub(super) enum Lifetime {
 
 /// The prefix of the refs an earlier release filed an abort's starting states
 /// under, which no current ref shares.
-pub(super) const EARLIER_PRE_ABORT_PREFIX: &str = "refs/rwv/pre-abort/";
+pub(crate) const EARLIER_PRE_ABORT_PREFIX: &str = "refs/rwv/pre-abort/";
 
 impl RwvRef {
     pub(super) const ALL: [Self; 3] = [Self::PreOp, Self::Backup, Self::Records];
 
-    pub(super) fn namespace(self) -> &'static str {
+    pub(crate) fn namespace(self) -> &'static str {
         match self {
             Self::PreOp => "refs/rwv/pre-op",
             Self::Backup => "refs/rwv/backup",
@@ -57,7 +57,7 @@ impl RwvRef {
     }
 
     /// The prefix of every ref in the namespace, to hand to `for-each-ref`.
-    pub(super) fn prefix(self) -> String {
+    pub(crate) fn prefix(self) -> String {
         format!("{}/", self.namespace())
     }
 }
