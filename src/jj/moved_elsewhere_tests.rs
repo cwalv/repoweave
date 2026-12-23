@@ -4,6 +4,7 @@ use jj_command::{colocate, commit_at, jj, jj_workspace, rebase};
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::ref_name::WorkspaceName;
 use jj_lib::repo::{ReadonlyRepo, Repo as _};
+use jj_lib::repo_path::RepoPath;
 use pollster::FutureExt as _;
 use std::path::{Path, PathBuf};
 
@@ -228,6 +229,11 @@ fn a_commit_git_made_since_rwv_looked_is_followed_to_its_rebased_copy() {
     let copy = commit_at(repo.as_ref(), &new);
     let found = repo.resolve_change_id(copy.change_id()).block_on().unwrap();
     assert!(!found.unwrap().is_divergent());
+    let files = repo.view().get_wc_commit_id(WorkspaceName::new("side"));
+    let files = repo.store().get_commit(files.unwrap()).unwrap().tree();
+    let ignored = RepoPath::from_internal_string("ignored").unwrap();
+    let held = files.path_value(ignored).block_on().unwrap();
+    assert!(held.is_present(), "jj reads the file as deleted");
 }
 
 #[test]
