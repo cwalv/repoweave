@@ -357,20 +357,17 @@ fn file_diff(
     if before == after {
         return Ok(());
     }
-    let binary = |bytes: &[u8]| bytes.iter().take(8000).any(|b| *b == 0);
-    if binary(&before) || binary(&after) {
-        out.push_str(&format!("Binary files a/{path} and b/{path} differ\n"));
-        return Ok(());
-    }
     let side = |present: bool, prefix: &str| match present {
         true => format!("{prefix}/{path}"),
         false => "/dev/null".to_owned(),
     };
-    out.push_str(&format!(
-        "--- {}\n+++ {}\n",
-        side(was.is_some(), "a"),
-        side(now.is_some(), "b")
-    ));
+    let (old, new) = (side(was.is_some(), "a"), side(now.is_some(), "b"));
+    let binary = |bytes: &[u8]| bytes.iter().take(8000).any(|b| *b == 0);
+    if binary(&before) || binary(&after) {
+        out.push_str(&format!("Binary files {old} and {new} differ\n"));
+        return Ok(());
+    }
+    out.push_str(&format!("--- {old}\n+++ {new}\n"));
     let input = gix::diff::blob::InternedInput::new(before.as_slice(), after.as_slice());
     let diff = gix::diff::blob::Diff::compute(gix::diff::blob::Algorithm::Myers, &input);
     out.push_str(
@@ -651,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn a_diff_reads_as_gits_does_for_edits_adds_removals_modes_and_missing_newlines() {
+    fn a_diff_reads_as_gits_does_for_edits_adds_removals_modes_binaries_and_missing_newlines() {
         let tmp = crate::tempdir().unwrap();
         let dir = tmp.path();
         git(dir, &["init", "-q", "-b", "main"]);
@@ -661,6 +658,8 @@ mod tests {
         std::fs::write(dir.join("script"), "#!/bin/sh\n").unwrap();
         std::fs::write(dir.join("tail"), "no newline").unwrap();
         std::fs::write(dir.join("emptied"), "x\n").unwrap();
+        std::fs::write(dir.join("binary-gone"), b"\0a").unwrap();
+        std::fs::write(dir.join("binary-edited"), b"\0a").unwrap();
         git(dir, &["add", "."]);
         git(dir, &["commit", "-q", "-m", "one"]);
         let one = git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
@@ -672,6 +671,9 @@ mod tests {
         )
         .unwrap();
         std::fs::remove_file(dir.join("gone")).unwrap();
+        std::fs::remove_file(dir.join("binary-gone")).unwrap();
+        std::fs::write(dir.join("binary-edited"), b"\0b").unwrap();
+        std::fs::write(dir.join("binary-fresh"), b"\0c").unwrap();
         std::fs::write(dir.join("fresh"), "new\nfile\n").unwrap();
         std::fs::write(dir.join("tail"), "no newline, edited").unwrap();
         std::fs::write(dir.join("emptied"), "").unwrap();
