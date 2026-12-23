@@ -4,7 +4,7 @@
 use super::engine::{self, author_of, jj_id, rwv_id, signature, Session, Settle};
 use super::present::head::RefMove;
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
-use super::present::{config, index};
+use super::present::{config, index, unsupported};
 use super::{oid, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
 use crate::git::shared::{
@@ -434,6 +434,15 @@ pub(super) fn integrate(
     let now = at.view()?;
     if now.on != seen.on || now.stopped.is_some() {
         return Err(at.refused(Why::Moved, &now));
+    }
+    let git = super::gix_at(at.dir)?;
+    let incoming: &[CommitId] = match &how {
+        Integration::Replay { onto, .. } => std::slice::from_ref(onto),
+        Integration::Merge { with, .. } => std::slice::from_ref(with),
+        Integration::Copy { commits, .. } => commits,
+    };
+    for commit in incoming {
+        unsupported::names_in(&git, commit)?;
     }
     let session = Session::open(at.dir)?;
     let key = how.key().clone();

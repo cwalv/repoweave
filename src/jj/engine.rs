@@ -1,7 +1,7 @@
 //! One jj session on a checkout: jj's state brought up to what git did since,
 //! one transaction, and the checkout brought to what the transaction made.
 
-use super::present::{config, converting, dotjj, head, index, sparse};
+use super::present::{config, converting, dotjj, head, index, sparse, unsupported};
 use super::records::Stored;
 use super::{failed, gix_at, refit, OrFailed};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RecordKey, VcsError, Why};
@@ -144,6 +144,7 @@ impl Session {
     /// and take in what git did since jj last looked.
     pub(super) fn open(dir: &Path) -> Result<Self, VcsError> {
         let git = gix_at(dir)?;
+        unsupported::at_open(&git, dir)?;
         let settings = settings(&git)?;
         let home = home_of(&git)?;
         let name = workspace_name(&git);

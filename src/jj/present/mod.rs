@@ -13,3 +13,4 @@ pub(super) mod merges;
 pub(super) mod sparse;
 pub(super) mod status;
 pub(super) mod stops;
+pub(super) mod unsupported;
