@@ -198,18 +198,22 @@ fn try_lock(file: &File) -> Result<(), std::fs::TryLockError> {
 
 /// What a holder's file says about its holder: this process and host.
 pub(crate) fn holder_body() -> String {
-    format!("pid {} host {}\n", std::process::id(), host())
+    body_of(std::process::id(), &host())
+}
+
+pub(crate) fn body_of(pid: u32, host: &str) -> String {
+    format!("pid {pid} host {host}\n")
 }
 
 #[cfg(unix)]
-fn host() -> String {
+pub(crate) fn host() -> String {
     nix::unistd::gethostname()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
 #[cfg(windows)]
-fn host() -> String {
+pub(crate) fn host() -> String {
     use windows::core::PWSTR;
     use windows::Win32::System::SystemInformation::{ComputerNameDnsHostname, GetComputerNameExW};
     let mut len = 0u32;
@@ -230,7 +234,7 @@ fn host() -> String {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn host() -> String {
+pub(crate) fn host() -> String {
     String::new()
 }
 
