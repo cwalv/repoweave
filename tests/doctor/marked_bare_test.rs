@@ -10,17 +10,17 @@ use std::path::{Path, PathBuf};
 
 use crate::common;
 
-const MEMBER: &str = "github/org/widget";
+pub(crate) const MEMBER: &str = "github/org/widget";
 const PROJECT: &str = "app";
-const SEAT: &str = "seat";
+pub(crate) const SEAT: &str = "seat";
 
-struct Weave {
-    primary: PathBuf,
-    seat: PathBuf,
-    clone: PathBuf,
+pub(crate) struct Weave {
+    pub(crate) primary: PathBuf,
+    pub(crate) seat: PathBuf,
+    pub(crate) clone: PathBuf,
 }
 
-fn weave_with_a_seat(tmp: &Path) -> Weave {
+pub(crate) fn weave_with_a_seat(tmp: &Path) -> Weave {
     let primary = tmp.join("primary");
     let clone = primary.join(MEMBER);
     std::fs::create_dir_all(&clone).unwrap();

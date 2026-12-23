@@ -4391,9 +4391,9 @@ pub(crate) fn judge_landing_source(
     let root = ctx.active_path();
     let dir = project_dir(root, &project);
     let source = Project::from_dir(&dir, project)?;
-    judge_edits_source_preflight(views, &source, root, &dir, report, None);
+    let read = judge_edits_source_preflight(views, &source, root, &dir, report, None);
     judge_source_pins(views, root, &source, "land", &[], report);
-    Ok(())
+    read
 }
 
 /// Where each member of `source` but those `named`, checked out under
@@ -4604,7 +4604,7 @@ fn run_preconditions_after_acquire(
     };
     let cwd_project = Project::from_dir(cwd_project_dir, cwd_project_name.clone())
         .context("failed to load CWD project for guard preconditions")?;
-    judge_edits_source_preflight(
+    let read = judge_edits_source_preflight(
         views,
         &cwd_project,
         cwd_workspace_dir,
@@ -4612,15 +4612,17 @@ fn run_preconditions_after_acquire(
         &mut report,
         Some(&mut *drifted),
     );
+    hold(read, &mut report);
     if retire {
-        judge_retiring_checkouts(
+        let read = judge_retiring_checkouts(
             views,
             project_vcs,
             cwd_ctx,
             &cwd_project.manifest,
             drifted,
             &mut report,
-        )?;
+        );
+        hold(read, &mut report);
     }
     let primary = cwd_ctx.primary_path();
     let (read_in, read_root, classify) = match dest {
@@ -4770,30 +4772,33 @@ fn run_preconditions_after_acquire(
         }
     }
     match dest {
-        Some((dest_project_dir, dest_workspace_dir)) => judge_edits_target_preflight(
-            views,
-            &cwd_project,
-            {
-                let others = crate::shared_members::held_by_presented(
-                    views,
-                    dest_workspace_dir,
-                    &landing.project,
-                );
-                plan.moving()
-                    .filter(|path| {
-                        !others.contains(path)
-                            || plan
-                                .receiving
-                                .get(*path)
-                                .is_some_and(|r| r.moves == op_state::Moves::InCheckout)
-                    })
-                    .collect::<Vec<_>>()
-            },
-            dest_workspace_dir,
-            dest_project_dir,
-            &mut report,
-            drifted,
-        ),
+        Some((dest_project_dir, dest_workspace_dir)) => {
+            let read = judge_edits_target_preflight(
+                views,
+                &cwd_project,
+                {
+                    let others = crate::shared_members::held_by_presented(
+                        views,
+                        dest_workspace_dir,
+                        &landing.project,
+                    );
+                    plan.moving()
+                        .filter(|path| {
+                            !others.contains(path)
+                                || plan
+                                    .receiving
+                                    .get(*path)
+                                    .is_some_and(|r| r.moves == op_state::Moves::InCheckout)
+                        })
+                        .collect::<Vec<_>>()
+                },
+                dest_workspace_dir,
+                dest_project_dir,
+                &mut report,
+                drifted,
+            );
+            hold(read, &mut report);
+        }
         None => {
             if let (Ok(tip_manifest), Some(raw)) = (&tip_manifest, Some(&snapshot.raw_source_lock))
             {
@@ -4817,7 +4822,7 @@ fn run_preconditions_after_acquire(
         else {
             continue;
         };
-        judge_edits_beside_drift(
+        let read = judge_edits_beside_drift(
             views,
             vcs_for(entry.vcs_type),
             JudgedCheckout {
@@ -4830,6 +4835,7 @@ fn run_preconditions_after_acquire(
             &mut report,
             Some(&mut *drifted),
         );
+        hold(read, &mut report);
     }
     let migrated_in = dest.map_or(cwd_project_dir, |(project_dir, _)| project_dir);
     hold(
@@ -4845,13 +4851,7 @@ fn run_preconditions_after_acquire(
     let refusing =
         unjudged.is_some() || !report.is_empty() || drifted.iter().any(|d| !d.edits.is_empty());
     refreshed.extend(settle_drift(views, drifted, refusing, &mut report)?);
-    if let Some(e) = unjudged {
-        if report.is_empty() {
-            return Err(e);
-        }
-        report.note(format!("{e:#}"));
-    }
-    report.into_result()?;
+    report.into_result_beside(unjudged.map_or(Ok(()), Err))?;
     if let Some((project_dir, workspace)) = dest {
         if let Ok(manifest) = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME)) {
             let mut checkouts: Vec<(PathBuf, Box<dyn Vcs>)> =
@@ -5855,7 +5855,7 @@ fn load_continuing_context<'a>(
                     .context("failed to load CWD project for the resumed op's dirt scan")?;
             let mut edits = Report::default();
             let mut drifted = Vec::new();
-            judge_edits_target_preflight(
+            let read = judge_edits_target_preflight(
                 views,
                 &cwd_project_preflight,
                 take_in
@@ -5873,14 +5873,15 @@ fn load_continuing_context<'a>(
                 &mut edits,
                 &mut drifted,
             );
-            let refusing = !edits.is_empty() || drifted.iter().any(|d| !d.edits.is_empty());
+            let refusing =
+                read.is_err() || !edits.is_empty() || drifted.iter().any(|d| !d.edits.is_empty());
             for report in settle_drift(views, &drifted, refusing, &mut edits)? {
                 if op_state::journal_planned(&owner_workspace_dir, &report)? {
                     emit_landing_report(handler, &report);
                 }
             }
             edits.note(parked_note(record.verb));
-            edits.into_result()?;
+            edits.into_result_beside(read)?;
         }
         Ok((take_in, snapshot))
     })();
@@ -6341,14 +6342,16 @@ pub(crate) fn judge_retiring_checkouts(
     let Checkout::Workweave { dir, project, .. } = &cwd_ctx.checkout else {
         return Ok(());
     };
-    let dirty = crate::workweave::judge_dirty_checkouts(
+    let mut dirty = Report::default();
+    let read = crate::workweave::judge_dirty_checkouts(
         project_vcs,
         views,
         dir.as_path(),
         project,
         manifest,
         None,
-    )?;
+        &mut dirty,
+    );
     let project_repo = project_rel_path(project);
     let mut added = false;
     for line in dirty.lines() {
@@ -6371,7 +6374,7 @@ pub(crate) fn judge_retiring_checkouts(
             "--retire: {RETIRE_DIRTY_WAY_OUT}, then run the landing again"
         ));
     }
-    Ok(())
+    read
 }
 
 const RETIRE_DIRTY_WAY_OUT: &str = "generated output a repo should never hold goes in that \
@@ -6396,14 +6399,15 @@ fn judge_edits_target_preflight<'m>(
     target_project_dir: &Path,
     report: &mut Report,
     drifted: &mut Vec<DriftedCheckout>,
-) {
+) -> anyhow::Result<()> {
+    let mut read = Ok(());
     for repo_path in moving {
         let Some(entry) = cwd_project.manifest.get_entry(repo_path) else {
             continue;
         };
         let target_repo = target_workspace_dir.join(repo_path.as_path());
         if target_repo.exists() {
-            judge_edits_beside_drift(
+            read = read.and(judge_edits_beside_drift(
                 views,
                 vcs_for(entry.vcs_type),
                 JudgedCheckout {
@@ -6415,10 +6419,10 @@ fn judge_edits_target_preflight<'m>(
                 |dirt| dirt,
                 report,
                 Some(&mut *drifted),
-            );
+            ));
         }
     }
-    judge_edits_beside_drift(
+    read.and(judge_edits_beside_drift(
         views,
         project_vcs(),
         JudgedCheckout {
@@ -6430,7 +6434,7 @@ fn judge_edits_target_preflight<'m>(
         |dirt| dirt,
         report,
         Some(drifted),
-    );
+    ))
 }
 
 /// A checkout a landing found drift in while judging its edits: what its
@@ -6468,10 +6472,10 @@ fn judge_edits_beside_drift(
     keep: impl Fn(Vec<String>) -> Vec<String>,
     report: &mut Report,
     drifted: Option<&mut Vec<DriftedCheckout>>,
-) {
+) -> anyhow::Result<()> {
+    let view = views.checkout(&*vcs, &at.dir)?;
     let reading = match crate::check::read_drift(vcs.as_ref(), views, &at.dir) {
         Ok(reading) => reading,
-        Err(_) if !views.handle(&*vcs, &at.dir).is_ok() => crate::check::DriftReading::default(),
         Err(e) => {
             let mut judging =
                 crate::diagnosis::drift_unread(vcs.as_ref(), views, &at.repo, &at.dir, &e);
@@ -6479,19 +6483,15 @@ fn judge_edits_beside_drift(
                 judging = judging.elsewhere(workspace);
             }
             report.add(judging.checkout(&at.dir).judge(vcs.as_ref()));
-            return;
+            return Ok(());
         }
     };
-    let edits: Vec<String> = keep(tracked_or_unreadable(vcs.as_ref(), views, &at.dir))
+    let edits: Vec<String> = keep(view.tracked_paths())
         .into_iter()
         .filter(|file| !reading.refreshes(file))
         .collect();
     let held = !reading.moved_and_edited().is_empty();
-    let conflicted = held
-        && views
-            .checkout(&*vcs, &at.dir)
-            .map(|view| view.unresolved_paths())
-            .is_ok_and(|u| !u.is_empty());
+    let conflicted = held && !view.unresolved_paths().is_empty();
     match drifted {
         Some(drifted) if !conflicted && (reading.is_refreshable() || held) => {
             drifted.push(DriftedCheckout {
@@ -6503,7 +6503,7 @@ fn judge_edits_beside_drift(
         }
         None if !conflicted && !held && reading.is_refreshable() => {
             if edits.is_empty() {
-                return;
+                return Ok(());
             }
             let mut judging =
                 crate::diagnosis::edits_beside_unrefreshed_drift(&at.repo, &reading, &edits);
@@ -6522,6 +6522,7 @@ fn judge_edits_beside_drift(
             report,
         ),
     }
+    Ok(())
 }
 
 /// Refresh the drift `drifted` classified, judge each checkout's edits beside
@@ -6644,15 +6645,6 @@ fn settle_drift(
     Ok(reports)
 }
 
-/// A repo's tracked dirt, or a status that could not be read standing in as
-/// dirt, so the scan fails closed rather than moving over an unknown state.
-fn tracked_or_unreadable(vcs: &dyn Vcs, views: &crate::views::Views, repo: &Path) -> Vec<String> {
-    views
-        .checkout(vcs, repo)
-        .map(|view| view.tracked_paths())
-        .unwrap_or_else(|_| vec!["(status unreadable)".to_string()])
-}
-
 /// [`crate::diagnosis::judge_edits`] into `report`, the repo named in the
 /// workspace `elsewhere` when that is not the one the verb runs in.
 fn judge_edits_in(
@@ -6696,11 +6688,12 @@ fn judge_edits_source_preflight(
     cwd_project_dir: &Path,
     report: &mut Report,
     mut drifted: Option<&mut Vec<DriftedCheckout>>,
-) {
+) -> anyhow::Result<()> {
+    let mut read = Ok(());
     for (repo_path, entry) in cwd_project.manifest.iter_entries() {
         let repo = cwd_workspace_dir.join(repo_path.as_path());
         if repo.exists() {
-            judge_edits_beside_drift(
+            read = read.and(judge_edits_beside_drift(
                 views,
                 vcs_for(entry.vcs_type),
                 JudgedCheckout {
@@ -6712,13 +6705,13 @@ fn judge_edits_source_preflight(
                 |dirt| dirt,
                 report,
                 drifted.as_deref_mut(),
-            );
+            ));
         }
     }
 
     // Project repo: apply the rwv.lock carve-out. A project repo dirty ONLY in
     // rwv.lock is the auto-relock's expected input, not dirt.
-    judge_edits_beside_drift(
+    read.and(judge_edits_beside_drift(
         views,
         project_vcs(),
         JudgedCheckout {
@@ -6734,7 +6727,7 @@ fn judge_edits_source_preflight(
         },
         report,
         drifted,
-    );
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -10225,20 +10218,23 @@ fn retire_workweave_after_landing(
         Manifest::from_path(&manifest_path).context("--retire: failed to reload manifest")?;
 
     // Reuse the shared dirty-path check. Any dirty worktree blocks retire.
-    let mut dirty = crate::workweave::judge_dirty_checkouts(
+    let mut dirty = Report::default();
+    let read = crate::workweave::judge_dirty_checkouts(
         project_vcs,
         views,
         workweave_dir,
         project,
         &manifest,
         None,
-    )?;
+        &mut dirty,
+    )
+    .context("--retire: the landing is done and the workweave was not deleted");
     dirty.note(format!(
         "--retire: the landing is done and the workweave was not deleted; {RETIRE_DIRTY_WAY_OUT}, \
          then `{resume}` re-runs the retire check; or {abort}",
         abort = op_state::ABORT_ROLLS_BACK,
     ));
-    dirty.into_result()?;
+    dirty.into_result_beside(read)?;
 
     before_delete();
     let deletion = crate::workweave::delete_workweave_for_retire(
@@ -15232,7 +15228,7 @@ fn ff_advance_repo(
     // doesn't: a fast-forward only clobbers an untracked path that collides
     // with one the incoming tree writes, and `views.bring_to` below
     // catches that collision natively and re-mints it as a named refusal.
-    let tracked = tracked_or_unreadable(vcs, views, target_repo);
+    let tracked = views.checkout(vcs, target_repo)?.tracked_paths();
     let mut edits = Report::default();
     judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
     edits.into_result()?;
@@ -15284,7 +15280,7 @@ fn ff_advance_repo(
     );
     crate::test_pause::point("target-fast-forwarded");
     if let Err(VcsError::Refused { .. }) = &advanced {
-        let tracked = tracked_or_unreadable(vcs, views, target_repo);
+        let tracked = views.checkout(vcs, target_repo)?.tracked_paths();
         let mut edits = Report::default();
         judge_edits_in(vcs, views, &label, target_repo, tracked, None, &mut edits);
         edits.into_result()?;

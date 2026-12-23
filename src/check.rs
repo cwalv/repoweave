@@ -4631,6 +4631,12 @@ pub(crate) fn settle_duplicate_name(
                         paths.len(),
                         paths.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
                     ),
+                    CopyState::Unread(why) => format!(
+                        "{} is a copy: its project checkout is the one at {}, and what it holds \
+                         could not be read ({why}), so it is not removed",
+                        dir.display(),
+                        original.display(),
+                    ),
                 };
             }
             let parent = crate::workspace::WorkweaveMarker::read(dir)
@@ -4669,6 +4675,7 @@ fn claimant_kept(
 enum CopyState {
     Clean,
     Holds(Vec<String>),
+    Unread(VcsError),
 }
 
 /// Where the copy at `dir`, whose project checkout is `checkout`, was copied
@@ -4689,6 +4696,7 @@ fn copy_of_another(
         return None;
     }
     let mut held: Vec<String> = Vec::new();
+    let mut unread = None;
     let mut pending = vec![dir.to_path_buf()];
     while let Some(here) = pending.pop() {
         if views.handle(&*vcs, &here).is_ok() {
@@ -4697,7 +4705,7 @@ fn copy_of_another(
                 .map(|view| view.reported_paths())
             {
                 Ok(paths) => held.extend(paths),
-                Err(_) => held.push(format!("{} (status unreadable)", here.display())),
+                Err(e) => unread = unread.or(Some(e)),
             }
         }
         let Ok(entries) = std::fs::read_dir(&here) else {
@@ -4712,10 +4720,10 @@ fn copy_of_another(
     }
     held.sort();
     held.dedup();
-    let state = if held.is_empty() {
-        CopyState::Clean
-    } else {
-        CopyState::Holds(held)
+    let state = match unread {
+        Some(e) => CopyState::Unread(e),
+        None if held.is_empty() => CopyState::Clean,
+        None => CopyState::Holds(held),
     };
     Some((original, state))
 }

@@ -759,9 +759,11 @@ fn a_dirty_repo_outranks_an_unreadable_one_in_the_same_refusal() {
         "precondition: the actionable half is present:\n{stderr}"
     );
     assert!(
-        stderr.contains(&format!(
-            "rwv land: {SERVER_PATH}: edits dirty\n    (status unreadable)\n"
-        )),
+        !stderr.contains(&format!("rwv land: {SERVER_PATH}: edits")),
+        "a checkout that could not be read is not judged dirty:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&server.display().to_string()),
         "precondition: the unreadable half is present too:\n{stderr}"
     );
     assert_eq!(

@@ -5822,6 +5822,19 @@ impl Report {
         }
     }
 
+    /// [`Report::into_result`] where judging some of it failed with `rest`:
+    /// the judged lines lead and the failure is noted beside them, or is the
+    /// whole refusal where nothing else was judged.
+    pub fn into_result_beside(mut self, rest: anyhow::Result<()>) -> anyhow::Result<()> {
+        if let Err(e) = rest {
+            if self.is_empty() {
+                return Err(e);
+            }
+            self.note(format!("{e:#}"));
+        }
+        self.into_result()
+    }
+
     /// `Ok` when nothing was judged, else the refusal carrying every line.
     pub fn into_result(self) -> anyhow::Result<()> {
         if self.is_empty() {

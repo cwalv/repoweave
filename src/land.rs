@@ -433,7 +433,7 @@ fn judge_source(
     retire: bool,
     report: &mut Report,
 ) -> anyhow::Result<()> {
-    crate::sync::judge_landing_source(views, ctx, report)?;
+    let read = crate::sync::judge_landing_source(views, ctx, report);
     let project = ctx.require_bound_project()?;
     judge_source_members(views, ctx.active_path(), project, report)?;
     if retire {
@@ -449,7 +449,7 @@ fn judge_source(
             report,
         )?;
     }
-    Ok(())
+    read
 }
 
 /// The members of the source refused for their alignment, each judged into

@@ -3579,9 +3579,9 @@ pub fn collect_dirty_paths(
     )
 }
 
-/// [`collect_dirty_paths`]'s checkouts, judged: one `edits` line each, its
-/// files listed, a status that could not be read listed as that. `deleting`
-/// is the workweave `rwv workweave delete` refuses to delete, whose refusal
+/// [`collect_dirty_paths`]'s checkouts, judged into `report`: one `edits`
+/// line each, its files listed. The error is the first checkout whose status
+/// could not be read, after every other one is judged. `deleting` is the workweave `rwv workweave delete` refuses to delete, whose refusal
 /// also offers deleting it past the edits.
 pub fn judge_dirty_checkouts(
     project_vcs: &dyn Vcs,
@@ -3590,8 +3590,9 @@ pub fn judge_dirty_checkouts(
     project: &ProjectName,
     manifest: &Manifest,
     deleting: Option<&WorkweaveName>,
-) -> anyhow::Result<crate::diagnosis::Report> {
-    let mut report = crate::diagnosis::Report::default();
+    report: &mut crate::diagnosis::Report,
+) -> anyhow::Result<()> {
+    let mut read = Ok(());
     for busy in judge_mid_operation_checkouts(project_vcs, views, workweave_dir, project, manifest)?
     {
         report.add(busy);
@@ -3603,7 +3604,10 @@ pub fn judge_dirty_checkouts(
         let vcs = dirty.vcs.as_deref().unwrap_or(project_vcs);
         let listed = match dirty.files {
             Ok(files) => files,
-            Err(why) => vec![format!("(status check failed: {why})")],
+            Err(why) => {
+                read = read.and(Err(why.into()));
+                continue;
+            }
         };
         let judging = match deleting {
             Some(_) => {
@@ -3637,7 +3641,7 @@ pub fn judge_dirty_checkouts(
         }
         report.add(judging.judge(vcs));
     }
-    Ok(report)
+    read
 }
 
 /// Each checkout in a workweave stopped in a VCS operation, judged: only that
@@ -3686,7 +3690,7 @@ struct DirtyCheckout {
     in_manifest: bool,
     dir: PathBuf,
     vcs: Option<Box<dyn Vcs>>,
-    files: Result<Vec<String>, String>,
+    files: Result<Vec<String>, VcsError>,
 }
 
 fn dirty_checkouts(
@@ -3700,8 +3704,7 @@ fn dirty_checkouts(
     let mut judge = |repo: String, in_manifest: bool, dir: PathBuf, vcs: Option<Box<dyn Vcs>>| {
         let files = views
             .checkout(vcs.as_deref().unwrap_or(project_vcs), &dir)
-            .map(|view| view.reported_paths())
-            .map_err(|e| format!("{e:#}"));
+            .map(|view| view.reported_paths());
         if !matches!(&files, Ok(names) if names.is_empty()) {
             dirty.push(DirtyCheckout {
                 repo,
@@ -5568,19 +5571,17 @@ fn delete_workweave_inner_at(
             refusals.add(line);
         }
     }
+    let mut read = Ok(());
     if discard_uncommitted.is_none() && workweave_dir.exists() {
-        for line in judge_dirty_checkouts(
+        read = judge_dirty_checkouts(
             project_vcs.as_ref(),
             views,
             &workweave_dir,
             project,
             &manifest,
             matches!(deleter, Deleter::Operator).then_some(name),
-        )?
-        .lines()
-        {
-            refusals.add(line.clone());
-        }
+            &mut refusals,
+        );
     }
     if discard_unlanded.is_none() && workweave_dir.exists() {
         let detached = judge_detached_commits(
@@ -5608,7 +5609,7 @@ fn delete_workweave_inner_at(
             });
         }
     }
-    refusals.into_result()?;
+    refusals.into_result_beside(read)?;
     let root = match workweave_dir.exists() {
         true => judge_root_entries(&workweave_dir, project, &manifest),
         false => RootJudgment {
