@@ -406,13 +406,7 @@ fn a_driver_whose_rwv_stops_before_it_writes_leaves_both_pins_marked() {
     let (weave, ours, theirs) = both_sides_moved_app();
     let stub = weave.root.parent().unwrap().join("stub");
     std::fs::create_dir_all(&stub).unwrap();
-    std::fs::write(stub.join("rwv"), "#!/bin/sh\nexit 1\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let runs = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(stub.join("rwv"), runs).unwrap();
-    }
+    common::write_executable(&stub.join("rwv"), "#!/bin/sh\nexit 1\n");
     let rest = path_without_rwv();
     let path = std::iter::once(stub).chain(std::env::split_paths(&rest));
     let out = merge_with_path(&weave, std::env::join_paths(path).unwrap());

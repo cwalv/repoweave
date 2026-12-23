@@ -303,6 +303,7 @@ struct Term {
 
 /// An `rwv.toml` apart from its header, the comments no key follows.
 struct Declared {
+    members: BTreeSet<RepoPath>,
     text: String,
     header: String,
     table: Table,
@@ -311,11 +312,12 @@ struct Declared {
 
 impl Declared {
     fn read(text: &str) -> anyhow::Result<Self> {
-        Manifest::from_toml_str(text)?;
+        let manifest = Manifest::from_toml_str(text)?;
         let (header, body) =
             crate::manifest::split_header(text.strip_prefix('\u{feff}').unwrap_or(text));
         let document: DocumentMut = format!("\n{body}").parse()?;
         Ok(Declared {
+            members: manifest.iter_repo_paths().cloned().collect(),
             text: text.to_owned(),
             header: header.to_owned(),
             trailing: raw(Some(document.trailing())),
@@ -415,17 +417,15 @@ pub fn merge(sides: &Terms<Side>, reach: &dyn Reach) -> Result<Merged, Vec<Unrea
     let manifests = terms.all(|term| term.manifest.as_ref());
     let mut merging = manifests.as_ref().map(Merging::of);
 
-    let listing: BTreeSet<RepoPath> = terms
+    let listing: BTreeSet<&RepoPath> = terms
         .iter()
-        .filter_map(|term| term.manifest.as_ref()?.table.get(REPOSITORIES))
-        .filter_map(Item::as_table_like)
-        .flat_map(|table| table.iter().map(|(key, _)| key.to_owned()))
-        .filter_map(|key| RepoPath::new(&key).ok())
+        .filter_map(|term| term.manifest.as_ref())
+        .flat_map(|manifest| &manifest.members)
         .collect();
     let members: BTreeSet<&RepoPath> = terms
         .iter()
         .flat_map(|term| term.lock.keys())
-        .chain(&listing)
+        .chain(listing.iter().copied())
         .collect();
 
     let mut questions = Vec::new();
