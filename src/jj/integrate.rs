@@ -233,41 +233,56 @@ fn resolve_derived(
     merged: MergedTree,
     (base, ours, theirs): (&MergedTree, &MergedTree, &MergedTree),
     declared_in: &CommitId,
-    theirs_id: &CommitId,
+    theirs_commit: &CommitId,
     derived: &DerivedContentPolicy,
 ) -> Result<MergedTree, VcsError> {
     let git = &session.git;
-    let merged = match (
-        merged.has_conflict(),
+    let ids = (
         engine::tree_id(base),
         engine::tree_id(ours),
         engine::tree_id(theirs),
-    ) {
-        (true, Some(b), Some(o), Some(t)) => {
-            match super::present::merges::clean_as_git(git, b, o, t)? {
-                Some(tree) => engine::tree_at(session, tree),
-                None => merged,
-            }
-        }
-        _ => merged,
-    };
-    let entries = |tree: &MergedTree| match engine::tree_id(tree) {
-        Some(id) => index::entries_of_tree(git, id).map(Some),
-        None => Ok(None),
-    };
-    let (Some(b), Some(o), Some(t)) = (entries(base)?, entries(ours)?, entries(theirs)?) else {
+    );
+    let (Some(base_id), Some(ours_id), Some(theirs_id)) = ids else {
         return Ok(merged);
     };
+    let b = index::entries_of_tree(git, base_id)?;
+    let mut o = index::entries_of_tree(git, ours_id)?;
+    let mut t = index::entries_of_tree(git, theirs_id)?;
     let both: Vec<String> = index::differing(&b, &o)
         .into_iter()
         .filter(|path| t.get(path) != b.get(path) && t.get(path) != o.get(path))
         .collect();
+    let settled: Vec<(String, Side)> = paths_with_driver(session, declared_in, both)?
+        .into_iter()
+        .filter_map(|(path, driver)| Some((path, kept_side(derived, theirs_commit, &driver)?)))
+        .collect();
+    let merged = match merged.has_conflict() {
+        false => merged,
+        true => {
+            // gix runs the drivers git's config names, rwv's own among them: a
+            // path settled here goes to it changed on the kept side alone.
+            for (path, side) in &settled {
+                let dropped = match side {
+                    Side::Ours => &mut t,
+                    Side::Theirs => &mut o,
+                };
+                match b.get(path) {
+                    Some(entry) => dropped.insert(path.clone(), *entry),
+                    None => dropped.remove(path),
+                };
+            }
+            let (o, t) = (index::write_tree(git, &o)?, index::write_tree(git, &t)?);
+            match super::present::merges::clean_as_git(git, base_id, o, t)? {
+                Some(tree) => engine::tree_at(session, tree),
+                None => merged,
+            }
+        }
+    };
     let mut builder = MergedTreeBuilder::new(merged);
-    for (path, driver) in paths_with_driver(session, declared_in, both)? {
-        let from = match kept_side(derived, theirs_id, &driver) {
-            Some(Side::Ours) => ours,
-            Some(Side::Theirs) => theirs,
-            None => continue,
+    for (path, side) in settled {
+        let from = match side {
+            Side::Ours => ours,
+            Side::Theirs => theirs,
         };
         let path = RepoPathBuf::from_internal_string(path).or_failed("read a path")?;
         let value = from.path_value(&path).block_on().or_failed("read a tree")?;
