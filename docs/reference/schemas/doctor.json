@@ -3352,6 +3352,45 @@
               "type": "string"
             }
           }
+        },
+        {
+          "description": "See `CheckViolation::OutdatedVcsTool`.",
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "installed",
+            "kind",
+            "minimum",
+            "tool"
+          ],
+          "properties": {
+            "absolute_path": {
+              "description": "The file that lookup finds.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/WirePath"
+                }
+              ]
+            },
+            "installed": {
+              "description": "The version it says it is.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "outdated-vcs-tool"
+              ]
+            },
+            "minimum": {
+              "description": "The oldest release that harms nothing.",
+              "type": "string"
+            },
+            "tool": {
+              "description": "The program, by the name it is found under on `PATH`.",
+              "type": "string"
+            }
+          }
         }
       ]
     },
