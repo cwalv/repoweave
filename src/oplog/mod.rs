@@ -1,14 +1,16 @@
 //! The cross-repo operation log: one JSON file per entry, kept beside the
 //! primary's other state. It names neither an engine nor a version control
-//! tool; snapshot ids and capture hashes are opaque strings.
+//! tool; ids, ref names, branch records and markers are plain values to it.
 #![expect(dead_code)]
 
 mod entry;
 
 use crate::durable_file::{self, CreateNewError};
 use anyhow::{bail, Context};
+pub(crate) use entry::{
+    inverse, Change, Entry, Note, Phase, Rewrite, Seen, State, Who, WorkweaveFiles,
+};
 use entry::{parse, Listed, Read};
-pub(crate) use entry::{Capture, Entry, RepoStep, State, Who};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,8 +26,8 @@ pub(crate) struct New {
     pub(crate) verb: String,
     pub(crate) args: Vec<String>,
     pub(crate) who: Who,
-    pub(crate) repos: Vec<(String, String)>,
-    pub(crate) captures: Vec<Capture>,
+    pub(crate) undoes: Option<String>,
+    pub(crate) seen: Vec<Seen>,
     pub(crate) waits_on: Vec<String>,
 }
 
@@ -102,21 +104,31 @@ impl Log {
         Ok(heads_of(&self.entries()?))
     }
 
+    pub(crate) fn states(&self) -> anyhow::Result<std::collections::BTreeMap<String, State>> {
+        Ok(entry::states(&self.entries()?))
+    }
+
     /// Entries still open, however their process fares: whether it is gone is
     /// [`Entry::holder_gone`]'s to say, never this list's.
     pub(crate) fn open_entries(&self) -> anyhow::Result<Vec<Entry>> {
-        Ok(self
-            .entries()?
+        let entries = self.entries()?;
+        let states = entry::states(&entries);
+        Ok(entries
             .into_iter()
-            .filter(|e| e.state == State::Open)
+            .filter(|e| states[&e.id] == State::Open)
             .collect())
     }
 
     /// Write a new open entry on top of the heads seen now. Nothing is locked:
-    /// two entries made at once are two heads.
-    pub(crate) fn begin(&self, new: New) -> anyhow::Result<Writing> {
+    /// two entries made at once are two heads. Old entries are then pruned, as
+    /// [`Log::prune`] does.
+    pub(crate) fn begin(
+        &self,
+        new: New,
+        may_go: &dyn Fn(&Entry) -> bool,
+    ) -> anyhow::Result<Writing> {
         let writing = self.begin_at(now_ms(), new)?;
-        let _ = self.prune_at(now_ms());
+        let _ = self.prune_at(now_ms(), may_go);
         Ok(writing)
     }
 
@@ -138,18 +150,11 @@ impl Log {
                 args: new.args.clone(),
                 who: new.who.clone(),
                 parents: parents.clone(),
-                repos: new
-                    .repos
-                    .iter()
-                    .map(|(repo, before)| RepoStep {
-                        repo: repo.clone(),
-                        before: before.clone(),
-                        ops: Vec::new(),
-                        finished: false,
-                    })
-                    .collect(),
-                captures: new.captures.clone(),
-                state: State::Open,
+                undoes: new.undoes.clone(),
+                seen: new.seen.clone(),
+                rounds: Vec::new(),
+                notes: Vec::new(),
+                phase: Phase::Open,
                 waits_on: new.waits_on.clone(),
             };
             let path = self.file_of(&entry.id);
@@ -165,10 +170,10 @@ impl Log {
         bail!("no free name for a log entry in {}", self.dir.display())
     }
 
-    /// Take up an open entry again, as whoever finishes or reverts it.
+    /// Take up an open entry again, as whoever finishes it or takes it back.
     pub(crate) fn resume(&self, id: &str) -> anyhow::Result<Writing> {
         let entry = self.entry(id)?;
-        if entry.state != State::Open {
+        if self.states()?.get(id) != Some(&State::Open) {
             bail!("log entry {id} is not open");
         }
         Ok(Writing {
@@ -177,47 +182,43 @@ impl Log {
         })
     }
 
-    /// Record that `by` reverted the entry `id`, open or done.
-    pub(crate) fn mark_reverted(&self, id: &str, by: &str) -> anyhow::Result<()> {
-        let mut entry = self.entry(id)?;
-        if let State::Reverted { by: first } = &entry.state {
-            bail!("log entry {id} was already reverted by {first}");
-        }
-        entry.state = State::Reverted { by: by.to_owned() };
-        durable_file::replace(&self.file_of(id), &to_bytes(&entry)?)
-    }
-
     /// Remove entries older than the retention, except open ones and the
     /// entries they were written on top of, back to the last finished one. A
     /// file that is not a readable entry is never removed. Returns the ids
     /// removed.
-    pub(crate) fn prune(&self) -> anyhow::Result<Vec<String>> {
-        self.prune_at(now_ms())
+    pub(crate) fn prune(&self, may_go: &dyn Fn(&Entry) -> bool) -> anyhow::Result<Vec<String>> {
+        self.prune_at(now_ms(), may_go)
     }
 
-    fn prune_at(&self, now: u64) -> anyhow::Result<Vec<String>> {
+    /// An undo goes only with, or after, the entry it takes back, or that
+    /// entry would read as not taken back. `may_go` is asked about what would
+    /// otherwise go, and a refusal keeps the entry.
+    fn prune_at(&self, now: u64, may_go: &dyn Fn(&Entry) -> bool) -> anyhow::Result<Vec<String>> {
         let listed = self.list()?;
         let mut readable: BTreeMap<&str, (&Entry, &Path)> = BTreeMap::new();
+        let mut all = Vec::new();
         for l in &listed {
             match &l.read {
                 Read::Entry(entry) => {
                     readable.insert(&entry.id, (entry, &l.file));
+                    all.push((**entry).clone());
                 }
                 Read::UnknownVersion(_) | Read::Torn(_) => {}
             }
         }
+        let states = entry::states(&all);
         let mut kept: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
         let mut walk: Vec<&str> = readable
-            .values()
-            .filter(|(e, _)| e.state == State::Open)
-            .map(|(e, _)| e.id.as_str())
+            .keys()
+            .copied()
+            .filter(|id| states[*id] == State::Open)
             .collect();
         while let Some(id) = walk.pop() {
             if !kept.insert(id) {
                 continue;
             }
             let (entry, _) = readable[id];
-            if entry.state != State::Open {
+            if states[id] != State::Open {
                 continue;
             }
             walk.extend(
@@ -229,13 +230,36 @@ impl Log {
             );
         }
         let cutoff = now.saturating_sub(RETENTION_MS);
-        let mut removed = Vec::new();
-        for (id, (entry, file)) in &readable {
-            if entry.created_ms < cutoff && !kept.contains(id) {
-                durable_file::remove_named(file)
-                    .with_context(|| format!("removing {}", file.display()))?;
-                removed.push((*id).to_owned());
+        let mut going: std::collections::BTreeSet<&str> = readable
+            .iter()
+            .filter(|(id, (entry, _))| {
+                entry.created_ms < cutoff && !kept.contains(*id) && may_go(entry)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        loop {
+            let held: Vec<&str> = going
+                .iter()
+                .copied()
+                .filter(|id| {
+                    readable[id].0.undoes.as_deref().is_some_and(|target| {
+                        readable.contains_key(target) && !going.contains(target)
+                    })
+                })
+                .collect();
+            if held.is_empty() {
+                break;
             }
+            for id in held {
+                going.remove(id);
+            }
+        }
+        let mut removed = Vec::new();
+        for id in going {
+            let file = readable[id].1;
+            durable_file::remove_named(file)
+                .with_context(|| format!("removing {}", file.display()))?;
+            removed.push(id.to_owned());
         }
         Ok(removed)
     }
@@ -250,37 +274,17 @@ impl Writing {
         &self.entry
     }
 
-    pub(crate) fn add_repo(&mut self, repo: &str, before: &str) -> anyhow::Result<()> {
-        self.entry.repos.push(RepoStep {
+    /// Write the changes of a round before the first of them is made.
+    pub(crate) fn add_round(&mut self, changes: Vec<Change>) -> anyhow::Result<()> {
+        self.entry.rounds.push(changes);
+        self.publish()
+    }
+
+    pub(crate) fn add_note(&mut self, repo: &str, text: &str) -> anyhow::Result<()> {
+        self.entry.notes.push(Note {
             repo: repo.to_owned(),
-            before: before.to_owned(),
-            ops: Vec::new(),
-            finished: false,
+            text: text.to_owned(),
         });
-        self.publish()
-    }
-
-    pub(crate) fn add_ops(&mut self, repo: &str, ops: &[String]) -> anyhow::Result<()> {
-        self.step(repo)?.ops.extend_from_slice(ops);
-        self.publish()
-    }
-
-    pub(crate) fn finish_repo(&mut self, repo: &str) -> anyhow::Result<()> {
-        self.step(repo)?.finished = true;
-        self.publish()
-    }
-
-    fn step(&mut self, repo: &str) -> anyhow::Result<&mut RepoStep> {
-        let id = &self.entry.id;
-        self.entry
-            .repos
-            .iter_mut()
-            .find(|s| s.repo == repo)
-            .with_context(|| format!("log entry {id} names no repo {repo}"))
-    }
-
-    pub(crate) fn add_capture(&mut self, capture: Capture) -> anyhow::Result<()> {
-        self.entry.captures.push(capture);
         self.publish()
     }
 
@@ -290,7 +294,7 @@ impl Writing {
     }
 
     pub(crate) fn finish(mut self) -> anyhow::Result<Entry> {
-        self.entry.state = State::Done;
+        self.entry.phase = Phase::Done;
         self.entry.waits_on.clear();
         self.publish()?;
         Ok(self.entry)
