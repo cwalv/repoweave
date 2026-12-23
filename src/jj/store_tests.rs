@@ -593,3 +593,35 @@ fn a_checkout_its_repos_hook_refuses_is_told_what_the_hook_said_and_leaves_nothi
     assert_eq!(workspaces(), ["default"]);
     assert!(!home.join(".git/worktrees/made").exists());
 }
+
+#[test]
+fn a_store_apart_from_its_checkout_knows_the_one_it_was_opened_in() {
+    let tmp = crate::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let apart = tmp.path().join("apart.git");
+    git(
+        tmp.path(),
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--separate-git-dir",
+            apart.to_str().unwrap(),
+            home.to_str().unwrap(),
+        ],
+    );
+    git(&home, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let store = store_at(&home);
+
+    assert_eq!(store.view().unwrap().home(), Some(home.as_path()));
+
+    assert_eq!(super::store::home(store.as_ref()).unwrap(), home);
+    let session = Session::open(&home).unwrap();
+    assert!(home.join(".jj/repo").exists());
+    drop(session);
+    assert_eq!(
+        store_at(&home).view().unwrap().holders(&name("main")),
+        [home]
+    );
+}

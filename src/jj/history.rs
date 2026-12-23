@@ -16,12 +16,12 @@ use std::path::PathBuf;
 
 #[derive(Debug)]
 pub(super) struct JjHistory {
-    pub(super) common_dir: PathBuf,
+    pub(super) opened_at: PathBuf,
 }
 
 impl JjHistory {
     fn repo(&self) -> Result<gix::Repository, VcsError> {
-        let mut repo = gix_at(&self.common_dir)?;
+        let mut repo = gix_at(&self.opened_at)?;
         repo.object_cache_size_if_unset(4 * 1024 * 1024);
         Ok(repo)
     }
@@ -30,7 +30,7 @@ impl JjHistory {
         for id in ids {
             if repo.find_commit(oid(id)).is_err() {
                 return Err(VcsError::NotInStore {
-                    repo: self.common_dir.clone(),
+                    repo: self.opened_at.clone(),
                     id: id.to_string(),
                 });
             }
@@ -690,7 +690,7 @@ mod tests {
         let two = git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
 
         let history = JjHistory {
-            common_dir: dir.join(".git"),
+            opened_at: dir.join(".git"),
         };
         let said = history
             .diff(

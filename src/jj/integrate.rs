@@ -847,7 +847,7 @@ fn commits_between(
 fn between(session: &Session, from: &CommitId, to: &CommitId) -> Result<Vec<CommitInfo>, VcsError> {
     use crate::vcs::History as _;
     let history = super::history::JjHistory {
-        common_dir: session.git.common_dir().to_path_buf(),
+        opened_at: session.git.common_dir().to_path_buf(),
     };
     let mut found = history.commits(&crate::vcs::Range::beyond(to, from))?;
     found.reverse();
@@ -1983,7 +1983,7 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
 fn beyond(session: &Session, from: &CommitId, to: &CommitId) -> Result<Vec<CommitId>, VcsError> {
     use crate::vcs::History as _;
     let history = super::history::JjHistory {
-        common_dir: session.git.common_dir().to_path_buf(),
+        opened_at: session.git.common_dir().to_path_buf(),
     };
     let found = history.commits(&crate::vcs::Range::beyond(to, from))?;
     Ok(found.into_iter().rev().map(|c| c.id).collect())

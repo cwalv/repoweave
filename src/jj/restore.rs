@@ -122,7 +122,7 @@ fn checkout_line(
 }
 
 pub(super) fn plan(store: &JjStore, targets: Vec<RestoreTarget>) -> Result<RestorePlan, VcsError> {
-    let repo = gix_at(&store.common_dir)?;
+    let repo = store.repo()?;
     let mut lines = Vec::new();
     let mut steps = Vec::new();
     let mut freed: Vec<PathBuf> = Vec::new();
@@ -418,7 +418,7 @@ pub(super) fn restore(store: &JjStore, plan: RestorePlan) -> Result<Restored, Vc
                 let mark = Some(RestorePointMark::Aborted);
                 let source = BackupSource::Branch(name.clone());
                 let own = format!("{}{name}", head::HEADS);
-                let git = gix_at(&store.common_dir)?;
+                let git = store.repo()?;
                 let beside = vec![super::oid(&saved.at)];
                 let witness = match records::unreached_beside(&git, &from, Some(&own), beside)? {
                     true => Some(store.keep(&source, &from, mark)?.0),
@@ -445,10 +445,7 @@ pub(super) fn restore(store: &JjStore, plan: RestorePlan) -> Result<Restored, Vc
                         LineOutcome::Done(line)
                     }
                     Err(e) if e.why() == Some(&crate::vcs::Why::Moved) => LineOutcome::Changed {
-                        now: head::tip(
-                            &gix_at(&store.common_dir)?,
-                            &format!("{}{name}", head::HEADS),
-                        )?,
+                        now: head::tip(&store.repo()?, &format!("{}{name}", head::HEADS))?,
                     },
                     Err(e) => return Err(e),
                 }

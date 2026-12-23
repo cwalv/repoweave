@@ -122,12 +122,20 @@ fn import_options() -> GitImportOptions {
 
 /// The checkout the store of `repo` lives in, which holds jj's own store.
 pub(super) fn home_of(repo: &gix::Repository) -> Result<PathBuf, VcsError> {
+    home_unless_bare(repo)?
+        .ok_or_else(|| failed("open the store's own checkout", "the store is bare"))
+}
+
+/// [`home_of`]. A store that sits apart from its checkout does not name it:
+/// `repo` is then known to have one only where it was opened there.
+pub(super) fn home_unless_bare(repo: &gix::Repository) -> Result<Option<PathBuf>, VcsError> {
+    if repo.git_dir() == repo.common_dir() {
+        return Ok(repo.workdir().map(Path::to_path_buf));
+    }
     let main = repo
         .main_repo()
         .or_failed("open the store's own checkout")?;
-    main.workdir()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| failed("open the store's own checkout", "the store is bare"))
+    Ok(main.workdir().map(Path::to_path_buf))
 }
 
 /// Serializes this process's sessions on one store; jj merges what other

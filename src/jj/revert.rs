@@ -5,7 +5,7 @@
 mod recorded;
 mod refused;
 
-use super::engine::{self, home_of, index_entries, jj_id, rwv_id, workspace_name, Session};
+use super::engine::{self, index_entries, jj_id, rwv_id, workspace_name, Session};
 use super::present::filters::Converter;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{index, stops};
@@ -141,12 +141,12 @@ pub(super) fn checkout_name(dir: &Path) -> Result<String, VcsError> {
 /// A session on the store's own checkout, every write a kill cut short in any
 /// of its checkouts finished first.
 fn at_home(store: &dyn StoreOps) -> Result<Session, VcsError> {
-    let store = gix_at(store.shared_dir())?;
-    for reg in registered(&store)?.iter().filter(|reg| !reg.gone) {
+    let view = store.view()?;
+    for reg in view.checkouts.iter().filter(|reg| !reg.gone) {
         let git = gix_at(&reg.dir)?;
         pending::recover(&reg.dir, git.git_dir(), git.common_dir())?;
     }
-    Session::open(&home_of(&store)?)
+    Session::open(&super::store::home(store)?)
 }
 
 /// A ref to move, with the trees of the commits it carries along.
