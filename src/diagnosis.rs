@@ -6200,6 +6200,39 @@ fn submodules_behind(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path) -> 
         .collect()
 }
 
+/// What a checkout holds beside the drift its branch's move left there.
+enum BesideDrift {
+    Refreshable(crate::check::DriftReading),
+    Judged(Option<Judging>),
+}
+
+fn beside_drift(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo: &str,
+    dir: &Path,
+    files: &[String],
+) -> BesideDrift {
+    let held = crate::vcs::carry_holds(vcs, views, dir)
+        || views
+            .checkout(vcs, dir)
+            .map(|view| view.unresolved_paths())
+            .is_ok_and(|u| !u.is_empty());
+    let judged = || Some(dirty(vcs, views, repo, dir, files.to_vec()));
+    BesideDrift::Judged(match crate::check::read_drift(vcs, views, dir) {
+        Ok(reading) if !held && reading.moved_and_edited().is_empty() => {
+            if reading.is_refreshable() {
+                return BesideDrift::Refreshable(reading);
+            }
+            (!files.is_empty()).then(judged).flatten()
+        }
+        Err(e) if !held && views.handle(vcs, dir).is_ok() => {
+            Some(drift_unread(vcs, views, repo, dir, &e))
+        }
+        _ => judged(),
+    })
+}
+
 /// [`dirty`] for a verb about to refuse on or write to `dir`: drift its
 /// branch's move left there is refreshed first, replacing only what still
 /// holds the old tip's content, and what is left of `files` is judged; none
@@ -6213,21 +6246,10 @@ pub fn dirty_beside_drift(
     files: Vec<String>,
 ) -> Option<Judging> {
     let repo = repo.to_string();
-    let held = crate::vcs::carry_holds(vcs, views, dir)
-        || views
-            .checkout(vcs, dir)
-            .map(|view| view.unresolved_paths())
-            .is_ok_and(|u| !u.is_empty());
-    let reading = match crate::check::read_drift(vcs, views, dir) {
-        Ok(reading) if !held && reading.moved_and_edited().is_empty() => reading,
-        Err(e) if !held && views.handle(vcs, dir).is_ok() => {
-            return Some(drift_unread(vcs, views, repo, dir, &e))
-        }
-        _ => return Some(dirty(vcs, views, repo, dir, files)),
+    let reading = match beside_drift(vcs, views, &repo, dir, &files) {
+        BesideDrift::Refreshable(reading) => reading,
+        BesideDrift::Judged(judged) => return judged,
     };
-    if !reading.is_refreshable() {
-        return (!files.is_empty()).then(|| dirty(vcs, views, repo, dir, files));
-    }
     let outcome = match crate::check::refresh_drift(vcs, views, dir, &reading) {
         Ok(outcome) => outcome,
         Err(e) => crate::check::DriftRefresh {
@@ -6283,22 +6305,51 @@ pub fn drift_held(
     repo: impl fmt::Display,
     dir: &Path,
 ) -> Option<Judging> {
+    let files = tracked_where_read(vcs, views, dir)?;
+    dirty_beside_drift(vcs, views, repo, dir, files).filter(holds_every_write)
+}
+
+fn tracked_where_read(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> Option<Vec<String>> {
     if !views.handle(vcs, dir).is_ok() || views.head(vcs, dir).is_err() {
         return None;
     }
-    let files = views
-        .checkout(vcs, dir)
-        .map(|view| view.tracked_paths())
-        .unwrap_or_default();
-    dirty_beside_drift(vcs, views, repo, dir, files).filter(|judging| {
-        matches!(
-            judging.judged_state(),
-            State::EditsMovedAndEdited
-                | State::EditsDriftLeftInPlace
-                | State::EditsSetBack
-                | State::EditsUnresolved
-        )
-    })
+    let view = views.checkout(vcs, dir);
+    Some(view.map(|view| view.tracked_paths()).unwrap_or_default())
+}
+
+fn holds_every_write(judging: &Judging) -> bool {
+    matches!(
+        judging.judged_state(),
+        State::EditsMovedAndEdited
+            | State::EditsDriftLeftInPlace
+            | State::EditsSetBack
+            | State::EditsUnresolved
+    )
+}
+
+/// The drift of a checkout, to a verb that writes nothing there.
+pub enum DriftAsFound {
+    /// It holds every verb that writes there, as [`drift_held`] judges it.
+    Held(Judging),
+    /// The next verb that writes there refreshes it.
+    Refreshable(crate::check::DriftReading),
+}
+
+pub fn drift_as_found(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    repo: impl fmt::Display,
+    dir: &Path,
+) -> Option<DriftAsFound> {
+    let files = tracked_where_read(vcs, views, dir)?;
+    match beside_drift(vcs, views, &repo.to_string(), dir, &files) {
+        BesideDrift::Refreshable(reading) => Some(DriftAsFound::Refreshable(reading)),
+        BesideDrift::Judged(judged) => judged.filter(holds_every_write).map(DriftAsFound::Held),
+    }
 }
 
 /// [`drift_held`] for the project repo at `dir`, refused.

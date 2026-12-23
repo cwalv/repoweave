@@ -10406,6 +10406,18 @@ impl DriftReading {
         )
     }
 
+    /// What a verb that writes nothing says of drift a refresh would replace.
+    pub fn waits_in(&self, checkout: &Path) -> String {
+        format!(
+            "{}: {}; files still at the old tip: {}, none counted in its edits; `{}` brings them \
+             along, as does the next verb that writes there",
+            checkout.display(),
+            self.moved(),
+            self.stale_files().len() + self.stale_records().len(),
+            crate::workspace::rwv_line_for(checkout, "doctor --fix"),
+        )
+    }
+
     pub fn is_refreshable(&self) -> bool {
         self.paths
             .iter()

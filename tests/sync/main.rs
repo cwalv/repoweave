@@ -55,6 +55,7 @@ mod push_test;
 mod relock_commit_refusal_test;
 mod repin_record_test;
 mod resume_project_binding_test;
+mod status_of_a_moved_checkout_test;
 mod surfaced_source_edit_test;
 mod sync_carry_test;
 mod sync_dirt_scan_test;

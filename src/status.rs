@@ -1,6 +1,7 @@
 //! `rwv status` — per-repo state of the CWD workspace.
 
 use crate::alignment::{Accounting, Aligner, Member, ProjectStanding};
+use crate::diagnosis::DriftAsFound;
 use crate::manifest::{Project, ProjectName, Role};
 use crate::op_state;
 use crate::parallel::OutputMode;
@@ -11,7 +12,8 @@ use crate::workspace::{project_dir, Checkout, Resolution, WorkspaceContext};
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// Schema URL for `rwv status --json` output. Pins to the committed artifact
 /// under `docs/reference/schemas/status.json`. Emitted as the top-level
@@ -73,8 +75,9 @@ pub struct StatusJsonOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unreadable_op: Option<String>,
     /// Each checkout another process is writing, an rwv write was cut short
-    /// in, or whose stop or cut-short write names a restore point that has lost its
-    /// name, with what to do. Empty, not absent, when none is.
+    /// in, whose branch something outside it moved, or whose stop or cut-short
+    /// write names a restore point that has lost its name, with what to do.
+    /// Empty, not absent, when none is.
     pub holds: Vec<CheckoutHold>,
     /// Each thing status set out to read and could not, with why. Empty,
     /// not absent, when every read succeeded. Status exits 3 when this, or
@@ -122,8 +125,9 @@ impl UnreadReading {
 }
 
 /// A checkout another process is writing (`busy`), an rwv write was cut
-/// short in (`interrupted`), or whose stop or cut-short write names a restore point
-/// that has lost its name (`unanchored`), as `rwv status` reports it.
+/// short in (`interrupted`), whose branch something outside it moved
+/// (`moved`), or whose stop or cut-short write names a restore point that has
+/// lost its name (`unanchored`), as `rwv status` reports it.
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct CheckoutHold {
     pub absolute_path: WirePath,
@@ -296,7 +300,8 @@ pub struct RepoStatus {
     pub relation: LockRelation,
     pub mid_op: Option<MidOperation>,
     /// The checkout's uncommitted files, counted; all zero for a clean
-    /// checkout or one not on disk. Ignored files are not counted.
+    /// checkout or one not on disk. Ignored files are not counted, nor are
+    /// those left behind when its branch moved (`holds`, `moved`).
     pub edits: EditCounts,
     pub role: Role,
     pub url: String,
@@ -324,12 +329,20 @@ pub struct EditCounts {
 }
 
 impl EditCounts {
-    fn of(vcs: &dyn Vcs, views: &crate::views::Views, repo_abs: &Path) -> Self {
+    fn of(
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        repo_abs: &Path,
+        moved: Option<&crate::check::DriftReading>,
+    ) -> Self {
         let Ok(view) = views.checkout(vcs, repo_abs) else {
             return Self::default();
         };
         let mut counts = Self::default();
         for edit in view.reported() {
+            if moved.is_some_and(|reading| reading.refreshes(&edit.path)) {
+                continue;
+            }
             match edit.kind {
                 crate::vcs::EditKind::Untracked => counts.untracked += 1,
                 crate::vcs::EditKind::Unresolved(_) => counts.unresolved += 1,
@@ -493,6 +506,7 @@ pub fn run_status(
     let mut operator_branches: Vec<OperatorBranch> = Vec::new();
     let mut unsurfaced = false;
     let mut unread: Vec<UnreadReading> = Vec::new();
+    let mut moved: BTreeMap<PathBuf, crate::check::DriftReading> = BTreeMap::new();
 
     for pname in project_names_for_ctx(ctx) {
         let project_dir = project_dir(&workspace_dir, &pname);
@@ -637,6 +651,22 @@ pub fn run_status(
                 continue;
             }
 
+            let set_back = crate::vcs::carry_holds(&*vcs, views, &repo_abs);
+            let mid_operation = views.mid_operation(&*vcs, &repo_abs).is_some();
+            let drift = (!mid_operation && !set_back)
+                .then(|| {
+                    crate::diagnosis::drift_as_found(vcs.as_ref(), views, repo_path, &repo_abs)
+                })
+                .flatten();
+            let held = match drift {
+                Some(DriftAsFound::Held(held)) => Some(held),
+                Some(DriftAsFound::Refreshable(reading)) => {
+                    moved.insert(repo_abs.clone(), reading);
+                    None
+                }
+                None => None,
+            };
+
             // Clone dir exists — check whether the locked SHA is unreachable
             // in the local object store.  `resolve_versions` puts such entries
             // in `failures`; they are absent from the resolved lock map.
@@ -683,7 +713,7 @@ pub fn run_status(
                     lock_sha: raw_lock_sha,
                     relation: LockRelation::Unreachable,
                     mid_op,
-                    edits: EditCounts::of(vcs.as_ref(), views, &repo_abs),
+                    edits: EditCounts::of(vcs.as_ref(), views, &repo_abs, moved.get(&repo_abs)),
                     role: entry.role,
                     url: entry.url.to_string(),
                     project: pname.clone(),
@@ -698,11 +728,6 @@ pub fn run_status(
             {
                 judged.add(line);
             }
-            let set_back = crate::vcs::carry_holds(&*vcs, views, &repo_abs);
-            let mid_operation = views.mid_operation(&*vcs, &repo_abs).is_some();
-            let held = (!mid_operation && !set_back)
-                .then(|| crate::diagnosis::drift_held(vcs.as_ref(), views, repo_path, &repo_abs))
-                .flatten();
             let drift_holds = held.is_some();
             if let Some(held) = held {
                 judged.add(held.member().checkout(&repo_abs).judge(vcs.as_ref()));
@@ -880,7 +905,7 @@ pub fn run_status(
                 lock_sha: lock_sha.map(|r| r.display_str().to_owned()),
                 relation,
                 mid_op,
-                edits: EditCounts::of(vcs.as_ref(), views, &repo_abs),
+                edits: EditCounts::of(vcs.as_ref(), views, &repo_abs, moved.get(&repo_abs)),
                 role: entry.role,
                 url: entry.url.to_string(),
                 project: pname.clone(),
@@ -912,12 +937,20 @@ pub fn run_status(
         .iter()
         .map(|entry| std::path::PathBuf::from(entry.absolute_path.as_str()))
         .collect();
-    held_dirs.extend(
-        project_names_for_ctx(ctx)
-            .iter()
-            .map(|pname| project_dir(&workspace_dir, pname)),
-    );
-    let holds: Vec<CheckoutHold> = held_dirs
+    for pname in project_names_for_ctx(ctx) {
+        let dir = project_dir(&workspace_dir, &pname);
+        let vcs = crate::vcs::project_vcs();
+        if let Some(DriftAsFound::Refreshable(reading)) = crate::diagnosis::drift_as_found(
+            vcs.as_ref(),
+            views,
+            crate::workspace::project_rel_path(&pname),
+            &dir,
+        ) {
+            moved.insert(dir.clone(), reading);
+        }
+        held_dirs.push(dir);
+    }
+    let mut holds: Vec<CheckoutHold> = held_dirs
         .iter()
         .filter_map(|dir| {
             let hold = crate::check::read_hold(
@@ -962,6 +995,17 @@ pub fn run_status(
             })
         }))
         .collect();
+    for (dir, reading) in &moved {
+        let absolute_path = WirePath::of(dir);
+        if !holds.iter().any(|hold| hold.absolute_path == absolute_path) {
+            holds.push(CheckoutHold {
+                absolute_path,
+                state: "moved".to_owned(),
+                says: reading.waits_in(dir),
+                restoring: None,
+            });
+        }
+    }
 
     let (op, unreadable_op) = match op_state::resolve_to_owner(&workspace_dir) {
         Ok(op) => (op, None),
