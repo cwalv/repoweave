@@ -317,12 +317,14 @@ fn put_back(
     }
     let to = saved.commit().cloned().expect("it names a commit");
     let in_the_way = in_the_way(&git, now.on.commit(), &to)?;
+    let mut takes = None;
     if now.edits.iter().any(|e| e.kind != EditKind::Untracked)
         || now.stopped.is_some()
         || !in_the_way.is_empty()
     {
         let mark = Some(RestorePointMark::AbortedWorkingCopy);
         if let Some((witness, _)) = records::keep_files(&store.id, dir, &now, mark, &in_the_way)? {
+            takes = Some(witness.backup().tip.id().clone());
             kept.push(witness);
         }
     }
@@ -365,6 +367,7 @@ fn put_back(
             message: Some(format!("reset: moving to {to}")),
             edits: Edits::Dropped,
             clears: in_the_way,
+            takes,
             stop: Stop::Ends,
             ..Settle::at(saved)
         },

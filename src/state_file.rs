@@ -181,14 +181,56 @@ impl StatePath {
     /// Publish `bytes` as the whole file, atomically and durably, replacing
     /// whatever is there.
     pub fn publish(&self, bytes: &[u8]) -> anyhow::Result<()> {
-        crate::durable_file::replace(&self.located(), bytes)
+        self.logged(Some(bytes), || {
+            crate::durable_file::replace(&self.located(), bytes)
+        })
     }
 
     /// Publish `bytes` over a file whose present content is a valid state and
     /// which the new bytes only refine: atomically, with the bytes on disk
     /// before the name changes, but without forcing the name's change to disk.
     pub(crate) fn publish_refinement(&self, bytes: &[u8]) -> anyhow::Result<()> {
-        crate::durable_file::replace_refining(&self.located(), bytes)
+        self.logged(Some(bytes), || {
+            crate::durable_file::replace_refining(&self.located(), bytes)
+        })
+    }
+
+    /// Run `remove`, which removes the directory the file is in.
+    pub(crate) fn goes_with(
+        &self,
+        remove: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.logged(None, remove)
+    }
+
+    /// Make `write`, which leaves `new` here, said to the running verb's log
+    /// entry first where the file is one an undo puts back.
+    #[cfg(feature = "jj-engine")]
+    fn logged(
+        &self,
+        new: Option<&[u8]>,
+        write: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let goes_back = matches!(
+            self.file,
+            StateFile::WorkspaceState
+                | StateFile::WorkweaveIndex
+                | StateFile::WorkweaveMarker
+                | StateFile::ProjectLock
+        );
+        match goes_back {
+            true => crate::oplog::running::file(&self.located(), new, write),
+            false => write(),
+        }
+    }
+
+    #[cfg(not(feature = "jj-engine"))]
+    fn logged(
+        &self,
+        _: Option<&[u8]>,
+        write: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        write()
     }
 
     /// Publish `bytes` only if nothing is there.

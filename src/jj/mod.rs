@@ -23,12 +23,12 @@ mod pending;
 mod pointer_tests;
 mod present;
 mod project;
+mod recording;
 mod records;
 mod refit;
 #[cfg(test)]
 mod refit_tests;
 mod restore;
-#[cfg_attr(not(test), expect(dead_code, reason = "no verb reverts yet"))]
 mod revert;
 #[cfg(test)]
 mod sparse_tests;
@@ -41,10 +41,12 @@ mod write;
 #[cfg(test)]
 mod write_tests;
 
+pub(crate) use crate::oplog::running::unlogged;
 use crate::vcs::{
     Action, Checkout, CommitId, CommitIn, Identity, OpenFailure, ProjectStore, Spelling, Store,
     Vcs, VcsError,
 };
+pub(crate) use recording::{logged, Logs};
 use std::path::Path;
 use std::sync::OnceLock;
 

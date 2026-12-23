@@ -100,7 +100,7 @@ impl Running {
     /// `None` where the filesystem has no advisory locks: the body is then
     /// what tells a reader the holder.
     #[cfg_attr(
-        not(feature = "test-pause"),
+        not(any(feature = "test-pause", feature = "jj-engine")),
         expect(dead_code, reason = "held through by what holds a replaced state file")
     )]
     pub fn hold_beside(state: &Path) -> std::io::Result<Option<Running>> {
@@ -152,7 +152,7 @@ impl Running {
 
     /// Whether the holder of the lock file beside `state` runs.
     #[cfg_attr(
-        not(feature = "test-pause"),
+        not(any(feature = "test-pause", feature = "jj-engine")),
         expect(dead_code, reason = "held through by what holds a replaced state file")
     )]
     pub fn asks_beside(state: &Path) -> Runs {
@@ -162,7 +162,7 @@ impl Running {
 
 /// The lock file [`Running::hold_beside`] keeps for `state`.
 #[cfg_attr(
-    not(feature = "test-pause"),
+    not(any(feature = "test-pause", feature = "jj-engine")),
     expect(dead_code, reason = "held through by what holds a replaced state file")
 )]
 pub fn beside(state: &Path) -> std::path::PathBuf {

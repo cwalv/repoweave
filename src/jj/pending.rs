@@ -12,7 +12,7 @@ use super::engine::Session;
 use super::hold::{self, Hold, Made};
 use super::present::head::{self, RefMove};
 use super::present::{index, stops};
-use super::{gix_at, records, OrFailed};
+use super::{gix_at, recording, records, OrFailed};
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::{
     CommitId, Interrupted, On, Operation, RecordKey, RestorePointMark, StoreId, VcsError,
@@ -29,6 +29,8 @@ const COPIED: &str = "copied";
 #[serde(deny_unknown_fields)]
 pub(super) struct Note {
     pub(super) change: StoreChange,
+    /// The log entry it is part of, and its verb.
+    pub(super) by: Option<String>,
     /// The operation's text, and the reflogs' where that is another.
     pub(super) what: String,
     pub(super) log: Option<String>,
@@ -104,6 +106,8 @@ fn private_names() -> impl Iterator<Item = &'static str> {
 pub(super) struct Writing<'h> {
     hold: &'h Hold,
     pub(super) note: Note,
+    /// How many changes of the store the log's entry held before it.
+    logged: usize,
 }
 
 fn note_in(common_dir: &Path) -> StatePath {
@@ -148,8 +152,11 @@ impl<'h> Writing<'h> {
                 let text = std::fs::read_to_string(&at).ok();
                 (at, text)
             });
+        let logged = recording::so_far(common_dir)?;
+        recording::change(common_dir, &change)?;
         let note = Note {
             change,
+            by: crate::oplog::running::label(),
             what: what.to_owned(),
             log: log.map(str::to_owned),
             marked: checkouts.is_empty(),
@@ -166,11 +173,16 @@ impl<'h> Writing<'h> {
                 .collect(),
             record,
         };
-        for was in &note.checkouts {
-            remove_tree(&was.git_dir.join(ASIDE))?;
+        let noted = note
+            .checkouts
+            .iter()
+            .try_for_each(|was| remove_tree(&was.git_dir.join(ASIDE)))
+            .and_then(|()| write_note(common_dir, &note));
+        if let Err(e) = noted {
+            recording::take_back(common_dir, logged)?;
+            return Err(e);
         }
-        write_note(common_dir, &note)?;
-        let writing = Self { hold, note };
+        let writing = Self { hold, note, logged };
         for was in &writing.note.checkouts {
             if let Err(e) = was.set_aside() {
                 return Err(match writing.put_back() {
@@ -201,7 +213,8 @@ impl<'h> Writing<'h> {
     }
 
     pub(super) fn put_back(mut self) -> Result<(), VcsError> {
-        put_back(self.hold, &mut self.note)
+        put_back(self.hold, &mut self.note)?;
+        recording::take_back(self.hold.common_dir(), self.logged)
     }
 }
 
@@ -517,6 +530,7 @@ pub(super) fn write_refs(
     message: &str,
 ) -> Result<(), super::change::NotWritten> {
     if note_in(hold.common_dir()).exists() {
+        recording::change(hold.common_dir(), &StoreChange::of_refs(moves, &[]))?;
         return head::move_refs(hold, moves, message).map_err(Into::into);
     }
     let change = StoreChange::of_refs(moves, &[]);

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
-const APP: &str = "github/acme/app";
+pub(super) const APP: &str = "github/acme/app";
 const LANDED: [&str; 3] = ["a.txt", "dir/b.txt", "z.txt"];
 
 /// The steps of a write once it holds its locks and before its last one.
@@ -29,18 +29,18 @@ const STEPS: [&str; 8] = [
 
 /// A member on `main` in the primary, and a seat with a commit to land there
 /// that changes three of its files and adds one.
-struct Landing {
-    w: common::PushWorkspace,
-    app: PathBuf,
-    seat: PathBuf,
+pub(super) struct Landing {
+    pub(super) w: common::PushWorkspace,
+    pub(super) app: PathBuf,
+    pub(super) seat: PathBuf,
     base: String,
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     common::git_in(dir, args).trim().to_owned()
 }
 
-fn write(dir: &Path, path: &str, text: &str) {
+pub(super) fn write(dir: &Path, path: &str, text: &str) {
     let at = dir.join(path);
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     std::fs::write(at, text).unwrap();
@@ -50,11 +50,11 @@ fn read(dir: &Path, path: &str) -> String {
     std::fs::read_to_string(dir.join(path)).unwrap()
 }
 
-fn ok(out: &Output) {
+pub(super) fn ok(out: &Output) {
     assert!(out.status.success(), "{}", common::cli::describe(out));
 }
 
-fn seat_of(w: &common::PushWorkspace, name: &str) -> PathBuf {
+pub(super) fn seat_of(w: &common::PushWorkspace, name: &str) -> PathBuf {
     let out = common::rwv()
         .args(["workweave", "create", "--project", "proj", name])
         .current_dir(&w.workspace)
@@ -66,7 +66,7 @@ fn seat_of(w: &common::PushWorkspace, name: &str) -> PathBuf {
 }
 
 impl Landing {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let w = common::build_workspace("proj", &[(APP, "owned")]);
         let app = w.workspace.join(APP);
         for path in LANDED.into_iter().chain(["mine.txt"]) {
@@ -91,7 +91,7 @@ impl Landing {
         Self { w, app, seat, base }
     }
 
-    fn rwv(&self, args: &[&str]) -> Command {
+    pub(super) fn rwv(&self, args: &[&str]) -> Command {
         let mut cmd = common::rwv_std();
         cmd.args(args)
             .current_dir(&self.seat)
@@ -100,7 +100,7 @@ impl Landing {
     }
 
     /// The landing, held at `step` of its write to the primary's checkout.
-    fn held_at(&self, step: &str) -> Paused {
+    pub(super) fn held_at(&self, step: &str) -> Paused {
         let dir = self
             .w
             .workspace
@@ -398,7 +398,7 @@ fn a_landing_killed_at_any_step_and_aborted_leaves_the_parent_as_it_was() {
 }
 
 #[cfg(unix)]
-fn set_mode(at: &Path, mode: u32) {
+pub(super) fn set_mode(at: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
 }

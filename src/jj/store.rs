@@ -7,7 +7,7 @@ use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
 use super::present::{config, hooks, stops};
 use super::write::Said;
-use super::{by_git, commit_id, failed, gix_at, integrate, records, refit, OrFailed};
+use super::{by_git, commit_id, failed, gix_at, integrate, recording, records, refit, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
 };
@@ -358,7 +358,8 @@ impl JjStore {
             kept.backups.push(shared::backup_named(below, tip.clone()));
             return;
         }
-        if name.starts_with(&RwvRef::Records.prefix()) {
+        let held = [RwvRef::Records, RwvRef::Log];
+        if held.iter().any(|ns| name.starts_with(&ns.prefix())) {
             return;
         }
         let below = name.strip_prefix(&RwvRef::PreOp.prefix());
@@ -433,6 +434,7 @@ impl JjStore {
                     stop: Stop::Stays,
                     clears: Vec::new(),
                     shows: None,
+                    takes: None,
                 })
                 .collect(),
             ..StoreChange::default()
@@ -915,7 +917,15 @@ impl crate::vcs::LinkedCheckouts for JjStore {
     ) -> Result<crate::vcs::Born, VcsError> {
         use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
         let mut session = self.session()?;
-        by_git::register_a_checkout(&self.common_dir, dir, start_of(&on))?;
+        let at = start_of(&on).id().clone();
+        let said = recording::makes_checkout(&self.common_dir, dir, &at)?;
+        let made = by_git::register_a_checkout(&self.common_dir, dir, start_of(&on));
+        let known_as = match &made {
+            Ok(()) => Some(super::revert::checkout_name(dir)?),
+            Err(_) => None,
+        };
+        recording::made_instead(&self.common_dir, &said, &at, known_as.as_deref())?;
+        made?;
         let (to, moves, origin) = match on {
             Birth::Detached(at) => (
                 On::Detached {
@@ -987,8 +997,12 @@ impl crate::vcs::LinkedCheckouts for JjStore {
             .is_none()
             .then(|| seen.on.commit())
             .flatten();
+        let mut takes = None;
         let kept = match records::keep_files(&self.id, &dir, seen, None, &[])? {
-            Some((kept, _)) => Some(kept),
+            Some((kept, _)) => {
+                takes = Some(kept.backup().tip.id().clone());
+                Some(kept)
+            }
             None => match detached {
                 Some(at) if records::unreached(&gix_at(&dir)?, at)? => {
                     Some(self.keep(&BackupSource::DetachedHead, at, None)?.0)
@@ -996,11 +1010,13 @@ impl crate::vcs::LinkedCheckouts for JjStore {
                 _ => None,
             },
         };
-        if dir.join(".jj").exists() {
-            Session::open(&dir)?.forget_workspace()?;
-        }
-        std::fs::remove_dir_all(&dir).or_failed("remove a checkout")?;
-        std::fs::remove_dir_all(&private).or_failed("remove a checkout")?;
+        recording::removes_checkout(&self.common_dir, &private, takes.as_ref(), || {
+            if dir.join(".jj").exists() {
+                Session::open(&dir)?.forget_workspace()?;
+            }
+            std::fs::remove_dir_all(&dir).or_failed("remove a checkout")?;
+            std::fs::remove_dir_all(&private).or_failed("remove a checkout")
+        })?;
         let kept = kept.map(|k| k.backup().clone());
         let mut effects = vec![Effect::Checkouts(registered(&self.repo()?)?)];
         effects.extend(kept.iter().map(|entry| Effect::Backup {

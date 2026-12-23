@@ -102,6 +102,10 @@ impl Recorded {
                 Change::Capture { checkout, name, .. } | Change::PutBack { checkout, name, .. } => {
                     all.captures.push((checkout.clone(), name.clone()));
                 }
+                Change::WorkingCopy { checkout, .. } => {
+                    let why = format!("what {checkout} held is the caller's to put back");
+                    return Err(failed("read a log entry", why));
+                }
                 Change::File { path, .. } => {
                     let why = format!("{path} is in no repo, and no store puts it back");
                     return Err(failed("read a log entry", why));
@@ -219,6 +223,10 @@ pub(in crate::jj) fn ways_of(changes: &[Change]) -> Result<Ways, VcsError> {
                 from.extend(old);
                 to.extend(new);
                 places.insert((Some(checkout), checkout), new);
+            }
+            Change::WorkingCopy { old, new, .. } => {
+                from.extend(old);
+                to.extend(new);
             }
             Change::Rewritten { commits, .. } => {
                 from.extend(commits.iter().flat_map(|r| &r.original));

@@ -20,6 +20,9 @@ pub(super) struct StoreChange {
     pub(super) copies: Vec<(CommitId, Option<CommitId>)>,
     /// Commits left behind, hidden from jj where nothing holds them.
     pub(super) hides: Vec<CommitId>,
+    /// No verb's change: a user's own move followed, or one whose writer tells
+    /// the log itself.
+    pub(super) unlogged: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,11 +33,13 @@ pub(super) struct CheckoutChange {
     pub(super) to: Stand,
     pub(super) edits: Edits,
     pub(super) stop: Stop,
-    /// Files that stand in the way and go, which a capture holds.
+    /// Files that stand in the way and go, which a restore point holds.
     pub(super) clears: Vec<String>,
     /// What a stop shows git, where jj's own reading of the files is not
     /// git's.
     pub(super) shows: Option<Shown>,
+    /// The commit all it holds is kept as, where the change takes that away.
+    pub(super) takes: Option<CommitId>,
 }
 
 /// A file or link by its mode and git id; `None` for nothing.

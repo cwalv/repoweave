@@ -1158,7 +1158,8 @@ nothing was written, so there is nothing to undo.
 
 ### `resume-contradicts-record`
 
-**Condition.** `--continue` arguments disagree with the recorded operation.
+**Condition.** `--continue` arguments disagree with the recorded operation, or
+an abort of it has begun and is not finished.
 
 **Why.** The record is what the operation is; the arguments are what the caller
 believes it is. Proceeding under the caller's belief would resume a different
@@ -1166,7 +1167,7 @@ operation than the one that stopped.
 
 **Exits.** Re-invoke `--continue` with arguments matching the record — the
 message names both sides — or `rwv abort` if the record is the thing that is
-wrong.
+wrong. An abort that has begun is finished by `rwv abort`.
 
 ### `revision-not-found`
 
@@ -1473,7 +1474,10 @@ workspace, and a verb that records its changes was started there.
 second entry beside it would be taken back against repos it left half-changed.
 
 **Exits.** Finish the verb with its own `--continue`, or end it with `rwv abort`.
-The message names the verb and the log entry.
+The message names the verb and the log entry. A verb that was killed and has
+neither is taken back by the next verb that writes; where something moved since
+is in the way of that, the message names it, and clearing it lets the next run
+settle the entry.
 
 ### `unreadable-log-entry`
 
