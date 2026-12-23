@@ -7,7 +7,7 @@ use super::present::filters::Converter;
 use super::present::head::RefMove;
 use super::present::{head, hooks, index, sparse, status, stops, unsupported};
 use super::write::{Recording, Said};
-use super::{gix_at, moved_elsewhere, records, OrFailed};
+use super::{gix_at, hold, moved_elsewhere, records, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
     Annotation, BackupName, BackupRead, BackupReading, BackupRestore, BackupWitness, BringPlan,
@@ -136,9 +136,12 @@ pub(super) fn whole_commit(dir: &Path, seen: &CheckoutView) -> Result<CommitId, 
     whole::commit(&repo, files_at, &state, whole::Beside::Nothing)
 }
 
-fn busy(git_dir: &Path) -> Option<Busy> {
+fn busy(common_dir: &Path, git_dir: &Path) -> Option<Busy> {
     let mark = git_dir.join("index.lock");
     let meta = mark.symlink_metadata().ok()?;
+    if hold::goes_with_the_store(common_dir, &mark) {
+        return None;
+    }
     Some(Busy {
         by: BusyBy::VcsMark,
         since: meta.modified().ok(),
@@ -242,7 +245,7 @@ pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
         stopped,
         interrupted,
         waits,
-        busy: busy(git_dir),
+        busy: busy(repo.common_dir(), git_dir),
         behind,
         left: head::left(git_dir),
         recorded_elsewhere: recorded_elsewhere(&repo, dir),
@@ -777,13 +780,13 @@ impl CheckoutOps for JjCheckout {
 
     fn at_rest(&self) -> Result<Option<On>, VcsError> {
         let git_dir = self.private_dir()?;
+        let repo = gix_at(&self.dir)?;
         if stops::kind(git_dir).is_some()
-            || busy(git_dir).is_some()
+            || busy(repo.common_dir(), git_dir).is_some()
             || checkout_record::read(git_dir)?.is_some()
         {
             return Ok(None);
         }
-        let repo = gix_at(&self.dir)?;
         if integrate::ended_by_jj(&repo)?.is_some() || waits(&repo, &self.dir)?.is_some() {
             return Ok(None);
         }

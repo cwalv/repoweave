@@ -193,7 +193,7 @@ fn land_follows_a_move_jj_made() {
 
 /// The write that follows the move, killed before and after the step from which
 /// it is finished: every verb that only reads leaves it, the ones that read the
-/// checkout say what is to become of it, and `rwv lock` does that and follows.
+/// checkout name it, and `rwv lock` settles it and follows.
 #[test]
 fn verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it() {
     for (step, comes) in [
@@ -218,19 +218,19 @@ fn verbs_that_only_read_name_a_write_a_kill_cut_short_and_lock_settles_it() {
         assert!(note.exists(), "{step}");
         let before = everything(root);
 
-        for (args, reads_it) in [
-            (&["status"][..], true),
-            (&["log"], true),
-            (&["doctor"], true),
-            (&["branch", "list"], false),
-            (&["restore-point", "list"], false),
-            (&["workweave", "list"], false),
-            (&["prime"], false),
+        for (args, names_it) in [
+            (&["status"][..], "write was cut short there"),
+            (&["doctor"], "write was cut short there"),
+            (&["log"], comes),
+            (&["branch", "list"], ""),
+            (&["restore-point", "list"], ""),
+            (&["workweave", "list"], ""),
+            (&["prime"], ""),
         ] {
             let out = common::cli::run(args, &m.seat);
             let said = format!("rwv {args:?} at {step}: {}", common::cli::describe(&out));
             assert_unchanged(&before, root, &said);
-            assert!(!reads_it || said.contains(comes), "{said}");
+            assert!(said.contains(names_it), "{said}");
             for drift in ["recorded state stale", "working tree stale"] {
                 assert!(!said.contains(drift), "{said}");
             }

@@ -172,6 +172,14 @@ pub(super) fn names_something(common_dir: &Path) -> bool {
     said.is_ok_and(|meta| meta.len() > 0)
 }
 
+/// Whether the lock at `path` is one a killed rwv left, which whoever takes the
+/// store next takes away.
+pub(super) fn goes_with_the_store(common_dir: &Path, path: &Path) -> bool {
+    let said = lock_in(common_dir).read_to_string().unwrap_or_default();
+    let mut left = said.lines().filter_map(Stamp::read);
+    left.any(|(stamp, _)| Stamp::of(path) == Some(stamp)) && !is_held(common_dir)
+}
+
 /// Whether the process that last took the store still runs, by the name it left
 /// in the lock file: for a verb that only reads, which tries no lock.
 pub(super) fn is_held(common_dir: &Path) -> bool {
