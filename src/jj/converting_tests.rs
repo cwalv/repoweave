@@ -1,0 +1,479 @@
+use super::engine::{jj_id, rwv_id, Session, Settle};
+use crate::vcs::{CommitId, On, VcsError};
+use futures::StreamExt as _;
+use jj_lib::config::{ConfigLayer, ConfigSource, StackedConfig};
+use jj_lib::default_backend_factories::{
+    default_backend_factories, default_working_copy_factories,
+};
+use jj_lib::gitignore::GitIgnoreFile;
+use jj_lib::matchers::{EverythingMatcher, NothingMatcher};
+use jj_lib::merge::Merge;
+use jj_lib::merged_tree::MergedTree;
+use jj_lib::repo::{ReadonlyRepo, Repo as _};
+use jj_lib::settings::UserSettings;
+use jj_lib::working_copy::SnapshotOptions;
+use jj_lib::workspace::{DefaultWorkspaceLoaderFactory, Workspace, WorkspaceLoaderFactory as _};
+use pollster::FutureExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = crate::git::git_command_in_test()
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+}
+
+fn commit_all(dir: &Path, message: &str) -> CommitId {
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", message]);
+    CommitId::parse(&git(dir, &["rev-parse", "HEAD"])).unwrap()
+}
+
+fn utf16(text: &str) -> Vec<u8> {
+    [0xFE, 0xFF]
+        .into_iter()
+        .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
+        .collect()
+}
+
+/// Git LFS in small: `clean` keeps the content aside and gives a pointer to
+/// it, `smudge` gives the content back, and each passes on what is neither. It
+/// fails while a file `broken` stands beside the kept content.
+const LFS: &str = r#"#!/bin/sh
+kept=$(dirname "$0")/kept
+[ ! -e "$kept/broken" ] || exit 1
+in=$(mktemp) && cat > "$in"
+is_pointer() { [ "$(head -c 8 "$in")" = "pointer " ]; }
+case $1 in
+clean) if is_pointer; then cat "$in"; else
+    name=$(cksum < "$in" | tr ' ' -) && cp "$in" "$kept/$name" && echo "pointer $name"; fi ;;
+smudge) if is_pointer; then cat "$kept/$(sed 's/^pointer //' "$in")"; else cat "$in"; fi ;;
+esac
+status=$?; rm "$in"; exit $status
+"#;
+
+const ATTRIBUTES: &str =
+    "*.lfs filter=small -text\n*.crlf text eol=crlf\n*.u16 text working-tree-encoding=UTF-16\n";
+
+/// A repository whose commits `one` and `two` hold different text in a file of
+/// each kind git converts, standing on `two`.
+struct Repo {
+    tmp: tempfile::TempDir,
+    dir: PathBuf,
+    one: CommitId,
+    two: CommitId,
+}
+
+impl Repo {
+    fn new(config: &[(&str, &str)], attributes: &str) -> Self {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path().join("repo");
+        std::fs::create_dir_all(tmp.path().join("kept")).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        let filter = tmp.path().join("lfs");
+        std::fs::write(&filter, LFS).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        let run = |how: &str| format!("sh '{}' {how}", filter.display());
+        for (key, value) in [
+            ("filter.small.smudge", run("smudge").as_str()),
+            ("filter.small.clean", run("clean").as_str()),
+            ("filter.small.required", "true"),
+        ]
+        .iter()
+        .chain(config)
+        {
+            git(&dir, &["config", key, value]);
+        }
+        std::fs::write(dir.join(".gitattributes"), attributes).unwrap();
+        let [one, two] = ["one", "two"].map(|text| {
+            for (name, bytes) in files(text) {
+                std::fs::write(dir.join(name), bytes).unwrap();
+            }
+            commit_all(&dir, text)
+        });
+        Self { tmp, dir, one, two }
+    }
+
+    fn try_go(&self, to: &CommitId) -> Result<(), VcsError> {
+        let mut session = Session::open(&self.dir)?;
+        let tx = session.transaction();
+        let settle = Settle::at(On::Detached { at: to.clone() });
+        session.settle(tx, "test", settle, None)?;
+        super::pending::end(&self.dir.join(".git"));
+        Ok(())
+    }
+
+    fn go(&self, to: &CommitId) {
+        self.try_go(to).unwrap();
+    }
+
+    fn head(&self) -> CommitId {
+        CommitId::parse(&git(&self.dir, &["rev-parse", "HEAD"])).unwrap()
+    }
+
+    fn git_status(&self) -> String {
+        git(&self.dir, &["status", "--porcelain"])
+    }
+
+    fn read(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.dir.join(name)).unwrap()
+    }
+
+    /// Write each file anew as it is, so that whoever compares must read it.
+    fn touch(&self) {
+        for (name, _) in files("") {
+            std::fs::write(self.dir.join(name), self.read(name)).unwrap();
+        }
+    }
+
+    fn break_the_filter(&self, broken: bool) {
+        let mark = self.tmp.path().join("kept").join("broken");
+        match broken {
+            true => std::fs::write(mark, "").unwrap(),
+            false => std::fs::remove_file(mark).unwrap(),
+        }
+    }
+
+    /// The files hold `text`'s as git writes them, and neither git nor rwv
+    /// finds an edit.
+    fn assert_holds(&self, text: &str) {
+        for (name, bytes) in files(text) {
+            assert_eq!(
+                self.read(name).escape_ascii().to_string(),
+                bytes.escape_ascii().to_string(),
+                "{name}"
+            );
+        }
+        self.assert_unedited();
+    }
+
+    fn assert_unedited(&self) {
+        let session = Session::open(&self.dir).unwrap();
+        let head = session.commit(&self.head()).unwrap();
+        assert_eq!(
+            changed(&head.tree(), &session.wc().unwrap().tree()),
+            [""; 0]
+        );
+        assert_eq!(self.git_status(), "");
+    }
+
+    fn users_jj(&self) -> UsersJj {
+        let mut stack = StackedConfig::with_defaults();
+        let mut layer = ConfigLayer::empty(ConfigSource::User);
+        for key in ["user.name", "user.email", "operation.username"] {
+            layer.set_value(key, "someone").unwrap();
+        }
+        stack.add_layer(layer);
+        let settings = UserSettings::from_config_and_home_dir(stack, None).unwrap();
+        let ws = DefaultWorkspaceLoaderFactory
+            .create(&self.dir)
+            .unwrap()
+            .load(
+                &settings,
+                &default_backend_factories(),
+                &default_working_copy_factories(),
+            )
+            .unwrap();
+        let repo = ws.load_at_head().block_on().unwrap();
+        UsersJj { ws, repo }
+    }
+}
+
+fn changed(a: &MergedTree, b: &MergedTree) -> Vec<String> {
+    a.diff(b, &EverythingMatcher)
+        .map(|entry| entry.path.as_internal_file_string().to_owned())
+        .collect::<Vec<_>>()
+        .block_on()
+}
+
+/// A user's own `jj` command: jj-lib as it comes, tracking every file.
+struct UsersJj {
+    ws: Workspace,
+    repo: Arc<ReadonlyRepo>,
+}
+
+impl UsersJj {
+    /// `jj st`: the files it found changed, and stored.
+    fn st(mut self) -> Vec<String> {
+        let name = self.ws.workspace_name().to_owned();
+        let wc = self.repo.view().get_wc_commit_id(&name).unwrap();
+        let wc = self.repo.store().get_commit(wc).unwrap();
+        let mut locked = self.ws.start_working_copy_mutation().block_on().unwrap();
+        let options = SnapshotOptions {
+            base_ignores: GitIgnoreFile::empty(),
+            progress: None,
+            start_tracking_matcher: &EverythingMatcher,
+            force_tracking_matcher: &NothingMatcher,
+            max_new_file_size: u64::MAX,
+        };
+        let (tree, _) = locked.locked_wc().snapshot(&options).block_on().unwrap();
+        let found = changed(&wc.tree(), &tree);
+        if !found.is_empty() {
+            let mut tx = self.repo.start_transaction();
+            let now = tx.repo_mut().rewrite_commit(&wc).block_on();
+            let now = now.set_tree(tree).write().block_on().unwrap();
+            tx.repo_mut().set_wc_commit(name, now.id().clone()).unwrap();
+            tx.repo_mut().rebase_descendants().block_on().unwrap();
+            self.repo = tx.commit("snapshot working copy").block_on().unwrap();
+        }
+        locked.finish(self.repo.op_id().clone()).block_on().unwrap();
+        found
+    }
+
+    /// `jj new <to>`.
+    fn new_on(mut self, to: &CommitId) {
+        let name = self.ws.workspace_name().to_owned();
+        let to = self.repo.store().get_commit(&jj_id(to)).unwrap();
+        let mut tx = self.repo.start_transaction();
+        let wc = tx.repo_mut().check_out(name.clone(), &to);
+        let wc = wc.block_on().unwrap();
+        let top = self.ws.workspace_root().to_owned();
+        jj_lib::git::reset_head(tx.repo_mut(), &name, &top, (None, &wc))
+            .block_on()
+            .unwrap();
+        tx.repo_mut().rebase_descendants().block_on().unwrap();
+        self.repo = tx.commit("new empty commit").block_on().unwrap();
+        self.ws
+            .check_out(self.repo.op_id().clone(), None, &wc)
+            .block_on()
+            .unwrap();
+    }
+}
+
+fn files(text: &str) -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("f.lfs", format!("large\n{text}\n").into_bytes()),
+        ("f.crlf", format!("first\r\n{text}\r\n").into_bytes()),
+        ("f.u16", utf16(&format!("h\u{e9} \u{d8}\n{text}\n"))),
+        ("f.txt", format!("first\n{text}\n").into_bytes()),
+    ]
+}
+
+#[test]
+fn ten_rounds_of_moves_leave_git_rwv_and_a_users_own_jj_finding_nothing_changed() {
+    let repo = Repo::new(&[], ATTRIBUTES);
+    for round in 0..10 {
+        let (to, text) = match round % 2 {
+            0 => (&repo.one, "one"),
+            _ => (&repo.two, "two"),
+        };
+        repo.go(to);
+        assert_eq!(repo.users_jj().st(), [""; 0], "round {round}");
+        repo.assert_holds(text);
+        repo.touch();
+        repo.assert_holds(text);
+    }
+}
+
+#[test]
+fn under_autocrlf_text_is_converted_and_a_binary_with_a_late_nul_is_not() {
+    let repo = Repo::new(&[("core.autocrlf", "true")], "f.lfs -text\nf.u16 -text\n");
+    let late_nul = [&b"0123456789abcde\r\n".repeat(600)[..], b"\0\n"].concat();
+    std::fs::write(repo.dir.join("late.bin"), &late_nul).unwrap();
+    let three = commit_all(&repo.dir, "three");
+    repo.go(&repo.one);
+    assert_eq!(repo.read("f.txt"), b"first\r\none\r\n");
+    assert_eq!(repo.users_jj().st(), [""; 0]);
+    repo.go(&three);
+    assert_eq!(repo.users_jj().st(), [""; 0]);
+    assert!(repo.read("late.bin") == late_nul);
+    repo.touch();
+    std::fs::write(repo.dir.join("late.bin"), &late_nul).unwrap();
+    repo.assert_unedited();
+}
+
+#[test]
+fn an_edit_is_stored_as_git_stores_it() {
+    let repo = Repo::new(&[], ATTRIBUTES);
+    for (name, bytes) in files("one") {
+        std::fs::write(repo.dir.join(name), bytes).unwrap();
+    }
+    let session = Session::open(&repo.dir).unwrap();
+    let one = session.commit(&repo.one).unwrap();
+    assert_eq!(changed(&one.tree(), &session.wc().unwrap().tree()), [""; 0]);
+}
+
+#[test]
+fn a_filter_that_fails_stops_a_move_before_anything_moves() {
+    let repo = Repo::new(&[], ATTRIBUTES);
+    Session::open(&repo.dir).unwrap();
+    repo.break_the_filter(true);
+    let refused = repo.try_go(&repo.one).unwrap_err();
+    assert!(format!("{refused:#}").contains("f.lfs"), "{refused:#}");
+    assert_eq!(repo.head(), repo.two);
+    repo.break_the_filter(false);
+    repo.assert_holds("two");
+    repo.go(&repo.one);
+    repo.assert_holds("one");
+}
+
+#[test]
+fn an_attribute_rwv_does_not_apply_is_refused_by_name_before_anything_moves() {
+    let repo = Repo::new(&[], ATTRIBUTES);
+    let attributes = format!("{ATTRIBUTES}*.latin working-tree-encoding=ISO-8859-1\n");
+    std::fs::write(repo.dir.join(".gitattributes"), attributes).unwrap();
+    std::fs::write(repo.dir.join("f.latin"), b"h\xe9\n").unwrap();
+    let three = commit_all(&repo.dir, "three");
+    git(
+        &repo.dir,
+        &["checkout", "-q", "--detach", repo.two.as_str()],
+    );
+
+    let refused = format!("{:#}", repo.try_go(&three).unwrap_err());
+
+    assert!(refused.contains("f.latin"), "{refused}");
+    assert!(
+        refused.contains("working-tree-encoding=ISO-8859-1"),
+        "{refused}"
+    );
+    assert_eq!(repo.head(), repo.two);
+    assert!(!repo.dir.join("f.latin").exists());
+    repo.assert_holds("two");
+}
+
+#[test]
+fn a_file_is_written_by_the_attributes_of_the_commit_moved_to() {
+    let repo = Repo::new(&[], ATTRIBUTES);
+    let attributes = format!("{ATTRIBUTES}*.txt text eol=crlf\n");
+    std::fs::write(repo.dir.join(".gitattributes"), attributes).unwrap();
+    std::fs::write(repo.dir.join("f.txt"), "third\r\n").unwrap();
+    let three = commit_all(&repo.dir, "three");
+    repo.go(&repo.one);
+    repo.assert_holds("one");
+    repo.go(&three);
+    assert_eq!(repo.read("f.txt"), b"third\r\n");
+    repo.assert_unedited();
+    repo.go(&repo.two);
+    repo.assert_holds("two");
+}
+
+#[test]
+fn a_conflict_is_shown_in_each_files_own_form_and_stays_one() {
+    let repo = Repo::new(&[], ATTRIBUTES);
+    git(
+        &repo.dir,
+        &["checkout", "-q", "--detach", repo.one.as_str()],
+    );
+    for (name, bytes) in files("other") {
+        std::fs::write(repo.dir.join(name), bytes).unwrap();
+    }
+    let other = commit_all(&repo.dir, "other");
+    let conflicted = {
+        let mut session = Session::open(&repo.dir).unwrap();
+        let side = |id: &CommitId, label: &str| {
+            let commit = session.commit(id).unwrap();
+            (commit.tree(), label.to_owned())
+        };
+        let tree = MergedTree::merge(Merge::from_vec(vec![
+            side(&other, "ours"),
+            side(&repo.one, "base"),
+            side(&repo.two, "theirs"),
+        ]))
+        .block_on()
+        .unwrap();
+        let mut tx = session.transaction();
+        let made = tx.repo_mut().new_commit(vec![jj_id(&other)], tree);
+        let made = made.write().block_on().unwrap();
+        let settle = Settle {
+            files: Some(made.clone()),
+            ..Settle::at(On::Detached { at: other.clone() })
+        };
+        session.settle(tx, "test", settle, None).unwrap();
+        super::pending::end(&repo.dir.join(".git"));
+        rwv_id(made.id())
+    };
+
+    let crlf = String::from_utf8(repo.read("f.crlf")).unwrap();
+    assert!(crlf.contains("<<<<<<< ours\r\nother\r\n"), "{crlf:?}");
+    assert!(!crlf.replace("\r\n", "").contains('\n'), "{crlf:?}");
+    let wide = repo.read("f.u16");
+    assert!(wide.starts_with(&utf16("h\u{e9} \u{d8}\n<<<<<<< ours\nother\n")));
+    assert!(repo.read("f.lfs").starts_with(b"<<<<<<< ours\npointer "));
+    for touched in [false, true] {
+        if touched {
+            repo.touch();
+        }
+        let session = Session::open(&repo.dir).unwrap();
+        let was = session.commit(&conflicted).unwrap().tree();
+        let now = session.wc().unwrap().tree();
+        assert_eq!(changed(&was, &now), [""; 0]);
+        assert_eq!(now.conflicts().count().block_on(), 4);
+    }
+
+    for (name, bytes) in files("two") {
+        std::fs::write(repo.dir.join(name), bytes).unwrap();
+    }
+    let session = Session::open(&repo.dir).unwrap();
+    let two = session.commit(&repo.two).unwrap();
+    assert_eq!(changed(&two.tree(), &session.wc().unwrap().tree()), [""; 0]);
+}
+
+#[test]
+fn what_a_users_own_jj_stored_or_wrote_unconverted_is_repaired_once() {
+    let repo = Repo::new(&[], ATTRIBUTES);
+    repo.go(&repo.one);
+    repo.touch();
+    assert_eq!(repo.users_jj().st(), ["f.crlf", "f.lfs", "f.u16"]);
+    repo.assert_holds("one");
+
+    repo.users_jj().new_on(&repo.two);
+    assert_eq!(repo.read("f.crlf"), b"first\ntwo\n");
+    Session::open(&repo.dir).unwrap();
+    repo.assert_holds("two");
+    let operation = || Session::open(&repo.dir).unwrap().repo.op_id().clone();
+    assert_eq!(operation(), operation());
+}
+
+#[test]
+fn each_utf_encoding_reads_and_writes_the_files_git_does() {
+    let repo = Repo::new(&[], ATTRIBUTES);
+    let text = "h\u{e9} \u{d8}\u{1F600}\nnext\n";
+    for (n, encoding) in [
+        "UTF-16",
+        "UTF-16LE",
+        "UTF-16BE",
+        "UTF-16LE-BOM",
+        "UTF-32",
+        "UTF-32LE",
+        "UTF-32BE",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("f{n}.wide");
+        let attributes = format!("*.wide text working-tree-encoding={encoding} eol=crlf\n");
+        std::fs::write(repo.dir.join(".gitattributes"), attributes).unwrap();
+        let blob = repo.tmp.path().join("blob");
+        std::fs::write(&blob, text).unwrap();
+        let blob = git(
+            &repo.dir,
+            &["hash-object", "-w", "--no-filters", blob.to_str().unwrap()],
+        );
+        let entry = format!("100644,{blob},{name}");
+        git(&repo.dir, &["update-index", "--add", "--cacheinfo", &entry]);
+        git(&repo.dir, &["checkout-index", "-f", &name]);
+        let by_git = repo.read(&name);
+
+        let gix = super::gix_at(&repo.dir).unwrap();
+        let index = super::present::index::open(&gix).unwrap();
+        let stored = || super::present::index::stored(&gix, &index, &name).unwrap();
+        assert_eq!(stored().unwrap().1.to_string(), blob, "{encoding}");
+        let by_rwv = super::present::filters::Converter::of_checkout(&gix)
+            .unwrap()
+            .to_file(&name, text.as_bytes())
+            .unwrap();
+        assert_eq!(
+            by_rwv.escape_ascii().to_string(),
+            by_git.escape_ascii().to_string(),
+            "{encoding}"
+        );
+        std::fs::write(repo.dir.join(&name), &by_rwv).unwrap();
+        git(&repo.dir, &["add", &name]);
+        let added = git(&repo.dir, &["rev-parse", &format!(":{name}")]);
+        assert_eq!(added, blob, "{encoding}");
+    }
+}

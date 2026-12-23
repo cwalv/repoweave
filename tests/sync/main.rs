@@ -10,6 +10,8 @@ mod backup_restore_test;
 mod backup_verb_test;
 mod cherry_pick_starting_state_test;
 mod common_paths_test;
+#[cfg(unix)]
+mod converted_files_test;
 mod crash_matrix_test;
 mod default_branch_divergence_test;
 mod deletion_rule_test;
