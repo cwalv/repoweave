@@ -5,7 +5,7 @@ use super::capture::LOG_REF_ROOT;
 use super::engine::{home_of, home_unless_bare, linked_workspace_name, workspace_name, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
-use super::present::{blobs, config, hooks, stops};
+use super::present::{blobs, config, hooks, stops, unconverted};
 use super::{by_git, commit_id, failed, gix_at, integrate, records, refit, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
@@ -14,9 +14,10 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     BackupSource, BackupWitness, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect,
-    History, Kept, ListedCommit, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName,
-    Registered, RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark, SavepointDrop,
-    SavepointFiling, Site, Store, StoreId, StoreOps, StoreView, Unclaimed, Upstream, VcsError, Why,
+    History, Kept, ListedCommit, MoveWarrant, Named, On, OtherKind, OtherRef, Publish, Range,
+    RawRefName, Registered, RemoteFacts, RemoteHandle, RemoteRoles, RestorePointMark,
+    SavepointDrop, SavepointFiling, Site, Store, StoreId, StoreOps, StoreView, Unclaimed, Upstream,
+    VcsError, Why,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -907,6 +908,10 @@ impl StoreOps for JjStore {
         _consent: &crate::vcs::RestoreConsent,
     ) -> Result<crate::vcs::Restored, VcsError> {
         super::restore::restore(self, plan)
+    }
+
+    fn refuse_unconverted(&self, range: &Range) -> Result<(), VcsError> {
+        unconverted::refuse(&self.repo()?, &self.history().commits(range)?)
     }
 
     fn write_commit(&self, commit: crate::vcs::NewCommit<'_>) -> Result<CommitId, VcsError> {

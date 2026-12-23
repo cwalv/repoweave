@@ -121,6 +121,13 @@ const SEAM: &[Trait] = &[
                 Extra("where rwv's own files live beside a store, which is the backend's to know"),
             ),
             (
+                "refuse_unconverted",
+                Extra(
+                    "the commits of a landing that hold a file otherwise than the VCS stores \
+                     it, which only a backend another tool writes beside can have",
+                ),
+            ),
+            (
                 "write_commit",
                 Extra("a commit written with no ref moved, for a branch to take by a move"),
             ),

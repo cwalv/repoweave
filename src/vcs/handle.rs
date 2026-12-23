@@ -243,6 +243,13 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         consent: &crate::vcs::RestoreConsent,
     ) -> Result<crate::vcs::Restored, VcsError>;
 
+    /// Refuse `range`, the commits a landing brings, where one holds a file
+    /// otherwise than the VCS stores it, naming the commit and the path. Only
+    /// a backend whose repositories another tool writes too has any.
+    fn refuse_unconverted(&self, _range: &crate::vcs::Range) -> Result<(), VcsError> {
+        Ok(())
+    }
+
     /// Write `commit`, moving no ref: a branch takes it by
     /// [`StoreOps::move_branch`] or a bring.
     fn write_commit(&self, commit: crate::vcs::NewCommit<'_>) -> Result<CommitId, VcsError>;

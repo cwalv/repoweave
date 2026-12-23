@@ -86,6 +86,7 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
 - `repoint_remote`: a remote pointed at the url its repository moved to, as a moved weave needs.
 - `nested`: checkouts nested in the store's checkouts, a capability as linked ones are.
 - `shared_dir`: where rwv's own files live beside a store, which is the backend's to know.
+- `refuse_unconverted`: the commits of a landing that hold a file otherwise than the VCS stores it, which only a backend another tool writes beside can have.
 - `write_commit`: a commit written with no ref moved, for a branch to take by a move.
 - `compose_rewrites`: an operation record's rewrites composed with core's own, kept whole.
 

@@ -9,6 +9,8 @@ mod fetch_moved_tag_test;
 mod fetch_unconfirmed_cause_test;
 mod git_stdout_fidelity_test;
 #[cfg(feature = "jj-engine")]
+mod jj_landed_content_test;
+#[cfg(feature = "jj-engine")]
 mod jj_moved_checkout_test;
 #[cfg(feature = "jj-engine")]
 mod jj_other_versions_test;

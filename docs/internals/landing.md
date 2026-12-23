@@ -154,6 +154,11 @@ its removal, or a backward pin, refuses unless the operator names the member
 `projects/<p>`. `entry_changes` and `judge_entry_changes` compute them from the
 merged manifest.
 
+A commit of the project's or a moved or entering member's range that holds a
+file otherwise than the VCS stores it refuses, naming the repo, the commit and
+the path (`StoreOps::refuse_unconverted`). Only a backend whose repositories
+another tool writes beside it has any to refuse.
+
 The source's pins are `W`'s committed lock overlaid with `Plan::relocked`,
 which `Sides::relocks` selects before any judgment from the checkouts ahead of
 their pins (`CheckoutAhead`): an `owned` or `fork` member whose checkout `T`'s

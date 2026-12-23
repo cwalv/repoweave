@@ -47,6 +47,8 @@ mod sparse_tests;
 mod store;
 #[cfg(test)]
 mod store_tests;
+#[cfg(all(test, unix))]
+mod unconverted_tests;
 #[cfg(test)]
 mod unsupported_tests;
 

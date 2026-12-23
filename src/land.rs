@@ -20,6 +20,7 @@ use crate::vcs::{
     ResolvedRevisionId, Site, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
+use anyhow::Context as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -955,6 +956,19 @@ fn holds_pin(vcs: &dyn Vcs, views: &crate::views::Views, dir: &Path, pin: &str) 
         .is_ok_and(|found| found.is_some())
 }
 
+fn refuse_unconverted(
+    views: &crate::views::Views,
+    vcs: &dyn Vcs,
+    dir: &Path,
+    repo: &impl std::fmt::Display,
+    brought: &Range,
+) -> anyhow::Result<()> {
+    let store = views.store_handle(vcs, dir)?;
+    store
+        .refuse_unconverted(brought)
+        .with_context(|| repo.to_string())
+}
+
 /// Judge every refusal the landing owes beyond what [`resolve`] judged, and
 /// plan each `owned` or `fork` member's receiving branch. Nothing moves.
 pub fn judge(
@@ -1070,6 +1084,13 @@ pub fn judge(
             .bind_list("<syncing>", syncing.clone())
             .by_verb("land")
     };
+    refuse_unconverted(
+        views,
+        vcs,
+        &dir,
+        &label,
+        &Range::beyond(&head, &landing.target_tip),
+    )?;
     let composing = Composing {
         recorded: sides.theirs.history,
         one_run,
@@ -1877,6 +1898,8 @@ fn plan_added_member(
         )?,
         crate::push_branch::NewerOfBranchAndUpstream::Nowhere
     ) {
+        let entering = views.store(vcs, dir)?.unpushed(&pin);
+        refuse_unconverted(views, vcs, dir, path, &entering)?;
         plan.receiving.insert(
             path.clone(),
             Receiving {
@@ -2304,6 +2327,7 @@ fn judge_member(
         }
     }
     if moved {
+        refuse_unconverted(views, vcs, dir, path, &Range::beyond(&head, &tip))?;
         judge_moved(
             views,
             landing,
