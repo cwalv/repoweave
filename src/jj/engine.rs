@@ -54,7 +54,9 @@ pub(super) struct Settle {
     /// The log entry; `None` for the one a checkout between branches writes.
     pub(super) message: Option<String>,
     /// The commit whose tree the files take where it is not the one HEAD
-    /// stands on: a conflicted commit, or a merge not yet made.
+    /// stands on: a conflicted commit, or a merge not yet made. jj's working
+    /// copy is that commit itself, so jj's own rule for HEAD, the first parent
+    /// of the working copy, is git's for a stop.
     pub(super) files: Option<Commit>,
     /// The commit the files were last brought to, where HEAD's branch moved
     /// on without them.
@@ -363,6 +365,12 @@ impl Session {
 
         let repo = tx.repo_mut();
         let wc = match carried.tree_ids() == stands_on.tree_ids() {
+            true if settle.files.is_some() && stands_on.id() != new_head.id() => {
+                repo.edit(name.clone(), &stands_on)
+                    .block_on()
+                    .or_failed("stand jj on the conflict")?;
+                stands_on.clone()
+            }
             true => repo
                 .check_out(name.clone(), &stands_on)
                 .block_on()

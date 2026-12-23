@@ -27,7 +27,7 @@ pub(super) struct JjStore {
     pub(super) common_dir: PathBuf,
     history: JjHistory,
     /// Submodules stay git's: jj has none.
-    nested: Store,
+    nested: std::sync::OnceLock<Option<Store>>,
 }
 
 pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
@@ -38,7 +38,7 @@ pub(super) fn of(repo: &gix::Repository) -> Result<Store, VcsError> {
         history: JjHistory {
             common_dir: common_dir.clone(),
         },
-        nested: shared::GitVcs.open_store(&common_dir)?,
+        nested: std::sync::OnceLock::new(),
         common_dir,
     }))
 }
@@ -538,7 +538,10 @@ impl StoreOps for JjStore {
     }
 
     fn nested(&self) -> Option<&dyn crate::vcs::NestedCheckouts> {
-        self.nested.nested()
+        self.nested
+            .get_or_init(|| shared::GitVcs.open_store(&self.common_dir).ok())
+            .as_ref()?
+            .nested()
     }
 
     fn url_remote(
