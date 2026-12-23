@@ -2,7 +2,7 @@
 //! runs none.
 
 use crate::jj::OrFailed;
-use crate::vcs::{VcsError, Why};
+use crate::vcs::{CommitId, VcsError, Why};
 use std::path::{Path, PathBuf};
 
 fn hooks_dir(repo: &gix::Repository) -> PathBuf {
@@ -96,22 +96,38 @@ pub(in crate::jj) fn before_commit(
     std::fs::read_to_string(&file).or_failed("read the commit message")
 }
 
+fn moved_head(from: Option<&CommitId>, at: &CommitId) -> [String; 3] {
+    let from = from.map_or_else(|| "0".repeat(at.as_str().len()), ToString::to_string);
+    [from, at.to_string(), "1".to_owned()]
+}
+
+/// `post-checkout` in a checkout just made, as `git worktree add` runs it: one
+/// that fails refuses the checkout.
+pub(in crate::jj) fn after_birth(
+    repo: &gix::Repository,
+    dir: &Path,
+    at: &CommitId,
+) -> Result<(), VcsError> {
+    let args = moved_head(None, at);
+    let args: Vec<&Path> = args.iter().map(Path::new).collect();
+    run(repo, dir, "post-checkout", &args, &repo.index_path(), &[])
+}
+
 /// What git's own command for the move would have run after it; a hook that
 /// fails changes nothing.
 pub(in crate::jj) fn after_move(
     repo: &gix::Repository,
     dir: &Path,
     to: &crate::vcs::BringTo,
-    from: Option<&crate::vcs::CommitId>,
-    at: &crate::vcs::CommitId,
+    from: Option<&CommitId>,
+    at: &CommitId,
 ) {
     use crate::vcs::BringTo;
     let index = repo.index_path();
     let (name, args) = match to {
         BringTo::Advance { .. } => ("post-merge", vec!["0".to_owned()]),
         BringTo::Switch { .. } | BringTo::Detach { .. } => {
-            let from = from.map_or_else(|| "0".repeat(at.as_str().len()), ToString::to_string);
-            ("post-checkout", vec![from, at.to_string(), "1".to_owned()])
+            ("post-checkout", moved_head(from, at).to_vec())
         }
         _ => return,
     };
@@ -123,7 +139,7 @@ pub(in crate::jj) fn after_move(
 pub(in crate::jj) fn after_replay(
     repo: &gix::Repository,
     dir: &Path,
-    rewritten: &[(crate::vcs::CommitId, crate::vcs::CommitId)],
+    rewritten: &[(CommitId, CommitId)],
 ) {
     let told: String = rewritten
         .iter()

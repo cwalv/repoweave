@@ -1,10 +1,10 @@
 //! A store: its refs, remotes, checkouts and settings read from git's files,
 //! its branches moved as jj operations.
 
-use super::engine::{home_of, workspace_name, Session};
+use super::engine::{home_of, linked_workspace_name, workspace_name, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
-use super::present::{config, stops};
+use super::present::{config, hooks, stops};
 use super::{by_git, commit_id, failed, gix_at, integrate, records, refit, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
@@ -463,6 +463,10 @@ impl JjStore {
                     true => Repaired::Left(RegistrationPrune::Locked),
                     false => {
                         std::fs::remove_dir_all(&private).or_failed("drop a registration")?;
+                        if self.run_in()?.join(".jj").join("repo").exists() {
+                            self.session()?
+                                .forget_gone(&linked_workspace_name(&private))?;
+                        }
                         Repaired::Done
                     }
                 }
@@ -929,6 +933,9 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         self.session()?
             .move_refs("rwv: make a branch", &moves, &[])?;
         Session::born(dir, &to)?;
+        if let Some(at) = to.commit() {
+            hooks::after_birth(&gix_at(dir)?, dir, at)?;
+        }
         let mut effects = vec![Effect::Checkouts(registered(&gix_at(&self.common_dir)?)?)];
         effects.extend(effect);
         Ok(crate::vcs::Born {

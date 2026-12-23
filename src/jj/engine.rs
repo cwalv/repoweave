@@ -135,14 +135,19 @@ pub(super) fn home_of(repo: &gix::Repository) -> Result<PathBuf, VcsError> {
 pub(super) fn workspace_name(repo: &gix::Repository) -> WorkspaceNameBuf {
     match repo.git_dir() == repo.common_dir() {
         true => WorkspaceName::DEFAULT.to_owned(),
-        false => WorkspaceNameBuf::from(
-            repo.git_dir()
-                .file_name()
-                .expect("a worktree's git dir is named")
-                .to_string_lossy()
-                .into_owned(),
-        ),
+        false => linked_workspace_name(repo.git_dir()),
     }
+}
+
+/// The jj workspace of the linked checkout registered in `private_dir`.
+pub(super) fn linked_workspace_name(private_dir: &Path) -> WorkspaceNameBuf {
+    WorkspaceNameBuf::from(
+        private_dir
+            .file_name()
+            .expect("a worktree's git dir is named")
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 impl Session {
@@ -826,6 +831,12 @@ impl Session {
             .commit("rwv: remove a checkout")
             .block_on()
             .or_failed("forget the jj workspace")?;
+        Ok(())
+    }
+
+    /// Forget the jj workspace `name`, whose checkout git no longer registers.
+    pub(super) fn forget_gone(&mut self, name: &WorkspaceName) -> Result<(), VcsError> {
+        self.repo = forget_gone(self.repo.clone(), name)?;
         Ok(())
     }
 
