@@ -111,7 +111,7 @@ pub(super) fn settings(repo: &gix::Repository) -> Result<UserSettings, VcsError>
             .set_value("working-copy.exec-bit-change", "ignore")
             .map_err(|e| failed("set jj up", e))?;
     }
-    for (key, value) in config::signing(repo) {
+    for (key, value) in config::signing(repo)? {
         layer
             .set_value(key, value)
             .map_err(|e| failed("set jj up", e))?;

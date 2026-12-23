@@ -28,6 +28,8 @@ mod generated_file_tracked_by_target_test;
 mod ignored_in_the_way_test;
 #[cfg(feature = "jj-engine")]
 mod jj_commit_on_no_branch_test;
+#[cfg(all(feature = "jj-engine", unix))]
+mod jj_signing_test;
 mod keyless_recovery_test;
 mod land_abort_abandon_test;
 mod land_continue_moved_test;

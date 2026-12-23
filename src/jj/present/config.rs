@@ -1,7 +1,7 @@
 //! Git's settings where a jj-lib caller has to carry them over itself: who
 //! commits, and how a commit is signed.
 
-use crate::jj::failed;
+use crate::jj::{failed, OrFailed};
 use crate::vcs::VcsError;
 use std::path::{Path, PathBuf};
 
@@ -55,33 +55,118 @@ pub(in crate::jj) fn signature(repo: &gix::Repository) -> Who {
     })
 }
 
-/// jj's signing settings, from git's: nothing where git signs no commit.
-pub(in crate::jj) fn signing(repo: &gix::Repository) -> Vec<(&'static str, String)> {
+const SIGN: &str = "sign a commit";
+
+/// jj's settings for signing with the program git signs with. jj itself signs
+/// nothing: whoever writes a commit git would sign asks for its signature.
+pub(in crate::jj) fn signing(
+    repo: &gix::Repository,
+) -> Result<Vec<(&'static str, String)>, VcsError> {
     let config = repo.config_snapshot();
-    if config.boolean("commit.gpgSign") != Some(true) {
-        return Vec::new();
-    }
-    let read = |key: &str| config.string(key).map(|v| v.to_string());
-    let (backend, program, program_key) = match read("gpg.format").as_deref() {
-        Some("ssh") => (
-            "ssh",
-            read("gpg.ssh.program"),
-            "signing.backends.ssh.program",
-        ),
+    let format = config.string("gpg.format").map(|v| v.to_string());
+    let (backend, programs, set_for_jj): (_, &[&str], _) = match format.as_deref() {
+        Some("ssh") => ("ssh", &["gpg.ssh.program"], "signing.backends.ssh.program"),
         Some("x509") => (
             "gpgsm",
-            read("gpg.x509.program"),
+            &["gpg.x509.program"],
             "signing.backends.gpgsm.program",
         ),
-        _ => ("gpg", read("gpg.program"), "signing.backends.gpg.program"),
+        _ => (
+            "gpg",
+            &["gpg.openpgp.program", "gpg.program"],
+            "signing.backends.gpg.program",
+        ),
     };
     let mut set = vec![
-        ("signing.behavior", "own".to_owned()),
+        ("signing.behavior", "drop".to_owned()),
         ("signing.backend", backend.to_owned()),
     ];
-    set.extend(read("user.signingKey").map(|key| ("signing.key", key)));
-    set.extend(program.map(|program| (program_key, program)));
-    set
+    for key in programs {
+        let program = config.trusted_program(*key);
+        if let Some(program) = program.or_failed(&format!("read {key}"))? {
+            set.push((set_for_jj, program.to_string_lossy().into_owned()));
+            break;
+        }
+    }
+    Ok(set)
+}
+
+/// Whether git signs the commits made here.
+pub(in crate::jj) fn signs(repo: &gix::Repository) -> Result<bool, VcsError> {
+    let set = repo.config_snapshot().try_boolean("commit.gpgSign");
+    Ok(set.or_failed("read commit.gpgSign")? == Some(true))
+}
+
+/// The key git signs a commit made here with, as jj takes one; `None` where
+/// git signs none.
+pub(in crate::jj) fn signing_key(repo: &gix::Repository) -> Result<Option<String>, VcsError> {
+    if !signs(repo)? {
+        return Ok(None);
+    }
+    let config = repo.config_snapshot();
+    let format = config.string("gpg.format").map(|v| v.to_string());
+    match format.as_deref() {
+        Some("ssh") => ssh_key(repo).map(Some),
+        None | Some("openpgp" | "x509") => Ok(Some(match config.string("user.signingKey") {
+            Some(key) => key.to_string(),
+            None => {
+                let who = signature(repo);
+                format!("{} <{}>", who.name, who.email)
+            }
+        })),
+        Some(other) => Err(failed(
+            SIGN,
+            format!("gpg.format is `{other}`, which git does not know"),
+        )),
+    }
+}
+
+fn ssh_key(repo: &gix::Repository) -> Result<String, VcsError> {
+    let config = repo.config_snapshot();
+    let named = config.string("user.signingKey").map(|v| v.to_string());
+    let given = match &named {
+        Some(key) => literal_key(key),
+        None => return key_found_by_command(repo),
+    };
+    if let Some(key) = given {
+        return Ok(key.to_owned());
+    }
+    let path = config
+        .trusted_path("user.signingKey")
+        .or_failed("read user.signingKey")?
+        .ok_or_else(|| failed(SIGN, "user.signingKey is set in a file of another user"))?;
+    let path = match repo.workdir() {
+        Some(top) => top.join(path),
+        None => path,
+    };
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// The public key `key` is itself, where it is no path to one.
+fn literal_key(key: &str) -> Option<&str> {
+    let bare = key.starts_with("ssh-").then_some(key);
+    key.strip_prefix("key::").or(bare)
+}
+
+fn key_found_by_command(repo: &gix::Repository) -> Result<String, VcsError> {
+    const COMMAND: &str = "gpg.ssh.defaultKeyCommand";
+    let command = repo.config_snapshot().trusted_program(COMMAND);
+    let Some(command) = command.or_failed(&format!("read {COMMAND}"))? else {
+        let said = format!("neither user.signingKey nor {COMMAND} names a key");
+        return Err(failed(SIGN, said));
+    };
+    let prepared = gix::command::prepare(command).command_may_be_shell_script();
+    let out = std::process::Command::try_from(prepared)
+        .or_failed(&format!("run {COMMAND}"))?
+        .current_dir(repo.workdir().unwrap_or(repo.git_dir()))
+        .output()
+        .or_failed(&format!("run {COMMAND}"))?;
+    let said = String::from_utf8_lossy(&out.stdout);
+    let key = said.lines().next().and_then(literal_key);
+    match key.filter(|_| out.status.success()) {
+        Some(key) => Ok(key.to_owned()),
+        None => Err(failed(SIGN, format!("{COMMAND} printed no key"))),
+    }
 }
 
 /// Drop the settings git keeps for a branch that is gone, from the store's

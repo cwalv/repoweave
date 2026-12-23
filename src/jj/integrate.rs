@@ -25,7 +25,8 @@ use jj_lib::conflict_labels::ConflictLabels;
 use jj_lib::merge::{Merge, SameChange};
 use jj_lib::merged_tree::MergedTree;
 use jj_lib::object_id::ObjectId as _;
-use jj_lib::repo::{MutableRepo, Repo};
+use jj_lib::repo::Repo;
+use jj_lib::settings::SignBehavior;
 use pollster::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -336,14 +337,25 @@ pub(super) struct Fresh {
     pub(super) author: Option<CommitId>,
 }
 
-/// Write `fresh`, seen by nothing until a branch takes it.
+/// Write `fresh`, seen by nothing until a branch takes it, and signed where
+/// git signs the commits made here.
 pub(super) fn write(session: &Session, fresh: Fresh) -> Result<CommitId, VcsError> {
-    let mut tx = session.transaction();
-    let made = write_in(session, tx.repo_mut(), fresh)?;
-    Ok(rwv_id(made.id()))
+    write_signed(session, fresh, config::signing_key(&session.git)?)
 }
 
-fn write_in(session: &Session, repo: &mut MutableRepo, fresh: Fresh) -> Result<Commit, VcsError> {
+/// [`write`], for a commit of rwv's own bookkeeping: it costs nobody a use of
+/// their key.
+pub(super) fn write_unsigned(session: &Session, fresh: Fresh) -> Result<CommitId, VcsError> {
+    write_signed(session, fresh, None)
+}
+
+fn write_signed(
+    session: &Session,
+    fresh: Fresh,
+    key: Option<String>,
+) -> Result<CommitId, VcsError> {
+    let mut tx = session.transaction();
+    let repo = tx.repo_mut();
     let parents = match fresh.parents.is_empty() {
         true => vec![repo.store().root_commit_id().clone()],
         false => fresh.parents.iter().map(jj_id).collect(),
@@ -362,10 +374,16 @@ fn write_in(session: &Session, repo: &mut MutableRepo, fresh: Fresh) -> Result<C
         builder.set_change_id(like.change_id().clone());
         builder.set_predecessors(vec![like.id().clone()]);
     }
-    builder
-        .write_hidden()
-        .block_on()
-        .or_failed("write a commit")
+    let what = match key {
+        Some(key) => {
+            builder.set_sign_behavior(SignBehavior::Force);
+            builder.set_sign_key_override(key);
+            "write a signed commit"
+        }
+        None => "write a commit",
+    };
+    let made = builder.write_hidden().block_on().or_failed(what)?;
+    Ok(rwv_id(made.id()))
 }
 
 pub(super) fn paths_with_driver(
@@ -1129,6 +1147,7 @@ fn stop_replay(
         unreachable!("a replay stops at a commit");
     };
     let old = session.commit(&stopped.commit)?;
+    let signs = config::signs(&session.git)?;
     let mut tx = session.transaction();
     let repo = tx.repo_mut();
     let conflicted = repo
@@ -1163,6 +1182,7 @@ fn stop_replay(
             at: stopped,
             todo: &left[n + 1..],
             keeps_emptied: keeps_emptied(derived),
+            signs,
             message: old.description(),
             author: author_of(&old),
             recorded: &recorded,
@@ -1944,6 +1964,13 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         let unnamed = std::mem::replace(&mut tip, made);
         stand_clean(&mut session, &tip, vec![unnamed])?;
         taken = vec![tip.clone()];
+    } else if !matches!(state.what, What::Merge { .. }) && config::signs(&session.git)? {
+        taken = signed(&session, taken)?;
+        let last = taken.last().expect("a resolution was taken").clone();
+        if last != tip {
+            let unsigned = std::mem::replace(&mut tip, last);
+            stand_clean(&mut session, &tip, vec![unsigned])?;
+        }
     }
     let start = state.start.clone();
     let done = match &mut state.what {
@@ -1986,6 +2013,36 @@ fn resume_after_jj(at: At<'_>, seen: &CheckoutView, mut state: State) -> Result<
         }
     };
     Ok(Resumed::Integration(done))
+}
+
+/// `taken`, commits a `jj` command wrote, oldest first: from the first that
+/// has no signature on, each written again with one.
+fn signed(session: &Session, taken: Vec<CommitId>) -> Result<Vec<CommitId>, VcsError> {
+    let mut now: BTreeMap<CommitId, CommitId> = BTreeMap::new();
+    let mut out = Vec::new();
+    for id in taken {
+        let commit = session.commit(&id)?;
+        let was: Vec<CommitId> = commit.parent_ids().iter().map(rwv_id).collect();
+        let stands = |parent: &CommitId| now.get(parent).unwrap_or(parent).clone();
+        let parents: Vec<CommitId> = was.iter().map(stands).collect();
+        if commit.is_signed() && parents == was {
+            out.push(id);
+            continue;
+        }
+        let made = write(
+            session,
+            Fresh {
+                tree: commit.tree(),
+                parents,
+                message: commit.description().to_owned(),
+                like: Some(id.clone()),
+                author: Some(id.clone()),
+            },
+        )?;
+        out.push(made.clone());
+        now.insert(id, made);
+    }
+    Ok(out)
 }
 
 fn beyond(session: &Session, from: &CommitId, to: &CommitId) -> Result<Vec<CommitId>, VcsError> {
@@ -2149,6 +2206,8 @@ pub(super) fn changed_tree(
 mod beside_git_tests;
 #[cfg(test)]
 mod replay_tests;
+#[cfg(all(test, unix))]
+mod signing_tests;
 #[cfg(test)]
 mod stops_beside_git_tests;
 #[cfg(test)]

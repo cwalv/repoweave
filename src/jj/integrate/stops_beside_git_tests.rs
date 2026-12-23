@@ -749,8 +749,7 @@ fn git_cancels_a_stop_that_no_git_command_has_looked_at() {
 
 /// `jj new` at a stop, where `path` was brought to `resolved` first if it was,
 /// as jj's own snapshot leaves the copy it stands on.
-fn jj_new(twins: &Twins, path: &str, resolved: Option<&str>) {
-    let dir = &twins.by_jj;
+pub(super) fn jj_new(dir: &Path, path: &str, resolved: Option<&str>) {
     let name = jj_workspace(dir).workspace_name().to_owned();
     let tree = resolved.map(|text| {
         put(dir, path, text);
@@ -808,7 +807,7 @@ fn a_stop_jj_took_the_files_of_goes_on_with_the_commit_jj_made() {
         put(&twins.by_git, "f", "both\n");
         git(&twins.by_git, &["add", "f"]);
         git(&twins.by_git, goes_on);
-        jj_new(&twins, "f", Some("both\n"));
+        jj_new(&twins.by_jj, "f", Some("both\n"));
         for left in ["MERGE_HEAD", "rebase-merge", "CHERRY_PICK_HEAD"] {
             assert!(!twins.by_jj.join(".git").join(left).exists(), "{left}");
         }
@@ -838,7 +837,7 @@ fn a_stop_jj_left_in_conflict_refuses_to_go_on_naming_jj_squash() {
         stop(&twins);
         let branches = |dir: &Path| git(dir, &["for-each-ref", "refs/heads"]);
         let before = branches(&twins.by_jj);
-        jj_new(&twins, "f", None);
+        jj_new(&twins.by_jj, "f", None);
         let refused = twins.resume().unwrap_err().to_string();
         assert!(refused.contains("jj squash"), "{what}: {refused}");
         assert_eq!(branches(&twins.by_jj), before, "{what}");
@@ -850,7 +849,7 @@ fn no_verb_puts_a_commit_jj_holds_in_conflict_on_a_branch() {
     let twins = two_texts();
     let dir = &twins.by_jj;
     twins.merge();
-    jj_new(&twins, "f", None);
+    jj_new(&twins.by_jj, "f", None);
     let conflicted = id(dir, "HEAD");
     git(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     git(dir, &["reset", "-q", "--hard"]);
@@ -906,7 +905,7 @@ fn an_abort_puts_back_a_stop_jj_took_the_files_of() {
                 git(dir, &["switch", "-q", "main"]);
             }
             stop(&twins);
-            jj_new(&twins, "f", resolved);
+            jj_new(&twins.by_jj, "f", resolved);
 
             let checkout = twins.open();
             let seen = checkout.view().unwrap();
@@ -938,7 +937,7 @@ fn an_abort_puts_back_a_stop_jj_took_the_files_of() {
 fn a_side_jj_would_drop_unseen_is_asked_for_once() {
     let twins = Twins::new(DELETED_BY_US.1, DELETED_BY_US.2, DELETED_BY_US.3);
     twins.merge();
-    jj_new(&twins, "f", Some("theirs\n"));
+    jj_new(&twins.by_jj, "f", Some("theirs\n"));
     let asked = twins.resume().unwrap();
     assert!(matches!(asked, Integrated::Stopped { .. }), "{asked:?}");
     git(&twins.by_jj, &["add", "f"]);
@@ -977,7 +976,7 @@ fn a_replay_git_went_on_with_goes_on_from_where_jj_ended_it() {
     }
     git(&twins.by_git, &["rebase", "--continue"]);
     drop(crate::jj::engine::Session::open(&twins.by_jj).unwrap());
-    jj_new(&twins, "last", Some("both\n"));
+    jj_new(&twins.by_jj, "last", Some("both\n"));
     assert!(!twins.by_jj.join(".git/rebase-merge").exists());
     let done = twins.resume().unwrap();
     assert!(matches!(done, Integrated::Done { .. }), "{done:?}");
@@ -1094,7 +1093,7 @@ fn a_replay_on_no_branch_that_jj_ended_has_no_outcome_until_every_commit_is_repl
     let key = key();
     git(&twins.by_jj, &["switch", "-q", "--detach", "topic"]);
     twins.replay_in_jj(key.clone());
-    jj_new(&twins, "f", Some("both\n"));
+    jj_new(&twins.by_jj, "f", Some("both\n"));
     let recorded = || twins.open().store().record(&key).unwrap().unwrap().done;
 
     assert_eq!(recorded(), None);
