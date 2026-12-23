@@ -2,6 +2,8 @@
 //! operations; what makes a member read as plain git to a git user is below
 //! `present`.
 
+#[cfg(test)]
+mod blobs_tests;
 mod by_git;
 mod capture;
 mod changed_history;

@@ -415,7 +415,31 @@ pub(in crate::jj) fn write_tree(
         tree.upsert(path.as_str(), kind_of(path, *mode)?, *id)
             .or_failed("write a tree")?;
     }
-    Ok(tree.write().or_failed("write a tree")?.detach())
+    written(repo, tree)
+}
+
+/// `tree`, written. gix requires each file it holds to be in the store, which
+/// in a partial clone those outside a sparse set never were.
+fn written(
+    repo: &gix::Repository,
+    mut tree: gix::object::tree::Editor<'_>,
+) -> Result<gix::ObjectId, VcsError> {
+    use gix::validate::path::component;
+    if !super::blobs::is_partial(repo) {
+        return Ok(tree.write().or_failed("write a tree")?.detach());
+    }
+    let protects = component::Options {
+        protect_windows: cfg!(windows),
+        ..Default::default()
+    };
+    tree.detach().write(|tree| {
+        for entry in &tree.entries {
+            let link = entry.mode.is_link().then_some(component::Mode::Symlink);
+            gix::validate::path::component(entry.filename.as_ref(), link, protects)
+                .or_failed("write a tree")?;
+        }
+        Ok(repo.write_object(tree).or_failed("write a tree")?.detach())
+    })
 }
 
 /// What each path is to hold; `None` for nothing.
@@ -444,7 +468,7 @@ pub(in crate::jj) fn changed_tree(
                 .or_failed("write a tree")?;
         }
     }
-    Ok(tree.write().or_failed("write a tree")?.detach())
+    written(repo, tree)
 }
 
 pub(in crate::jj) fn is_directory(

@@ -5,7 +5,7 @@ use super::integrate::{self, At, Fresh};
 use super::present::filters::Converter;
 use super::present::head::RefMove;
 use super::present::names::{self, Names};
-use super::present::{config, head, hooks, index, sparse, status, stops, unsupported};
+use super::present::{blobs, config, head, hooks, index, sparse, status, stops, unsupported};
 use super::{gix_at, moved_elsewhere, other_versions, records, set_aside, OrFailed};
 use crate::git::shared::{checkout_record, recorded_stop, restore_backup::State, Layout};
 use crate::vcs::{
@@ -892,7 +892,10 @@ impl CheckoutOps for JjCheckout {
             });
         }
         if plan.target != plan.from {
-            unsupported::names_in(&gix_at(&self.dir)?, &target)?;
+            let git = gix_at(&self.dir)?;
+            unsupported::names_in(&git, &target)?;
+            let edited = plan.seen.edits.iter().map(|e| e.path.as_str());
+            blobs::before_a_move(&git, plan.from.as_ref(), &target, edited)?;
         }
         match &plan.to {
             BringTo::BranchTip {

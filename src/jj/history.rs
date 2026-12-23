@@ -3,7 +3,7 @@
 //! no branch reaches, which jj's own index does not list.
 
 use super::engine::{self, Session};
-use super::present::index;
+use super::present::{blobs, index};
 use super::{commit_id, gix_at, integrate, oid, OrFailed};
 use crate::git::shared::COPIED_FROM;
 use crate::vcs::{
@@ -566,7 +566,9 @@ impl History for JjHistory {
         theirs: &CommitId,
         derived: &DerivedContentPolicy,
     ) -> Result<Merged, VcsError> {
-        let session = Session::open(&engine::home_of(&self.repo()?)?)?;
+        let git = self.repo()?;
+        blobs::before_a_merge(&git, ours, theirs)?;
+        let session = Session::open(&engine::home_of(&git)?)?;
         let made = integrate::merged_tree(&session, ours, theirs, derived)?;
         let (tree, stages) = match made.stop {
             Some(stop) => (stop.tree, stop.stages),

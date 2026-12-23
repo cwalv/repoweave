@@ -5,7 +5,7 @@ use super::capture::LOG_REF_ROOT;
 use super::engine::{home_of, home_unless_bare, linked_workspace_name, workspace_name, Session};
 use super::history::JjHistory;
 use super::present::head::{self, RefMove, HEADS};
-use super::present::{config, hooks, stops};
+use super::present::{blobs, config, hooks, stops};
 use super::{by_git, commit_id, failed, gix_at, integrate, records, refit, OrFailed};
 use crate::git::shared::{
     self, split_remote, RwvRef, EARLIER_PRE_ABORT_PREFIX, PROJECT_URL_REMOTE_KEY, RWV_REF_ROOT,
@@ -932,6 +932,7 @@ impl crate::vcs::LinkedCheckouts for JjStore {
         _key: Option<&crate::vcs::RecordKey>,
     ) -> Result<crate::vcs::Born, VcsError> {
         use crate::vcs::{Birth, CheckoutFiles, On, Placed, RefOrigin};
+        blobs::before_a_move(&self.repo()?, None, start_of(&on).id(), std::iter::empty())?;
         by_git::register_a_checkout(&self.common_dir, dir, start_of(&on))?;
         let (to, moves, origin) = match on {
             Birth::Detached(at) => (

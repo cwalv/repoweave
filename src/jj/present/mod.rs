@@ -1,6 +1,7 @@
 //! The git presentation layer: everything that exists only so a member
 //! reads, to somebody using git in it, as a repository jj never touched.
 
+pub(super) mod blobs;
 pub(super) mod config;
 pub(super) mod converting;
 pub(super) mod dotjj;

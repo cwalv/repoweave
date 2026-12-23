@@ -6,7 +6,7 @@ use super::moved_elsewhere::conflicts_of;
 use super::present::head::{self, RefMove};
 use super::present::merges::{self, Left, Merged, Merger, Stop};
 use super::present::stops::{self, CopySequence, CopyStop, Pick, Recorded, ReplayStop, Step};
-use super::present::{config, index, unsupported};
+use super::present::{blobs, config, index, unsupported};
 use super::{oid, records, OrFailed};
 use crate::git::shared::restore_backup::checkouts;
 use crate::git::shared::{
@@ -733,6 +733,7 @@ pub(super) fn integrate(
     for commit in incoming {
         unsupported::names_in(&git, commit)?;
     }
+    blobs::before_integrating(&git, &start, &how)?;
     let session = Session::open(at.dir)?;
     let key = how.key().clone();
     match how {

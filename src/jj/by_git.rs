@@ -62,6 +62,28 @@ pub(super) fn take_tags(
     running_git::take_tags(at, tags)
 }
 
+/// Fetch from `remote` the objects `ids` names, and those alone: no ref moves.
+pub(super) fn fetch_promised(
+    at: &Path,
+    remote: &str,
+    ids: &BTreeSet<gix::ObjectId>,
+) -> Result<(), VcsError> {
+    let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
+    let args = [
+        "-c",
+        "fetch.negotiationAlgorithm=noop",
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--recurse-submodules=no",
+        "--filter=blob:none",
+        "--stdin",
+        remote,
+    ];
+    running_git::run_bytes(&args, at, asked.as_bytes(), &[]).map(drop)
+}
+
 pub(super) fn push(at: &Path, publish: Publish) -> Result<Effect, VcsError> {
     GitVcs.open_store(at)?.push(publish)
 }
