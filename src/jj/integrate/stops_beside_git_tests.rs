@@ -372,6 +372,36 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
         |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
     ),
     (
+        "renamed two ways, only in case by us, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "theirs\n");
+        },
+    ),
+    (
+        "renamed two ways, only in case by them, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "h"]);
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            git(d, &["mv", "f", "F"]);
+            put(d, "z", "theirs\n");
+        },
+    ),
+    (
         "a line like a marker",
         |d| put(d, "f", "==========\nbase\n"),
         |d| put(d, "f", "==========\nours\n"),
