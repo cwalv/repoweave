@@ -594,13 +594,12 @@ fn a_checkout_its_repos_hook_refuses_is_told_what_the_hook_said_and_leaves_nothi
     assert!(!home.join(".git/worktrees/made").exists());
 }
 
-#[test]
-fn a_store_apart_from_its_checkout_knows_the_one_it_was_opened_in() {
-    let tmp = crate::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    let apart = tmp.path().join("apart.git");
+/// A checkout with one commit, and its store beside it.
+fn a_store_apart(under: &Path) -> (PathBuf, PathBuf) {
+    let home = under.join("home");
+    let apart = under.join("apart.git");
     git(
-        tmp.path(),
+        under,
         &[
             "init",
             "-q",
@@ -612,6 +611,29 @@ fn a_store_apart_from_its_checkout_knows_the_one_it_was_opened_in() {
         ],
     );
     git(&home, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    (home, apart)
+}
+
+#[test]
+fn a_verb_that_only_reads_refuses_a_store_apart_that_lacks_a_commit_jj_names() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, apart) = a_store_apart(tmp.path());
+    git(&home, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    let two = git(&home, &["rev-parse", "HEAD"]);
+    drop(Session::open(&home).unwrap());
+    git(&home, &["update-ref", "refs/heads/main", "HEAD~1"]);
+    std::fs::remove_file(apart.join("objects").join(&two[..2]).join(&two[2..])).unwrap();
+
+    crate::engine::set_access(crate::engine::Access::Reads);
+    let refused = jj_vcs().open(&home).unwrap_err().to_string();
+
+    assert!(refused.contains("does not hold"), "{refused}");
+}
+
+#[test]
+fn a_store_apart_from_its_checkout_knows_the_one_it_was_opened_in() {
+    let tmp = crate::tempdir().unwrap();
+    let (home, _) = a_store_apart(tmp.path());
     let store = store_at(&home);
 
     assert_eq!(store.view().unwrap().home(), Some(home.as_path()));

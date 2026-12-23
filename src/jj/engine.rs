@@ -1086,12 +1086,11 @@ pub(super) fn load(settings: &UserSettings, dir: &Path) -> Result<Workspace, Vcs
 /// reads. Where jj has no store yet, or a half-made one, the next write makes
 /// it.
 pub(super) fn refuse_a_store_ahead_of_git(git: &gix::Repository) -> Result<(), VcsError> {
-    let main = git.main_repo().or_failed("open the store's own checkout")?;
-    let Some(home) = main.workdir().filter(|home| home.join(".jj").exists()) else {
+    let Some(home) = home_unless_bare(git)?.filter(|home| home.join(".jj").exists()) else {
         return Ok(());
     };
-    match load(&settings(git)?, home) {
-        Ok(ws) => changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, home),
+    match load(&settings(git)?, &home) {
+        Ok(ws) => changed_history::refuse_commits_git_lacks(ws.repo_loader(), git, &home),
         Err(_) => Ok(()),
     }
 }
