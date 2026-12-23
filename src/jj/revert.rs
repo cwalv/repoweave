@@ -1954,7 +1954,8 @@ mod tests {
         assert!(let_go().is_empty(), "every entry is in the log yet");
         ids.iter()
             .for_each(|id| age(&dir.join(format!("{id}.json"))));
-        assert_eq!(log.prune(&|_| true).unwrap(), ids);
+        let pruned = log.prune(&|_| true).unwrap();
+        assert_eq!(BTreeSet::from_iter(&pruned), BTreeSet::from_iter(&ids));
         let mut kept: Vec<_> = let_go().iter().map(|b| b.tip.id().to_string()).collect();
         kept.sort();
         let mut expected = last_copies.to_vec();

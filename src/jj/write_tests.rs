@@ -327,7 +327,8 @@ fn an_rwv_a_merge_driver_starts_under_the_locks_refuses_and_the_merge_is_done() 
 }
 
 /// The hook `name` of `f`, running an rwv that writes to its store and a git
-/// that commits, and where the first says what came of it.
+/// that commits, and where the first says what came of it. A commit that fails
+/// says why in place of that, since git and rwv let such a hook's failure be.
 #[cfg(unix)]
 fn writing_hook(f: &Fixture, test: &str, name: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
@@ -335,9 +336,12 @@ fn writing_hook(f: &Fixture, test: &str, name: &str) -> PathBuf {
     let out = f.dir.join(".git/said");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     let text = format!(
-        "#!/bin/sh\nmkdir '{}' 2>/dev/null || exit 0\nunset GIT_DIR GIT_INDEX_FILE\n{}\ngit commit -q --allow-empty -m hook\n",
+        "#!/bin/sh\nmkdir '{}' 2>/dev/null || exit 0\nunset GIT_DIR GIT_INDEX_FILE\n{}\nwhy=$(git -c user.name='{}' -c user.email='{}' commit -q --allow-empty -m hook 2>&1) || echo \"the hook's commit failed: $why\" >'{}'\n",
         out.with_extension("hook").display(),
-        writing_rwv(test, &f.dir, &out)
+        writing_rwv(test, &f.dir, &out),
+        crate::test_env::TEST_IDENTITY.0,
+        crate::test_env::TEST_IDENTITY.1,
+        out.display()
     );
     std::fs::write(&hook, text).unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
