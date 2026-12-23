@@ -115,7 +115,7 @@ fn each_verb_that_only_reads_writes_nothing_and_names_the_move_where_it_reads_th
         (&["branch", "list"], None),
         (&["branch", "list", "--json"], None),
         (&["restore-point", "list"], None),
-        (&["restore-point", "show", APP, &kept], None),
+        (&["restore-point", "show", APP, &kept], Some(&moved)),
         (&["workweave", "list"], None),
         (&["doctor"], Some(stale)),
         (&["doctor", "--all"], Some(stale)),
@@ -213,6 +213,7 @@ fn status_names_a_write_a_kill_cut_short_and_lock_finishes_it() {
         let said = common::cli::describe(&out);
         assert_unchanged(&before, root, &said);
         assert!(said.contains("cut short"), "rwv {args:?}: {said}");
+        assert!(!said.contains("working tree"), "rwv {args:?}: {said}");
     }
 
     let out = common::cli::succeed(&["lock"], &m.seat);

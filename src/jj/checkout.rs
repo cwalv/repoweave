@@ -146,7 +146,7 @@ fn waits(
 }
 
 pub(super) fn read(dir: &Path) -> Result<CheckoutView, VcsError> {
-    let repo = gix_at(dir)?.with_object_memory();
+    let repo = gix_at(dir)?;
     let git_dir = repo.git_dir();
     let (interrupted, waits) = waits(&repo, dir)?.unzip();
     let interrupted = interrupted.flatten();

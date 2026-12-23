@@ -301,8 +301,8 @@ pub struct RepoStatus {
     pub mid_op: Option<MidOperation>,
     /// The checkout's uncommitted files, counted; all zero for a clean
     /// checkout, or one not on disk or that could not be read (`unread`).
-    /// Ignored files are not counted, nor are
-    /// those left behind when its branch moved (`holds`, `moved`).
+    /// Ignored files are not counted, nor are those left behind when its
+    /// branch moved (`holds`, `moved`).
     pub edits: EditCounts,
     pub role: Role,
     pub url: String,

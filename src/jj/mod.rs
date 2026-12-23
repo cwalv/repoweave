@@ -68,12 +68,17 @@ impl<T, E: Into<anyhow::Error>> OrFailed<T> for Result<T, E> {
     }
 }
 
+/// The repository at `dir`. Comparing a file means making the object git would
+/// store for it, which a verb that only reads keeps in memory.
 pub(super) fn gix_at(dir: &Path) -> Result<gix::Repository, VcsError> {
     let repo = gix::open(dir).map_err(|e| {
         VcsError::unreadable(dir.to_path_buf(), format!("{:#}", anyhow::Error::from(e)))
     })?;
     present::head::refuse_reftable(&repo, dir)?;
-    Ok(repo)
+    Ok(match crate::engine::only_reads() {
+        true => repo.with_object_memory(),
+        false => repo,
+    })
 }
 
 pub(super) fn oid(id: &CommitId) -> gix::ObjectId {

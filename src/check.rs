@@ -15487,7 +15487,10 @@ fn collect_doctor_violations(
 
         if views
             .checkout(vcs, repo_abs)
-            .is_ok_and(|view| !view.reports_edits() && view.waits.is_none())
+            .is_ok_and(|view| match &view.waits {
+                Some(_) => view.interrupted.is_some(),
+                None => !view.reports_edits(),
+            })
             || stopped_in_recorded_operation(vcs, views, repo_abs)
         {
             continue;

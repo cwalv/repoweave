@@ -116,39 +116,52 @@ fn status_names_why_a_checkout_does_not_open_and_reads_the_rest() {
     assert_eq!(app["relation"], "unknown", "{said}");
 }
 
-/// A repository whose refs the engine cannot read: nothing of it opens, for a
-/// verb that only reads too.
-#[test]
-fn status_names_why_a_repository_does_not_open_at_all() {
-    let weave = common::build_workspace("proj", &[(APP, "owned")]);
+/// A repository the engine refuses at open, for a verb that only reads too:
+/// `config` is what of its configuration the engine cannot take.
+fn refused_at_open(config: &str, why: &str) {
+    let weave = common::build_workspace("proj", &[(APP, "owned"), (LIB, "owned")]);
     let app = weave.workspace.join(APP);
     common::git_in(&app, &["config", "core.repositoryformatversion", "1"]);
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(app.join(".git/config"))
-        .and_then(|mut config| {
-            std::io::Write::write_all(&mut config, b"[extensions]\n\trefStorage = reftable\n")
-        })
-        .unwrap();
+    let file = app.join(".git/config");
+    let written = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{written}{config}")).unwrap();
 
+    for (args, code) in [
+        (&["status"][..], 3),
+        (&["lock"], 1),
+        (&["lock", "--commit"], 1),
+    ] {
+        let out = common::cli::run(args, &weave.workspace);
+        let said = format!("rwv {args:?}: {}", common::cli::describe(&out));
+        assert_eq!(out.status.code(), Some(code), "{said}");
+        assert!(said.contains(why), "{said}");
+        assert!(said.contains("the git engine handles it"), "{said}");
+        assert!(!said.contains("unreachable"), "{said}");
+        assert!(!said.contains("remote add"), "{said}");
+    }
     let out = common::cli::run(&["status"], &weave.workspace);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let row = |repo: &str| {
+        let found = text.lines().find(|line| line.starts_with(repo));
+        found.unwrap_or_else(|| panic!("no row for {repo}:\n{text}"))
+    };
+    assert!(row(APP).contains("[unknown]"), "{text}");
+    assert!(row(LIB).contains("[ok]"), "{text}");
+}
 
-    let said = common::cli::describe(&out);
-    assert_eq!(out.status.code(), Some(3), "{said}");
-    assert!(
-        said.contains("the reftable format, which the jj engine cannot read"),
-        "{said}"
+#[test]
+fn a_repository_whose_refs_are_in_reftable_is_refused_by_name() {
+    refused_at_open(
+        "[extensions]\n\trefStorage = reftable\n",
+        "keeps its refs in the reftable format",
     );
-    assert!(said.contains("[unknown]"), "{said}");
-    assert!(!said.contains("unreachable"), "{said}");
-    assert!(!said.contains("remote add"), "{said}");
+}
 
-    let out = common::cli::run(&["lock"], &weave.workspace);
-    let said = common::cli::describe(&out);
-    assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(
-        said.contains("the reftable format, which the jj engine cannot read"),
-        "{said}"
+#[test]
+fn a_repository_with_an_extension_git_does_not_know_is_refused_by_name() {
+    refused_at_open(
+        "[extensions]\n\tnobodys = true\n",
+        "it uses extensions.nobodys, which git does not know",
     );
 }
 

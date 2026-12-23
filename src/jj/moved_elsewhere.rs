@@ -145,7 +145,8 @@ pub(super) fn branch_let_go(dir: &Path) -> Result<Option<RawRefName>, VcsError> 
     }
 }
 
-/// Where a jj command run in another checkout put `branch`, which HEAD let go.
+/// Where a jj command run in another checkout put the branch `name`, which
+/// HEAD let go.
 fn on_branch(repo: &gix::Repository, name: RawRefName) -> Result<On, VcsError> {
     let tip = head::tip(repo, &format!("{}{name}", head::HEADS))?;
     Ok(On::Branch { name, tip })
