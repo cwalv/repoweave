@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by the repoweave authors, 2026: see NOTICE.
 
 //! A lazily merged view of a set of trees.
 
@@ -167,8 +169,15 @@ impl MergedTree {
 
     /// Tries to resolve any conflicts, resolving any conflicts that can be
     /// automatically resolved and leaving the rest unresolved.
+    /// The store's [`SecondOpinion`](crate::store::SecondOpinion), if it has
+    /// one, is asked about what is left.
     pub async fn resolve(self) -> BackendResult<Self> {
-        let merged = merge_trees(&self.store, self.tree_ids).await?;
+        let mut merged = merge_trees(&self.store, self.tree_ids.clone()).await?;
+        if !merged.is_resolved()
+            && let Some(answer) = self.store.second_opinion(&self.tree_ids)?
+        {
+            merged = merge_trees(&self.store, answer).await?;
+        }
         // If the result can be resolved, then `merge_trees()` above would have returned
         // a resolved merge. However, that function will always preserve the arity of
         // conflicts it cannot resolve. So we simplify the conflict again
@@ -792,5 +801,369 @@ impl Stream for DiffStreamForFileSystem<'_> {
             }
         }
         Poll::Ready(self.held_file.take())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+    use std::time::SystemTime;
+
+    use async_trait::async_trait;
+    use futures::AsyncRead;
+    use futures::AsyncReadExt as _;
+    use futures::io::Cursor;
+    use pollster::FutureExt as _;
+
+    use super::*;
+    use crate::backend;
+    use crate::backend::Backend;
+    use crate::backend::BackendError;
+    use crate::backend::ChangeId;
+    use crate::backend::Commit;
+    use crate::backend::CommitId;
+    use crate::backend::CopyHistory;
+    use crate::backend::CopyRecord;
+    use crate::backend::FileId;
+    use crate::backend::RelatedCopy;
+    use crate::backend::SigningFn;
+    use crate::backend::SymlinkId;
+    use crate::files::FileMergeHunkLevel;
+    use crate::files::MergeOptions;
+    use crate::merge::SameChange;
+    use crate::object_id::ObjectId as _;
+    use crate::signing::Signer;
+    use crate::store::SecondOpinion;
+
+    /// A file's ID is its content, and a tree's the place it was written to.
+    #[derive(Debug)]
+    struct InMemory {
+        root_commit: CommitId,
+        root_change: ChangeId,
+        empty_tree: TreeId,
+        trees: Mutex<Vec<backend::Tree>>,
+    }
+
+    fn tree_id_at(place: usize) -> TreeId {
+        TreeId::new(u32::try_from(place).unwrap().to_be_bytes().to_vec())
+    }
+
+    #[async_trait]
+    impl Backend for InMemory {
+        fn name(&self) -> &str {
+            "in-memory"
+        }
+
+        fn commit_id_length(&self) -> usize {
+            1
+        }
+
+        fn change_id_length(&self) -> usize {
+            1
+        }
+
+        fn root_commit_id(&self) -> &CommitId {
+            &self.root_commit
+        }
+
+        fn root_change_id(&self) -> &ChangeId {
+            &self.root_change
+        }
+
+        fn empty_tree_id(&self) -> &TreeId {
+            &self.empty_tree
+        }
+
+        fn concurrency(&self) -> usize {
+            1
+        }
+
+        async fn read_file(
+            &self,
+            _path: &RepoPath,
+            id: &FileId,
+        ) -> BackendResult<Pin<Box<dyn AsyncRead + Send>>> {
+            Ok(Box::pin(Cursor::new(id.to_bytes())))
+        }
+
+        async fn write_file(
+            &self,
+            _path: &RepoPath,
+            contents: &mut (dyn AsyncRead + Send + Unpin),
+        ) -> BackendResult<FileId> {
+            let mut text = vec![];
+            contents.read_to_end(&mut text).await.unwrap();
+            Ok(FileId::new(text))
+        }
+
+        async fn read_symlink(&self, _path: &RepoPath, _id: &SymlinkId) -> BackendResult<String> {
+            unimplemented!()
+        }
+
+        async fn write_symlink(&self, _path: &RepoPath, _target: &str) -> BackendResult<SymlinkId> {
+            unimplemented!()
+        }
+
+        async fn read_copy(&self, _id: &CopyId) -> BackendResult<CopyHistory> {
+            unimplemented!()
+        }
+
+        async fn write_copy(&self, _copy: &CopyHistory) -> BackendResult<CopyId> {
+            unimplemented!()
+        }
+
+        async fn get_related_copies(&self, _id: &CopyId) -> BackendResult<Vec<RelatedCopy>> {
+            unimplemented!()
+        }
+
+        async fn read_tree(&self, _path: &RepoPath, id: &TreeId) -> BackendResult<backend::Tree> {
+            let place = u32::from_be_bytes(id.as_bytes().try_into().unwrap());
+            Ok(self.trees.lock().unwrap()[place as usize].clone())
+        }
+
+        async fn write_tree(
+            &self,
+            _path: &RepoPath,
+            contents: &backend::Tree,
+        ) -> BackendResult<TreeId> {
+            let mut trees = self.trees.lock().unwrap();
+            let place = trees.iter().position(|tree| tree == contents);
+            Ok(tree_id_at(place.unwrap_or_else(|| {
+                trees.push(contents.clone());
+                trees.len() - 1
+            })))
+        }
+
+        async fn read_commit(&self, _id: &CommitId) -> BackendResult<Commit> {
+            unimplemented!()
+        }
+
+        async fn write_commit(
+            &self,
+            _contents: Commit,
+            _sign_with: Option<&mut SigningFn>,
+        ) -> BackendResult<(CommitId, Commit)> {
+            unimplemented!()
+        }
+
+        fn get_copy_records(
+            &self,
+            _paths: Option<&[RepoPathBuf]>,
+            _root: &CommitId,
+            _head: &CommitId,
+        ) -> BackendResult<BoxStream<'_, BackendResult<CopyRecord>>> {
+            unimplemented!()
+        }
+
+        async fn gc(&self, _heads: &[CommitId], _keep_newer: SystemTime) -> BackendResult<()> {
+            unimplemented!()
+        }
+    }
+
+    fn store() -> Arc<Store> {
+        let backend = InMemory {
+            root_commit: CommitId::new(vec![0]),
+            root_change: ChangeId::new(vec![0]),
+            empty_tree: tree_id_at(0),
+            trees: Mutex::new(vec![backend::Tree::default()]),
+        };
+        let options = MergeOptions {
+            hunk_level: FileMergeHunkLevel::Line,
+            same_change: SameChange::Accept,
+        };
+        Store::new(Box::new(backend), Signer::new(None, vec![]), options)
+    }
+
+    /// `files` in the order of their names.
+    fn tree(store: &Arc<Store>, files: &[(&str, &str)]) -> TreeId {
+        let entries = files.iter().map(|(name, text)| {
+            let value = TreeValue::File {
+                id: FileId::new(text.as_bytes().to_vec()),
+                executable: false,
+                copy_id: CopyId::placeholder(),
+            };
+            (RepoPathComponent::new(name).unwrap().to_owned(), value)
+        });
+        let tree = backend::Tree::from_sorted_entries(entries.collect());
+        let write = store.write_tree(RepoPath::root(), tree).block_on();
+        write.unwrap().id().clone()
+    }
+
+    fn terms<const N: usize>(store: &Arc<Store>, of: [&[(&str, &str)]; N]) -> Merge<TreeId> {
+        Merge::from_vec(of.map(|files| tree(store, files)).to_vec())
+    }
+
+    fn labels() -> ConflictLabels {
+        ConflictLabels::from_vec(["ours", "base", "theirs"].map(str::to_owned).to_vec())
+    }
+
+    fn resolve(store: &Arc<Store>, merge: &Merge<TreeId>) -> BackendResult<MergedTree> {
+        MergedTree::new(store.clone(), merge.clone(), labels())
+            .resolve()
+            .block_on()
+    }
+
+    fn set(store: &Arc<Store>, ask: SecondOpinion) {
+        assert!(store.set_second_opinion(ask).is_ok());
+    }
+
+    /// `f` is changed on both sides, `g` on one, and `k` on both sides in
+    /// lines apart.
+    fn conflicted(store: &Arc<Store>) -> Merge<TreeId> {
+        terms(
+            store,
+            [
+                &[("f", "ours"), ("g", "new"), ("k", "A\nb\nc\n")],
+                &[("f", "base"), ("g", "old"), ("k", "a\nb\nc\n")],
+                &[("f", "theirs"), ("g", "old"), ("k", "a\nb\nC\n")],
+            ],
+        )
+    }
+
+    /// What is left of `conflicted()` where nobody is asked.
+    fn left(store: &Arc<Store>) -> Merge<TreeId> {
+        terms(
+            store,
+            [
+                &[("f", "ours"), ("g", "new"), ("k", "A\nb\nC\n")],
+                &[("f", "base"), ("g", "new"), ("k", "A\nb\nC\n")],
+                &[("f", "theirs"), ("g", "new"), ("k", "A\nb\nC\n")],
+            ],
+        )
+    }
+
+    #[test]
+    fn test_resolve_without_second_opinion() {
+        let store = store();
+        let resolved = resolve(&store, &conflicted(&store)).unwrap();
+        assert_eq!(resolved.tree_ids(), &left(&store));
+        assert_eq!(resolved.labels(), &labels());
+    }
+
+    #[test]
+    fn test_second_opinion_none_changes_nothing() {
+        let store = store();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        set(
+            &store,
+            Box::new(move |_, _| {
+                count.fetch_add(1, Ordering::Relaxed);
+                Ok(None)
+            }),
+        );
+        let resolved = resolve(&store, &conflicted(&store)).unwrap();
+        assert_eq!(resolved.tree_ids(), &left(&store));
+        assert_eq!(resolved.labels(), &labels());
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn test_second_opinion_not_asked_where_resolved() {
+        let store = store();
+        set(&store, Box::new(|_, _| panic!("asked about a clean merge")));
+        let clean = terms(
+            &store,
+            [&[("f", "new")], &[("f", "old")], &[("f", "old"), ("g", "g")]],
+        );
+        let resolved = resolve(&store, &clean).unwrap();
+        let expected = tree(&store, &[("f", "new"), ("g", "g")]);
+        assert_eq!(resolved.tree_ids(), &Merge::resolved(expected));
+    }
+
+    #[test]
+    fn test_second_opinion_gets_terms_as_they_came() {
+        let store = store();
+        let got = Arc::new(Mutex::new(None));
+        let keep = got.clone();
+        set(
+            &store,
+            Box::new(move |_, merge| {
+                *keep.lock().unwrap() = Some(merge.clone());
+                Ok(None)
+            }),
+        );
+        let came = conflicted(&store);
+        resolve(&store, &came).unwrap();
+        assert_eq!(got.lock().unwrap().take(), Some(came));
+    }
+
+    #[test]
+    fn test_second_opinion_resolves() {
+        let store = store();
+        let answer = tree(&store, &[("f", "both")]);
+        let given = answer.clone();
+        set(
+            &store,
+            Box::new(move |_, _| Ok(Some(Merge::resolved(given.clone())))),
+        );
+        let resolved = resolve(&store, &conflicted(&store)).unwrap();
+        assert_eq!(resolved.tree_ids(), &Merge::resolved(answer));
+        assert!(!resolved.labels().has_labels());
+    }
+
+    #[test]
+    fn test_second_opinion_resolves_in_part() {
+        let store = store();
+        // `f` stays a conflict, and `k` is left to be merged.
+        set(
+            &store,
+            Box::new(|store, _| {
+                Ok(Some(terms(
+                    store,
+                    [
+                        &[("f", "ours"), ("h", "h"), ("k", "A\nb\nc\n")],
+                        &[("f", "base"), ("h", "h"), ("k", "a\nb\nc\n")],
+                        &[("f", "theirs"), ("h", "h"), ("k", "a\nb\nC\n")],
+                    ],
+                )))
+            }),
+        );
+        let resolved = resolve(&store, &conflicted(&store)).unwrap();
+        let expected = terms(
+            &store,
+            [
+                &[("f", "ours"), ("h", "h"), ("k", "A\nb\nC\n")],
+                &[("f", "base"), ("h", "h"), ("k", "A\nb\nC\n")],
+                &[("f", "theirs"), ("h", "h"), ("k", "A\nb\nC\n")],
+            ],
+        );
+        assert_eq!(resolved.tree_ids(), &expected);
+        assert_eq!(resolved.labels(), &labels());
+    }
+
+    #[test]
+    #[should_panic(expected = "assertion `left == right` failed")]
+    fn test_second_opinion_of_other_arity() {
+        let store = store();
+        set(
+            &store,
+            Box::new(|store, _| {
+                let sides: [&[(&str, &str)]; 5] =
+                    [&[("f", "1")], &[], &[("f", "2")], &[], &[("f", "3")]];
+                Ok(Some(terms(store, sides)))
+            }),
+        );
+        resolve(&store, &conflicted(&store)).ok();
+    }
+
+    #[test]
+    fn test_second_opinion_fails() {
+        let store = store();
+        set(
+            &store,
+            Box::new(|_, _| Err(BackendError::Unsupported("asked".to_owned()))),
+        );
+        let failed = resolve(&store, &conflicted(&store)).unwrap_err();
+        assert!(matches!(failed, BackendError::Unsupported(why) if why == "asked"));
+    }
+
+    #[test]
+    fn test_second_opinion_is_set_once() {
+        let store = store();
+        set(&store, Box::new(|_, _| Ok(None)));
+        assert!(store.set_second_opinion(Box::new(|_, _| Ok(None))).is_err());
     }
 }

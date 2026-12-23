@@ -11,6 +11,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Changed by the repoweave authors, 2026: see NOTICE.
 
 //! A wrapper around the [`Backend`] that provides convenient types and caching.
 
@@ -19,6 +21,7 @@ use std::fmt::Formatter;
 use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::OnceLock;
 
 use futures::AsyncRead;
 use futures::stream::BoxStream;
@@ -49,6 +52,19 @@ use crate::tree::Tree;
 pub(crate) const COMMIT_CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 const TREE_CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(1000).unwrap();
 
+/// Asked by [`MergedTree::resolve()`] about a merge it can't resolve. It gets
+/// the terms of the merge as they came, before anything in them was merged.
+///
+/// `None` leaves the conflict as it is. Any other answer is either resolved or
+/// has as many terms as the merge it was asked about, each in the place of the
+/// term it stands for, so that the conflict labels stay with their sides.
+///
+/// It must not call `MergedTree::resolve()` on the same store, which would ask
+/// it again.
+pub type SecondOpinion = Box<
+    dyn Fn(&Arc<Store>, &Merge<TreeId>) -> BackendResult<Option<Merge<TreeId>>> + Send + Sync,
+>;
+
 /// Wraps the low-level backend and makes it return more convenient types. Also
 /// adds caching.
 pub struct Store {
@@ -58,6 +74,7 @@ pub struct Store {
     commit_cache: CachedLoader<CommitId, Arc<backend::Commit>>,
     tree_cache: CachedLoader<(RepoPathBuf, TreeId), Arc<backend::Tree>>,
     merge_options: MergeOptions,
+    second_opinion: OnceLock<SecondOpinion>,
 }
 
 impl Debug for Store {
@@ -81,6 +98,7 @@ impl Store {
             commit_cache: CachedLoader::new(COMMIT_CACHE_CAPACITY),
             tree_cache: CachedLoader::new(TREE_CACHE_CAPACITY),
             merge_options,
+            second_opinion: OnceLock::new(),
         })
     }
 
@@ -102,6 +120,28 @@ impl Store {
     /// Default merge options to be used when resolving parent trees.
     pub fn merge_options(&self) -> &MergeOptions {
         &self.merge_options
+    }
+
+    /// Sets who is asked about a merge of trees that can't be resolved. It can
+    /// be set once, and is handed back if one was set before.
+    pub fn set_second_opinion(&self, ask: SecondOpinion) -> Result<(), SecondOpinion> {
+        self.second_opinion.set(ask)
+    }
+
+    pub(crate) fn second_opinion(
+        self: &Arc<Self>,
+        merge: &Merge<TreeId>,
+    ) -> BackendResult<Option<Merge<TreeId>>> {
+        let Some(ask) = self.second_opinion.get() else {
+            return Ok(None);
+        };
+        let answer = ask(self, merge)?;
+        if let Some(answer) = &answer
+            && !answer.is_resolved()
+        {
+            assert_eq!(answer.num_sides(), merge.num_sides());
+        }
+        Ok(answer)
     }
 
     /// Returns the copy records between `root` and `head`. See

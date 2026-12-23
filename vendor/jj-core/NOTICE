@@ -1,0 +1,16 @@
+jj-core 0.48.0
+Copyright The Jujutsu Authors
+https://github.com/jj-vcs/jj
+
+Licensed under the Apache License, Version 2.0; see LICENSE.
+
+This copy was changed by the repoweave authors in 2026. It is the crate as
+published on crates.io, with these differences:
+
+- src/store.rs: `Store::set_second_opinion()` sets a function that is asked
+  about a merge of trees that jj can't resolve.
+- src/merged_tree.rs: `MergedTree::resolve()` asks it, and takes a clean or a
+  less conflicted answer. Tests of this were added.
+- Cargo.toml: an empty `[workspace]` table keeps the crate out of any workspace
+  it stands in.
+- NOTICE: this file.
