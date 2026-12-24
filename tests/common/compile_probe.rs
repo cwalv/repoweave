@@ -468,11 +468,73 @@ pub(crate) fn compile_with_writer<T>(snippet: &str, writer: impl FnOnce() -> T) 
     compile_given(snippet, &[], writer)
 }
 
+/// Compiles a snippet that must compile, once per process, before the first
+/// probe: where the harness cannot compile at all, every test standing on it
+/// would otherwise fail on its own assertion and read as a failed invariant.
+fn assert_usable() {
+    static USABLE: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    let usable = USABLE.get_or_init(|| {
+        let _held = hold_build_dir();
+        let tmp = crate::common::tempdir().map_err(|e| e.to_string())?;
+        let src = tmp.path().join("usable.rs");
+        std::fs::write(&src, "pub use repoweave as _unused;\n").map_err(|e| e.to_string())?;
+        let rlib = std::panic::catch_unwind(repoweave_rlib)
+            .map_err(|_| "no library to compile against".to_owned())?;
+        let out = crate::common::cleared_env::command("rustc")
+            .args(["--edition=2021", "--crate-type=lib", "--emit=metadata"])
+            .arg("--out-dir")
+            .arg(tmp.path())
+            .arg("--extern")
+            .arg(format!("repoweave={}", rlib.display()))
+            .arg("-L")
+            .arg(format!("dependency={}", deps_dir().display()))
+            .arg(&src)
+            .output()
+            .map_err(|e| format!("rustc did not run: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .next()
+                .unwrap_or("rustc failed")
+                .to_owned())
+        }
+    });
+    if let Err(why) = usable {
+        panic!(
+            "COMPILE PROBE UNUSABLE ({why}): the {} tests standing on tests/common/compile_probe.rs \
+             could not run; none of them says anything about its invariant",
+            tests_standing_on_the_probe()
+        );
+    }
+}
+
+fn tests_standing_on_the_probe() -> usize {
+    let mut count = 0;
+    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                if text.contains("compile_probe::") {
+                    count += text.matches("#[test]").count();
+                }
+            }
+        }
+    }
+    count
+}
+
 fn compile_given<T>(
     snippet: &str,
     dependencies: &[&str],
     writer: impl FnOnce() -> T,
 ) -> (bool, String) {
+    assert_usable();
     let _held = hold_build_dir();
     let tmp = crate::common::tempdir().expect("tempdir");
     let src = tmp.path().join("probe.rs");
