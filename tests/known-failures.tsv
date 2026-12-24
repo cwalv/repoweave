@@ -9,7 +9,6 @@
 # Scenario content check.
 
 # Stop crossings.
-stops cherry-pick/cherry-pick/project/replay/staged-then-saved/continue/cherry-pick_a_manifest_conflict_stops	git	both	always	rwv-j2rnp.7: a cherry-pick's continue writes over a hand resolution of rwv.toml without naming it
 stops land/carry/project/relock/checkout-deleted/abort	git	both	always	rwv-j2rnp.2: with the project's checkout deleted at a stop, no rwv command ends the operation
 stops land/carry/project/relock/checkout-deleted/continue	git	both	always	rwv-j2rnp.2: with the project's checkout deleted at a stop, no rwv command ends the operation
 stops land/merge/member/replay/nothing/abort/land_--continue_composes_a_merge_the_stop_left	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends

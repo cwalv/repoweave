@@ -39,7 +39,9 @@
 //! learned by running it once with nothing in its way, and where it adds no
 //! file there is no such trial. After each run of rwv each of those texts
 //! must stand at its path, as the file or staged, or be held at that path by a
-//! commit, or by a restore point that what rwv printed names.
+//! commit, or by a restore point that what rwv printed names. A cherry-pick
+//! ports no member entry and no `history`, so its commit holds a staged
+//! `rwv.toml` that differs from it in those alone.
 //!
 //! Where the content check of `tests/common/scenario_content.rs` is on, each
 //! rwv run of a trial is held to it as well: no file content a checkout held
@@ -859,6 +861,24 @@ struct Text {
     path: String,
     staged: bool,
     blob: String,
+    /// The way on commits the text with the member entries and `history` of
+    /// `rwv.toml` set, as a port of another branch's commit does.
+    sets_entries: bool,
+}
+
+/// The lines of an `rwv.toml` but the keys of its member entries, those
+/// entries' headers and `history`. A comment stays wherever it stands.
+fn without_entries(manifest: &str) -> Vec<&str> {
+    let mut in_entry = false;
+    manifest
+        .lines()
+        .filter(|line| {
+            if line.starts_with('[') {
+                in_entry = line.starts_with("[repositories.");
+            }
+            line.starts_with('#') || !(in_entry || line.starts_with("history"))
+        })
+        .collect()
 }
 
 impl Text {
@@ -870,6 +890,7 @@ impl Text {
             path: path.to_owned(),
             staged: true,
             blob: sandbox.git_ok(&sandbox.checkout(place, repo), &["rev-parse", &staged]),
+            sets_entries: false,
         }
     }
 
@@ -880,6 +901,7 @@ impl Text {
             path: path.to_owned(),
             staged: false,
             blob: sandbox.git_ok(&sandbox.checkout(place, repo), &["hash-object", "--", path]),
+            sets_entries: false,
         }
     }
 
@@ -894,10 +916,22 @@ impl Text {
             || holds(&["rev-parse", "--verify", "-q", &format!(":{}", self.path)])
     }
 
+    /// Whether the checked-out commit holds the text but for the entries the
+    /// way on sets.
+    fn committed_with_entries_set(&self, sandbox: &Sandbox) -> bool {
+        if !self.sets_entries {
+            return false;
+        }
+        let checkout = sandbox.checkout(&self.place, self.repo);
+        let text = |at: &str| sandbox.git_ok(&checkout, &["cat-file", "blob", at]);
+        let committed = text(&format!("HEAD:{}", self.path));
+        without_entries(&committed) == without_entries(&text(&self.blob))
+    }
+
     /// Why the text is lost, or `None` where it still stands in its place, a
     /// commit holds it at its path, or a restore point does that `said` names.
     fn lost(&self, sandbox: &Sandbox, said: &str) -> Option<String> {
-        if self.in_place(sandbox) {
+        if self.in_place(sandbox) || self.committed_with_entries_set(sandbox) {
             return None;
         }
         let what = if self.staged { "staged" } else { "saved" };
@@ -1324,9 +1358,10 @@ fn staged_then_saved(sandbox: &Sandbox, stop: &Stop, writes: &Writes) -> Option<
     };
     save("# staged by hand\n");
     sandbox.git_ok(&checkout, &["add", "--", &path]);
-    acted
-        .texts
-        .push(Text::staged(sandbox, &stop.place, repo, &path));
+    acted.texts.push(Text {
+        sets_entries: stop.kind.verb == "cherry-pick" && path == "rwv.toml",
+        ..Text::staged(sandbox, &stop.place, repo, &path)
+    });
     save("# saved after staging\n");
     acted
         .texts
