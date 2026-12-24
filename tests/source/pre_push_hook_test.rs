@@ -36,6 +36,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use repoweave::path_spelling::CanonicalPath;
+
 use crate::common;
 
 const ZERO_SHA: &str = "0000000000000000000000000000000000000000";
@@ -558,12 +560,12 @@ fn kept_folder(out: &std::process::Output) -> PathBuf {
     })
 }
 
-fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap()
+fn under(path: &Path, dir: &Path) -> bool {
+    CanonicalPath::of(dir).contains(&CanonicalPath::of(path))
 }
 
 fn kept_root(cache: &Path) -> PathBuf {
-    canonical(cache).join("rwv/pre-push")
+    cache.join("rwv/pre-push")
 }
 
 /// A commit on top of HEAD with one line added to `Cargo.toml`.
@@ -592,7 +594,7 @@ fn a_second_push_builds_in_the_folder_the_first_left() {
     let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
     assert_green(&out, 1);
     let kept = kept_folder(&out);
-    assert!(kept.starts_with(kept_root(cache.path())), "{kept:?}");
+    assert!(under(&kept, &kept_root(cache.path())), "{kept:?}");
     let marker = mark_built(&kept);
 
     let second = commit_one_line(fixture.path(), "a one-line change");
@@ -725,7 +727,7 @@ fn a_push_finding_the_kept_folder_busy_gates_in_a_throwaway_one() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("another push holds"), "{stdout}");
     let throwaway = gate_folder(&out, THROWAWAY_TAIL).expect("a throwaway folder");
-    assert!(!throwaway.starts_with(kept_root(cache.path())));
+    assert!(!under(&throwaway, &kept_root(cache.path())));
     assert!(
         !throwaway.exists(),
         "the throwaway folder outlived the push"
@@ -819,8 +821,8 @@ fn each_clone_keeps_its_own_folder_in_the_cache_directory_outside_the_clone() {
 
     assert_ne!(kept_one, kept_other);
     for (kept, clone) in [(&kept_one, &one), (&kept_other, &other)] {
-        assert!(kept.starts_with(kept_root(cache.path())), "{kept:?}");
-        assert!(!kept.starts_with(canonical(clone.path())), "{kept:?}");
+        assert!(under(kept, &kept_root(cache.path())), "{kept:?}");
+        assert!(!under(kept, clone.path()), "{kept:?}");
     }
 }
 
@@ -838,7 +840,10 @@ fn with_no_xdg_cache_home_the_kept_folder_is_in_home_s_cache() {
     let out = push.run(fixture.path(), &branch_push(&head_sha(fixture.path())));
 
     assert_green(&out, 1);
-    assert!(kept_folder(&out).starts_with(canonical(home.path()).join(".cache/rwv/pre-push")));
+    assert!(under(
+        &kept_folder(&out),
+        &home.path().join(".cache/rwv/pre-push")
+    ));
 }
 
 /// Git exports `GIT_DIR` to a hook it runs from a linked worktree, naming
