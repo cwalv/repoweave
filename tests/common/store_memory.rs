@@ -18,6 +18,7 @@ pub const CHECK: &str = "RWV_SCENARIO_MEMO_CHECK";
 enum Kind {
     Store,
     Checkout,
+    WorkingTree,
 }
 
 struct Held {
@@ -64,6 +65,26 @@ pub fn of_store<T: Clone + Debug + Send + 'static>(
 /// `rwv.lock`, and the marks of an operation git has under way.
 pub fn of_checkout<T: Clone + Debug + Send + 'static>(dir: &Path, ask: impl FnOnce() -> T) -> T {
     remember(Kind::Checkout, dir, || checkout_key(dir), None, ask)
+}
+
+/// `ask`'s answer about what the checkout at `dir` holds beside its commit:
+/// its HEAD and the commit it names, index, config, excludes and attributes,
+/// the marks of an operation git has under way, and the path, kind,
+/// executable bit and content of every file of its working tree, each nested
+/// repository taken as one entry. It counts only while every object it
+/// needed still is, as for a store.
+pub fn of_working_tree<T: Clone + Debug + Send + 'static>(
+    dir: &Path,
+    ask: impl FnOnce() -> T,
+) -> T {
+    let objects = git_dir(dir).map(|git_dir| common_dir(&git_dir).join("objects"));
+    remember(
+        Kind::WorkingTree,
+        dir,
+        || working_tree_key(dir),
+        objects,
+        ask,
+    )
 }
 
 /// An answer is filed only where the key read after asking is the key read
@@ -223,4 +244,92 @@ fn checkout_key(dir: &Path) -> Option<Vec<u8>> {
     }
     file_part(&mut key, "rwv.lock", &dir.join("rwv.lock"));
     Some(key)
+}
+
+fn common_dir(git_dir: &Path) -> PathBuf {
+    match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(named) => git_dir.join(named.trim()),
+        Err(_) => git_dir.to_path_buf(),
+    }
+}
+
+fn working_tree_key(dir: &Path) -> Option<Vec<u8>> {
+    let git_dir = git_dir(dir)?;
+    let common = common_dir(&git_dir);
+    let mut key = Vec::new();
+    for name in [
+        "HEAD",
+        "index",
+        "config",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+    ] {
+        file_part(&mut key, name, &git_dir.join(name));
+    }
+    for name in ["rebase-merge", "rebase-apply"] {
+        part(&mut key, name, git_dir.join(name).exists().then(Vec::new));
+    }
+    for name in ["config", "packed-refs", "info/exclude", "info/attributes"] {
+        file_part(&mut key, &format!("common/{name}"), &common.join(name));
+    }
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).unwrap_or_default();
+    if let Some(named) = head.trim().strip_prefix("ref: ") {
+        file_part(&mut key, named, &common.join(named));
+    }
+    let mut dirs = vec![PathBuf::new()];
+    while let Some(rel) = dirs.pop() {
+        let mut entries: Vec<std::fs::DirEntry> = std::fs::read_dir(dir.join(&rel))
+            .ok()?
+            .filter_map(Result::ok)
+            .collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            let path = rel.join(entry.file_name());
+            let label = format!("tree/{}", path.display());
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                part(&mut key, &label, None);
+                continue;
+            };
+            let kind = meta.file_type();
+            if kind.is_symlink() {
+                let target = std::fs::read_link(entry.path()).ok()?;
+                part(
+                    &mut key,
+                    &format!("{label} link"),
+                    Some(target.into_os_string().into_encoded_bytes()),
+                );
+            } else if kind.is_dir() {
+                if entry.path().join(".git").exists() {
+                    part(&mut key, &format!("{label} repository"), Some(Vec::new()));
+                } else {
+                    dirs.push(path);
+                }
+            } else if kind.is_file() {
+                let executable = executable(&meta);
+                part(
+                    &mut key,
+                    &format!("{label} file {executable}"),
+                    std::fs::read(entry.path()).ok(),
+                );
+            } else {
+                part(&mut key, &format!("{label} other"), Some(Vec::new()));
+            }
+        }
+    }
+    Some(key)
+}
+
+#[cfg(unix)]
+fn executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn executable(_meta: &std::fs::Metadata) -> bool {
+    false
 }

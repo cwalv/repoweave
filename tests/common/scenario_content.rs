@@ -74,6 +74,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use super::scenario_sandbox::{Place, Repo, Sandbox};
+use super::store_memory;
 
 pub const CANARY_UNTRACKED: &str = "sandbox-canary.untracked";
 
@@ -249,76 +250,99 @@ fn read_content(path: &Path) -> Option<Vec<u8>> {
 pub fn contents(sandbox: &Sandbox) -> Contents {
     let mut contents = Contents::default();
     for (place, repo, checkout) in checkouts(sandbox) {
-        let out = sandbox.git(
-            &checkout,
-            &[
-                "--no-optional-locks",
-                "status",
-                "--porcelain=v2",
-                "--branch",
-                "-z",
-                "--no-renames",
-                "--untracked-files=all",
-                "--ignore-submodules=all",
-            ],
-        );
-        if !out.status.success() {
+        let read = store_memory::of_working_tree(&checkout, || read_checkout(sandbox, &checkout));
+        let Some((found, head)) = read else {
             continue;
+        };
+        if let Some(head) = head {
+            contents.heads.insert((place.clone(), repo), head);
         }
-        let mut add = |path: &str, held: Held, content: Option<Content>| {
-            if let Some(content) = content {
-                contents.items.push(Item {
+        let lock = |path: &str| repo.is_project() && path == "rwv.lock";
+        contents
+            .items
+            .extend(found.into_iter().filter(|(path, _, _)| !lock(path)).map(
+                |(path, held, content)| Item {
                     place: place.clone(),
                     repo,
-                    path: path.to_owned(),
+                    path,
                     held,
                     content,
-                });
-            }
-        };
-        let file = |path: &str| read_content(&checkout.join(path)).map(Content::File);
-        let rwvs_own = |path: &str| {
-            (repo.is_project() && path == "rwv.lock")
-                || Path::new(path)
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().starts_with(".rwv-"))
-        };
-        let stopped = stopped_in(&checkout);
-        for record in out.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()) {
-            let record = String::from_utf8_lossy(record);
-            if let Some(oid) = record.strip_prefix("# branch.oid ") {
-                if oid != "(initial)" {
-                    contents.heads.insert((place.clone(), repo), oid.to_owned());
-                }
-                continue;
-            }
-            if let Some(path) = record.strip_prefix("? ") {
-                if !path.ends_with('/') && !rwvs_own(path) {
-                    add(path, Held::Untracked, file(path));
-                }
-                continue;
-            }
-            let fields: Vec<&str> = record.splitn(9, ' ').collect();
-            match fields.first() {
-                Some(&"1") if fields.len() == 9 && !rwvs_own(fields[8]) => {
-                    let xy = fields[1].as_bytes();
-                    let (index_oid, path) = (fields[7], fields[8]);
-                    if matches!(xy[0], b'M' | b'A' | b'T') && !stopped {
-                        add(
-                            path,
-                            Held::Staged,
-                            Some(Content::Blob(index_oid.to_owned())),
-                        );
-                    }
-                    if matches!(xy[1], b'M' | b'T' | b'A') {
-                        add(path, Held::Edited, file(path));
-                    }
-                }
-                _ => {}
-            }
-        }
+                },
+            ));
     }
     contents
+}
+
+type Found = (Vec<(String, Held, Content)>, Option<String>);
+
+/// What the checkout at `checkout` holds that its commit does not, a file
+/// named `.rwv-*` left out, and the commit it has checked out; `None` where
+/// git cannot say.
+fn read_checkout(sandbox: &Sandbox, checkout: &Path) -> Option<Found> {
+    let out = sandbox.git(
+        checkout,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=all",
+        ],
+    );
+    if !out.status.success() {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut head = None;
+    let mut add = |path: &str, held: Held, content: Option<Content>| {
+        if let Some(content) = content {
+            found.push((path.to_owned(), held, content));
+        }
+    };
+    let file = |path: &str| read_content(&checkout.join(path)).map(Content::File);
+    let rwvs_own = |path: &str| {
+        Path::new(path)
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(".rwv-"))
+    };
+    let stopped = stopped_in(checkout);
+    for record in out.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let record = String::from_utf8_lossy(record);
+        if let Some(oid) = record.strip_prefix("# branch.oid ") {
+            if oid != "(initial)" {
+                head = Some(oid.to_owned());
+            }
+            continue;
+        }
+        if let Some(path) = record.strip_prefix("? ") {
+            if !path.ends_with('/') && !rwvs_own(path) {
+                add(path, Held::Untracked, file(path));
+            }
+            continue;
+        }
+        let fields: Vec<&str> = record.splitn(9, ' ').collect();
+        match fields.first() {
+            Some(&"1") if fields.len() == 9 && !rwvs_own(fields[8]) => {
+                let xy = fields[1].as_bytes();
+                let (index_oid, path) = (fields[7], fields[8]);
+                if matches!(xy[0], b'M' | b'A' | b'T') && !stopped {
+                    add(
+                        path,
+                        Held::Staged,
+                        Some(Content::Blob(index_oid.to_owned())),
+                    );
+                }
+                if matches!(xy[1], b'M' | b'T' | b'A') {
+                    add(path, Held::Edited, file(path));
+                }
+            }
+            _ => {}
+        }
+    }
+    Some((found, head))
 }
 
 /// Whether the checkout at `checkout` has a merge, a rebase, a pick or a
