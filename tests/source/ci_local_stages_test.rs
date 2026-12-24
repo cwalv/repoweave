@@ -4096,6 +4096,23 @@ fn a_red_kind_is_a_failed_kind_line_and_the_kinds_after_it_still_run() {
 }
 
 #[test]
+fn a_run_killed_after_its_first_kind_still_shows_that_kinds_line() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\n[ \"$1\" = clippy ] && kill -KILL \"$RWV_GATE_WATCHED\"\nexit 0\n",
+    );
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,clippy"], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.lines().any(|line| line == "passed-kind: fmt"),
+        "{stderr}"
+    );
+    assert!(!stdout_of(&out).contains("passed-kind: fmt"));
+}
+
+#[test]
 fn a_kind_whose_stage_was_ended_by_a_signal_is_an_unrun_kind_not_a_red_one() {
     let fixture = fixture_repo();
     let stub = stub_bin_dir();

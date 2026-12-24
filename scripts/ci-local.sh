@@ -472,6 +472,7 @@ unrun_file=""
 record_kind() {
     done_kinds+=("$1")
     done_kind_lines+=("$2")
+    printf '%s\n' "$2" >&2
 }
 
 account_kinds() {
