@@ -1277,6 +1277,19 @@ pub(super) fn finished_outside(dir: &Path) -> Result<Option<Outcome>, VcsError> 
     }
 }
 
+/// [`record_finished_outside`] where that integration ran detached, so its
+/// state folds the result from `HEAD`: run before anything moves `HEAD`,
+/// which would change what it folds.
+pub(super) fn record_detached_finished_outside(
+    dir: &Path,
+    private_dir: &Path,
+) -> Result<(), VcsError> {
+    if read_state(private_dir)?.is_some_and(|state| state.branch.is_none()) {
+        record_finished_outside(dir, private_dir)?;
+    }
+    Ok(())
+}
+
 /// Write the record of an integration the operator finished with the VCS
 /// directly in `dir`, while the state [`finished_outside`] folds it from still
 /// stands: the integration starting there replaces that state.
