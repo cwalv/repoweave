@@ -114,6 +114,7 @@ def covered_lines(tree, out, features, filterset, env):
                  cwd=tree, env=cenv, stdout=subprocess.PIPE).stdout
     binaries = [s["binary-path"] for s in json.loads(listed)["rust-suites"].values()]
     raws = [os.path.join(cov, f) for f in os.listdir(cov) if f.endswith(".profraw")]
+    print(f"mutants-on-diff: {len(raws)} profile files from {len(binaries)} test binaries")
     if not raws:
         return {}
     merged = os.path.join(cov, "merged.profdata")
@@ -141,6 +142,7 @@ def main():
     ap.add_argument("--features", default="")
     ap.add_argument("--also", action="append", default=[], help="a nextest filterset of more tests to run")
     ap.add_argument("--limit", type=int, default=60, help="minutes")
+    ap.add_argument("--coverage-only", action="store_true", help="run only the coverage pass and print the lines it saw in the mutated files")
     ap.add_argument("--out", default=None)
     args = ap.parse_args()
 
@@ -207,7 +209,10 @@ def main():
     print(f"mutants-on-diff: {base[:8]}..{rev[:8]}, mutating {', '.join(mutated_files)}; tests: {filterset}")
     covered = covered_lines(tree, out, args.features, filterset, env)
     covered_at = time.time()
-    print(f"mutants-on-diff: coverage run {covered_at - started:.0f} s")
+    print(f"mutants-on-diff: coverage run {covered_at - started:.0f} s; lines seen: "
+          + ", ".join(f"{f} {len(l)}" for f, l in sorted(covered.items()) if f in mutated_files))
+    if args.coverage_only:
+        return 0
 
     mutants_out = os.path.join(out, "mutants.out")
     shutil.rmtree(mutants_out, ignore_errors=True)
