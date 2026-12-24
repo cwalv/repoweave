@@ -871,6 +871,50 @@ row!(
     &[]
 );
 
+/// A second `rwv materialize` with nothing changed runs pnpm without a
+/// terminal and leaves what is in `node_modules` where it is.
+fn pnpm_second_materialize_row(layout: Layout, name: &str) {
+    if !stage_enabled(name) {
+        return;
+    }
+    require_tools(Eco::Pnpm);
+    let host = Host::new();
+    let ws = host.build_weave(Eco::Pnpm, true);
+    let root = match layout {
+        Layout::Primary => ws.clone(),
+        Layout::Workweave => {
+            host.rwv_ok(&["workweave", "create", "w"], &ws);
+            host.tmp.path().join(".workweaves").join("demo--w")
+        }
+    };
+    host.rwv_ok(&["materialize"], &root);
+    let modules = root.join("projects").join(PROJECT).join("node_modules");
+    let marker = modules.join("kept-by-the-operator");
+    std::fs::write(&marker, "").unwrap();
+
+    let out = host.rwv(&["materialize"], &root);
+    assert!(
+        out.status.success(),
+        "{name}: the second materialize failed:\n{}",
+        text_of(&out)
+    );
+    assert!(
+        marker.exists(),
+        "{name}: the second materialize rebuilt node_modules:\n{}",
+        text_of(&out)
+    );
+}
+
+#[test]
+fn pnpm_second_materialize_primary() {
+    pnpm_second_materialize_row(Layout::Primary, "pnpm_second_materialize_primary");
+}
+
+#[test]
+fn pnpm_second_materialize_workweave() {
+    pnpm_second_materialize_row(Layout::Workweave, "pnpm_second_materialize_workweave");
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Second {
     Npm,

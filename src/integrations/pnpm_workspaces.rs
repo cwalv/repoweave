@@ -15,7 +15,7 @@ pub struct PnpmWorkspaces;
 /// Return the owned [`KeyPath`] for the `packages:` key.
 ///
 /// `packages:` and `lockfileDir:` are the keys rwv manages in
-/// pnpm-workspace.yaml. `catalog:`, `overrides:`, `peerDependencyRules:`,
+/// pnpm-workspace.yaml, and it adds `virtualStoreDir:` where there is none. `catalog:`, `overrides:`, `peerDependencyRules:`,
 /// `hoistPattern:`, and any user comments are strictly user content and are
 /// never touched.
 fn packages_key() -> KeyPath {
@@ -29,9 +29,43 @@ fn lockfile_dir_key() -> KeyPath {
     vec!["lockfileDir".to_string()]
 }
 
-/// Every key rwv owns in pnpm-workspace.yaml.
+/// The `virtualStoreDir:` key, written only where the file has none. pnpm
+/// resolves its default store against the lockfile directory a second time
+/// under a relative `lockfileDir:`, so it rebuilds `node_modules` at every
+/// run; this value is the place pnpm would choose without `lockfileDir:`. A
+/// value the operator set stays theirs; a value equal to this one is rwv's and
+/// is stripped with the rest.
+fn virtual_store_dir_key() -> KeyPath {
+    vec!["virtualStoreDir".to_string()]
+}
+
+const VIRTUAL_STORE_DIR: &str = "node_modules/.pnpm";
+
+/// Every key rwv always authors in pnpm-workspace.yaml.
 fn owned_keys() -> Vec<KeyPath> {
     vec![packages_key(), lockfile_dir_key()]
+}
+
+/// Whether `path` holds an authored key without rwv's marker: the file is the
+/// operator's, and activate writes nothing into it.
+fn operator_holds_the_pen(path: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(doc) = YamlDoc::parse(&text) else {
+        return false;
+    };
+    !doc.has_marker(&owned_keys()) && owned_keys().iter().any(|key| doc.key_present(key))
+}
+
+/// The keys to strip from the file at `path`: the authored ones, and
+/// `virtualStoreDir:` where it still holds the value rwv wrote.
+fn stripped_keys(path: &Path) -> Vec<KeyPath> {
+    let mut keys = owned_keys();
+    if read_pnpm_scalar(path, "virtualStoreDir").as_deref() == Some(VIRTUAL_STORE_DIR) {
+        keys.push(virtual_store_dir_key());
+    }
+    keys
 }
 
 /// The project directory relative to the workspace root, spelled with `/`:
@@ -46,12 +80,12 @@ fn lockfile_dir(ctx: &IntegrationContext) -> String {
         .join("/")
 }
 
-/// The `lockfileDir:` scalar of a `pnpm-workspace.yaml`, if it holds one.
-fn read_pnpm_lockfile_dir(path: &Path) -> Option<String> {
+/// The string scalar `key` of a `pnpm-workspace.yaml`, if it holds one.
+fn read_pnpm_scalar(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     let docs = YamlOwned::load_from_str(&text).ok()?;
     docs.first()?
-        .as_mapping_get("lockfileDir")?
+        .as_mapping_get(key)?
         .as_str()
         .map(String::from)
 }
@@ -201,7 +235,7 @@ impl Integration for PnpmWorkspaces {
         let mut members: Vec<String> = paths.into_iter().map(|p| p.to_string()).collect();
         members.sort();
 
-        let owned = vec![
+        let mut owned = vec![
             (
                 packages_key(),
                 Ownership::Author,
@@ -213,6 +247,13 @@ impl Integration for PnpmWorkspaces {
                 OwnedValue::String(lockfile_dir(ctx)),
             ),
         ];
+        if !operator_holds_the_pen(&path) {
+            owned.push((
+                virtual_store_dir_key(),
+                Ownership::DefaultOnly,
+                OwnedValue::String(VIRTUAL_STORE_DIR.to_string()),
+            ));
+        }
 
         merge_activate::<YamlDoc>(&path, &owned)
             .with_context(|| format!("pnpm-workspaces: activate {}", path.display()))?;
@@ -320,18 +361,38 @@ impl Integration for PnpmWorkspaces {
             &expected,
             remedy("on-disk packages: content differs from rwv.toml config."),
         );
-        if issues.is_empty() {
-            let on_disk: Vec<String> = read_pnpm_lockfile_dir(&path).into_iter().collect();
+        let lockfile_dir_on_disk: Vec<String> =
+            read_pnpm_scalar(&path, "lockfileDir").into_iter().collect();
+        let virtual_store_dir_on_disk: Vec<String> =
+            match read_pnpm_scalar(&path, "virtualStoreDir") {
+                Some(_) => vec![VIRTUAL_STORE_DIR.to_string()],
+                None => Vec::new(),
+            };
+        let scalars = [
+            (
+                &lockfile_dir_on_disk,
+                lockfile_dir(ctx),
+                "on-disk lockfileDir: differs from the project directory, \
+                 where pnpm must write the lockfile.",
+            ),
+            (
+                &virtual_store_dir_on_disk,
+                VIRTUAL_STORE_DIR.to_string(),
+                "on-disk virtualStoreDir: is absent, so pnpm rebuilds \
+                 node_modules at every run.",
+            ),
+        ];
+        for (on_disk, expected, drift) in scalars {
+            if !issues.is_empty() {
+                break;
+            }
             issues = drift_issues(
                 ctx.workspace_root(),
                 self.name(),
                 &path,
-                pen(Some(&on_disk)),
-                &[lockfile_dir(ctx)],
-                remedy(
-                    "on-disk lockfileDir: differs from the project directory, \
-                     where pnpm must write the lockfile.",
-                ),
+                pen(Some(on_disk)),
+                std::slice::from_ref(&expected),
+                remedy(drift),
             );
         }
         Ok(issues)
@@ -444,7 +505,7 @@ impl PnpmWorkspaces {
     /// over an absent file and over one the user holds the pen on.
     fn strip_managed_region(root: &Path) -> anyhow::Result<()> {
         let path = root.join("pnpm-workspace.yaml");
-        strip_deactivate::<YamlDoc>(&path, &owned_keys())
+        strip_deactivate::<YamlDoc>(&path, &stripped_keys(&path))
             .with_context(|| format!("pnpm-workspaces: strip {}", path.display()))?;
         Ok(())
     }
@@ -532,10 +593,59 @@ mod tests {
         PnpmWorkspaces.activate(&ctx).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.contains("\nlockfileDir: projects/test-project\n"),
+            text.contains("\nlockfileDir: projects/test-project\n")
+                && text.contains("\nvirtualStoreDir: node_modules/.pnpm\n"),
             "{text}"
         );
         assert!(PnpmWorkspaces.verify(&ctx).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_virtual_store_dir_the_operator_set_is_kept_and_one_rwv_wrote_is_stripped() {
+        let tmp = crate::tempdir().unwrap();
+        let root = tmp.path();
+        let project_dir = root.join("projects/test-project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::create_dir_all(root.join("github/test/pkg")).unwrap();
+        std::fs::write(root.join("github/test/pkg/package.json"), "{}").unwrap();
+        let path = project_dir.join("pnpm-workspace.yaml");
+        std::fs::write(
+            &path,
+            "# managed by repoweave\npackages:\n  - github/test/pkg\n\
+             lockfileDir: projects/test-project\nvirtualStoreDir: D:/s\n",
+        )
+        .unwrap();
+
+        let project = ProjectName::new("test-project").unwrap();
+        let config = IntegrationConfig::default();
+        let cache = HashMap::new();
+        let manifest = Manifest::from_toml_str(
+            "[repositories.\"github/test/pkg\"]\ntype = \"git\"\n\
+             url = \"https://example.com/pkg.git\"\nbranch = \"main\"\nrole = \"owned\"\n",
+        )
+        .unwrap();
+        let session = WorkspaceSession::new(root);
+        let base = IntegrationContextBase::new(&session, &project, &cache, None);
+        let ctx = base.build_context(&config, &manifest);
+
+        assert!(PnpmWorkspaces.verify(&ctx).unwrap().is_empty());
+        PnpmWorkspaces.activate(&ctx).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\nvirtualStoreDir: D:/s\n"), "{text}");
+
+        PnpmWorkspaces.deactivate(&project_dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "virtualStoreDir: D:/s\n"
+        );
+
+        std::fs::remove_file(&path).unwrap();
+        PnpmWorkspaces.activate(&ctx).unwrap();
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("\nvirtualStoreDir: node_modules/.pnpm\n"));
+        PnpmWorkspaces.deactivate(&project_dir).unwrap();
+        assert!(!path.exists());
     }
 
     /// One marker covers the file, so an unmarked `lockfileDir:` alone is the

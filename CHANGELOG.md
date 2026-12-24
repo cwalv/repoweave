@@ -6,6 +6,20 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: pnpm no longer rebuilds `node_modules` at every `rwv materialize`
+
+With pnpm 10.34 the `lockfileDir:` that `rwv` writes into `pnpm-workspace.yaml`
+made pnpm rebuild all of `node_modules` at every run, and, without a terminal
+and without `CI=true`, refuse with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`.
+`rwv` now writes `virtualStoreDir: node_modules/.pnpm` beside it where the file has no `virtualStoreDir:` (one you set yourself is kept, never reported as drift, and not removed on deactivation), so a second
+`rwv materialize` with nothing changed leaves `node_modules` alone and runs
+without a terminal. A weave that already has a `node_modules` built the old way
+asks pnpm once to rebuild it: at a terminal pnpm asks, and without one it
+refuses and removes nothing; run `pnpm install` at the weave root in a terminal,
+or with `CI=true`, which also removes files you put in `node_modules` by hand.
+`rwv doctor` reports a `pnpm-workspace.yaml` that has no `virtualStoreDir:` as drift,
+and `rwv doctor --fix` writes it.
+
 ### Fixed: `rwv lock --commit`, `update --remote --commit`, `land` and `sync` stop before writing when git has no author
 
 In a home with no git name or email, these verbs wrote what they could and then
