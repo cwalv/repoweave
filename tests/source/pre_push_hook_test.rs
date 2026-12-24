@@ -154,25 +154,31 @@ fn write_executable(path: &Path, body: &str) {
     common::write_executable(path, body);
 }
 
-/// A fixture carrying its own `scripts/ci-local.sh` (copied from this
-/// checkout) with stubs for the scripts it runs, a `Cargo.toml` at version 0.0.1 for the version-tag stanza, and
+/// A fixture carrying every tracked file under `scripts/` and every tracked
+/// table `tests/*.tsv` (copied from this checkout, so a file the gate comes to
+/// read is there), with stubs for the two scripts that would build or list, a `Cargo.toml` at version 0.0.1 for the version-tag stanza, and
 /// the three artifact directories the drift stage diffs, so driving the real
 /// hook never touches this checkout's working tree.
 fn fixture_repo() -> tempfile::TempDir {
     let dir = common::tempdir().expect("tempdir");
     let root = dir.path();
 
-    std::fs::create_dir_all(root.join("scripts")).unwrap();
-    common::copy_executable(
-        &repo_root().join("scripts/ci-local.sh"),
-        &root.join("scripts/ci-local.sh"),
-    );
+    let listed = crate::common::cleared_env::command("git")
+        .args(["ls-files", "--", "scripts", "tests/*.tsv"])
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{listed:?}");
+    for rel in String::from_utf8_lossy(&listed.stdout).lines() {
+        let to = root.join(rel);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        common::copy_executable(&repo_root().join(rel), &to);
+    }
     write_executable(
         &root.join("scripts/nextest-pinned.sh"),
         "#!/bin/sh\nexit 0\n",
     );
     write_executable(&root.join("scripts/test-kinds.sh"), "#!/bin/sh\nexit 0\n");
-    write_executable(&root.join("scripts/check-tools.sh"), "#!/bin/sh\nexit 0\n");
 
     std::fs::copy(
         repo_root().join(".gitattributes"),
