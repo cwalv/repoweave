@@ -498,17 +498,24 @@ impl Session {
             planned.fileless = names.fileless(moved.iter().map(|(path, ..)| path));
             let moves: BTreeSet<&str> = moved.iter().map(|(path, ..)| path.as_str()).collect();
             for (path, _, goes) in &moved {
-                let mut goes = git_entry(goes).map_or(Goes::Conflict, Goes::to);
-                let mut had = a_file_stands(&change.dir, path);
-                if let Some(owner) = names.owner(path).filter(|owner| had && owner != path) {
-                    if !moves.contains(owner) {
-                        planned.lent.insert(owner.to_owned());
-                        planned.also(owner.to_owned(), true, goes);
-                        goes = Goes::Away;
+                let mut file = FileWas {
+                    had: a_file_stands(&change.dir, path),
+                    goes: git_entry(goes).map_or(Goes::Conflict, Goes::to),
+                    path: path.clone(),
+                };
+                let owner = names.owner(path).filter(|owner| file.had && owner != path);
+                file.had &= owner.is_none();
+                if let Some(owner) = owner.filter(|owner| !moves.contains(owner)) {
+                    let goes = std::mem::replace(&mut file.goes, Goes::Away);
+                    if planned.lent.insert(owner.to_owned()) {
+                        planned.files.push(FileWas {
+                            path: owner.to_owned(),
+                            had: true,
+                            goes,
+                        });
                     }
-                    had = false;
                 }
-                planned.also(path.clone(), had, goes);
+                planned.files.push(file);
             }
         }
         for path in planned.clears.clone() {
