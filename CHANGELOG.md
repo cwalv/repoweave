@@ -9,10 +9,10 @@ claim that nothing changed in them.
 ### `rwv --version` from a `cargo build` in a checkout names no commit
 
 A binary built with `cargo build` or `cargo install --path` inside a checkout
-of the repository prints `rwv <version> (checkout build, no commit recorded)`:
-the repository's `.cargo/config.toml` sets `RWV_DESCRIBE = "off"`, so a new
-commit no longer rebuilds the whole crate. `RWV_DESCRIBE=on` in the environment
-names the commit. Release binaries and `cargo install --git` name it as before,
+of the repository prints `rwv <version> (checkout build, no commit recorded;
+build with RWV_DESCRIBE=on to record it)`: the repository's `.cargo/config.toml`
+sets `RWV_DESCRIBE = "off"`, so a new commit no longer rebuilds the whole crate.
+`RWV_DESCRIBE=on cargo install --path .` names the commit. Release binaries and `cargo install --git` name it as before,
 and the release workflow refuses to publish an archive whose `rwv --version`
 does not end in the release tag.
 
