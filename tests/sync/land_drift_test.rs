@@ -1801,11 +1801,14 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
 }
 
 /// Where the filesystem has no advisory locks the refresh still runs: the
-/// lock only tells a sweep a file is not abandoned.
+/// lock only tells a sweep a file is not abandoned. The jj engine writes a store
+/// only under its lock, and says what it left for want of one.
 #[test]
 fn a_refresh_runs_on_a_filesystem_with_no_file_locks() {
     let f = fixture();
     move_of_every_shape(&f);
+    #[cfg(unix)]
+    let before = files_of(&f.ww_lib);
 
     let out = common::rwv_std()
         .args(["doctor", "--fix"])
@@ -1815,6 +1818,13 @@ fn a_refresh_runs_on_a_filesystem_with_no_file_locks() {
         .expect("rwv runs");
 
     let said = common::cli::describe(&out);
+    if common::ENGINE == "jj" {
+        assert!(said.contains("drift left in place"), "{said}");
+        assert!(said.contains("no file locks"), "{said}");
+        #[cfg(unix)]
+        assert_eq!(files_of(&f.ww_lib), before, "{said}");
+        return;
+    }
     assert!(said.contains("refreshed drift"), "{said}");
     assert!(holds_every_shape(&f), "{said}");
     assert_eq!(drift_scratch(&f.ww_lib), Vec::<String>::new(), "{said}");
@@ -4103,8 +4113,10 @@ fn staged_returns_after_a_declined_refresh_and_a_hand_refresh_are_held() {
 /// `git add` of one file it wrote: the file it never wrote still holds the
 /// old tip, which no reading tells from a return to it once part of the move
 /// is taken by hand. It is held with the stash alone, never offered a
-/// commit, and the printed stash leaves the checkout at HEAD.
-#[cfg(unix)]
+/// commit, and the printed stash leaves the checkout at HEAD. The jj engine
+/// leaves no refresh half written, which
+/// `a_file_write_declined_part_way_is_finished_by_the_printed_choice` holds.
+#[cfg(all(unix, not(feature = "jj-engine")))]
 #[test]
 fn a_file_a_declined_refresh_never_wrote_is_held_after_a_hand_add() {
     let f = fixture();
@@ -5530,6 +5542,7 @@ fn a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes() {
 
 /// The same carry, the ref deleted: walking away names the restore point again
 /// first, then puts the checkout back as it holds it.
+#[cfg(not(feature = "jj-engine"))]
 #[test]
 fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
     let f = fixture();
@@ -5540,6 +5553,25 @@ fn a_walk_away_from_a_carry_whose_backup_lost_its_name_names_it_again() {
     let out = common::cli::run(&["restore-point", "restore", LIB, &name, "--whole"], &f.ww);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert_eq!(backup_tip(&f, &name), commit);
+}
+
+/// On the jj engine the same killed carry is put back whole by the next command
+/// that writes there, so the edits need no restore point, named or not.
+#[cfg(feature = "jj-engine")]
+#[test]
+fn a_killed_carry_whose_backup_lost_its_name_is_put_back_with_its_edits() {
+    let f = fixture();
+    edited_against_a_move(&f);
+    let edited = ["notes.txt", "README.md"].map(|file| read(&f.ww_lib.join(file)));
+    killed_at(&f, &merge(&f.ww_lib), "carry-written");
+    let (name, _) = backup_unanchored(&f);
+
+    let out = common::cli::run(&["restore-point", "restore", LIB, &name, "--whole"], &f.ww);
+
+    let said = common::cli::describe(&out);
+    assert!(said.contains("is put back as it was before"), "{said}");
+    let now = ["notes.txt", "README.md"].map(|file| read(&f.ww_lib.join(file)));
+    assert_eq!(now, edited, "{said}");
 }
 
 /// A carry held by its branch moving again, its restore point's ref then

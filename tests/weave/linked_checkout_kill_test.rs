@@ -461,12 +461,18 @@ fn doctor_fix_finishes_a_delete_killed_with_only_its_journal_left() {
         .unwrap();
     assert!(created.status.success(), "{created:?}");
     let seat = tmp.path().join(".workweaves/web-app--w");
+    // The jj engine moves each checkout to the trash too, and before this.
+    let once_its_files_went = match common::ENGINE {
+        "jj" => "entries-trashed",
+        _ => "tree-trashed",
+    };
     killed_at(
         &ws,
         tmp.path(),
         &["workweave", "delete", "--project", "web-app", "w"],
-        "tree-trashed",
+        once_its_files_went,
     );
+    assert!(!seat.join("projects").exists());
     assert!(seat.join(".rwv-deleting").exists());
 
     let (_, said) = run(&ws, &["doctor"]);

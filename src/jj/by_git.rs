@@ -1,6 +1,6 @@
 //! What jj does not do and git's own code does in its place, each by name.
-//! `log_ref` keeps what it stores as git objects with git too; nothing else in
-//! this engine starts a git or opens a repository on the git backend.
+//! Nothing else in this engine starts a git or opens a repository on the git
+//! backend.
 
 use crate::fetch_claim::FetchClaim;
 use crate::git::shared::running_git::{self, GitVcs};
