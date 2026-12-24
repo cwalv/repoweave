@@ -631,5 +631,6 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
         ],
     );
     assert!(!parked.seat.root.exists());
+    succeed(&parked.primary.root, &["lock", "--commit"]);
     assert!(!parked.primary.root.join(".rwv-op-lease").exists());
 }
