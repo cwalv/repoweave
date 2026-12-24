@@ -476,8 +476,14 @@ fn a_green_working_tree_cannot_green_a_red_commit() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("pre-push: all checks passed"));
 }
 
-/// The kinds only the release tier runs; neither the hook nor CI reaches them.
-const RELEASE_ONLY_KINDS: [&str; 2] = ["kill-matrix", "stop-crossing"];
+/// The kinds the no-argument gate, the hook and CI never reach: the release
+/// tier runs them, and a kind or stage named alone.
+const KINDS_OUTSIDE_THE_GATE: &[&str] = &[
+    "e2e-content",
+    "kill-matrix",
+    "scenario-collisions",
+    "stop-crossing",
+];
 
 /// The kinds `scripts/ci-local.sh` declares, in its `KINDS=(...)` line.
 fn kinds_declared() -> Vec<String> {
@@ -502,7 +508,7 @@ fn the_hook_kinds_and_the_kinds_left_to_ci_are_the_full_gate_between_them() {
     named.sort();
     let mut gate: Vec<String> = kinds_declared()
         .into_iter()
-        .filter(|kind| !RELEASE_ONLY_KINDS.contains(&kind.as_str()))
+        .filter(|kind| !KINDS_OUTSIDE_THE_GATE.contains(&kind.as_str()))
         .collect();
     gate.sort();
     assert_eq!(named, gate);
