@@ -3,7 +3,7 @@
 //! there to say which file was renamed on one side.
 
 use super::index::{self, Changes, Entries, Stages, Version};
-use super::merges::{self, Left, Merged, Merger, OfTrees};
+use super::merges::{self, Left, Merged, Merger};
 use crate::git::shared::RWV_MERGE_DRIVER_PREFIX;
 use crate::jj::engine::index_entry;
 use crate::jj::integrate::Side;
@@ -190,30 +190,32 @@ fn opinion(
         }
     }
     let open = |path: &String| !settled.contains_key(path) && !held.contains(path);
-    let (three, mut apart) = three_way(&differing, terms.len(), &open);
-    apart.append(&mut held);
-
-    let mut alike = settled.clone();
-    alike.extend(
-        apart
-            .iter()
-            .map(|path| (path.clone(), differing[path][three.base])),
-    );
-    let merged = as_git(git, &mut merger, &terms, three, &alike)?;
+    let (three, apart) = three_way(&differing, terms.len(), &open);
+    let trees = [three.base, three.ours, three.theirs].map(|n| &terms[n]);
+    let pairs = match decides {
+        Decides::Every(_) => merger.pairs(trees.map(|t| t.tree), trees.map(|t| &t.entries)),
+        Decides::Manifest => Ok(Vec::new()),
+    };
+    let mut pairs = pairs.unwrap_or_default();
+    pairs.retain(|pair| {
+        let mut names = [&pair.from, &pair.to].into_iter();
+        names.all(|path| open(path) && !apart.contains(path))
+    });
+    let mut renamed = Vec::new();
+    for pair in pairs {
+        settled.insert(pair.from.clone(), None);
+        match merger.pair(&pair) {
+            Ok(Some(Merged::Clean(file))) => drop(settled.insert(pair.to, Some(file))),
+            _ => renamed.push((pair.to, pair.versions.map(Some))),
+        }
+    }
+    if settled.is_empty() {
+        return Ok(None);
+    }
     let mut answer = Vec::new();
     for (n, term) in terms.iter().enumerate() {
-        let tree = match &merged {
-            None if settled.is_empty() => return Ok(None),
-            None => term.with(git, &settled)?,
-            Some((files, stages)) => {
-                let kept = apart.iter().map(|path| (path.clone(), differing[path][n]));
-                let left = stages
-                    .iter()
-                    .map(|(path, s)| (path.clone(), three.at(n, s)));
-                files.with(git, &kept.chain(left).collect())?
-            }
-        };
-        let Some(tree) = tree else {
+        let left = renamed.iter().map(|(to, s)| (to.clone(), three.at(n, s)));
+        let Some(tree) = term.with(git, &settled.clone().into_iter().chain(left).collect())? else {
             return Ok(None);
         };
         answer.push(TreeId::from_bytes(tree.as_bytes()));
@@ -262,39 +264,6 @@ fn by_attribute(
         }
     }
     Ok(())
-}
-
-/// gix's merge of the terms `three` names with the paths of `alike` the same
-/// in each, and the versions of the paths it leaves in conflict; `None` where it
-/// fails or its conflicts can't be told by paths the terms have.
-fn as_git(
-    git: &gix::Repository,
-    merger: &mut Merger<'_>,
-    terms: &[Term],
-    three: ThreeWay,
-    alike: &Changes,
-) -> Result<Option<(Term, BTreeMap<String, Stages>)>, VcsError> {
-    let mut trees = Vec::new();
-    for n in [three.base, three.ours, three.theirs] {
-        let Some(tree) = terms[n].with(git, alike)? else {
-            return Ok(None);
-        };
-        trees.push(tree);
-    }
-    let Ok(OfTrees {
-        tree,
-        stages,
-        unshown: false,
-        ..
-    }) = merger.trees([trees[0], trees[1], trees[2]], ["ours", "base", "theirs"])
-    else {
-        return Ok(None);
-    };
-    let named = |path| terms.iter().any(|term| term.entries.contains_key(path));
-    if !stages.keys().all(named) {
-        return Ok(None);
-    }
-    Ok(Some((Term::read(git, tree)?, stages)))
 }
 
 /// The terms of a merge that are the base and the sides of a three-way one.

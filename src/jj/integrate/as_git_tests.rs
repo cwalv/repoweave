@@ -325,6 +325,78 @@ fn lines_of(what: &str, count: usize, from: usize) -> String {
     (0..count).map(line).collect()
 }
 
+/// What a verb makes of `case`, and of it with a conflict elsewhere: the files
+/// that stand in no conflict.
+fn standing(compared: &Compared, case: &Case) -> [Files; 2] {
+    [case.clone(), beside_a_clash(case)].map(|case| {
+        let trees = case.each_ref().map(|files| compared.tree(files));
+        let (stopped, tree) = compared.made(trees);
+        let clash = case.map(|mut files| {
+            files.retain(|path, _| path == "clash");
+            files
+        });
+        assert_eq!(stopped, compared.stopped(&clash));
+        let held = index::entries_of_tree(&compared.session.git, tree).unwrap();
+        let held = held.into_keys().filter(|path| path != "clash");
+        held.map(|path| (path.clone(), compared.text_in(tree, &path).unwrap()))
+            .collect()
+    })
+}
+
+/// `rwv.toml` and `rwv.lock` too: their own merge has no part in it.
+#[test]
+fn a_file_one_side_renamed_and_the_other_deleted_stands_under_its_new_name() {
+    let compared = Compared::new();
+    let lock = r#"{"repositories": {}}"#.to_owned() + "\n";
+    let with = |more: &[(&str, &str)]| -> Files {
+        let more = more.iter().map(|(path, text)| (*path, (*text).to_owned()));
+        files(&[("k", "k\n".to_owned())])
+            .into_iter()
+            .chain(files(&more.collect::<Vec<_>>()))
+            .collect()
+    };
+    let text = lines_of("x", 20, 20);
+    for (from, text) in [
+        ("f", &*text),
+        ("rwv.toml", "history = \"linear\"\n"),
+        ("rwv.lock", &*lock),
+    ] {
+        let (base, renamed) = (with(&[(from, text)]), with(&[("new", text)]));
+        for case in [
+            [base.clone(), renamed.clone(), with(&[])],
+            [base.clone(), with(&[]), renamed.clone()],
+        ] {
+            assert_eq!(
+                standing(&compared, &case),
+                [renamed.clone(), renamed.clone()],
+                "{from}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_file_one_side_deleted_and_nobody_renamed_stays_deleted() {
+    let compared = Compared::new();
+    let of = |more: &[(&str, &str)]| -> Files {
+        let own = more.iter().map(|(path, text)| (*path, (*text).to_owned()));
+        files(&own.collect::<Vec<_>>())
+    };
+    let base = of(&[("d/gone", "gone\n"), ("d/k", "k\n"), ("old", "old\n")]);
+    let deleted = of(&[("d/k", "k\n"), ("old", "old\n")]);
+    let other = of(&[("d/gone", "gone\n"), ("d/k", "k\n"), ("new", "old\n")]);
+    let expected = of(&[("d/k", "k\n"), ("new", "old\n")]);
+    for case in [
+        [base.clone(), deleted.clone(), other.clone()],
+        [base.clone(), other, deleted],
+    ] {
+        assert_eq!(
+            standing(&compared, &case),
+            [expected.clone(), expected.clone()]
+        );
+    }
+}
+
 #[test]
 fn a_tree_both_sides_changed_merges_as_git_merges_it() {
     let whole = |what| lines_of(what, 20, 20);

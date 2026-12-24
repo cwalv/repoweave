@@ -14,7 +14,7 @@ use crate::vcs::{
 use jj_lib::object_id::ObjectId as _;
 use jj_lib::repo::Repo as _;
 use pollster::FutureExt as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 struct Twins {
@@ -340,23 +340,6 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
         |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
     ),
     (
-        "renamed two ways, beside a conflict",
-        |d| {
-            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
-            put(d, "z", "base\n");
-        },
-        |d| {
-            remove(d, "f");
-            put(d, "g", "1\n2\n3\n4\n5\n6\n7\n8\n");
-            put(d, "z", "ours\n");
-        },
-        |d| {
-            remove(d, "f");
-            put(d, "h", "1\n2\n3\n4\n5\n6\n7\n8\n");
-            put(d, "z", "theirs\n");
-        },
-    ),
-    (
         "a name changed only in case by them, changed by both",
         |d| put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n"),
         |d| put(d, "f", "ours\n2\n3\n4\n5\n6\n7\n8\n"),
@@ -373,6 +356,33 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
             put(d, "F", "ours\n2\n3\n4\n5\n6\n7\n8\n");
         },
         |d| put(d, "f", "theirs\n2\n3\n4\n5\n6\n7\n8\n"),
+    ),
+    (
+        "a line like a marker",
+        |d| put(d, "f", "==========\nbase\n"),
+        |d| put(d, "f", "==========\nours\n"),
+        |d| put(d, "f", "==========\ntheirs\n"),
+    ),
+];
+
+/// git stops on the two names too.
+const RENAMED_TWO_WAYS: &[(&str, Change, Change, Change)] = &[
+    (
+        "renamed two ways, beside a conflict",
+        |d| {
+            put(d, "f", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "base\n");
+        },
+        |d| {
+            remove(d, "f");
+            put(d, "g", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "ours\n");
+        },
+        |d| {
+            remove(d, "f");
+            put(d, "h", "1\n2\n3\n4\n5\n6\n7\n8\n");
+            put(d, "z", "theirs\n");
+        },
     ),
     (
         "renamed two ways, only in case by us, beside a conflict",
@@ -403,12 +413,6 @@ const KINDS: &[(&str, Change, Change, Change)] = &[
             git(d, &["mv", "f", "F"]);
             put(d, "z", "theirs\n");
         },
-    ),
-    (
-        "a line like a marker",
-        |d| put(d, "f", "==========\nbase\n"),
-        |d| put(d, "f", "==========\nours\n"),
-        |d| put(d, "f", "==========\ntheirs\n"),
     ),
 ];
 
@@ -443,6 +447,31 @@ fn a_copy_stops_on_each_kind_of_conflict_as_git_does() {
 }
 
 /// `n/a` is added by theirs, where `n` is an ignored file of the operator's.
+#[test]
+fn a_file_renamed_two_ways_has_both_names_beside_a_conflict() {
+    for (kind, base, ours, theirs) in RENAMED_TWO_WAYS {
+        for stop in [Twins::merge, Twins::replay, Twins::copy] {
+            let twins = Twins::new(*base, *ours, *theirs);
+            let names = |args: &[&str]| -> BTreeSet<String> {
+                let out = git(&twins.by_jj, args);
+                out.lines().map(str::to_owned).collect()
+            };
+            let given: BTreeSet<_> = ["main", "topic~"]
+                .iter()
+                .flat_map(|side| names(&["ls-tree", "--name-only", side]))
+                .collect();
+            let made = stop(&twins);
+            assert!(
+                matches!(made, Integrated::Stopped { .. }),
+                "{kind}: {made:?}"
+            );
+            assert_eq!(names(&["ls-files"]), given, "{kind}");
+            let unmerged = names(&["diff", "--name-only", "--diff-filter=U"]);
+            assert_eq!(unmerged, BTreeSet::from(["z".to_owned()]), "{kind}");
+        }
+    }
+}
+
 fn holds_for_an_ignored_file(ours: Change, how: fn(&Twins) -> Result<Integrated, VcsError>) {
     let twins = Twins::new(
         |d| {
