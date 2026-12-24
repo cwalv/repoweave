@@ -6,6 +6,7 @@
   "required": [
     "$schema",
     "placements",
+    "renamed",
     "repos"
   ],
   "properties": {
@@ -17,6 +18,13 @@
       "type": "array",
       "items": {
         "$ref": "#/definitions/PlacementOutput"
+      }
+    },
+    "renamed": {
+      "description": "The files a rename placed without a stop, where the other side renamed, deleted or moved more, by repo. Empty, not absent, when there are none.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/RenamedInOutput"
       }
     },
     "repos": {
@@ -108,6 +116,14 @@
         }
       }
     },
+    "IntegratedSide": {
+      "description": "The two sides of an integration: the work of the branch it ran on, and what it took in.",
+      "type": "string",
+      "enum": [
+        "here",
+        "incoming"
+      ]
+    },
     "PlacementOutput": {
       "description": "How the files of one checkout were placed when a verb created or moved it.",
       "type": "object",
@@ -138,6 +154,129 @@
           "type": "string"
         }
       }
+    },
+    "RenamedInOutput": {
+      "description": "The files of one repo that stand where a rename met more than a change.",
+      "type": "object",
+      "required": [
+        "path",
+        "renamed"
+      ],
+      "properties": {
+        "path": {
+          "description": "The member's manifest-relative path, or `(project)`.",
+          "type": "string"
+        },
+        "renamed": {
+          "description": "Where each file stands now, and what each side did.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RenamedOutput"
+          }
+        }
+      }
+    },
+    "RenamedOutput": {
+      "description": "A `Renamed` with the line that tells it, `message`.",
+      "oneOf": [
+        {
+          "description": "Each side gave the file at `path` another name; both stand.",
+          "type": "object",
+          "required": [
+            "here",
+            "incoming",
+            "kind",
+            "message",
+            "path"
+          ],
+          "properties": {
+            "here": {
+              "type": "string"
+            },
+            "incoming": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "two-ways"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "One side deleted the file at `path`, the other renamed it to `to`, where it stands.",
+          "type": "object",
+          "required": [
+            "deleted",
+            "kind",
+            "message",
+            "path",
+            "to"
+          ],
+          "properties": {
+            "deleted": {
+              "$ref": "#/definitions/IntegratedSide"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "deleted"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "description": "The file at `path` was added below `dir`, which the other side moved to `moved_to`; it stands at `path`.",
+          "type": "object",
+          "required": [
+            "dir",
+            "kind",
+            "message",
+            "moved",
+            "moved_to",
+            "path"
+          ],
+          "properties": {
+            "dir": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "left-behind"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "moved": {
+              "$ref": "#/definitions/IntegratedSide"
+            },
+            "moved_to": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          }
+        }
+      ]
     },
     "RepoUpdateRecord": {
       "description": "Per-repo record in `rwv update --remote --json` output.\n\n`old_sha` is the tip before the fetch; `new_sha` is the tip after checkout (the new branch HEAD). Both are `null` when the SHA could not be read (e.g. the repo was missing from disk before the advance). For `kind = failed`, `new_sha` is always `null`; `error` carries the human-readable failure message.",
