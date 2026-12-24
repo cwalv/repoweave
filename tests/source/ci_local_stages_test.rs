@@ -4061,18 +4061,24 @@ fn commands_reached(stdout: &str) -> Vec<String> {
     commands
 }
 
-/// The no-argument gate runs exactly what `--kinds` over every kind runs but
-/// the kill matrix, which only the release tier and its own stage reach: a
-/// stage the gate runs in no kind, or a kind reaching a command the gate does
-/// not run, fails here.
+/// The kind only the release tier runs: the no-argument gate, the pre-push
+/// hook and CI never reach it.
+const RELEASE_ONLY_KIND: &str = "kill-matrix";
+
+/// The no-argument gate runs exactly what `--kinds` over every kind but the
+/// release-only one runs: a stage the gate runs in no kind, or a kind
+/// reaching a command the gate does not run, fails here.
 #[test]
 fn the_no_argument_gate_runs_exactly_the_union_of_the_kinds() {
     let kinds = kinds_declared();
-    assert!(kinds.iter().any(|kind| kind == "kill-matrix"), "{kinds:?}");
+    assert!(
+        kinds.iter().any(|kind| kind == RELEASE_ONLY_KIND),
+        "{kinds:?}"
+    );
     let gate_kinds: Vec<&str> = kinds
         .iter()
         .map(String::as_str)
-        .filter(|kind| *kind != "kill-matrix")
+        .filter(|kind| *kind != RELEASE_ONLY_KIND)
         .collect();
     let stub = stub_bin_dir();
 
