@@ -34,6 +34,7 @@ as KILLED. The status is 0 where no mutant is missed, 1 where one is, 2 where
 the run could not be made or a mutant was killed.
 """
 import argparse
+import atexit
 import collections
 import json
 import os
@@ -137,11 +138,6 @@ def main():
     if not files:
         print("mutants-on-diff: the diff changes no source file under src/; nothing to mutate")
         return 0
-    filterset = module_filter(files)
-    if filterset is None:
-        die("no module path in the changed files")
-    if args.also:
-        filterset = "(" + filterset + ") | " + " | ".join(f"({a})" for a in args.also)
 
     sysroot_tool("llvm-profdata")
     env = dict(os.environ)
@@ -159,6 +155,8 @@ def main():
     os.makedirs(out, exist_ok=True)
 
     tree = os.path.join(out, "tree")
+    atexit.register(shutil.rmtree, tree, True)
+    atexit.register(shutil.rmtree, os.path.join(out, "coverage"), True)
     shutil.rmtree(tree, ignore_errors=True)
     os.makedirs(tree)
     archive = subprocess.Popen(["git", "-C", REPO, "archive", rev], stdout=subprocess.PIPE)
@@ -169,13 +167,23 @@ def main():
     with open(diff, "w") as f:
         f.write(git("diff", "-U0", base, rev, "--", *files))
 
+    feat = ["--features", args.features] if args.features else []
+    listed = run(["cargo", "mutants", "--list", "--json", "--in-diff", diff, *feat],
+                 cwd=tree, env=env, stdout=subprocess.PIPE).stdout
+    mutated_files = sorted({m["file"] for m in json.loads(listed)})
+    if not mutated_files:
+        print("mutants-on-diff: no changed line can be mutated; nothing to run")
+        return 0
+    filterset = module_filter(mutated_files)
+    if args.also:
+        filterset = "(" + filterset + ") | " + " | ".join(f"({a})" for a in args.also)
+
     started = time.time()
-    print(f"mutants-on-diff: {base[:8]}..{rev[:8]}, {len(files)} source files, tests: {filterset}")
+    print(f"mutants-on-diff: {base[:8]}..{rev[:8]}, mutating {', '.join(mutated_files)}; tests: {filterset}")
     covered = covered_lines(tree, out, args.features, filterset, env)
     covered_at = time.time()
     print(f"mutants-on-diff: coverage run {covered_at - started:.0f} s")
 
-    feat = ["--features", args.features] if args.features else []
     mutants_out = os.path.join(out, "mutants.out")
     shutil.rmtree(mutants_out, ignore_errors=True)
     cmd = ["cargo", "mutants", "--in-place", "--in-diff", diff, "--output", out, "--no-shuffle",
@@ -197,8 +205,7 @@ def main():
     listing = json.load(open(os.path.join(mutants_out, "mutants.json"))) if os.path.exists(os.path.join(mutants_out, "mutants.json")) else []
     spans = {}
     for m in listing:
-        key = f'{m["file"]}:{m["span"]["start"]["line"]}:{m["span"]["start"]["column"]}: {m["name"]}'
-        spans[key] = m
+        spans[m["name"]] = m
     counts = {k: len(names(k)) for k in ("caught", "missed", "unviable", "timeout")}
     tried = sum(counts.values())
     print(f"mutants-on-diff: {len(listing)} mutants, caught {counts['caught']}, missed {counts['missed']}, "
