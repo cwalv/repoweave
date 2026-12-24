@@ -101,6 +101,11 @@ pub(super) fn part() -> Option<serde_json::Value> {
 /// Run the test `test` again in a process of its own, there to do `part` and
 /// be killed at `step`, or where it is `<step>#<n>` the nth time it comes there.
 pub(super) fn killed_at(step: &str, test: &str, part: &serde_json::Value) {
+    assert!(comes_to(step, test, part), "nothing was killed at {step}");
+}
+
+/// [`killed_at`], and whether the test came to `step`.
+pub(super) fn comes_to(step: &str, test: &str, part: &serde_json::Value) -> bool {
     let out = crate::test_env::command(std::env::current_exe().unwrap())
         .args([test, "--exact", "--nocapture"])
         .env(DIE_AT, step)
@@ -108,11 +113,8 @@ pub(super) fn killed_at(step: &str, test: &str, part: &serde_json::Value) {
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success(),
-        "nothing was killed at {step}: {said}"
-    );
     assert!(!said.contains("panicked"), "at {step}: {said}");
+    !out.status.success()
 }
 
 const FILES: [&str; 3] = ["a", "dir/b", "z"];

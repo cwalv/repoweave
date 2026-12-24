@@ -212,6 +212,9 @@ struct Planned<'c> {
     /// The paths git tracks beside those that move that have no file of their
     /// own on this disk.
     fileless: BTreeSet<String>,
+    /// Of `files`, those that do not move and are written where a path that
+    /// shares them does.
+    lent: BTreeSet<String>,
     set: Option<FileSet>,
 }
 
@@ -477,6 +480,7 @@ impl Session {
             unmerged: BTreeMap::new(),
             clears: change.clears.clone(),
             fileless: BTreeSet::new(),
+            lent: BTreeSet::new(),
             set: None,
             git,
         };
@@ -492,12 +496,19 @@ impl Session {
             let tracked = index::paths(&index::open(&planned.git)?);
             let names = Names::new(&change.dir, &tracked);
             planned.fileless = names.fileless(moved.iter().map(|(path, ..)| path));
-            for (path, _, goes) in moved {
-                planned.files.push(FileWas {
-                    had: a_file_stands(&change.dir, &path) && !names.is_shadowed(&path),
-                    goes: git_entry(&goes).map_or(Goes::Conflict, Goes::to),
-                    path,
-                });
+            let moves: BTreeSet<&str> = moved.iter().map(|(path, ..)| path.as_str()).collect();
+            for (path, _, goes) in &moved {
+                let mut goes = git_entry(goes).map_or(Goes::Conflict, Goes::to);
+                let mut had = a_file_stands(&change.dir, path);
+                if let Some(owner) = names.owner(path).filter(|owner| had && owner != path) {
+                    if !moves.contains(owner) {
+                        planned.lent.insert(owner.to_owned());
+                        planned.also(owner.to_owned(), true, goes);
+                        goes = Goes::Away;
+                    }
+                    had = false;
+                }
+                planned.also(path.clone(), had, goes);
             }
         }
         for path in planned.clears.clone() {
@@ -940,7 +951,7 @@ impl Planned<'_> {
         }
         let tree = before.tree();
         for file in &self.files {
-            if self.fileless.contains(&file.path) {
+            if self.fileless.contains(&file.path) || self.lent.contains(&file.path) {
                 continue;
             }
             let path = jj_lib::repo_path::RepoPathBuf::from_internal_string(file.path.as_str())
