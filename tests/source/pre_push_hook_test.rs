@@ -849,7 +849,7 @@ fn with_no_xdg_cache_home_the_kept_folder_is_in_home_s_cache() {
 /// Git exports `GIT_DIR` to a hook it runs from a linked worktree, naming
 /// that worktree's own git directory.
 #[test]
-fn a_push_from_a_linked_worktree_leaves_that_worktree_alone() {
+fn a_push_from_a_linked_worktree_with_uncommitted_changes_leaves_that_worktree_untouched() {
     let fixture = fixture_repo();
     let base = head_sha(fixture.path());
     let parent = common::tempdir().expect("tempdir");
@@ -869,6 +869,13 @@ fn a_push_from_a_linked_worktree_leaves_that_worktree_alone() {
     common::git_in(&linked, &["add", "topic.txt"]);
     common::git_in(&linked, &["commit", "-q", "-m", "topic"]);
     let topic = head_sha(&linked);
+    std::fs::write(linked.join("topic.txt"), "topic, edited\n").unwrap();
+    std::fs::write(linked.join("staged.txt"), "staged\n").unwrap();
+    common::git_in(&linked, &["add", "staged.txt"]);
+    std::fs::write(linked.join("untracked.txt"), "untracked\n").unwrap();
+    let status = common::git_in(&linked, &["status", "--porcelain"]);
+    let staged = common::git_in(&linked, &["diff", "--cached"]);
+    let unstaged = common::git_in(&linked, &["diff"]);
     let git_dir = common::git_in(
         &linked,
         &["rev-parse", "--path-format=absolute", "--git-dir"],
@@ -887,7 +894,13 @@ fn a_push_from_a_linked_worktree_leaves_that_worktree_alone() {
         common::git_in(&linked, &["symbolic-ref", "HEAD"]),
         "refs/heads/topic"
     );
-    assert_eq!(common::git_in(&linked, &["status", "--porcelain"]), "");
+    assert_eq!(common::git_in(&linked, &["status", "--porcelain"]), status);
+    assert_eq!(common::git_in(&linked, &["diff", "--cached"]), staged);
+    assert_eq!(common::git_in(&linked, &["diff"]), unstaged);
+    assert_eq!(
+        std::fs::read_to_string(linked.join("untracked.txt")).unwrap(),
+        "untracked\n"
+    );
     assert_eq!(head_sha(&kept_folder(&out)), base);
 }
 

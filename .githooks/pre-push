@@ -169,7 +169,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     if [ -d "$kept_dir/target" ]; then
       echo "pre-push: in $kept_dir, the worktree this clone keeps, building on its target/."
     else
-      echo "pre-push: in $kept_dir, the worktree this clone keeps, built from nothing this once: minutes of silence are the gate running."
+      echo "pre-push: in $kept_dir, the worktree this clone keeps, built from nothing on this first push: minutes of silence are the gate running. Later pushes build on it and are quick."
     fi
     (cd "$kept_dir" && CARGO_TARGET_DIR="$kept_dir/target" CARGO_INCREMENTAL=1 RUSTC_WRAPPER= \
       ./scripts/ci-local.sh --kinds="$hook_kinds") 9>&-
