@@ -13,9 +13,7 @@ sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_
 sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_source	jj	both	always	rwv-1obc0.45: doctor --fix says fixed and changes nothing where an untracked file is in the way
 sync land_drift_test::untracked_content_where_the_move_adds_a_path_holds_the_checkout_until_moved_aside	jj	both	always	rwv-1obc0.45: doctor --fix says fixed and changes nothing where an untracked file is in the way
 scenario scenario_harness_test::manifest_stop_region_across_members_linear	jj	both	always	rwv-kv97q.6: two members' repeated lines in rwv.toml are merged into each other
-sync land_drift_test::a_killed_carry_is_named_with_its_flag_and_that_flag_clears_it	jj	both	always	rwv-x9bpl.22: a carry or a set-aside cut short is called a restore
-sync land_drift_test::a_killed_set_aside_is_named_with_its_flag_and_that_flag_clears_it	jj	both	always	rwv-x9bpl.22: a carry or a set-aside cut short is called a restore
-sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	jj	both	always	rwv-x9bpl.22: a carry or a set-aside cut short is called a restore
+sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	jj	both	always	rwv-x9bpl.22: rwv status prints the restore point of a carry a kill cut short with an empty name
 docs scenarios_test::a_transcript_holds_on_a_filesystem_that_shares_no_files	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
 integrations reshare_after_move_test::converted::sync_json_reports_the_placement_as_its_own_record	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
 integrations reshare_after_move_test::converted::sync_reports_how_the_files_it_moved_were_placed	jj	both	always	rwv-nuq38.2: the files placed are counted as 0
@@ -33,29 +31,17 @@ integrations hardlink_reference_members_test::a_second_seat_shares_its_reference
 integrations hardlink_reference_members_test::a_sync_that_moves_one_seat_leaves_the_file_another_seat_shared_with_it	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
 integrations hardlink_reference_members_test::deleting_a_seat_leaves_the_files_another_seat_shared_with_it	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
 integrations hardlink_reference_members_test::leaving_reference_gives_a_seat_private_writable_copies_and_leaves_the_other_read_only	jj	linux	always	rwv-nuq38.2: a new checkout's files are written in full, not shared with another seat's
-process workweave_index_concurrency_test::two_concurrent_creates_list_both_workweaves	jj	both	sometimes	rwv-x9bpl.20: two creates at once in one clone
 
-# The test is wrong, on one system or now and then.
-lib jj::revert::tests::an_expiring_entry_that_holds_a_last_copy_becomes_a_restore_point	jj	both	sometimes	rwv-x9bpl.20: the test holds log ids to the order they were made in, and those of one millisecond sort by their random half
+# The test is wrong on one system.
 weave add_remove_test::adopt_of_a_clone_whose_remote_renamed_its_default_names_the_new_one	both	macos	always	the fixture asks for an origin/HEAD that names a branch gone from the remote, and the git here mends it when it fetches
-lib jj::converting_tests::a_conflict_is_shown_in_each_files_own_form_and_stays_one	jj	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
-lib jj::converting_tests::a_file_is_written_by_the_attributes_of_the_commit_moved_to	jj	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
-lib jj::converting_tests::a_filter_that_fails_stops_a_move_before_anything_moves	jj	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
-lib jj::converting_tests::a_repair_killed_at_any_point_is_finished_by_the_next_open	jj	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
-lib jj::converting_tests::ten_rounds_of_moves_leave_git_rwv_and_a_users_own_jj_finding_nothing_changed	jj	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
-lib jj::converting_tests::what_a_users_own_jj_stored_or_wrote_unconverted_is_repaired_once	jj	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
-sync converted_files_test::an_abort_puts_converted_files_back_as_git_writes_them	both	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
-sync converted_files_test::a_conflict_in_converted_files_is_resolved_and_landed	both	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
-sync converted_files_test::a_landing_writes_each_converted_file_as_git_does	both	linux	always	rwv-x9bpl.20: the fixture spells UTF-16 big endian, glibc writes little endian
 docs scenarios_test::install_false_on_a_host_missing_a_toolchain	both	macos	always	the git the test leaves on PATH does not find git-upload-pack
 
 # Other, not worse: a write cut short.
-sync land_drift_test::a_set_aside_killed_once_marked_is_finished_by_its_flag_with_nothing_lost	jj	both	always	a killed set-aside is finished by whichever command opens the checkout next; the edits are in the restore point rwv status names
-sync land_drift_test::a_set_aside_killed_once_moved_is_finished_by_its_flag	jj	both	always	a killed set-aside is finished by whichever command opens the checkout next; the edits are in the restore point rwv status names
-sync backup_restore_test::a_killed_restore_is_finished_by_the_same_command_and_holds_its_backups_meanwhile	jj	both	always	a killed restore is finished by whichever command writes there next
-sync backup_restore_test::a_take_back_killed_before_or_after_its_rename_is_finished_by_running_it_again	jj	both	always	a killed restore is finished by whichever command writes there next
+sync land_drift_test::a_carry_killed_before_its_file_writes_is_finished_onto_the_branch	jj	both	always	a killed carry is put back whole by the next command that writes there, and its flag then carries it
+scenario scenario_harness_test::a_carry_killed_while_writing_is_named_interrupted_and_the_flag_finishes_it	jj	both	always	a killed carry is put back whole by the next command that writes there, and its flag then carries it
+scenario scenario_harness_test::a_save_made_while_the_carry_writes_stands_as_a_conflict_with_the_carried_version	jj	both	always	a carry whose files are saved while it runs writes nothing, and says so; run again, it carries the saves too
+sync land_drift_test::a_carry_killed_with_its_git_inside_a_file_write_is_finished_by_the_flag	jj	both	always	no git writes the files of a carry, so none outlives a killed rwv
 sync backup_restore_test::a_killed_restore_names_the_command_that_finishes_it	jj	both	always	a killed restore is finished by whichever command writes there next
-sync backup_restore_test::a_killed_restore_names_its_backup_in_doctor_and_status_json	jj	both	always	rwv-x9bpl.20: a killed restore does not name its restore point in --json
 sync land_drift_test::a_carry_stopped_by_an_unwritable_directory_names_its_finish_and_its_walk_away	jj	both	always	a carry that cannot write a file is put back whole, and says which; run again, it finishes
 
 # Other, not worse: git's own machinery is broken or used on purpose, and jj does not use it.
@@ -109,7 +95,5 @@ source reftable_is_made_through_the_gate_test::every_file_that_makes_a_repositor
 source refusal_census_test::no_error_is_minted_without_its_class	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
 source repin_writers_test::every_commit_of_a_staged_change_goes_through_the_record_writer	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
 source savepoint_refs_have_one_owner_test::the_ref_namespace_is_spelled_only_in_its_backend	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
-source state_file_publish_audit_test::every_declared_state_file_is_classified	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
 source symlink_strategy_test::platform_symlink_calls_have_one_owner	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
 source test_binary_layout_test::the_walk_agrees_with_what_rustc_compiled_into_this_binary	git	both	always	rwv-1obc0.26: the walk does not know that tests/common/jj_command.rs is only for the jj engine
-source wire_case_test::no_serde_derive_spells_its_tokens_snake_case_or_lowercase	both	both	always	rwv-1obc0.26: src/jj, or what came with it, does not keep this rule of the source yet
