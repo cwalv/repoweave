@@ -77,6 +77,7 @@ pub(in crate::jj) fn edits(
             Some(_) => {}
         }
     }
+    untracked.sort();
     let mut edits: Vec<Edit> = found
         .into_iter()
         .map(|(path, differs)| Edit {
