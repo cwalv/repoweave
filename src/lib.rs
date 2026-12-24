@@ -46,7 +46,7 @@ pub fn rwv_git_describe() -> Option<&'static str> {
 pub fn rwv_version_with_build() -> &'static str {
     static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
         let note = if cfg!(rwv_describe_off) {
-            Some("checkout build, no commit recorded")
+            Some("checkout build, no commit recorded; build with RWV_DESCRIBE=on to record it")
         } else {
             rwv_git_describe()
         };

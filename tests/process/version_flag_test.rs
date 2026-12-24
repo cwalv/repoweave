@@ -16,7 +16,7 @@ fn version_flag_prints_the_cargo_version_then_the_build_describe() {
 
     let cargo_version = env!("CARGO_PKG_VERSION");
     let note = if cfg!(rwv_describe_off) {
-        Some("checkout build, no commit recorded")
+        Some("checkout build, no commit recorded; build with RWV_DESCRIBE=on to record it")
     } else {
         option_env!("RWV_GIT_DESCRIBE")
     };

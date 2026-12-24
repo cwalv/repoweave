@@ -11,3 +11,7 @@ core — open an issue at https://github.com/cwalv/repoweave/issues. An issue is
 the fast path, not a step toward a PR: a quickly addressed issue is often as
 good as a merged PR, sometimes better. Open an issue before sending a pull
 request; unsolicited PRs are redirected to issues for discussion first.
+
+**Installing from a checkout?** Run `RWV_DESCRIBE=on cargo install --path .`:
+the repository's `.cargo/config.toml` turns it off, so that a commit does not
+rebuild the whole crate, and without it `rwv --version` names no commit.
