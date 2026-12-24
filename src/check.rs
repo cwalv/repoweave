@@ -12221,10 +12221,26 @@ fn apply_finding_repairs(
                                         refreshed.describe()
                                     )
                                 }
-                                None if outcome.left_in_place.is_none() => outln!(
-                                    "[fixed] core: drift in {location}: nothing left to refresh"
-                                ),
-                                None => {}
+                                None if outcome.is_held_back() => {
+                                    held.engaged.insert(CanonicalPath::of(repo_abs));
+                                }
+                                None => {
+                                    match read_drift(&*backends.at(repo_abs), views, repo_abs) {
+                                        Ok(now) if !now.is_drifted() => outln!(
+                                            "core: drift in {location}: nothing left to refresh"
+                                        ),
+                                        _ => {
+                                            held.engaged.insert(CanonicalPath::of(repo_abs));
+                                            fix_errors.push(format!(
+                                            "{location}: its files still stand where they stood \
+                                             before its branch moved; nothing was refreshed"
+                                        ));
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(held) = outcome.describe_held(repo_abs) {
+                                fix_errors.push(format!("{location}: {held}"));
                             }
                             if let Some(left) = outcome.describe_left_in_place(
                                 &*backends.at(repo_abs),

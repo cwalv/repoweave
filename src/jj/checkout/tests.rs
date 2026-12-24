@@ -12,8 +12,8 @@ use crate::op_state::OpId;
 use crate::vcs::{
     BackupKept, BackupName, BackupRead, BackupReading, BackupRestore, BackupVersion, BackupWitness,
     BringTo, Brought, Checkout, CommitId, ConflictKind, DestroyProof, DiscardOutcome, EditsOutcome,
-    EditsPolicy, HeldState, HeldWhy, Hold, LeftWhy, On, Operation, Outcome, RawRefName, RecordKey,
-    RecordRelease, RestorePointMark, Resumed, Standing, Vcs, VcsError, Version, Why,
+    EditsPolicy, HeldState, HeldWhy, Hold, Holds, LeftWhy, On, Operation, Outcome, RawRefName,
+    RecordKey, RecordRelease, RestorePointMark, Resumed, Standing, Vcs, VcsError, Version, Why,
 };
 use std::path::{Path, PathBuf};
 
@@ -1116,6 +1116,46 @@ impl LinkedAway {
     }
 }
 
+#[test]
+fn a_checkout_behind_its_branch_names_what_stands_where_the_move_adds_files() {
+    let f = Fixture::new();
+    put_file(&f.seat, "docs", "mine\n");
+    put_file(&f.seat, "todo/mine", "mine\n");
+    put_file(&f.seat, "same", "added\n");
+    f.move_with(|other| {
+        put_file(other, "a", "a moved\n");
+        put_file(other, "docs/x", "added\n");
+        put_file(other, "free", "added\n");
+        put_file(other, "same", "added\n");
+        put_file(other, "todo", "added\n");
+    });
+
+    let standings = f.open().view().unwrap().path_standings(true).unwrap();
+
+    let read: Vec<_> = standings
+        .iter()
+        .map(|s| (s.path.as_str(), s.file, s.in_the_way.join(" ")))
+        .collect();
+    let stale = Holds::LeftTip;
+    assert_eq!(
+        read,
+        [
+            ("a", stale, String::new()),
+            ("docs/x", Holds::Other, "docs".to_owned()),
+            ("free", stale, String::new()),
+            ("same", Holds::Head, String::new()),
+            ("todo", Holds::Other, "todo/mine".to_owned()),
+        ]
+    );
+    let Why::EditsHeld(held) = why(f.onto_tip(EditsPolicy::Refuse).unwrap_err()) else {
+        panic!("not held")
+    };
+    let held: Vec<_> = held.iter().map(|h| (h.path.as_str(), h.why)).collect();
+    let way = HeldWhy::InTheWay;
+    assert_eq!(held, [("docs", way), ("todo/mine", way)]);
+    assert_eq!(text(&f.seat, "a").as_deref(), Some("a one\na two\n"));
+}
+
 fn in_the_way(refused: VcsError, path: &str, case: &str) {
     let Why::EditsHeld(held) = why(refused) else {
         panic!("{case}: not held")
@@ -1153,10 +1193,10 @@ fn a_carry_and_a_set_aside_write_nothing_through_a_linked_directory() {
                     assert_eq!(f.status(), " M c\n?? dir", "{case}");
                 }
                 false => {
-                    let path = if case.ends_with("changed") {
-                        "dir/e"
-                    } else {
-                        "dir/new"
+                    let path = match (moved, edits) {
+                        ("dir/new", EditsPolicy::SetAside) => "dir",
+                        ("dir/new", _) => "dir/new",
+                        _ => "dir/e",
                     };
                     in_the_way(brought.unwrap_err(), path, &case);
                     assert_eq!(f.status(), before, "{case}");

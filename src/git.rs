@@ -1415,6 +1415,7 @@ pub(super) fn path_standings(
                 || indexed.contains(path)
                 || nothing_on_disk(repo, path)
                 || standing_at_its_own_name(repo, path),
+            in_the_way: Vec::new(),
         })
         .collect();
     let removed: BTreeSet<String> = standings
@@ -9215,6 +9216,7 @@ mod name_reading_tests {
                 index: Holds::LeftTip,
                 file: Holds::LeftTip,
                 compared: true,
+                in_the_way: Vec::new(),
             }]
         );
         let head = tip(&worktree, "HEAD");
@@ -9674,6 +9676,7 @@ mod drift_tests {
                 index: Holds::LeftTip,
                 file: Holds::Head,
                 compared: true,
+                in_the_way: Vec::new(),
             }]
         );
     }

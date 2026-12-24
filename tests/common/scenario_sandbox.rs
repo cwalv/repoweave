@@ -61,6 +61,13 @@ impl Repo {
     }
 }
 
+static GIT_STARTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The git processes the harness has started in this test process.
+pub fn git_started() -> usize {
+    GIT_STARTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The text the seed writes for the end of `member`'s url line and its
 /// declared branch, unique in a seeded `rwv.toml`: the anchor a hand edit of
 /// that member's declared branch replaces.
@@ -631,6 +638,7 @@ impl Sandbox {
     }
 
     pub fn git(&self, dir: &Path, args: &[&str]) -> Output {
+        GIT_STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut cmd = self.hermetic(common::git());
         if dir.is_dir() {
             cmd.args(args).current_dir(dir);
@@ -670,6 +678,7 @@ impl Sandbox {
 
     pub fn git_with_stdin(&self, dir: &Path, args: &[&str], stdin: &[u8]) -> String {
         use std::io::Write;
+        GIT_STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut child = self
             .hermetic(common::git())
             .args(args)

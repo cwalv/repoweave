@@ -353,6 +353,7 @@ fn path_standings(
     );
     let top = repo.workdir().expect("a checkout has files");
     let names = Names::new(top, staged.keys());
+    let known = Names::new(top, left.keys().chain(staged.keys()));
     paths
         .into_iter()
         .map(|path| {
@@ -370,13 +371,24 @@ fn path_standings(
                 true => staged.get(&path).copied(),
                 false => index::stored(repo, &state, &path)?,
             };
+            let added = at_head.contains_key(&path)
+                && !left.contains_key(&path)
+                && !staged.contains_key(&path);
+            let in_the_way: Vec<String> = match added && file.as_ref() != at_head.get(&path) {
+                true => known.in_the_way(&path).into_iter().collect(),
+                false => Vec::new(),
+            };
             Ok(PathStanding {
                 moved: moved.contains(&path),
                 index: holds(staged.get(&path)),
-                file: holds(file.as_ref()),
+                file: match in_the_way.is_empty() {
+                    true => holds(file.as_ref()),
+                    false => Holds::Other,
+                },
                 compared: shadowed
                     || staged.contains_key(&path)
                     || top.join(&path).symlink_metadata().is_err(),
+                in_the_way,
                 path,
             })
         })
@@ -506,6 +518,13 @@ impl JjCheckout {
                 (Holds::LeftTip, Holds::Head) => None,
                 (Holds::LeftTip, Holds::LeftTip) if taken_in_part => Some(HeldWhy::TakenInPart),
                 (Holds::LeftTip, Holds::LeftTip) => None,
+                _ if !s.in_the_way.is_empty() => {
+                    held.extend(s.in_the_way.into_iter().map(|path| Held {
+                        path,
+                        why: HeldWhy::InTheWay,
+                    }));
+                    continue;
+                }
                 _ if !s.compared => Some(HeldWhy::InTheWay),
                 _ => Some(HeldWhy::EditedAndMoved),
             };

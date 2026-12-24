@@ -33,6 +33,8 @@ mod remote_roles_test;
 mod settle_record_test;
 mod shared_file_conformance_test;
 mod snapshot_reads_test;
+#[cfg(not(feature = "jj-engine"))]
+mod undo_on_git_test;
 mod vcs_errors_claims_test;
 mod vcs_io_cause_arrival_test;
 mod vcs_test;

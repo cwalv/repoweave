@@ -94,6 +94,12 @@ pub enum HeldWhy {
     TakenInPart,
 }
 
+impl Held {
+    pub fn is_in_the_way(&self) -> bool {
+        matches!(self.why, HeldWhy::InTheWay | HeldWhy::IgnoredInTheWay)
+    }
+}
+
 impl std::fmt::Display for Held {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.path)?;

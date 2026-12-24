@@ -20,6 +20,7 @@ pub mod scenario_sandbox;
 pub mod scenario_steps;
 pub mod spawn_count;
 pub mod src_scan;
+pub mod store_memory;
 pub mod surfacing_invariants;
 pub mod test_home;
 pub mod unchanged;

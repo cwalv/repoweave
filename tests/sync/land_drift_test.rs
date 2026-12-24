@@ -1059,6 +1059,113 @@ fn an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_target() {
     untracked_file_where_the_move_puts_a_directory(Side::Target);
 }
 
+fn names(said: &str, path: &str) -> bool {
+    said.split(|c: char| c.is_whitespace() || ",:;`()".contains(c))
+        .any(|word| word == path)
+}
+
+/// Every verb the operator is sent to names what stands in the way and says to
+/// move it, none claims to have mended the checkout, and moving it is enough.
+#[test]
+fn what_stands_in_the_way_in_the_target_is_named_by_each_verb_until_it_is_moved() {
+    let f = fixture();
+    std::fs::write(f.primary_lib.join("docs"), "never committed\n").unwrap();
+    let moved = f.move_with("main", |elsewhere| {
+        std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
+        std::fs::create_dir_all(elsewhere.join("docs")).unwrap();
+        std::fs::write(elsewhere.join("docs/x.txt"), "x\n").unwrap();
+    });
+    f.pin_primary(&moved);
+    let before = snapshot(&f.primary_lib);
+    let lib = leaked(&f.primary_lib);
+    // The git engine names the path the move writes, not the file that stands there.
+    let in_the_way = match cfg!(feature = "jj-engine") {
+        true => "docs",
+        false => "docs/x.txt",
+    };
+
+    for (args, dir) in [
+        (&["land"][..], &f.ww),
+        (&["status"], &f.primary),
+        (&["doctor"], &f.primary),
+        (&["doctor", "--fix"], &f.primary),
+        (
+            &["doctor", "--fix", "--merge-edited-drift", lib],
+            &f.primary,
+        ),
+        (
+            &["doctor", "--fix", "--set-aside-edited-drift", lib],
+            &f.primary,
+        ),
+        (&["lock"], &f.primary),
+    ] {
+        let out = common::cli::run(args, dir);
+        let said = format!("rwv {args:?}: {}", common::cli::describe(&out));
+        assert!(names(&said, in_the_way), "{said}");
+        assert!(said.contains("out of the way"), "{said}");
+        for untrue in [
+            "[fixed] core: drift",
+            "nothing to do",
+            "nothing left to refresh",
+            "brings them along",
+            "target moved",
+        ] {
+            assert!(!said.contains(untrue), "`{untrue}` in {said}");
+        }
+        assert_eq!(snapshot(&f.primary_lib), before, "{said}");
+        let kept = read(&f.primary_lib.join("docs"));
+        assert_eq!(kept.as_deref(), Some("never committed\n"), "{said}");
+    }
+
+    let refused = common::cli::run(&["land"], &f.ww);
+    let printed = String::from_utf8_lossy(&refused.stderr).into_owned();
+    std::fs::rename(f.primary_lib.join("docs"), f.scratch.join("docs")).unwrap();
+    let out = run_printed(&printed, "merge-edited-drift", &f.ww);
+    let said = common::cli::describe(&out);
+    let status = common::git_in(&f.primary_lib, &["status", "--porcelain"]);
+    assert_eq!(status, "", "{said}");
+    assert!(said.contains("refreshed drift"), "{said}");
+    common::cli::succeed(&["land"], &f.ww);
+
+    let landed = read(&f.primary_lib.join("docs/x.txt"));
+    assert_eq!(landed.as_deref(), Some("x\n"));
+}
+
+/// A file put in the way once `doctor --fix` has read the checkout: nothing is
+/// refreshed, so nothing is called fixed.
+#[test]
+fn doctor_fix_calls_nothing_fixed_where_a_file_got_in_the_way_as_it_ran() {
+    let f = fixture();
+    f.move_with("ww/project", |elsewhere| {
+        std::fs::write(elsewhere.join("notes.txt"), "three\n").unwrap();
+        std::fs::create_dir_all(elsewhere.join("docs")).unwrap();
+        std::fs::write(elsewhere.join("docs/x.txt"), "x\n").unwrap();
+    });
+    let held = held_at(&f, &f.ww, &["doctor", "--fix"], "drift-read");
+    std::fs::write(f.ww_lib.join("docs"), "never committed\n").unwrap();
+
+    let out = held.release();
+
+    let said = common::cli::describe(&out);
+    assert!(names(&said, "docs") || names(&said, "docs/x.txt"), "{said}");
+    assert!(!said.contains("[fixed] core: drift"), "{said}");
+    assert!(!said.contains("nothing left to refresh"), "{said}");
+    let stands = |file: &str| read(&f.ww_lib.join(file));
+    assert_eq!(stands("notes.txt").as_deref(), Some("two\n"), "{said}");
+    assert_eq!(stands("docs").as_deref(), Some("never committed\n"));
+    let note = f.primary_lib.join(".git/rwv-store-writing");
+    assert!(!note.exists(), "a refused write is left to finish: {said}");
+
+    let named = common::cli::run(&["doctor", "--fix"], &f.ww);
+    let printed = String::from_utf8_lossy(&named.stderr).into_owned();
+    std::fs::rename(f.ww_lib.join("docs"), f.scratch.join("docs")).unwrap();
+    let out = run_printed(&printed, "merge-edited-drift", &f.ww);
+    let said = common::cli::describe(&out);
+    let status = common::git_in(&f.ww_lib, &["status", "--porcelain"]);
+    assert_eq!(status, "", "{said}");
+    assert!(said.contains("refreshed drift"), "{said}");
+}
+
 /// An ignored file stands where the move adds a file: git's merge treats an
 /// ignored file as expendable, so only reading it first keeps it. It holds
 /// the checkout as a file both moved and edited, offered moving it out of

@@ -198,6 +198,35 @@ fn lock_follows_a_move_jj_made_with_the_edits_there() {
 }
 
 #[test]
+fn a_file_in_the_way_of_a_move_jj_made_is_named_until_it_is_moved() {
+    let m = seat().rebased();
+    let in_the_way = m.app.join("ahead.txt");
+    std::fs::write(&in_the_way, "mine\n").unwrap();
+
+    for args in [
+        &["status"][..],
+        &["doctor"],
+        &["doctor", "--fix"],
+        &["lock"],
+    ] {
+        let out = common::cli::run(args, &m.seat);
+        let said = format!("rwv {args:?}: {}", common::cli::describe(&out));
+        assert!(said.contains("ahead.txt"), "{said}");
+        assert!(said.to_lowercase().contains("move"), "{said}");
+        assert!(!said.contains("brings them along"), "{said}");
+        assert!(!said.contains("[fixed] core: drift"), "{said}");
+        let stands = std::fs::read_to_string(&in_the_way).unwrap();
+        assert_eq!(stands, "mine\n", "{said}");
+        let note = m.weave.workspace.join(APP).join(".git/rwv-store-writing");
+        assert!(!note.exists(), "a refused write is left to finish: {said}");
+    }
+
+    std::fs::remove_file(&in_the_way).unwrap();
+    let out = common::cli::succeed(&["lock"], &m.seat);
+    m.assert_followed(&common::cli::describe(&out));
+}
+
+#[test]
 fn land_follows_a_move_jj_made() {
     let m = seat().rebased();
 

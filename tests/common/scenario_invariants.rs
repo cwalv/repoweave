@@ -80,6 +80,7 @@ use std::path::{Path, PathBuf};
 use repoweave::manifest::Role;
 
 use super::scenario_sandbox::{Place, Remote, RemoteKind, Repo, Sandbox, Store, RECORDS_BRANCH};
+use super::store_memory;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LockSite {
@@ -359,6 +360,7 @@ pub struct Snapshot {
     reachable: BTreeMap<Repo, BTreeSet<String>>,
     /// The commits only the operation log holds, but for its own.
     held_by_the_log: BTreeMap<Repo, BTreeSet<String>>,
+    held_by_the_log_in_store: BTreeMap<PathBuf, BTreeSet<String>>,
     reachable_in_store: BTreeMap<PathBuf, BTreeSet<String>>,
     kept_by_jj_for_itself: BTreeSet<String>,
     pub pins: BTreeMap<LockSite, Pins>,
@@ -379,6 +381,38 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Takes in what `other` read of one store.
+    fn absorb(&mut self, other: Snapshot) {
+        let Snapshot {
+            reachable: _,
+            held_by_the_log: _,
+            held_by_the_log_in_store,
+            reachable_in_store,
+            kept_by_jj_for_itself,
+            pins,
+            pin_urls,
+            declares,
+            branches,
+            kept_by_rwv,
+            remote_refs,
+            records,
+            default_branch: _,
+            replay_records_left: _,
+            standing_landings: _,
+        } = other;
+        self.reachable_in_store.extend(reachable_in_store);
+        self.held_by_the_log_in_store
+            .extend(held_by_the_log_in_store);
+        self.kept_by_jj_for_itself.extend(kept_by_jj_for_itself);
+        self.pins.extend(pins);
+        self.pin_urls.extend(pin_urls);
+        self.declares.extend(declares);
+        self.branches.extend(branches);
+        self.kept_by_rwv.extend(kept_by_rwv);
+        self.remote_refs.extend(remote_refs);
+        self.records.extend(records);
+    }
+
     pub fn reachable_from(&self, repo: Repo) -> usize {
         self.reachable.get(&repo).map_or(0, BTreeSet::len)
     }
@@ -473,38 +507,135 @@ fn held_by_the_log(sandbox: &Sandbox, dir: &Path, reached: &BTreeSet<String>) ->
         .collect()
 }
 
+/// Set, each snapshot prints the git processes it started and the jj stores it
+/// opened.
+const COUNTS: &str = "RWV_SCENARIO_COUNTS";
+
+static JJ_OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The commits of `dir` only jj's keep refs reach that are nobody's work:
 /// those jj no longer lists, and those that hold nothing, with no description
 /// and the tree of their parent, or an empty one on none.
 fn kept_by_jj_for_itself(sandbox: &Sandbox, dir: &Path) -> BTreeSet<String> {
-    if tips(sandbox, dir, "refs/jj/keep/").is_empty() {
+    let only_kept = sandbox.git_ok(
+        dir,
+        &[
+            "rev-list",
+            "--glob=refs/jj/keep/*",
+            "--not",
+            "--exclude=refs/jj/keep/*",
+            "--all",
+        ],
+    );
+    if only_kept.is_empty() {
         return BTreeSet::new();
     }
-    let reached = |args: &[&str]| -> BTreeSet<String> {
-        let listed = sandbox.git_ok(dir, args);
-        listed.lines().map(str::to_owned).collect()
-    };
-    let elsewhere = reached(&["rev-list", "--exclude=refs/jj/keep/*", "--all"]);
+    nobodys_work(sandbox, dir, only_kept.lines().map(str::to_owned).collect())
+}
+
+fn nobodys_work(sandbox: &Sandbox, dir: &Path, kept_only: BTreeSet<String>) -> BTreeSet<String> {
     let shown = heads_of_jjs_log(dir).map(|heads| {
         let mut args = vec!["rev-list", "--ignore-missing"];
         args.extend(heads.iter().map(String::as_str));
         match heads.is_empty() {
             true => BTreeSet::new(),
-            false => reached(&args),
+            false => sandbox
+                .git_ok(dir, &args)
+                .lines()
+                .map(str::to_owned)
+                .collect(),
         }
     });
-    reached(&["rev-list", "--all"])
-        .difference(&elsewhere)
-        .filter(|commit| {
-            if shown.as_ref().is_some_and(|shown| !shown.contains(*commit)) {
-                return true;
-            }
-            let said = sandbox.git_ok(dir, &["log", "-1", "--format=%B", commit]);
-            let show = ["show", "-m", "--name-only", "--format=", commit];
-            said.is_empty() && sandbox.git_ok(dir, &show).is_empty()
+    let (unlisted, listed): (BTreeSet<String>, BTreeSet<String>) = kept_only
+        .into_iter()
+        .partition(|commit| shown.as_ref().is_some_and(|shown| !shown.contains(commit)));
+    let holding_nothing = hold_nothing(sandbox, dir, &listed);
+    unlisted.into_iter().chain(holding_nothing).collect()
+}
+
+/// Those of `commits` with no description and the tree of each of their
+/// parents, the empty tree on none, from one `git log` of them and their
+/// parents.
+fn hold_nothing(sandbox: &Sandbox, dir: &Path, commits: &BTreeSet<String>) -> BTreeSet<String> {
+    if commits.is_empty() {
+        return BTreeSet::new();
+    }
+    let described = |ids: &BTreeSet<String>| -> BTreeMap<String, (String, Vec<String>, bool)> {
+        let stdin: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        let log = sandbox.git_with_stdin(
+            dir,
+            &[
+                "log",
+                "--stdin",
+                "--no-walk=unsorted",
+                "-z",
+                "--format=%H %T %P%n%B",
+            ],
+            stdin.as_bytes(),
+        );
+        log.split('\0')
+            .filter(|record| !record.trim().is_empty())
+            .map(|record| {
+                let (head, message) = record.split_once('\n').unwrap_or((record, ""));
+                let mut fields = head.trim().split(' ');
+                let id = fields.next().unwrap().to_owned();
+                let tree = fields.next().unwrap().to_owned();
+                let parents = fields.map(str::to_owned).collect();
+                (id, (tree, parents, message.trim().is_empty()))
+            })
+            .collect()
+    };
+    let own = described(commits);
+    let parents: BTreeSet<String> = own
+        .values()
+        .flat_map(|(_, parents, _)| parents.iter().cloned())
+        .filter(|parent| !own.contains_key(parent))
+        .collect();
+    let mut trees: BTreeMap<String, String> = own
+        .iter()
+        .map(|(id, (tree, _, _))| (id.clone(), tree.clone()))
+        .collect();
+    if !parents.is_empty() {
+        trees.extend(
+            described(&parents)
+                .into_iter()
+                .map(|(id, (tree, _, _))| (id, tree)),
+        );
+    }
+    let empty_tree = own
+        .values()
+        .any(|(_, parents, _)| parents.is_empty())
+        .then(|| {
+            sandbox
+                .git_with_stdin(dir, &["hash-object", "-t", "tree", "--stdin"], b"")
+                .trim()
+                .to_owned()
+        });
+    own.into_iter()
+        .filter(|(_, (tree, parents, no_description))| {
+            *no_description
+                && match parents.is_empty() {
+                    true => Some(tree) == empty_tree.as_ref(),
+                    false => parents.iter().all(|parent| &trees[parent] == tree),
+                }
         })
-        .cloned()
+        .map(|(id, _)| id)
         .collect()
+}
+
+/// The names of jj's latest operation heads in the store at `dir`, which an
+/// operation never rewrites: they stand for everything jj lists.
+fn names_of_jjs_operation_heads(dir: &Path) -> String {
+    let mut names: Vec<String> = std::fs::read_dir(dir.join(".jj/repo/op_heads/heads"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.join("\n")
 }
 
 /// The heads jj lists in the store at `dir`, `None` where it is not jj's.
@@ -515,6 +646,7 @@ fn heads_of_jjs_log(dir: &Path) -> Option<BTreeSet<String>> {
     if !dir.join(".jj").join("repo").exists() {
         return None;
     }
+    JJ_OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let ws = super::jj_command::jj_workspace(dir);
     let jj = ws.repo_loader();
     let latest = jj.op_heads_store().get_op_heads().block_on().unwrap();
@@ -550,47 +682,40 @@ fn tips(sandbox: &Sandbox, dir: &Path, prefix: &str) -> BTreeMap<String, String>
 }
 
 pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
+    use std::sync::atomic::Ordering::Relaxed;
+    let started = (
+        super::scenario_sandbox::git_started(),
+        JJ_OPENED.load(Relaxed),
+        store_memory::answered_from_memory(),
+        store_memory::asked(),
+    );
+    let snap = snapshot_stores(sandbox);
+    if std::env::var_os(COUNTS).is_some() {
+        eprintln!(
+            "SNAPSHOT git={} jj={} remembered={} asked={}",
+            super::scenario_sandbox::git_started() - started.0,
+            JJ_OPENED.load(Relaxed) - started.1,
+            store_memory::answered_from_memory() - started.2,
+            store_memory::asked() - started.3,
+        );
+    }
+    snap
+}
+
+fn snapshot_stores(sandbox: &Sandbox) -> Snapshot {
     let mut snap = Snapshot::default();
     for repo in all_repos(sandbox) {
         let mut commits = BTreeSet::new();
         let mut logged = BTreeSet::new();
         for store in sandbox.stores(repo) {
             let dir = sandbox.store_dir(repo, store);
-            let listed: BTreeSet<String> = sandbox
-                .git_ok(&dir, &["rev-list", RECORDS_EXCLUDED, LOG_EXCLUDED, "--all"])
-                .lines()
-                .map(str::to_owned)
-                .collect();
-            logged.extend(held_by_the_log(sandbox, &dir, &listed));
-            commits.extend(listed.iter().cloned());
-            snap.kept_by_jj_for_itself
-                .extend(kept_by_jj_for_itself(sandbox, &dir));
-            snap.reachable_in_store.insert(dir.clone(), listed);
-            let heads: BTreeMap<String, String> = tips(sandbox, &dir, "refs/heads/")
-                .into_iter()
-                .map(|(name, oid)| (name["refs/heads/".len()..].to_owned(), oid))
-                .collect();
-            if repo.is_project() {
-                for (branch, oid) in &heads {
-                    read_branch_site(sandbox, &mut snap, &dir, store, repo, branch, oid);
-                }
-                if let Some(records) = read_records(sandbox, &dir) {
-                    snap.records.insert((repo, store), records);
-                }
-            }
-            snap.kept_by_rwv.insert(
-                (repo, store),
-                tips(sandbox, &dir, "refs/rwv/pre-op/")
-                    .into_iter()
-                    .chain(tips(sandbox, &dir, "refs/rwv/backup/"))
-                    .map(|(_, oid)| oid)
-                    .collect(),
-            );
-            snap.branches.insert((repo, store), heads);
-            if let Store::Remote(kind) = store {
-                snap.remote_refs
-                    .insert(Remote { repo, kind }, tips(sandbox, &dir, "refs/"));
-            }
+            let operation_heads = names_of_jjs_operation_heads(&dir);
+            let facts = store_memory::of_store(&dir, operation_heads.as_bytes(), || {
+                read_store(sandbox, repo, store, &dir)
+            });
+            commits.extend(facts.reachable_in_store[&dir].iter().cloned());
+            logged.extend(facts.held_by_the_log_in_store[&dir].iter().cloned());
+            snap.absorb(facts);
         }
         logged.retain(|commit| !commits.contains(commit));
         snap.held_by_the_log.insert(repo, logged);
@@ -612,27 +737,83 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
     for place in sandbox.live_places() {
         for project in [Repo::Proj, Repo::Proj2] {
             let checkout = sandbox.checkout(&place, project);
-            if let Ok(text) = std::fs::read_to_string(checkout.join("rwv.lock")) {
-                let unmerged = sandbox.git(&checkout, &["ls-files", "-u", "--", "rwv.lock"]);
-                let earlier =
-                    repoweave::migrate::recognize(repoweave::migrate::Subject::Lock(&text));
-                if !unmerged.stdout.is_empty() || earlier.is_some() {
-                    continue;
-                }
-                let out = sandbox.git(&checkout, &["symbolic-ref", "--short", "-q", "HEAD"]);
-                let branch = if out.status.success() {
-                    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-                } else {
-                    DETACHED.to_owned()
-                };
-                let site = LockSite::Checkout(place.clone(), project, branch);
-                let (pins, urls) = parse_pins(&site, &text);
+            let read = store_memory::of_checkout(&checkout, || {
+                read_working_lock(sandbox, &place, project, &checkout)
+            });
+            if let Some((site, pins, urls)) = read {
                 snap.pins.insert(site.clone(), pins);
                 snap.pin_urls.insert(site, urls);
             }
         }
     }
     snap
+}
+
+/// What one store holds that a snapshot reads: a snapshot of its own, to be
+/// taken in with [`Snapshot::absorb`].
+fn read_store(sandbox: &Sandbox, repo: Repo, store: Store, dir: &Path) -> Snapshot {
+    let mut snap = Snapshot::default();
+    let listed: BTreeSet<String> = sandbox
+        .git_ok(dir, &["rev-list", RECORDS_EXCLUDED, LOG_EXCLUDED, "--all"])
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    snap.held_by_the_log_in_store
+        .insert(dir.to_path_buf(), held_by_the_log(sandbox, dir, &listed));
+    snap.reachable_in_store.insert(dir.to_path_buf(), listed);
+    snap.kept_by_jj_for_itself = kept_by_jj_for_itself(sandbox, dir);
+    let heads: BTreeMap<String, String> = tips(sandbox, dir, "refs/heads/")
+        .into_iter()
+        .map(|(name, oid)| (name["refs/heads/".len()..].to_owned(), oid))
+        .collect();
+    if repo.is_project() {
+        for (branch, oid) in &heads {
+            read_branch_site(sandbox, &mut snap, dir, store, repo, branch, oid);
+        }
+        if let Some(records) = read_records(sandbox, dir) {
+            snap.records.insert((repo, store), records);
+        }
+    }
+    snap.kept_by_rwv.insert(
+        (repo, store),
+        tips(sandbox, dir, "refs/rwv/pre-op/")
+            .into_iter()
+            .chain(tips(sandbox, dir, "refs/rwv/backup/"))
+            .map(|(_, oid)| oid)
+            .collect(),
+    );
+    snap.branches.insert((repo, store), heads);
+    if let Store::Remote(kind) = store {
+        snap.remote_refs
+            .insert(Remote { repo, kind }, tips(sandbox, dir, "refs/"));
+    }
+    snap
+}
+
+/// The pins in the committed-or-not `rwv.lock` of `project`'s `checkout` at
+/// `place`, and the site they are keyed by; `None` where there is no lock to
+/// read, it is unmerged, or an earlier version of rwv wrote it.
+fn read_working_lock(
+    sandbox: &Sandbox,
+    place: &Place,
+    project: Repo,
+    checkout: &Path,
+) -> Option<(LockSite, Pins, BTreeMap<Repo, String>)> {
+    let text = std::fs::read_to_string(checkout.join("rwv.lock")).ok()?;
+    let unmerged = sandbox.git(checkout, &["ls-files", "-u", "--", "rwv.lock"]);
+    let earlier = repoweave::migrate::recognize(repoweave::migrate::Subject::Lock(&text));
+    if !unmerged.stdout.is_empty() || earlier.is_some() {
+        return None;
+    }
+    let out = sandbox.git(checkout, &["symbolic-ref", "--short", "-q", "HEAD"]);
+    let branch = if out.status.success() {
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    } else {
+        DETACHED.to_owned()
+    };
+    let site = LockSite::Checkout(place.clone(), project, branch);
+    let (pins, urls) = parse_pins(&site, &text);
+    Some((site, pins, urls))
 }
 
 fn file_at(sandbox: &Sandbox, dir: &Path, oid: &str, path: &str) -> Option<String> {

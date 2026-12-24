@@ -477,6 +477,7 @@ impl CheckoutView {
                         _ => Holds::Other,
                     },
                     compared: true,
+                    in_the_way: Vec::new(),
                 }
             })
             .collect())

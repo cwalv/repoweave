@@ -8,5 +8,7 @@ mod one_run_take_test;
 mod post_op_align_test;
 mod records_invariant_test;
 mod scenario_harness_test;
+mod store_memory_operation_heads_test;
+mod store_memory_test;
 mod took_in_review_test;
 mod verb_scope_test;

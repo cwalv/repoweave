@@ -1086,9 +1086,10 @@ impl VcsError {
     }
 
     fn held_in_the_way(&self) -> Option<&[Held]> {
-        let in_the_way = |h: &Held| matches!(h.why, HeldWhy::InTheWay | HeldWhy::IgnoredInTheWay);
         match self.why()? {
-            Why::EditsHeld(held) if !held.is_empty() && held.iter().all(in_the_way) => Some(held),
+            Why::EditsHeld(held) if !held.is_empty() && held.iter().all(Held::is_in_the_way) => {
+                Some(held)
+            }
             _ => None,
         }
     }
@@ -2505,6 +2506,9 @@ pub struct PathStanding {
     /// The VCS compares this path's file with its recorded entry: it has one,
     /// or no file stands there, and nothing marks it to be skipped.
     pub compared: bool,
+    /// The files that stand where the move puts `HEAD`'s and that no commit
+    /// holds, for a VCS that names them apart from `path`.
+    pub in_the_way: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------

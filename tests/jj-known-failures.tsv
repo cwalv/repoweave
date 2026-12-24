@@ -9,9 +9,6 @@
 # "Other, not worse": rwv comes to a right end by another way on jj, and nothing is to be mended.
 
 # rwv says or does something wrong; each has its issue.
-sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_target	jj	both	always	rwv-1obc0.44: an untracked file in the way in the target is told as a target that moved
-sync land_drift_test::an_untracked_file_where_the_move_puts_a_directory_is_kept_in_the_source	jj	both	always	rwv-1obc0.45: doctor --fix says fixed and changes nothing where an untracked file is in the way
-sync land_drift_test::untracked_content_where_the_move_adds_a_path_holds_the_checkout_until_moved_aside	jj	both	always	rwv-1obc0.45: doctor --fix says fixed and changes nothing where an untracked file is in the way
 scenario scenario_harness_test::manifest_stop_region_across_members_linear	jj	both	always	rwv-kv97q.6: two members' repeated lines in rwv.toml are merged into each other
 sync land_drift_test::a_carry_interrupted_with_its_backup_unnamed_names_it_again_and_finishes	jj	both	always	rwv-x9bpl.29: a cut-short carry's restore point whose ref was deleted is not named as unanchored
 docs scenarios_test::a_transcript_holds_on_a_filesystem_that_shares_no_files	jj	both	always	rwv-nuq38.2: the files placed are counted as 0

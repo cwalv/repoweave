@@ -4,7 +4,7 @@
 
 use crate::diagnosis::{ChoiceId, Form, Judged, Judging, Report, State};
 use crate::vcs::{
-    CheckoutView, CommitId, Edit, Holds, LeftBehind, PathStanding, SetBack, Vcs, VcsError,
+    CheckoutView, CommitId, Edit, Held, Holds, LeftBehind, PathStanding, SetBack, Vcs, VcsError,
 };
 use crate::views::Views;
 use schemars::JsonSchema;
@@ -120,9 +120,22 @@ impl DriftReading {
             .iter()
             .filter(|(p, d)| {
                 *d == PathDrift::MovedAndEdited
-                    && (!p.compared || behind_non_directory(repo, &p.path))
+                    && (!p.compared
+                        || !p.in_the_way.is_empty()
+                        || behind_non_directory(repo, &p.path))
             })
             .map(|(p, _)| p.path.clone())
+            .collect()
+    }
+
+    /// What the operator is to move away before anything in the checkout is
+    /// refreshed, where the VCS names it.
+    fn to_move_away(&self) -> Vec<String> {
+        let named = self.paths.iter().flat_map(|(p, _)| &p.in_the_way);
+        named
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect()
     }
 
@@ -154,12 +167,15 @@ impl DriftReading {
 
     /// What a verb that writes nothing says of drift a refresh would replace.
     pub fn waits_in(&self, checkout: &Path) -> String {
+        let (at, moved) = (checkout.display(), self.moved());
+        let fix = crate::workspace::rwv_line_for(checkout, "doctor --fix");
+        let in_the_way = self.to_move_away();
+        if !in_the_way.is_empty() {
+            return format!("{at}: {moved}; {}", move_away(&in_the_way, &fix));
+        }
         format!(
-            "{}: {}; its files still stand on the old one, which counts as no edit; `{}` brings \
-             them along, as does the next verb that writes there",
-            checkout.display(),
-            self.moved(),
-            crate::workspace::rwv_line_for(checkout, "doctor --fix"),
+            "{at}: {moved}; its files still stand on the old one, which counts as no edit; \
+             `{fix}` brings them along, as does the next verb that writes there"
         )
     }
 
@@ -169,6 +185,10 @@ impl DriftReading {
                 .paths
                 .iter()
                 .any(|(_, d)| matches!(d, PathDrift::Stale | PathDrift::StaleRecord))
+    }
+
+    pub fn is_drifted(&self) -> bool {
+        self.is_refreshable() || !self.moved_and_edited().is_empty()
     }
 
     /// Whether what is recorded for the next commit at `path`, which an edit
@@ -193,6 +213,16 @@ impl DriftReading {
             .iter()
             .any(|(p, d)| p.path == path && matches!(d, PathDrift::Stale | PathDrift::StaleRecord))
     }
+}
+
+/// What a checkout whose branch moved without its files waits for, and then
+/// what brings them.
+fn move_away(in_the_way: &[String], then: &str) -> String {
+    format!(
+        "none of its files are brought along while these stand where the move puts its own: {}; \
+         move them out of the way, then run `{then}`",
+        in_the_way.join(", ")
+    )
 }
 
 /// Where `view`'s branch moved from, when it moved under the checkout:
@@ -238,6 +268,9 @@ fn waiting(view: &CheckoutView, to: &crate::vcs::On) -> Result<DriftReading, Vcs
         .into_iter()
         .filter(|path| (path.index, path.file) != (Holds::Head, Holds::Head))
         .map(|mut path| {
+            if !path.in_the_way.is_empty() {
+                return (path, PathDrift::MovedAndEdited);
+            }
             if path.moved && path.index == Holds::LeftTip {
                 if path.file == Holds::LeftTip {
                     return (path, PathDrift::Stale);
@@ -534,6 +567,9 @@ pub struct DriftRefresh {
     /// Files both moved and edited, for which nothing in the checkout was
     /// written.
     pub held: Vec<String>,
+    /// What stands in the way of the files the refresh would write, where the
+    /// VCS names it.
+    pub in_the_way: Vec<String>,
 }
 
 impl DriftRefresh {
@@ -545,6 +581,11 @@ impl DriftRefresh {
             }),
             ..Self::default()
         }
+    }
+
+    /// Whether it says why nothing was refreshed.
+    pub fn is_held_back(&self) -> bool {
+        self.left_in_place.is_some() || !self.held.is_empty()
     }
 
     /// The line naming what was left in place in the checkout at `dir`, after
@@ -573,6 +614,10 @@ impl DriftRefresh {
     pub fn describe_held(&self, checkout: &Path) -> Option<String> {
         if self.held.is_empty() {
             return None;
+        }
+        if !self.in_the_way.is_empty() {
+            let fix = crate::workspace::rwv_line_for(checkout, "doctor --fix");
+            return Some(format!("drift held: {}", move_away(&self.in_the_way, &fix)));
         }
         Some(format!(
             "drift held: these files were changed both by the branch's move and by an edit \
@@ -616,6 +661,7 @@ pub fn refresh_drift(
     if !held.is_empty() {
         return Ok(DriftRefresh {
             held,
+            in_the_way: reading.to_move_away(),
             ..DriftRefresh::default()
         });
     }
@@ -657,6 +703,12 @@ pub fn refresh_drift(
                 left_in_place(LeftWhy::Changed)
             }
             crate::vcs::Why::EditsHeld(held) => DriftRefresh {
+                in_the_way: held
+                    .iter()
+                    .filter(|h| h.is_in_the_way())
+                    .filter(|h| repo.join(&h.path).symlink_metadata().is_ok())
+                    .map(Held::to_string)
+                    .collect(),
                 held: held.into_iter().map(|h| h.path).collect(),
                 ..DriftRefresh::default()
             },
@@ -1819,6 +1871,15 @@ fn moved_and_edited(
         .subject(reading.moved())
         .listing(&held);
     if !reading.in_the_way(dir).is_empty() {
+        let named = reading.to_move_away();
+        let judging = match named.is_empty() {
+            true => judging,
+            false => judging.subject(format!(
+                "{}; these stand where the moved tip puts its own: {}",
+                reading.moved(),
+                named.join(", ")
+            )),
+        };
         return judging.only_forms(&[Form::ReplaceThenMerge]);
     }
     let uncompared = match views.uncompared(vcs, dir, &held) {

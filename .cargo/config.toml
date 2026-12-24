@@ -16,3 +16,10 @@ GOTOOLCHAIN = { value = "local", force = true }
 # watches nothing in git. Not forced, so `RWV_DESCRIBE=on` in the environment
 # wins; release builds set it there.
 RWV_DESCRIBE = "off"
+
+# Cargo's default local thin LTO rewrites nearly every codegen unit of a crate,
+# so an incremental release build could reuse almost none. Here, not in
+# Cargo.toml: it is for this repository's builds; the shipped `dist` profile
+# sets its own.
+[profile.release]
+lto = "off"

@@ -566,6 +566,16 @@ is red and what a line of the list holds. `jj-suite.sh all` runs the parts cheap
 first, and once one is red it does not start `kill_matrix` and `scenario`, and names
 them as not run; `--keep-going` runs every part whatever happens.
 
+A test that a `cfg` mark on the jj engine leaves out of one engine's build is not in that
+engine's run, so the judge cannot name it; `tests/one-engine-tests.tsv` names each such test or
+module of tests, the engine that has it, and either the test that holds the same on the other
+engine, in words why nothing has to (`none`), or in words what should hold it and does not (`gap`). `tests/source/one_engine_tests_are_listed_test.rs` reads the
+marks and the list from source and needs no build of either engine: it is red, naming file, line
+and the line to add, for a mark with no line, a line with no mark, a counterpart that does not
+exist or that the engine it stands for leaves out as well, and a mark it cannot read.
+`tests/jj-left-out.tsv` is another list: tests that run on both and whose failure on jj says
+nothing about jj.
+
 `scripts/ci-local.sh --test-shard=K/N` runs the K-th of N shares of the suite in
 every stage that runs it (`test`, `test-ambient-autocrlf`, `git-floor`), for a
 host too slow to run the whole suite inside the bound; CI's macOS job runs it
