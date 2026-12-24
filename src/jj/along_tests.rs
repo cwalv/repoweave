@@ -2,6 +2,7 @@
 //! tip, and what is left where the move refuses or is killed.
 
 use super::along::Moved;
+use super::change::Edits;
 use super::engine::{Session, Settle};
 use super::integrate::Side;
 use super::present::head::RefMove;
@@ -9,7 +10,8 @@ use super::present::second_opinion::{ask, First};
 use super::present::stops;
 use super::write::Said;
 use super::write_tests::{killed_at, part, passed, STEPS};
-use super::{gix_at, jj_vcs};
+use super::{gix_at, jj_vcs, undo};
+use crate::oplog::entry::Who;
 use crate::oplog::{running, Change, Entry};
 use crate::vcs::{CommitId, Held, HeldWhy, On, RawRefName, VcsError, VcsErrorKind, Why};
 use jj_lib::repo::Repo as _;
@@ -162,14 +164,7 @@ impl Fixture {
 
     /// The move, and what the log holds of it.
     fn logged(&self) -> (Result<Vec<String>, VcsError>, Option<Entry>) {
-        let primary = self.dir.parent().unwrap().to_path_buf();
-        running::writes(running::Verb {
-            primary: primary.clone(),
-            workspace: primary,
-            name: "sync",
-            goes: running::Goes::Fresh,
-            tips: Box::new(Vec::new),
-        });
+        records_a_sync(&self.dir);
         let done = self.moves();
         (done, running::returned(None).unwrap())
     }
@@ -187,6 +182,17 @@ impl Fixture {
         Session::open(&self.dir).unwrap();
         assert_eq!(seen(&self.dir), before, "opened again, nothing moves");
     }
+}
+
+fn records_a_sync(dir: &Path) {
+    let primary = dir.parent().unwrap().to_path_buf();
+    running::writes(running::Verb {
+        primary: primary.clone(),
+        workspace: primary,
+        name: "sync",
+        goes: running::Goes::Fresh,
+        tips: Box::new(Vec::new),
+    });
 }
 
 fn moves(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Vec<String>, VcsError> {
@@ -677,13 +683,17 @@ fn with_every_kind_of_edit(attributes: &str) -> Fixture {
     f
 }
 
-fn part_of(f: &Fixture) -> serde_json::Value {
-    serde_json::json!({"dir": f.dir, "from": f.from.as_str(), "to": f.to.as_str()})
+fn part_of(f: &Fixture, logged: bool) -> serde_json::Value {
+    let (from, to) = (f.from.as_str(), f.to.as_str());
+    serde_json::json!({"dir": f.dir, "from": from, "to": to, "logged": logged})
 }
 
 fn move_part(part: &serde_json::Value) {
     let id = |name: &str| CommitId::parse(part[name].as_str().unwrap()).unwrap();
     let dir = Path::new(part["dir"].as_str().unwrap());
+    if part["logged"] == true {
+        records_a_sync(dir);
+    }
     moves(dir, &id("from"), &id("to")).unwrap();
 }
 
@@ -713,17 +723,18 @@ fn a_move_killed_at_any_of_its_stopping_points_is_ended_or_taken_back_by_the_nex
         points,
         known.map(|name| format!("{name}#1")).collect::<Vec<_>>()
     );
-    for attributes in ["", "* text eol=crlf\n"] {
+    for (attributes, logged) in [("", false), ("* text eol=crlf\n", false), ("", true)] {
         for point in &points {
             let f = with_every_kind_of_edit(attributes);
             Session::open(&f.dir).unwrap();
             let before = seen(&f.dir);
-            killed_at(point, test, &part_of(&f));
+            killed_at(point, test, &part_of(&f, logged));
 
+            undo::settle_killed(primary_of(&f)).unwrap();
             jj_vcs().open(&f.dir).unwrap();
             Session::open(&f.dir).unwrap();
 
-            let at = format!("after {point} {attributes}");
+            let at = format!("after {point} {attributes} {logged}");
             let ends = STEPS
                 .iter()
                 .any(|(name, ends)| *ends && point.starts_with(name));
@@ -747,18 +758,110 @@ fn a_half_written_file_is_not_taken_for_an_edit_and_one_edited_since_a_kill_is_k
     for file in ["f", "merges"] {
         let f = with_every_kind_of_edit("");
         let before = seen(&f.dir);
-        killed_at("store-files", test, &part_of(&f));
+        killed_at("store-files", test, &part_of(&f, false));
         let written = f.read(file);
         assert_ne!(written, before.files[file]);
         f.edit(file, &written[..written.len() / 2]);
         Session::open(&f.dir).unwrap();
         assert_eq!(seen(&f.dir), before, "{file}");
 
-        killed_at("store-files", test, &part_of(&f));
+        killed_at("store-files", test, &part_of(&f, false));
         let since = format!("{written}since\n");
         f.edit(file, &since);
         Session::open(&f.dir).unwrap();
         assert_eq!(f.read(file), since);
         assert_eq!(id(&f.dir, "HEAD"), f.from);
+    }
+}
+
+fn primary_of(f: &Fixture) -> &Path {
+    f.dir.parent().unwrap()
+}
+
+/// `entry` taken back as `rwv undo` does it, or what stood in the way.
+fn undone(f: &Fixture, entry: &Entry) -> Result<(), Vec<undo::Obstacle>> {
+    let plan = undo::ended(primary_of(f), entry, true).unwrap()?;
+    let who = Who::this_process(&primary_of(f).display().to_string());
+    undo::undo(primary_of(f), entry, plan, Vec::new(), who).unwrap();
+    Ok(())
+}
+
+#[test]
+fn undo_brings_back_edits_that_merged_and_those_nothing_incoming_touched() {
+    let f = Fixture::first_line();
+    f.edit("f", &lines(&[(9, "mine")]));
+    f.edit("s", "staged\n")
+        .git(&["add", "s"])
+        .edit("s", "edited\n");
+    let before = seen(&f.dir);
+    let (done, entry) = f.logged();
+    assert_eq!(done.unwrap(), [""; 0]);
+    assert_ne!(seen(&f.dir), before);
+
+    undone(&f, &entry.unwrap()).unwrap();
+
+    assert_eq!(seen(&f.dir), before);
+}
+
+#[test]
+fn undo_leaves_edits_in_conflict_as_they_are_and_names_them() {
+    let f = on_the_same_line();
+    let (done, entry) = f.logged();
+    assert_eq!(done.unwrap(), ["f"]);
+    let moved = seen(&f.dir);
+
+    let obstacles = undone(&f, &entry.unwrap()).unwrap_err();
+
+    let said: Vec<_> = obstacles.iter().map(ToString::to_string).collect();
+    assert!(matches!(&said[..], [one] if one.contains('f')), "{said:?}");
+    assert_eq!(seen(&f.dir), moved);
+}
+
+#[test]
+fn undo_brings_back_a_staged_edit_that_merged_in_its_file_alone() {
+    let f = Fixture::first_line();
+    f.edit("f", &lines(&[(9, "mine")])).git(&["add", "f"]);
+    let before = seen(&f.dir);
+    let (done, entry) = f.logged();
+    assert_eq!(done.unwrap(), [""; 0]);
+
+    undone(&f, &entry.unwrap()).unwrap();
+
+    let now = seen(&f.dir);
+    assert_eq!((now.files, now.branches), (before.files, before.branches));
+    assert_eq!(
+        (before.status.as_str(), now.status.as_str()),
+        ("M  f", " M f")
+    );
+}
+
+#[test]
+fn the_entry_holds_all_that_puts_every_edit_back_staged_or_not() {
+    let staged_and_edited_again = Fixture::first_line();
+    staged_and_edited_again.edit("f", &lines(&[(1, "staged")]));
+    staged_and_edited_again.git(&["add", "f"]);
+    staged_and_edited_again.edit("f", &lines(&[(1, "edited")]));
+    for f in [staged_and_edited_again, with_every_kind_of_edit("")] {
+        let before = seen(&f.dir);
+        let (done, entry) = f.logged();
+        assert!(!done.unwrap().is_empty());
+        let kept = kept(&f.dir, &entry.unwrap()).unwrap();
+
+        let topic = RawRefName::new("topic");
+        let back = Settle {
+            moves: vec![RefMove::branch(&topic, Some(&f.to), Some(&f.from))],
+            edits: Edits::Dropped,
+            ..Settle::at(On::Branch {
+                name: topic.clone(),
+                tip: Some(f.from.clone()),
+            })
+        };
+        let mut session = Session::open(&f.dir).unwrap();
+        session.settle(back, Said::of("rwv: undo")).unwrap();
+        drop(session);
+        let kept = CommitId::parse(&kept).unwrap();
+        super::checkout::put_whole_back(&f.dir, &kept).unwrap();
+
+        assert_eq!(seen(&f.dir), before);
     }
 }
