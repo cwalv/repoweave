@@ -174,7 +174,10 @@ fn every_line_of_the_known_failures_list_is_read_by_its_group() {
             .filter(|row| row.group == group && row.applies_here())
             .count()
     };
-    assert_eq!(stops::listed_known_failures(), of("stops"));
+    assert_eq!(
+        common::scenario_runner::scenario_stops::listed_known_failures(),
+        of("stops")
+    );
     assert_eq!(
         common::scenario_content::known_losses().len(),
         of("content")
