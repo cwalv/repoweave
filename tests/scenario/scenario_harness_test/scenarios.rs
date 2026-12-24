@@ -22740,22 +22740,22 @@ pub fn abort_from_a_manifest_marker_stop(history: ManifestStopHistory) -> Scenar
             "REBASE_HEAD",
         ),
     };
-    let set = |at: &Place, value: &str| {
-        Step::rwv(at, &["branch", "set-history", value, "--repo", LIB]).expect(Exit::Succeeds)
+    let set = |at: &Place, role: &str| {
+        Step::rwv(at, &["member", "set-role", LIB, role]).expect(Exit::Succeeds)
     };
     scenario(
         name,
         vec![
             create("w"),
-            set(&a(), "merge"),
-            set(&ww("w"), "linear"),
+            set(&a(), "reference"),
+            set(&ww("w"), "fork"),
             Step::rwv(&ww("w"), &["sync", "--history", flag])
                 .expect(Exit::refuses_kind(RefusalKind::OpParked)),
             Step::git(&ww("w"), Repo::Proj, &["diff", "--", "rwv.toml"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("<<<<<<<"))
-                .claim(Claim::OutputContains("history = \"merge\""))
-                .claim(Claim::OutputContains("history = \"linear\"")),
+                .claim(Claim::OutputContains("role = \"reference\""))
+                .claim(Claim::OutputContains("role = \"fork\"")),
             Step::rwv(&ww("w"), &["branch", "set-history", "merge", "--repo", LIB])
                 .expect(Exit::refuses(Repo::Proj, State::EditsCommitMidOperation)),
             Step::git(
@@ -22770,8 +22770,8 @@ pub fn abort_from_a_manifest_marker_stop(history: ManifestStopHistory) -> Scenar
                 .claim(Claim::OutputLacks("<<<<<<<")),
             Step::git(&ww("w"), Repo::Proj, &["show", "HEAD:rwv.toml"])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains("history = \"linear\""))
-                .claim(Claim::OutputLacks("history = \"merge\"")),
+                .claim(Claim::OutputContains("role = \"fork\""))
+                .claim(Claim::OutputLacks("role = \"reference\"")),
         ],
     )
 }
@@ -24752,7 +24752,7 @@ fn resume_keep_text_merge(verb: TipVerb) -> &'static [&'static str] {
 
 /// A replay by `start` whose commits above the first are git's own to replay:
 /// it stops at the workweave's `NOTES.txt`, and the operator goes on from
-/// there with git.
+/// there with git, which keeps `main`'s `rwv.lock` as a replay of rwv's does.
 fn replayed_by_git(start: &[&str]) -> Vec<Step> {
     let mut steps =
         vec![Step::rwv(&ww("w"), start).expect(Exit::refuses_kind(RefusalKind::OpParked))];
@@ -24761,7 +24761,14 @@ fn replayed_by_git(start: &[&str]) -> Vec<Step> {
         Step::git(
             &ww("w"),
             Repo::Proj,
-            &["-c", "core.editor=true", "rebase", "--continue"],
+            &[
+                "-c",
+                "core.editor=true",
+                "-c",
+                "merge.rwv-lock.driver=true",
+                "rebase",
+                "--continue",
+            ],
         )
         .expect(Exit::Succeeds)
         .may_strand(&[Repo::Proj]),
@@ -32660,6 +32667,7 @@ pub fn an_untracked_file_in_the_way_of_the_merge_is_named() -> Scenario {
         Step::git(&a(), Repo::Proj, &["checkout", "proj--w", "--", "new.txt"]),
         Step::git(&a(), Repo::Proj, &["commit", "-qm", "a adds new.txt"]),
         Step::git(&ww("w"), Repo::Proj, &["reset", "-q", "HEAD~1"]).may_strand(&[Repo::Proj]),
+        Step::hand_edit(&ww("w"), Repo::Proj, "new.txt", "new\n", "mine\n"),
     ];
     steps.extend(notes_for_git(&ww("w")));
     steps.extend(adds_a_copies(&a()));

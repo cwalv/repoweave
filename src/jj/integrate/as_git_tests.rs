@@ -451,7 +451,7 @@ fn a_rename_that_met_more_than_a_change_is_told() {
             },
         ),
     ] {
-        assert_eq!(placed(&compared, &case), [expected.clone()]);
+        assert_eq!(placed(&compared, &case), std::slice::from_ref(&expected));
         let [base, ours, theirs] = case;
         assert_eq!(
             placed(&compared, &[base, theirs, ours]),
