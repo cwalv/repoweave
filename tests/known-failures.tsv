@@ -7,60 +7,44 @@
 # A line whose test passes fails the run, so a fixed fault takes its line away in the same change.
 
 # Scenario content check.
-content cherry-pick_two_tables_stop/plain/the_printed_`rwv_...--keep_working...`/rwv.toml	git	both	always	rwv-gko9m: a cherry-pick's `--keep working` writes over an edit to rwv.toml it does not take
-content cherry-pick_two_tables_stop/collision/the_printed_`rwv_...--keep_working...`/rwv.toml	git	both	always	rwv-gko9m: a cherry-pick's `--keep working` writes over an edit to rwv.toml it does not take
 
 # Stop crossings.
-stops cherry-pick/cherry-pick/project/replay/checkout-deleted/abort	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops cherry-pick/cherry-pick/project/replay/checkout-deleted/continue	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops land/carry/project/relock/checkout-deleted/abort	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops land/carry/project/relock/checkout-deleted/continue	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
+stops land/carry/project/relock/checkout-deleted/abort	git	both	always	rwv-j2rnp.2: with the project's checkout deleted at a stop, no rwv command ends the operation
+stops land/carry/project/relock/checkout-deleted/continue	git	both	always	rwv-j2rnp.2: with the project's checkout deleted at a stop, no rwv command ends the operation
 stops land/merge/member/replay/nothing/abort/land_--continue_composes_a_merge_the_stop_left	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/merge/member/replay/nothing/continue/land_--continue_composes_a_merge_the_stop_left	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/merge/member/replay/one-side-taken/abort/land_--continue_composes_a_merge_the_stop_left	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/merge/member/replay/one-side-taken/continue/land_--continue_composes_a_merge_the_stop_left	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
-stops land/merge/project/relock/checkout-deleted/abort	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops land/merge/project/relock/checkout-deleted/continue	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops land/merge/project/replay/checkout-deleted/abort	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops land/merge/project/replay/checkout-deleted/continue	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
+stops land/merge/project/relock/checkout-deleted/abort	git	both	always	rwv-j2rnp.2: with the project's checkout deleted at a stop, no rwv command ends the operation
+stops land/merge/project/relock/checkout-deleted/continue	git	both	always	rwv-j2rnp.2: with the project's checkout deleted at a stop, no rwv command ends the operation
+stops land/merge/project/replay/checkout-deleted/continue/--discard-unpublished_applies_only_at_the_retire_stop	git	both	always	rwv-j2rnp.2: a continue where the project checkout was deleted names no command that ends the operation
+stops land/merge/project/replay/checkout-deleted/continue/a_landing_merge_continued_writes_one_project_merge	git	both	always	rwv-j2rnp.2: a continue where the project checkout was deleted names no command that ends the operation
+stops land/merge/project/replay/checkout-deleted/continue/a_merge_landing_continue_refuses_staged_conflict_markers	git	both	always	rwv-j2rnp.2: a continue where the project checkout was deleted names no command that ends the operation
+stops land/merge/project/replay/checkout-deleted/continue/a_merge_landing_stop_marked_resolved_continues	git	both	always	rwv-j2rnp.2: a continue where the project checkout was deleted names no command that ends the operation
+stops land/merge/project/replay/checkout-deleted/continue/abort_after_a_landing's_merge_stops	git	both	always	rwv-j2rnp.2: a continue where the project checkout was deleted names no command that ends the operation
+stops land/merge/project/replay/checkout-deleted/continue/abort_of_a_landing_over_a_cancel_the_VCS_refuses	git	both	always	rwv-j2rnp.2: a continue where the project checkout was deleted names no command that ends the operation
+stops land/merge/project/replay/checkout-deleted/continue/history:_a_landing_merge_resolves_a_derived_path_to_the_receiving_side	git	both	always	rwv-j2rnp.2: a continue where the project checkout was deleted names no command that ends the operation
+stops land/merge/project/replay/checkout-deleted/continue/land_--continue_refuses_a_member_moved_mid-merge	git	both	always	rwv-j2rnp.2: a continue where the project checkout was deleted names no command that ends the operation
 stops land/none/none/advance-target/checkout-deleted/abort/continue_keeps_the_consent_it_was_given	git	both	always	rwv-h1u0c: an abort of a landing killed at advance-target leaves the target's lock pinning a commit no ref reaches
-stops land/none/none/advance-target/checkout-deleted/abort/landing_stops_where_the_landed_lock_does_not_read	git	both	always	rwv-9xaf0: an abort at a landing's advance-target phase fails on the target's rwv.lock, and nothing ends the operation
-stops land/none/none/advance-target/checkout-deleted/continue/landing_stops_where_the_landed_lock_does_not_read	git	both	always	rwv-9xaf0: an abort at a landing's advance-target phase fails on the target's rwv.lock, and nothing ends the operation
 stops land/none/none/advance-target/checkout-other/abort/continue_keeps_the_consent_it_was_given	git	both	always	rwv-h1u0c: an abort of a landing killed at advance-target leaves the target's lock pinning a commit no ref reaches
-stops land/none/none/advance-target/checkout-other/abort/landing_stops_where_the_landed_lock_does_not_read	git	both	always	rwv-9xaf0: an abort at a landing's advance-target phase fails on the target's rwv.lock, and nothing ends the operation
-stops land/none/none/advance-target/checkout-other/continue/landing_stops_where_the_landed_lock_does_not_read	git	both	always	rwv-9xaf0: an abort at a landing's advance-target phase fails on the target's rwv.lock, and nothing ends the operation
 stops land/none/none/advance-target/nothing/abort/continue_keeps_the_consent_it_was_given	git	both	always	rwv-h1u0c: an abort of a landing killed at advance-target leaves the target's lock pinning a commit no ref reaches
-stops land/none/none/advance-target/nothing/abort/landing_stops_where_the_landed_lock_does_not_read	git	both	always	rwv-9xaf0: an abort at a landing's advance-target phase fails on the target's rwv.lock, and nothing ends the operation
-stops land/none/none/advance-target/nothing/continue/landing_stops_where_the_landed_lock_does_not_read	git	both	always	rwv-9xaf0: an abort at a landing's advance-target phase fails on the target's rwv.lock, and nothing ends the operation
 stops land/none/none/advance-target/reset-hard/abort/continue_keeps_the_consent_it_was_given	git	both	always	rwv-h1u0c: an abort of a landing killed at advance-target leaves the target's lock pinning a commit no ref reaches
-stops land/none/none/advance-target/reset-hard/abort/landing_stops_where_the_landed_lock_does_not_read	git	both	always	rwv-9xaf0: an abort at a landing's advance-target phase fails on the target's rwv.lock, and nothing ends the operation
-stops land/none/none/advance-target/reset-hard/continue/landing_stops_where_the_landed_lock_does_not_read	git	both	always	rwv-9xaf0: an abort at a landing's advance-target phase fails on the target's rwv.lock, and nothing ends the operation
-stops land/none/none/replay/nothing/continue/a_landing_finished_mid-rebase_by_hand,_then_an_own_commit,_aborted	git	both	always	rwv-ps3yi.3: a stop resolved or finished by hand with git, then a continue, strands a commit
+stops land/none/none/replay/nothing/continue/a_landing_finished_mid-rebase_by_hand,_then_an_own_commit,_aborted	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet
 stops land/rebase/member/replay/rebase-quit/abort/a_landing_killed_in_a_record_line_is_taken_as_finished	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/rebase/member/replay/rebase-quit/abort/a_landing_whose_member_replay_is_killed_names_the_interrupted_write	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/rebase/member/replay/rebase-quit/continue/a_landing_killed_in_a_record_line_is_taken_as_finished	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/rebase/member/replay/rebase-quit/continue/a_landing_whose_member_replay_is_killed_names_the_interrupted_write	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
-stops land/rebase/project/replay/checkout-deleted/abort	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops land/rebase/project/replay/checkout-deleted/continue	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops land/rebase/project/replay/nothing/continue/continue_refused_on_its_resolution_aborts	git	both	always	rwv-ps3yi.3: a stop resolved or finished by hand with git, then a continue, strands a commit
+stops land/rebase/project/replay/nothing/continue/continue_refused_on_its_resolution_aborts	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet
 stops land/rebase/project/replay/rebase-quit/abort/a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/rebase/project/replay/rebase-quit/abort/a_landing_whose_project_replay_is_killed_names_the_interrupted_write	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/rebase/project/replay/rebase-quit/continue/a_landing_whose_project_replay_is_killed_in_a_record_line_names_the_interrupted_write	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
 stops land/rebase/project/replay/rebase-quit/continue/a_landing_whose_project_replay_is_killed_names_the_interrupted_write	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
-stops sync/carry/project/replay/checkout-deleted/abort	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops sync/carry/project/replay/checkout-deleted/continue	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops sync/merge/project/replay/checkout-deleted/abort	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops sync/merge/project/replay/checkout-deleted/continue	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
 stops sync/none/none/replay/checkout-other/abort/a_left_child's_sync_killed_then_aborted	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
+stops sync/none/none/replay/checkout-other/abort/stack:_a_carry_finished_by_hand,_continued_again_after_a_kill,_carries_its_resolution	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet
+stops sync/none/none/replay/checkout-other/abort/stack:_a_carry_finished_by_hand,_then_continued,_carries_its_resolution	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet
+stops sync/none/none/replay/checkout-other/abort/stack:_an_abort_after_a_carry_stopped	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet
 stops sync/none/none/replay/checkout-other/continue/a_left_child's_sync_killed_then_aborted	git	both	always	rwv-nwj85: a replay record is left in the git directory after its operation ends
-stops sync/none/none/replay/nothing/continue/stack:_an_abort_after_a_carry_stopped	git	both	always	rwv-ps3yi.3: a stop resolved or finished by hand with git, then a continue, strands a commit
-stops sync/rebase/project/replay/checkout-deleted/abort	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops sync/rebase/project/replay/checkout-deleted/continue	git	both	always	rwv-lkj2s: with the project's checkout deleted at a stop, no rwv command ends the operation
-stops sync/rebase-then-carry/member/replay/finished-with-git/continue/stack:_a_sync_continued_after_its_project_tip_moved_recomposes_the_project_carry	git	both	always	rwv-rq6a8: a stop resolved or finished by hand with git, then a continue, leaves a pin no ref reaches
-stops sync/rebase-then-carry/member/replay/finished-with-git/continue/stack:_a_sync_continued_after_its_relock_keeps_it	git	both	always	rwv-rq6a8: a stop resolved or finished by hand with git, then a continue, leaves a pin no ref reaches
-stops sync/rebase-then-carry/member/replay/finished-with-git/continue/stack:_under_updateRefs,_a_stopped_carry_moves_no_dependent_and_aborts_clean	git	both	always	rwv-rq6a8: a stop resolved or finished by hand with git, then a continue, leaves a pin no ref reaches
-stops sync/rebase-then-carry/member/replay/rebase-abort/continue/stack:_a_sync_continued_after_its_project_tip_moved_recomposes_the_project_carry	git	both	always	rwv-rq6a8: a stop resolved or finished by hand with git, then a continue, leaves a pin no ref reaches
-stops sync/rebase-then-carry/member/replay/rebase-abort/continue/stack:_a_sync_continued_after_its_relock_keeps_it	git	both	always	rwv-rq6a8: a stop resolved or finished by hand with git, then a continue, leaves a pin no ref reaches
-stops sync/rebase-then-carry/member/replay/rebase-abort/continue/stack:_under_updateRefs,_a_stopped_carry_moves_no_dependent_and_aborts_clean	git	both	always	rwv-rq6a8: a stop resolved or finished by hand with git, then a continue, leaves a pin no ref reaches
-stops sync/rebase-then-carry/member/replay/rebase-quit/abort/stack:_a_rebase_that_stops_without_a_conflict_is_not_reported_as_one	git	both	always	rwv-0tvok: after git rebase --quit at a stop with a carry still to come, nothing ends the operation
-stops sync/rebase-then-carry/member/replay/rebase-quit/continue/stack:_a_rebase_that_stops_without_a_conflict_is_not_reported_as_one	git	both	always	rwv-0tvok: after git rebase --quit at a stop with a carry still to come, nothing ends the operation
+stops sync/none/none/replay/checkout-other/continue/stack:_a_carry_finished_by_hand,_continued_again_after_a_kill,_carries_its_resolution	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet
+stops sync/none/none/replay/checkout-other/continue/stack:_a_carry_finished_by_hand,_then_continued,_carries_its_resolution	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet
+stops sync/none/none/replay/checkout-other/continue/stack:_an_abort_after_a_carry_stopped	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet
+stops sync/none/none/replay/nothing/continue/stack:_an_abort_after_a_carry_stopped	git	both	always	rwv-gn6ji.17: the commit a resolution replaced is in the reflogs only, and the crossing does not allow it yet

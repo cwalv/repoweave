@@ -19,6 +19,7 @@ pull merge member replay	scenario_harness_test::a_member_merge_that_conflicts_le
 pull merge project replay	scenario_harness_test::an_unparseable_manifest_merged_by_pull_is_left_by_its_printed_choices	an unparseable rwv.toml merged by pull is left by its printed choices
 pull none none replay	scenario_harness_test::pull_abort_cancels_a_merge_the_operator_began_at_the_savepoint	pull abort cancels a merge the operator began at the starting state
 sync carry project replay	scenario_harness_test::a_carry_stopped_in_the_project_continues	stack: a carry stopped in the project repo continues
+sync cherry-pick member replay	scenario_harness_test::a_rebase_left_by_a_quit_where_it_failed_to_commit_is_aborted	stack: a rebase left by a quit where it failed to commit is aborted
 sync merge member replay	scenario_harness_test::a_merge_sync_continue_refuses_staged_conflict_markers	a merge sync continue refuses staged conflict markers
 sync merge project replay	scenario_harness_test::a_change_again_of_an_entry_already_changed_upstream_is_kept	an entry both sides changed that the VCS conflicts on takes the side named
 sync none none replay	finished_with_git_test::a_stop_finished_with_git_goes_on_while_a_dependent_checked_out_nowhere_is_carried	a stop finished with git goes on while a dependent is carried
