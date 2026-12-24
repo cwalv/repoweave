@@ -1580,8 +1580,6 @@ dependencies = [
 [[package]]
 name = "gix-traverse"
 version = "0.64.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00171e00e91508300d0361072c4eb110ec0f1322d8b95ed36887231702a38ebc"
 dependencies = [
  "bitflags 2.11.0",
  "gix-commitgraph",
