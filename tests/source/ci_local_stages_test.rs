@@ -4033,9 +4033,9 @@ fn the_suite_kinds_run_the_suite_through_their_profiles_and_stages() {
     assert_eq!(
         suite_runs,
         [
+            "--config-file .config/nextest.toml --profile kind-e2e --release --no-fail-fast --features test-pause",
             "--config-file .config/nextest.toml --profile kind-unit --release --no-fail-fast --features test-pause",
             "--config-file .config/nextest.toml --profile kind-contract --release --no-fail-fast --features test-pause",
-            "--config-file .config/nextest.toml --profile kind-e2e --release --no-fail-fast --features test-pause",
             "--config-file .config/nextest.toml --release --no-fail-fast --features test-pause",
             "--config-file .config/nextest.toml --no-fail-fast --test test_pause_build --run-ignored all",
         ],
@@ -4240,6 +4240,48 @@ fn a_red_cheap_kind_holds_back_e2e_and_autocrlf_as_unrun_kinds() {
         ],
         "{stdout}"
     );
+}
+
+/// A red cheap kind holds back only the dear kinds named after it.
+#[test]
+fn kinds_run_in_the_order_given_so_a_red_cheap_kind_holds_back_only_what_follows_it() {
+    let fixture = fixture_repo();
+    let stub = stub_bin_dir();
+    write_cargo_stub(
+        stub.path(),
+        "#!/bin/sh\nprintf 'STUB_CARGO: %s\\n' \"$*\"\n[ \"$1\" = fmt ] && exit 1\nexit 0\n",
+    );
+    let e2e_run = "STUB_CARGO: nextest run --config-file .config/nextest.toml --profile kind-e2e";
+
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=e2e,fmt"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        ["passed-kind: e2e", "failed-kind: fmt"],
+        "{stdout}"
+    );
+    let e2e_at = stdout.find(e2e_run).expect("e2e ran");
+    let fmt_at = stdout
+        .find("STUB_CARGO: fmt --all -- --check")
+        .expect("fmt ran");
+    assert!(
+        e2e_at < fmt_at,
+        "e2e, named first, ran after fmt:\n{stdout}"
+    );
+
+    let out = run_ci_local(fixture.path(), stub.path(), &["--kinds=fmt,e2e"], &[]);
+    assert_eq!(out.status.code(), Some(1), "{}", stdout_of(&out));
+    let stdout = stdout_of(&out);
+    assert_eq!(
+        kind_lines(&stdout),
+        [
+            "failed-kind: fmt",
+            "unrun-kind: e2e not started: the cheaper kind fmt is red",
+        ],
+        "{stdout}"
+    );
+    assert!(!stdout.contains(e2e_run), "{stdout}");
 }
 
 /// A target the host lacks is the gate's own fault, not a red: no check ran.

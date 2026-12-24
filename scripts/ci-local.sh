@@ -125,7 +125,7 @@
 # test stage runs after the suite.
 #
 # --kinds=<kind>,... runs the named kinds, each as its own run of this script
-# with --stages naming that kind's stage, in the order KINDS gives, past a red.
+# with --stages naming that kind's stage, in the order given, past a red.
 # Every kind but autocrlf is the stage of its name; autocrlf is
 # test-ambient-autocrlf. It then prints one line per kind it was given:
 # passed-kind: <kind>, failed-kind: <kind>, or unrun-kind: <kind> <reason>
@@ -699,8 +699,7 @@ if [ -n "$kinds_given" ]; then
     trap 'kinds_stopped 130' INT
     unrun_file="$(mktemp "${TMPDIR:-/tmp}/rwv-gate-unrun.XXXXXX")"
     cheap_red=""
-    for kind in "${KINDS[@]}"; do
-        is_one_of "$kind" "${named_kinds[@]}" || continue
+    for kind in "${named_kinds[@]}"; do
         if [ -n "$cheap_red" ] && is_one_of "$kind" "${HELD_BACK_KINDS[@]}"; then
             record_kind "$kind" "unrun-kind: $kind not started: the cheaper kind $cheap_red is red"
             continue
