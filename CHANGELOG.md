@@ -6,6 +6,43 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Fixed: a commit left out after `git reset --hard` or `git rebase --skip` is no longer called "already on" the target
+
+When a `rwv sync` or `rwv land` stopped on a conflict and the stop was ended
+with `git reset --hard` or `git rebase --skip`, `--continue` said the dropped
+commit was "already on main" (or on the target) without looking. Now it says
+so only where the commit's change is found there; otherwise it names the commit
+it left out, by id and subject, so `git cherry-pick` can bring it back.
+
+### Fixed: a carried dependent's re-pin no longer claims its dropped commit is on the target
+
+The re-pin line for a carried dependent, in sync and in a landing's relock,
+said "already on" for a commit nobody had looked for. It now says only that
+the rebase dropped the commit it pinned.
+
+### Fixed: `rwv sync --continue` goes on after a stop finished with git, with a dependent carried
+
+A stop ended the way git says (resolve, `git add`, `git rebase --continue`) was
+refused by `rwv sync --continue` with "no complete record of its replay" when a
+branch checked out nowhere landed into the one being synced. The record of the
+finished stop is now kept, and the sync goes on.
+
+### Fixed: `rwv abort` and `--continue` refuse while another process still runs the operation
+
+`rwv abort` beside a running `rwv land` or `rwv sync` said it had put everything
+back, and the running verb then went on and finished. A second `--continue`
+drove the same operation twice. Both now refuse while the verb runs, naming it,
+the workspace, and the process and host that hold it; a verb that was killed
+holds nothing, so `rwv abort` still ends what it left.
+
+### Fixed: `--keep working` at an `rwv.toml` stop takes the file as it stands
+
+`rwv cherry-pick --continue --keep working` rewrote `rwv.toml` after taking it,
+losing an edit made by hand at the stop. It now commits the file exactly as it
+stands in the working copy and leaves it alone. At every `rwv.toml` stop (sync,
+land, pull, cherry-pick), `--keep working` refuses, naming the line, when the
+file does not parse, and changes nothing.
+
 ### `rwv --version` from a `cargo build` in a checkout names no commit
 
 A binary built with `cargo build` or `cargo install --path` inside a checkout
