@@ -713,7 +713,7 @@ fn a_primary_stop_whose_project_checkout_is_gone_is_ended_by_cloning_it_back() {
     let words: Vec<&str> = url_filled_in.split_whitespace().skip(1).collect();
     assert_eq!(
         words.last().copied(),
-        Some(&*primary.project.to_string_lossy()),
+        Some(&*repoweave::path_spelling::command_word(&primary.project)),
         "the printed clone targets the project's directory"
     );
     common::git_in(tmp.path(), &words);
