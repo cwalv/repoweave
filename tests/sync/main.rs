@@ -10,6 +10,7 @@ mod arrived_drift_consent_scope_test;
 mod backup_restore_test;
 mod backup_verb_test;
 mod cherry_pick_starting_state_test;
+mod commit_without_identity_test;
 mod crash_matrix_test;
 mod default_branch_divergence_test;
 mod deletion_rule_test;
