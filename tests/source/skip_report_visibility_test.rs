@@ -889,6 +889,13 @@ const PANIC_ON_LOOKUP: &[(&str, &str, usize, LookupKind, &str)] = &[
         "links the real `git` into a shim `PATH` that holds nothing else, because the verb under test shells out to it",
     ),
     (
+        "tests/integrations/hook_listed_member_missing_test.rs",
+        "new",
+        1,
+        LookupKind::HostTool,
+        "links the real `git` into a shim `PATH` that holds nothing else, because the verb under test shells out to it",
+    ),
+    (
         "tests/integrations/install_opt_out_test.rs",
         "new",
         1,
