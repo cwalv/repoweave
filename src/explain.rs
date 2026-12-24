@@ -27,6 +27,7 @@ const PRIME_EXPLAIN: &str = include_str!("../docs/reference/explain/prime.md");
 const EXPLAIN_EXPLAIN: &str = include_str!("../docs/reference/explain/explain.md");
 const WORKWEAVE_EXPLAIN: &str = include_str!("../docs/reference/explain/workweave.md");
 const ABORT_EXPLAIN: &str = include_str!("../docs/reference/explain/abort.md");
+const UNDO_EXPLAIN: &str = include_str!("../docs/reference/explain/undo.md");
 const BACKUP_EXPLAIN: &str = include_str!("../docs/reference/explain/restore-point.md");
 const BRANCH_EXPLAIN: &str = include_str!("../docs/reference/explain/branch.md");
 const SWITCH_EXPLAIN: &str = include_str!("../docs/reference/explain/switch.md");
@@ -423,6 +424,7 @@ const VERB_BUNDLES: &[(&str, &str)] = &[
     ("push", PUSH_EXPLAIN),
     ("abort", ABORT_EXPLAIN),
     ("restore-point", BACKUP_EXPLAIN),
+    ("undo", UNDO_EXPLAIN),
     ("doctor", DOCTOR_EXPLAIN),
     ("member", MEMBER_EXPLAIN),
     ("integration", INTEGRATION_EXPLAIN),

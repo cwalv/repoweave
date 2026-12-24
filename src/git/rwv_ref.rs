@@ -48,7 +48,7 @@ impl RwvRef {
             Self::PreOp => "src/git.rs",
             Self::Backup => "src/git/backup.rs",
             Self::Records => "src/git/bring.rs",
-            Self::Log => "src/jj/capture.rs",
+            Self::Log => "src/jj/log_ref.rs",
         }
     }
 

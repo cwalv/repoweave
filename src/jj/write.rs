@@ -217,9 +217,12 @@ struct Planned<'c> {
     unmerged: BTreeMap<String, index::Stages>,
     /// Of `files`, those that go though no tree holds them.
     clears: Vec<String>,
-    /// The paths git tracks that have no file of their own on this disk, of
-    /// those that share one with a path that moves.
+    /// The paths git tracks beside those that move that have no file of their
+    /// own on this disk.
     fileless: BTreeSet<String>,
+    /// Of `files`, those that do not move and are written where a path that
+    /// shares them does.
+    lent: BTreeSet<String>,
     set: Option<FileSet>,
 }
 
@@ -562,6 +565,7 @@ impl Session {
             unmerged: BTreeMap::new(),
             clears: change.clears.clone(),
             fileless: BTreeSet::new(),
+            lent: BTreeSet::new(),
             set: None,
             git,
         };
@@ -577,25 +581,36 @@ impl Session {
             moved.retain(|(_, was, goes)| !is_submodule(was) && !is_submodule(goes));
             let tracked = index::paths(&index::open(&planned.git)?);
             let names = Names::new(&change.dir, &tracked);
-            for (path, _, goes) in moved {
-                let sharing = names.sharing(&path);
-                let its_own = sharing.first().is_none_or(|owner| *owner == path);
-                let others = sharing.into_iter().skip(1).map(str::to_owned);
-                planned.fileless.extend(others);
-                let goes = match git_entry(&goes) {
+            planned.fileless = names.fileless(moved.iter().map(|(path, ..)| path));
+            let moves: BTreeSet<&str> = moved.iter().map(|(path, ..)| path.as_str()).collect();
+            for (path, _, goes) in &moved {
+                let goes = match git_entry(goes) {
                     Some(entry) => Goes::to(entry),
                     None if change.edits == Edits::Along => {
-                        let tree = after.tree();
-                        let shown = conflict_as_written(&planned.git, &tree, &path, goes)?;
+                        let (tree, goes) = (after.tree(), goes.clone());
+                        let shown = conflict_as_written(&planned.git, &tree, path, goes)?;
                         Goes::to(Some(shown))
                     }
                     None => Goes::Conflict,
                 };
-                planned.files.push(FileWas {
-                    had: its_own && a_file_stands(&change.dir, &path),
+                let mut file = FileWas {
+                    had: a_file_stands(&change.dir, path),
                     goes,
-                    path,
-                });
+                    path: path.clone(),
+                };
+                let owner = names.owner(path).filter(|owner| file.had && owner != path);
+                file.had &= owner.is_none();
+                if let Some(owner) = owner.filter(|owner| !moves.contains(owner)) {
+                    let goes = std::mem::replace(&mut file.goes, Goes::Away);
+                    if planned.lent.insert(owner.to_owned()) {
+                        planned.files.push(FileWas {
+                            path: owner.to_owned(),
+                            had: true,
+                            goes,
+                        });
+                    }
+                }
+                planned.files.push(file);
             }
         }
         for path in planned.clears.clone() {
@@ -1059,7 +1074,7 @@ impl Planned<'_> {
         }
         let tree = before.tree();
         for file in &self.files {
-            if self.fileless.contains(&file.path) {
+            if self.fileless.contains(&file.path) || self.lent.contains(&file.path) {
                 continue;
             }
             let path = jj_lib::repo_path::RepoPathBuf::from_internal_string(file.path.as_str())
@@ -1208,6 +1223,7 @@ impl Planned<'_> {
         let from = index_entries(&self.git, self.change.from.files())?;
         let to = index_entries(&self.git, self.change.to.at.as_ref())?;
         let written = self.files.iter().map(|file| file.path.clone());
+        let written = written.filter(|path| !self.lent.contains(path));
         let mut paths: BTreeSet<String> = index::differing(&from, &to).into_iter().collect();
         paths.extend(written.chain(self.unmerged.keys().cloned()));
         let of = |path: &String| match self.unmerged.get(path) {

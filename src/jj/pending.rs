@@ -22,6 +22,7 @@ use crate::vcs::{
 };
 use gix::index::entry::Mode;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 /// In a checkout's git directory: what a write is replacing there.
@@ -29,6 +30,25 @@ const ASIDE: &str = "rwv-store-old";
 /// In a store: the writes given up because they could be neither finished nor
 /// put back, each in a directory by its number.
 const GIVEN_UP: &str = "rwv-store-given-up";
+
+thread_local! {
+    /// Whether what is settled is part of a verb whose whole is told of at once.
+    static TOLD_AS_A_WHOLE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Do `settle`, whose caller tells of all it settles with [`cut_short`]. A
+/// store used since is still named.
+pub(super) fn told_as_a_whole<T>(settle: impl FnOnce() -> T) -> T {
+    let was = TOLD_AS_A_WHOLE.replace(true);
+    let done = settle();
+    TOLD_AS_A_WHOLE.set(was);
+    done
+}
+
+/// That a kill cut `what` short at `places`.
+pub(super) fn cut_short(places: &str, what: &str) -> String {
+    format!("{places}: an rwv {what} was cut short there")
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -677,6 +697,7 @@ fn settle(hold: &Hold) -> Result<(), VcsError> {
         };
         let shown = format!("rwv: {}", shown(common_dir, note.as_ref()));
         match settled {
+            Ok(settled) if settled.left.is_empty() && TOLD_AS_A_WHOLE.get() => {}
             Ok(settled) => eprintln!("{shown}; {settled}"),
             Err(e) if crate::engine::gives_up_what_is_stuck() => {
                 let kept = next_given_up(common_dir);
@@ -722,10 +743,9 @@ fn listed(dirs: &[PathBuf]) -> String {
 
 fn shown(common_dir: &Path, note: Option<&Note>) -> String {
     let what = note.map(|note| format!(" ({})", note.what.trim_start_matches("rwv: ")));
-    format!(
-        "{}: an rwv write{} was cut short there",
-        listed(&places(common_dir, note)),
-        what.unwrap_or_default()
+    cut_short(
+        &listed(&places(common_dir, note)),
+        &format!("write{}", what.unwrap_or_default()),
     )
 }
 

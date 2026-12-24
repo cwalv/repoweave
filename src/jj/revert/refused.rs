@@ -1,10 +1,11 @@
 //! Why an entry is not taken back.
 
+use super::{HEADS, REMOTES};
 use crate::vcs::{CommitId, Held, RawRefName, VcsError, Why};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::jj) enum Refused {
+pub(crate) enum Refused {
     RefMoved {
         name: String,
         at: Option<CommitId>,
@@ -12,6 +13,18 @@ pub(in crate::jj) enum Refused {
     /// Commits made since do not go on the branch's earlier tip.
     LaterOverlaps {
         name: String,
+        commit: CommitId,
+    },
+    /// A commit made since, which would go along as a copy, is on another
+    /// branch too.
+    LaterShared {
+        name: String,
+        commit: CommitId,
+        by: String,
+    },
+    Published {
+        name: String,
+        remote: String,
         commit: CommitId,
     },
     RecordChanged {
@@ -45,29 +58,97 @@ pub(in crate::jj) enum Refused {
         dir: PathBuf,
         held: Vec<Held>,
     },
-    /// Files to put back, or index entries, hold something newer.
-    FilesChanged {
+    /// The checkout is to go, and what no commit has would go with it.
+    HoldsEdits {
         dir: PathBuf,
         paths: Vec<String>,
     },
     CommitGone {
         commit: CommitId,
     },
-    /// The entry's own ref is gone, and the files it kept with it.
-    CaptureGone {
-        entry: String,
-    },
     AlreadyUndone,
+}
+
+fn branch(name: &str) -> &str {
+    name.strip_prefix(HEADS).unwrap_or(name)
+}
+
+impl Refused {
+    /// What clears it, where that is not plain from what it says.
+    pub(in crate::jj) fn way(&self) -> Option<String> {
+        let at = |dir: &PathBuf| crate::workspace::quoted(dir);
+        Some(match self {
+            Self::RefMoved { at: Some(_), .. } | Self::RecordChanged { .. } => {
+                "undo first what changed it: `rwv undo --list` names each verb that has an entry"
+                    .to_owned()
+            }
+            Self::CheckoutMoved { .. } => "put it back on the branch it was on, or undo first \
+                                           the verb that moved it, where `rwv undo --list` has it"
+                .to_owned(),
+            Self::RefMoved { name, at: None } => {
+                format!("make the branch {} again where it was", branch(name))
+            }
+            Self::LaterOverlaps { commit, .. } | Self::LaterShared { commit, .. } => format!(
+                "undo first what put {} there: `rwv undo --list` names each verb that has an \
+                 entry",
+                commit.short()
+            ),
+            Self::Published { .. } => {
+                "what others have is taken out by a new commit: git's own `git revert` makes one"
+                    .to_owned()
+            }
+            Self::BranchHeld { dir, .. } => {
+                format!("switch {} to another branch", at(dir))
+            }
+            Self::Stopped { dir } => format!(
+                "finish or abort the operation there: `git -C {} status` names it",
+                at(dir)
+            ),
+            Self::EditsHeld { dir, .. } | Self::HoldsEdits { dir, .. } => {
+                format!("commit those files in {}, or move them away", at(dir))
+            }
+            Self::CheckoutRemoved { .. }
+            | Self::CheckoutMade { .. }
+            | Self::CheckoutRemade { .. }
+            | Self::CommitGone { .. }
+            | Self::AlreadyUndone => return None,
+        })
+    }
 }
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::RefMoved { name, at: Some(at) } => write!(f, "{name} moved since, to {at}"),
-            Self::RefMoved { name, at: None } => write!(f, "{name} was deleted since"),
+            Self::RefMoved { name, at: Some(at) } => {
+                write!(f, "{} moved since, to {}", branch(name), at.short())
+            }
+            Self::RefMoved { name, at: None } => {
+                write!(f, "{} was deleted since", branch(name))
+            }
             Self::LaterOverlaps { name, commit } => write!(
                 f,
-                "{name} holds {commit}, made since on what this would undo"
+                "{} holds {}, made since on what this would undo, and it does not apply without \
+                 that",
+                branch(name),
+                commit.short()
+            ),
+            Self::LaterShared { name, commit, by } => write!(
+                f,
+                "{} holds {}, made since, and {} holds it too",
+                branch(name),
+                commit.short(),
+                branch(by)
+            ),
+            Self::Published {
+                name,
+                remote,
+                commit,
+            } => write!(
+                f,
+                "{} holds {}, which {} has too, so the next pull would bring it back",
+                branch(name),
+                commit.short(),
+                remote.strip_prefix(REMOTES).unwrap_or(remote)
             ),
             Self::RecordChanged { branch } => {
                 write!(f, "the record of {branch} was changed since")
@@ -94,15 +175,14 @@ impl std::fmt::Display for Refused {
             Self::EditsHeld { dir, held } => {
                 write!(f, "in {}, {}", dir.display(), Why::EditsHeld(held.clone()))
             }
-            Self::FilesChanged { dir, paths } => write!(
+            Self::HoldsEdits { dir, paths } => write!(
                 f,
-                "in {}, changed since: {}",
+                "it made the checkout at {}, which now holds edits: {}",
                 dir.display(),
                 paths.join(", ")
             ),
-            Self::CommitGone { commit } => write!(f, "commit {commit} is not here any more"),
-            Self::CaptureGone { entry } => {
-                write!(f, "what entry {entry} kept is not here any more")
+            Self::CommitGone { commit } => {
+                write!(f, "commit {} is not here any more", commit.short())
             }
             Self::AlreadyUndone => f.write_str("it is undone already"),
         }
@@ -112,14 +192,17 @@ impl std::fmt::Display for Refused {
 #[derive(Debug)]
 pub(in crate::jj) enum NotReverted {
     /// Nothing was written.
-    Refused(Refused),
+    Refused(Vec<Refused>),
     Failed(VcsError),
 }
 
 impl std::fmt::Display for NotReverted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Refused(why) => write!(f, "{why}"),
+            Self::Refused(why) => {
+                let why: Vec<_> = why.iter().map(Refused::to_string).collect();
+                f.write_str(&why.join("; "))
+            }
             Self::Failed(e) => write!(f, "{e:#}"),
         }
     }
@@ -133,6 +216,6 @@ impl From<VcsError> for NotReverted {
 
 impl From<Refused> for NotReverted {
     fn from(why: Refused) -> Self {
-        Self::Refused(why)
+        Self::Refused(vec![why])
     }
 }

@@ -202,13 +202,17 @@ pub fn written_by_another_jj(
 }
 
 /// What a jj before 0.45 leaves in the store of the checkout at `dir`: of
-/// git's HEADs its views hold the primary's alone, in a field of its own.
+/// git's HEADs its views hold the primary's alone, in a field of its own, and
+/// none where the primary was never opened.
 pub fn write_as_a_jj_before_0_45(dir: &Path) {
     let repo = jj_workspace(dir).load_at_head().block_on().unwrap();
     let mut view = repo.view().store_view().clone();
     let heads = std::mem::take(&mut view.git_heads);
-    let head = heads[WorkspaceName::DEFAULT].as_normal().unwrap();
-    let mut field = head.to_bytes();
+    let Some(head) = heads.get(WorkspaceName::DEFAULT) else {
+        written_by_another_jj(dir, &view, &[], &[]);
+        return;
+    };
+    let mut field = head.as_normal().unwrap().to_bytes();
     for tag in [0x0a, 0x12, 0x1a, 0x4a] {
         field.insert(0, u8::try_from(field.len()).unwrap());
         field.insert(0, tag);

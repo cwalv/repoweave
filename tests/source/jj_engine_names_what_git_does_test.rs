@@ -1,5 +1,5 @@
 //! What the jj engine leaves to git's own code is `src/jj/by_git.rs`, by name,
-//! and `src/jj/capture.rs`, which stores what it keeps through git: no other
+//! and `src/jj/log_ref.rs`, which stores what it keeps through git: no other
 //! file of it starts a git or opens a repository on git's backend.
 
 use crate::common::src_scan::production_lines;
@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 const RUNS_GIT: [&str; 4] = ["running_git", "GitVcs", "git_vcs(", "Command::new(\"git"];
 
-const LISTED: [&str; 2] = ["jj/by_git.rs", "jj/capture.rs"];
+const LISTED: [&str; 2] = ["jj/by_git.rs", "jj/log_ref.rs"];
 
 #[test]
 fn only_the_named_files_of_the_jj_engine_run_git() {

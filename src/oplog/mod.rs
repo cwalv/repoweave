@@ -25,6 +25,7 @@ pub(crate) struct Log {
     dir: PathBuf,
 }
 
+#[derive(Clone)]
 pub(crate) struct New {
     pub(crate) verb: String,
     pub(crate) args: Vec<String>,
@@ -164,6 +165,14 @@ impl Log {
         }
     }
 
+    /// Refuse where the entry `id` has a file here that cannot be read.
+    pub(crate) fn refuse_unreadable(&self, id: &str) -> anyhow::Result<()> {
+        match self.ids()?.contains(id) {
+            true => self.entry(id).map(drop),
+            false => Ok(()),
+        }
+    }
+
     /// What each entry whose head can be read reads as.
     pub(crate) fn states(&self) -> anyhow::Result<BTreeMap<String, State>> {
         Ok(self.see()?.states)
@@ -256,8 +265,9 @@ impl Log {
     }
 
     /// Refuse where a workspace of `new` has an open entry other than the one
-    /// `new` takes back, and where that one cannot be read.
-    fn refuse_beside_open(&self, new: &New) -> anyhow::Result<()> {
+    /// `new` takes back, and where that one cannot be read. `own` is the entry
+    /// `new` is written as, where it is.
+    fn refuse_beside(&self, new: &New, own: Option<&str>) -> anyhow::Result<()> {
         if let Some(target) = &new.takes_back {
             self.entry(target)?;
         }
@@ -271,6 +281,7 @@ impl Log {
                 is_open(&seeing.states[&e.head.id])
                     && e.head.workspaces.contains(workspace)
                     && new.takes_back.as_ref() != Some(&e.head.id)
+                    && own != Some(e.head.id.as_str())
             });
             if let Some(Entry { verb, head, .. }) = open {
                 crate::refuse!(
@@ -291,13 +302,32 @@ impl Log {
         new: New,
         may_go: &dyn Fn(&Head) -> bool,
     ) -> anyhow::Result<Writing> {
-        let writing = self.begin_at(now_ms(), new)?;
+        let writing = self.begin_at(now_ms(), new, Vec::new())?;
         let _ = self.prune_at(now_ms(), may_go);
         Ok(writing)
     }
 
-    fn begin_at(&self, now: u64, new: New) -> anyhow::Result<Writing> {
-        self.refuse_beside_open(&new)?;
+    /// [`Log::begin`] with one round planned whole, so that no kill leaves an
+    /// entry that does not say what it was to do. Two that begin at once in
+    /// one workspace may both be refused, never neither.
+    pub(crate) fn begin_planned(&self, new: New, changes: Vec<Change>) -> anyhow::Result<Writing> {
+        let round = Round {
+            how: How::Planned,
+            changes,
+            ends: Some(Ends::Whole),
+        };
+        let writing = self.begin_at(now_ms(), new.clone(), vec![round])?;
+        if let Err(e) = self.refuse_beside(&new, Some(&writing.entry.head.id)) {
+            durable_file::remove_named(&writing.path)
+                .with_context(|| format!("removing {}", writing.path.display()))?;
+            return Err(e);
+        }
+        let _ = self.prune_at(now_ms(), &|_| true);
+        Ok(writing)
+    }
+
+    fn begin_at(&self, now: u64, new: New, rounds: Vec<Round>) -> anyhow::Result<Writing> {
+        self.refuse_beside(&new, None)?;
         std::fs::create_dir_all(&self.dir)
             .with_context(|| format!("creating {}", self.dir.display()))?;
         for attempt in 0..SUFFIX_TRIES {
@@ -316,7 +346,7 @@ impl Log {
                 args: new.args.clone(),
                 who: new.who.clone(),
                 seen: new.seen.clone(),
-                rounds: Vec::new(),
+                rounds: rounds.clone(),
                 written: 0,
                 notes: Vec::new(),
             };
@@ -452,6 +482,12 @@ impl Writing {
         Ok(())
     }
 
+    /// Take the entry out of the log: nothing of it was made.
+    pub(crate) fn withdraw(self) -> anyhow::Result<()> {
+        durable_file::remove_named(&self.path)
+            .with_context(|| format!("removing {}", self.path.display()))
+    }
+
     /// Name the workspaces no other verb may write in until the entry ends.
     pub(crate) fn stand_in(&mut self, workspaces: Vec<String>) -> anyhow::Result<()> {
         match self.entry.head.workspaces == workspaces {
@@ -488,10 +524,6 @@ impl Writing {
     }
 
     /// Count the next planned round as written whole.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for the verbs that read the log")
-    )]
     pub(crate) fn wrote_round(&mut self) -> anyhow::Result<()> {
         self.change(|entry| {
             match entry.rounds.get(entry.written) {

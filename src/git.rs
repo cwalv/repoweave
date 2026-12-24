@@ -129,8 +129,6 @@ pub(crate) mod shared {
     }
 
     pub(crate) mod running_git {
-        pub(crate) use super::super::scratch::Scratch;
-        pub(crate) use super::super::whole_state::snapshot;
         pub(crate) use super::super::GitVcs;
 
         pub(crate) fn run_bytes(

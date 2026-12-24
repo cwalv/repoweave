@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-pub(crate) const VERSION: u32 = 3;
+pub(crate) const VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -96,8 +96,8 @@ pub(crate) struct Note {
 
 /// An absent `old` or `new` is a thing made or deleted. Which of a change's
 /// two sides the world shows says whether it is done; [`Change::Rewritten`]
-/// and [`Change::Capture`] have no such side, and their effects are read from
-/// the changes that move refs and checkouts beside them.
+/// has no such side, and its effect is read from the changes that move refs
+/// and checkouts beside it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "kebab-case")]
 pub(crate) enum Change {
@@ -113,6 +113,8 @@ pub(crate) enum Change {
     Checkout {
         repo: String,
         checkout: String,
+        /// Its directory, where the change makes it or removes it.
+        dir: Option<String>,
         branch: Option<String>,
         old: Option<String>,
         new: Option<String>,
@@ -138,17 +140,6 @@ pub(crate) enum Change {
         checkout: String,
         old: Option<String>,
         new: Option<String>,
-    },
-    /// Index entries the verb replaces, held under `name` for [`Change::PutBack`].
-    Capture {
-        repo: String,
-        checkout: String,
-        name: String,
-    },
-    PutBack {
-        repo: String,
-        checkout: String,
-        name: String,
     },
 }
 
@@ -222,9 +213,7 @@ impl Change {
             | Change::Rewritten { repo, .. }
             | Change::Checkout { repo, .. }
             | Change::BranchRecord { repo, .. }
-            | Change::WorkingCopy { repo, .. }
-            | Change::Capture { repo, .. }
-            | Change::PutBack { repo, .. } => Some(repo),
+            | Change::WorkingCopy { repo, .. } => Some(repo),
             Change::File { .. } => None,
         }
     }
@@ -256,12 +245,14 @@ impl Change {
             Change::Checkout {
                 repo,
                 checkout,
+                dir,
                 branch,
                 old,
                 new,
             } => Change::Checkout {
                 repo,
                 checkout,
+                dir,
                 branch,
                 old: new,
                 new: old,
@@ -292,24 +283,6 @@ impl Change {
                 checkout,
                 old: new,
                 new: old,
-            },
-            Change::Capture {
-                repo,
-                checkout,
-                name,
-            } => Change::PutBack {
-                repo,
-                checkout,
-                name,
-            },
-            Change::PutBack {
-                repo,
-                checkout,
-                name,
-            } => Change::Capture {
-                repo,
-                checkout,
-                name,
             },
         }
     }

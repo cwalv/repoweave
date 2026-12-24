@@ -23,7 +23,8 @@ pub(super) struct WholeWrite {
     /// What the write leaves, kept the same way.
     pub(super) target: CommitId,
     pub(super) kind: Kind,
-    /// The restore point restored, or the one that keeps the edits.
+    /// The restore point restored, or the one that keeps the edits; for
+    /// [`Kind::PutBack`] the commit.
     pub(super) point: BackupName,
     /// Where the files stand once written.
     pub(super) to: Stand,
@@ -36,6 +37,8 @@ pub(super) enum Kind {
     /// It leaves a path changed since it was kept as it stands, and writes the
     /// rest; the others are put back then.
     Restore,
+    /// What a checkout held is brought back from the log entry that holds it.
+    PutBack,
 }
 
 impl Kind {
@@ -45,6 +48,7 @@ impl Kind {
             Self::Carry => "rwv: carry the edits kept in restore point ",
             Self::SetAside => "rwv: set the edits aside in restore point ",
             Self::Restore => "rwv: restore restore point ",
+            Self::PutBack => "rwv: put back the edits kept as commit ",
         }
     }
 }
@@ -163,7 +167,7 @@ impl WholeWrite {
         point(match self.kind {
             Kind::Carry => "carry-marked",
             Kind::SetAside => "setaside-marked",
-            Kind::Restore => "restorebackup-marked",
+            Kind::Restore | Kind::PutBack => "restorebackup-marked",
         });
         if self.kind == Kind::Carry {
             point("carry-writing");
@@ -179,7 +183,7 @@ impl WholeWrite {
         point(match self.kind {
             Kind::Carry => "carry-written",
             Kind::SetAside => "setaside-moved",
-            Kind::Restore => "restorebackup-index",
+            Kind::Restore | Kind::PutBack => "restorebackup-index",
         });
         if !out.left.is_empty() && self.kind != Kind::Restore {
             return Ok(None);
