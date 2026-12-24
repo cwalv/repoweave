@@ -26,6 +26,19 @@ so nothing ended it. `rwv abort` now keeps that edit in the checkout's
 operation. Wherever abort keeps a working copy's edits, it now also prints the
 `rwv restore-point restore` command that brings them back.
 
+### Fixed: `--continue` after you finish a carry's rebase with git keeps your resolution
+
+When `rwv sync` or `rwv land` stopped on a conflict while carrying a dependent
+branch along (a workweave whose target is the branch you were syncing), and
+you resolved it and finished the rebase yourself with `git rebase --continue`,
+the next `rwv sync --continue` refused with `replay-unrecorded`, and the commit
+holding your resolution was left on no branch, where only git's reflog
+reached it; a following `rwv abort` did not keep it either. `--continue` now
+takes the commit your own continue made as the carry's result: the dependent
+branch moves to it and its lock pins it, as it does when you let `--continue`
+run the rebase on. The commit your resolution replaced is left out, as git's
+own rebase leaves it.
+
 ### Fixed: a landing asks before it changes a member's entry where the histories crossed
 
 Where your workweave and its target had each merged the other's work before,
