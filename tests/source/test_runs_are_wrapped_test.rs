@@ -17,7 +17,7 @@ const THE_GATE: &str = "scripts/ci-local.sh";
 
 const EXCEPTIONS: &[(&str, &str)] = &[(
     ".github/workflows/windows-tests.yml",
-    "Windows waits (operator)",
+    "Windows has no wrapper: the wrapper is a POSIX shell script",
 )];
 
 fn root() -> PathBuf {
