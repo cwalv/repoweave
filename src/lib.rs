@@ -196,6 +196,7 @@ pub mod member_selection;
 pub mod member_settings;
 pub mod member_split_branch;
 pub mod member_url;
+pub mod merge_base;
 pub mod merge_upstream;
 pub mod migrate;
 pub(crate) mod names;

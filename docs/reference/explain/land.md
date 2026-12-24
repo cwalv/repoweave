@@ -221,6 +221,11 @@ top-level `history` only where `--allow-member-change` names them: any field
 of the entry of a member the target lists, its removal, or a `dependency` or
 `reference` member's pin moved backward refuses as `target` `member changes`
 until the member is named, and the top-level `history` until `projects/<p>` is.
+A field is the feature's change where the feature's value differs from the
+merge base's. Where the feature and the target have more than one merge base,
+the bases are merged by their values first, as the VCS merges them, and a field
+they set apart, which that merge cannot settle, is the feature's change
+wherever the feature's value differs from the target's.
 The refusal lists each changed field with the target's value and the
 feature's, then the rebind onto each live weave branch whose entries match the
 feature's, the setter that keeps the target's value here, and last the

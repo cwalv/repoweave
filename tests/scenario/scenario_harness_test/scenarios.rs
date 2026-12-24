@@ -24647,11 +24647,12 @@ pub fn an_entry_both_sides_changed(shape: BothChanged, taking_in: TakingIn) -> S
 
 /// A criss-cross: the workweave sets `lib`'s `recurse-submodules` and merges
 /// `main` in, `main` merges the workweave's first commit by hand, then sets
-/// it back. The two have two merge bases, and git's merge takes `main`'s
-/// setting back: no check stops it, whichever base git lists first.
-pub fn two_merge_bases_leave_the_text_merge_unchecked() -> Scenario {
+/// it back. The two have two merge bases, which merged by their values hold
+/// the workweave's setting, so git's merge taking `main`'s setting back is
+/// the merge of the values and no check stops it.
+pub fn a_text_merge_over_two_merge_bases_is_checked_against_their_merged_values() -> Scenario {
     scenario(
-        "two merge bases leave the text merge unchecked",
+        "a text merge over two merge bases is checked against their merged values",
         vec![
             create("w"),
             Step::rwv(

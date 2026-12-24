@@ -1657,7 +1657,7 @@ every_scenario!(
         scenarios::BothChanged::AlreadyUpstream,
         scenarios::TakingIn::LandLinear
     ),
-    two_merge_bases_leave_the_text_merge_unchecked,
+    a_text_merge_over_two_merge_bases_is_checked_against_their_merged_values,
     a_sync_onto_an_emptied_manifest_refuses,
     a_replay_rwv_settled_still_checks_its_tip(scenarios::TipVerb::Sync),
     a_replay_rwv_settled_still_checks_its_tip(scenarios::TipVerb::Land),
@@ -9339,9 +9339,11 @@ fn a_sync_onto_an_emptied_manifest_refuses() {
 }
 
 #[test]
-fn two_merge_bases_leave_the_text_merge_unchecked() {
-    runner::run(scenarios::two_merge_bases_leave_the_text_merge_unchecked())
-        .assert_fully_decided_green();
+fn a_text_merge_over_two_merge_bases_is_checked_against_their_merged_values() {
+    runner::run(
+        scenarios::a_text_merge_over_two_merge_bases_is_checked_against_their_merged_values(),
+    )
+    .assert_fully_decided_green();
 }
 
 #[test]

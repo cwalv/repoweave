@@ -10,6 +10,7 @@
 use crate::activate::ActivateOptions;
 use crate::lock_merge::{merge_pins, Held, Parent, PinFinding, PinMerge, Reach};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
+use crate::merge_base::MergeBase;
 use crate::op_state::{self, RefMove};
 use crate::refusal::RefusalKind;
 use crate::uncommitted::{Counting, JudgedCheckout};
@@ -87,12 +88,9 @@ pub(crate) fn member_merges_planned(
     let Ok(manifest) = Manifest::from_toml_str(&text) else {
         return Ok(None);
     };
-    let base = history
-        .merge_bases(&sides.first, &sides.second)?
-        .into_iter()
-        .next();
+    let base_held =
+        MergeBase::of(vcs, views, dir, &sides.first, &sides.second)?.map(|base| base.held());
     let held = |commit: &CommitId| crate::unmerged::held_at(vcs, dir, commit);
-    let base_held = base.as_ref().map(held).transpose()?;
     let (first, second) = (held(&sides.first)?, held(&sides.second)?);
     let merged_declared: BTreeMap<RepoPath, String> = manifest
         .iter_entries()
@@ -561,12 +559,7 @@ impl ProjectMerge<'_> {
         let vcs = project_vcs();
         let vcs = vcs.as_ref();
         let repo = crate::workspace::project_rel_path(self.project);
-        let base = views
-            .store_handle(vcs, &dir)?
-            .history()
-            .merge_bases(&sides.first, &sides.second)?
-            .into_iter()
-            .next();
+        let base = MergeBase::of(vcs, views, &dir, &sides.first, &sides.second)?;
         let merged = self.read_merged(vcs, views, &dir, sides, &repo)?;
         let Some(text) = merged.file(vcs, views, &dir, Manifest::FILE_NAME)? else {
             return Err(unparseable_result(
@@ -581,12 +574,18 @@ impl ProjectMerge<'_> {
             Ok(manifest) => manifest,
             Err(error) => {
                 if matches!(merged, Merged::Tree(_)) {
+                    let first_base = views
+                        .store_handle(vcs, &dir)?
+                        .history()
+                        .merge_bases(&sides.first, &sides.second)?
+                        .into_iter()
+                        .next();
                     refuse_untracked_in_the_way(
                         vcs,
                         views,
                         &repo,
                         &dir,
-                        (base.as_ref(), sides.incoming(self.head)),
+                        (first_base.as_ref(), sides.incoming(self.head)),
                         &self.resume,
                     )?;
                     self.start(vcs, views, &dir, sides)?;
@@ -605,7 +604,7 @@ impl ProjectMerge<'_> {
         }
 
         let held = |commit: &CommitId| crate::unmerged::held_at(vcs, &dir, commit);
-        let base_held = base.as_ref().map(held).transpose()?;
+        let base_held = base.as_ref().map(MergeBase::held);
         let (first_held, second_held) = (held(&sides.first)?, held(&sides.second)?);
         let merged_declared: BTreeMap<RepoPath, String> = manifest
             .iter_entries()
@@ -852,14 +851,9 @@ impl ProjectMerge<'_> {
             let text = merged
                 .file(vcs, views, dir, Manifest::FILE_NAME)?
                 .unwrap_or_default();
-            let differs =
-                match crate::manifest_conflict::sides_to_check(vcs, views, dir, held, incoming)? {
-                    Some(recorded) => {
-                        crate::manifest_conflict::text_merge_differs(&recorded, &text)?
-                    }
-                    None => false,
-                };
-            if !differs {
+            let recorded =
+                crate::manifest_conflict::sides_to_check(vcs, views, dir, held, incoming)?;
+            if !crate::manifest_conflict::text_merge_differs(&recorded, &text)? {
                 return Ok(merged);
             }
         }
@@ -1365,16 +1359,13 @@ pub(crate) fn replayed_tip_differs(
     let Some(tip) = manifest_text_at(vcs, views, dir, views.head(vcs, dir)?.id()) else {
         return Ok(None);
     };
-    let Some(sides) = crate::manifest_conflict::sides_to_check(
+    let sides = crate::manifest_conflict::sides_to_check(
         vcs,
         views,
         dir,
         &rebase.intent.from,
         &rebase.intent.onto,
-    )?
-    else {
-        return Ok(None);
-    };
+    )?;
     Ok(crate::manifest_conflict::check_tip(&sides, &tip)?.map(|lines| (rebase.intent, lines)))
 }
 

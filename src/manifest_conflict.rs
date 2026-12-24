@@ -313,7 +313,7 @@ fn listed_in(side: &toml::Table) -> impl Iterator<Item = &str> {
         .filter_map(toml::Value::as_str)
 }
 
-fn entries(sides: &[&toml::Table]) -> Vec<Vec<String>> {
+pub(crate) fn entries(sides: &[&toml::Table]) -> Vec<Vec<String>> {
     let mut keys: Vec<&String> = sides.iter().flat_map(|side| side.keys()).collect();
     keys.sort();
     keys.dedup();
@@ -379,7 +379,7 @@ fn fields<'a>(sides: &[&'a toml::Table], entry: &[String]) -> Option<Vec<&'a Str
     Some(fields)
 }
 
-fn at<'a>(table: &'a toml::Table, path: &[String]) -> Option<&'a toml::Value> {
+pub(crate) fn at<'a>(table: &'a toml::Table, path: &[String]) -> Option<&'a toml::Value> {
     if let [key, entry] = path {
         if key == LISTED {
             return listed_in(table).any(|e| e == entry).then_some(&LISTED_HERE);
@@ -393,7 +393,7 @@ fn at<'a>(table: &'a toml::Table, path: &[String]) -> Option<&'a toml::Value> {
     table.get(last)
 }
 
-fn put(table: &mut toml::Table, path: &[String], value: Option<toml::Value>) {
+pub(crate) fn put(table: &mut toml::Table, path: &[String], value: Option<toml::Value>) {
     if let [key, entry] = path {
         if key == LISTED {
             let mut listed: Vec<String> = listed_in(table)
@@ -660,21 +660,24 @@ pub(crate) fn sides_at(
     }
 }
 
-/// The sides of `rwv.toml` a merge of `incoming` into `yours` records, where the
-/// two have at most one merge base. With several, no one base is both sides'
-/// common one, and the VCS's own merge stands unchecked.
+/// The sides of `rwv.toml` a merge of `incoming` into `yours` is checked
+/// against, over the one base of the two.
 pub(crate) fn sides_to_check(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
     yours: &CommitId,
     incoming: &CommitId,
-) -> anyhow::Result<Option<ConflictSides>> {
-    let bases = views
-        .store_handle(vcs, dir)?
-        .history()
-        .merge_bases(yours, incoming)?;
-    Ok((bases.len() <= 1).then(|| sides_at(vcs, views, dir, bases.first(), yours, incoming)))
+) -> anyhow::Result<ConflictSides> {
+    let base = crate::merge_base::MergeBase::of_manifest(vcs, views, dir, yours, incoming)?;
+    let sides = sides_at(vcs, views, dir, None, yours, incoming);
+    Ok(ConflictSides {
+        base: base
+            .as_ref()
+            .and_then(|base| base.text())
+            .map(str::to_owned),
+        ..sides
+    })
 }
 
 /// Whether `text_merge`, the text the VCS merged `rwv.toml` into with no
@@ -710,9 +713,7 @@ pub(crate) fn check_merge_in_flight(
         return Ok(false);
     };
     let yours = views.head(vcs, dir)?.id().clone();
-    let Some(sides) = sides_to_check(vcs, views, dir, &yours, incoming)? else {
-        return Ok(false);
-    };
+    let sides = sides_to_check(vcs, views, dir, &yours, incoming)?;
     if differing(&sides, &text_merge)?.is_none() {
         return Ok(false);
     }
