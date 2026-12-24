@@ -261,3 +261,18 @@ fn lock_commit_with_nothing_to_commit_does_not_refuse() {
     let out = f.run_anonymously(&["lock", "--commit"], &seat);
     assert!(out.status.success(), "{}", cli::describe(&out));
 }
+
+#[test]
+fn update_commit_refuses_naming_the_repo_and_both_settings() {
+    let f = fixture();
+    let lib = f.root().join(LIB);
+    commit_file(&lib, "ahead.txt");
+    common::git_in(&lib, &["push", "-q", "origin", "main"]);
+    common::git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
+    refusal_of(
+        &f,
+        &["update", "--remote", "--commit"],
+        f.root(),
+        &project_of(f.root()),
+    );
+}
