@@ -34,19 +34,27 @@ pub fn rwv_version() -> &'static semver::Version {
 }
 
 /// The `git describe` of the checkout this binary was built in; absent for a
-/// build outside one. Build information to print, never to compare or record.
+/// build outside one, and for a checkout build with `RWV_DESCRIBE=off`. Build
+/// information to print, never to compare or record.
 pub fn rwv_git_describe() -> Option<&'static str> {
     option_env!("RWV_GIT_DESCRIBE")
 }
 
 /// The Cargo version, followed in parentheses by the build's `git describe`
-/// when it has one.
+/// when it has one, or by a note that it names no commit when it was built from
+/// a checkout with `RWV_DESCRIBE=off`.
 pub fn rwv_version_with_build() -> &'static str {
-    static TEXT: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| match rwv_git_describe() {
-            Some(describe) => format!("{} ({describe})", rwv_version()),
+    static TEXT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let note = if cfg!(rwv_describe_off) {
+            Some("checkout build, no commit recorded")
+        } else {
+            rwv_git_describe()
+        };
+        match note {
+            Some(note) => format!("{} ({note})", rwv_version()),
             None => rwv_version().to_string(),
-        });
+        }
+    });
     &TEXT
 }
 

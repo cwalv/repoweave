@@ -11,3 +11,8 @@
 # guarantee has to hold on a developer's box and not only on a bare runner.
 [env]
 GOTOOLCHAIN = { value = "local", force = true }
+
+# Off, so a commit does not rebuild the library and every test: build.rs then
+# watches nothing in git. Not forced, so `RWV_DESCRIBE=on` in the environment
+# wins; release builds set it there.
+RWV_DESCRIBE = "off"
