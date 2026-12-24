@@ -542,7 +542,8 @@ script:
   excluded binary. The full gate, the run with no argument, runs every default
   stage once and is what the batch tip and CI run.
 - `scripts/ci-local.sh --tier=release` runs every default stage and the
-  stages that otherwise run only when named: `kill-matrix`, `tool-matrix`,
+  stages that otherwise run only when named: `kill-matrix`,
+  `scenario-collisions`, `tool-matrix`,
   `scale-matrix`, `git-floor`, `model-check`, `book`, `dist` and
   `docs-readers`.
 
@@ -556,8 +557,8 @@ together.
 
 `scripts/ci-local.sh --kinds=<kind>,...` runs the named kinds: `fmt`,
 `clippy`, `model-build`, `doc`, `drift`, `windows`, `apple`, `test-kinds`,
-`unit`, `contract`, `e2e`, `doctest`, `autocrlf`, `no-test-pause` and
-`kill-matrix`. `unit`, `contract` and `e2e` are the suite through the
+`unit`, `contract`, `e2e`, `doctest`, `autocrlf`, `no-test-pause`,
+`kill-matrix` and `scenario-collisions`. `unit`, `contract` and `e2e` are the suite through the
 `kind-<kind>` profiles of `.config/nextest.toml`; `autocrlf` is the
 `test-ambient-autocrlf` stage; every other kind is the stage of its name. Each
 kind runs as its own run of the script, and a red does not stop the kinds
@@ -592,7 +593,7 @@ running and exits 124, a status no stage produces. It needs no `timeout`
 binary. A test that moves itself into a group of its own is outside the cut.
 
 Every stage that runs test code (`test-kinds`, `test`, `test-ambient-autocrlf`,
-`no-test-pause`, `test-inner`, `kill-matrix`, `tool-matrix`, `scale-matrix`
+`no-test-pause`, `test-inner`, `kill-matrix`, `scenario-collisions`, `tool-matrix`, `scale-matrix`
 and `git-floor`'s suite) runs it in a mount namespace where `$HOME` is
 read-only except the workspace root `cargo metadata` names, its target
 directory, `CARGO_HOME` and the stage's own temp dir. A test that writes the
@@ -638,6 +639,14 @@ The kill matrix is not in the full gate. `scripts/ci-local.sh
 `RWV_KILL_MATRIX=run`, without which the test that runs them returns at once
 and prints the stage that runs it. Run it before a release and when a change
 touches an operation's steps, pause points or abort.
+
+Nor is the collision run. `scripts/ci-local.sh --stages=scenario-collisions`
+runs the scenario binary with `RWV_SCENARIO_COLLISIONS` set: each scenario
+runs once undisturbed, recording the paths each step of rwv's adds to a
+checkout, and again with an untracked file of other content put at each of
+those paths before the step, which must keep it or refuse over it. It doubles
+the scenario binary's time. The check it feeds, its canaries and what it cannot
+see are stated in `tests/common/scenario_content.rs`.
 
 Nor is the tool matrix. `scripts/ci-local.sh --stages=tool-matrix` runs the rows
 of `tests/tool_matrix` and sets `RWV_TOOL_MATRIX=run`, without which each row
@@ -710,7 +719,7 @@ the pinned mdbook pair (`scripts/build-book.sh --install`): the published book
 builds with nothing logged above INFO, and a book whose build logs an error
 fails. A missing tool fails the stage; CI's book job runs it.
 
-`--tier=release` is every default stage, `kill-matrix`, `tool-matrix`, `scale-matrix`, `git-floor`,
+`--tier=release` is every default stage, `kill-matrix`, `scenario-collisions`, `tool-matrix`, `scale-matrix`, `git-floor`,
 `model-check`, `book` and `dist`, the gate to run before a release. The `dist`
 stage runs `dist generate --mode=ci --check` with the cargo-dist release
 `dist-workspace.toml` pins, which `scripts/dist-pinned.sh` fetches into a cache

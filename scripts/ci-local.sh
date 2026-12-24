@@ -4,7 +4,7 @@
 # and contributors running checks locally. Anything that diverges between local
 # and CI belongs here so it stays in sync.
 #
-# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,doctest,kill-matrix,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
+# Usage: scripts/ci-local.sh [--tier=fixup|docs|seat|release | --stages=fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,test-inner,test-docs,unit,contract,e2e,doctest,kill-matrix,scenario-collisions,tool-matrix,scale-matrix,windows-wine,git-floor,model-check,book,dist,docs-readers] [--reuses=<sha>] [--base=<rev>] [--test-shard=K/N]
 #
 # With no argument, runs all stages in the order above but the last four — the
 # full gate, which CI and the release gate invoke. .githooks/pre-push runs
@@ -21,6 +21,11 @@
 # operation's steps, pause points or abort. The test stages do not run those
 # cells: the binary's test of them returns at once, naming this stage, unless
 # RWV_KILL_MATRIX=run, which this stage sets.
+# scenario-collisions runs only when named, or by --tier=release: it runs the
+# scenario binary with RWV_SCENARIO_COLLISIONS set, so each scenario runs a
+# second time with an untracked file put at every path a step of rwv's adds to
+# a checkout, which that step must keep or refuse over. It doubles the scenario
+# binary's time, which is why the test stages leave it out.
 # tool-matrix runs only when named, or by --tier=release: it runs tests/tool_matrix's
 # rows, each ecosystem tool's mutating verbs run for real against a weave and a
 # workweave built through rwv verbs, with the surfacing invariants checked after.
@@ -408,7 +413,7 @@ fi
 export RUST_TEST_THREADS
 
 ALL_STAGES=(fmt clippy model-build doc drift windows apple test-kinds test test-ambient-autocrlf no-test-pause)
-OPT_IN_STAGES=(test-inner test-docs unit contract e2e doctest kill-matrix tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
+OPT_IN_STAGES=(test-inner test-docs unit contract e2e doctest kill-matrix scenario-collisions tool-matrix scale-matrix windows-wine git-floor model-check book dist docs-readers)
 KNOWN_STAGES=("${ALL_STAGES[@]}" "${OPT_IN_STAGES[@]}")
 SEAT_STAGES=(fmt clippy model-build doc drift no-test-pause test-inner)
 TIERS=(fixup docs seat release)
@@ -416,7 +421,7 @@ FIXUP_STAGES=(fmt clippy model-build doc drift)
 DOCS_STAGES=(drift test-docs)
 DOCS_TIER_PATHS=(docs/)
 TEST_INNER_EXCLUDED_BINARIES=(scenario kill_matrix tool_matrix)
-KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e doctest autocrlf no-test-pause kill-matrix)
+KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract e2e doctest autocrlf no-test-pause kill-matrix scenario-collisions)
 CHEAP_KINDS=(fmt clippy model-build doc drift windows apple test-kinds unit contract)
 HELD_BACK_KINDS=(e2e autocrlf)
 
@@ -493,7 +498,7 @@ kinds_stopped() {
     exit "$1"
 }
 
-RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix tool-matrix scale-matrix git-floor model-check book dist docs-readers)
+RELEASE_STAGES=("${ALL_STAGES[@]}" kill-matrix scenario-collisions tool-matrix scale-matrix git-floor model-check book dist docs-readers)
 
 valid_shard() {
     case "$1" in
@@ -705,7 +710,7 @@ header() {
     printf '\n==> %s\n' "$1"
 }
 
-for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inner test-docs unit contract e2e kill-matrix tool-matrix git-floor; do
+for suite_stage in test-kinds test test-ambient-autocrlf no-test-pause test-inner test-docs unit contract e2e kill-matrix scenario-collisions tool-matrix git-floor; do
     if run_stage "$suite_stage"; then
         nextest_dir="$("$(dirname "$0")/nextest-pinned.sh")" || {
             note_unrun "scripts/nextest-pinned.sh provided no cargo-nextest"
@@ -1241,6 +1246,11 @@ fi
 if run_stage kill-matrix; then
     header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test kill_matrix (every cell)"
     with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test kill_matrix
+fi
+
+if run_stage scenario-collisions; then
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test scenario (each scenario again, with collisions)"
+    with_symlinked_tmpdir env RWV_SCENARIO_COLLISIONS=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test scenario
 fi
 
 if run_stage tool-matrix; then

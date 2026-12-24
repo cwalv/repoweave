@@ -1895,7 +1895,7 @@ fn each_tier_names_itself_and_its_stages_on_the_terminal_line() {
         ),
         (
             "release",
-            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,kill-matrix,tool-matrix,scale-matrix,git-floor,model-check,book,dist,docs-readers).",
+            "All checks passed (tier: release; stages: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,test,test-ambient-autocrlf,no-test-pause,kill-matrix,scenario-collisions,tool-matrix,scale-matrix,git-floor,model-check,book,dist,docs-readers).",
         ),
     ] {
         let fixture = fixture_repo();
@@ -2100,6 +2100,44 @@ fn only_the_named_stage_and_the_release_tier_run_the_kill_matrix() {
             stdout_of(&out)
         );
     }
+}
+
+const SCENARIO_COLLISIONS_HEADER: &str = "--test scenario (each scenario again, with collisions)";
+
+/// The collision run doubles the scenario binary, so no default run and no
+/// tier but release reaches it, and it alone turns the collisions on.
+#[test]
+fn only_the_named_stage_and_the_release_tier_run_the_scenario_collisions() {
+    let stub = stub_bin_dir();
+    for (args, runs) in [
+        (&[][..], false),
+        (&["--tier=seat"][..], false),
+        (&["--tier=release"][..], true),
+        (&["--stages=scenario-collisions"][..], true),
+    ] {
+        let fixture = fixture_repo();
+        let (_scripts, ci_local) = ci_local_beside_a_stub_floor_script();
+        let out = run_script(
+            &ci_local,
+            fixture.path(),
+            stub.path(),
+            args,
+            &[("CI_LOCAL_TEST_WINDOWS_TARGET_INSTALLED", "1")],
+        );
+        assert!(out.status.success(), "{args:?}: {}", stderr_of(&out));
+        assert_eq!(
+            stdout_of(&out).contains(SCENARIO_COLLISIONS_HEADER),
+            runs,
+            "{args:?}:\n{}",
+            stdout_of(&out)
+        );
+    }
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    assert_eq!(
+        script.matches("env RWV_SCENARIO_COLLISIONS=1 ").count(),
+        1,
+        "one stage turns the collisions on"
+    );
 }
 
 /// The book needs mdbook, which the suite does not, so only the release
@@ -4032,7 +4070,7 @@ fn an_unknown_kind_or_an_empty_list_is_refused_before_any_kind_runs() {
     assert_eq!(out.status.code(), Some(1));
     assert!(
         stderr_of(&out).contains(
-            "unknown kind: bogus (valid: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,doctest,autocrlf,no-test-pause,kill-matrix)"
+            "unknown kind: bogus (valid: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,doctest,autocrlf,no-test-pause,kill-matrix,scenario-collisions)"
         ),
         "{}",
         stderr_of(&out)
@@ -4043,7 +4081,7 @@ fn an_unknown_kind_or_an_empty_list_is_refused_before_any_kind_runs() {
         kind_lines(&stdout),
         [
             "unrun-kind: fmt the run was refused before any kind ran",
-            "unrun-kind: bogus is not a kind of this gate (kinds: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,doctest,autocrlf,no-test-pause,kill-matrix)",
+            "unrun-kind: bogus is not a kind of this gate (kinds: fmt,clippy,model-build,doc,drift,windows,apple,test-kinds,unit,contract,e2e,doctest,autocrlf,no-test-pause,kill-matrix,scenario-collisions)",
         ],
         "{stdout}"
     );
@@ -4132,24 +4170,26 @@ fn commands_reached(stdout: &str) -> Vec<String> {
     commands
 }
 
-/// The kind only the release tier runs: the no-argument gate, the pre-push
-/// hook and CI never reach it.
-const RELEASE_ONLY_KIND: &str = "kill-matrix";
+/// The kinds only the release tier runs: the no-argument gate, the pre-push
+/// hook and CI never reach them.
+const RELEASE_ONLY_KINDS: &[&str] = &["kill-matrix", "scenario-collisions"];
 
 /// The no-argument gate runs exactly what `--kinds` over every kind but the
-/// release-only one runs: a stage the gate runs in no kind, or a kind
+/// release-only ones runs: a stage the gate runs in no kind, or a kind
 /// reaching a command the gate does not run, fails here.
 #[test]
 fn the_no_argument_gate_runs_exactly_the_union_of_the_kinds() {
     let kinds = kinds_declared();
     assert!(
-        kinds.iter().any(|kind| kind == RELEASE_ONLY_KIND),
+        RELEASE_ONLY_KINDS
+            .iter()
+            .all(|release_only| kinds.iter().any(|kind| kind == release_only)),
         "{kinds:?}"
     );
     let gate_kinds: Vec<&str> = kinds
         .iter()
         .map(String::as_str)
-        .filter(|kind| *kind != RELEASE_ONLY_KIND)
+        .filter(|kind| !RELEASE_ONLY_KINDS.contains(kind))
         .collect();
     let stub = stub_bin_dir();
 
@@ -4158,6 +4198,10 @@ fn the_no_argument_gate_runs_exactly_the_union_of_the_kinds() {
     assert!(gate.status.success(), "{}", stderr_of(&gate));
     let gate_stdout = stdout_of(&gate);
     assert!(!gate_stdout.contains(KILL_MATRIX_HEADER), "{gate_stdout}");
+    assert!(
+        !gate_stdout.contains(SCENARIO_COLLISIONS_HEADER),
+        "{gate_stdout}"
+    );
 
     let fixture = fixture_repo();
     let union = run_ci_local(
