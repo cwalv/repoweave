@@ -10,6 +10,7 @@
 //! This module names nothing outside `std`, so a compile probe can include the
 //! file on its own.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,89 @@ const GIT_ENV_VARS: &[&str] = &[
 /// the untranslated messages are what an operator reading a failure rwv
 /// carries can search for.
 const MESSAGE_LOCALE: &str = "C";
+
+/// The `git` Apple's command line tools install: a go-between that looks up
+/// the selected developer directory at every start, then runs the git there.
+#[cfg(target_os = "macos")]
+const APPLE_GO_BETWEEN: &str = "/usr/bin/git";
+
+/// The program every git starts from: `git` as `PATH` finds it, unless that
+/// is Apple's go-between, which is asked once for the git it runs.
+#[cfg(target_os = "macos")]
+fn program(on_start: fn(&Command)) -> &'static OsStr {
+    static FOUND: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        past_the_go_between(
+            std::env::var_os("PATH").as_deref(),
+            Path::new(APPLE_GO_BETWEEN),
+            on_start,
+        )
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn program(_: fn(&Command)) -> &'static OsStr {
+    OsStr::new("git")
+}
+
+/// `git`, or, where the first `git` on `search` is `go_between` (a resolved
+/// path), the `git` in the directory `go_between --exec-path` names: the same
+/// program the go-between would have run, with nothing added to `PATH`.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a Unix path has no verbatim spelling, and this module names nothing outside std"
+)]
+fn past_the_go_between(
+    search: Option<&OsStr>,
+    go_between: &Path,
+    on_start: fn(&Command),
+) -> std::ffi::OsString {
+    let first = search.and_then(|search| {
+        std::env::split_paths(search)
+            .map(|dir| dir.join("git"))
+            .find(|candidate| is_executable(candidate))
+    });
+    if first.and_then(|first| first.canonicalize().ok()).as_deref() != Some(go_between) {
+        return "git".into();
+    }
+    run_by(go_between, on_start).map_or_else(|| "git".into(), PathBuf::into_os_string)
+}
+
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn run_by(go_between: &Path, on_start: fn(&Command)) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut asked = started_from(go_between.as_os_str());
+    asked
+        .arg("--exec-path")
+        .env_remove("GIT_EXEC_PATH")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    on_start(&asked);
+    let answer = asked.output().ok().filter(|out| out.status.success())?;
+    let dir = PathBuf::from(std::ffi::OsString::from_vec(
+        answer.stdout.trim_ascii_end().to_vec(),
+    ));
+    let git = dir.join("git");
+    (dir.is_absolute() && is_executable(&git)).then_some(git)
+}
+
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(test))]
+fn started_from(program: &OsStr) -> Command {
+    Command::new(program)
+}
+
+#[cfg(test)]
+fn started_from(program: &OsStr) -> Command {
+    crate::test_env::command(program)
+}
 
 /// A path in the form git is told it: its UTF-8 text, unchanged.
 ///
@@ -177,12 +261,12 @@ pub(super) struct GitCommand {
 }
 
 impl GitCommand {
-    pub(super) fn new() -> GitCommand {
-        #[cfg(not(test))]
-        let command = Command::new("git");
-        #[cfg(test)]
-        let command = crate::test_env::command("git");
-        GitCommand::over(command)
+    /// A git command whose start, and the one start that finds which git
+    /// to run, `on_start` sees just before each happens.
+    pub(super) fn new(on_start: fn(&Command)) -> GitCommand {
+        let mut command = GitCommand::over(started_from(program(on_start)));
+        command.on_start = on_start;
+        command
     }
 
     fn over(mut command: Command) -> GitCommand {
@@ -206,12 +290,6 @@ impl GitCommand {
             stdout_set: false,
             stderr_set: false,
         }
-    }
-
-    /// Have `hook` see the command each time just before it starts.
-    pub(super) fn on_start(mut self, hook: fn(&Command)) -> GitCommand {
-        self.on_start = hook;
-        self
     }
 
     /// The arguments given so far, as text for an operator's message.
@@ -283,9 +361,9 @@ impl GitCommand {
         self.command.spawn()
     }
 
-    /// The command run by `/bin/sh -c script git <args>`, in the same
+    /// The command run by `/bin/sh -c script <git> <args>`, in the same
     /// directory and environment, so `script` decides when and whether git
-    /// runs.
+    /// runs, which it does as `"$0" "$@"`.
     #[cfg(unix)]
     pub(super) fn into_wrapped(self, script: &str) -> Command {
         (self.on_start)(&self.command);
@@ -294,7 +372,7 @@ impl GitCommand {
         sh.env_clear();
         sh.arg("-c")
             .arg(script)
-            .arg("git")
+            .arg(self.command.get_program())
             .args(self.command.get_args());
         for (key, value) in self.command.get_envs() {
             match value {
@@ -429,7 +507,7 @@ mod tests {
 
     #[test]
     fn git_speaks_untranslated_whatever_language_the_operator_asks_for() {
-        let out = GitCommand::new()
+        let out = GitCommand::new(|_| {})
             .args(["rev-parse", "--verify", "no-such-revision-here"])
             .env("LANGUAGE", "de")
             .env("LC_MESSAGES", "en_US.UTF-8")
@@ -439,6 +517,126 @@ mod tests {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success());
         assert!(stderr.starts_with("fatal: "), "{stderr}");
+    }
+
+    #[cfg(unix)]
+    mod go_between {
+        use super::super::past_the_go_between;
+        use std::cell::Cell;
+        use std::ffi::{OsStr, OsString};
+        use std::path::{Path, PathBuf};
+        use std::process::Command;
+
+        thread_local! {
+            static SEEN: Cell<usize> = const { Cell::new(0) };
+        }
+
+        fn seen(_: &Command) {
+            SEEN.with(|seen| seen.set(seen.get() + 1));
+        }
+
+        struct Host {
+            _tmp: tempfile::TempDir,
+            root: PathBuf,
+        }
+
+        impl Host {
+            fn new() -> Host {
+                let tmp = crate::tempdir().unwrap();
+                let root = crate::path_spelling::resolve(tmp.path()).unwrap();
+                Host { _tmp: tmp, root }
+            }
+
+            fn program(&self, dir: &str, body: &str) -> PathBuf {
+                let dir = self.root.join(dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let git = dir.join("git");
+                crate::write_executable(&git, format!("#!/bin/sh\n{body}\n"));
+                git
+            }
+
+            fn go_between(&self, answer: &str) -> PathBuf {
+                let ran = self.root.join("go-between-ran");
+                self.program(
+                    "usr-bin",
+                    &format!("echo ran >> '{}'\n{answer}", ran.display()),
+                )
+            }
+
+            fn runs_of_go_between(&self) -> usize {
+                std::fs::read_to_string(self.root.join("go-between-ran"))
+                    .map_or(0, |ran| ran.lines().count())
+            }
+
+            fn search(&self, dirs: &[&str]) -> OsString {
+                std::env::join_paths(dirs.iter().map(|dir| self.root.join(dir))).unwrap()
+            }
+        }
+
+        fn chosen(search: &OsStr, go_between: &Path) -> (OsString, usize) {
+            SEEN.with(|seen| seen.set(0));
+            let program = past_the_go_between(Some(search), go_between, seen);
+            (program, SEEN.with(Cell::get))
+        }
+
+        #[test]
+        fn the_go_between_first_on_path_gives_way_to_the_git_its_exec_path_holds() {
+            let host = Host::new();
+            let real = host.program("libexec/git-core", "exit 0");
+            let exec_path = real.parent().unwrap().display().to_string();
+            let go_between = host.go_between(&format!("echo '{exec_path}'"));
+            assert_eq!(
+                chosen(&host.search(&["empty", "usr-bin"]), &go_between),
+                (real.into_os_string(), 1)
+            );
+            assert_eq!(host.runs_of_go_between(), 1);
+        }
+
+        #[test]
+        fn another_git_first_on_path_is_kept_and_the_go_between_never_asked() {
+            let host = Host::new();
+            host.program("own", "exit 0");
+            let go_between = host.go_between("echo /anywhere");
+            assert_eq!(
+                chosen(&host.search(&["own", "usr-bin"]), &go_between),
+                (OsString::from("git"), 0)
+            );
+            assert_eq!(host.runs_of_go_between(), 0);
+        }
+
+        #[test]
+        fn an_answer_that_names_no_git_leaves_the_go_between_in_place() {
+            let host = Host::new();
+            let without_git = host.root.join("libexec/empty");
+            std::fs::create_dir_all(&without_git).unwrap();
+            let not_executable = host.root.join("libexec/plain");
+            std::fs::create_dir_all(&not_executable).unwrap();
+            std::fs::write(not_executable.join("git"), "").unwrap();
+            for answer in [
+                format!("echo '{}'", without_git.display()),
+                format!("echo '{}'", not_executable.display()),
+                "echo libexec/git-core".to_owned(),
+                "exit 1".to_owned(),
+            ] {
+                host.program("libexec/git-core", "exit 0");
+                let go_between = host.go_between(&answer);
+                assert_eq!(
+                    chosen(&host.search(&["usr-bin"]), &go_between),
+                    (OsString::from("git"), 1),
+                    "answered by `{answer}`"
+                );
+            }
+        }
+
+        #[test]
+        fn no_git_on_path_leaves_the_name_for_the_start_to_refuse() {
+            let host = Host::new();
+            let go_between = host.go_between("echo /anywhere");
+            assert_eq!(
+                chosen(&host.search(&["empty"]), &go_between),
+                (OsString::from("git"), 0)
+            );
+        }
     }
 
     #[cfg(unix)]

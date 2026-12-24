@@ -899,9 +899,9 @@ leaving a process waiting behind it. A point sits immediately before a
 compare-and-swap, so what the test changes while the process waits is what
 the compare then reads. `RWV_TEST_PAUSE_TRACE=<file>` appends the name of every
 point a process passes to `<file>`, which is how a test learns what a verb
-reaches without holding it. `RWV_TEST_GIT_TRACE=<file>` appends the directory and
-the arguments of every git the process starts, one start per line, which is how a
-test counts them, and says where they ran, without a clock. Every rwv given the same file appends to it, and
+reaches without holding it. `RWV_TEST_GIT_TRACE=<file>` appends the program, the
+directory and the arguments of every git the process starts, one start per line, which is how a
+test counts them, and says where they ran and which git ran, without a clock. Every rwv given the same file appends to it, and
 an rwv that git runs, such as the lock merge driver, inherits the variable. The trace is an
 instrument; only `workweave create` is held to a count, by the test named below. The harness is
 `tests/common/spawn_count.rs`: `started_by` runs one command with its git traced

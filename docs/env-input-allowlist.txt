@@ -2,7 +2,7 @@
 #
 # Policy: argv addresses; environment variables are handoff surfaces set
 # for child processes by their parent, never inputs consulted by rwv itself.
-# The inventory is $HOME and, on Windows, PATHEXT.
+# The inventory is $HOME, on Windows PATHEXT, and on macOS PATH.
 #
 # Scope: this allowlist covers std::env::var and std::env::var_os reads
 # and std::env::vars/vars_os enumerations (listed as `vars()` and `vars_os()`)
@@ -22,12 +22,13 @@
 
 env-input:vars_os()  # enumerates the environment for the GITHEAD_<id> names git exports to the merge it runs, a handoff from git to the process it started; no rwv verb sets or documents one
 env-input:PATHEXT  # Windows' definition of executable, read as the `which` crate reads it for dispatch, so plugin discovery lists the verbs dispatch resolves; never a handoff surface
+env-input:PATH  # read on macOS only, as the lookup that starts `git` reads it, to tell whether the git found is Apple's /usr/bin/git go-between and start the git it names instead; never a handoff surface
 env-input:RWV_WORKSPACE  # read by the bundled rwv-each plugin, which is the child this handoff surface is set for; rwv itself never reads it
 env-input:RWV_WORKWEAVE  # read by the bundled rwv-each plugin, which is the child this handoff surface is set for; rwv itself never reads it
 env-input:RWV_WORKWEAVE_UNREGISTERED  # read by the bundled rwv-each plugin, which is the child this handoff surface is set for; rwv itself never reads it
 env-input:RWV_TEST_PAUSE  # read only in a build with the test-pause cargo feature, which no release enables, to arm a pause point a test drives a race through; the shipped binary carries no read of it, which scripts/ci-local.sh's no-test-pause stage holds
 env-input:RWV_TEST_PAUSE_TRACE  # read only in a build with the test-pause cargo feature, which no release enables, to append the name of each pause point a process passes to a file a test names; the shipped binary carries no read of it, which scripts/ci-local.sh's no-test-pause stage holds
-env-input:RWV_TEST_GIT_TRACE  # read only in a build with the test-pause cargo feature, which no release enables, to append the directory and arguments of each git a process starts to a file a test names, so a test can bound how many it starts; the shipped binary carries no read of it, which scripts/ci-local.sh's no-test-pause stage holds
+env-input:RWV_TEST_GIT_TRACE  # read only in a build with the test-pause cargo feature, which no release enables, to append the program, directory and arguments of each git a process starts to a file a test names, so a test can bound how many it starts; the shipped binary carries no read of it, which scripts/ci-local.sh's no-test-pause stage holds
 env-input:RWV_TEST_EUID  # read only in a build with the test-pause cargo feature, which no release enables, to name the user id a workweave removal reads as its own, so a test can make a directory it owns read as another user's, which no unprivileged test can create; the shipped binary carries no read of it, which scripts/ci-local.sh's no-test-pause stage holds
 env-input:RWV_TEST_WITHHOLD_UNDER  # read only in a build with the test-pause cargo feature, which no release enables, to narrow RWV_TEST_WITHHOLD to the publishes under one directory, so a test reaches a refusal on an operation's second directory; the shipped binary carries no read of it, which scripts/ci-local.sh's no-test-pause stage holds
 env-input:RWV_TEST_WITHHOLD  # read only in a build with the test-pause cargo feature, which no release enables, to stand in a filesystem that lacks hard links or a no-replace rename, which no unprivileged test can mount; the shipped binary carries no read of it, which scripts/ci-local.sh's no-test-pause stage holds

@@ -18,8 +18,9 @@
 //! points a run reaches without holding it at each.
 //!
 //! `RWV_TEST_GIT_TRACE=<file>` makes every git the process starts append the
-//! directory it runs in, a tab and its arguments to `<file>`, one start per
-//! line, so a test can count them and say where they ran.
+//! program it starts from, the directory it runs in and its arguments,
+//! tab-separated, to `<file>`, one start per line, so a test can count them
+//! and say where they ran and which git ran.
 //!
 //! `RWV_TEST_FSYNC=0` makes every file and directory fsync rwv itself issues
 //! when it publishes a file a no-op, as git's `GIT_TEST_FSYNC=0` does for its
@@ -48,7 +49,11 @@ pub(crate) fn git_started(command: &std::process::Command) {
             .unwrap_or_default();
         armed::trace_to(
             std::path::Path::new(&file),
-            &format!("{dir}\t{}", args.join(" ")),
+            &format!(
+                "{}\t{dir}\t{}",
+                command.get_program().to_string_lossy(),
+                args.join(" ")
+            ),
         );
     }
     #[cfg(not(feature = "test-pause"))]
