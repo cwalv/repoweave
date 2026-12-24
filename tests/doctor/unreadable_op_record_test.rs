@@ -617,19 +617,35 @@ fn a_stop_whose_project_checkout_is_gone_is_ended_by_deleting_its_workweave() {
         transcript(&out)
     );
 
+    let delete = [
+        "workweave",
+        "delete",
+        "s1",
+        "--project",
+        PROJECT,
+        "--discard-uncommitted",
+        "--discard-unlanded",
+    ];
+    let out = rwv(&parked.primary.root, &delete);
+    let stderr = common::cli::refused(&out, State::EditsMidOperation);
+    let lib = parked.seat.lib.display();
+    for way in [
+        format!("git -C {lib} rebase --abort"),
+        format!("git -C {lib} rebase --continue"),
+        "abandon the operation in progress, then run the same `rwv workweave delete` again"
+            .to_owned(),
+        "finish the operation in progress, then run the same `rwv workweave delete` again"
+            .to_owned(),
+    ] {
+        assert!(
+            stderr.contains(&way),
+            "the refusal must name `{way}`:\n{}",
+            transcript(&out)
+        );
+    }
+
     common::git_in(&parked.seat.lib, &["rebase", "--abort"]);
-    succeed(
-        &parked.primary.root,
-        &[
-            "workweave",
-            "delete",
-            "s1",
-            "--project",
-            PROJECT,
-            "--discard-uncommitted",
-            "--discard-unlanded",
-        ],
-    );
+    succeed(&parked.primary.root, &delete);
     assert!(!parked.seat.root.exists());
     assert!(!parked.primary.root.join(".rwv-op-lease").exists());
 }

@@ -1327,10 +1327,13 @@ impl JudgedCheckout {
                 .stopped
                 .as_ref()
                 .and_then(|stopped| crate::vcs::said_beside(&stopped.vcs_said));
-            State::EditsMidOperation.of(&self.repo).subject(match said {
-                Some(said) => format!("{}; the VCS said: {said}", op.operation()),
-                None => op.operation().to_string(),
-            })
+            State::EditsMidOperation
+                .of(&self.repo)
+                .stopped_in(op.stopped())
+                .subject(match said {
+                    Some(said) => format!("{}; the VCS said: {said}", op.operation()),
+                    None => op.operation().to_string(),
+                })
         } else if view.carry_cut_short() {
             interrupted_carry(vcs, views, &self.repo, &self.dir, view)?
         } else if let Some(back) = SetBack::of(view) {

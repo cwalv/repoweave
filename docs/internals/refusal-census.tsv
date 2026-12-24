@@ -130,7 +130,7 @@ src/deletion.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenari
 src/deletion.rs	protected declared	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	protected declared mode	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	target dependents	tests/kill_matrix/kill_matrix_test.rs	1
-src/diagnosis.rs	edits mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/diagnosis.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	2
 src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	claim-left-standing	-	1
 src/durable_file.rs	filesystem-without-exclusive-publish	tests/weave/workweave_test.rs	1
@@ -381,7 +381,7 @@ src/sync_recurse.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scen
 src/uncommitted.rs	edits carry interrupted	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits dirty	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits drift left in place	tests/scenario/scenario_harness_test/scenarios.rs	4
-src/uncommitted.rs	edits mid-operation	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/uncommitted.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	2
 src/uncommitted.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/uncommitted.rs	edits set back	tests/sync/land_drift_test.rs	2
 src/uncommitted.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1

@@ -6,6 +6,15 @@ claim that nothing changed in them.
 
 ## Unreleased
 
+### Changed: `rwv workweave delete` names how to end a member's stopped rebase
+
+Where a member of the workweave stood stopped in a rebase, merge,
+cherry-pick or revert, `rwv workweave delete` refused with only `git status`
+to run there. It now also prints the command that abandons that operation in
+that member (`git -C <member> rebase --abort`, for a rebase) and the one that
+finishes it (`git -C <member> rebase --continue`), each followed by running
+the same `rwv workweave delete` again.
+
 ### Fixed: `rwv abort` ends a landing stopped where you had moved a file
 
 Where a landing stopped after it moved its target, and you had renamed or
